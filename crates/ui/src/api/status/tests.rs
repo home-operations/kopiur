@@ -1,0 +1,61 @@
+use super::*;
+use kopiur_api::testutil::from_yaml;
+
+#[test]
+fn the_report_serializes_to_the_shape_the_cli_prints() {
+    let repo: Repository = from_yaml(
+        r#"
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Repository
+metadata: { name: nas, namespace: media }
+spec:
+  backend: { filesystem: { path: /repo } }
+  encryption: { passwordSecretRef: { name: pw, key: password } }
+status:
+  phase: Ready
+  backend: Filesystem
+"#,
+    );
+    let inputs = StatusInputs {
+        repositories: vec![repo],
+        cluster_repositories: Vec::new(),
+        policies: Vec::new(),
+        schedules: Vec::new(),
+        snapshot_replications: Some(Vec::new()),
+        snapshots: Vec::new(),
+        restores: Vec::new(),
+    };
+    let value = serde_json::to_value(build_report(&inputs, None)).unwrap();
+    assert_eq!(
+        value["repositories"][0]["name"], "nas",
+        "the wire body is the ops report itself: {value}"
+    );
+    assert_eq!(value["repositories"][0]["phase"], "Ready");
+    assert!(
+        value.get("inFlight").is_some(),
+        "the report's own camelCase keys travel untouched: {value}"
+    );
+}
+
+#[test]
+fn owned_copies_out_of_the_shared_cache() {
+    let repo: Repository = from_yaml(
+        r#"
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Repository
+metadata: { name: nas, namespace: media }
+spec:
+  backend: { filesystem: { path: /repo } }
+  encryption: { passwordSecretRef: { name: pw, key: password } }
+"#,
+    );
+    let shared = vec![std::sync::Arc::new(repo)];
+    let copied = owned(shared.clone());
+    assert_eq!(copied.len(), 1);
+    assert_eq!(copied[0].metadata.name.as_deref(), Some("nas"));
+    assert_eq!(
+        std::sync::Arc::strong_count(&shared[0]),
+        1,
+        "copying out must not leave the cache's object borrowed"
+    );
+}
