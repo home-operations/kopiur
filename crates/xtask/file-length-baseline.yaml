@@ -138,8 +138,8 @@ files:
   crates/kopia/tests/fixtures_parse.rs: 547
   crates/kopia/tests/integration_epoch_floors.rs: 527
   crates/kopia/tests/integration_roundtrip.rs: 1305
-  crates/migrate/src/kopia.rs: 2381
-  crates/migrate/src/translate.rs: 944
+  crates/migrate/src/kopia.rs: 1560
+  crates/migrate/src/translate.rs: 659
   crates/migrate/src/volsync_types.rs: 518
   crates/mover/src/bootstrap.rs: 2737
   crates/mover/src/credentials.rs: 786
@@ -158,7 +158,6 @@ files:
   crates/ops/src/doctor.rs: 2974
   crates/ops/src/error.rs: 672
   crates/ops/src/status.rs: 781
-  crates/telemetry/src/lib.rs: 620
   crates/ui-model/src/views.rs: 1660
   crates/ui/src/actions/mod.rs: 2246
   crates/ui/src/api/doctor.rs: 848
@@ -193,17 +192,11 @@ files:
   crates/ui/web/src/routes/browse.tsx: 534
   crates/ui/web/src/routes/index.test.tsx: 630
   crates/ui/web/src/styles.css: 5124
-  crates/webhook/src/handlers.rs: 4268
-  crates/webhook/src/identity_collision.rs: 666
-  crates/webhook/src/identity_fork.rs: 796
-  crates/webhook/src/routes.rs: 877
+  crates/webhook/src/handlers.rs: 1637
   crates/xtask/src/docs.rs: 567
   crates/xtask/src/phases.rs: 1321
-  crates/xtask/src/phases/tests.rs: 729
   crates/xtask/src/rbac.rs: 1117
-  crates/xtask/src/ui_types.rs: 584
   crates/xtask/src/wiring.rs: 517
-  crates/xtask/tests/ui_rbac.rs: 530
 
 inline_tests:
   - crates/controller/src/adoption.rs
@@ -256,8 +249,6 @@ inline_tests:
   - crates/kopia/src/selection.rs
   - crates/kopia/src/session.rs
   - crates/kopia/src/testutil.rs
-  - crates/migrate/src/kopia.rs
-  - crates/migrate/src/translate.rs
   - crates/mover/src/batch_delete.rs
   - crates/mover/src/bootstrap.rs
   - crates/mover/src/cli.rs
@@ -272,8 +263,6 @@ inline_tests:
   - crates/mover/src/serve.rs
   - crates/mover/src/status.rs
   - crates/mover/src/verify.rs
-  - crates/telemetry/src/error.rs
-  - crates/telemetry/src/lib.rs
   - crates/ui-model/src/lib.rs
   - crates/ui/src/actions/mod.rs
   - crates/ui/src/api/doctor.rs
@@ -312,16 +301,3 @@ inline_tests:
   - crates/ui/src/ops_listener.rs
   - crates/ui/src/startup.rs
   - crates/ui/src/static_files.rs
-  - crates/webhook/src/config.rs
-  - crates/webhook/src/error.rs
-  - crates/webhook/src/handlers.rs
-  - crates/webhook/src/identity_collision.rs
-  - crates/webhook/src/identity_fork.rs
-  - crates/webhook/src/identity_repo_edit.rs
-  - crates/webhook/src/referent.rs
-  - crates/webhook/src/replication_overlap.rs
-  - crates/webhook/src/routes.rs
-  - crates/webhook/src/secctx.rs
-  - crates/webhook/src/tenancy.rs
-  - crates/xtask/src/kopia_flags.rs
-  - crates/xtask/src/ui_types.rs
