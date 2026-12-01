@@ -26,7 +26,7 @@
 //!
 //! NOT asserted here, deliberately: `kubectl kopiur`-level views (`snapshot
 //! now`, `snapshots list --repository`) — the plugin flows are covered by
-//! tests/cli.rs's shard; these scenarios assert the CR fields the CLI renders.
+//! the tests/cli/ binary's shard; these scenarios assert the CR fields the CLI renders.
 //! Produced fan-out children carry NO `REPOSITORY_UID_LABEL` (only
 //! discovered/adopted/replicated rows do — verified against the mint site,
 //! `create_scheduled_backup`); per-repo addressing is the `spec.repository`
@@ -37,11 +37,9 @@
 
 #![cfg(all(unix, feature = "e2e"))]
 
-// `common` is shared by every e2e binary; from `tests/<bin>/main.rs` it sits one
-// directory up.
-#[path = "../common/mod.rs"]
-mod common;
+// The shared e2e helpers live in the library (`kopiur_e2e::common`).
 use common::*;
+use kopiur_e2e::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod steps;
+
 #[tokio::test]
 #[ignore = "requires the e2e harness + the CSI snapshot stack (mise run //crates/e2e:snapshot-stack)"]
 async fn central_backup_runs_in_the_operator_namespace_and_cleans_up() {
@@ -22,58 +24,7 @@ async fn central_backup_runs_in_the_operator_namespace_and_cleans_up() {
     let backup = "e2e-central-backup";
     let policies: Api<SnapshotPolicy> = Api::namespaced(client.clone(), WORKLOAD_NS);
     let backups: Api<Snapshot> = Api::namespaced(client.clone(), WORKLOAD_NS);
-    let _ = backups.delete(backup, &DeleteParams::default()).await;
-    wait_until(
-        "previous Snapshot gone",
-        default_timeout(),
-        poll_interval(),
-        || async { Ok(backups.get_opt(backup).await?.is_none().then_some(())) },
-    )
-    .await
-    .expect("a previous Snapshot must clear");
-    let _ = policies.delete(policy, &DeleteParams::default()).await;
-    // A retry of this test finds the previous attempt's restore objects.
-    let stale_restores: Api<Restore> = Api::namespaced(client.clone(), WORKLOAD_NS);
-    let _ = stale_restores
-        .delete("e2e-central-restore", &DeleteParams::default())
-        .await;
-    wait_until(
-        "previous Restore gone",
-        default_timeout(),
-        poll_interval(),
-        || async {
-            Ok(stale_restores
-                .get_opt("e2e-central-restore")
-                .await?
-                .is_none()
-                .then_some(()))
-        },
-    )
-    .await
-    .expect("a previous Restore must clear");
-    kopiur_e2e::pvc::delete_pvc_and_consumers(&client, WORKLOAD_NS, "e2e-central-restored")
-        .await
-        .expect("clear a previous restored PVC");
-    let _ = stale_restores
-        .delete("e2e-central-restore-new", &DeleteParams::default())
-        .await;
-    wait_until(
-        "previous target.pvc Restore gone",
-        default_timeout(),
-        poll_interval(),
-        || async {
-            Ok(stale_restores
-                .get_opt("e2e-central-restore-new")
-                .await?
-                .is_none()
-                .then_some(()))
-        },
-    )
-    .await
-    .expect("a previous Restore must clear");
-    kopiur_e2e::pvc::delete_pvc_and_consumers(&client, WORKLOAD_NS, "e2e-central-restored-new")
-        .await
-        .expect("clear a previous restored PVC");
+    steps::clear_previous_attempt(&client, &policies, &backups, policy, backup).await;
 
     csi_source_with_marker(&client, WORKLOAD_NS, src).await;
     let crepos = central_repository(&client, "e2e-central-repo", "central").await;
@@ -121,26 +72,7 @@ async fn central_backup_runs_in_the_operator_namespace_and_cleans_up() {
         .await
         .expect("the centrally executed Snapshot should Succeed");
     let status = status_json(&backups, backup).await;
-
-    // A real kopia snapshot that holds the marker file: not an empty volume,
-    // which is what a dropped cross-namespace dataSourceRef would have produced.
-    let snap_id = status["snapshot"]["kopiaSnapshotID"].as_str().unwrap_or("");
-    assert!(!snap_id.is_empty(), "no kopia snapshot id: {status}");
-    // `sizeBytes` is the snapshot's total size, so it holds on a retry of this
-    // test too, when kopia finds the marker already in the repository.
-    let stats = &status["stats"];
-    let files: i64 = ["filesNew", "filesModified", "filesUnchanged"]
-        .iter()
-        .map(|k| stats[*k].as_i64().unwrap_or(0))
-        .sum();
-    assert!(
-        files >= 1,
-        "the snapshot must contain the marker file: {status}"
-    );
-    assert!(
-        stats["sizeBytes"].as_i64().unwrap_or(0) >= MARKER.len() as i64,
-        "the snapshot must contain the marker's bytes: {status}"
-    );
+    steps::assert_snapshot_holds_marker(&status);
 
     // Verification and a pin read only the repository. Start both now, so they
     // run while the rest of the scenario does; they are checked further down.
@@ -261,52 +193,7 @@ async fn central_backup_runs_in_the_operator_namespace_and_cleans_up() {
         .expect("status.staged.pvcName")
         .to_string();
     assert_eq!(staged_pvc, format!("{job_name}-src"));
-    wait_until(
-        "central staged PVC reaped",
-        default_timeout(),
-        poll_interval(),
-        || async {
-            Ok(central_pvcs
-                .get_opt(&staged_pvc)
-                .await?
-                .is_none()
-                .then_some(()))
-        },
-    )
-    .await
-    .expect("the staged PVC should be cleaned up after the backup succeeds");
-    let snapshots = volume_snapshots(&client, WORKLOAD_NS);
-    wait_until(
-        "VolumeSnapshot reaped",
-        default_timeout(),
-        poll_interval(),
-        || async {
-            Ok(snapshots
-                .list(&ListParams::default())
-                .await?
-                .items
-                .is_empty()
-                .then_some(()))
-        },
-    )
-    .await
-    .expect("the VolumeSnapshot should be cleaned up");
-    let grants = reference_grants(&client, WORKLOAD_NS);
-    wait_until(
-        "ReferenceGrant reaped",
-        default_timeout(),
-        poll_interval(),
-        || async {
-            Ok(grants
-                .list(&ListParams::default())
-                .await?
-                .items
-                .is_empty()
-                .then_some(()))
-        },
-    )
-    .await
-    .expect("the ReferenceGrant should be cleaned up");
+    steps::wait_backup_transients_reaped(&client, &central_pvcs, &staged_pvc).await;
 
     // --- Restore, also from outside the workload namespace -------------------
     //
@@ -322,36 +209,18 @@ async fn central_backup_runs_in_the_operator_namespace_and_cleans_up() {
     restores
         .create(
             &PostParams::default(),
-            &cr(serde_json::json!({
-                "apiVersion": "kopiur.home-operations.com/v1alpha1",
-                "kind": "Restore",
-                "metadata": { "name": restore, "namespace": WORKLOAD_NS },
-                "spec": {
-                    "repository": { "kind": "ClusterRepository", "name": "e2e-central-repo" },
-                    "source": { "snapshotRef": { "name": backup } },
-                    "target": { "populator": {} },
-                },
-            })),
+            &cr(steps::central_restore_json(
+                restore,
+                backup,
+                serde_json::json!({ "populator": {} }),
+            )),
         )
         .await
         .expect("create Restore");
     workload_pvcs
         .create(
             &PostParams::default(),
-            &cr(serde_json::json!({
-                "apiVersion": "v1", "kind": "PersistentVolumeClaim",
-                "metadata": { "name": claim, "namespace": WORKLOAD_NS },
-                "spec": {
-                    "accessModes": ["ReadWriteOnce"],
-                    "storageClassName": CSI_STORAGE_CLASS,
-                    "resources": { "requests": { "storage": "64Mi" } },
-                    "dataSourceRef": {
-                        "apiGroup": "kopiur.home-operations.com",
-                        "kind": "Restore",
-                        "name": restore,
-                    },
-                },
-            })),
+            &cr(steps::claiming_pvc_json(claim, restore)),
         )
         .await
         .expect("create the claiming PVC");
@@ -375,47 +244,24 @@ async fn central_backup_runs_in_the_operator_namespace_and_cleans_up() {
     );
     let restore_uid = restore_obj.uid().unwrap();
 
-    // The restore mover never ran here, and still no Secret was copied in.
-    assert!(
-        workload_jobs
-            .list(&ListParams::default())
-            .await
-            .expect("list jobs")
-            .items
-            .is_empty(),
-        "no restore Job may be created in the workload namespace"
-    );
-    assert!(
-        workload_secrets
-            .list(&ListParams::default())
-            .await
-            .expect("list secrets")
-            .items
-            .is_empty(),
-        "no Secret may be projected into the workload namespace for the restore"
-    );
+    steps::assert_no_workload_jobs_or_secrets(
+        &workload_jobs,
+        &workload_secrets,
+        "no restore Job may be created in the workload namespace",
+        "no Secret may be projected into the workload namespace for the restore",
+    )
+    .await;
 
     // The claiming PVC holds the data that was backed up.
     let workload_pod_api: Api<Pod> = Api::namespaced(client.clone(), WORKLOAD_NS);
-    workload_pod_api
-        .create(
-            &PostParams::default(),
-            &kopiur_e2e::builders::one_shot_pod(
-                WORKLOAD_NS,
-                reader,
-                &[
-                    "sh",
-                    "-c",
-                    &format!("test \"$(cat /mnt/marker.txt)\" = '{MARKER}'"),
-                ],
-                &[(claim, "/mnt")],
-            ),
-        )
-        .await
-        .expect("create the reader pod");
-    kopiur_e2e::wait::pod_succeeded(&client, WORKLOAD_NS, reader)
-        .await
-        .expect("the restored PVC must hold the marker file");
+    steps::assert_pvc_holds_marker(
+        &client,
+        &workload_pod_api,
+        reader,
+        claim,
+        "the restored PVC must hold the marker file",
+    )
+    .await;
 
     // The prime PVC and the mover Job were in the operator namespace, marked
     // with the Restore's UID, and are gone once the volume is handed over.
@@ -467,20 +313,15 @@ async fn central_backup_runs_in_the_operator_namespace_and_cleans_up() {
     restores
         .create(
             &PostParams::default(),
-            &cr(serde_json::json!({
-                "apiVersion": "kopiur.home-operations.com/v1alpha1",
-                "kind": "Restore",
-                "metadata": { "name": new_restore, "namespace": WORKLOAD_NS },
-                "spec": {
-                    "repository": { "kind": "ClusterRepository", "name": "e2e-central-repo" },
-                    "source": { "snapshotRef": { "name": backup } },
-                    "target": { "pvc": {
-                        "name": new_pvc,
-                        "storageClassName": CSI_STORAGE_CLASS_WFFC,
-                        "capacity": "64Mi",
-                    } },
-                },
-            })),
+            &cr(steps::central_restore_json(
+                new_restore,
+                backup,
+                serde_json::json!({ "pvc": {
+                    "name": new_pvc,
+                    "storageClassName": CSI_STORAGE_CLASS_WFFC,
+                    "capacity": "64Mi",
+                } }),
+            )),
         )
         .await
         .expect("create the target.pvc Restore");
@@ -504,43 +345,21 @@ async fn central_backup_runs_in_the_operator_namespace_and_cleans_up() {
         .expect("the target PVC is created as a claim on the Restore");
     assert_eq!(claim_ref.kind, "Restore");
     assert_eq!(claim_ref.name, new_restore);
-    assert!(
-        workload_jobs
-            .list(&ListParams::default())
-            .await
-            .expect("list jobs")
-            .items
-            .is_empty(),
-        "no restore Job may be created in the workload namespace for target.pvc"
-    );
-    assert!(
-        workload_secrets
-            .list(&ListParams::default())
-            .await
-            .expect("list secrets")
-            .items
-            .is_empty(),
-        "no Secret may be projected into the workload namespace for target.pvc"
-    );
-    workload_pod_api
-        .create(
-            &PostParams::default(),
-            &kopiur_e2e::builders::one_shot_pod(
-                WORKLOAD_NS,
-                new_reader,
-                &[
-                    "sh",
-                    "-c",
-                    &format!("test \"$(cat /mnt/marker.txt)\" = '{MARKER}'"),
-                ],
-                &[(new_pvc, "/mnt")],
-            ),
-        )
-        .await
-        .expect("create the reader pod");
-    kopiur_e2e::wait::pod_succeeded(&client, WORKLOAD_NS, new_reader)
-        .await
-        .expect("the new PVC must hold the marker file");
+    steps::assert_no_workload_jobs_or_secrets(
+        &workload_jobs,
+        &workload_secrets,
+        "no restore Job may be created in the workload namespace for target.pvc",
+        "no Secret may be projected into the workload namespace for target.pvc",
+    )
+    .await;
+    steps::assert_pvc_holds_marker(
+        &client,
+        &workload_pod_api,
+        new_reader,
+        new_pvc,
+        "the new PVC must hold the marker file",
+    )
+    .await;
     let _ = workload_pod_api
         .delete(new_reader, &DeleteParams::default())
         .await;
@@ -588,21 +407,7 @@ async fn central_backup_runs_in_the_operator_namespace_and_cleans_up() {
     .expect("a central quick verify must stamp status.lastVerified");
     let policy_selector = format!("kopiur.home-operations.com/policy-uid={policy_uid}");
     let by_policy = ListParams::default().labels(&policy_selector);
-    let verify_jobs = central_jobs
-        .list(&by_policy)
-        .await
-        .expect("list verify Jobs");
-    assert!(
-        !verify_jobs.items.is_empty(),
-        "the verify Job must be in the operator namespace, labelled with the policy UID"
-    );
-    for job in &verify_jobs.items {
-        assert!(
-            job.metadata.owner_references.is_none(),
-            "a central verify Job must carry no owner reference: {:?}",
-            job.metadata.owner_references
-        );
-    }
+    steps::assert_central_verify_jobs(&central_jobs, &by_policy).await;
     wait_until(
         "Snapshot.status.pinned is recorded by a central pin",
         default_timeout(),

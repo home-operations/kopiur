@@ -8,7 +8,7 @@
 # into kind (pullPolicy: Never). The webhook is ENABLED with self-managed TLS
 # (webhook.tls.mode: self, the default): the controller mints its own serving cert
 # and injects the caBundle — no cert-manager needed in the harness. crates/e2e
-# tests/webhook.rs asserts the whole bootstrap chain end to end.
+# tests/webhook/ asserts the whole bootstrap chain end to end.
 #
 # The hostPath dirs below are seeded on the node by the mise `e2e-node-seed` task;
 # the in-cluster objects (PVCs, Secrets, MinIO) are provisioned from Rust
@@ -27,7 +27,7 @@ logging:
 
 # Feature permissions that grant the operator cluster-wide `secrets` write. Both
 # default OFF in the chart (least privilege), so the harness opts in explicitly:
-#   * credentialProjection — exercised by crates/e2e tests/credential_projection.rs
+#   * credentialProjection — exercised by crates/e2e tests/credential_projection/
 #     (backup/restore/maintenance projection). Without it those tests see the
 #     actionable 403 instead of a projected Secret.
 #   * kopiaUi — grants the `spec.server` (kopia web-UI) secret writes, so a future
@@ -82,7 +82,7 @@ extraVolumeMounts:
     mountPath: /ro-repo
 
 # Run the orphaned-object sweep (work-spec ConfigMaps + legacy projected
-# credential Secrets) on a fast cadence so crates/e2e tests/leak_cleanup.rs can
+# credential Secrets) on a fast cadence so crates/e2e tests/leak_cleanup/ can
 # observe it in-test (production defaults: 6h interval, 1h min-age). Root
 # extraEnv = controller env (chart flatten, #203).
 extraEnv:

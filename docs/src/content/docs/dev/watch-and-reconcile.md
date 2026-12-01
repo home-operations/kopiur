@@ -63,7 +63,7 @@ Keying on generation alone is the historical bug this design fixes: a Secret
 content edit bumps neither generation nor any spec field, so a _fixed_ password
 would never reopen the gate. With (2), the Secret watch fires, the gate sees a new
 `resourceVersion`, and the repository retries immediately. The e2e guard is
-`fixed_credential_secret_unsticks_failed_repository` (`crates/e2e/tests/repository_lifecycle.rs`).
+`fixed_credential_secret_unsticks_failed_repository` (`crates/e2e/tests/repository_lifecycle/`).
 
 ## Status-write discipline (don't self-trigger)
 

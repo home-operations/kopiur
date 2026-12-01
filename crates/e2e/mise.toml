@@ -359,7 +359,7 @@ helm upgrade --install kopiur deploy/helm/kopiur \\
 # CREATE/UPDATE of a kopiur kind is rejected until that settles. Gate suite
 # start on a REAL admission round-trip: server-side dry-run create of a
 # spec-valid Repository (same shape kubectl-kopiur's `doctor` probe and
-# tests/webhook.rs use) — dry-run passes through both webhooks but persists
+# tests/webhook/ use) — dry-run passes through both webhooks but persists
 # nothing, so it is safe to retry and never leaves cluster state behind.
 echo "==> waiting for webhook admission readiness (dry-run probe)"
 deadline=$(($(date +%s) + 120))

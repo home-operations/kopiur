@@ -154,7 +154,7 @@ fn policy_replace_plan_never_clears_a_list_inside_the_set() {
     // clearing, so that call stores an EMPTY list: every ignore rule silently
     // dropped. Verified against the real binary; the real-kopia guard is
     // `policy_replace_removes_rules_dropped_from_the_spec` in
-    // tests/integration_roundtrip.rs. The plan must never take that shape.
+    // tests/integration_roundtrip/. The plan must never take that shape.
     let policy = PolicyArgs {
         ignore: vec!["/a".into()],
         never_compress: vec!["*.gz".into()],

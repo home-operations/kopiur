@@ -827,7 +827,7 @@ pub enum SeedStep<'a> {
     /// `kopia maintenance set --owner me` under the identity of the most recent
     /// create/connect step — claims kopia's maintenance ownership for that
     /// identity, simulating a peer cluster's (or legacy-format) stamped owner
-    /// (M7a multi-cluster shared-repository scenarios: `tests/multi_cluster.rs`).
+    /// (M7a multi-cluster shared-repository scenarios: `tests/multi_cluster/`).
     ClaimMaintenance,
     /// `kopia snapshot delete <ids..> --delete` under the identity of the most
     /// recent create/connect step — an out-of-band prune, simulating a peer

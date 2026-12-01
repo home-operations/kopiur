@@ -255,7 +255,7 @@ pub fn validate_repository_parameters(
 
 /// kopia's own epoch floors, from `internal/epoch/epoch_manager.go` `Parameters.Validate()`
 /// and re-verified empirically against the pinned kopia 0.23.1 binary (see
-/// `crates/kopia/tests/integration_epoch_floors.rs`, which asserts every quoted error text
+/// `crates/kopia/tests/integration_epoch_floors/`, which asserts every quoted error text
 /// below against the real CLI).
 ///
 /// **Why these are admission errors and not runtime warnings** — issue #458. `kopia

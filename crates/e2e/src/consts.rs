@@ -122,7 +122,7 @@ pub const REPO_SUBPATHS: &[&str] = &[
     "unchanged-dedup",
     "unchanged-default",
     "staging-mismatch",
-    // Mass-deletion protection scenarios (crates/e2e/tests/mass_deletion.rs). Each
+    // Mass-deletion protection scenarios (crates/e2e/tests/mass_deletion/). Each
     // needs its OWN kopia repository so snapshot counts (schedule-cascade retain,
     // breaker hold/drain, retention-prune) never leak between scenarios.
     "massdel-cascade",
@@ -177,7 +177,7 @@ pub const REPO_SUBPATHS: &[&str] = &[
     // pre-exists (suspended): here the `Repository` and the `SnapshotPolicy` are
     // created MID-TEST, so the shard must start with no repository at all.
     "waitref",
-    // SnapshotReplication (issue #368, crates/e2e/tests/snapshot_replication.rs):
+    // SnapshotReplication (issue #368, crates/e2e/tests/snapshot_replication/):
     // logical fs→fs replication. Each scenario needs its OWN source AND destination
     // kopia repository so copy/prune/idempotency counts never leak between scenarios:
     // full-history + different-password dest (`srepl-src`/`srepl-dst`), coexistence
@@ -197,7 +197,7 @@ pub const REPO_SUBPATHS: &[&str] = &[
     "srepl-run-src",
     "srepl-run-dst",
     // SnapshotPolicy multi-repository fan-out (issue #368 Feature B,
-    // crates/e2e/tests/multi_repository.rs): every scenario needs TWO isolated
+    // crates/e2e/tests/multi_repository/): every scenario needs TWO isolated
     // repositories (the whole point is per-repo children/manifests), and the
     // scenarios must not share repos with each other so per-repo snapshot
     // counts (fan-out, keepLatest-per-repo, partial-progress, restore
@@ -210,7 +210,7 @@ pub const REPO_SUBPATHS: &[&str] = &[
     "mrepo-down-b",
     "mrepo-rest-a",
     "mrepo-rest-b",
-    // #380 `spec.seed` DR drill (crates/e2e/tests/seed.rs). Every one of these
+    // #380 `spec.seed` DR drill (crates/e2e/tests/seed/). Every one of these
     // is a repository the scenarios read snapshot COUNTS out of, or write into
     // for the first time, so none may be shared with another scenario:
     //   seed-primary   the pre-disaster primary (policy + a real snapshot)
@@ -249,7 +249,7 @@ pub const REPO_SUBPATHS: &[&str] = &[
     // sensitive setting there is — and any other scenario's external Snapshot
     // delete against a shared repository would trip it.
     "conc-replace",
-    // The web console e2e (tests/ui.rs). Its own repo: the browse scenarios hold a
+    // The web console e2e (tests/ui/). Its own repo: the browse scenarios hold a
     // long-lived session pod open against it, and the authorization scenarios create
     // and delete Snapshots as two different impersonated users.
     "ui",
@@ -374,7 +374,7 @@ pub const SECRET_S3_KEYS_ONLY: &str = "kopia-s3-keys-only";
 /// Repo password ONLY (no backend keys) — pair with [`SECRET_S3_KEYS_ONLY`].
 pub const SECRET_KOPIA_PW_ONLY: &str = "kopia-password-only";
 
-// --- S3→S3 replication isolation (crates/e2e/tests/replication.rs, #200) ---------
+// --- S3→S3 replication isolation (crates/e2e/tests/replication/, #200) ---------
 // Two DISJOINT, bucket-scoped MinIO users so a replication mover proves it uses the
 // DESTINATION's credentials (not the source's) for `sync-to`: the source user cannot
 // write the destination bucket, so if the KOPIUR_DEST_ remap were broken the sync-to
@@ -498,7 +498,7 @@ pub const BUCKETS: &[&str] = &[
     "kopiur-import-retain",
     "kopiur-import-refresh",
     "kopiur-import-crepo",
-    // TTL-rerun regression (crates/e2e/tests/ttl_rerun.rs): a foreign-owned
+    // TTL-rerun regression (crates/e2e/tests/ttl_rerun/): a foreign-owned
     // repository whose Maintenance must yield (and stay quiet after the yield
     // Job self-reaps).
     "kopiur-ttl-maint",
@@ -523,7 +523,7 @@ pub const BUCKETS: &[&str] = &[
     // 1s deadline; B is born under it and must never share A's kopia repository.
     "kopiur-bootstrap-deadline-a",
     "kopiur-bootstrap-deadline-b",
-    // RepositoryReplication to an S3 destination (crates/e2e/tests/replication.rs,
+    // RepositoryReplication to an S3 destination (crates/e2e/tests/replication/,
     // the #200 regression guard): a filesystem source mirrors here, so `sync-to`
     // only succeeds if the destination backend's OWN S3 credentials are injected.
     "kopiur-repl-dst",
@@ -537,7 +537,7 @@ pub const BUCKETS: &[&str] = &[
     // S3→S3 scenario's bucket-root repository broke that scenario's bootstrap.
     BUCKET_REPL_APPLY_ORDER_SRC,
     BUCKET_REPL_APPLY_ORDER_DST,
-    // Multi-cluster shared-repository scenarios (M7a, crates/e2e/tests/multi_cluster.rs):
+    // Multi-cluster shared-repository scenarios (M7a, crates/e2e/tests/multi_cluster/):
     // one isolated bucket per scenario so identity/catalog/lease state from one
     // scenario can never leak into another's counts/assertions.
     "kopiur-mc-a",
@@ -563,7 +563,7 @@ pub const BUCKETS: &[&str] = &[
     // GFS-kept snapshot and then go quiet — no discovery-Job churn, no
     // discovered-row create/delete loop (the adopt/prune/rediscover livelock).
     "kopiur-adopt-retain",
-    // Repository circuit breaker (#345, crates/e2e/tests/repo_breaker.rs): one
+    // Repository circuit breaker (#345, crates/e2e/tests/repo_breaker/): one
     // bucket per repository so the Degrade-mode breaker arc and the Alert-mode
     // opt-out ride the same MinIO outage (a broken Service selector) without
     // sharing a kopia repository with each other or any other scenario.
@@ -613,10 +613,10 @@ pub const BUCKET_PROBE_CHURN_REPO: &str = "kopiur-probe-churn-repo";
 /// Bucket for the `ClusterRepository` arm of the #273 bootstrap-Job churn guard.
 pub const BUCKET_PROBE_CHURN_CREPO: &str = "kopiur-probe-churn-crepo";
 /// Bucket for the circuit-breaker (`onFailure: Degrade`) arc of the #345 e2e
-/// (crates/e2e/tests/repo_breaker.rs).
+/// (crates/e2e/tests/repo_breaker/).
 pub const BUCKET_BREAKER_REPO: &str = "kopiur-breaker-repo";
 /// Bucket for the Alert-mode opt-out repository riding the same outage window
-/// in crates/e2e/tests/repo_breaker.rs.
+/// in crates/e2e/tests/repo_breaker/.
 pub const BUCKET_BREAKER_ALERT: &str = "kopiur-breaker-alert";
 /// Bucket for the #435 deliberate-re-initialize scenario: wiped mid-test, then
 /// re-created by an acknowledged re-initialize.

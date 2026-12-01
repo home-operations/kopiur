@@ -180,6 +180,8 @@ celerybeat.pid
 .env
 .venv
 env/
+# ...but a Rust module directory named `env` under crates/ is source, not a virtualenv.
+!crates/**/src/**/env/
 venv/
 ENV/
 env.bak/

@@ -170,7 +170,7 @@ fn restore_selection_rejects_empty_and_oversized_lists() {
 fn restore_selection_with_file_deletion_is_admitted_because_deletion_is_scoped() {
     // kopia's --delete-extra on a sub-path restore only prunes INSIDE
     // `<target>/<path>` (proven against real kopia in
-    // crates/kopia/tests/integration_roundtrip.rs), so the combination is
+    // crates/kopia/tests/integration_roundtrip/), so the combination is
     // well-defined: it mirrors each selected directory, never anything outside.
     use crate::restore::RestoreOptions;
     let spec = RestoreSpec {

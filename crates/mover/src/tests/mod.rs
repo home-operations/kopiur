@@ -20,7 +20,7 @@ mod delete_shim_tests;
 
 // --- a fake kopia binary, shared by the shim-driven test modules below ---
 //
-// Mirrors `crates/kopia/tests/fake_shim.rs`: a tiny shell script stands in
+// Mirrors `crates/kopia/tests/fake_shim/`: a tiny shell script stands in
 // for kopia so a code path is exercised through the real `KopiaClient`
 // subprocess path with no real kopia binary.
 #[cfg(unix)]

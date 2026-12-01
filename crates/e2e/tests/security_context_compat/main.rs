@@ -42,10 +42,8 @@
 // (`common::ensure_repo` + `common::repository_json`). Scenario (g) must NOT share this
 // file's common `/repo` PVC: its `moverDefaults` pins uid 1000, and a repo bootstrapped
 // by one uid poisons the shared kopia repo (0600 control files) for every 65532 sibling.
-// `common` is shared by every e2e binary; from `tests/<bin>/main.rs` it sits one
-// directory up.
-#[path = "../common/mod.rs"]
-mod common;
+// The shared e2e helpers live in the library (`kopiur_e2e::common`).
+use kopiur_e2e::common;
 
 use kube::api::{DeleteParams, PostParams};
 use kube::{Api, Client};

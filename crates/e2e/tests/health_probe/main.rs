@@ -8,7 +8,7 @@
 //! whole design is built around, and it holds under EITHER `onFailure` mode —
 //! under the default `Degrade` the same wipe instead opens the circuit breaker
 //! (`Degraded`, then terminal `Failed` once the strict re-check confirms the
-//! repository is gone); that arc is `crates/e2e/tests/repo_breaker.rs`.
+//! repository is gone); that arc is `crates/e2e/tests/repo_breaker/`.
 //!
 //! The last scenario in this file is the other half of that invariant (#435):
 //! never-recreate is right, but a wiped repository still needs a documented way

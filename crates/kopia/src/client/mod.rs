@@ -2364,7 +2364,7 @@ impl KopiaClient {
     ///
     /// kopia resolves the `<manifest id>/<path>` form itself and handles files
     /// and directories alike. Two behaviors the caller must know, both verified
-    /// against kopia 0.23.1 by `crates/kopia/tests/integration_roundtrip.rs`:
+    /// against kopia 0.23.1 by `crates/kopia/tests/integration_roundtrip/`:
     ///
     /// - a DIRECTORY restore creates any missing parent directories, but a FILE
     ///   restore does not (`open …: no such file or directory`) — so the caller
@@ -2818,7 +2818,7 @@ pub fn split_policy_scopes(mut policy: PolicyArgs) -> (PolicyArgs, Option<Policy
 /// so it is unit-testable without spawning kopia. Every `--[no-]flag` form here
 /// was smoke-tested against the pinned kopia 0.23.1 (`kopia snapshot restore
 /// --help`); the real-kopia integration test in
-/// `crates/kopia/tests/integration_roundtrip.rs` is the permanent guard that
+/// `crates/kopia/tests/integration_roundtrip/` is the permanent guard that
 /// kopia actually accepts them, not just that the argv shape looks right.
 fn restore_args(id: &str, target_dir: &str, opts: &RestoreOptions) -> Vec<String> {
     let mut args = vec![
@@ -2922,7 +2922,7 @@ fn classify_snapshot_path_probe(err: KopiaError) -> Result<SnapshotPathKind, Kop
 /// is a kingpin `--[no-]flag` tri-state (smoke-tested against the pinned
 /// kopia 0.23.1: `snapshot create --fail-fast --upload-limit-mb 100
 /// --description "smoke test"` is accepted; the real-kopia integration test
-/// in `crates/kopia/tests/integration_roundtrip.rs` is the permanent guard).
+/// in `crates/kopia/tests/integration_roundtrip/` is the permanent guard).
 /// All-default `opts` reproduces the pre-M4 argv byte-for-byte (tested).
 fn snapshot_create_args(
     source_path: &str,

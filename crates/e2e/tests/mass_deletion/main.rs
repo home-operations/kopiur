@@ -66,10 +66,8 @@
 
 #![cfg(all(unix, feature = "e2e"))]
 
-// `common` is shared by every e2e binary; from `tests/<bin>/main.rs` it sits one
-// directory up.
-#[path = "../common/mod.rs"]
-mod common;
+// The shared e2e helpers live in the library (`kopiur_e2e::common`).
+use kopiur_e2e::common;
 
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};

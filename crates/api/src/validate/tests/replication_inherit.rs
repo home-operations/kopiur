@@ -104,7 +104,7 @@ fn replication_validator_surfaces_the_inherit_rejection() {
     );
 }
 
-/// The e2e `replication_with_inherit` fixture (crates/e2e/tests/webhook.rs) must be rejected
+/// The e2e `replication_with_inherit` fixture (crates/e2e/tests/webhook/) must be rejected
 /// for EXACTLY ONE reason: the inherit field. A fixture that is invalid some other way would
 /// still be DENIED at admission, and the e2e test would pass while proving nothing.
 #[test]
@@ -134,7 +134,7 @@ mover:
     ));
 }
 
-/// The `mover` shapes the new e2e scenarios build (crates/e2e/tests/security_context_compat.rs)
+/// The `mover` shapes the new e2e scenarios build (crates/e2e/tests/security_context_compat/)
 /// must deserialize into the typed spec. The e2e harness's `cr()` helper panics at *runtime* on
 /// a bad shape, so a typo there fails inside a kind cluster minutes later, if at all — and a
 /// silently-dropped optional key (no `deny_unknown_fields`) would not fail at all. Pin them here.
