@@ -1995,13 +1995,37 @@ fn restore_stuck(
         terminal: phase.is_some_and(RestorePhase::is_terminal),
         unknown: phase.is_some_and(RestorePhase::is_unknown),
     };
+    let conditions = conditions_of(r.status.as_ref().map(|st| &st.conditions));
     classify_stuck(
         &view,
-        conditions_of(r.status.as_ref().map(|st| &st.conditions)),
+        conditions,
         GateScope::covers_restore,
-        stuck_age(&r.metadata, now),
+        repository_wait_age(conditions, now).or_else(|| stuck_age(&r.metadata, now)),
         threshold,
     )
+}
+
+/// How long a `Restore` has been waiting ON ITS REPOSITORY, when that is what
+/// it is doing: held behind a repository that is not `Ready`, or waiting to
+/// run again after its mover could not reach one. `None` otherwise. Pure.
+///
+/// Measured from when its `Ready` condition last changed, not from creation.
+/// A populator `Restore` lives as long as the PVCs that name it, so by the time
+/// an outage catches one it is usually months old; measured from creation it
+/// would be reported as stuck "for longer than the threshold" the moment the
+/// outage began, with advice about an unschedulable mover pod. A restore that
+/// has been waiting on its repository for longer than the threshold is still
+/// reported.
+fn repository_wait_age(conditions: &[Condition], now: DateTime<Utc>) -> Option<chrono::Duration> {
+    let ready = conditions
+        .iter()
+        .find(|c| c.type_ == kopiur_api::consts::READY_CONDITION)?;
+    let waiting = ready.reason == kopiur_api::consts::REPOSITORY_NOT_READY_REASON
+        || ready.reason == kopiur_api::consts::AWAITING_REPOSITORY_RETRY_REASON;
+    if !waiting {
+        return None;
+    }
+    Some(now - transition_time(ready)?)
 }
 
 /// `classify_stuck` for a `SnapshotSchedule` — gates only. Pure.
@@ -3724,6 +3748,36 @@ mod tests {
             }),
             serde_json::json!({ "phase": phase, "conditions": conditions }),
         )
+    }
+
+    /// #813: an old populator `Restore` caught by an outage is not "stuck for
+    /// months". Its wait is measured from when it began; a wait that itself
+    /// outlasts the threshold is still reported.
+    #[test]
+    fn a_restore_waiting_on_its_repository_is_aged_from_when_the_wait_began() {
+        let waiting = |reason: &str, since_minutes: i64| {
+            let mut ready = condition("Ready", "False", reason, "waiting");
+            ready["lastTransitionTime"] = ago(since_minutes).into();
+            // Created 90 days ago: a restore-on-create populator kept in Git.
+            restore_at("Pending", 90 * 24 * 60, vec![ready])
+        };
+        for reason in ["RepositoryNotReady", "AwaitingRepositoryRetry"] {
+            assert_eq!(
+                restore_stuck(&waiting(reason, 5), now(), hour()),
+                None,
+                "{reason}: five minutes into an outage is not stuck"
+            );
+            assert_eq!(
+                restore_stuck(&waiting(reason, 120), now(), hour()),
+                Some(StuckKind::Overdue),
+                "{reason}: two hours of waiting is worth reporting"
+            );
+        }
+        // Any other Pending restore is aged from creation, as before.
+        assert_eq!(
+            restore_stuck(&waiting("WaitingForSnapshot", 5), now(), hour()),
+            Some(StuckKind::Overdue)
+        );
     }
 
     fn restore_at(phase: &str, age_minutes: i64, conditions: Vec<serde_json::Value>) -> Restore {

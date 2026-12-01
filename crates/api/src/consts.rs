@@ -567,6 +567,13 @@ pub const REPOSITORIES_READY_CONDITION: &str = "RepositoriesReady";
 /// the `Snapshot` reconciler stamps on a child parked behind a not-Ready
 /// repository (one string, both surfaces; the controller re-exports it).
 pub const REPOSITORY_NOT_READY_REASON: &str = "RepositoryNotReady";
+/// A restore (or one populator claim) whose mover could not reach the
+/// repository is waiting to run again (#813).
+pub const AWAITING_REPOSITORY_RETRY_REASON: &str = "AwaitingRepositoryRetry";
+/// A restore (or one populator claim) gave up retrying after a repository
+/// outage: `repositoryRetry.maxAttempts` or `.within` was reached (#813).
+pub const REPOSITORY_RETRIES_EXHAUSTED_REASON: &str = "RepositoryRetriesExhausted";
+
 /// `reason` stamped on work held because its `Repository`/`ClusterRepository`
 /// has `spec.suspend: true` (#689): a `Snapshot`/`Restore` parked `Pending`, a
 /// `Maintenance`/`RepositoryReplication`/`SnapshotReplication` waiting, a

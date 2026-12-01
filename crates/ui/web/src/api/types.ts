@@ -67,6 +67,7 @@ export type { RestoreBody } from "./types/RestoreBody";
 export type { RestoreClaimView } from "./types/RestoreClaimView";
 export type { RestoreDetail } from "./types/RestoreDetail";
 export type { RestorePhaseView } from "./types/RestorePhaseView";
+export type { RestoreRetryView } from "./types/RestoreRetryView";
 export type { RestoreRow } from "./types/RestoreRow";
 export type { RestoreSourceBody } from "./types/RestoreSourceBody";
 export type { RestoreSourceView } from "./types/RestoreSourceView";

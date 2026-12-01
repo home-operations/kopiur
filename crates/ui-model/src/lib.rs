@@ -206,7 +206,7 @@ mod tests {
             .filter(|n| n.ends_with(".ts"))
             .count();
         assert_eq!(
-            exported, 85,
+            exported, 86,
             "expected one .ts file per wire type; add the new type's root to \
              `export_all` and bump this count deliberately. 64 -> 65 when \
              `GateSeverityView` replaced `GateHit.severity`/`GateDescriptor.severity`'s \
@@ -238,7 +238,9 @@ mod tests {
              object it found instead of only one sentence about them all; \
              83 -> 85 for `DoctorOutcomeView` and `DoctorDenialView` (#798), so \
              a check the user may not run is an outcome with typed denials \
-             instead of a `Warn` whose message the SPA searched for a marker"
+             instead of a `Warn` whose message the SPA searched for a marker; \
+             85 -> 86 for `RestoreRetryView` (#813), so a restore waiting to run \
+             again after a repository outage says when, as a time and not prose"
         );
     }
 }

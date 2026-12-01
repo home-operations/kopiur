@@ -5932,3 +5932,119 @@ fn a_direct_restore_waiting_to_retry_is_treated_as_not_yet_launched() {
         Some(std::time::Duration::from_secs(20))
     );
 }
+
+// --- review fixes on the #813 retry ------------------------------------------
+
+/// A populator's phase is the aggregate of its claims, and it reads `Pending`
+/// whenever every unsettled claim is only waiting, which now includes waiting
+/// to retry. Holding such a populator at the Restore level stopped the fan-out:
+/// a NEW claim got no record at all, which is the exact case in #813 one step
+/// later (a sibling already caught by the outage).
+#[test]
+fn a_populator_with_claim_records_is_never_held_as_a_whole() {
+    let status =
+        |v: serde_json::Value| -> kopiur_api::RestoreStatus { serde_json::from_value(v).unwrap() };
+    let waiting = status(serde_json::json!({
+        "phase": "Pending",
+        "claims": {
+            "filled": { "phase": "Populated" },
+            "caught": { "phase": "Pending", "reason": "AwaitingRepositoryRetry", "retry": { "attempts": 1 } }
+        }
+    }));
+    // The populator: its claims decide, one by one.
+    assert!(!gate_awaits_launch(Some(&waiting), true));
+    // A populator nothing has claimed yet, or with no status: the Restore-level
+    // gate still applies, exactly as before.
+    assert!(gate_awaits_launch(
+        Some(&status(serde_json::json!({ "phase": "Pending" }))),
+        true
+    ));
+    assert!(gate_awaits_launch(None, true));
+    // A direct restore is unaffected by any of this.
+    assert!(gate_awaits_launch(
+        Some(&status(serde_json::json!({ "phase": "Pending" }))),
+        false
+    ));
+    assert!(!gate_awaits_launch(
+        Some(&status(serde_json::json!({ "phase": "Restoring" }))),
+        false
+    ));
+    // A launched populator that is mid-flight was already past the gate.
+    assert!(!gate_awaits_launch(
+        Some(&status(serde_json::json!({
+            "phase": "Restoring", "claims": { "a": { "phase": "Populating" } }
+        }))),
+        true
+    ));
+}
+
+/// The prime of a retry that must start clean is deleted AFTER the status
+/// patch, and that delete can fail to land. The record says so (a retry with
+/// no prime), and the next attempt waits on it instead of reusing the old one.
+#[test]
+fn a_retry_that_dropped_its_prime_makes_the_next_attempt_wait_for_the_delete() {
+    let record = |prime: Option<&str>, retry: bool| kopiur_api::RestoreClaimStatus {
+        phase: Some(RestoreClaimPhase::Pending),
+        pvc_prime: prime.map(str::to_string),
+        retry: retry.then(|| kopiur_api::RestoreRetryStatus {
+            attempts: 1,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    assert!(prime_recreate_pending(Some(&record(None, true))));
+    // The ordinary retry keeps its prime: nothing to wait for.
+    assert!(!prime_recreate_pending(Some(&record(
+        Some("prime-u"),
+        true
+    ))));
+    // A brand-new claim has no prime yet and no retry: not this case.
+    assert!(!prime_recreate_pending(Some(&record(None, false))));
+    assert!(!prime_recreate_pending(None));
+}
+
+#[test]
+fn a_waiting_claim_keeps_the_message_it_already_has() {
+    let retry = kopiur_api::RestoreRetryStatus {
+        attempts: 1,
+        next_attempt_at: Some("2026-12-01T00:00:30+00:00".into()),
+        ..Default::default()
+    };
+    let first = repository_retry_message("populator: claiming PVC `data`", &retry, Some("nas"));
+    let waiting = kopiur_api::RestoreClaimStatus {
+        reason: Some("AwaitingRepositoryRetry".into()),
+        message: Some(first.clone()),
+        ..Default::default()
+    };
+    // A later pass that does not know the repository's name (it is derived
+    // from the source, not named in spec) must not reword the message.
+    assert_eq!(
+        carried_retry_message(
+            Some(&waiting),
+            "populator: claiming PVC `data`",
+            &retry,
+            None
+        ),
+        first
+    );
+    // A record that was re-worded by something else (the repository hold) gets
+    // the retry message back once it is waiting on the backoff again.
+    let held = kopiur_api::RestoreClaimStatus {
+        reason: Some("RepositoryNotReady".into()),
+        message: Some("waiting for repository".into()),
+        ..Default::default()
+    };
+    assert!(
+        carried_retry_message(Some(&held), "populator: claiming PVC `data`", &retry, None)
+            .contains("attempt 1 failed")
+    );
+}
+
+#[test]
+fn refusing_to_overwrite_directories_or_symlinks_also_makes_a_rerun_unsafe() {
+    for key in ["overwriteDirectories", "overwriteSymlinks"] {
+        let opts: kopiur_api::restore::RestoreOptions =
+            serde_json::from_value(serde_json::json!({ key: false })).unwrap();
+        assert!(!rerun_overwrites(Some(&opts)), "{key}");
+    }
+}

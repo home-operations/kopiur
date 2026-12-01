@@ -63,7 +63,7 @@ export function SourceTab({ detail, now }: { detail: RestoreDetail; now: Date })
 
 /** Where it writes: the target claim, how far it got, and one row per claim of a fan-out. */
 export function TargetTab({ detail, now }: { detail: RestoreDetail; now: Date }) {
-  const { row, target } = detail;
+  const { row, target, retry } = detail;
   return (
     <>
       <DrawerSection title="Where it writes" icon={HardDrive}>
@@ -84,6 +84,17 @@ export function TargetTab({ detail, now }: { detail: RestoreDetail; now: Date })
               term: "Finished",
               value: <Instant at={row.endTime} now={now} absent="still running" />,
             },
+            // Only while it is waiting to run again after a repository outage.
+            ...(retry !== null && retry !== undefined
+              ? [
+                  { term: "Failed attempts", value: String(retry.attempts) },
+                  {
+                    term: "Next attempt",
+                    value: <Instant at={retry.nextAttemptAt} now={now} absent="due now" />,
+                  },
+                  { term: "Last failure", value: retry.lastFailure ?? EMPTY_CELL },
+                ]
+              : []),
           ]}
         />
         <p className="page__section-note">

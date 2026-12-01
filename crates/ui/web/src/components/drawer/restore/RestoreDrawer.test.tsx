@@ -123,6 +123,31 @@ describe("Restore drawer", () => {
     ).toHaveTextContent("not a failure");
   });
 
+  it("says when a restore waiting on its repository will run again", async () => {
+    mockApi({
+      [PATH]: jsonResponse({
+        ...detail,
+        retry: {
+          attempts: 2,
+          nextAttemptAt: "2026-12-01T00:01:00Z",
+          lastFailure: "repository backend is unreachable",
+        },
+      }),
+    });
+    mountApp(OPEN);
+    const region = within(await openTab("Target")).getByRole("region", { name: "Where it writes" });
+    expect(region).toHaveTextContent("Failed attempts");
+    expect(region).toHaveTextContent("Next attempt");
+    expect(region).toHaveTextContent("repository backend is unreachable");
+  });
+
+  it("shows no retry facts for a restore that is not retrying", async () => {
+    mockApi({ [PATH]: jsonResponse(detail) });
+    mountApp(OPEN);
+    const region = within(await openTab("Target")).getByRole("region", { name: "Where it writes" });
+    expect(region).not.toHaveTextContent("Failed attempts");
+  });
+
   it("reports bytes and files and never a percentage", async () => {
     mockApi({ [PATH]: jsonResponse(detail) });
     mountApp(OPEN);

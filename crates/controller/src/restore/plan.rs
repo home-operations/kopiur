@@ -2640,7 +2640,53 @@ pub(super) fn rerun_overwrites(options: Option<&kopiur_api::restore::RestoreOpti
     let Some(o) = options else {
         return true;
     };
-    o.skip_existing != Some(true) && o.overwrite_files != Some(false)
+    // Any of these makes kopia keep (or refuse) something a failed run left.
+    o.skip_existing != Some(true)
+        && o.overwrite_files != Some(false)
+        && o.overwrite_directories != Some(false)
+        && o.overwrite_symlinks != Some(false)
+}
+
+/// Whether the Restore-LEVEL repository gate applies: the restore has not
+/// launched, and it is not a populator that already has claim records. Pure.
+///
+/// A populator's phase is the aggregate of its claims, and that aggregate
+/// reads `Pending` whenever every unsettled claim is merely waiting, which
+/// since #813 includes waiting to retry. Holding such a populator as a whole
+/// would stop the fan-out, so a NEW claim would get no record at all and an
+/// unrelated sibling could not be finished. Once a populator has claim
+/// records, each claim's own hold ([`claim_repository_hold`]) decides.
+pub(super) fn gate_awaits_launch(
+    status: Option<&kopiur_api::RestoreStatus>,
+    serves_claims: bool,
+) -> bool {
+    let has_claims = status.is_some_and(|s| !s.claims.is_empty());
+    restore_awaiting_launch(status.and_then(|s| s.phase.as_ref())) && !(serves_claims && has_claims)
+}
+
+/// Whether this claim's prime PVC must be deleted before the next attempt: a
+/// retry was recorded with the prime dropped from the record, which only the
+/// "may hold partial data a re-run would keep" case does. Pure.
+///
+/// The delete itself is issued after the status patch and can fail to land
+/// (or the controller can restart in between). This is what makes the next
+/// attempt check, instead of writing into the old prime.
+pub(super) fn prime_recreate_pending(prev: Option<&RestoreClaimStatus>) -> bool {
+    prev.is_some_and(|p| p.retry.is_some() && p.pvc_prime.is_none())
+}
+
+/// The message for a claim that is still waiting to retry: the one already on
+/// its record, so it does not change between passes. Recomputed only when the
+/// record does not carry one. Pure.
+pub(super) fn carried_retry_message(
+    prev: Option<&RestoreClaimStatus>,
+    subject: &str,
+    retry: &kopiur_api::RestoreRetryStatus,
+    repository: Option<&str>,
+) -> String {
+    prev.filter(|p| p.reason.as_deref() == Some(crate::consts::AWAITING_REPOSITORY_RETRY_REASON))
+        .and_then(|p| p.message.clone())
+        .unwrap_or_else(|| repository_retry_message(subject, retry, repository))
 }
 
 /// The [`DirtyTarget`] of a populator claim: its prime PVC is ours to recreate.

@@ -1042,9 +1042,29 @@ pub struct RestoreDetail {
     /// Failure detail, present when the run failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<FailureView>,
+    /// `status.retry` — present while a direct restore is waiting to run again
+    /// after its mover could not reach the repository. A populator restore
+    /// reports the same per claim, in that claim's message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<RestoreRetryView>,
     /// Last lines of the mover Job's log, redacted. Empty when the run wrote
     /// none.
     pub log_tail: Vec<String>,
+}
+
+/// A restore waiting to run again after a repository outage.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RestoreRetryView {
+    /// Failed attempts so far.
+    pub attempts: u32,
+    /// RFC3339 time of the next attempt; absent once it is due.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_attempt_at: Option<String>,
+    /// Why the last attempt failed, in one line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_failure: Option<String>,
 }
 
 /// `Restore.status.resolved` — the source pinned at admission.
