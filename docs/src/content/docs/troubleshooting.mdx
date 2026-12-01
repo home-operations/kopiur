@@ -453,6 +453,22 @@ While the VolumeSnapshot is still becoming `readyToUse` inside the staging deadl
 
 A staged backup that stays `Pending` with a `Pending` staged PVC (`<name>-src`) is usually a `WaitForFirstConsumer` class, which is normal because it binds when the mover starts. For `Clone`, it can be a driver that cannot clone the volume, and `kubectl describe pvc <name>-src` shows the driver event. Staged objects are auto-cleaned when the backup finishes. Full guide: **[Copy methods](/copy-methods/)**.
 
+### The staged PVC (`<name>-src`) stays for a while after the backup finished
+
+Kopiur deletes the staged PVC only once its volume is detached, that is, once no `VolumeAttachment` names its PV. A CSI provisioner refuses to delete a volume that is still attached and logs a `VolumeFailedDelete` Warning on the PV for every attempt, so deleting earlier left a few of those after each backup.
+
+The wait is normally a few seconds. While it lasts the PVC carries the annotation `kopiur.home-operations.com/detach-wait-started`. After 2 minutes Kopiur deletes the PVC anyway and logs one warning that names the PV. If you see that warning, or `VolumeFailedDelete` events keep coming, the volume is not detaching. Find what still holds it:
+
+```console
+$ kubectl get volumeattachment | grep <pv-name>
+```
+
+Then check the CSI driver's attacher. An install that watches only some namespaces cannot read `VolumeAttachment`s, so it does not wait.
+
+### `FailedAttachVolume` on the mover pod while the staged volume is still being copied
+
+Some drivers report the staged PVC as `Bound` before the data is in it. Longhorn does this while it clones the snapshot, and the mover pod then gets a `FailedAttachVolume` event such as `volume ... is not ready for workloads`. Kubernetes exposes nothing past `Bound` that Kopiur could wait on. The kubelet retries the attach until the copy is done and the backup then runs. No fix is needed, and Kopiur does not fail the run for it.
+
 ## `Snapshot` stuck `Terminating` on the cleanup finalizer
 
 The CR won't go away, and `metadata.finalizers` still lists `kopiur.home-operations.com/snapshot-cleanup`:

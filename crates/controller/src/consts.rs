@@ -926,3 +926,12 @@ pub const ENABLE_SCHEDULE_CASCADE_ACTION: &str = "EnableScheduleCascade";
 /// Event `action` for `SnapshotRetainedOnPolicyDelete`: opt into cascading
 /// deletes by setting the policy's `spec.deletion.onPolicyDelete: Delete`.
 pub const ENABLE_POLICY_CASCADE_ACTION: &str = "EnablePolicyCascade";
+
+/// Annotation (RFC 3339 time) on a PVC whose deletion is waiting for its CSI
+/// detach: when the wait began. The deadline of the wait is counted from it
+/// ([`DETACH_WAIT_WINDOW_SECS`]), so it survives a controller restart.
+pub const DETACH_WAIT_STARTED_ANNOTATION: &str = "kopiur.home-operations.com/detach-wait-started";
+/// How long the deletion of a PVC waits for the `VolumeAttachment` of its PV to
+/// go. Past this, the PVC is deleted anyway and the CSI provisioner's own
+/// retry is left to settle it.
+pub const DETACH_WAIT_WINDOW_SECS: i64 = 120;

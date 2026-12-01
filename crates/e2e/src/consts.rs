@@ -98,6 +98,7 @@ pub const REPO_SUBPATHS: &[&str] = &[
     "copymethod",
     "copymethod-csi",
     "copymethod-explicit",
+    "copymethod-detach",
     "idxhealth",
     // #258: two scenarios, each needing its OWN kopia repository — the first MUTATES
     // epoch params, so sharing one repo would leak that into the defaults assertion.

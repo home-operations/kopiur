@@ -430,7 +430,8 @@ pub struct Retirement {
     /// Claims whose delete was accepted.
     pub deleted: usize,
     /// Claims that are retired and still kept: their grace period is not over,
-    /// or a Job that mounts them is not finished. The caller comes back later.
+    /// a Job that mounts them is not finished, or their volume is still
+    /// attached. The caller comes back later.
     pub waiting: usize,
 }
 
@@ -450,7 +451,8 @@ pub struct Retirement {
 /// 3. **Delete it once no unfinished Job mounts it** ([`claim_has_a_job`]),
 ///    together with the pods of the finished Jobs that mounted it
 ///    ([`release_claim`]): Kubernetes keeps a PVC while any pod object
-///    references it.
+///    references it. A claim whose volume is still attached waits for the
+///    detach first ([`io::claim_detach_gate`]).
 ///
 /// The test is about the claim, not about the `Snapshot`s of its policy: a
 /// `Snapshot` can reference a policy of another namespace without the policy
@@ -495,6 +497,17 @@ pub async fn retire_and_delete(
             continue;
         }
         release_claim(client, &namespace, &finished_jobs_of_claim(jobs, &claim)).await?;
+        // No unfinished Job mounts the claim, so nothing starts another pod on
+        // it. Its volume is detached only after the pods above are gone, and a
+        // PV released before that makes the CSI provisioner log
+        // `VolumeFailedDelete` (#784).
+        match io::claim_detach_gate(client, api, pvc, now).await {
+            io::DetachWait::Wait => {
+                outcome.waiting += 1;
+                continue;
+            }
+            io::DetachWait::DeleteNow | io::DetachWait::TimedOut { .. } => {}
+        }
         if delete_claim(api, pvc).await? {
             outcome.deleted += 1;
         }

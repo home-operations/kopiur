@@ -27,6 +27,7 @@ use kube::api::ListParams;
 
 use kopiur_api::common::SourceColocationMode;
 
+use super::detach::{AttachmentList, AttachmentListRead};
 use crate::error::{Error, Result};
 use crate::jobs::HOSTNAME_LABEL;
 
@@ -315,21 +316,22 @@ pub async fn resolve_source_colocation(
         // contract — co-location there relies on the consuming-pod lookup
         // above) instead of wedging the whole reconcile.
         if node.is_none() {
-            match Api::<VolumeAttachment>::all(client.clone())
-                .list(&ListParams::default())
+            // A consistent read, unlike the detach wait's: a stale answer
+            // here pins the mover to the wrong node.
+            match super::detach::list_volume_attachments(client, AttachmentListRead::Consistent)
                 .await
+                .map_err(Error::Kube)?
             {
-                Ok(attachments) => {
-                    node = attached_node_from_list(&attachments.items, &pv_name);
+                AttachmentList::Listed(attachments) => {
+                    node = attached_node_from_list(&attachments, &pv_name);
                 }
-                Err(kube::Error::Api(e)) if e.code == 403 => {
+                AttachmentList::Forbidden => {
                     tracing::debug!(
                         pv = %pv_name,
                         "cannot list VolumeAttachments (namespaced install); using the \
                          consuming pod to find the node"
                     );
                 }
-                Err(e) => return Err(Error::Kube(e)),
             }
         }
     }
