@@ -2973,9 +2973,11 @@ pub(super) enum RetryEligibility {
 ///   such record and is never re-run: its target PVC may hold newer data by now.
 /// - Not a failure this operator declared final for another reason
 ///   (`MoverPodWedged`, or retries already exhausted).
-/// - The mover's failure block reads as a repository outage and the policy
-///   allows another attempt. This is the optimistic reading (one pod, uid not
-///   yet known); the driver repeats the decision against the live Job.
+/// - The mover's failure block reads as a repository outage and retries are
+///   on. That includes an outage that just used up the last attempt: the
+///   driver is what records it as exhausted. This is the optimistic reading
+///   (one pod, uid not yet known); the driver repeats the decision against the
+///   live Job.
 pub(super) fn direct_retry_eligibility(
     restore: &Restore,
     now: chrono::DateTime<chrono::Utc>,
@@ -3017,9 +3019,14 @@ pub(super) fn direct_retry_eligibility(
         Some(retry),
         now,
     ) {
-        MoverFailureDisposition::Retry { .. } => RetryEligibility::Eligible,
-        MoverFailureDisposition::Terminal
-        | MoverFailureDisposition::Exhausted { .. }
-        | MoverFailureDisposition::AlreadyCounted => RetryEligibility::NotEligible,
+        // `Exhausted` goes to the driver too: it is the driver that records
+        // the restore as `RepositoryRetriesExhausted`, after which the reason
+        // check above keeps it out for good.
+        MoverFailureDisposition::Retry { .. } | MoverFailureDisposition::Exhausted { .. } => {
+            RetryEligibility::Eligible
+        }
+        MoverFailureDisposition::Terminal | MoverFailureDisposition::AlreadyCounted => {
+            RetryEligibility::NotEligible
+        }
     }
 }

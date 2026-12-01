@@ -451,9 +451,12 @@ jobs:
           # selector to a non-matching label mid-test, taking the S3 backend down
           # for the whole cluster until the scenario heals it — no other binary
           # may race that outage, so this shard owns its cluster.
+          # It also carries the #813 restore scenarios, which ride the same
+          # outage window and need a populator-aware CSI class.
           - shard: repo-breaker
             bins: "repo_breaker"
             backends: true
+            csi: true
           # Per-repository mover-Job concurrency (spec.concurrency.maxConcurrentJobs
           # + the KOPIUR_MAX_CONCURRENT_JOBS backstop). Own shard for two
           # independent reasons: every scenario swaps the operator's

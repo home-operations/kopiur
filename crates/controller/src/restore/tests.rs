@@ -5802,13 +5802,17 @@ fn a_failed_direct_restore_is_looked_at_again_only_when_armed_and_out_by_an_outa
         ),
         RetryEligibility::NotEligible
     );
+    // The failure that uses up the last attempt still goes to the driver: it
+    // is the driver that records `RepositoryRetriesExhausted` (and that reason,
+    // tested above, is what then keeps the restore out for good). Falling
+    // through here would leave it labelled a plain `MoverJobFailed`.
     assert_eq!(
         eligible(
             serde_json::json!({ "policy": { "repositoryRetry": { "maxAttempts": 3 } } }),
             failed()
         ),
-        RetryEligibility::NotEligible,
-        "the third failure reaches maxAttempts: 3"
+        RetryEligibility::Eligible,
+        "the third failure reaches maxAttempts: 3, and the driver must record that"
     );
     assert_eq!(
         eligible(

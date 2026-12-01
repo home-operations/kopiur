@@ -1,0 +1,66 @@
+# Example 50 — what a Restore does when its repository is unreachable.
+#
+# A restore's mover connects to the repository first. If the backend is down
+# (an outage, a network cut, a NAS that is rebooting), that connect fails. By
+# default the Restore does NOT fail for good: it goes back to `Pending`, waits,
+# and runs again once the repository is `Ready`. You do nothing.
+#
+# This file shows the two settings that change that, on `spec.policy`
+# (crates/api/src/restore.rs, `RestorePolicy`):
+#
+#   onRepositoryUnavailable   Retry (the default) | Fail
+#   repositoryRetry           limits and pacing for Retry; every field optional
+#
+# Both Restores below read the newest snapshot of the `app-data` SnapshotPolicy
+# from the same namespace. Apply ONE of them.
+---
+# region retry-with-limits
+# A restore-on-create populator that keeps trying, but not forever.
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Restore
+metadata:
+  name: app-data-restore
+  namespace: app
+spec:
+  source:
+    fromPolicy:
+      name: app-data
+  # A PVC claims this Restore with `spec.dataSourceRef`; see example 05.
+  target:
+    populator: {}
+  policy:
+    # The default, written out. The other value is `Fail`.
+    onRepositoryUnavailable: Retry
+    repositoryRetry:
+      # Give up after this many failed attempts. Leave it out for no cap.
+      maxAttempts: 20
+      # Give up this long after the FIRST failed attempt. Leave it out for no
+      # time limit.
+      within: 6h
+      # How long to wait between attempts: `initial` after the first failure,
+      # doubling each time, never more than `max`. These are the defaults.
+      backoff:
+        initial: 30s
+        max: 10m
+# endregion retry-with-limits
+---
+# region fail-fast
+# A one-off restore into an existing PVC that should fail at once, so a human
+# or a pipeline sees it and decides what to do.
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Restore
+metadata:
+  name: app-data-restore-once
+  namespace: app
+spec:
+  source:
+    fromPolicy:
+      name: app-data
+  target:
+    pvcRef:
+      name: app-data
+  policy:
+    # A failed connect is final, as it was before retries existed. Do not set
+    # `repositoryRetry` with this: the webhook rejects the combination.
+    onRepositoryUnavailable: Fail
+# endregion fail-fast
