@@ -37,38 +37,27 @@ files:
   crates/cli/src/cmd/browse/mod.rs: 682
   crates/cli/src/cmd/logs.rs: 534
   crates/cli/src/cmd/migrate/mod.rs: 1033
-  crates/controller/src/adoption.rs: 1654
-  crates/controller/src/browse_session.rs: 680
-  crates/controller/src/cache.rs: 1280
+  crates/controller/src/adoption.rs: 521
+  crates/controller/src/cache.rs: 598
   crates/controller/src/cache_sweep.rs: 809
-  crates/controller/src/cache_sweep/tests.rs: 921
-  crates/controller/src/catalog.rs: 4903
-  crates/controller/src/cluster_repository.rs: 3141
-  crates/controller/src/config.rs: 1930
+  crates/controller/src/catalog.rs: 2090
+  crates/controller/src/cluster_repository.rs: 2944
+  crates/controller/src/config.rs: 1133
   crates/controller/src/consts.rs: 951
-  crates/controller/src/context.rs: 602
   crates/controller/src/controllers.rs: 944
-  crates/controller/src/error.rs: 876
-  crates/controller/src/health.rs: 3960
-  crates/controller/src/hooks.rs: 679
-  crates/controller/src/io/cache_pvc_tests.rs: 1099
-  crates/controller/src/io/cached.rs: 1479
-  crates/controller/src/io/central.rs: 2546
-  crates/controller/src/io/colocation.rs: 841
-  crates/controller/src/io/creds.rs: 1493
-  crates/controller/src/io/detach.rs: 747
+  crates/controller/src/health.rs: 1786
+  crates/controller/src/io/cached.rs: 552
+  crates/controller/src/io/central.rs: 1480
+  crates/controller/src/io/creds.rs: 958
   crates/controller/src/io/events.rs: 1632
   crates/controller/src/io/group_staging.rs: 969
-  crates/controller/src/io/maintenance.rs: 1006
-  crates/controller/src/io/mover.rs: 3130
-  crates/controller/src/io/repo.rs: 1253
-  crates/controller/src/io/staging.rs: 3343
-  crates/controller/src/io/tests.rs: 5819
-  crates/controller/src/kube_metrics.rs: 538
-  crates/controller/src/leader.rs: 1565
+  crates/controller/src/io/maintenance.rs: 697
+  crates/controller/src/io/mover.rs: 2755
+  crates/controller/src/io/repo.rs: 971
+  crates/controller/src/io/staging.rs: 2236
+  crates/controller/src/leader.rs: 821
   crates/controller/src/maintenance/mod.rs: 1392
-  crates/controller/src/maintenance/tests.rs: 935
-  crates/controller/src/metrics.rs: 4323
+  crates/controller/src/metrics.rs: 2400
   crates/controller/src/pool.rs: 2473
   crates/controller/src/replication_run.rs: 1520
   crates/controller/src/repo_seed.rs: 2269
@@ -180,29 +169,6 @@ files:
   crates/xtask/src/wiring.rs: 517
 
 inline_tests:
-  - crates/controller/src/adoption.rs
-  - crates/controller/src/browse_session.rs
-  - crates/controller/src/cache.rs
-  - crates/controller/src/catalog.rs
-  - crates/controller/src/cluster_repository.rs
-  - crates/controller/src/config.rs
-  - crates/controller/src/context.rs
-  - crates/controller/src/error.rs
-  - crates/controller/src/failure.rs
-  - crates/controller/src/health.rs
-  - crates/controller/src/hooks.rs
-  - crates/controller/src/io/cached.rs
-  - crates/controller/src/io/central.rs
-  - crates/controller/src/io/colocation.rs
-  - crates/controller/src/io/creds.rs
-  - crates/controller/src/io/detach.rs
-  - crates/controller/src/io/maintenance.rs
-  - crates/controller/src/io/mover.rs
-  - crates/controller/src/io/repo.rs
-  - crates/controller/src/io/staging.rs
-  - crates/controller/src/kube_metrics.rs
-  - crates/controller/src/leader.rs
-  - crates/controller/src/metrics.rs
   - crates/controller/src/naming.rs
   - crates/controller/src/pool.rs
   - crates/controller/src/replication_run.rs
