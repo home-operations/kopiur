@@ -77,25 +77,10 @@ files:
   crates/controller/src/sweep.rs: 1160
   crates/controller/src/verification.rs: 1740
   crates/controller/src/watch.rs: 871
-  crates/e2e/src/builders.rs: 1531
-  crates/e2e/src/consts.rs: 1048
-  crates/e2e/src/lib.rs: 558
-  crates/e2e/src/slow_mover.rs: 748
+  crates/e2e/src/builders.rs: 1082
+  crates/e2e/src/consts.rs: 864
+  crates/e2e/src/slow_mover.rs: 599
   crates/e2e/src/world.rs: 691
-  crates/e2e/tests/adoption.rs: 2052
-  crates/e2e/tests/apiserver_flap.rs: 506
-  crates/e2e/tests/central_execution.rs: 2232
-  crates/e2e/tests/cli.rs: 2475
-  crates/e2e/tests/common/mod.rs: 1100
-  crates/e2e/tests/concurrency.rs: 1668
-  crates/e2e/tests/copy_methods.rs: 875
-  crates/e2e/tests/credential_projection.rs: 1521
-  crates/e2e/tests/health_probe.rs: 926
-  crates/e2e/tests/hooks.rs: 631
-  crates/e2e/tests/import.rs: 847
-  crates/e2e/tests/inherit_hold.rs: 681
-  crates/e2e/tests/leak_cleanup.rs: 787
-  crates/e2e/tests/lifecycle.rs: 3284
   crates/kopia/src/client/mod.rs: 3284
   crates/kopia/src/error.rs: 564
   crates/kopia/src/model.rs: 1071
@@ -156,12 +141,6 @@ files:
   crates/xtask/src/wiring.rs: 517
 
 inline_tests:
-  - crates/e2e/src/builders.rs
-  - crates/e2e/src/consts.rs
-  - crates/e2e/src/lib.rs
-  - crates/e2e/src/pvc.rs
-  - crates/e2e/src/slow_mover.rs
-  - crates/e2e/src/wait.rs
   - crates/ui-model/src/lib.rs
   - crates/ui/src/actions/mod.rs
   - crates/ui/src/api/doctor.rs
