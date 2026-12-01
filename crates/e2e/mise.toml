@@ -67,7 +67,7 @@ if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
   # tear it down (force-reaping the node container) and recreate so a bad cluster self-heals.
   # The feature gates of kind-config.yaml are set when the cluster is created and
   # cannot be added to a running one. A healthy cluster from before that file
-  # existed lacks them, and tests/central_execution.rs would then fail on a
+  # existed lacks them, and tests/central_execution/ would then fail on a
   # dropped cross-namespace dataSourceRef. Treat it as a cluster to recreate.
   if kind export kubeconfig --name "$CLUSTER" --kubeconfig "$KUBECONFIG" >/dev/null 2>&1 \\
      && kubectl --kubeconfig "$KUBECONFIG" get --raw=/healthz >/dev/null 2>&1 \\
@@ -268,7 +268,7 @@ preload registry.k8s.io/sig-storage/livenessprobe:v2.20.0
 echo "==> applying snapshot CRDs from the chart + waiting for establishment"
 helm show crds "$CHART" > "$CHART_DIR/snapshot-crds.yaml"
 kubectl apply -f "$CHART_DIR/snapshot-crds.yaml"
-# The ReferenceGrant CRD, for cross-namespace data sources (tests/central_execution.rs).
+# The ReferenceGrant CRD, for cross-namespace data sources (tests/central_execution/).
 kubectl apply -f "$MANIFESTS/gateway-api/gateway.networking.k8s.io_referencegrants.yaml"
 kubectl wait --for=condition=established --timeout=60s \\
   crd/volumesnapshotclasses.snapshot.storage.k8s.io \\
@@ -283,7 +283,7 @@ echo "==> installing snapshot-controller from the pinned chart"
 helm upgrade --install snapshot-controller "$CHART" --namespace kube-system \\
   --skip-crds --set controller.verbosity=5 --wait --timeout=150s
 
-# tests/central_execution.rs needs the CrossNamespaceVolumeDataSource gate on the
+# tests/central_execution/ needs the CrossNamespaceVolumeDataSource gate on the
 # csi-provisioner sidecar. vendir fetches the upstream plugin manifest unchanged, so
 # the gate is added to a copy. With the gate on, the provisioner syncs a
 # ReferenceGrant informer at startup: the CRD above and the RBAC fixture below must
@@ -623,7 +623,7 @@ if [ -n "${KOPIUR_E2E_ARCHIVE:-}" ]; then
 fi
 BINS=""
 for b in ${KOPIUR_E2E_BINS:-}; do BINS="$BINS --test $b"; done
-# The CLI e2e (tests/cli.rs) runs the compiled plugin binary (`kopiur`) as a
+# The CLI e2e (tests/cli/) runs the compiled plugin binary (`kopiur`) as a
 # subprocess; build it here so the tests never race a stale/missing binary.
 echo "==> building kopiur CLI (e2e subject)"
 cargo build -p kopiur-cli --locked

@@ -229,7 +229,7 @@ pub const REPO_SUBPATHS: &[&str] = &[
     "seed-mig-dst",
     "seed-empty-src",
     "seed-empty-dst",
-    // Per-repository mover-Job concurrency (crates/e2e/tests/concurrency.rs).
+    // Per-repository mover-Job concurrency (crates/e2e/tests/concurrency/).
     // Every scenario asserts an INVARIANT over the live mover Jobs against ONE
     // repository, so no two may share a repo — a neighbour's mover in the same
     // pool would either break the "never two live" assertion or (worse) fill
@@ -441,10 +441,10 @@ pub const MC_IMAGE: &str = "docker.io/pgsty/mc:RELEASE.2026-09-13T00-00-00Z@sha2
 /// Buckets the bucket-creator Pod ensures (idempotent `mc mb --ignore-existing`).
 pub const BUCKETS: &[&str] = &[
     "kopiur",
-    // kubectl-kopiur plugin e2e (crates/e2e/tests/cli.rs).
+    // kubectl-kopiur plugin e2e (crates/e2e/tests/cli/).
     "kopiur-cli",
     // `migrate volsync` fork-kopia adoption: a foreign-seeded repository the
-    // translated Repository adopts in place (crates/e2e/tests/cli.rs).
+    // translated Repository adopts in place (crates/e2e/tests/cli/).
     "kopiur-vsk",
     "kopiur-guard",
     // Cluster-scoped safe-create guard: initialized once, then a wrong-password
@@ -479,20 +479,20 @@ pub const BUCKETS: &[&str] = &[
     "kopiur-rclone",
     // Repository for the NFS-*source* scenario (the source is NFS; the repo is S3).
     "kopiur-nfssrc",
-    // kopia web-UI server scenario (crates/e2e/tests/lifecycle.rs): an S3-backed
+    // kopia web-UI server scenario (crates/e2e/tests/lifecycle/): an S3-backed
     // Repository with `spec.server` whose embedded UI is GETted via the apiserver
     // Service proxy.
     "kopiur-server-ui",
-    // Read-only web-UI server scenario (crates/e2e/tests/lifecycle.rs,
+    // Read-only web-UI server scenario (crates/e2e/tests/lifecycle/,
     // `server_read_only_ui_connects_read_only`): a distinct bucket so the
     // read-only and read-write server fixtures don't collide.
     "kopiur-server-ui-ro",
     // #416: ClusterRepository web-UI server with SPLIT password/backend Secrets
     // and `spec.server.namespace` set to a fresh namespace — proves the operator
     // mirrors EACH credential Secret next to the server and mints the mover SA
-    // there (crates/e2e/tests/lifecycle.rs).
+    // there (crates/e2e/tests/lifecycle/).
     "kopiur-crepo-server",
-    // Foreign-repo import scenarios (crates/e2e/tests/import.rs): repositories +
+    // Foreign-repo import scenarios (crates/e2e/tests/import/): repositories +
     // snapshots created by RAW kopia (the seeder pod), then adopted by kopiur.
     "kopiur-import",
     "kopiur-import-retain",
@@ -507,12 +507,12 @@ pub const BUCKETS: &[&str] = &[
     // (`auth.workloadIdentity`) round-trips through kopia's ambient credential
     // chain — the empty `--access-key=` flags resolve to anonymous in kind.
     WI_BUCKET,
-    // Backend health probe (crates/e2e/tests/health_probe.rs): a dedicated bucket
+    // Backend health probe (crates/e2e/tests/health_probe/): a dedicated bucket
     // that the test WIPES out-of-band after the Repository is Ready, to prove the
     // opt-in probe raises RepositoryVanished without recreating. Isolated so the
     // wipe can't clobber another scenario's repository.
     "kopiur-health-probe",
-    // #273 bootstrap-Job churn guards (crates/e2e/tests/health_probe.rs). One bucket
+    // #273 bootstrap-Job churn guards (crates/e2e/tests/health_probe/). One bucket
     // per kind so the `Repository` and `ClusterRepository` guards never share a kopia
     // repository — and so neither can be clobbered by the wipe scenario above, whose
     // in-binary ordering is not guaranteed.
@@ -551,13 +551,13 @@ pub const BUCKETS: &[&str] = &[
     // (crates/e2e/tests/catalog_window.rs): its own bucket so the peer seeder's
     // snapshot counts are exact.
     "kopiur-catalog-window",
-    // ClusterRepository cross-namespace adoption (M8, crates/e2e/tests/adoption.rs,
+    // ClusterRepository cross-namespace adoption (M8, crates/e2e/tests/adoption/,
     // `cluster_repository_adoption_cross_namespace`): a foreign-seeded snapshot whose
     // identity hostname places its discovered row in the WORKLOAD namespace while the
     // adopting SnapshotPolicy lives in the OPERATOR namespace — the cluster-wide-LIST
     // adoption guard.
     "kopiur-adopt-crepo",
-    // Retain-policy adoption convergence (crates/e2e/tests/adoption.rs,
+    // Retain-policy adoption convergence (crates/e2e/tests/adoption/,
     // `retain_policy_adoption_converges_without_job_churn`): a Retain +
     // keepLatest:1 policy over pre-seeded foreign history must adopt ONLY the
     // GFS-kept snapshot and then go quiet — no discovery-Job churn, no
@@ -569,7 +569,7 @@ pub const BUCKETS: &[&str] = &[
     // sharing a kopia repository with each other or any other scenario.
     BUCKET_BREAKER_REPO,
     BUCKET_BREAKER_ALERT,
-    // Deliberate re-initialize after a wipe (#435, crates/e2e/tests/health_probe.rs,
+    // Deliberate re-initialize after a wipe (#435, crates/e2e/tests/health_probe/,
     // `degrade_mode_wipe_escalates_to_reinitialize_blocked_and_ack_recreates`): the
     // scenario EMPTIES this bucket mid-test and then lets the ack re-create a
     // repository in it, so it must be isolated from every other scenario.
@@ -807,7 +807,7 @@ pub const NFS_REPO_PATH: &str = "/repo";
 /// group-restricted [`NFS_GROUP_REPO_PATH`] sibling and fail `permission denied`.
 pub const NFS_SOURCE_PATH: &str = "/source";
 
-// --- foreign-repo seeder (tests/import.rs) --------------------------------------
+// --- foreign-repo seeder (tests/import/) --------------------------------------
 /// The locally-built mover image (loaded into kind by `images-load`). The import
 /// e2e re-uses it to run RAW `kopia` against MinIO — creating a repository and
 /// snapshots OUTSIDE kopiur, under foreign identities — because it ships the
@@ -861,188 +861,4 @@ pub const MOVER_UID: i64 = 65532;
 pub const FIELD_MANAGER: &str = "kopiur-e2e";
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// [`REPO_SUBPATHS`] and the `node-seed` mise task must list exactly the
-    /// same directories.
-    ///
-    /// This pairing has bitten this repo repeatedly, and it fails in the worst
-    /// possible way: a scenario adds a subpath to the Rust list only, the PVC
-    /// binds to a hostPath directory that was never created, and the mover's
-    /// failure looks like a kopia/permissions problem several minutes into a
-    /// CI-only run. The reverse (a stale entry in the shell loop) is harmless
-    /// but rots. Neither is caught by anything else, so it is caught here — in
-    /// the hermetic suite, seconds after the edit.
-    #[test]
-    fn every_repo_subpath_is_seeded_by_the_node_seed_task() {
-        // CARGO_MANIFEST_DIR = crates/e2e; mise.toml is the crate's own.
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mise.toml");
-        let toml = std::fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("crates/e2e/mise.toml must be readable: {e}"));
-        // The one `for s in <subpaths>; do` loop in the node-seed task. Matched
-        // on the loop variable rather than the task name so a reformat of the
-        // surrounding script cannot make this test silently vacuous.
-        let seeded: Vec<&str> = toml
-            .lines()
-            .find_map(|l| {
-                let rest = l.trim().strip_prefix("for s in ")?;
-                rest.split_once("; do").map(|(list, _)| list)
-            })
-            .unwrap_or_else(|| {
-                panic!("crates/e2e/mise.toml no longer has a `for s in ...; do` node-seed loop")
-            })
-            .split_whitespace()
-            .collect();
-
-        let in_rust: std::collections::BTreeSet<&str> = REPO_SUBPATHS.iter().copied().collect();
-        let in_mise: std::collections::BTreeSet<&str> = seeded.iter().copied().collect();
-        let missing: Vec<&&str> = in_rust.difference(&in_mise).collect();
-        let extra: Vec<&&str> = in_mise.difference(&in_rust).collect();
-        assert!(
-            missing.is_empty(),
-            "REPO_SUBPATHS lists {missing:?}, which the node-seed task never creates — the PVC \
-             would bind to a hostPath directory that does not exist. Add them to the `for s in \
-             ...` loop in crates/e2e/mise.toml"
-        );
-        assert!(
-            extra.is_empty(),
-            "the node-seed task creates {extra:?}, which no scenario claims — drop them from \
-             crates/e2e/mise.toml or add them to REPO_SUBPATHS"
-        );
-        // Duplicates in either list are a copy/paste slip, not a lockstep
-        // failure, and would make the set comparison above pass regardless.
-        assert_eq!(
-            in_rust.len(),
-            REPO_SUBPATHS.len(),
-            "duplicate in REPO_SUBPATHS"
-        );
-        assert_eq!(
-            in_mise.len(),
-            seeded.len(),
-            "duplicate in the node-seed loop"
-        );
-    }
-
-    fn e2e_dir() -> std::path::PathBuf {
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-    }
-
-    fn read(rel: &str) -> String {
-        let path = e2e_dir().join(rel);
-        std::fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("{} must be readable: {e}", path.display()))
-    }
-
-    /// The slow-mover fixture image must actually be BUILT and LOADED into kind
-    /// under exactly [`SLOW_MOVER_IMAGE`].
-    ///
-    /// Same failure mode as the subpath lockstep above, one layer up: a scenario
-    /// points `KOPIUR_MOVER_IMAGE` at a tag the harness never built, every mover
-    /// Job wedges in `ErrImageNeverPull`, and the only symptom is a timeout
-    /// minutes into a CI-only run. Caught here in the hermetic suite instead.
-    #[test]
-    fn slow_mover_image_is_built_and_loaded_by_the_mise_tasks() {
-        let toml = read("mise.toml");
-        assert!(
-            toml.contains(&format!("-t {SLOW_MOVER_IMAGE}")),
-            "crates/e2e/mise.toml no longer tags the slow-mover fixture `{SLOW_MOVER_IMAGE}` \
-             (expected a `docker build ... -t {SLOW_MOVER_IMAGE}` in the `image-mover-slow` task)"
-        );
-        let load = toml
-            .lines()
-            .find(|l| l.trim_start().starts_with("kind load docker-image"))
-            .unwrap_or_else(|| {
-                panic!("crates/e2e/mise.toml no longer has a `kind load docker-image` line")
-            });
-        for image in [MOVER_IMAGE, SLOW_MOVER_IMAGE] {
-            assert!(
-                load.split_whitespace().any(|w| w == image),
-                "`{image}` is not in the `kind load docker-image` line of crates/e2e/mise.toml, \
-                 so a pod referencing it can never start (pullPolicy is Never): {load}"
-            );
-        }
-        // The build step is only reachable once the real mover image exists, and
-        // `images-load` is the single step both the local and CI paths run.
-        assert!(
-            toml.contains("mise run //crates/e2e:image-mover-slow"),
-            "nothing invokes the `image-mover-slow` task — CI shards skip `images` \
-             (KOPIUR_E2E_SKIP_BUILD=1), so the build must hang off `images-load`"
-        );
-    }
-
-    /// [`CHART_MOVER_IMAGE`] must be exactly what `deploy/e2e/values.yaml`
-    /// renders, or restoring the fixture leaves the controller Deployment
-    /// subtly different from its helm-installed state.
-    #[test]
-    fn chart_mover_image_matches_the_e2e_values_file() {
-        let values = read("../../deploy/e2e/values.yaml");
-        // The `mover:` block's image repository + tag (the only
-        // `repository: docker.io/kopiur/mover` line in the file). The TAG is read
-        // from the file too rather than hardcoded: a values-file retag would
-        // otherwise leave this assertion passing against a tag the chart no longer
-        // renders, which is the exact drift it exists to catch.
-        let mut lines = values.lines().map(str::trim);
-        let repo = lines
-            .by_ref()
-            .filter_map(|l| l.strip_prefix("repository: "))
-            .find(|r| r.ends_with("/mover"))
-            .unwrap_or_else(|| {
-                panic!("deploy/e2e/values.yaml has no mover image `repository:` line")
-            });
-        // The `tag:` immediately following that repository line, inside the same
-        // `mover.image` block.
-        let tag = lines
-            .find_map(|l| l.strip_prefix("tag: "))
-            .unwrap_or_else(|| {
-                panic!("deploy/e2e/values.yaml's mover image block has no `tag:` line")
-            });
-        assert_eq!(
-            CHART_MOVER_IMAGE,
-            format!("{repo}:{tag}"),
-            "CHART_MOVER_IMAGE drifted from deploy/e2e/values.yaml's mover.image — restoring the \
-             slow-mover fixture would write an env value the chart never rendered"
-        );
-        // Same image, two spellings: keep the tag identical so they cannot
-        // silently diverge to different builds.
-        assert!(
-            CHART_MOVER_IMAGE.ends_with(MOVER_IMAGE),
-            "CHART_MOVER_IMAGE ({CHART_MOVER_IMAGE}) must be the registry-qualified form of \
-             MOVER_IMAGE ({MOVER_IMAGE})"
-        );
-    }
-
-    /// The fixture image's build inputs must exist and stay wired to each other.
-    #[test]
-    fn slow_mover_dockerfile_wires_the_entrypoint_script() {
-        let dockerfile = read("../../docker/Dockerfile.mover-slow");
-        let script_path = "docker/slow-mover-entrypoint.sh";
-        assert!(
-            dockerfile.contains(script_path),
-            "docker/Dockerfile.mover-slow no longer COPYs {script_path}"
-        );
-        assert!(
-            dockerfile.contains(crate::slow_mover::DELAY_ENV),
-            "docker/Dockerfile.mover-slow no longer bakes a default \
-             {} — the fixture would fall back to the script's own default only",
-            crate::slow_mover::DELAY_ENV
-        );
-
-        let script = read("../../docker/slow-mover-entrypoint.sh");
-        for env in [
-            crate::slow_mover::DELAY_ENV,
-            crate::slow_mover::DELAY_OPS_ENV,
-        ] {
-            assert!(
-                script.contains(env),
-                "{script_path} never reads {env}, so the harness helper's knob is inert"
-            );
-        }
-        // The script must exec the real mover, not re-run itself.
-        assert!(
-            script.contains("exec \"$MOVER\" \"$@\"")
-                && script.contains("MOVER=/usr/local/bin/kopiur-mover"),
-            "{script_path} must end by exec'ing /usr/local/bin/kopiur-mover with the original argv"
-        );
-    }
-}
+mod tests;

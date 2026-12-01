@@ -139,7 +139,7 @@ Pick the cheapest tier that actually exercises the broken path:
    cluster-scoped lookup, never a namespaced get. Runs in `cargo test`, no cluster.
 2. **e2e test for whole-pipeline bugs.** If the failure only shows up against a live
    operator (a reconcile that never reaches `Succeeded`, a missing dependency, an
-   RBAC/SA gap, a dropped option), add a scenario to `crates/e2e/tests/lifecycle.rs`
+   RBAC/SA gap, a dropped option), add a scenario to `crates/e2e/tests/lifecycle/`
    that reproduces the _exact_ user-visible symptom and asserts the success
    condition (e.g. a `Snapshot` reaching `Succeeded` with a real `kopiaSnapshotID`). Write
    the test so it would have _timed out / failed_ on the buggy code. See
