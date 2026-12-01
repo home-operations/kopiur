@@ -49,12 +49,12 @@ pub fn scrub_mode(src: &str, lines: Lines) -> String {
         // Copied verbatim, so output only differs from the old scrubber where
         // the char was a `"` it used to misread as a string opener. A lifetime
         // (`'a`) has no closing quote in reach and falls through unchanged.
-        if c == '\'' {
-            if let Some(end) = char_literal_end(&b, i) {
-                out.extend(&b[i..end]);
-                i = end;
-                continue;
-            }
+        if c == '\''
+            && let Some(end) = char_literal_end(&b, i)
+        {
+            out.extend(&b[i..end]);
+            i = end;
+            continue;
         }
         // Line comment (covers `//`, `///` and `//!`). The terminating newline
         // is left in place, so a line comment never costs a line either way.

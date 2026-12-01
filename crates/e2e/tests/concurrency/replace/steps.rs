@@ -51,7 +51,7 @@ pub(super) async fn trip_breaker_with_decoys(
         INVARIANT_POLL,
         || async {
             for name in DECOYS {
-                if condition_status(&backups, name, DELETION_HELD_CONDITION)
+                if condition_status(backups, name, DELETION_HELD_CONDITION)
                     .await
                     .as_deref()
                     == Some("True")
@@ -63,7 +63,7 @@ pub(super) async fn trip_breaker_with_decoys(
         },
     )
     .await?;
-    let held = wait_condition(&backups, held_decoy, DELETION_HELD_CONDITION, "True").await?;
+    let held = wait_condition(backups, held_decoy, DELETION_HELD_CONDITION, "True").await?;
     anyhow::ensure!(
         held["reason"].as_str() == Some(MASS_DELETION_BREAKER_REASON),
         "the decoy must be held by the BREAKER specifically, got {held}"
