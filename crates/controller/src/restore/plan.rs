@@ -3076,3 +3076,37 @@ pub(super) fn direct_retry_eligibility(
         }
     }
 }
+
+/// Whether a restore that is waiting to run again after a repository outage may
+/// still start another attempt. `false` once `repositoryRetry.within` has
+/// passed, `maxAttempts` is reached, or retries were turned off. Pure.
+///
+/// [`mover_failure_disposition`] decides this when a mover FAILS. This is the
+/// same budget checked BEFORE an attempt starts, and while waiting for one: a
+/// restore that failed once with `within: 6h` and then waited through a
+/// day-long outage must not write into its target when the repository returns.
+///
+/// Only a record with a counted failure has a budget to spend; the
+/// `attempts: 0` record written at launch never stops anything.
+pub(super) fn retry_budget_spent(
+    retry: Option<&kopiur_api::RestoreRetryStatus>,
+    policy: kopiur_api::RepositoryOutagePolicy,
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    let Some(retry) = retry.filter(|r| r.attempts > 0) else {
+        return false;
+    };
+    let limits = match policy {
+        kopiur_api::RepositoryOutagePolicy::Fail => return true,
+        kopiur_api::RepositoryOutagePolicy::Retry(limits) => limits,
+    };
+    let out_of_attempts = limits.max_attempts.is_some_and(|max| retry.attempts >= max);
+    let out_of_time = limits.within.is_some_and(|within| {
+        retry
+            .first_failed_at
+            .as_deref()
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+            .is_some_and(|first| (now - first.to_utc()).num_seconds() > within.as_secs() as i64)
+    });
+    out_of_attempts || out_of_time
+}

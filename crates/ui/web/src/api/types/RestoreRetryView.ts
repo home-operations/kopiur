@@ -9,7 +9,14 @@ export type RestoreRetryView = {
  */
 attempts: number,
 /**
- * RFC3339 time of the next attempt; absent once it is due.
+ * `true` when no further attempt will run: the restore gave up
+ * (`repositoryRetry` limits reached, or retries turned off). The next
+ * attempt time is then absent and must not be shown.
+ */
+stopped: boolean,
+/**
+ * RFC3339 time of the next attempt; absent once it is due, and always
+ * absent when `stopped`.
  */
 nextAttemptAt?: string | null,
 /**

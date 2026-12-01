@@ -129,6 +129,7 @@ describe("Restore drawer", () => {
         ...detail,
         retry: {
           attempts: 2,
+          stopped: false,
           nextAttemptAt: "2026-12-01T00:01:00Z",
           lastFailure: "repository backend is unreachable",
         },
@@ -139,6 +140,20 @@ describe("Restore drawer", () => {
     expect(region).toHaveTextContent("Failed attempts");
     expect(region).toHaveTextContent("Next attempt");
     expect(region).toHaveTextContent("repository backend is unreachable");
+  });
+
+  it("says a restore that gave up has stopped, never that another attempt is due", async () => {
+    mockApi({
+      [PATH]: jsonResponse({
+        ...detail,
+        retry: { attempts: 1, stopped: true, lastFailure: "repository backend is unreachable" },
+      }),
+    });
+    mountApp(OPEN);
+    const region = within(await openTab("Target")).getByRole("region", { name: "Where it writes" });
+    expect(region).toHaveTextContent("no further attempt will run");
+    expect(region).not.toHaveTextContent("Next attempt");
+    expect(region).not.toHaveTextContent("due now");
   });
 
   it("shows no retry facts for a restore that is not retrying", async () => {

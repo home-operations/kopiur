@@ -52,9 +52,10 @@ conditions: Array<ConditionView>,
  */
 failure?: FailureView | null,
 /**
- * `status.retry` — present while a direct restore is waiting to run again
- * after its mover could not reach the repository. A populator restore
- * reports the same per claim, in that claim's message.
+ * `status.retry` — present once a direct restore's mover has failed to
+ * reach the repository: while it waits to run again, and after it gave up
+ * (`stopped`). A populator restore reports the same per claim, in that
+ * claim's message.
  */
 retry?: RestoreRetryView | null,
 /**

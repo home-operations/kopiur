@@ -1042,9 +1042,10 @@ pub struct RestoreDetail {
     /// Failure detail, present when the run failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<FailureView>,
-    /// `status.retry` — present while a direct restore is waiting to run again
-    /// after its mover could not reach the repository. A populator restore
-    /// reports the same per claim, in that claim's message.
+    /// `status.retry` — present once a direct restore's mover has failed to
+    /// reach the repository: while it waits to run again, and after it gave up
+    /// (`stopped`). A populator restore reports the same per claim, in that
+    /// claim's message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry: Option<RestoreRetryView>,
     /// Last lines of the mover Job's log, redacted. Empty when the run wrote
@@ -1059,7 +1060,12 @@ pub struct RestoreDetail {
 pub struct RestoreRetryView {
     /// Failed attempts so far.
     pub attempts: u32,
-    /// RFC3339 time of the next attempt; absent once it is due.
+    /// `true` when no further attempt will run: the restore gave up
+    /// (`repositoryRetry` limits reached, or retries turned off). The next
+    /// attempt time is then absent and must not be shown.
+    pub stopped: bool,
+    /// RFC3339 time of the next attempt; absent once it is due, and always
+    /// absent when `stopped`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_attempt_at: Option<String>,
     /// Why the last attempt failed, in one line.

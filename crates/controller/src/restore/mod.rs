@@ -317,6 +317,17 @@ async fn reconcile_inner(restore: &Restore, ctx: &Context) -> Result<Action> {
         | None => {}
     }
 
+    // #813: a direct restore waiting to run again after a repository outage
+    // whose retry budget ran out (`repositoryRetry.within`, `maxAttempts`, or
+    // retries turned off) stops HERE, before the repository gate and before any
+    // launch, so it is recorded as soon as the deadline passes and never writes
+    // into its target afterwards.
+    if state == PopulatorState::DirectTarget
+        && let Some(action) = stop_spent_direct_retry(restore, &api, &name).await?
+    {
+        return Ok(action);
+    }
+
     // §3: pin the resolved source kind to status so the SOURCE printer column shows
     // where the restore reads from. Deterministic (from the spec source variant), so
     // an unchanged value is a no-op patch.
@@ -2549,6 +2560,13 @@ async fn claim_populate(
     cc: &ClaimContext<'_>,
     cache: &mut PassCache,
 ) -> Result<ClaimOutcome> {
+    // #813: a claim waiting to run again whose retry budget ran out stops
+    // before anything else, the repository hold included, so it is recorded as
+    // soon as the deadline passes and never launches afterwards.
+    if let Some(outcome) = stop_spent_claim_retry(restore, cc) {
+        return Ok(outcome);
+    }
+
     // PR #706 review: a suspended repository holds each claim's FIRST launch.
     // The Restore-level gate cannot — once any sibling launched, the aggregate
     // phase is past it — so without this a new claimant reached its mover
@@ -2914,6 +2932,82 @@ async fn claim_populate(
         event: None,
         after_patch: None,
     })
+}
+
+/// Stop a populator claim that is waiting to retry but may not start another
+/// attempt (see [`retry_budget_spent`]). `None` when it may continue. Only a
+/// claim with no mover in flight is stopped: a running attempt finishes, and
+/// its own failure is judged by [`mover_failure_disposition`].
+fn stop_spent_claim_retry(restore: &Restore, cc: &ClaimContext<'_>) -> Option<ClaimOutcome> {
+    let retry = cc.prev.and_then(|p| p.retry.as_ref())?;
+    let policy = kopiur_api::repository_outage_policy(restore.spec.policy.as_ref());
+    if !claim_awaiting_launch(cc.prev)
+        || !retry_budget_spent(Some(retry), policy, chrono::Utc::now())
+    {
+        return None;
+    }
+    let subject = format!("populator: claiming PVC `{}`", cc.consumer_name);
+    let mut record = cc.record(
+        RestoreClaimPhase::Failed,
+        ClaimReason::RepositoryRetriesExhausted,
+        repository_retries_exhausted_message(&subject, retry),
+    );
+    let mut retry = retry.clone();
+    retry.next_attempt_at = None;
+    record.retry = Some(retry);
+    record.job = None;
+    Some(ClaimOutcome {
+        record,
+        requeue: 600,
+        event: None,
+        after_patch: None,
+    })
+}
+
+/// Stop a direct restore that is waiting to retry but may not start another
+/// attempt (see [`retry_budget_spent`]). `None` when it may continue.
+///
+/// Decided on the cached copy and then confirmed on the LIVE object before
+/// writing: a stale copy can still show a retry wait the restore has since
+/// left (it may even have completed), and `Failed` must never be written over
+/// that.
+async fn stop_spent_direct_retry(
+    restore: &Restore,
+    api: &Api<Restore>,
+    name: &str,
+) -> Result<Option<Action>> {
+    let spent = |r: &Restore| {
+        let status = r.status.as_ref();
+        restore_awaiting_launch(status.and_then(|s| s.phase.as_ref()))
+            && retry_budget_spent(
+                status.and_then(|s| s.retry.as_ref()),
+                kopiur_api::repository_outage_policy(r.spec.policy.as_ref()),
+                chrono::Utc::now(),
+            )
+    };
+    if !spent(restore) {
+        return Ok(None);
+    }
+    let Some(live) = io::live_conditions_source(api, name, restore).await else {
+        return Ok(Some(Action::requeue(std::time::Duration::from_secs(30))));
+    };
+    if !spent(&live) {
+        return Ok(None);
+    }
+    let Some(mut retry) = live.status.as_ref().and_then(|s| s.retry.clone()) else {
+        return Ok(None);
+    };
+    retry.next_attempt_at = None;
+    let message = repository_retries_exhausted_message("restore", &retry);
+    let mut status = restore_ready_status(
+        &live,
+        RestorePhase::Failed,
+        crate::consts::REPOSITORY_RETRIES_EXHAUSTED_REASON,
+        &message,
+    );
+    status["retry"] = serde_json::to_value(&retry)?;
+    io::patch_status(api, name, status).await?;
+    Ok(Some(Action::requeue(std::time::Duration::from_secs(600))))
 }
 
 /// Whether a restore's phase reads `Failed`. Pure + exhaustive.

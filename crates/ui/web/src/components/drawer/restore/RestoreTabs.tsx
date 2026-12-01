@@ -84,14 +84,17 @@ export function TargetTab({ detail, now }: { detail: RestoreDetail; now: Date })
               term: "Finished",
               value: <Instant at={row.endTime} now={now} absent="still running" />,
             },
-            // Only while it is waiting to run again after a repository outage.
+            // Only once its mover has failed to reach the repository. A restore
+            // that gave up shows that, never a next attempt that will not run.
             ...(retry !== null && retry !== undefined
               ? [
                   { term: "Failed attempts", value: String(retry.attempts) },
-                  {
-                    term: "Next attempt",
-                    value: <Instant at={retry.nextAttemptAt} now={now} absent="due now" />,
-                  },
+                  retry.stopped
+                    ? { term: "Retries", value: "stopped; no further attempt will run" }
+                    : {
+                        term: "Next attempt",
+                        value: <Instant at={retry.nextAttemptAt} now={now} absent="due now" />,
+                      },
                   { term: "Last failure", value: retry.lastFailure ?? EMPTY_CELL },
                 ]
               : []),

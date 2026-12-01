@@ -432,6 +432,8 @@ A direct restore (`target.pvc`, `target.pvcRef`, `target.streamExec`) keeps the 
   title="deploy/examples/50-restore-repository-outage.yaml"
 />
 
+Both limits are checked before every attempt and while the restore waits for one, not only when an attempt fails. A restore that failed once with `within: 6h` and then waited through a longer outage stops when the six hours are up; it does not write into its target when the repository returns. Lowering `maxAttempts` or switching to `onRepositoryUnavailable: Fail` while a restore is waiting stops it the same way.
+
 When a limit is reached the restore (or that claim) becomes `Failed` with reason `RepositoryRetriesExhausted`. From there it behaves like any other failure: create a new `Restore`, or for a populator claim delete and re-create the PVC.
 
 To get the old behaviour, where a failed connect is final:

@@ -6048,3 +6048,64 @@ fn refusing_to_overwrite_directories_or_symlinks_also_makes_a_rerun_unsafe() {
         assert!(!rerun_overwrites(Some(&opts)), "{key}");
     }
 }
+
+/// Greptile P1 on #815: `within` was checked only when a mover failed. A
+/// restore that failed once with `within: 6h` and then waited out a day-long
+/// outage would still launch, and write, when the repository returned. The
+/// budget is now checked before every attempt and while waiting for one.
+#[test]
+fn the_retry_budget_is_checked_before_an_attempt_not_only_after_a_failure() {
+    let retry = |attempts: u32| kopiur_api::RestoreRetryStatus {
+        attempts,
+        first_failed_at: Some("2026-12-01T00:00:00Z".into()),
+        next_attempt_at: Some("2026-12-01T00:00:30Z".into()),
+        ..Default::default()
+    };
+    let six_hours = retry_limits(None, Some(6 * 3600));
+    // Waiting inside the window: carry on.
+    assert!(!retry_budget_spent(
+        Some(&retry(1)),
+        six_hours,
+        at("2026-12-01T05:59:00Z")
+    ));
+    // A day later, still on attempt 1: stop, never launch.
+    assert!(retry_budget_spent(
+        Some(&retry(1)),
+        six_hours,
+        at("2026-12-02T00:00:00Z")
+    ));
+    // maxAttempts lowered (or reached) while waiting.
+    assert!(retry_budget_spent(
+        Some(&retry(3)),
+        retry_limits(Some(3), None),
+        at("2026-12-01T00:01:00Z")
+    ));
+    assert!(!retry_budget_spent(
+        Some(&retry(2)),
+        retry_limits(Some(3), None),
+        at("2026-12-01T00:01:00Z")
+    ));
+    // Retries turned off while waiting.
+    assert!(retry_budget_spent(
+        Some(&retry(1)),
+        kopiur_api::RepositoryOutagePolicy::Fail,
+        at("2026-12-01T00:01:00Z")
+    ));
+    // The default has no limit at all.
+    assert!(!retry_budget_spent(
+        Some(&retry(500)),
+        retry_limits(None, None),
+        at("2027-06-01T00:00:00Z")
+    ));
+    // The `attempts: 0` record written at launch, or no record, never stops anything.
+    assert!(!retry_budget_spent(
+        Some(&retry(0)),
+        kopiur_api::RepositoryOutagePolicy::Fail,
+        at("2027-01-01T00:00:00Z")
+    ));
+    assert!(!retry_budget_spent(
+        None,
+        six_hours,
+        at("2027-01-01T00:00:00Z")
+    ));
+}
