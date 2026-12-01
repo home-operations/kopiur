@@ -296,7 +296,7 @@ fn console_user_report() -> DoctorReport {
             classify_admission_probe(Err(&create_refused()), "kopiur-system"),
         ),
         pass(DoctorCheck::RepositoriesReady),
-        credentials_outcome(&[refused_secret(ConnectEvidence::PasswordSecret {
+        credentials_outcome(&[refused_secret(ConnectEvidence::Connected {
             ready_since: Some(now() - chrono::Duration::hours(1)),
         })]),
         pass(DoctorCheck::SnapshotReplications),

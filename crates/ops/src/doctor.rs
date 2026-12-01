@@ -889,26 +889,25 @@ pub struct ConnectRecord {
 pub enum ConnectEvidence {
     /// Nothing the caller can rely on.
     None,
-    /// The controller read the **password** Secret itself and connected with
-    /// it for the current spec.
-    PasswordSecret {
+    /// The controller connected with the Secret for the current spec.
+    Connected {
         /// When the repository last became `Ready`, if its condition says.
         ready_since: Option<DateTime<Utc>>,
     },
 }
 
-/// **Pure.** What `repo`'s status proves about its credentials.
+/// **Pure.** What `repo`'s status proves: that the controller connected to it,
+/// for its current spec, with the credentials it loaded.
 ///
 /// Evidence is all of: phase `Ready`, `observedGeneration` equal to
 /// `metadata.generation`, `resolvedCredentialVersion` set, and not suspended.
+/// The controller records that version on both of its connect paths: its own
+/// in-process connect (a `filesystem` backend with no `volume`) and a
+/// successful bootstrap mover Job (every other backend).
 ///
-/// It covers the password Secret only. `resolvedCredentialVersion` is written
-/// by one path: the controller's in-process connect for a `filesystem` backend
-/// with no `volume`, where the controller reads the password Secret itself
-/// (`controller/src/repository.rs` and `cluster_repository.rs`). Every other
-/// backend bootstraps in a mover Job, which records no credential version, so
-/// those repositories carry no evidence here — and the backend-auth Secret is
-/// never covered.
+/// This is about the repository. Whether it covers one particular Secret is
+/// [`secret_evidence`]'s question: only a Secret the proving connect actually
+/// loaded is covered.
 pub fn connect_evidence(repo: &RepoSummary) -> ConnectEvidence {
     let record = &repo.connect;
     let current = record.generation.is_some() && record.observed_generation == record.generation;
@@ -924,7 +923,107 @@ pub fn connect_evidence(repo: &RepoSummary) -> ConnectEvidence {
         .iter()
         .find(|c| c.type_ == kopiur_api::consts::READY_CONDITION && c.status == "True")
         .and_then(transition_time);
-    ConnectEvidence::PasswordSecret { ready_since }
+    ConnectEvidence::Connected { ready_since }
+}
+
+/// Which of a repository's credential references a Secret is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretRole {
+    /// `encryption.passwordSecretRef` (and a backend-auth reference of the
+    /// same name, which is the same reference to a mover).
+    Password,
+    /// The backend's own auth Secret, when it is a different name.
+    BackendAuth,
+}
+
+/// **Pure.** Whether the controller connects to this backend in its own
+/// process rather than in a mover Job: a `filesystem` backend with no `volume`.
+/// Exhaustive, so a new backend must say which path it takes.
+fn connects_in_process(backend: &kopiur_api::Backend) -> bool {
+    use kopiur_api::Backend as B;
+    match backend {
+        B::Filesystem(fs) => fs.volume.is_none(),
+        B::S3(_)
+        | B::Azure(_)
+        | B::Gcs(_)
+        | B::B2(_)
+        | B::Sftp(_)
+        | B::WebDav(_)
+        | B::Rclone(_)
+        | B::Gdrive(_) => false,
+    }
+}
+
+/// **Pure.** The namespace the controller's proving connect loaded this
+/// repository's credential Secrets from, by name. `None` when it cannot be
+/// known (a `ClusterRepository` password reference with no namespace, and no
+/// operator namespace to default it to).
+///
+/// This mirrors the controller, it does not decide anything:
+///
+/// - `Repository`, mover Job: the Job runs in the repository's namespace and
+///   loads every credential Secret from there.
+/// - `Repository`, in-process: the controller reads the password Secret from
+///   the reference's namespace, else the repository's.
+/// - `ClusterRepository`, either path: the password reference's namespace, else
+///   the operator's. The bootstrap Job runs there and loads **every** credential
+///   Secret from there by name — including a backend-auth Secret whose own
+///   reference names a different namespace.
+pub fn connect_namespace(repo: &RepoSummary, operator_namespace: Option<&str>) -> Option<String> {
+    let password_ns = repo.encryption.password_secret_ref.namespace.as_deref();
+    let loaded = match repo.kind {
+        RepositoryKind::Repository if connects_in_process(&repo.backend) => {
+            password_ns.or(repo.namespace.as_deref())
+        }
+        RepositoryKind::Repository => repo.namespace.as_deref(),
+        RepositoryKind::ClusterRepository => password_ns.or(operator_namespace),
+    };
+    loaded.map(str::to_string)
+}
+
+/// **Pure.** The namespace doctor looks for one credential Secret in.
+///
+/// A namespaced `Repository`'s references default to its own namespace. A
+/// `ClusterRepository`'s password reference defaults to the operator's
+/// namespace, as the controller does (`cluster_secret_namespace`); its
+/// backend-auth reference has no such default, so one without a namespace
+/// resolves to none.
+pub fn secret_namespace(
+    repo: &RepoSummary,
+    role: SecretRole,
+    reference_namespace: Option<&str>,
+    operator_namespace: Option<&str>,
+) -> Option<String> {
+    let resolved = match (repo.kind, role) {
+        (RepositoryKind::Repository, SecretRole::Password | SecretRole::BackendAuth) => {
+            reference_namespace.or(repo.namespace.as_deref())
+        }
+        (RepositoryKind::ClusterRepository, SecretRole::Password) => {
+            reference_namespace.or(operator_namespace)
+        }
+        (RepositoryKind::ClusterRepository, SecretRole::BackendAuth) => reference_namespace,
+    };
+    resolved.map(str::to_string)
+}
+
+/// **Pure.** What the repository's evidence proves about ONE Secret: the
+/// repository's evidence, when the Secret doctor is looking at is the object
+/// the proving connect loaded; nothing otherwise.
+///
+/// The connect loads Secrets by name from one namespace
+/// ([`connect_namespace`]), so the Secret is that object exactly when doctor
+/// resolves it to that namespace. A `ClusterRepository` backend-auth reference
+/// naming another namespace fails this: the bootstrap loaded a Secret of that
+/// name from the password Secret's namespace, not the one the reference names.
+pub fn secret_evidence(
+    repository: ConnectEvidence,
+    looked_in: Option<&str>,
+    loaded_from: Option<&str>,
+) -> ConnectEvidence {
+    match (looked_in, loaded_from) {
+        (Some(looked), Some(loaded)) if looked == loaded => repository,
+        (Some(_) | None, Some(_) | None) => ConnectEvidence::None,
+    }
 }
 
 impl RepoSummary {
@@ -1141,9 +1240,8 @@ pub struct CredentialRow {
     pub name: String,
     /// What the read found.
     pub probe: SecretProbe,
-    /// What the repository's status proves about **this** Secret:
-    /// [`connect_evidence`] for the password Secret, always
-    /// [`ConnectEvidence::None`] for a backend-auth Secret.
+    /// What the repository's status proves about **this** Secret
+    /// ([`secret_evidence`]).
     pub evidence: ConnectEvidence,
 }
 
@@ -1168,7 +1266,7 @@ fn missing_secret_line(row: &CredentialRow) -> String {
     match &row.namespace {
         Some(ns) => format!("{}: secret {ns}/{} not found", row.repository, row.name),
         None => format!(
-            "{}: secret {:?} has no namespace (a ClusterRepository must set one)",
+            "{}: secret {:?} has no namespace (set one on the ClusterRepository's reference)",
             row.repository, row.name
         ),
     }
@@ -1180,10 +1278,10 @@ fn covered_note(covered: &[&CredentialRow]) -> String {
     match covered {
         [row] => {
             let since = match row.evidence {
-                ConnectEvidence::PasswordSecret {
+                ConnectEvidence::Connected {
                     ready_since: Some(at),
                 } => format!(" ({} Ready since {})", row.repository, at.to_rfc3339()),
-                ConnectEvidence::PasswordSecret { ready_since: None } | ConnectEvidence::None => {
+                ConnectEvidence::Connected { ready_since: None } | ConnectEvidence::None => {
                     String::new()
                 }
             };
@@ -1204,9 +1302,9 @@ fn covered_note(covered: &[&CredentialRow]) -> String {
 /// - any `Missing` → `Fail`;
 /// - else any `Unreadable` → `Warn`;
 /// - else no `Denied` → `Pass`;
-/// - else every `Denied` row has [`ConnectEvidence::PasswordSecret`] → `Pass`
+/// - else every `Denied` row has [`ConnectEvidence::Connected`] → `Pass`
 ///   **that still carries `denied` and a `note`**;
-/// - else → `NotPermitted`.
+/// - else → `NotPermitted`, with a `note` naming the Secrets nothing vouches for.
 ///
 /// The fourth arm is the one exception to "a `Pass` plus any denial is
 /// `NotPermitted`" ([`CheckResult::with_denials`]): the caller could not read
@@ -1250,10 +1348,28 @@ pub fn credentials_outcome(rows: &[CredentialRow]) -> CheckResult {
 
     let all_covered = denied_rows
         .iter()
-        .all(|row| matches!(row.evidence, ConnectEvidence::PasswordSecret { .. }));
-    if denied_rows.is_empty() || !all_covered {
-        // No denial: a plain Pass. An uncovered denial: NotPermitted.
+        .all(|row| matches!(row.evidence, ConnectEvidence::Connected { .. }));
+    if denied_rows.is_empty() {
         return CheckResult::with_denials(check, Outcome::Pass, Vec::new(), denied);
+    }
+    if !all_covered {
+        // An uncovered denial: NotPermitted, naming the Secrets nothing vouches
+        // for (a covered one beside them is not the reason).
+        let uncovered: Vec<String> = denied_rows
+            .iter()
+            .filter(|row| matches!(row.evidence, ConnectEvidence::None))
+            .map(|row| row.secret())
+            .collect();
+        let mut result = CheckResult::with_denials(check, Outcome::Pass, Vec::new(), denied);
+        result.note = Some(match uncovered.as_slice() {
+            [secret] => format!("Secret {secret} was not checked"),
+            secrets => format!(
+                "{} Secrets were not checked: {}",
+                secrets.len(),
+                join_capped(secrets, 5)
+            ),
+        });
+        return result;
     }
     // The explicit exception: every Secret the caller could not read is one
     // the controller connected with.
@@ -1277,29 +1393,109 @@ async fn probe_secret(ctx: &OpsCtx, namespace: &str, name: &str) -> SecretProbe 
     }
 }
 
-async fn check_credentials(ctx: &OpsCtx, repos: &[RepoSummary]) -> CheckResult {
+/// One credential Secret doctor will look for, before it has looked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CredentialTarget {
+    /// Where doctor looks ([`secret_namespace`]); `None` when the reference
+    /// resolves to no namespace.
+    pub namespace: Option<String>,
+    /// The Secret's name.
+    pub name: String,
+    /// Which reference it is.
+    pub role: SecretRole,
+    /// What the repository's status proves about this Secret
+    /// ([`secret_evidence`]).
+    pub evidence: ConnectEvidence,
+}
+
+/// **Pure.** The credential Secrets `repo` references, each with the namespace
+/// doctor looks in and what the controller's connect proves about it.
+///
+/// The password Secret is always the first reference
+/// (`mover_creds_secret_refs`); a backend-auth Secret of the same name is the
+/// same reference and does not appear twice.
+pub fn credential_targets(
+    repo: &RepoSummary,
+    operator_namespace: Option<&str>,
+) -> Vec<CredentialTarget> {
+    let repository = connect_evidence(repo);
+    let loaded_from = connect_namespace(repo, operator_namespace);
+    mover_creds_secret_refs(&repo.backend, &repo.encryption, None)
+        .into_iter()
+        .enumerate()
+        .map(|(idx, cred)| {
+            let role = if idx == 0 {
+                SecretRole::Password
+            } else {
+                SecretRole::BackendAuth
+            };
+            let namespace =
+                secret_namespace(repo, role, cred.namespace.as_deref(), operator_namespace);
+            let evidence =
+                secret_evidence(repository, namespace.as_deref(), loaded_from.as_deref());
+            CredentialTarget {
+                namespace,
+                name: cred.name,
+                role,
+                evidence,
+            }
+        })
+        .collect()
+}
+
+/// The operator's namespace, for a `ClusterRepository` password reference that
+/// names none: the caller's own knowledge when it has it (the console), else
+/// the namespace of the controller Deployment, found by the chart's labels.
+///
+/// The lookup is made only when some reference needs it, and `None` when the
+/// Deployment cannot be listed or found: the reference then resolves to no
+/// namespace, as it always did.
+async fn operator_namespace(
+    ctx: &OpsCtx,
+    known: Option<&str>,
+    repos: &[RepoSummary],
+) -> Option<String> {
+    if let Some(ns) = known {
+        return Some(ns.to_string());
+    }
+    let needed = repos.iter().any(|repo| {
+        repo.kind == RepositoryKind::ClusterRepository
+            && repo.encryption.password_secret_ref.namespace.is_none()
+    });
+    if !needed {
+        return None;
+    }
+    let api: Api<Deployment> = Api::all(ctx.client.clone());
+    let selector = "app.kubernetes.io/name=kopiur,app.kubernetes.io/component=controller";
+    let listed = api
+        .list(&ListParams::default().labels(selector))
+        .await
+        .ok()?;
+    listed
+        .items
+        .first()
+        .and_then(|d| d.metadata.namespace.clone())
+}
+
+async fn check_credentials(
+    ctx: &OpsCtx,
+    repos: &[RepoSummary],
+    known_operator_namespace: Option<&str>,
+) -> CheckResult {
+    let operator_ns = operator_namespace(ctx, known_operator_namespace, repos).await;
     let mut rows = Vec::new();
     for repo in repos {
-        let default_ns = repo.namespace.as_deref();
-        let refs = mover_creds_secret_refs(&repo.backend, &repo.encryption, default_ns);
-        for (idx, cred) in refs.into_iter().enumerate() {
-            let namespace = cred.namespace.or(default_ns.map(str::to_string));
-            let probe = match namespace.as_deref() {
-                Some(ns) => probe_secret(ctx, ns, &cred.name).await,
+        for target in credential_targets(repo, operator_ns.as_deref()) {
+            let probe = match target.namespace.as_deref() {
+                Some(ns) => probe_secret(ctx, ns, &target.name).await,
                 None => SecretProbe::Missing,
             };
             rows.push(CredentialRow {
                 repository: repo.label(),
-                namespace,
-                name: cred.name,
+                namespace: target.namespace,
+                name: target.name,
                 probe,
-                // The password Secret is always the first reference
-                // (`mover_creds_secret_refs`); only it can be covered.
-                evidence: if idx == 0 {
-                    connect_evidence(repo)
-                } else {
-                    ConnectEvidence::None
-                },
+                evidence: target.evidence,
             });
         }
     }
@@ -2634,7 +2830,9 @@ async fn run_repo_checks(ctx: &OpsCtx, params: &DoctorParams, out: &mut Vec<Chec
                 ));
             }
             if params.wants(DoctorCheck::CredentialsPresent) {
-                out.push(check_credentials(ctx, &repos).await);
+                out.push(
+                    check_credentials(ctx, &repos, params.operator_namespace.as_deref()).await,
+                );
             }
             if params.wants(DoctorCheck::SnapshotReplications) {
                 out.push(check_snapshot_replications(ctx, Some(&repos), Vec::new()).await);
@@ -3218,7 +3416,7 @@ mod tests {
     }
 
     fn covered() -> ConnectEvidence {
-        ConnectEvidence::PasswordSecret {
+        ConnectEvidence::Connected {
             ready_since: Some(ready_since()),
         }
     }
@@ -3268,7 +3466,7 @@ mod tests {
         let undated = credentials_outcome(&[cred_row(
             "pw",
             SecretProbe::Denied,
-            ConnectEvidence::PasswordSecret { ready_since: None },
+            ConnectEvidence::Connected { ready_since: None },
         )]);
         assert_eq!(
             undated.note.as_deref(),
@@ -3295,7 +3493,10 @@ mod tests {
             credentials_outcome(&[cred_row("pw", SecretProbe::Denied, ConnectEvidence::None)]);
         assert_eq!(bare.outcome.severity(), Severity::NotPermitted);
         assert_eq!(bare.denied, vec![secrets_denial()]);
-        assert_eq!(bare.note, None);
+        assert_eq!(
+            bare.note.as_deref(),
+            Some("Secret media/pw was not checked")
+        );
 
         // The password Secret is covered, the backend-auth Secret is not: one
         // unproven Secret is enough.
@@ -3304,7 +3505,11 @@ mod tests {
             cred_row("s3", SecretProbe::Denied, ConnectEvidence::None),
         ]);
         assert_eq!(partial.outcome.severity(), Severity::NotPermitted);
-        assert_eq!(partial.note, None);
+        assert_eq!(
+            partial.note.as_deref(),
+            Some("Secret media/s3 was not checked"),
+            "only the Secret nothing vouches for is named"
+        );
     }
 
     #[test]
@@ -3336,7 +3541,7 @@ mod tests {
         assert_eq!(
             what,
             "missing credential Secret(s): ClusterRepository/shared: secret \"pw\" has no \
-             namespace (a ClusterRepository must set one)"
+             namespace (set one on the ClusterRepository's reference)"
         );
 
         let unreadable = credentials_outcome(&[
@@ -3438,7 +3643,7 @@ mod tests {
         undated["conditions"] = serde_json::json!([]);
         assert_eq!(
             connect_evidence(&repo_connected(undated, 3, false)),
-            ConnectEvidence::PasswordSecret { ready_since: None }
+            ConnectEvidence::Connected { ready_since: None }
         );
     }
 
@@ -4840,7 +5045,336 @@ mod tests {
         assert_eq!(msg, "skipped (repositories not listable)");
     }
 
+    // --- which Secret the controller's connect proves --------------------------
+
+    /// An S3 `ClusterRepository`, Ready on a recorded connect: the password
+    /// Secret in `password_ns` (absent = no namespace on the reference), the
+    /// backend-auth Secret `s3-keys` in `auth_ns`.
+    fn s3_cluster_repo(password_ns: Option<&str>, auth_ns: Option<&str>) -> RepoSummary {
+        let mut password = serde_json::json!({ "name": "kopia-pw", "key": "KOPIA_PASSWORD" });
+        if let Some(ns) = password_ns {
+            password["namespace"] = ns.into();
+        }
+        let mut auth = serde_json::json!({ "name": "s3-keys" });
+        if let Some(ns) = auth_ns {
+            auth["namespace"] = ns.into();
+        }
+        let repo: ClusterRepository = serde_json::from_value(serde_json::json!({
+            "apiVersion": kopiur_api::consts::API_VERSION,
+            "kind": "ClusterRepository",
+            "metadata": { "name": "ragnar", "generation": 3 },
+            "spec": {
+                "backend": { "s3": { "bucket": "backups", "auth": { "secretRef": auth } } },
+                "encryption": { "passwordSecretRef": password },
+                "allowedNamespaces": { "all": true }
+            },
+            "status": ready_status(),
+        }))
+        .expect("cluster repository fixture");
+        summarize_cluster_repository(&repo)
+    }
+
+    /// A namespaced S3 `Repository` in `media`, Ready on a recorded connect.
+    fn s3_repo() -> RepoSummary {
+        let repo: Repository = serde_json::from_value(serde_json::json!({
+            "apiVersion": kopiur_api::consts::API_VERSION,
+            "kind": "Repository",
+            "metadata": { "name": "nas", "namespace": "media", "generation": 3 },
+            "spec": {
+                "backend": { "s3": { "bucket": "backups", "auth": { "secretRef": { "name": "s3-keys" } } } },
+                "encryption": { "passwordSecretRef": { "name": "kopia-pw", "key": "KOPIA_PASSWORD" } }
+            },
+            "status": ready_status(),
+        }))
+        .expect("repository fixture");
+        summarize_repository(&repo)
+    }
+
+    fn target(
+        namespace: Option<&str>,
+        name: &str,
+        role: SecretRole,
+        evidence: ConnectEvidence,
+    ) -> CredentialTarget {
+        CredentialTarget {
+            namespace: namespace.map(str::to_string),
+            name: name.to_string(),
+            role,
+            evidence,
+        }
+    }
+
+    #[test]
+    fn secret_evidence_needs_the_secret_to_be_the_one_the_connect_loaded() {
+        assert_eq!(
+            secret_evidence(covered(), Some("media"), Some("media")),
+            covered()
+        );
+        assert_eq!(
+            secret_evidence(covered(), Some("vault"), Some("media")),
+            ConnectEvidence::None,
+            "a Secret of the same name in another namespace is another object"
+        );
+        assert_eq!(
+            secret_evidence(covered(), None, Some("media")),
+            ConnectEvidence::None
+        );
+        assert_eq!(
+            secret_evidence(covered(), Some("media"), None),
+            ConnectEvidence::None
+        );
+        assert_eq!(
+            secret_evidence(covered(), None, None),
+            ConnectEvidence::None
+        );
+        assert_eq!(
+            secret_evidence(ConnectEvidence::None, Some("media"), Some("media")),
+            ConnectEvidence::None,
+            "no repository evidence, nothing to pass on"
+        );
+    }
+
+    /// A namespaced Repository's mover Job loads both Secrets from the
+    /// repository's namespace: both are covered.
+    #[test]
+    fn a_namespaced_repository_covers_both_of_its_secrets() {
+        assert_eq!(
+            credential_targets(&s3_repo(), None),
+            vec![
+                target(Some("media"), "kopia-pw", SecretRole::Password, covered()),
+                target(Some("media"), "s3-keys", SecretRole::BackendAuth, covered()),
+            ]
+        );
+    }
+
+    /// The issue reporter's shape: an S3 ClusterRepository with both Secrets
+    /// in the operator's namespace. The bootstrap Job ran there and loaded
+    /// both: both are covered.
+    #[test]
+    fn a_cluster_repository_covers_an_auth_secret_in_the_password_secrets_namespace() {
+        let repo = s3_cluster_repo(Some("kopiur-system"), Some("kopiur-system"));
+        assert_eq!(
+            connect_namespace(&repo, None).as_deref(),
+            Some("kopiur-system")
+        );
+        assert_eq!(
+            credential_targets(&repo, None),
+            vec![
+                target(
+                    Some("kopiur-system"),
+                    "kopia-pw",
+                    SecretRole::Password,
+                    covered()
+                ),
+                target(
+                    Some("kopiur-system"),
+                    "s3-keys",
+                    SecretRole::BackendAuth,
+                    covered()
+                ),
+            ]
+        );
+    }
+
+    /// The bootstrap loads the auth Secret by name from the PASSWORD Secret's
+    /// namespace, whatever the auth reference says. So an auth reference naming
+    /// another namespace points at an object no connect loaded: not covered.
+    #[test]
+    fn a_cluster_repository_does_not_cover_an_auth_secret_in_another_namespace() {
+        let repo = s3_cluster_repo(Some("kopiur-system"), Some("vault"));
+        assert_eq!(
+            credential_targets(&repo, None),
+            vec![
+                target(
+                    Some("kopiur-system"),
+                    "kopia-pw",
+                    SecretRole::Password,
+                    covered()
+                ),
+                target(
+                    Some("vault"),
+                    "s3-keys",
+                    SecretRole::BackendAuth,
+                    ConnectEvidence::None
+                ),
+            ]
+        );
+    }
+
+    /// An in-process filesystem repository has one Secret, the password, and
+    /// the controller read it itself.
+    #[test]
+    fn an_in_process_filesystem_repository_has_only_its_password_secret() {
+        let repo = repo_connected(ready_status(), 3, false);
+        assert!(connects_in_process(&repo.backend));
+        assert_eq!(
+            credential_targets(&repo, None),
+            vec![target(
+                Some("media"),
+                "creds",
+                SecretRole::Password,
+                covered()
+            )]
+        );
+        // With a volume it bootstraps in a mover Job instead.
+        assert!(!connects_in_process(&s3_repo().backend));
+    }
+
+    /// A ClusterRepository password reference with no namespace is read from
+    /// the operator's namespace, as the controller does. Doctor used to fail
+    /// it outright on a working repository.
+    #[test]
+    fn a_cluster_password_reference_without_a_namespace_defaults_to_the_operators() {
+        let repo = s3_cluster_repo(None, Some("kopiur-system"));
+        assert_eq!(
+            credential_targets(&repo, Some("kopiur-system")),
+            vec![
+                target(
+                    Some("kopiur-system"),
+                    "kopia-pw",
+                    SecretRole::Password,
+                    covered()
+                ),
+                target(
+                    Some("kopiur-system"),
+                    "s3-keys",
+                    SecretRole::BackendAuth,
+                    covered()
+                ),
+            ]
+        );
+        // The operator's namespace is not known: no namespace, and no evidence.
+        let unknown = credential_targets(&repo, None);
+        assert_eq!(
+            unknown[0],
+            target(
+                None,
+                "kopia-pw",
+                SecretRole::Password,
+                ConnectEvidence::None
+            )
+        );
+        assert_eq!(unknown[1].evidence, ConnectEvidence::None);
+
+        // A backend-auth reference has no such default in the controller, so
+        // doctor gives it none either.
+        let no_auth_ns = credential_targets(
+            &s3_cluster_repo(Some("kopiur-system"), None),
+            Some("kopiur-system"),
+        );
+        assert_eq!(
+            no_auth_ns[1],
+            target(
+                None,
+                "s3-keys",
+                SecretRole::BackendAuth,
+                ConnectEvidence::None
+            )
+        );
+    }
+
     // --- against a mock apiserver ----------------------------------------------
+
+    /// #798, the reporter's case end to end: an S3 ClusterRepository, both
+    /// Secret reads refused, the repository Ready on a recorded mover connect.
+    #[tokio::test]
+    async fn a_cluster_repository_with_refused_secrets_passes_on_the_mover_connect() {
+        let log = crate::testutil::RequestLog::default();
+        let ctx = mock_ctx(secrets_refused(log.clone()));
+        let repo = s3_cluster_repo(Some("kopiur-system"), Some("kopiur-system"));
+        let result = check_credentials(&ctx, &[repo], Some("kopiur-system")).await;
+        assert_eq!(
+            log.lock().unwrap().as_slice(),
+            [
+                "GET /api/v1/namespaces/kopiur-system/secrets/kopia-pw",
+                "GET /api/v1/namespaces/kopiur-system/secrets/s3-keys",
+            ]
+        );
+        assert!(matches!(result.outcome, Outcome::Pass), "{result:?}");
+        assert_eq!(
+            result.denied,
+            vec![Denial::new("get", "secrets", Some("kopiur-system"))]
+        );
+        assert_eq!(
+            result.note.as_deref(),
+            Some("2 Secrets are not readable by you; the controller connected with each")
+        );
+    }
+
+    /// The same repository with its auth Secret referenced in another
+    /// namespace: the connect did not load that object, so the check is not
+    /// permitted and names only that Secret.
+    #[tokio::test]
+    async fn an_auth_secret_in_another_namespace_stays_not_permitted_and_is_named() {
+        let ctx = mock_ctx(secrets_refused(crate::testutil::RequestLog::default()));
+        let repo = s3_cluster_repo(Some("kopiur-system"), Some("vault"));
+        let result = check_credentials(&ctx, &[repo], Some("kopiur-system")).await;
+        let Outcome::NotPermitted(denied) = &result.outcome else {
+            panic!("an unproven auth Secret must be NotPermitted: {result:?}");
+        };
+        assert_eq!(
+            denied,
+            &[
+                Denial::new("get", "secrets", Some("kopiur-system")),
+                Denial::new("get", "secrets", Some("vault")),
+            ],
+            "both reads were refused, and both are listed"
+        );
+        assert_eq!(
+            result.note.as_deref(),
+            Some("Secret vault/s3-keys was not checked"),
+            "only the Secret no connect vouches for is named"
+        );
+    }
+
+    /// The CLI does not know where the operator runs. When a ClusterRepository
+    /// password reference needs the default, doctor finds the controller
+    /// Deployment's namespace — and makes no such request when nothing needs it.
+    #[tokio::test]
+    async fn the_operator_namespace_is_looked_up_only_when_a_reference_needs_it() {
+        let deployments = |log: crate::testutil::RequestLog| {
+            crate::testutil::mock_client(log, |_method, path| {
+                assert!(
+                    path.ends_with("/deployments"),
+                    "unexpected request to {path}"
+                );
+                (
+                    http::StatusCode::OK,
+                    serde_json::json!({
+                        "kind": "DeploymentList", "apiVersion": "apps/v1", "metadata": {},
+                        "items": [{ "metadata": { "name": "kopiur-controller", "namespace": "backups" } }]
+                    }),
+                )
+            })
+        };
+        let log = crate::testutil::RequestLog::default();
+        let ctx = mock_ctx(deployments(log.clone()));
+        let needs_it = [s3_cluster_repo(None, Some("backups"))];
+        assert_eq!(
+            operator_namespace(&ctx, None, &needs_it).await.as_deref(),
+            Some("backups")
+        );
+        assert_eq!(log.lock().unwrap().len(), 1);
+
+        let log = crate::testutil::RequestLog::default();
+        let ctx = mock_ctx(deployments(log.clone()));
+        let explicit = [
+            s3_cluster_repo(Some("kopiur-system"), Some("kopiur-system")),
+            s3_repo(),
+        ];
+        assert_eq!(operator_namespace(&ctx, None, &explicit).await, None);
+        assert_eq!(
+            operator_namespace(&ctx, Some("kopiur-system"), &needs_it)
+                .await
+                .as_deref(),
+            Some("kopiur-system"),
+            "a caller that knows is believed"
+        );
+        assert!(
+            log.lock().unwrap().is_empty(),
+            "no lookup when none is needed"
+        );
+    }
 
     fn mock_ctx(client: kube::Client) -> OpsCtx {
         OpsCtx {
@@ -4870,7 +5404,8 @@ mod tests {
     async fn a_refused_secret_read_on_a_connected_repository_passes_with_a_note() {
         let log = crate::testutil::RequestLog::default();
         let ctx = mock_ctx(secrets_refused(log.clone()));
-        let result = check_credentials(&ctx, &[repo_connected(ready_status(), 3, false)]).await;
+        let result =
+            check_credentials(&ctx, &[repo_connected(ready_status(), 3, false)], None).await;
         assert_eq!(
             log.lock().unwrap().as_slice(),
             ["GET /api/v1/namespaces/media/secrets/creds"],
@@ -4893,12 +5428,15 @@ mod tests {
         let ctx = mock_ctx(secrets_refused(crate::testutil::RequestLog::default()));
         let mut pending = ready_status();
         pending["phase"] = "Pending".into();
-        let result = check_credentials(&ctx, &[repo_connected(pending, 3, false)]).await;
+        let result = check_credentials(&ctx, &[repo_connected(pending, 3, false)], None).await;
         let Outcome::NotPermitted(denied) = &result.outcome else {
             panic!("no evidence must be NotPermitted: {result:?}");
         };
         assert_eq!(denied, &[secrets_denial()]);
-        assert_eq!(result.note, None);
+        assert_eq!(
+            result.note.as_deref(),
+            Some("Secret media/creds was not checked")
+        );
         let json = serde_json::to_string(&result).unwrap();
         assert!(!json.contains("Status {"), "{json}");
     }

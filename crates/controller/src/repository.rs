@@ -1360,6 +1360,7 @@ async fn bootstrap_via_mover(
                     probe_run,
                     seed_armed,
                     &index_blob_observed_at,
+                    io::bootstrap_job_credential_version(job.metadata.annotations.as_ref()),
                 )
                 .await
             }
@@ -1429,7 +1430,28 @@ async fn bootstrap_via_mover(
             resolve_index_blob_warn_threshold(repo.spec.health.as_ref()),
             repo.metadata.generation,
         );
-        let status_patch = fold.status_patch();
+        let mut status_patch = fold.status_patch();
+        // #798: a repository that became Ready through a mover Job launched
+        // before the credential stamp existed records none. Backfill it here,
+        // once, with the password Secret's current revision — in the SAME
+        // guarded patch, on the FRESH status.
+        let fresh_status = fresh.as_ref().and_then(|f| f.status.as_ref());
+        if let Some(version) = io::credential_version_backfill(
+            &ctx.client,
+            io::CredentialRecord {
+                phase: fresh_status.and_then(|s| s.phase.as_ref()),
+                observed_generation: fresh_status.and_then(|s| s.observed_generation),
+                generation: fresh.as_ref().and_then(|f| f.metadata.generation),
+                recorded_version: fresh_status
+                    .and_then(|s| s.resolved_credential_version.as_deref()),
+            },
+            namespace,
+            &repo.spec.encryption.password_secret_ref.name,
+        )
+        .await
+        {
+            status_patch["resolvedCredentialVersion"] = serde_json::Value::String(version);
+        }
         let conditions = fold.conditions;
         let current = fresh
             .as_ref()
@@ -1640,6 +1662,15 @@ async fn bootstrap_via_mover(
     // SnapshotPolicy/Restore/Maintenance, not on the repository).
     let refs = io::mover_creds_secret_refs(backend, &repo.spec.encryption, Some(namespace));
     let creds_names: Vec<String> = refs.iter().map(|r| r.name.clone()).collect();
+    // The password Secret's revision, read BEFORE the Job exists so it is never
+    // newer than what the Job's pod loads. Stamped on the Job below; a successful
+    // result records it as `status.resolvedCredentialVersion` (#798).
+    let launch_cred_version = io::secret_resource_version(
+        &ctx.client,
+        namespace,
+        &repo.spec.encryption.password_secret_ref.name,
+    )
+    .await?;
     let creds = io::resolve_mover_creds(
         &ctx.client,
         namespace,
@@ -1766,6 +1797,9 @@ async fn bootstrap_via_mover(
         annotations: {
             let mut a = bootstrap_generation_annotation(repo.metadata.generation);
             a.extend(bootstrap_reinit_ack_annotation(launch_reinit_ack));
+            a.extend(bootstrap_credential_annotation(
+                launch_cred_version.as_deref(),
+            ));
             a
         },
         // The bootstrap's own `repo_volume` slot is taken, so a filesystem seed
@@ -2124,6 +2158,22 @@ pub(crate) fn bootstrap_generation_annotation(generation: Option<i64>) -> BTreeM
         .unwrap_or_default()
 }
 
+/// The metadata annotation stamped on a bootstrap Job with the password
+/// Secret's `resourceVersion` read just before the launch (see
+/// [`crate::consts::BOOTSTRAP_CREDENTIAL_VERSION_ANNOTATION`]). Empty when the
+/// Secret had no readable version, so nothing is recorded from that Job.
+pub(crate) fn bootstrap_credential_annotation(version: Option<&str>) -> BTreeMap<String, String> {
+    version
+        .filter(|v| !v.is_empty())
+        .map(|v| {
+            BTreeMap::from([(
+                crate::consts::BOOTSTRAP_CREDENTIAL_VERSION_ANNOTATION.to_string(),
+                v.to_string(),
+            )])
+        })
+        .unwrap_or_default()
+}
+
 /// Is this terminal bootstrap Job stale evidence — launched for a generation
 /// other than the live one, or before a re-initialize ack that is live now?
 /// Pure decision for the recycle gate above.
@@ -2253,6 +2303,9 @@ async fn finalize_bootstrap(
     // arm makes while the finished Job lingers, which is what keeps a stale
     // observation from outranking a fresher post-maintenance recount (#458).
     index_blob_observed_at: &str,
+    // The password Secret revision stamped on the Job at launch
+    // (`io::bootstrap_job_credential_version`); recorded on success only (#798).
+    job_cred_version: Option<&str>,
 ) -> Result<Action> {
     let result = read_bootstrap_result(ctx, namespace, job_name).await?;
 
@@ -2310,6 +2363,12 @@ async fn finalize_bootstrap(
         // re-reporting the old repository's identity forever.
         "observedGeneration": repo.metadata.generation,
     });
+    // The Job connected, so record the password Secret revision it was launched
+    // with (#798). Success only: a failed mover connect records nothing, and a
+    // Job from before the stamp existed leaves it to the steady-state backfill.
+    if let Some(version) = job_cred_version {
+        status_patch["resolvedCredentialVersion"] = serde_json::Value::String(version.to_string());
+    }
     // Mirror the parameters the repository actually reports (#258 epoch, #332 blob
     // retention). The apply is best-effort in the mover, so this is what keeps it honest: a
     // `spec.parameters` that failed to land stays visible here as drift from spec, rather
@@ -3499,6 +3558,37 @@ mod tests {
             Some("7")
         );
         assert!(bootstrap_generation_annotation(None).is_empty());
+    }
+
+    /// #798: the launch stamps the password Secret revision on the Job, and a
+    /// finished Job gives exactly that revision back — nothing when the launch
+    /// had none, or when the Job predates the stamp.
+    #[test]
+    fn the_credential_version_round_trips_through_the_bootstrap_job() {
+        let stamped = bootstrap_credential_annotation(Some("8841"));
+        assert_eq!(
+            stamped
+                .get(crate::consts::BOOTSTRAP_CREDENTIAL_VERSION_ANNOTATION)
+                .map(String::as_str),
+            Some("8841")
+        );
+        assert_eq!(
+            io::bootstrap_job_credential_version(Some(&stamped)),
+            Some("8841")
+        );
+
+        assert!(bootstrap_credential_annotation(None).is_empty());
+        assert!(bootstrap_credential_annotation(Some("")).is_empty());
+
+        // A Job launched before the stamp existed carries only the others.
+        let old_job = bootstrap_generation_annotation(Some(7));
+        assert_eq!(io::bootstrap_job_credential_version(Some(&old_job)), None);
+        assert_eq!(io::bootstrap_job_credential_version(None), None);
+        let empty = BTreeMap::from([(
+            crate::consts::BOOTSTRAP_CREDENTIAL_VERSION_ANNOTATION.to_string(),
+            String::new(),
+        )]);
+        assert_eq!(io::bootstrap_job_credential_version(Some(&empty)), None);
     }
 
     fn entry(id: &str) -> SnapshotListEntry {

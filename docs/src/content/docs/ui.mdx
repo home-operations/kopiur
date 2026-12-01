@@ -318,18 +318,20 @@ says nothing about the cluster.
 | Check                 | What a console user sees                                                              | Why                                                                            |
 | --------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | `webhook-admits`      | **Not permitted**: `you may not create snapshotpolicies in namespace <operator ns>`   | The probe is a dry-run create of a `SnapshotPolicy`. No console role has that. |
-| `credentials-present` | **Not permitted**: `you may not get secrets in namespace <ns>`, or a pass with a note | No console role can read Secrets.                                              |
+| `credentials-present` | A pass with a note, or **Not permitted**: `you may not get secrets in namespace <ns>` | No console role can read Secrets.                                              |
 
 A **Not permitted** row shows the request that was refused and the grant that
 would let the check run. It is counted apart from warnings in the summary, and
 it never turns the page red.
 
 `credentials-present` passes with a note when the controller has already proved
-the Secret works: the repository is `Ready` for its current spec and the
+the Secrets work: every repository is `Ready` for its current spec, and the
 controller recorded the password Secret it connected with. The note reads
 `Secret <ns>/<name> is not readable by you; the controller connected with it`.
-The controller records that only for a `filesystem` repository without a
-`volume`. For every other backend the row is **Not permitted**.
+
+The row is **Not permitted** when a repository is not `Ready`, or when a
+`ClusterRepository` references its backend-auth Secret in a different namespace
+from its password Secret. The note then names the Secret that was not checked.
 
 :::caution[Do not grant Secret read to make the row green]
 

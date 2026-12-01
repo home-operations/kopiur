@@ -826,22 +826,23 @@ async fn console_actions_are_authorized_by_kubernetes_and_gated_against_csrf() {
 
 /// The doctor report, rendered for someone the console impersonates.
 ///
-/// `credentials-present` must be **NotPermitted**, carrying a typed denial of
-/// `get secrets` (issue #798). The human roles grant no `secrets` read, so the
-/// console cannot verify the credential Secrets resolve. A `Fail` would tell every
-/// console user their healthy cluster is broken, and so — more quietly — did the
-/// `Warn` this used to be, with kube's whole `Status` struct in its message.
+/// `credentials-present` must be a **Pass that carries `denied: [get secrets]` and
+/// a `note`** (issue #798). The human roles grant no `secrets` read, so the console
+/// cannot read the credential Secrets. It answers from what the controller
+/// recorded instead: both fixture repositories are `Ready`, and their bootstrap
+/// mover Job stamped `status.resolvedCredentialVersion` when it connected. A `Fail`
+/// would tell every console user their healthy cluster is broken, and so — more
+/// quietly — did the `Warn` this used to be, with kube's whole `Status` struct in
+/// its message.
 ///
-/// A `Pass` is possible only with `denied` and a `note` beside it: that is the
-/// check answering from the controller's own connect
-/// (`kopiur_ops::doctor::connect_evidence`). It cannot happen here. Evidence needs
-/// `status.resolvedCredentialVersion`, which the controller records only on its
-/// in-process connect (a `filesystem` backend with no `volume`), and both fixture
-/// repositories are volume-backed, so they bootstrap in a mover Job and record
-/// none. That path is covered by the hermetic tests in `crates/ops/src/doctor.rs`
-/// (`a_refused_secret_read_on_a_connected_repository_passes_with_a_note`). A bare
-/// `Pass` — no `denied` — would mean the console read a Secret, which it must never
-/// be able to do; the assertion below fails on it.
+/// The `denied` entry and the `note` are what keep this honest. A bare `Pass` — no
+/// `denied` — would mean the console read a Secret, which it must never be able to
+/// do; the first assertion below fails on it.
+///
+/// Assumes what the harness provides: a fresh cluster running the operator image
+/// built from this tree, and only this file's repositories in scope (the `ui`
+/// shard). A repository some other scenario left not-`Ready` in this namespace
+/// would make the check `NotPermitted` instead.
 #[tokio::test]
 #[ignore = "requires the e2e harness (KOPIUR_E2E_UI=1 mise run //crates/e2e:test)"]
 async fn console_doctor_degrades_the_checks_the_user_may_not_run() {
@@ -887,20 +888,24 @@ async fn console_doctor_degrades_the_checks_the_user_may_not_run() {
     );
     assert_eq!(
         creds.outcome,
-        DoctorOutcomeView::NotPermitted,
-        "credentials-present must be NotPermitted for a console user on these fixtures: the \
-         Secret read is refused, and volume-backed repositories record no \
-         `resolvedCredentialVersion` for the check to fall back on. It reported {:?} (what \
-         {:?}, note {:?}).",
+        DoctorOutcomeView::Pass,
+        "credentials-present must pass for a console user on these fixtures: the Secret read \
+         is refused, but both repositories are Ready on a mover connect that recorded \
+         `status.resolvedCredentialVersion`. NotPermitted here means the controller did not \
+         stamp it. It reported {:?} (what {:?}, note {:?}).",
         creds.outcome,
         creds.what,
         creds.note
     );
-    assert_eq!(
-        (&creds.what, &creds.note),
-        (&None, &None),
-        "a not-permitted check says everything in `denied`; it has no message to search"
+    let note = creds
+        .note
+        .as_deref()
+        .expect("a pass over a refused Secret read must say how it got its answer");
+    assert!(
+        note.contains("not readable by you") && note.contains("the controller connected with"),
+        "the note must say the Secret was not read and the controller vouches for it: {note}"
     );
+    assert_eq!(creds.what, None, "a pass has no finding");
     for denial in &creds.denied {
         assert!(
             denial.sentence.contains("you may not get secrets") && denial.fix.contains("grant"),

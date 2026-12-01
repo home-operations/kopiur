@@ -4147,7 +4147,18 @@ spec:
                 nullable: true
                 type: string
               resolvedCredentialVersion:
-                description: "`resourceVersion` of the password Secret observed at the last connect attempt."
+                description: |-
+                  `resourceVersion` of the password Secret the controller last connected with.
+                  
+                  A `filesystem` backend with no `volume` connects inside the controller, which
+                  records the version it read at every attempt, failed ones included. Every
+                  other backend connects in a mover Job, which records the version read just
+                  before that Job was created, and only when the Job connected. A repository
+                  that was already `Ready` before its mover connects recorded a version gets
+                  the Secret's current version on its next reconcile.
+                  
+                  Read it together with `phase` and `observedGeneration`: it proves a connect
+                  only while the repository is `Ready` for its current spec.
                 nullable: true
                 type: string
               seed:

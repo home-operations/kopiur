@@ -159,6 +159,17 @@ pub const REPLICATION_SLOT_ANNOTATION: &str = "kopiur.home-operations.com/replic
 /// generation, so its own result is always consumed, never recycled.
 pub const BOOTSTRAP_GENERATION_ANNOTATION: &str = "kopiur.home-operations.com/bootstrap-generation";
 
+/// Annotation on a bootstrap Job recording the password Secret's
+/// `resourceVersion` as read just before the Job was created. A successful
+/// result copies it to `status.resolvedCredentialVersion` (issue #798), so the
+/// status records the Secret a mover connect proved, not only an in-process one.
+///
+/// Read BEFORE the Job exists, so it is never newer than what the Job's pod
+/// loaded through `envFrom`; a Secret edited between this read and the pod's
+/// start means the pod loaded a later revision than the one recorded.
+pub const BOOTSTRAP_CREDENTIAL_VERSION_ANNOTATION: &str =
+    "kopiur.home-operations.com/bootstrap-credential-version";
+
 /// `COMPONENT_LABEL` value for snapshot-replication (logical, `kopia snapshot
 /// migrate`) mover Jobs (issue #368).
 pub const SNAPSHOT_REPLICATION_COMPONENT: &str = "snapshot-replication";

@@ -72,7 +72,9 @@ Doctor runs as you, so it can only check what your Role-Based Access Control (RB
   ok    credential secrets present: Secret media/kopia-creds is not readable by you; the controller connected with it (Repository/nas Ready since 2026-06-11T11:00:00+00:00)
 ```
 
-The controller records that only for a `filesystem` repository without a `volume`, which is the one kind it connects to itself. Every other backend connects in a mover Job and records no credential version, so for those the check is `skip`. A backend-auth Secret is never covered. Run doctor as a user who may read the Secrets to check them directly.
+This covers a Secret only when it is the one the controller's connect loaded. That is the password Secret, and a backend-auth Secret in the namespace the connect ran in: the repository's own namespace for a `Repository`, the password Secret's namespace for a `ClusterRepository`. A `ClusterRepository` backend-auth Secret referenced in a different namespace is not covered.
+
+When a Secret is not covered, or the repository is not `Ready`, the check is `skip` and a `note:` line names the Secret that was not checked. Run doctor as a user who may read the Secrets to check them directly.
 
 `skip` and `warn` do **not** change the exit code: `doctor` exits `1` only when a check _failed_, and `0` otherwise — including a run that could not fully verify itself. In CI, read the `warning(s)` and `not permitted` counts in the summary line when "could not check" needs to be distinguished from "all clear".
 

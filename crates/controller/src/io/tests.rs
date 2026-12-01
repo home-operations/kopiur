@@ -933,6 +933,56 @@ fn repeated_bootstrap_then_maintenance_upserts_converge() {
     );
 }
 
+// --- the mover path's credential version (#798) ---------------------------
+
+/// The backfill is for one case only: Ready for the current generation with no
+/// version recorded. Anything else either has a version already or has no
+/// proven connect to record one for.
+#[test]
+fn credential_backfill_is_due_only_for_a_ready_current_unrecorded_repository() {
+    use kopiur_api::RepositoryPhase as P;
+    assert!(credential_backfill_due(
+        Some(&P::Ready),
+        Some(3),
+        Some(3),
+        None
+    ));
+    assert!(
+        credential_backfill_due(Some(&P::Ready), Some(3), Some(3), Some("")),
+        "an empty version is no version"
+    );
+
+    assert!(
+        !credential_backfill_due(Some(&P::Ready), Some(3), Some(3), Some("8841")),
+        "already recorded: a mover connect's own stamp is never overwritten here"
+    );
+    assert!(
+        !credential_backfill_due(Some(&P::Ready), Some(2), Some(3), None),
+        "the spec changed since the connect: a re-bootstrap will record it"
+    );
+    assert!(
+        !credential_backfill_due(Some(&P::Ready), None, Some(3), None),
+        "no observed generation"
+    );
+    assert!(
+        !credential_backfill_due(Some(&P::Ready), None, None, None),
+        "no generation at all must not read as current"
+    );
+    for phase in [
+        P::Pending,
+        P::Initializing,
+        P::Degraded,
+        P::Failed,
+        P::Unknown("Future".into()),
+    ] {
+        assert!(
+            !credential_backfill_due(Some(&phase), Some(3), Some(3), None),
+            "{phase:?} is not a proven connect"
+        );
+    }
+    assert!(!credential_backfill_due(None, Some(3), Some(3), None));
+}
+
 // --- idempotent status writes (the hot-loop fix) -------------------------
 
 #[test]

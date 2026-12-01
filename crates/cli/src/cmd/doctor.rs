@@ -66,6 +66,18 @@ fn render_check(result: &CheckResult) -> String {
         }
         Outcome::Pass | Outcome::Warn(_) | Outcome::NotPermitted(_) | Outcome::Fail { .. } => {}
     }
+    // A pass prints its note on its own line above; anything else adds it
+    // beneath (a not-permitted credentials check names the Secret here).
+    match (&result.outcome, &result.note) {
+        (Outcome::Warn(_) | Outcome::NotPermitted(_) | Outcome::Fail { .. }, Some(note)) => {
+            out.push_str(&format!("        note: {note}\n"));
+        }
+        (Outcome::Pass, Some(_))
+        | (
+            Outcome::Pass | Outcome::Warn(_) | Outcome::NotPermitted(_) | Outcome::Fail { .. },
+            None,
+        ) => {}
+    }
     out
 }
 
@@ -217,6 +229,25 @@ mod tests {
         );
     }
 
+    /// A credentials check that is not permitted names the Secret nothing
+    /// vouches for, beneath the denial and its fix.
+    #[test]
+    fn a_not_permitted_credentials_check_names_the_secret_it_could_not_check() {
+        let result = credentials_outcome(&[CredentialRow {
+            repository: "ClusterRepository/ragnar".into(),
+            namespace: Some("vault".into()),
+            name: "s3-keys".into(),
+            probe: SecretProbe::Denied,
+            evidence: ConnectEvidence::None,
+        }]);
+        assert_eq!(
+            render_check(&result),
+            "  skip  credential secrets present: you may not get secrets in namespace vault\n        \
+             fix: grant `get` on `secrets` in namespace vault to run this check\n        \
+             note: Secret vault/s3-keys was not checked\n"
+        );
+    }
+
     /// The credentials check's noted pass: `ok`, with the note on the line.
     #[test]
     fn a_noted_pass_prints_its_note() {
@@ -225,7 +256,7 @@ mod tests {
             namespace: Some("media".into()),
             name: "nas-pw".into(),
             probe: SecretProbe::Denied,
-            evidence: ConnectEvidence::PasswordSecret { ready_since: None },
+            evidence: ConnectEvidence::Connected { ready_since: None },
         }]);
         let text = render(
             &DoctorReport {

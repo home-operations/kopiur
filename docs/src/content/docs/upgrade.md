@@ -15,9 +15,12 @@ If a script reads doctor's output, check these:
 - **Text.** A refused check prints `skip` instead of `warn`, followed by a `fix:` line. The summary line gains a count: `10 check(s): 0 failed, 0 warning(s), 1 not permitted (scope: …)`. The `(RBAC)` marker is gone.
 - **`-o json` and `-o yaml`.** `outcome` has a fourth form, `{ notPermitted: [{ verb, resource, namespace }] }`. Each check may also carry `denied` (the same objects, for any outcome) and `note`. See [`doctor` → `-o json` and `-o yaml`](/cli/operations/#-o-json-and--o-yaml).
 - **`credential secrets present` can pass for a Secret you may not read.** It does so only when the controller recorded the Secret it connected with; the row then carries `denied` and a `note`. See [A check you are not permitted to run](/cli/operations/#a-check-you-are-not-permitted-to-run).
-- **The console's `GET /api/v1/doctor`.** `outcome` gains the value `NotPermitted`, and each check gains `denied` and `note`. A console user now sees `webhook-admits` and `credentials-present` as **Not permitted** rather than as warnings; see [Doctor in the console](/ui/#doctor-in-the-console).
+- **The console's `GET /api/v1/doctor`.** `outcome` gains the value `NotPermitted`, and each check gains `denied` and `note`. A console user now sees `webhook-admits` as **Not permitted**, and `credentials-present` as a pass with a note or as **Not permitted**, rather than as warnings; see [Doctor in the console](/ui/#doctor-in-the-console).
+- **A `ClusterRepository` password reference with no namespace no longer fails `credential secrets present`.** Doctor now reads it from the operator's namespace, as the controller does.
 
 A transport or server error on a check is still a warning. Its text is now short (`cannot list secrets: 500 InternalError: …`) and no longer includes the whole API `Status` object.
+
+**`status.resolvedCredentialVersion` is now recorded for every backend.** It used to be written only for a `filesystem` repository without a `volume`. A repository that connects in a mover Job now records it too, each time that Job connects. A repository that was already `Ready` before the upgrade records it on its first reconcile under the new controller, with no new Job and no reconnect. If that repository's last bootstrap Job is still present, this waits until Kubernetes has removed the finished Job. Until the field is set, the console shows `credentials-present` as **Not permitted** for that repository. There is nothing to apply.
 
 ## After 0.11.1: a cache volume no longer holds repository credentials (no action needed)
 

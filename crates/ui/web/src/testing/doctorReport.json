@@ -10,6 +10,7 @@
         "verb": "get"
       }
     ],
+    "note": "Secret media/nas-pw was not checked",
     "objects": [],
     "outcome": "NotPermitted",
     "scope": "mixed",
