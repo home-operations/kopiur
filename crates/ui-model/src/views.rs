@@ -1310,6 +1310,53 @@ pub enum DoctorScopeView {
     Mixed,
 }
 
+/// How one doctor check came out.
+///
+/// The variants serialize under their own names (`Pass`, `Warn`, `Fail`,
+/// `NotPermitted`) — the first three are the strings this field carried while
+/// it was a plain `String`, so nothing that already read them changes.
+///
+/// `NotPermitted` is its own outcome, not a kind of warning: the signed-in
+/// user may not run the check, which says nothing about the cluster. It used
+/// to arrive as a `Warn` whose message the SPA searched for a marker, and a
+/// message that missed the marker read as a cluster problem (#798).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub enum DoctorOutcomeView {
+    /// The check passed.
+    Pass,
+    /// The check found something worth reading that does not fail the run.
+    Warn,
+    /// The check failed.
+    Fail,
+    /// The signed-in user may not run the check; `denied` says which requests
+    /// were refused.
+    NotPermitted,
+}
+
+/// One request the API server refused the signed-in user while a doctor check
+/// ran.
+///
+/// `sentence` and `fix` are written by the server (`kopiur_ops::doctor::Denial`)
+/// — the same words `kubectl kopiur doctor` prints — so the SPA renders them
+/// and composes nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DoctorDenialView {
+    /// The refused verb: `get`, `list` or `create`.
+    pub verb: String,
+    /// The resource, lowercase plural (`secrets`).
+    pub resource: String,
+    /// The namespace the request named; absent for a cluster-wide request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
+    /// The problem, in plain words.
+    pub sentence: String,
+    /// The grant that lets the check run.
+    pub fix: String,
+}
+
 /// One check from the doctor report.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -1319,8 +1366,8 @@ pub struct DoctorCheckView {
     pub check: String,
     /// Human-readable name of the check.
     pub title: String,
-    /// `Pass`, `Warn`, or `Fail`.
-    pub outcome: String,
+    /// How the check came out.
+    pub outcome: DoctorOutcomeView,
     /// How much of the cluster this check read, so the UI can say truthfully
     /// what a namespace-scoped run covered instead of guessing from the title.
     pub scope: DoctorScopeView,
@@ -1339,6 +1386,19 @@ pub struct DoctorCheckView {
     /// Deployments) and for one that found nothing.
     #[serde(default)]
     pub objects: Vec<DoctorObjectView>,
+    /// Every request this check made that the API server refused the
+    /// signed-in user, whatever the outcome. Never empty on `NotPermitted`.
+    /// A `Warn` or `Fail` lists what it could not read beside what it found.
+    /// A `Pass` carries one only when the check got its answer another way,
+    /// and then `note` says how.
+    #[serde(default)]
+    pub denied: Vec<DoctorDenialView>,
+    /// One plain sentence to show beside the outcome when the check has
+    /// something to add that is not a finding — today, a `Pass` on a
+    /// credential Secret the user could not read but the controller connected
+    /// with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// One object a doctor check found something wrong with.
@@ -1378,10 +1438,11 @@ pub struct DoctorReportView {
     /// The exit code `kubectl kopiur doctor` would have returned: `0` when no
     /// check failed — **warnings included** — and `1` when any check did.
     ///
-    /// There is no third value. A warning deliberately is not a failure (an
-    /// RBAC-degraded check warns, and a restricted kubeconfig must not report a
-    /// broken cluster), so counting warnings from `checks` is the only way to
-    /// tell "all clear" from "could not fully verify".
+    /// There is no third value. A warning deliberately is not a failure, and
+    /// neither is a check the user was not permitted to run (a restricted
+    /// kubeconfig must not report a broken cluster), so counting outcomes from
+    /// `checks` is the only way to tell "all clear" from "could not fully
+    /// verify".
     pub exit_code: u8,
     /// RFC3339 timestamp of when the report was produced.
     pub ran_at: String,

@@ -15,47 +15,15 @@ import {
   nth,
   problemResponse,
 } from "../test-utils";
+import { serverReport } from "../testing/doctorFixture";
 
 const NOW = "2026-09-08T12:00:00Z";
 
-const report: DoctorReportView = {
-  ranAt: "2026-09-08T11:59:30Z",
-  exitCode: 1,
-  checks: [
-    {
-      check: "crds-installed",
-      scope: "installation",
-      title: "CRDs installed",
-      outcome: "Pass",
-      objects: [],
-    },
-    {
-      check: "controller-running",
-      objects: [],
-      scope: "installation",
-      title: "controller running",
-      outcome: "Pass",
-    },
-    {
-      check: "credentials-present",
-      objects: [],
-      scope: "mixed",
-      title: "credential secrets present",
-      outcome: "Warn",
-      what: "cannot list secrets (RBAC); grant `list` on `secrets` or run with a more privileged kubeconfig to enable this check",
-    },
-    {
-      check: "no-stuck-work",
-      objects: [],
-      scope: "namespace",
-      title: "no blocked or stuck work",
-      outcome: "Fail",
-      what: "Snapshot media/nightly-1 is parked on MoverPermitted=False",
-      why: "namespace media has not opted in to privileged movers",
-      fix: "annotate namespace media with kopiur.home-operations.com/allow-privileged-mover=true",
-    },
-  ],
-};
+/**
+ * The console user's report exactly as the server emits it (see
+ * `../testing/doctorFixture`), run thirty seconds before this test's clock.
+ */
+const report: DoctorReportView = { ...serverReport, ranAt: "2026-09-08T11:59:30Z" };
 
 /** Opens the Run doctor button's options. */
 async function openOptions(user: ReturnType<typeof userEvent.setup>) {
@@ -78,11 +46,11 @@ describe("Doctor", () => {
     mountApp("/doctor?namespace=media&stuckThreshold=2h&failureLookback=24h");
 
     const table = await screen.findByRole("table", { name: "Doctor checks" });
-    expect(bodyRows(table)).toHaveLength(4);
+    expect(bodyRows(table)).toHaveLength(10);
     const summary = screen.getByRole("status", { name: "Doctor verdict" });
-    // The one warning here is doctor refusing to guess past the viewer's own
-    // RBAC, so it is counted as a permission gap and not as a cluster warning.
-    expect(summary).toHaveTextContent("4 checks: 2 pass, 0 warn, 1 fail, 1 not permitted");
+    // Two checks the viewer may not run are counted as that, not as cluster
+    // warnings; `credentials-present` passes on the controller's connect.
+    expect(summary).toHaveTextContent("10 checks: 7 pass, 0 warn, 1 fail, 2 not permitted");
     expect(summary.querySelector(".verdict__lamp")).toHaveAttribute("data-health", "failed");
     expect(screen.getByText(/ran 30s ago/)).toBeInTheDocument();
 
@@ -98,10 +66,17 @@ describe("Doctor", () => {
     // A namespaced run says which checks the namespace moved.
     const rows = bodyRows(table);
     expect(nth(rows, 0)).toHaveTextContent(/installation-wide/);
-    expect(nth(rows, 2)).toHaveTextContent("scoped to media");
-    expect(nth(rows, 2)).toHaveAttribute("data-degraded", "rbac");
-    expect(nth(rows, 3).querySelector(".finding__fix")).toHaveTextContent(
-      "annotate namespace media",
+    expect(nth(rows, 7)).toHaveTextContent("scoped to media");
+    // `webhook-admits`: the viewer may not create SnapshotPolicies.
+    expect(nth(rows, 3)).toHaveAttribute("data-not-permitted", "true");
+    expect(nth(rows, 3)).toHaveTextContent(
+      "you may not create snapshotpolicies in namespace kopiur-system",
+    );
+    // `credentials-present`: a pass, with the server's note.
+    expect(nth(rows, 5).querySelector(".health")).toHaveAttribute("data-health", "healthy");
+    expect(nth(rows, 5)).toHaveTextContent("the controller connected with it");
+    expect(nth(rows, 7).querySelector(".finding__fix")).toHaveTextContent(
+      "run the command in the condition message above",
     );
 
     // This screen is the full report, so it names no subset: `checks` absent

@@ -6,6 +6,19 @@ sidebar:
 
 This page covers upgrading the operator across releases. Most upgrades are a routine `helm upgrade`, or a Flux or Argo reconcile: bump the chart version, roll the Deployments, done. The one exception so far is **0.5.x → 0.6.0**, which moves the CustomResourceDefinitions (CRDs) between two Helm mechanisms and needs one deliberate step to avoid data loss. Read that section before you cross it.
 
+## After 0.11.2: doctor reports a check you may not run as "not permitted" (only if you parse doctor output)
+
+Before this release a doctor check that RBAC refused was a warning, and its text carried the marker `(RBAC)`. It is now its own outcome. Nothing changes for a user who may run every check, and the exit code is unchanged: `1` only when a check failed.
+
+If a script reads doctor's output, check these:
+
+- **Text.** A refused check prints `skip` instead of `warn`, followed by a `fix:` line. The summary line gains a count: `10 check(s): 0 failed, 0 warning(s), 1 not permitted (scope: …)`. The `(RBAC)` marker is gone.
+- **`-o json` and `-o yaml`.** `outcome` has a fourth form, `{ notPermitted: [{ verb, resource, namespace }] }`. Each check may also carry `denied` (the same objects, for any outcome) and `note`. See [`doctor` → `-o json` and `-o yaml`](/cli/operations/#-o-json-and--o-yaml).
+- **`credential secrets present` can pass for a Secret you may not read.** It does so only when the controller recorded the Secret it connected with; the row then carries `denied` and a `note`. See [A check you are not permitted to run](/cli/operations/#a-check-you-are-not-permitted-to-run).
+- **The console's `GET /api/v1/doctor`.** `outcome` gains the value `NotPermitted`, and each check gains `denied` and `note`. A console user now sees `webhook-admits` and `credentials-present` as **Not permitted** rather than as warnings; see [Doctor in the console](/ui/#doctor-in-the-console).
+
+A transport or server error on a check is still a warning. Its text is now short (`cannot list secrets: 500 InternalError: …`) and no longer includes the whole API `Status` object.
+
 ## After 0.11.1: a cache volume no longer holds repository credentials (no action needed)
 
 kopia writes the credentials of the backend in plain text into its configuration file. Before this release the mover kept that file on the cache volume. The credential files of backends such as SFTP and GCS, and the kopia logs, were there too. A `mover.cache` with `mode: Persistent` therefore kept them on its PVC between runs.

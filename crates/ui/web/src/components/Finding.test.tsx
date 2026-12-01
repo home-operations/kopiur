@@ -23,7 +23,7 @@ describe("Finding", () => {
 
   it("omits the lines it does not have rather than rendering empty plates", () => {
     const { container } = render(
-      <Finding what="cannot list secrets (RBAC)" why={null} fix={undefined} />,
+      <Finding what="cannot list secrets: 500 InternalError" why={null} fix={undefined} />,
     );
     // Untitled — the row it sits in already names the check — so it is not an
     // `article`: an article with no accessible name is a landmark-shaped

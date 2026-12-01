@@ -245,8 +245,8 @@ they are `<release>-ui-viewer`, `<release>-ui-editor`, `<release>-ui-user` and
 
 There is also a small namespaced `kopiur-ui-doctor` Role in the operator's own
 namespace, which lets doctor's "controller running" check list the operator
-Deployment. Without it that one check degrades to a warning; nothing else
-changes.
+Deployment. Without it that one check is reported as not permitted; nothing
+else changes.
 
 Bind `kopiur-ui-user` cluster-wide, not per namespace: the console is a fleet
 view, and a viewer scoped to one namespace would report a healthy cluster while
@@ -304,6 +304,40 @@ real apiserver in our test suite. It **fails closed** — a wrong expression bre
 browsing rather than exposing anything — but that is the only reassurance we can
 give it today. Enable it in a non-production cluster first and confirm browsing
 still works.
+
+:::
+
+## Doctor in the console
+
+The Doctor page runs the same ten checks as
+[`kubectl kopiur doctor`](/cli/operations/#doctor), as the signed-in user. Two
+of them need access the console roles do not grant, so a console user sees them
+differently from an administrator at the command line. That is expected, and it
+says nothing about the cluster.
+
+| Check                 | What a console user sees                                                              | Why                                                                            |
+| --------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `webhook-admits`      | **Not permitted**: `you may not create snapshotpolicies in namespace <operator ns>`   | The probe is a dry-run create of a `SnapshotPolicy`. No console role has that. |
+| `credentials-present` | **Not permitted**: `you may not get secrets in namespace <ns>`, or a pass with a note | No console role can read Secrets.                                              |
+
+A **Not permitted** row shows the request that was refused and the grant that
+would let the check run. It is counted apart from warnings in the summary, and
+it never turns the page red.
+
+`credentials-present` passes with a note when the controller has already proved
+the Secret works: the repository is `Ready` for its current spec and the
+controller recorded the password Secret it connected with. The note reads
+`Secret <ns>/<name> is not readable by you; the controller connected with it`.
+The controller records that only for a `filesystem` repository without a
+`volume`. For every other backend the row is **Not permitted**.
+
+:::caution[Do not grant Secret read to make the row green]
+
+The fix line names the grant because that is what the check needs. For a
+console role it is the wrong fix: reading Secrets through the console is what
+the design rules out. To check these two for real, run
+`kubectl kopiur doctor` as a user who may read the Secrets and create a
+`SnapshotPolicy`.
 
 :::
 

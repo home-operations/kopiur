@@ -9,7 +9,9 @@
 
 use chrono::{DateTime, Utc};
 use kopiur_ops::OpsError;
-use kopiur_ops::doctor::{DoctorParams, DoctorReport, Outcome, Severity, doctor_scope, run_all};
+use kopiur_ops::doctor::{
+    CheckResult, Denial, DoctorParams, DoctorReport, Outcome, Severity, doctor_scope, run_all,
+};
 
 use crate::cli::DoctorArgs;
 use crate::context::{KubeCtx, Scope};
@@ -22,9 +24,49 @@ use crate::output::OutputFormat;
 pub fn severity_word(severity: Severity) -> &'static str {
     match severity {
         Severity::Pass => "ok",
+        Severity::NotPermitted => "skip",
         Severity::Warn => "warn",
         Severity::Fail => "FAIL",
     }
+}
+
+/// `denied` as one clause, in [`Denial`]'s own words.
+fn joined(denied: &[Denial], words: fn(&Denial) -> String) -> String {
+    denied.iter().map(words).collect::<Vec<_>>().join("; ")
+}
+
+/// Render one check: its line, then any continuation lines. Pure.
+fn render_check(result: &CheckResult) -> String {
+    let word = severity_word(result.outcome.severity());
+    let title = result.check.title();
+    let mut out = match &result.outcome {
+        Outcome::Pass => match &result.note {
+            Some(note) => format!("  {word:<5} {title}: {note}\n"),
+            None => format!("  {word:<5} {title}\n"),
+        },
+        Outcome::Warn(msg) => format!("  {word:<5} {title}: {msg}\n"),
+        Outcome::NotPermitted(denied) => format!(
+            "  {word:<5} {title}: {}\n        fix: {}\n",
+            joined(denied, Denial::sentence),
+            joined(denied, Denial::fix)
+        ),
+        Outcome::Fail { what, why, fix } => {
+            format!("  {word:<5} {title}: {what}\n        why: {why}\n        fix: {fix}\n")
+        }
+    };
+    // A warning or failure that also could not read something says so beneath
+    // its own finding. A pass with a denial has said it in its note.
+    match &result.outcome {
+        Outcome::Warn(_) | Outcome::Fail { .. } if !result.denied.is_empty() => {
+            out.push_str(&format!(
+                "        not checked: {}\n        fix: {}\n",
+                joined(&result.denied, Denial::sentence),
+                joined(&result.denied, Denial::fix)
+            ));
+        }
+        Outcome::Pass | Outcome::Warn(_) | Outcome::NotPermitted(_) | Outcome::Fail { .. } => {}
+    }
+    out
 }
 
 /// How the summary line names what the run read.
@@ -39,19 +81,7 @@ fn scope_phrase(scope: &Scope) -> String {
 pub fn render(report: &DoctorReport, scope: &Scope) -> String {
     let mut out = String::new();
     for result in &report.checks {
-        let word = severity_word(result.outcome.severity());
-        let line = match &result.outcome {
-            Outcome::Pass => format!("  {word:<5} {}\n", result.check.title()),
-            Outcome::Warn(msg) => format!("  {word:<5} {}: {}\n", result.check.title(), msg),
-            Outcome::Fail { what, why, fix } => format!(
-                "  {word:<5} {}: {}\n        why: {}\n        fix: {}\n",
-                result.check.title(),
-                what,
-                why,
-                fix
-            ),
-        };
-        out.push_str(&line);
+        out.push_str(&render_check(result));
     }
     let count = |severity: Severity| {
         report
@@ -61,10 +91,11 @@ pub fn render(report: &DoctorReport, scope: &Scope) -> String {
             .count()
     };
     out.push_str(&format!(
-        "\n{} check(s): {} failed, {} warning(s) (scope: {})\n",
+        "\n{} check(s): {} failed, {} warning(s), {} not permitted (scope: {})\n",
         report.checks.len(),
         count(Severity::Fail),
         count(Severity::Warn),
+        count(Severity::NotPermitted),
         scope_phrase(scope)
     ));
     out
@@ -141,7 +172,9 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kopiur_ops::doctor::{CheckResult, DoctorCheck};
+    use kopiur_ops::doctor::{
+        ConnectEvidence, CredentialRow, DoctorCheck, SecretProbe, credentials_outcome,
+    };
 
     fn report(outcomes: Vec<Outcome>) -> DoctorReport {
         DoctorReport {
@@ -152,12 +185,106 @@ mod tests {
         }
     }
 
+    fn secrets_denied() -> Denial {
+        Denial::new("get", "secrets", Some("media"))
+    }
+
+    /// A check the caller may not run is `skip`, with the denial's own sentence
+    /// and fix, and its own count in the summary. It is not a warning.
+    #[test]
+    fn a_not_permitted_check_renders_as_skip_with_its_fix() {
+        let text = render(
+            &report(vec![
+                Outcome::Pass,
+                Outcome::NotPermitted(vec![
+                    secrets_denied(),
+                    Denial::new("list", "repositories", None),
+                ]),
+            ]),
+            &Scope::All,
+        );
+        assert!(
+            text.contains(
+                "  skip  CRDs installed: you may not get secrets in namespace media; you may \
+                 not list repositories\n        fix: grant `get` on `secrets` in namespace media \
+                 to run this check; grant `list` on `repositories` to run this check\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("2 check(s): 0 failed, 0 warning(s), 1 not permitted"),
+            "{text}"
+        );
+    }
+
+    /// The credentials check's noted pass: `ok`, with the note on the line.
+    #[test]
+    fn a_noted_pass_prints_its_note() {
+        let result = credentials_outcome(&[CredentialRow {
+            repository: "Repository/nas".into(),
+            namespace: Some("media".into()),
+            name: "nas-pw".into(),
+            probe: SecretProbe::Denied,
+            evidence: ConnectEvidence::PasswordSecret { ready_since: None },
+        }]);
+        let text = render(
+            &DoctorReport {
+                checks: vec![result],
+            },
+            &Scope::All,
+        );
+        assert!(
+            text.contains(
+                "  ok    credential secrets present: Secret media/nas-pw is not readable by \
+                 you; the controller connected with it\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("1 check(s): 0 failed, 0 warning(s), 0 not permitted"),
+            "{text}"
+        );
+    }
+
+    /// A failure that also could not read something keeps its verdict and adds
+    /// what was not checked.
+    #[test]
+    fn a_failure_with_a_denial_lists_what_was_not_checked() {
+        let result = CheckResult::with_denials(
+            DoctorCheck::NoStuckWork,
+            Outcome::Fail {
+                what: "snapshot media/nightly-1: blocked".into(),
+                why: "it waits".into(),
+                fix: "act".into(),
+            },
+            Vec::new(),
+            vec![Denial::new("list", "snapshotschedules", None)],
+        );
+        let text = render(
+            &DoctorReport {
+                checks: vec![result],
+            },
+            &Scope::All,
+        );
+        assert!(
+            text.contains(
+                "        fix: act\n        not checked: you may not list snapshotschedules\n        \
+                 fix: grant `list` on `snapshotschedules` to run this check\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("1 failed, 0 warning(s), 0 not permitted"),
+            "{text}"
+        );
+    }
+
     #[test]
     fn render_carries_what_why_fix_for_failures() {
         let text = render(
             &report(vec![
                 Outcome::Pass,
-                Outcome::Warn("cannot list deployments (RBAC)".into()),
+                Outcome::Warn("cannot list deployments: 500 InternalError".into()),
                 Outcome::Fail {
                     what: "missing CRD(s): snapshots.kopiur.home-operations.com".into(),
                     why: "without the CRDs the API server rejects every kopiur object".into(),
@@ -178,7 +305,9 @@ mod tests {
         assert!(text.contains("why: without the CRDs"), "{text}");
         assert!(text.contains("fix: install kopiur"), "{text}");
         assert!(
-            text.contains("3 check(s): 1 failed, 1 warning(s) (scope: every namespace)"),
+            text.contains(
+                "3 check(s): 1 failed, 1 warning(s), 0 not permitted (scope: every namespace)"
+            ),
             "{text}"
         );
     }

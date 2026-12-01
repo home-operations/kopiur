@@ -53,6 +53,7 @@
 //! | [`views::ReplicationPhaseView`] | `pending`, `replicating`, `succeeded`, `failed`, `suspended` | `{ unknown: { raw: string } }` | `unknown` |
 //! | [`views::OriginView`] | `scheduled`, `manual`, `discovered`, `adopted`, `replicated` | — | **none** — `Origin` is parsed strictly and an unrecognized marker never decodes |
 //! | [`views::DoctorScopeView`] | `namespace`, `installation`, `mixed` | — | **none** |
+//! | [`views::DoctorOutcomeView`] | `Pass`, `Warn`, `Fail`, `NotPermitted` — **PascalCase**, the strings the field carried as a `String` | — | **none** — an outcome this bundle has not heard of must render as unknown, never as a pass |
 //! | [`views::ObjectKind`] | `repository`, `clusterRepository`, `maintenance`, `snapshotPolicy`, `snapshotSchedule`, `snapshot`, `restore`, `repositoryReplication`, `snapshotReplication` | — | **none** — a new kind must be given an identity before it ships |
 //! | [`views::ReplicationKind`] | `repositoryReplication`, `snapshotReplication` | — | **none** — the two replication CRDs |
 //! | [`views::AdmittedNamespacesView`] | `all`, `none` | `{ listed: { count } }`, `{ selector: { selector } }` | **none** — exhaustive over the spec's `AllowedNamespaces` |
@@ -68,8 +69,7 @@
 //!
 //! # Fields that are stringly-typed on purpose
 //!
-//! Not every state is an enum here. `DoctorCheckView.outcome`
-//! (`Pass`/`Warn`/`Fail`), `ManualRunView.phase`, `RestoreClaimView.phase`,
+//! Not every state is an enum here. `ManualRunView.phase`, `RestoreClaimView.phase`,
 //! `SeedView.mode`, `ServerView.authMode`, `RepositorySummary.kind` and
 //! `RepositorySummary.mode` are `String`, so no exhaustive switch is possible
 //! over them and a `default` arm must not assume "OK". `StatusOverview.report`
@@ -206,7 +206,7 @@ mod tests {
             .filter(|n| n.ends_with(".ts"))
             .count();
         assert_eq!(
-            exported, 83,
+            exported, 85,
             "expected one .ts file per wire type; add the new type's root to \
              `export_all` and bump this count deliberately. 64 -> 65 when \
              `GateSeverityView` replaced `GateHit.severity`/`GateDescriptor.severity`'s \
@@ -235,7 +235,10 @@ mod tests {
              `ReplicationKind`, so a repository's replications carry their \
              kind and namespace and the SPA never joins on a bare name; \
              82 -> 83 for `DoctorObjectView`, so a doctor check names each \
-             object it found instead of only one sentence about them all"
+             object it found instead of only one sentence about them all; \
+             83 -> 85 for `DoctorOutcomeView` and `DoctorDenialView` (#798), so \
+             a check the user may not run is an outcome with typed denials \
+             instead of a `Warn` whose message the SPA searched for a marker"
         );
     }
 }

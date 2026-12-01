@@ -4,6 +4,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { DoctorCheckView } from "../api/types";
 import { bodyRows, nth, renderWithRouter } from "../test-utils";
+import {
+  credentialsNotPermitted,
+  credentialsUnreadable,
+  serverCheck,
+} from "../testing/doctorFixture";
 import { DoctorChecks } from "./DoctorChecks";
 
 /** The table sorts through the address bar, so it renders inside a router. */
@@ -12,49 +17,29 @@ async function render(element: ReactElement) {
   await screen.findByRole("table");
 }
 
+/**
+ * Rows as the server emits them (`../testing/doctorFixture`), plus one no
+ * server of this vintage can send: a check, scope and outcome this bundle has
+ * never heard of, which is the only way to exercise the unread arms.
+ */
 const checks: DoctorCheckView[] = [
+  // Pass, installation-wide.
+  serverCheck("crds-installed"),
+  // Not permitted: the Secret read was refused and nothing vouches for it.
+  credentialsNotPermitted,
+  // Fail, with a listing it was refused beside the finding.
+  serverCheck("no-stuck-work"),
+  // Not permitted, installation-wide: the admission probe.
+  serverCheck("webhook-admits"),
   {
-    check: "crds-installed",
-    scope: "installation",
-    title: "CRDs installed",
-    outcome: "Pass",
-    objects: [],
-  },
-  {
-    check: "credentials-present",
-    objects: [],
-    scope: "mixed",
-    title: "credential secrets present",
-    outcome: "Warn",
-    what: "cannot list secrets (RBAC); grant `list` on `secrets` or run with a more privileged kubeconfig to enable this check",
-  },
-  {
-    check: "no-stuck-work",
-    objects: [],
-    scope: "namespace",
-    title: "no blocked or stuck work",
-    outcome: "Fail",
-    what: "Snapshot media/nightly-1 is parked on MoverPermitted=False",
-    why: "namespace media has not opted in to privileged movers",
-    fix: "annotate namespace media with kopiur.home-operations.com/allow-privileged-mover=true",
-  },
-  {
-    check: "webhook-running",
-    objects: [],
-    scope: "installation",
-    title: "webhook running",
-    outcome: "Warn",
-    what: "skipped if not installed",
-  },
-  {
+    ...serverCheck("crds-installed"),
     check: "quantum-parity",
-    objects: [],
-    // A scope this bundle has never heard of: `DoctorScopeView` is a closed
-    // enum with no fallback variant, so a newer server is the only way this
-    // arrives — and it must render as the unread word, never as a guess.
-    scope: "galactic" as DoctorCheckView["scope"],
     title: "quantum parity",
-    outcome: "Skipped",
+    // `DoctorScopeView` and `DoctorOutcomeView` are closed enums with no
+    // fallback variant, so a newer server is the only way these arrive — and
+    // each must render as the unread word, never as a guess.
+    scope: "galactic" as DoctorCheckView["scope"],
+    outcome: "Skipped" as DoctorCheckView["outcome"],
   },
 ];
 
@@ -74,18 +59,29 @@ describe("DoctorChecks", () => {
 
     const fail = nth(rows, 2);
     expect(fail.querySelector(".health")).toHaveAttribute("data-health", "failed");
-    expect(fail).toHaveTextContent("Snapshot media/nightly-1 is parked");
-    expect(fail).toHaveTextContent("has not opted in");
+    expect(fail).toHaveTextContent("snapshot media/nightly-1: blocked on MoverPermitted=False");
+    expect(fail).toHaveTextContent("this block never self-heals");
     const fix = fail.querySelector(".finding__fix");
     expect(fix).toHaveTextContent("Fix");
-    expect(fix).toHaveTextContent("annotate namespace media");
-    // A warning is one sentence and has no fix plate to invent.
-    expect(nth(rows, 1).querySelector(".finding__fix")).toBeNull();
+    expect(fix).toHaveTextContent("run the command in the condition message above");
 
     const unread = nth(rows, 4);
     expect(unread.querySelector(".health")).toHaveAttribute("data-health", "unknown");
     expect(unread.querySelector(".health")).toHaveTextContent("Skipped");
     warn.mockRestore();
+  });
+
+  it("renders a warning as its one sentence, with no fix plate to invent", async () => {
+    await render(<DoctorChecks checks={[credentialsUnreadable]} namespace={undefined} />);
+    const row = nth(bodyRows(screen.getByRole("table")), 0);
+    expect(row.querySelector(".health")).toHaveAttribute("data-health", "degraded");
+    expect(row).toHaveTextContent(
+      "could not verify 1 secret(s): media/nas-pw: 500 InternalError: etcd timeout",
+    );
+    expect(row.querySelector(".finding__fix")).toBeNull();
+    // A warning about the cluster is not a permission problem.
+    expect(row).not.toHaveAttribute("data-not-permitted");
+    expect(row.querySelector(".doctor-checks__denied")).toBeNull();
   });
 
   it("names each check as `id: title` on one line (#695)", async () => {
@@ -105,18 +101,11 @@ describe("DoctorChecks", () => {
     // under a check the CLI reported `ok`; whatever a server sends with a
     // Pass, the row must not read as a finding.
     const chatty: DoctorCheckView[] = [
-      {
-        check: "recent-failures",
-        objects: [],
-        scope: "namespace",
-        title: "no recent failed snapshots/restores",
-        outcome: "Pass",
-        what: "131 failed object(s) retained as history",
-      },
+      { ...serverCheck("recent-warnings"), what: "131 failed object(s) retained as history" },
     ];
     await render(<DoctorChecks checks={chatty} namespace={undefined} />);
     const row = nth(bodyRows(screen.getByRole("table")), 0);
-    expect(row).toHaveTextContent("recent-failures: no recent failed snapshots/restores");
+    expect(row).toHaveTextContent("recent-warnings: recent warning events");
     expect(row).not.toHaveTextContent("retained as history");
     expect(row.querySelector(".finding")).toBeNull();
   });
@@ -157,16 +146,68 @@ describe("DoctorChecks", () => {
     warn.mockRestore();
   });
 
-  it("explains an RBAC-degraded check as a missing grant for the signed-in user", async () => {
+  it("shows a check the viewer may not run with the server's sentence and fix (#798)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await render(<DoctorChecks checks={checks} namespace={undefined} />);
     const rows = bodyRows(screen.getByRole("table"));
-    const degraded = nth(rows, 1);
-    expect(degraded).toHaveAttribute("data-degraded", "rbac");
-    expect(degraded).toHaveTextContent(/not permitted/i);
-    expect(degraded).toHaveTextContent("grant `list` on `secrets`");
-    // The other warning is not about RBAC and gets no such note.
-    expect(rows[3]).not.toHaveAttribute("data-degraded");
+
+    const secrets = nth(rows, 1);
+    expect(secrets).toHaveAttribute("data-not-permitted", "true");
+    // Its own lamp: not a warning about the cluster.
+    expect(secrets.querySelector(".health")).toHaveAttribute("data-health", "unknown");
+    expect(secrets.querySelector(".health")).toHaveTextContent("Not permitted");
+    const plate = secrets.querySelector(".doctor-checks__denied");
+    expect(plate).toHaveTextContent("you may not get secrets in namespace media");
+    expect(plate?.querySelector(".finding__fix")).toHaveTextContent(
+      "grant `get` on `secrets` in namespace media to run this check",
+    );
+    // What the issue reported: kube's `Status` struct in the row.
+    expect(secrets).not.toHaveTextContent("Status {");
+
+    const probe = nth(rows, 3);
+    expect(probe).toHaveAttribute("data-not-permitted", "true");
+    expect(probe).toHaveTextContent(
+      "you may not create snapshotpolicies in namespace kopiur-system",
+    );
+
+    // A pass is not marked, and has no plate.
+    expect(nth(rows, 0)).not.toHaveAttribute("data-not-permitted");
+    expect(nth(rows, 0).querySelector(".doctor-checks__denied")).toBeNull();
     warn.mockRestore();
+  });
+
+  it("keeps a failure's verdict and adds what it was refused beneath it", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await render(<DoctorChecks checks={checks} namespace={undefined} />);
+    const fail = nth(bodyRows(screen.getByRole("table")), 2);
+    expect(fail.querySelector(".health")).toHaveAttribute("data-health", "failed");
+    // The row is a failure, not a not-permitted row.
+    expect(fail).not.toHaveAttribute("data-not-permitted");
+    const plate = fail.querySelector(".doctor-checks__denied");
+    expect(plate).toHaveTextContent("you may not list snapshotschedules");
+    expect(plate?.querySelector(".finding__fix")).toHaveTextContent(
+      "grant `list` on `snapshotschedules` to run this check",
+    );
+    warn.mockRestore();
+  });
+
+  it("shows a pass the controller vouched for as a pass, with its note and no fix", async () => {
+    // `credentials-present` for a viewer who cannot read the Secret, on a
+    // repository the controller connected to with it: the CLI prints `ok`
+    // and so does the console — with the note, so nobody mistakes it for a
+    // Secret this viewer read.
+    const noted = serverCheck("credentials-present");
+    await render(<DoctorChecks checks={[noted]} namespace={undefined} />);
+    const row = nth(bodyRows(screen.getByRole("table")), 0);
+    expect(row.querySelector(".health")).toHaveAttribute("data-health", "healthy");
+    expect(row).not.toHaveAttribute("data-not-permitted");
+    const note = row.querySelector(".doctor-checks__denied");
+    expect(note).toHaveTextContent(
+      "Secret media/nas-pw is not readable by you; the controller connected with it",
+    );
+    // The denial marks the note; it does not turn a pass into a finding.
+    expect(note?.querySelector("svg")).not.toBeNull();
+    expect(row.querySelector(".finding")).toBeNull();
+    expect(row.querySelector(".finding__fix")).toBeNull();
   });
 });

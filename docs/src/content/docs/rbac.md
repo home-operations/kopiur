@@ -190,7 +190,9 @@ Bind the first three cluster-wide: the console is a fleet view, and a viewer sco
 
 `kopiur-ui-browse` carries no `apps/deployments` read, unlike the CLI's `<release>-browse` role. The console is told its mover image through `KOPIUR_MOVER_IMAGE` instead, so a browsing user never needs to read the controller Deployment.
 
-The chart also renders a namespaced `kopiur-ui-doctor` Role in the operator's own namespace, so doctor's "controller running" check can list the operator Deployment there. Without it that one check degrades to a warning and nothing else changes.
+The chart also renders a namespaced `kopiur-ui-doctor` Role in the operator's own namespace, so doctor's "controller running" check can list the operator Deployment there. Without it that one check is reported as not permitted and nothing else changes.
+
+None of these roles can read Secrets, and none can create a `SnapshotPolicy`. So for a console user, doctor reports `webhook-admits` as **Not permitted**, and `credentials-present` as **Not permitted** or as a pass with a note. See [Doctor in the console](/ui/#doctor-in-the-console). Do not add `secrets` to these roles to change that.
 
 ### Granting `kopiur-ui-browse` grants that namespace's repository credentials
 

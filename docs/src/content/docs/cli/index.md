@@ -112,13 +112,13 @@ $ kubectl kopiur doctor -n media
   ok    no recent failed snapshots/restores
   ok    recent warning events
 
-10 check(s): 0 failed, 0 warning(s) (scope: namespace media)
+10 check(s): 0 failed, 0 warning(s), 0 not permitted (scope: namespace media)
 
 $ echo $?
 0
 ```
 
-A non-zero exit, plus a `FAIL` line with `why:` and `fix:`, means something needs attention. See [`doctor`](/cli/operations/#doctor) for the full check list and for how a restricted kubeconfig degrades to warnings.
+A non-zero exit, plus a `FAIL` line with `why:` and `fix:`, means something needs attention. A `skip` line means you are not permitted to run that check; it says nothing about the cluster and does not change the exit code. See [`doctor`](/cli/operations/#doctor) for the full check list and for [what a restricted kubeconfig shows](/cli/operations/#a-check-you-are-not-permitted-to-run).
 
 From here, follow any CLI page's "Try it end-to-end" against this same `media` playground: [take a backup and restore it](/cli/backup-restore/#try-it-end-to-end), [browse a snapshot's files](/cli/browse/#try-it-end-to-end), [run day-2 operations](/cli/operations/#try-it-end-to-end), or [migrate from VolSync](/cli/migrate-volsync/#try-it-end-to-end).
 

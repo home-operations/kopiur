@@ -20,6 +20,7 @@ import {
   nth,
   problemResponse,
 } from "../test-utils";
+import { credentialsNotPermitted, serverCheck } from "../testing/doctorFixture";
 
 const NOW = "2026-09-08T12:00:00Z";
 
@@ -84,6 +85,7 @@ const doctor: DoctorReportView = {
       title: "CRDs installed",
       outcome: "Pass",
       objects: [],
+      denied: [],
     },
     {
       check: "no-stuck-work",
@@ -104,10 +106,12 @@ const doctor: DoctorReportView = {
           fix: "run the command in the condition message above",
         },
       ],
+      denied: [],
     },
     {
       check: "recent-warnings",
       objects: [],
+      denied: [],
       scope: "namespace",
       title: "recent warning events",
       outcome: "Warn",
@@ -126,6 +130,7 @@ const allGood: DoctorReportView = {
       title: "CRDs installed",
       outcome: "Pass",
       objects: [],
+      denied: [],
     },
   ],
 };
@@ -572,8 +577,9 @@ describe("Overview", () => {
   });
 
   it("tells a read-only viewer their permissions blocked two checks, not that the cluster is degraded", async () => {
-    // Every check that could run passed; the two that warned did so because
-    // the console asked the cluster as this user and was refused.
+    // Every check that could run passed; the other two are the server's
+    // `NotPermitted` rows (`../testing/doctorFixture`): the console asked the
+    // cluster as this user and was refused.
     mockApi({
       ...calm({ "/api/v1/overview": jsonResponse(emptyOverview) }),
       "/api/v1/status": jsonResponse({
@@ -589,36 +595,10 @@ describe("Overview", () => {
         ranAt: NOW,
         exitCode: 0,
         checks: [
-          {
-            check: "crds-installed",
-            objects: [],
-            scope: "installation",
-            title: "CRDs installed",
-            outcome: "Pass",
-          },
-          {
-            check: "repositories-ready",
-            objects: [],
-            scope: "mixed",
-            title: "repositories ready",
-            outcome: "Pass",
-          },
-          {
-            check: "webhook-admits",
-            objects: [],
-            scope: "installation",
-            title: "webhook admits",
-            outcome: "Warn",
-            what: "cannot dry-run create snapshotpolicies (RBAC); grant `create` (dryRun) to enable this check",
-          },
-          {
-            check: "credentials-present",
-            objects: [],
-            scope: "mixed",
-            title: "credential secrets present",
-            outcome: "Warn",
-            what: "cannot list secrets (RBAC); grant `list` on `secrets` to enable this check",
-          },
+          serverCheck("crds-installed"),
+          serverCheck("repositories-ready"),
+          serverCheck("webhook-admits"),
+          credentialsNotPermitted,
         ],
       } satisfies DoctorReportView),
     });

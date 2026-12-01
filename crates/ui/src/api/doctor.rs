@@ -6,9 +6,9 @@
 //!
 //! Every check goes through the caller's impersonated client, so a namespace-
 //! scoped user gets the report their own permissions can support — `run_all`
-//! degrades a check it may not perform to a `Warn` naming the missing grant
-//! rather than aborting. The endpoint therefore always answers 200 with a
-//! report; a red check is data, not an error.
+//! reports a check they may not run as `NotPermitted`, naming each refused
+//! request, rather than aborting. The endpoint therefore always answers 200
+//! with a report; a red check is data, not an error.
 //!
 //! # A caller can ask for less
 //!
@@ -29,11 +29,12 @@ use std::time::Duration;
 
 use kopiur_ops::OpsCtx;
 use kopiur_ops::doctor::{
-    DoctorCheck, DoctorParams, DoctorReport, FindingKind, FindingSeverity, ObjectFinding, Outcome,
-    doctor_scope, run_all,
+    CheckResult, Denial, DoctorCheck, DoctorParams, DoctorReport, FindingKind, FindingSeverity,
+    ObjectFinding, Outcome, Severity, doctor_scope, run_all,
 };
 use kopiur_ui_model::views::{
-    DoctorCheckView, DoctorObjectView, DoctorReportView, DoctorScopeView, ObjectKind,
+    DoctorCheckView, DoctorDenialView, DoctorObjectView, DoctorOutcomeView, DoctorReportView,
+    DoctorScopeView, ObjectKind,
 };
 
 use crate::AppState;
@@ -244,35 +245,56 @@ pub fn check_scope(check: DoctorCheck) -> DoctorScopeView {
     }
 }
 
-/// **Pure.** Project one outcome onto the wire view.
+/// **Pure.** The wire outcome for a severity. Exhaustive over the shared
+/// [`Severity`] the CLI's `ok`/`skip`/`warn`/`FAIL` column also reads, so the
+/// console's lamp and the CLI cannot diverge (#695).
+pub fn view_outcome(severity: Severity) -> DoctorOutcomeView {
+    match severity {
+        Severity::Pass => DoctorOutcomeView::Pass,
+        Severity::NotPermitted => DoctorOutcomeView::NotPermitted,
+        Severity::Warn => DoctorOutcomeView::Warn,
+        Severity::Fail => DoctorOutcomeView::Fail,
+    }
+}
+
+/// **Pure.** One refused request onto the wire, with the sentence and fix
+/// [`Denial`] writes — the words the CLI prints, so the SPA composes none.
+pub fn view_denial(denial: &Denial) -> DoctorDenialView {
+    DoctorDenialView {
+        verb: denial.verb.to_string(),
+        resource: denial.resource.clone(),
+        namespace: denial.namespace.clone(),
+        sentence: denial.sentence(),
+        fix: denial.fix(),
+    }
+}
+
+/// **Pure.** Project one check's result onto the wire view.
 ///
 /// Exhaustive over [`Outcome`]. Only a `Fail` carries what/why/fix: a `Warn`'s
 /// single sentence is its whole story and splitting it into three would put
-/// words in the check's mouth, and a `Pass` has nothing to say.
-pub fn view_check(
-    check: DoctorCheck,
-    outcome: &Outcome,
-    objects: &[ObjectFinding],
-) -> DoctorCheckView {
-    let (what, why, fix) = match outcome {
-        Outcome::Pass => (None, None, None),
+/// words in the check's mouth, and a `Pass` has nothing to say. A
+/// `NotPermitted` says everything in `denied`, so it sets none of the three:
+/// there is no sentence here for a client to search.
+pub fn view_check(result: &CheckResult) -> DoctorCheckView {
+    let (what, why, fix) = match &result.outcome {
+        Outcome::Pass | Outcome::NotPermitted(_) => (None, None, None),
         Outcome::Warn(message) => (Some(message.clone()), None, None),
         Outcome::Fail { what, why, fix } => {
             (Some(what.clone()), Some(why.clone()), Some(fix.clone()))
         }
     };
-    // The label comes from the shared severity, never restated here, so the
-    // console's lamp and the CLI's `ok`/`warn`/`FAIL` cannot diverge (#695).
-    let label = outcome.severity().label();
     DoctorCheckView {
-        check: check_id(check),
-        title: check.title().to_string(),
-        outcome: label.to_string(),
-        scope: check_scope(check),
+        check: check_id(result.check),
+        title: result.check.title().to_string(),
+        outcome: view_outcome(result.outcome.severity()),
+        scope: check_scope(result.check),
         what,
         why,
         fix,
-        objects: objects.iter().map(view_object).collect(),
+        objects: result.objects.iter().map(view_object).collect(),
+        denied: result.denied.iter().map(view_denial).collect(),
+        note: result.note.clone(),
     }
 }
 
@@ -306,11 +328,7 @@ pub fn view_object(finding: &ObjectFinding) -> DoctorObjectView {
 /// **Pure.** The whole report.
 pub fn view_report(report: &DoctorReport, ran_at: &str) -> DoctorReportView {
     DoctorReportView {
-        checks: report
-            .checks
-            .iter()
-            .map(|c| view_check(c.check, &c.outcome, &c.objects))
-            .collect(),
+        checks: report.checks.iter().map(view_check).collect(),
         exit_code: report.exit_code(),
         ran_at: ran_at.to_string(),
     }
@@ -360,7 +378,7 @@ async fn handler(
     let client = client_for(&app, &id)?;
     // Cluster-wide unless the caller narrowed it: doctor's question is about the
     // whole installation, and a caller who may not see part of it gets that
-    // check degraded to a Warn rather than an error.
+    // check reported as not permitted rather than an error.
     let ctx = doctor_ctx(&app.cfg, client, q.namespace.as_deref());
     let now = Utc::now();
     let report = run_all(&ctx, &params, now).await;
@@ -494,7 +512,7 @@ mod tests {
     #[test]
     fn every_check_publishes_its_scope_on_the_wire() {
         for check in DoctorCheck::ALL {
-            let row = view_check(check, &Outcome::Pass, &[]);
+            let row = view_check(&CheckResult::new(check, Outcome::Pass));
             assert_eq!(
                 row.scope,
                 check_scope(check),
@@ -506,41 +524,109 @@ mod tests {
 
     #[test]
     fn a_pass_says_nothing_and_a_warn_says_one_thing() {
-        let pass = view_check(DoctorCheck::CrdsInstalled, &Outcome::Pass, &[]);
-        assert_eq!(pass.outcome, "Pass");
+        let pass = view_check(&CheckResult::new(DoctorCheck::CrdsInstalled, Outcome::Pass));
+        assert_eq!(pass.outcome, DoctorOutcomeView::Pass);
         assert_eq!(pass.check, "crds-installed");
         assert_eq!(pass.title, "CRDs installed");
         assert_eq!(pass.what, None);
         assert_eq!(pass.why, None);
         assert_eq!(pass.fix, None);
+        assert!(pass.denied.is_empty());
+        assert_eq!(pass.note, None);
 
-        let warn = view_check(
+        let warn = view_check(&CheckResult::new(
             DoctorCheck::WebhookRunning,
-            &Outcome::Warn("cannot list deployments (RBAC)".into()),
-            &[],
-        );
-        assert_eq!(warn.outcome, "Warn");
+            Outcome::Warn("cannot list deployments: 500 InternalError".into()),
+        ));
+        assert_eq!(warn.outcome, DoctorOutcomeView::Warn);
         assert_eq!(
             warn.what.as_deref(),
-            Some("cannot list deployments (RBAC)"),
+            Some("cannot list deployments: 500 InternalError"),
             "a warning's one sentence is its whole story"
         );
         assert_eq!(warn.why, None, "splitting a warning would invent words");
         assert_eq!(warn.fix, None);
     }
 
+    /// The wire strings for the three outcomes that predate the enum are the
+    /// ones the field carried as a `String`; the fourth is new.
+    #[test]
+    fn the_outcome_serializes_under_the_same_words_as_before() {
+        for (severity, word) in [
+            (Severity::Pass, "Pass"),
+            (Severity::Warn, "Warn"),
+            (Severity::Fail, "Fail"),
+            (Severity::NotPermitted, "NotPermitted"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(view_outcome(severity)).unwrap(),
+                serde_json::json!(word)
+            );
+            assert_eq!(severity.label(), word);
+        }
+    }
+
+    /// #798: a check the user may not run carries its denials as data, with the
+    /// sentence and fix `Denial` writes, and no message to search.
+    #[test]
+    fn a_not_permitted_check_carries_typed_denials_and_no_sentence() {
+        let row = view_check(&CheckResult::new(
+            DoctorCheck::WebhookAdmits,
+            Outcome::NotPermitted(vec![Denial::new(
+                "create",
+                "snapshotpolicies",
+                Some("kopiur-system"),
+            )]),
+        ));
+        assert_eq!(row.outcome, DoctorOutcomeView::NotPermitted);
+        assert_eq!((&row.what, &row.why, &row.fix), (&None, &None, &None));
+        assert_eq!(
+            row.denied,
+            vec![DoctorDenialView {
+                verb: "create".into(),
+                resource: "snapshotpolicies".into(),
+                namespace: Some("kopiur-system".into()),
+                sentence: "you may not create snapshotpolicies in namespace kopiur-system".into(),
+                fix: "grant `create` on `snapshotpolicies` in namespace kopiur-system to run \
+                      this check"
+                    .into(),
+            }]
+        );
+        assert_eq!(row.note, None);
+    }
+
+    /// A failure that also could not read something keeps its triple and lists
+    /// the refusal beside it.
+    #[test]
+    fn a_failure_keeps_its_verdict_and_lists_what_it_could_not_read() {
+        let row = view_check(&CheckResult::with_denials(
+            DoctorCheck::NoStuckWork,
+            Outcome::Fail {
+                what: "a Snapshot is parked".into(),
+                why: "MoverPermitted=False".into(),
+                fix: "annotate the namespace".into(),
+            },
+            Vec::new(),
+            vec![Denial::new("list", "snapshotschedules", None)],
+        ));
+        assert_eq!(row.outcome, DoctorOutcomeView::Fail);
+        assert_eq!(row.what.as_deref(), Some("a Snapshot is parked"));
+        assert_eq!(row.denied.len(), 1);
+        assert_eq!(row.denied[0].sentence, "you may not list snapshotschedules");
+        assert_eq!(row.denied[0].namespace, None);
+    }
+
     #[test]
     fn a_failure_carries_the_whole_what_why_fix_triple() {
-        let fail = view_check(
+        let fail = view_check(&CheckResult::new(
             DoctorCheck::RepositoriesReady,
-            &Outcome::Fail {
+            Outcome::Fail {
                 what: "Repository media/nas is Failed".into(),
                 why: "its password Secret is missing".into(),
                 fix: "create the Secret nas-pw in namespace media".into(),
             },
-            &[],
-        );
-        assert_eq!(fail.outcome, "Fail");
+        ));
+        assert_eq!(fail.outcome, DoctorOutcomeView::Fail);
         assert_eq!(fail.what.as_deref(), Some("Repository media/nas is Failed"));
         assert_eq!(fail.why.as_deref(), Some("its password Secret is missing"));
         assert_eq!(
@@ -571,19 +657,27 @@ mod tests {
         let failed = DoctorReport {
             checks: vec![
                 CheckResult::new(DoctorCheck::CrdsInstalled, Outcome::Pass),
-                CheckResult {
-                    check: DoctorCheck::NoStuckWork,
-                    outcome: Outcome::Fail {
+                CheckResult::new(
+                    DoctorCheck::NoStuckWork,
+                    Outcome::Fail {
                         what: "a Snapshot is parked".into(),
                         why: "MoverPermitted=False".into(),
                         fix: "annotate the namespace".into(),
                     },
-                    objects: Vec::new(),
-                },
+                ),
             ],
         };
         let view = view_report(&failed, "2026-09-08T12:00:00Z");
         assert_eq!(view.exit_code, 1);
+
+        // A check the user may not run is not a failure either.
+        let refused = DoctorReport {
+            checks: vec![CheckResult::new(
+                DoctorCheck::CredentialsPresent,
+                Outcome::NotPermitted(vec![Denial::new("get", "secrets", Some("media"))]),
+            )],
+        };
+        assert_eq!(view_report(&refused, "2026-09-08T12:00:00Z").exit_code, 0);
         assert_eq!(view.checks.len(), 2, "every check that ran is reported");
         assert_eq!(view.ran_at, "2026-09-08T12:00:00Z");
     }
@@ -595,14 +689,14 @@ mod tests {
         let at = chrono::DateTime::parse_from_rfc3339("2026-09-08T11:00:00Z")
             .unwrap()
             .with_timezone(&Utc);
-        let row = view_check(
+        let row = view_check(&CheckResult::with_denials(
             DoctorCheck::RecentFailures,
-            &Outcome::Fail {
+            Outcome::Fail {
                 what: "1 failed".into(),
                 why: "it did not happen".into(),
                 fix: "look".into(),
             },
-            &[
+            vec![
                 ObjectFinding {
                     kind: FindingKind::Snapshot,
                     namespace: Some("media".into()),
@@ -622,7 +716,8 @@ mod tests {
                     at: None,
                 },
             ],
-        );
+            Vec::new(),
+        ));
         assert_eq!(
             row.objects,
             vec![

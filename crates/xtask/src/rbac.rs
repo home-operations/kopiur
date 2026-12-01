@@ -1006,7 +1006,7 @@ pub fn ui_browse_rules() -> Vec<PolicyRule> {
 /// Namespaced rather than folded into the viewer role because a cluster-wide
 /// Deployment read is a real grant (every workload's image, env var names and
 /// replica counts) to buy one health line. Without this Role bound, doctor
-/// degrades that check to a Warn — it does not fail.
+/// reports that check as not permitted — it does not fail.
 pub fn ui_doctor_role_rules() -> Vec<PolicyRule> {
     vec![rule(&["apps"], &["deployments".into()], &["get", "list"])]
 }
