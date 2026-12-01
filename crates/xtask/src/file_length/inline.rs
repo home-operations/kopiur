@@ -50,24 +50,12 @@ pub fn inline_test_modules(rel: &str, text: &str) -> Vec<usize> {
     if !charged(rel) {
         return Vec::new();
     }
-    let scrubbed = scan::scrub_lines(&mask_quote_chars(text));
+    let scrubbed = scan::scrub_lines(text);
     scrubbed
         .match_indices(CFG_TEST)
         .filter(|(at, _)| opens_inline_module(&scrubbed[at + CFG_TEST.len()..]))
         .map(|(at, _)| scrubbed[..at].matches('\n').count() + 1)
         .collect()
-}
-
-/// Blank out the char literals `'"'` and `'\"'` before scrubbing.
-///
-/// [`scan::scrub_lines`] has no notion of char literals, so it reads the quote
-/// in `split_once('"')` as the start of a string and swallows source up to the
-/// next `"` — inverting string parity for the rest of the file and hiding any
-/// `#[cfg(test)]` after it (`crates/ops/src/browse/session.rs` was invisible
-/// this way). Masking here, rather than in the shared scrubber, keeps
-/// `scan::scrub` byte-identical for the wiring ratchet.
-fn mask_quote_chars(text: &str) -> String {
-    text.replace("'\\\"'", "' '").replace("'\"'", "' '")
 }
 
 /// Whether the item that follows an attribute is `[vis] mod <ident> {`.

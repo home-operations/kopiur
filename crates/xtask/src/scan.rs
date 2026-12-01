@@ -34,6 +34,9 @@ use anyhow::{Context, Result};
 
 use crate::paths::workspace_root;
 
+mod scrub;
+pub use scrub::{scrub, scrub_lines, scrub_mode};
+
 /// What a scrubber leaves behind where it removed text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lines {
@@ -65,124 +68,6 @@ impl Lines {
             Lines::Preserve => removed.chars().filter(|c| *c == '\n').collect(),
         }
     }
-}
-
-// --- scrubbing -------------------------------------------------------------
-
-/// Remove comments and string literals from Rust source, so a name that appears
-/// only in a doc comment or an error message is not mistaken for code.
-///
-/// This is deliberately a character scanner rather than a parser: it must never
-/// fail on valid source, and over-removal only makes the callers more
-/// conservative.
-///
-/// ```
-/// use xtask::scan::scrub;
-/// assert_eq!(scrub("let a = 1; // pvc_selector"), "let a = 1; ");
-/// assert!(!scrub(r#"err("pvc_selector missing")"#).contains("pvc_selector"));
-/// ```
-pub fn scrub(src: &str) -> String {
-    scrub_mode(src, Lines::Collapse)
-}
-
-/// [`scrub`], but every removed span keeps the newlines it contained, so 1-based
-/// line numbers over the result still name the right source line.
-///
-/// ```
-/// use xtask::scan::scrub_lines;
-/// let out = scrub_lines("a();\n/* two\nline */\nb();\n");
-/// assert_eq!(out.lines().count(), 4);
-/// assert!(out.lines().nth(3).unwrap().contains("b()"));
-/// ```
-pub fn scrub_lines(src: &str) -> String {
-    scrub_mode(src, Lines::Preserve)
-}
-
-/// The scrubber both [`scrub`] and [`scrub_lines`] are named modes of.
-///
-/// Handles line comments (`//`, `///`, `//!`), nesting-aware block comments,
-/// raw strings (`r"…"`, `r#"…"#`, …) and normal strings with escapes.
-pub fn scrub_mode(src: &str, lines: Lines) -> String {
-    let b: Vec<char> = src.chars().collect();
-    let mut out = String::with_capacity(src.len());
-    let mut i = 0;
-    while i < b.len() {
-        let c = b[i];
-        // Line comment (covers `//`, `///` and `//!`). The terminating newline
-        // is left in place, so a line comment never costs a line either way.
-        if c == '/' && b.get(i + 1) == Some(&'/') {
-            while i < b.len() && b[i] != '\n' {
-                i += 1;
-            }
-            continue;
-        }
-        // Block comment, nesting-aware (Rust allows nesting).
-        if c == '/' && b.get(i + 1) == Some(&'*') {
-            let start = i;
-            let mut depth = 1;
-            i += 2;
-            while i < b.len() && depth > 0 {
-                if b[i] == '/' && b.get(i + 1) == Some(&'*') {
-                    depth += 1;
-                    i += 2;
-                } else if b[i] == '*' && b.get(i + 1) == Some(&'/') {
-                    depth -= 1;
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
-            out.push_str(&lines.filler(&b[start..i].iter().collect::<String>()));
-            continue;
-        }
-        // Raw string: r"..." / r#"..."# / r##"..."##
-        if c == 'r' {
-            let start = i;
-            let mut hashes = 0;
-            let mut j = i + 1;
-            while b.get(j) == Some(&'#') {
-                hashes += 1;
-                j += 1;
-            }
-            if b.get(j) == Some(&'"') {
-                j += 1;
-                loop {
-                    if j >= b.len() {
-                        break;
-                    }
-                    if b[j] == '"' && b[j + 1..].iter().take(hashes).all(|h| *h == '#') {
-                        j += 1 + hashes;
-                        break;
-                    }
-                    j += 1;
-                }
-                out.push_str(&lines.filler(&b[start..j].iter().collect::<String>()));
-                i = j;
-                continue;
-            }
-        }
-        // Normal string literal.
-        if c == '"' {
-            let start = i;
-            i += 1;
-            while i < b.len() {
-                if b[i] == '\\' {
-                    i += 2;
-                    continue;
-                }
-                if b[i] == '"' {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            out.push_str(&lines.filler(&b[start..i.min(b.len())].iter().collect::<String>()));
-            continue;
-        }
-        out.push(c);
-        i += 1;
-    }
-    out
 }
 
 /// Remove `#[cfg(test)]`-annotated items by brace matching, so fixtures do not

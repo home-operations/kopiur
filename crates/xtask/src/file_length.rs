@@ -279,19 +279,29 @@ pub fn run(fix: bool) -> Result<i32> {
 }
 
 /// Print `findings` grouped by kind, each group with what / why / how to fix.
+///
+/// Every finding is sorted into its group by ONE exhaustive `match`, so a new
+/// [`Finding`] variant fails to compile here instead of printing nothing.
 fn report(findings: &[Finding]) {
-    let over: Vec<_> = findings
-        .iter()
-        .filter_map(|f| match f {
-            Finding::OverCap { file, lines } => Some(format!("{file}  {lines} lines")),
+    let (mut over, mut shrank, mut stale, mut inline) = (vec![], vec![], vec![], vec![]);
+    for f in findings {
+        match f {
+            Finding::OverCap { file, lines } => over.push(format!("{file}  {lines} lines")),
             Finding::Grew {
                 file,
                 lines,
                 baseline,
-            } => Some(format!("{file}  {lines} lines (baseline {baseline})")),
-            _ => None,
-        })
-        .collect();
+            } => over.push(format!("{file}  {lines} lines (baseline {baseline})")),
+            Finding::Shrank {
+                file,
+                lines,
+                baseline,
+            } => shrank.push(format!("{file}  {lines} lines (baseline {baseline})")),
+            Finding::Stale { file } => stale.push(format!("{file}  (files:)")),
+            Finding::StaleInlineTests { file } => stale.push(format!("{file}  (inline_tests:)")),
+            Finding::InlineTests { file, line } => inline.push(format!("{file}:{line}")),
+        }
+    }
     group(
         &over,
         &format!(
@@ -301,30 +311,11 @@ fn report(findings: &[Finding]) {
              baseline entry in {BASELINE_REL}."
         ),
     );
-    let shrank: Vec<_> = findings
-        .iter()
-        .filter_map(|f| match f {
-            Finding::Shrank {
-                file,
-                lines,
-                baseline,
-            } => Some(format!("{file}  {lines} lines (baseline {baseline})")),
-            _ => None,
-        })
-        .collect();
     group(
         &shrank,
         "baselined file(s) shrank (good). Lower the entry so the lines cannot be\n\
          spent again: run `cargo xtask check-file-length --fix`.",
     );
-    let stale: Vec<_> = findings
-        .iter()
-        .filter_map(|f| match f {
-            Finding::Stale { file } => Some(format!("{file}  (files:)")),
-            Finding::StaleInlineTests { file } => Some(format!("{file}  (inline_tests:)")),
-            _ => None,
-        })
-        .collect();
     group(
         &stale,
         &format!(
@@ -333,13 +324,6 @@ fn report(findings: &[Finding]) {
              (or run `cargo xtask check-file-length --fix`)."
         ),
     );
-    let inline: Vec<_> = findings
-        .iter()
-        .filter_map(|f| match f {
-            Finding::InlineTests { file, line } => Some(format!("{file}:{line}")),
-            _ => None,
-        })
-        .collect();
     group(
         &inline,
         "inline `#[cfg(test)] mod x { … }` bod(ies) in production files. Tests live in\n\

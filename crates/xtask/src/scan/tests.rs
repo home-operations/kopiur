@@ -31,6 +31,24 @@ fn collapsing_scrub_replaces_each_removed_span_with_exactly_one_space() {
 }
 
 #[test]
+fn a_quote_char_literal_is_not_a_string_opener() {
+    // REGRESSION. `split_once('"')` used to open a phantom string that ran to
+    // the next `"`, inverting string parity for the rest of the file: code
+    // after it was scrubbed away and string contents after it survived.
+    for scrubber in [scrub, scrub_lines] {
+        let out = scrubber("s.split_once('\"');\nlet x = after_quote;\nf(\"msg\");\n");
+        assert!(out.contains("after_quote"), "code was eaten: {out:?}");
+        assert!(!out.contains("msg"), "string survived: {out:?}");
+        let out = scrubber("s.find('\\\"'); after_escaped;");
+        assert!(out.contains("after_escaped"), "code was eaten: {out:?}");
+        let out = scrubber("let b = b'\"'; after_byte;");
+        assert!(out.contains("after_byte"), "code was eaten: {out:?}");
+    }
+    // Lifetimes are not char literals and pass through untouched.
+    assert_eq!(scrub("fn f<'a>(x: &'a str) {}"), "fn f<'a>(x: &'a str) {}");
+}
+
+#[test]
 fn collapsing_strip_cfg_test_emits_no_filler_at_all() {
     // `strip_cfg_test` never emitted a space, unlike `scrub`. Keeping that
     // difference is what makes the wiring corpus byte-identical.

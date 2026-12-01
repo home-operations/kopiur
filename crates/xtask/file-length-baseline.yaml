@@ -215,7 +215,6 @@ files:
   crates/xtask/src/phases.rs: 1321
   crates/xtask/src/phases/tests.rs: 729
   crates/xtask/src/rbac.rs: 1117
-  crates/xtask/src/scan.rs: 513
   crates/xtask/src/ui_types.rs: 584
   crates/xtask/src/wiring.rs: 517
   crates/xtask/tests/ui_rbac.rs: 530

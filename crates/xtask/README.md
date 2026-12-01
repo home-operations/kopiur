@@ -45,7 +45,7 @@ It also hosts three non-generating gates:
   file has an inline `#[cfg(test)] mod x { … }` body, beyond the shrink-only
   `file-length-baseline.yaml`. See [`file_length`].
 
-That gate exists because `gen-check` answers the wrong question. It proves the
+The wiring gate (`check-wiring`) exists because `gen-check` answers the wrong question. It proves the
 checked-in YAML matches the Rust types; it says nothing about whether anything
 _reads_ a field, and since every `kopiur-api` type is `pub`, `dead_code` can
 never fire on one either. Two bugs shipped through that gap — [#346] (`sources[].

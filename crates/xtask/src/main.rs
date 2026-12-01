@@ -112,7 +112,17 @@ fn main() {
             }
         },
         "check-file-length" => {
-            let fix = args.iter().skip(1).any(|a| a == "--fix");
+            let mut fix = false;
+            for a in args.iter().skip(1) {
+                match a.as_str() {
+                    "--fix" => fix = true,
+                    other => {
+                        eprintln!("error: check-file-length takes only `--fix`, got '{other}'\n");
+                        usage();
+                        std::process::exit(2);
+                    }
+                }
+            }
             match xtask::file_length::run(fix) {
                 Ok(code) => std::process::exit(code),
                 Err(e) => {
