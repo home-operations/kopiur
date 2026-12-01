@@ -111,25 +111,6 @@ files:
   crates/e2e/tests/inherit_hold.rs: 681
   crates/e2e/tests/leak_cleanup.rs: 787
   crates/e2e/tests/lifecycle.rs: 3284
-  crates/e2e/tests/mass_deletion.rs: 3131
-  crates/e2e/tests/multi_cluster.rs: 1252
-  crates/e2e/tests/multi_repository.rs: 1049
-  crates/e2e/tests/object_store.rs: 966
-  crates/e2e/tests/policy_knobs.rs: 892
-  crates/e2e/tests/populator_fanout.rs: 929
-  crates/e2e/tests/replication.rs: 870
-  crates/e2e/tests/repo_breaker.rs: 1065
-  crates/e2e/tests/repository_lifecycle.rs: 1521
-  crates/e2e/tests/restore.rs: 2420
-  crates/e2e/tests/security_context_compat.rs: 1188
-  crates/e2e/tests/seed.rs: 839
-  crates/e2e/tests/snapshot_replication.rs: 1459
-  crates/e2e/tests/staging_deadline.rs: 621
-  crates/e2e/tests/stream_sources.rs: 653
-  crates/e2e/tests/ttl_rerun.rs: 746
-  crates/e2e/tests/ui.rs: 938
-  crates/e2e/tests/verification.rs: 671
-  crates/e2e/tests/webhook.rs: 674
   crates/kopia/src/client/mod.rs: 3284
   crates/kopia/src/client/tests.rs: 2180
   crates/kopia/src/error.rs: 877
