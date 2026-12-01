@@ -3382,7 +3382,7 @@ html:has(dialog.side-panel[open]) {
   font-weight: var(--weight-medium);
 }
 
-.doctor-checks__rbac {
+.doctor-checks__denied {
   display: flex;
   gap: var(--space-2);
   align-items: start;
@@ -3390,13 +3390,13 @@ html:has(dialog.side-panel[open]) {
   line-height: var(--leading-prose);
 }
 
-.doctor-checks__rbac svg {
+.doctor-checks__denied svg {
   margin-top: 0.2em;
-  color: var(--health-degraded-fg);
+  color: var(--health-unknown-fg);
 }
 
-.doctor-checks tr[data-degraded="rbac"] td {
-  background: color-mix(in srgb, var(--health-degraded-bg) 45%, transparent);
+.doctor-checks tr[data-not-permitted="true"] td {
+  background: color-mix(in srgb, var(--health-unknown-bg) 45%, transparent);
 }
 
 /* ---- gates ---------------------------------------------------------------- */

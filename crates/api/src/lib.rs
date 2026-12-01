@@ -65,9 +65,11 @@ pub use repository_replication::{
     RepositoryReplicationStatus,
 };
 pub use restore::{
-    OnMissingSnapshot, PathSelection, PopulatorTarget, ResolutionOutcome, Restore,
-    RestoreClaimPhase, RestoreClaimStatus, RestoreExecutionStatus, RestorePhase, RestoreSource,
-    RestoreSpec, RestoreStatus, RestoreTarget,
+    OnMissingSnapshot, OnRepositoryUnavailable, PathSelection, PopulatorTarget,
+    RepositoryOutagePolicy, RepositoryRetry, ResolutionOutcome, ResolvedRepositoryRetry, Restore,
+    RestoreClaimPhase, RestoreClaimStatus, RestoreExecutionStatus, RestorePhase,
+    RestoreRetryStatus, RestoreSource, RestoreSpec, RestoreStatus, RestoreTarget, RetryBackoff,
+    RetryFailure, repository_outage_policy,
 };
 pub use seed::{
     SeedMigrateOptions, SeedMode, SeedSource, SeedSpec, SeedStatus, SeedSyncOptions,

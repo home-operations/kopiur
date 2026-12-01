@@ -40,6 +40,7 @@ use kopiur_api::{CopyMethod, SnapshotPolicy, StagingSpec};
 use super::apply::{FIELD_MANAGER, apply};
 use super::central::{CentralSite, MoverSite, StageCleanup};
 use super::child_labels;
+use super::detach::{DetachGate, DetachWait};
 use crate::error::{Error, Result};
 
 /// The `snapshot.storage.k8s.io` API group.
@@ -2035,10 +2036,15 @@ fn staged_class_of(staged: &PersistentVolumeClaim) -> Option<String> {
 /// finished mover **pod** first (a completed Job pod still references the staged PVC via
 /// `spec.volumes`, so `kubernetes.io/pvc-protection` blocks the PVC's deletion until the
 /// pod is gone — but the Job object is left intact so the reconcile's terminal-state
-/// detection still sees a completed Job and does NOT re-run the backup). Then patches a
-/// bound staged PV `Retain → Delete` (so a `Retain` StorageClass doesn't leak the PV +
+/// detection still sees a completed Job and does NOT re-run the backup). Then waits
+/// until no `VolumeAttachment` names the staged PV
+/// ([`super::detach::claim_detach_gate`], #784), patches a bound staged PV `Retain → Delete` (so a `Retain` StorageClass doesn't leak the PV +
 /// backend volume), and deletes the staged PVC and the VolumeSnapshot. Safe to call on
 /// every terminal reconcile — once the objects are gone it is a no-op.
+///
+/// `detach` says whether the wait may run. Pass [`DetachGate::Enforce`] only when the
+/// mover Job is finished or gone: a live Job replaces the pod deleted here, and the
+/// replacement attaches the volume again.
 ///
 /// `site` locates the staged PVC and the mover pods. Under central execution they
 /// are in the operator namespace and carry no owner reference, so a claim is
@@ -2046,10 +2052,10 @@ fn staged_class_of(staged: &PersistentVolumeClaim) -> Option<String> {
 /// the `VolumeSnapshot` is deleted with it. A claim that belongs to another run
 /// ([`MoverSite::is_foreign`]) is never touched, on either site.
 ///
-/// Returns [`StageCleanup::Retry`] only for a central run whose deleted
-/// `VolumeSnapshot` is still held by the CSI provisioner's finalizer (see
-/// [`super::central::release_source_protection`]); in-namespace cleanup is
-/// always [`StageCleanup::Complete`].
+/// Returns [`StageCleanup::Retry`] while the staged volume is still attached
+/// (nothing after the pod delete has run yet), and for a central run whose
+/// deleted `VolumeSnapshot` is still held by the CSI provisioner's finalizer
+/// (see [`super::central::release_source_protection`]). Both waits are bounded.
 pub async fn cleanup_staged_source(
     client: &kube::Client,
     ns: &str,
@@ -2057,6 +2063,7 @@ pub async fn cleanup_staged_source(
     group: Option<&kopiur_api::SnapshotSourceGroup>,
     site: &MoverSite,
     snapshot_uid: &str,
+    detach: DetachGate,
 ) -> Result<StageCleanup> {
     let staged_pvc = site.staged_pvc_name(snapshot_cr);
     let stage_ns = site.namespace(ns);
@@ -2089,38 +2096,16 @@ pub async fn cleanup_staged_source(
         // named after the Snapshot CR). The Job object itself is preserved. Use
         // list + delete-by-name (not delete_collection), since the controller is granted
         // the `delete`/`list` verbs but NOT the distinct `deletecollection` verb.
-        let pod_api: Api<Pod> = Api::namespaced(client.clone(), stage_ns);
-        let mover_pods = pod_api
-            .list(
-                &ListParams::default().labels(&format!("batch.kubernetes.io/job-name={job_label}")),
-            )
-            .await
-            .map(|l| l.items)
-            .unwrap_or_default();
-        for pod in mover_pods {
-            if let Some(pod_name) = pod.metadata.name {
-                delete_ignore_404(&pod_api, &pod_name).await?;
-            }
+        delete_mover_pods(client, stage_ns, &job_label).await?;
+        // The pod is going, but its volume is detached only afterwards. A PV
+        // released before that makes the CSI provisioner log `VolumeFailedDelete`
+        // until the detach finishes (#784), so come back instead. Nothing below
+        // may run first: the reclaim patch and the VolumeSnapshot delete both
+        // act on a volume that is still in use.
+        if claim_waits_for_detach(client, &pvc_api, &pvc, detach).await {
+            return Ok(StageCleanup::Retry);
         }
-        // Patch the bound PV to Delete so the underlying volume is reclaimed even on a
-        // Retain StorageClass (the #82 OpenEBS-ZFS leak).
-        if let Some(pv_name) = cleanup_plan(&pvc).reclaim_pv {
-            let pv_api: Api<PersistentVolume> = Api::all(client.clone());
-            let patch =
-                serde_json::json!({ "spec": { "persistentVolumeReclaimPolicy": "Delete" } });
-            match pv_api
-                .patch(
-                    &pv_name,
-                    &PatchParams::apply(FIELD_MANAGER),
-                    &Patch::Merge(&patch),
-                )
-                .await
-            {
-                Ok(_) => {}
-                Err(kube::Error::Api(e)) if e.code == 404 => {}
-                Err(e) => return Err(Error::Kube(e)),
-            }
-        }
+        reclaim_bound_pv(client, &pvc).await?;
         delete_ignore_404(&pvc_api, &staged_pvc).await?;
     }
 
@@ -2171,6 +2156,68 @@ pub async fn cleanup_staged_source(
             .await?;
             Ok(super::central::release_source_protection(client, ns, &vs_name).await)
         }
+    }
+}
+
+/// Delete the pods of the mover Job `job_label` in `namespace`. List + delete
+/// by name (not `delete_collection`): the controller is granted `delete` and
+/// `list` on pods, but not the distinct `deletecollection` verb.
+async fn delete_mover_pods(client: &kube::Client, namespace: &str, job_label: &str) -> Result<()> {
+    let pod_api: Api<Pod> = Api::namespaced(client.clone(), namespace);
+    let mover_pods = pod_api
+        .list(&ListParams::default().labels(&format!("batch.kubernetes.io/job-name={job_label}")))
+        .await?
+        .items;
+    for pod in mover_pods {
+        if let Some(pod_name) = pod.metadata.name {
+            delete_ignore_404(&pod_api, &pod_name).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether the deletion of the staged claim `pvc` has to wait for its volume to
+/// detach ([`super::detach::claim_detach_gate`]). Never under
+/// [`DetachGate::Skip`]. Exhaustive (no `_ =>`).
+async fn claim_waits_for_detach(
+    client: &kube::Client,
+    pvc_api: &Api<PersistentVolumeClaim>,
+    pvc: &PersistentVolumeClaim,
+    detach: DetachGate,
+) -> bool {
+    match detach {
+        DetachGate::Skip => false,
+        DetachGate::Enforce => {
+            let now = chrono::Utc::now().timestamp();
+            match super::detach::claim_detach_gate(client, pvc_api, pvc, now).await {
+                DetachWait::Wait => true,
+                DetachWait::DeleteNow | DetachWait::TimedOut { .. } => false,
+            }
+        }
+    }
+}
+
+/// Patch the PV a staged claim is bound to `Retain → Delete`, so the underlying
+/// volume is reclaimed even on a `Retain` StorageClass (the #82 OpenEBS-ZFS
+/// leak). A no-op for an unbound claim ([`cleanup_plan`]) and for a PV that is
+/// gone.
+async fn reclaim_bound_pv(client: &kube::Client, pvc: &PersistentVolumeClaim) -> Result<()> {
+    let Some(pv_name) = cleanup_plan(pvc).reclaim_pv else {
+        return Ok(());
+    };
+    let pv_api: Api<PersistentVolume> = Api::all(client.clone());
+    let patch = serde_json::json!({ "spec": { "persistentVolumeReclaimPolicy": "Delete" } });
+    match pv_api
+        .patch(
+            &pv_name,
+            &PatchParams::apply(FIELD_MANAGER),
+            &Patch::Merge(&patch),
+        )
+        .await
+    {
+        Ok(_) => Ok(()),
+        Err(kube::Error::Api(e)) if e.code == 404 => Ok(()),
+        Err(e) => Err(Error::Kube(e)),
     }
 }
 

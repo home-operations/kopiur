@@ -11,7 +11,7 @@
 #   kubectl create rolebinding kopiur-ui-doctor \
 #     --role={{ include "kopiur.ui.fullname" . }}-doctor --group=platform -n {{ .Release.Namespace }}
 #
-# Unbound, doctor degrades that one check to a Warn — it does not fail.
+# Unbound, doctor reports that one check as not permitted — it does not fail.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

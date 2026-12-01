@@ -1141,12 +1141,14 @@ const SOURCE_PROTECTION_RETRY_WINDOW_SECS: i64 = 60;
 const CLAIM_LIST_PAGE_SIZE: u32 = 500;
 
 /// Whether the staged-source cleanup has anything left to come back for.
+#[must_use = "a `Retry` that is dropped leaves the staged objects until the Snapshot is deleted"]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StageCleanup {
     /// Everything this run staged is deleted, or is being deleted with nothing
     /// left for Kopiur to do.
     Complete,
-    /// The `VolumeSnapshot` is deleted but still held; look again shortly.
+    /// Look again shortly: the staged volume is still attached and its claim
+    /// not deleted yet, or the `VolumeSnapshot` is deleted but still held.
     Retry,
 }
 

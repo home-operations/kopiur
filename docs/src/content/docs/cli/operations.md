@@ -52,10 +52,44 @@ $ kubectl kopiur doctor -n media
   ok    no recent failed snapshots/restores
   ok    recent warning events
 
-10 check(s): 1 failed, 0 warning(s) (scope: namespace media)
+10 check(s): 1 failed, 0 warning(s), 0 not permitted (scope: namespace media)
 ```
 
-Checks the user lacks RBAC for degrade to warnings that name the missing grant, so doctor never crashes on a restricted kubeconfig. Warnings do **not** change the exit code: `doctor` exits `1` only when a check _failed_, and `0` otherwise — including a run that could not fully verify itself. In CI, read the `warning(s)` count in the summary line (or the `outcome` fields of `-o json`) when "could not check" needs to be distinguished from "all clear".
+### A check you are not permitted to run
+
+Doctor runs as you, so it can only check what your Role-Based Access Control (RBAC) lets you read. A check you may not run is reported as `skip`, with the request that was refused and the grant that enables it. Doctor never crashes on a restricted kubeconfig.
+
+```console
+  skip  webhook admission (live dry-run probe): you may not create snapshotpolicies in namespace kopiur-system
+        fix: grant `create` on `snapshotpolicies` in namespace kopiur-system to run this check
+```
+
+`skip` says nothing about the cluster: the check did not run. A `warn` or `FAIL` that also could not read something keeps its verdict and adds a `not checked:` line with the same words.
+
+**Credential Secrets you may not read.** `credential secrets present` reads each repository's Secrets. If you may not read one, doctor looks at what the controller recorded instead. When the repository is `Ready` for its current spec and the controller recorded the password Secret it connected with (`status.resolvedCredentialVersion`), the check passes and says so:
+
+```console
+  ok    credential secrets present: Secret media/kopia-creds is not readable by you; the controller connected with it (Repository/nas Ready since 2026-06-11T11:00:00+00:00)
+```
+
+This covers a Secret only when it is the one the controller's connect loaded. That is the password Secret, and a backend-auth Secret in the namespace the connect ran in: the repository's own namespace for a `Repository`, the password Secret's namespace for a `ClusterRepository`. A `ClusterRepository` backend-auth Secret referenced in a different namespace is not covered.
+
+When a Secret is not covered, or the repository is not `Ready`, the check is `skip` and a `note:` line names the Secret that was not checked. Run doctor as a user who may read the Secrets to check them directly.
+
+`skip` and `warn` do **not** change the exit code: `doctor` exits `1` only when a check _failed_, and `0` otherwise — including a run that could not fully verify itself. In CI, read the `warning(s)` and `not permitted` counts in the summary line when "could not check" needs to be distinguished from "all clear".
+
+### `-o json` and `-o yaml`
+
+Each check carries an `outcome` and, when they apply, `denied` and `note`:
+
+| Field     | What it holds                                                                                                                                                                        |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `outcome` | One of `pass`, `{ warn: "<sentence>" }`, `{ notPermitted: [<denial>, …] }` or `{ fail: { what, why, fix } }`.                                                                        |
+| `denied`  | Every request the API server refused you while the check ran: `{ verb, resource, namespace }`, with `namespace` absent for a cluster-wide request. Absent when nothing was refused.  |
+| `note`    | One sentence beside a `pass`, today only the credential-Secret case above. A `pass` with `denied` and a `note` was answered from the controller's record, not by reading the Secret. |
+| `objects` | The objects the check named, one entry each.                                                                                                                                         |
+
+A `notPermitted` outcome repeats its denials in `denied`, so a script can read `denied` alone.
 
 ### Blocked is not the same as old
 
@@ -193,7 +227,7 @@ $ kubectl kopiur doctor -n media
   ok    no recent failed snapshots/restores
   ok    recent warning events
 
-10 check(s): 0 failed, 0 warning(s) (scope: namespace media)
+10 check(s): 0 failed, 0 warning(s), 0 not permitted (scope: namespace media)
 ```
 
 **3. Pause and unpause** the schedule. It is idempotent, so re-running prints `unchanged`:

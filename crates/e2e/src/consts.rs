@@ -98,6 +98,7 @@ pub const REPO_SUBPATHS: &[&str] = &[
     "copymethod",
     "copymethod-csi",
     "copymethod-explicit",
+    "copymethod-detach",
     "idxhealth",
     // #258: two scenarios, each needing its OWN kopia repository — the first MUTATES
     // epoch params, so sharing one repo would leak that into the defaults assertion.
@@ -471,6 +472,8 @@ pub const BUCKETS: &[&str] = &[
     // #255: the SnapshotPolicy is deleted BEFORE its Snapshot, so the delete Job must
     // re-project credentials against the opt-in pinned at run time.
     "kopiur-proj-orphan",
+    // #812: a populator Restore's copy is reclaimed between claims.
+    "kopiur-proj-pop",
     "kopiur-leak-crepo",
     // Backed-via-rclone repository (rclone `s3` remote pointing at this MinIO).
     "kopiur-rclone",

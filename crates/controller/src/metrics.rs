@@ -87,6 +87,7 @@ pub struct Metrics {
     work_spec_cms_swept: Counter<u64>,
     projected_secrets_swept: Counter<u64>,
     creds_secrets_reaped: Counter<u64>,
+    restore_repository_retries: Counter<u64>,
     projected_secrets_live: Gauge<i64>,
     group_snapshots_live: Gauge<i64>,
     snapshots_adopted: Counter<u64>,
@@ -535,6 +536,13 @@ impl Metrics {
                  `by=sweep` rate means the reconciler cleanup is not working.",
             )
             .build();
+        let restore_repository_retries = m
+            .u64_counter("kopiur_restore_repository_retries")
+            .with_description(
+                "Restore attempts that failed because the repository was unreachable and \
+                 were scheduled to run again.",
+            )
+            .build();
         let projected_secrets_live = m
             .i64_gauge("kopiur_projected_secrets_live")
             .with_description(
@@ -659,6 +667,7 @@ impl Metrics {
             work_spec_cms_swept,
             projected_secrets_swept,
             creds_secrets_reaped,
+            restore_repository_retries,
             projected_secrets_live,
             group_snapshots_live,
             snapshots_adopted,
@@ -1505,6 +1514,20 @@ impl Metrics {
     /// sweep pass.
     pub fn inc_projected_secrets_swept(&self, n: u64) {
         self.projected_secrets_swept.add(n, &[]);
+    }
+
+    /// Count a restore attempt that failed because the repository was
+    /// unreachable and will be retried (#813). A steadily rising rate while the
+    /// repository reads `Ready` means the mover cannot reach a backend the
+    /// controller can.
+    pub fn inc_restore_repository_retries(&self, namespace: &str) {
+        self.restore_repository_retries.add(
+            1,
+            &[opentelemetry::KeyValue::new(
+                "namespace",
+                namespace.to_string(),
+            )],
+        );
     }
 
     /// Count `n` projected credential Secrets reaped once no mover Job could still

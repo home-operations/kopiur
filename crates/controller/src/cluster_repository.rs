@@ -1400,6 +1400,7 @@ async fn bootstrap_cluster_via_mover(
                     probe_run,
                     seed_armed,
                     &index_blob_observed_at,
+                    io::bootstrap_job_credential_version(job.metadata.annotations.as_ref()),
                 )
                 .await
             }
@@ -1469,7 +1470,27 @@ async fn bootstrap_cluster_via_mover(
             resolve_index_blob_warn_threshold(repo.spec.health.as_ref()),
             repo.metadata.generation,
         );
-        let status_patch = fold.status_patch();
+        let mut status_patch = fold.status_patch();
+        // #798: backfill the credential version for a repository that became
+        // Ready before the mover path recorded one — see the namespaced twin.
+        // The Secret is read where the bootstrap Job loads it: `job_ns`.
+        let fresh_status = fresh.as_ref().and_then(|f| f.status.as_ref());
+        if let Some(version) = io::credential_version_backfill(
+            &ctx.client,
+            io::CredentialRecord {
+                phase: fresh_status.and_then(|s| s.phase.as_ref()),
+                observed_generation: fresh_status.and_then(|s| s.observed_generation),
+                generation: fresh.as_ref().and_then(|f| f.metadata.generation),
+                recorded_version: fresh_status
+                    .and_then(|s| s.resolved_credential_version.as_deref()),
+            },
+            &job_ns,
+            &repo.spec.encryption.password_secret_ref.name,
+        )
+        .await
+        {
+            status_patch["resolvedCredentialVersion"] = serde_json::Value::String(version);
+        }
         let conditions = fold.conditions;
         let current = fresh
             .as_ref()
@@ -1646,6 +1667,16 @@ async fn bootstrap_cluster_via_mover(
     // scheduled" — naming neither the Secret nor the namespace. That matters more now that
     // `job_ns` can be DEFAULTED (#232): if the Secret lives somewhere else, say so.
     let creds_names = io::mover_creds_secrets(backend, &repo.spec.encryption);
+    // The password Secret's revision in the namespace the Job loads it from,
+    // read BEFORE the Job exists so it is never newer than what the pod loads.
+    // Stamped on the Job below; a successful result records it as
+    // `status.resolvedCredentialVersion` (#798).
+    let launch_cred_version = io::secret_resource_version(
+        &ctx.client,
+        &job_ns,
+        &repo.spec.encryption.password_secret_ref.name,
+    )
+    .await?;
     io::ensure_creds_present(
         &ctx.client,
         &job_ns,
@@ -1788,6 +1819,9 @@ async fn bootstrap_cluster_via_mover(
                 crate::repository::bootstrap_generation_annotation(repo.metadata.generation);
             a.extend(crate::repository::bootstrap_reinit_ack_annotation(
                 launch_reinit_ack,
+            ));
+            a.extend(crate::repository::bootstrap_credential_annotation(
+                launch_cred_version.as_deref(),
             ));
             a
         },
@@ -2027,6 +2061,9 @@ async fn finalize_cluster_bootstrap(
     // makes while the finished Job lingers, which is what keeps a stale
     // observation from outranking a fresher post-maintenance recount (#458).
     index_blob_observed_at: &str,
+    // The password Secret revision stamped on the Job at launch
+    // (`io::bootstrap_job_credential_version`); recorded on success only (#798).
+    job_cred_version: Option<&str>,
 ) -> Result<Action> {
     let result = read_cluster_bootstrap_result(ctx, job_ns, job_name).await?;
 
@@ -2213,6 +2250,11 @@ async fn finalize_cluster_bootstrap(
         "storageStats": storage_stats,
         "conditions": conditions,
     });
+    // The Job connected, so record the password Secret revision it was launched
+    // with (#798) — success only; see the namespaced twin.
+    if let Some(version) = job_cred_version {
+        status_patch["resolvedCredentialVersion"] = serde_json::Value::String(version.to_string());
+    }
     // Mirror the parameters the repository actually reports (#258 epoch, #332 blob
     // retention). The apply is best-effort in the mover, so this is what keeps it honest: a
     // `spec.parameters` that failed to land stays visible here as drift from spec, rather

@@ -17,23 +17,24 @@
 
 pub use kopiur_api::consts::{
     ALLOW_MASS_DELETION_ANNOTATION, ALLOW_REINITIALIZE_ANNOTATION, API_VERSION,
-    BLOCKED_ON_UNREADABLE_RUN_REASON, CONFIG_LABEL, CREDENTIALS_AVAILABLE_CONDITION,
-    DELETION_HELD_CONDITION, FANOUT_TOO_LARGE_REASON, INDEX_BLOB_HEALTH_CONDITION,
-    MAINTENANCE_CONFIGURED_CONDITION, MANAGED_BY_LABEL, MANAGED_BY_VALUE,
-    MASS_DELETION_BREAKER_REASON, MASS_DELETION_HELD_CONDITION,
+    AWAITING_REPOSITORY_RETRY_REASON, BLOCKED_ON_UNREADABLE_RUN_REASON, CONFIG_LABEL,
+    CREDENTIALS_AVAILABLE_CONDITION, DELETION_HELD_CONDITION, FANOUT_TOO_LARGE_REASON,
+    INDEX_BLOB_HEALTH_CONDITION, MAINTENANCE_CONFIGURED_CONDITION, MANAGED_BY_LABEL,
+    MANAGED_BY_VALUE, MASS_DELETION_BREAKER_REASON, MASS_DELETION_HELD_CONDITION,
     MASS_DELETION_THRESHOLD_EXCEEDED_REASON, MISSING_CA_BUNDLE_REASON, MISSING_CREDENTIALS_REASON,
     MISSING_SERVICE_ACCOUNT_REASON, MOVER_PERMITTED_CONDITION, OP_LABEL, OP_RESTORE,
     OP_RESTORE_TARGET, ORIGIN_LABEL, PRIVILEGED_MOVER_NOT_PERMITTED_REASON,
     PRIVILEGED_MOVERS_ANNOTATION, READY_CONDITION, RECONCILING_CONDITION,
     REPOSITORIES_READY_CONDITION, REPOSITORY_NOT_READY_REASON, REPOSITORY_READ_ONLY_REASON,
-    REPOSITORY_SLOT_AVAILABLE_CONDITION, REPOSITORY_SUSPENDED_REASON, REPOSITORY_UID_LABEL,
-    REPOSITORY_WRITABLE_CONDITION, RESTORE_REFERENT_AVAILABLE_CONDITION,
-    RESTORE_REFERENT_FOUND_REASON, RESTORE_REFERENT_MISSING_REASON, RUN_MODE_ANNOTATION,
-    RUN_REQUESTED_ANNOTATION, SCHEDULE_FANOUT_CAPPED_CONDITION, SCHEDULE_LABEL,
-    SCHEDULE_RUNNABLE_CONDITION, SKIP_SNAPSHOT_CLEANUP_ANNOTATION, SLOT_ACQUIRED_REASON,
-    SNAPSHOT_CLEANUP_FINALIZER, SNAPSHOT_ID_LABEL, SOURCE_PVC_AVAILABLE_CONDITION,
-    SOURCE_PVC_MISSING_REASON, STALLED_CONDITION, STREAM_EXEC_ANNOTATION,
-    STREAM_EXEC_NOT_PERMITTED_REASON, WAITING_FOR_SLOT_REASON,
+    REPOSITORY_RETRIES_EXHAUSTED_REASON, REPOSITORY_SLOT_AVAILABLE_CONDITION,
+    REPOSITORY_SUSPENDED_REASON, REPOSITORY_UID_LABEL, REPOSITORY_WRITABLE_CONDITION,
+    RESTORE_REFERENT_AVAILABLE_CONDITION, RESTORE_REFERENT_FOUND_REASON,
+    RESTORE_REFERENT_MISSING_REASON, RUN_MODE_ANNOTATION, RUN_REQUESTED_ANNOTATION,
+    SCHEDULE_FANOUT_CAPPED_CONDITION, SCHEDULE_LABEL, SCHEDULE_RUNNABLE_CONDITION,
+    SKIP_SNAPSHOT_CLEANUP_ANNOTATION, SLOT_ACQUIRED_REASON, SNAPSHOT_CLEANUP_FINALIZER,
+    SNAPSHOT_ID_LABEL, SOURCE_PVC_AVAILABLE_CONDITION, SOURCE_PVC_MISSING_REASON,
+    STALLED_CONDITION, STREAM_EXEC_ANNOTATION, STREAM_EXEC_NOT_PERMITTED_REASON,
+    WAITING_FOR_SLOT_REASON,
 };
 
 /// `reason` when a backup is held in `Pending` (then `Failed` after the timeout)
@@ -158,6 +159,17 @@ pub const REPLICATION_SLOT_ANNOTATION: &str = "kopiur.home-operations.com/replic
 /// what makes this livelock-free: the freshly-launched Job carries the current
 /// generation, so its own result is always consumed, never recycled.
 pub const BOOTSTRAP_GENERATION_ANNOTATION: &str = "kopiur.home-operations.com/bootstrap-generation";
+
+/// Annotation on a bootstrap Job recording the password Secret's
+/// `resourceVersion` as read just before the Job was created. A successful
+/// result copies it to `status.resolvedCredentialVersion` (issue #798), so the
+/// status records the Secret a mover connect proved, not only an in-process one.
+///
+/// Read BEFORE the Job exists, so it is never newer than what the Job's pod
+/// loaded through `envFrom`; a Secret edited between this read and the pod's
+/// start means the pod loaded a later revision than the one recorded.
+pub const BOOTSTRAP_CREDENTIAL_VERSION_ANNOTATION: &str =
+    "kopiur.home-operations.com/bootstrap-credential-version";
 
 /// `COMPONENT_LABEL` value for snapshot-replication (logical, `kopia snapshot
 /// migrate`) mover Jobs (issue #368).
@@ -374,6 +386,8 @@ pub const POPULATING_PRIME_PVC_REASON: &str = "PopulatingPrimePvc";
 pub const NO_SNAPSHOT_CONTINUE_REASON: &str = "NoSnapshotContinue";
 /// `Restore` failure reason when the mover `Job` failed.
 pub const MOVER_JOB_FAILED_REASON: &str = "MoverJobFailed";
+/// Event action for a restore that will run again after a repository outage.
+pub const RETRY_AFTER_REPOSITORY_OUTAGE_ACTION: &str = "RetryAfterRepositoryOutage";
 /// `Restore` failure reason when the mover `Job`'s pod could not be scheduled or
 /// started within its deadline.
 pub const MOVER_POD_WEDGED_REASON: &str = "MoverPodWedged";
@@ -926,3 +940,12 @@ pub const ENABLE_SCHEDULE_CASCADE_ACTION: &str = "EnableScheduleCascade";
 /// Event `action` for `SnapshotRetainedOnPolicyDelete`: opt into cascading
 /// deletes by setting the policy's `spec.deletion.onPolicyDelete: Delete`.
 pub const ENABLE_POLICY_CASCADE_ACTION: &str = "EnablePolicyCascade";
+
+/// Annotation (RFC 3339 time) on a PVC whose deletion is waiting for its CSI
+/// detach: when the wait began. The deadline of the wait is counted from it
+/// ([`DETACH_WAIT_WINDOW_SECS`]), so it survives a controller restart.
+pub const DETACH_WAIT_STARTED_ANNOTATION: &str = "kopiur.home-operations.com/detach-wait-started";
+/// How long the deletion of a PVC waits for the `VolumeAttachment` of its PV to
+/// go. Past this, the PVC is deleted anyway and the CSI provisioner's own
+/// retry is left to settle it.
+pub const DETACH_WAIT_WINDOW_SECS: i64 = 120;

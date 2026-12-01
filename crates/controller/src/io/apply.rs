@@ -184,6 +184,52 @@ pub fn is_terminal_for_generation(
     generation.is_some() && hard_stopped && observed_generation == generation
 }
 
+/// The credential version a finished bootstrap Job lets its repository record:
+/// the password Secret's `resourceVersion` stamped on the Job at launch
+/// ([`crate::consts::BOOTSTRAP_CREDENTIAL_VERSION_ANNOTATION`]). **Pure.**
+///
+/// `None` for a Job launched by a controller that predates the stamp (one still
+/// finishing across an upgrade) or one whose stamp is empty: that Job proved a
+/// connect but not with which revision, so nothing is recorded from it and
+/// [`credential_backfill_due`] covers the repository later.
+pub fn bootstrap_job_credential_version(
+    job_annotations: Option<&std::collections::BTreeMap<String, String>>,
+) -> Option<&str> {
+    job_annotations
+        .and_then(|a| a.get(crate::consts::BOOTSTRAP_CREDENTIAL_VERSION_ANNOTATION))
+        .map(String::as_str)
+        .filter(|version| !version.is_empty())
+}
+
+/// Whether a mover-bootstrapped repository in its steady state should have its
+/// credential version backfilled. **Pure.**
+///
+/// True only when the repository is `Ready` for the CURRENT spec generation and
+/// records no version: it connected through a mover Job launched before the
+/// stamp existed (an upgrade), or one whose finished Job was reaped before its
+/// result was re-read. The connect is already proven by `Ready` +
+/// `observedGeneration`; only the Secret revision is unknown, and the caller
+/// records the revision it reads now.
+///
+/// Exhaustive over the phase, not `== Ready`: a new phase must decide here
+/// whether it counts as a proven connect.
+pub fn credential_backfill_due(
+    phase: Option<&kopiur_api::RepositoryPhase>,
+    observed_generation: Option<i64>,
+    generation: Option<i64>,
+    recorded_version: Option<&str>,
+) -> bool {
+    use kopiur_api::RepositoryPhase as P;
+    let connected = phase.is_some_and(|p| match p {
+        P::Ready => true,
+        P::Pending | P::Initializing | P::Degraded | P::Failed | P::Unknown(_) => false,
+    });
+    connected
+        && generation.is_some()
+        && observed_generation == generation
+        && recorded_version.is_none_or(str::is_empty)
+}
+
 /// Whether the terminal-failure hard-stop still holds — i.e. we should return a
 /// quiet heartbeat instead of re-attempting the backend.
 ///

@@ -16,10 +16,12 @@
 use chrono::{DateTime, Utc};
 use kopiur_api::{Restore, Snapshot};
 use kopiur_ops::doctor::{
-    CheckResult, DoctorCheck, DoctorParams, DoctorReport, Outcome, Severity, Work, doctor_scope,
-    work_checks,
+    CheckResult, ConnectEvidence, CredentialRow, Denial, DoctorCheck, DoctorParams, DoctorReport,
+    Outcome, SecretProbe, Severity, Work, classify_admission_probe, credentials_outcome,
+    doctor_scope, work_checks,
 };
 use kopiur_ops::{OpsCtx, Scope};
+use kopiur_ui_model::views::DoctorOutcomeView;
 
 const NOW: &str = "2026-11-08T16:00:00Z";
 
@@ -73,6 +75,7 @@ fn cli_rows(text: &str) -> Vec<(String, Severity)> {
             let (word, title) = rest.split_once(' ').expect("word then title");
             let severity = match word {
                 "ok" => Severity::Pass,
+                "skip" => Severity::NotPermitted,
                 "warn" => Severity::Warn,
                 "FAIL" => Severity::Fail,
                 other => panic!("the CLI printed an unknown severity word `{other}`: {l}"),
@@ -90,11 +93,11 @@ fn ui_rows(report: &DoctorReport) -> Vec<(String, String, Severity)> {
         .checks
         .into_iter()
         .map(|c| {
-            let severity = match c.outcome.as_str() {
-                "Pass" => Severity::Pass,
-                "Warn" => Severity::Warn,
-                "Fail" => Severity::Fail,
-                other => panic!("the console sent an unknown outcome `{other}`"),
+            let severity = match c.outcome {
+                DoctorOutcomeView::Pass => Severity::Pass,
+                DoctorOutcomeView::NotPermitted => Severity::NotPermitted,
+                DoctorOutcomeView::Warn => Severity::Warn,
+                DoctorOutcomeView::Fail => Severity::Fail,
             };
             (c.check, c.title, severity)
         })
@@ -193,23 +196,208 @@ fn one_fixture_report_reads_the_same_on_both_surfaces() {
 /// edit here; a renderer that drops or recolours one fails.
 #[test]
 fn every_check_at_every_severity_renders_identically_on_both_surfaces() {
-    for outcome in [
-        Outcome::Pass,
-        Outcome::Warn("could not verify".into()),
-        Outcome::Fail {
-            what: "broken".into(),
-            why: "because".into(),
-            fix: "fix it".into(),
-        },
+    let denied = || vec![Denial::new("list", "snapshotschedules", None)];
+    let fail = || Outcome::Fail {
+        what: "broken".into(),
+        why: "because".into(),
+        fix: "fix it".into(),
+    };
+    // Each verdict alone, then each beside a refused request: a Pass with a
+    // denial becomes NotPermitted on both surfaces, a Warn or Fail keeps its
+    // verdict on both.
+    for (outcome, denied) in [
+        (Outcome::Pass, Vec::new()),
+        (Outcome::Warn("could not verify".into()), Vec::new()),
+        (Outcome::NotPermitted(denied()), Vec::new()),
+        (fail(), Vec::new()),
+        (Outcome::Pass, denied()),
+        (Outcome::Warn("could not verify".into()), denied()),
+        (fail(), denied()),
     ] {
         let report = DoctorReport {
             checks: DoctorCheck::ALL
                 .iter()
-                .map(|c| CheckResult::new(*c, outcome.clone()))
+                .map(|c| CheckResult::with_denials(*c, outcome.clone(), Vec::new(), denied.clone()))
                 .collect(),
         };
         assert_parity(&report);
     }
+}
+
+/// A Snapshot parked on the privileged-mover gate, decoded the cluster's way.
+fn blocked_snapshot() -> Snapshot {
+    serde_json::from_value(serde_json::json!({
+        "apiVersion": kopiur_api::consts::API_VERSION,
+        "kind": "Snapshot",
+        "metadata": { "name": "nightly-1", "namespace": "media", "creationTimestamp": ago(5) },
+        "spec": {},
+        "status": {
+            "phase": "Pending",
+            "conditions": [{
+                "type": kopiur_api::consts::MOVER_PERMITTED_CONDITION,
+                "status": "False",
+                "reason": kopiur_api::consts::PRIVILEGED_MOVER_NOT_PERMITTED_REASON,
+                "message": "the mover needs elevated privileges; run: kubectl annotate \
+                            namespace media kopiur.home-operations.com/privileged-movers=true",
+                "lastTransitionTime": ago(4),
+            }],
+        },
+    }))
+    .expect("snapshot fixture")
+}
+
+/// One credential Secret the caller was refused, with what the repository's
+/// status proves about it.
+fn refused_secret(evidence: ConnectEvidence) -> CredentialRow {
+    CredentialRow {
+        repository: "Repository/nas".into(),
+        namespace: Some("media".into()),
+        name: "nas-pw".into(),
+        probe: SecretProbe::Denied,
+        evidence,
+    }
+}
+
+/// The 403 an impersonated console user gets for the admission probe.
+fn create_refused() -> kube::Error {
+    kube::Error::Api(
+        kube::core::Status::failure(
+            "snapshotpolicies.kopiur.home-operations.com is forbidden: User \"alice\" cannot \
+             create resource \"snapshotpolicies\"",
+            "Forbidden",
+        )
+        .with_code(403)
+        .boxed(),
+    )
+}
+
+/// The #798 report: what a console user who may read neither Secrets nor
+/// SnapshotSchedules, and may not create SnapshotPolicies, is shown. Every row
+/// comes out of the functions a live run goes through.
+fn console_user_report() -> DoctorReport {
+    let pass = |check| CheckResult::new(check, Outcome::Pass);
+    let work = Work {
+        snapshots: vec![blocked_snapshot()],
+        restores: Vec::<Restore>::new(),
+        schedules: Vec::new(),
+        policies: Vec::new(),
+        degraded: vec![Outcome::NotPermitted(vec![Denial::new(
+            "list",
+            "snapshotschedules",
+            None,
+        )])],
+    };
+    let mut checks = vec![
+        pass(DoctorCheck::CrdsInstalled),
+        pass(DoctorCheck::ControllerRunning),
+        pass(DoctorCheck::WebhookRunning),
+        CheckResult::new(
+            DoctorCheck::WebhookAdmits,
+            classify_admission_probe(Err(&create_refused()), "kopiur-system"),
+        ),
+        pass(DoctorCheck::RepositoriesReady),
+        credentials_outcome(&[refused_secret(ConnectEvidence::Connected {
+            ready_since: Some(now() - chrono::Duration::hours(1)),
+        })]),
+        pass(DoctorCheck::SnapshotReplications),
+    ];
+    checks.extend(work_checks(&work, &params(), now()));
+    checks.push(pass(DoctorCheck::RecentWarnings));
+    DoctorReport { checks }
+}
+
+/// #798 on both surfaces: the refused probe and the refused listing are not
+/// permitted, the covered Secret is a noted pass, and the blocked Snapshot
+/// still fails beside the listing it could not make.
+#[test]
+fn the_console_users_report_reads_the_same_on_both_surfaces() {
+    let report = console_user_report();
+    assert_eq!(
+        report.verdicts(),
+        vec![
+            ("crds-installed".to_string(), Severity::Pass),
+            ("controller-running".to_string(), Severity::Pass),
+            ("webhook-running".to_string(), Severity::Pass),
+            ("webhook-admits".to_string(), Severity::NotPermitted),
+            ("repositories-ready".to_string(), Severity::Pass),
+            ("credentials-present".to_string(), Severity::Pass),
+            ("snapshot-replications".to_string(), Severity::Pass),
+            ("no-stuck-work".to_string(), Severity::Fail),
+            ("recent-failures".to_string(), Severity::NotPermitted),
+            ("recent-warnings".to_string(), Severity::Pass),
+        ]
+    );
+    assert_eq!(
+        report.exit_code(),
+        1,
+        "only the blocked Snapshot fails the run"
+    );
+    assert_parity(&report);
+
+    // Both renderers say the denial in `Denial`'s words, and neither prints
+    // kube's `Status` struct.
+    let cli = kopiur_cli::cmd::doctor::render(&report, &Scope::All);
+    let ui = serde_json::to_string(&kopiur_ui::api::doctor::view_report(&report, NOW)).unwrap();
+    for denial in report.checks.iter().flat_map(|c| &c.denied) {
+        assert!(ui.contains(&denial.sentence()), "{ui}");
+        assert!(ui.contains(&denial.fix()), "{ui}");
+    }
+    assert!(
+        cli.contains("you may not create snapshotpolicies in namespace kopiur-system"),
+        "{cli}"
+    );
+    assert!(
+        cli.contains("not checked: you may not list snapshotschedules"),
+        "{cli}"
+    );
+    assert!(
+        cli.contains("10 check(s): 1 failed, 0 warning(s), 2 not permitted"),
+        "{cli}"
+    );
+    for text in [&cli, &ui] {
+        assert!(!text.contains("Status {"), "{text}");
+    }
+}
+
+/// The SPA's doctor fixtures are this file, and this file is what the server
+/// emits: the report above through `view_report`, plus the two other shapes
+/// the credentials check can take for a refused Secret. A change to a check's
+/// words or to the wire shape fails here until the fixture is regenerated:
+///
+/// ```sh
+/// KOPIUR_UPDATE_FIXTURES=1 cargo test -p kopiur-ui --test doctor_parity
+/// ```
+#[test]
+fn the_consoles_test_fixture_is_what_the_server_emits() {
+    use kopiur_ui::api::doctor::{view_check, view_report};
+
+    let emitted = serde_json::json!({
+        "report": view_report(&console_user_report(), NOW),
+        "credentialsNotPermitted":
+            view_check(&credentials_outcome(&[refused_secret(ConnectEvidence::None)])),
+        "credentialsUnreadable": view_check(&credentials_outcome(&[CredentialRow {
+            probe: SecretProbe::Unreadable("500 InternalError: etcd timeout".into()),
+            ..refused_secret(ConnectEvidence::None)
+        }])),
+    });
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/src/testing/doctorReport.json");
+    if std::env::var_os("KOPIUR_UPDATE_FIXTURES").is_some() {
+        let mut text = serde_json::to_string_pretty(&emitted).expect("serialize the fixture");
+        text.push('\n');
+        std::fs::write(&path, text).expect("write the fixture");
+    }
+    let on_disk: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display())),
+    )
+    .expect("the fixture is JSON");
+    assert_eq!(
+        on_disk,
+        emitted,
+        "{} is stale; regenerate it with \
+         `KOPIUR_UPDATE_FIXTURES=1 cargo test -p kopiur-ui --test doctor_parity`",
+        path.display()
+    );
 }
 
 /// With no namespace named, both surfaces read every namespace; with one named,

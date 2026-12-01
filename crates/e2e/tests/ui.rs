@@ -55,8 +55,8 @@ use kopiur_e2e::{E2E_NAMESPACE, Need, World, consts, default_timeout, poll_inter
 use kopiur_ui_model::graph::{NodeKind, RepositoryGraph};
 use kopiur_ui_model::identity::Me;
 use kopiur_ui_model::views::{
-    ActionReceipt, DirListing, DoctorReportView, EntryKind, Page, RepositoryDetail, SessionInfo,
-    SnapshotRow,
+    ActionReceipt, DirListing, DoctorOutcomeView, DoctorReportView, EntryKind, Page,
+    RepositoryDetail, SessionInfo, SnapshotRow,
 };
 
 mod common;
@@ -826,11 +826,23 @@ async fn console_actions_are_authorized_by_kubernetes_and_gated_against_csrf() {
 
 /// The doctor report, rendered for someone the console impersonates.
 ///
-/// `credentials-present` must be a **Warn**, and that is the point: the human roles
-/// grant no `secrets` read, the check therefore cannot verify the credential
-/// Secrets resolve, and an RBAC-degraded check warns rather than failing. A `Fail`
-/// here would tell every console user their healthy cluster is broken; a `Pass`
-/// would mean the console can read Secrets, which it must never be able to do.
+/// `credentials-present` must be a **Pass that carries `denied: [get secrets]` and
+/// a `note`** (issue #798). The human roles grant no `secrets` read, so the console
+/// cannot read the credential Secrets. It answers from what the controller
+/// recorded instead: both fixture repositories are `Ready`, and their bootstrap
+/// mover Job stamped `status.resolvedCredentialVersion` when it connected. A `Fail`
+/// would tell every console user their healthy cluster is broken, and so — more
+/// quietly — did the `Warn` this used to be, with kube's whole `Status` struct in
+/// its message.
+///
+/// The `denied` entry and the `note` are what keep this honest. A bare `Pass` — no
+/// `denied` — would mean the console read a Secret, which it must never be able to
+/// do; the first assertion below fails on it.
+///
+/// Assumes what the harness provides: a fresh cluster running the operator image
+/// built from this tree, and only this file's repositories in scope (the `ui`
+/// shard). A repository some other scenario left not-`Ready` in this namespace
+/// would make the check `NotPermitted` instead.
 #[tokio::test]
 #[ignore = "requires the e2e harness (KOPIUR_E2E_UI=1 mise run //crates/e2e:test)"]
 async fn console_doctor_degrades_the_checks_the_user_may_not_run() {
@@ -861,22 +873,65 @@ async fn console_doctor_degrades_the_checks_the_user_may_not_run() {
         .iter()
         .find(|c| c.check == "credentials-present")
         .expect("the doctor report must include credentials-present");
-    assert_eq!(
-        creds.outcome, "Warn",
-        "credentials-present must degrade to Warn for a console user: the human roles grant \
-         no `secrets` read, so the check cannot verify and must say so rather than claim a \
-         verdict. It reported {:?} ({:?}). A Pass would mean the console CAN read Secrets.",
-        creds.outcome, creds.what
+    assert!(
+        creds.denied.iter().any(|d| {
+            d.verb == "get"
+                && d.resource == "secrets"
+                && d.namespace.as_deref() == Some(E2E_NAMESPACE)
+        }),
+        "credentials-present must name the refused read as data: `get secrets` in \
+         {E2E_NAMESPACE}. An empty `denied` means the console read a Secret, which the human \
+         roles must never allow. It reported {:?}, denied {:?}, what {:?}.",
+        creds.outcome,
+        creds.denied,
+        creds.what
     );
+    assert_eq!(
+        creds.outcome,
+        DoctorOutcomeView::Pass,
+        "credentials-present must pass for a console user on these fixtures: the Secret read \
+         is refused, but both repositories are Ready on a mover connect that recorded \
+         `status.resolvedCredentialVersion`. NotPermitted here means the controller did not \
+         stamp it. It reported {:?} (what {:?}, note {:?}).",
+        creds.outcome,
+        creds.what,
+        creds.note
+    );
+    let note = creds
+        .note
+        .as_deref()
+        .expect("a pass over a refused Secret read must say how it got its answer");
+    assert!(
+        note.contains("not readable by you") && note.contains("the controller connected with"),
+        "the note must say the Secret was not read and the controller vouches for it: {note}"
+    );
+    assert_eq!(creds.what, None, "a pass has no finding");
+    for denial in &creds.denied {
+        assert!(
+            denial.sentence.contains("you may not get secrets") && denial.fix.contains("grant"),
+            "each denial must carry its plain sentence and its fix, got {denial:?}"
+        );
+    }
+
+    // What the issue showed: kube's `Status` struct, and a marker for the SPA to
+    // find. Neither may appear anywhere in the report.
+    let body = serde_json::to_string(&report).expect("the report serializes");
+    for forbidden in ["Status {", "(RBAC)"] {
+        assert!(
+            !body.contains(forbidden),
+            "the doctor report must not contain {forbidden:?}: {body}"
+        );
+    }
+
     assert_eq!(
         report.exit_code,
         0,
-        "a warning is not a failure — a console user's restricted RBAC must not report a \
-         broken cluster. Failing checks: {:?}",
+        "a check the user may not run is not a failure — a console user's restricted RBAC \
+         must not report a broken cluster. Failing checks: {:?}",
         report
             .checks
             .iter()
-            .filter(|c| c.outcome == "Fail")
+            .filter(|c| c.outcome == DoctorOutcomeView::Fail)
             .map(|c| (&c.check, &c.what))
             .collect::<Vec<_>>()
     );

@@ -246,7 +246,17 @@ pub struct ClusterRepositoryStatus {
     /// `metadata.generation` of the `spec` last reconciled; drives staleness detection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_generation: Option<i64>,
-    /// `resourceVersion` of the password Secret observed at the last connect attempt.
+    /// `resourceVersion` of the password Secret the controller last connected with.
+    ///
+    /// A `filesystem` backend with no `volume` connects inside the controller, which
+    /// records the version it read at every attempt, failed ones included. Every
+    /// other backend connects in a mover Job, which records the version read just
+    /// before that Job was created, and only when the Job connected. A repository
+    /// that was already `Ready` before its mover connects recorded a version gets
+    /// the Secret's current version on its next reconcile.
+    ///
+    /// Read it together with `phase` and `observedGeneration`: it proves a connect
+    /// only while the repository is `Ready` for its current spec.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_credential_version: Option<String>,
     /// Kopia repository unique ID, pinned on the first successful bootstrap.

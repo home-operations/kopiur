@@ -13,7 +13,7 @@ import type { HealthKey } from "./health";
  * over a report that never arrived is exactly the lie this screen exists to
  * prevent. An empty scope is `unknown` too: nothing is not healthy.
  *
- * A check the viewer's own RBAC would not let doctor run (`doctor.rbac`) is
+ * A check the viewer may not run (`doctor.notPermitted`) is
  * that same missing data at a finer grain, and it is treated the same way: it
  * never lights the cluster's lamp, it is named in its own words rather than
  * counted as a warning, and on its own it makes the verdict `unknown` — the
@@ -160,13 +160,13 @@ export function overviewVerdict({
   // Named, never counted: these checks say nothing about the cluster, and
   // the overview keeps warning detail off the screen — so a count with no
   // words beside it would leave the operator no way to learn what it meant.
-  const blockedSentence = `${plural(doctor.rbac, "doctor check")} could not run with your permissions.`;
+  const blockedSentence = `${plural(doctor.notPermitted, "doctor check")} could not run with your permissions.`;
   // A kind the caller may not list was not counted: its zero says nothing, so
   // the verdict cannot be green over it, and names it like a blocked check.
   const refused = refusedNouns(tallies);
   const refusedSentence = `You may not list ${orList(refused)} here.`;
   const refusedTail = refused.length > 0 ? ` ${refusedSentence}` : "";
-  const blocked = (doctor.rbac > 0 ? ` ${blockedSentence}` : "") + refusedTail;
+  const blocked = (doctor.notPermitted > 0 ? ` ${blockedSentence}` : "") + refusedTail;
 
   const failed =
     repositories.failed > 0 || stalled > 0 || doctor.fail > 0 || fleet.failed.length > 0;
@@ -182,7 +182,7 @@ export function overviewVerdict({
   if (lit.length > 0) {
     return { health: "degraded", text: `Mostly healthy: ${lit.join(", ")}.${blocked}` };
   }
-  if (doctor.rbac > 0) {
+  if (doctor.notPermitted > 0) {
     return { health: "unknown", text: `Cannot fully check: ${blockedSentence}${refusedTail}` };
   }
   if (refused.length > 0) {

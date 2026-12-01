@@ -718,6 +718,9 @@ impl TryFrom<&RestoreArgs> for RestoreRequest {
             Some(RestorePolicy {
                 on_missing_snapshot: args.on_missing_snapshot.map(Into::into),
                 wait_timeout: args.wait_timeout.clone(),
+                // Repository-outage retry is set in the manifest, not by a flag.
+                on_repository_unavailable: None,
+                repository_retry: None,
             })
         } else {
             None

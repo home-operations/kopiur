@@ -99,6 +99,15 @@ fn pinned_decision(resolved: Option<&ResolvedRestore>) -> Option<Resolution> {
 pub async fn reconcile(restore: Arc<Restore>, ctx: Arc<Context>) -> Result<Action> {
     let start = std::time::Instant::now();
     let result = reconcile_inner(&restore, &ctx).await;
+    // Reclaim the projected credential copy once no mover Job of this Restore
+    // can still load it (#812). One call site for every path: a finished direct
+    // restore, a populator between claims, a parked one. Cleanup never fails a
+    // reconcile that succeeded.
+    if result.is_ok()
+        && let Err(e) = reap_restore_creds_once(&ctx, &restore).await
+    {
+        tracing::warn!(error = %e, "could not reclaim the restore's projected credentials; will retry");
+    }
     ctx.metrics
         .record_reconcile("Restore", start.elapsed().as_secs_f64());
     // The Restore lifecycle phase is a store-backed observable gauge
@@ -113,6 +122,94 @@ pub async fn reconcile(restore: Arc<Restore>, ctx: Arc<Context>) -> Result<Actio
     // the pinned status timing instead.
     reseed_restore_duration(&restore, &ctx);
     result
+}
+
+/// What one attempt to reclaim a Restore's projected credential copy found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CredsReap {
+    /// Nothing is left to reclaim (already stamped, never projected here, or
+    /// reclaimed and stamped just now).
+    Done,
+    /// A mover Job of this Restore can still load the copy. The owned-Job watch
+    /// brings the reconcile back when it finishes.
+    JobsLive,
+    /// A copy may remain that could not be removed (403 or an API error). Not
+    /// stamped, so a later pass tries again; the sweep is the backstop.
+    Unsettled,
+}
+
+/// Reclaim this Restore's projected credential copy (`<restore>-restore-creds-N`)
+/// once no mover Job of the Restore can still load it, and stamp
+/// `status.cleanup.credsReapedAt` so the check is not repeated.
+///
+/// The Restore peer of the Snapshot reconciler's `reap_backup_creds_once`
+/// (#240). The difference is that a Restore launches again: once per claiming
+/// PVC for a populator, and after a repository-outage retry. So the stamp is
+/// cleared at the projection site in [`run_restore_mover`], before each Job is
+/// created.
+///
+/// The copy is `envFrom`-loaded with `optional: false`, and a Job retries its
+/// pod under `backoffLimit`, so removing it under a Job that is not terminal
+/// would strand the replacement pod in `CreateContainerConfigError`. Hence the
+/// gate on every Job this Restore owns.
+async fn reap_restore_creds_once(ctx: &Context, restore: &Restore) -> Result<CredsReap> {
+    let status = restore.status.as_ref();
+    if restore.metadata.deletion_timestamp.is_some()
+        || creds_reaped(status)
+        || !creds_reap_worth_trying(restore)
+    {
+        return Ok(CredsReap::Done);
+    }
+    // A central restore never projects: its mover loads the Secret from the
+    // operator namespace.
+    match io::RestoreSite::pinned(status) {
+        io::RestoreSite::InNamespace => {}
+        io::RestoreSite::Central { .. } => return Ok(CredsReap::Done),
+    }
+    let (Some(namespace), Some(uid)) = (restore.namespace(), restore.uid()) else {
+        return Ok(CredsReap::Done);
+    };
+    let name = restore.name_any();
+    let job_api: Api<k8s_openapi::api::batch::v1::Job> =
+        Api::namespaced(ctx.client.clone(), &namespace);
+    let jobs = job_api
+        .list(&kube::api::ListParams::default().labels(&format!(
+            "{}={}",
+            crate::consts::MANAGED_BY_LABEL,
+            crate::consts::MANAGED_BY_VALUE
+        )))
+        .await?
+        .items;
+    if !restore_jobs_all_finished(&jobs, &uid) {
+        return Ok(CredsReap::JobsLive);
+    }
+    let secrets: Api<k8s_openapi::api::core::v1::Secret> =
+        Api::namespaced(ctx.client.clone(), &namespace);
+    let outcome = io::reap_projection(
+        &secrets,
+        &io::CredsPrefix::restore(&name),
+        &uid,
+        &namespace,
+        "run finished",
+    )
+    .await;
+    if !outcome.settled {
+        return Ok(CredsReap::Unsettled);
+    }
+    if outcome.deleted > 0 {
+        ctx.metrics
+            .inc_creds_secrets_reaped("terminal", outcome.deleted as u64);
+    }
+    // Stamped even when nothing was projected, so a Restore that never used
+    // projection is checked once, not on every reconcile.
+    let api: Api<Restore> = Api::namespaced(ctx.client.clone(), &namespace);
+    io::patch_status(
+        &api,
+        &name,
+        serde_json::json!({ "cleanup": { "credsReapedAt": chrono::Utc::now().to_rfc3339() } }),
+    )
+    .await?;
+    Ok(CredsReap::Done)
 }
 
 /// Re-derive `kopiur_restore_duration_seconds` from `status.timing` so the series
@@ -187,6 +284,18 @@ async fn reconcile_inner(restore: &Restore, ctx: &Context) -> Result<Action> {
     // is NOT terminal here — see `phase_is_terminal_at_guard`.)
     match restore.status.as_ref().and_then(|s| s.phase.as_ref()) {
         Some(phase) if phase_is_terminal_at_guard(phase, state) => {
+            // #813: a direct restore whose mover could not reach the repository
+            // is not finished. Exhaustive, so a new eligibility must decide.
+            match direct_retry_eligibility(restore, chrono::Utc::now()) {
+                RetryEligibility::Eligible => {
+                    if let Some(action) =
+                        direct_mover_failed(ctx, restore, &api, &namespace, &name, None).await?
+                    {
+                        return Ok(action);
+                    }
+                }
+                RetryEligibility::NotEligible => {}
+            }
             return steady_terminal_restore(restore, &api, &name, phase).await;
         }
         // A phase this build cannot read is NOT terminal, so the reconcile
@@ -206,6 +315,17 @@ async fn reconcile_inner(restore: &Restore, ctx: &Context) -> Result<Action> {
             | RestorePhase::Failed,
         )
         | None => {}
+    }
+
+    // #813: a direct restore waiting to run again after a repository outage
+    // whose retry budget ran out (`repositoryRetry.within`, `maxAttempts`, or
+    // retries turned off) stops HERE, before the repository gate and before any
+    // launch, so it is recorded as soon as the deadline passes and never writes
+    // into its target afterwards.
+    if state == PopulatorState::DirectTarget
+        && let Some(action) = stop_spent_direct_retry(restore, &api, &name).await?
+    {
+        return Ok(action);
     }
 
     // §3: pin the resolved source kind to status so the SOURCE printer column shows
@@ -253,7 +373,7 @@ async fn reconcile_inner(restore: &Restore, ctx: &Context) -> Result<Action> {
     // reconcile-start copy would re-write the `False` just cleared and alternate
     // the two writes on every requeue, forever. See `restore_with_conditions`.
     let gated;
-    let suspended_repository;
+    let repository_hold;
     let restore = match gate_on_repository_readiness(
         ctx,
         restore,
@@ -264,9 +384,9 @@ async fn reconcile_inner(restore: &Restore, ctx: &Context) -> Result<Action> {
     )
     .await?
     {
-        RepositoryGate::Proceed(carried, suspended) => {
+        RepositoryGate::Proceed(carried, hold) => {
             gated = carried;
-            suspended_repository = suspended;
+            repository_hold = hold;
             gated.get()
         }
         RepositoryGate::Held(action) | RepositoryGate::Undetermined(action) => {
@@ -341,7 +461,7 @@ async fn reconcile_inner(restore: &Restore, ctx: &Context) -> Result<Action> {
                 &namespace,
                 &name,
                 claimants,
-                suspended_repository,
+                repository_hold,
             )
             .await
         }
@@ -1323,18 +1443,10 @@ struct PassCache {
     /// The `fromPolicy` referents, resolved lazily on the first claim that
     /// actually needs to resolve a source.
     from_policy: Option<std::sync::Arc<FromPolicyReferents>>,
-    /// Set when the repository gate VERIFIED the repository is suspended
-    /// (PR #706 review): every claim still awaiting its first launch
+    /// Set when the repository gate VERIFIED the repository is suspended or not
+    /// `Ready`: every claim still awaiting its first launch
     /// ([`claim_awaiting_launch`]) parks instead of launching.
-    suspended_repository: Option<Box<SuspendedRepository>>,
-}
-
-/// The suspended repository a populator pass holds its unlaunched claims
-/// behind — what [`claim_suspension_hold`] names in each parked record.
-#[derive(Debug)]
-struct SuspendedRepository {
-    rref: RepositoryRef,
-    base_ns: String,
+    repository_hold: Option<Box<RepositoryHold>>,
 }
 
 impl PassCache {
@@ -1424,6 +1536,7 @@ impl ClaimContext<'_> {
             observed_at: None,
             log_tail: None,
             failure: None,
+            retry: self.prev.and_then(|p| p.retry.clone()),
         }
     }
 }
@@ -1448,11 +1561,30 @@ struct ClaimOutcome {
 /// pre-#443 `finalize_populator_success` patched-then-finalized inline; the
 /// fan-out has one status write per pass, so the finalize is carried out of the
 /// per-claim driver and replayed after it.
-struct PostPatchFinalize {
-    job: String,
-    prime: String,
-    /// The PV whose stashed original reclaim policy to restore.
-    pv: String,
+///
+/// Exhaustive: match it without a `_` arm.
+enum PostPatchFinalize {
+    /// The handover landed: restore the PV's reclaim policy and GC the Job and
+    /// the prime PVC.
+    HandoverComplete {
+        job: String,
+        prime: String,
+        /// The PV whose stashed original reclaim policy to restore.
+        pv: String,
+    },
+    /// A mover failed because the repository was unreachable and the claim is
+    /// going to run again (#813): remove the failed Job so the next attempt can
+    /// create one under the same name. Ordered after the status patch for the
+    /// same reason as the handover: the patch is what records that this Job's
+    /// failure was counted, so a crash in between replays the delete instead of
+    /// counting the failure twice.
+    ReapFailedRun {
+        job: String,
+        /// The prime PVC to delete too, when it may hold partial data that a
+        /// re-run would not replace. `None` keeps the prime for the next
+        /// attempt, which is the common case: a connect failure wrote nothing.
+        prime: Option<String>,
+    },
 }
 
 /// A Warning Event a claim wants published, gated by [`claim_transition`] so the
@@ -1632,7 +1764,7 @@ async fn drive_populator_fanout(
     namespace: &str,
     name: &str,
     claimants: Claimants,
-    suspended_repository: Option<Box<SuspendedRepository>>,
+    repository_hold: Option<Box<RepositoryHold>>,
 ) -> Result<Action> {
     let prev: std::collections::BTreeMap<String, kopiur_api::RestoreClaimStatus> = restore
         .status
@@ -1674,10 +1806,7 @@ async fn drive_populator_fanout(
         .iter()
         .map(|c| (c.name_any(), c.uid().unwrap_or_default()))
         .collect();
-    let plans: Vec<ClaimDrive> = live
-        .iter()
-        .map(|(claim, uid)| claim_drive(prev.get(claim), uid))
-        .collect();
+    let plans = claim_plans(restore, &live, &prev, chrono::Utc::now());
 
     // Records whose claimant is gone: reap their artifacts and null the entry.
     let live_names: Vec<&str> = live.iter().map(|(n, _)| n.as_str()).collect();
@@ -1694,7 +1823,7 @@ async fn drive_populator_fanout(
     };
 
     let mut cache = PassCache {
-        suspended_repository,
+        repository_hold,
         ..PassCache::default()
     };
     let mut next: std::collections::BTreeMap<String, kopiur_api::RestoreClaimStatus> =
@@ -1779,16 +1908,76 @@ async fn run_deferred_finalizers(
     finalizers: Vec<(String, PostPatchFinalize)>,
 ) -> Result<()> {
     for (claim, finalize) in finalizers {
-        finalize_populator(
-            ctx,
-            scope,
-            &finalize.job,
-            &finalize.prime,
-            PrimePvAction::RestoreOriginalPolicy(&finalize.pv),
-        )
-        .await?;
-        tracing::debug!(namespace = %scope.namespace(), restore = %name, %claim, "populator: finalized the handshake");
+        let done = run_one_finalizer(ctx, scope, finalize).await?;
+        tracing::info!(namespace = %scope.namespace(), restore = %name, %claim, "populator: {done}");
     }
+    Ok(())
+}
+
+/// Carry out ONE deferred teardown and say what was done. Exhaustive over
+/// [`PostPatchFinalize`].
+async fn run_one_finalizer(
+    ctx: &Context,
+    scope: &ArtifactScope,
+    finalize: PostPatchFinalize,
+) -> Result<&'static str> {
+    Ok(match finalize {
+        PostPatchFinalize::HandoverComplete { job, prime, pv } => {
+            let pv = PrimePvAction::RestoreOriginalPolicy(&pv);
+            finalize_populator(ctx, scope, &job, &prime, pv).await?;
+            "finalized the handshake"
+        }
+        // The prime may hold partial data a re-run would keep: delete it with
+        // the Job, and the next attempt provisions a fresh one.
+        PostPatchFinalize::ReapFailedRun {
+            job,
+            prime: Some(prime),
+        } => {
+            finalize_populator(ctx, scope, &job, &prime, PrimePvAction::Leave).await?;
+            "removed the failed mover Job and its prime PVC before retrying"
+        }
+        PostPatchFinalize::ReapFailedRun { job, prime: None } => {
+            reap_failed_populate_job(ctx, scope, &job).await?;
+            "removed the failed mover Job before retrying"
+        }
+    })
+}
+
+/// Delete ONE failed populate Job (and its work-spec ConfigMap) and nothing
+/// else: the prime PVC stays for the next attempt.
+///
+/// Site-aware exactly as [`finalize_populator`] is: the operator namespace
+/// holds other tenants' objects, so a central Job is deleted only after
+/// checking it is this restore's, and by exact identity; it has no work-spec
+/// ConfigMap. Tolerates an absent Job, so a replay is harmless.
+async fn reap_failed_populate_job(
+    ctx: &Context,
+    scope: &ArtifactScope,
+    populate_job: &str,
+) -> Result<()> {
+    use k8s_openapi::api::batch::v1::Job;
+    use k8s_openapi::api::core::v1::ConfigMap;
+    let namespace = scope.namespace();
+    let job_api: Api<Job> = Api::namespaced(ctx.client.clone(), namespace);
+    if scope.is_central() {
+        if let Some(job) = job_api
+            .get_opt(populate_job)
+            .await?
+            .filter(|job| scope.owns(&job.metadata))
+        {
+            let _ = delete_exact(&job_api, &job.metadata).await;
+        }
+        return Ok(());
+    }
+    let bg = kube::api::DeleteParams {
+        propagation_policy: Some(kube::api::PropagationPolicy::Background),
+        ..Default::default()
+    };
+    let _ = job_api.delete(populate_job, &bg).await;
+    let cm_api: Api<ConfigMap> = Api::namespaced(ctx.client.clone(), namespace);
+    let _ = cm_api
+        .delete(populate_job, &kube::api::DeleteParams::default())
+        .await;
     Ok(())
 }
 
@@ -2031,7 +2220,24 @@ async fn drive_one_claim(
                 job_reuse,
                 prev: record,
             };
-            drive_claim(ctx, restore, api, namespace, &cc, rebound, cache).await
+            let mut outcome =
+                drive_claim(ctx, restore, api, namespace, &cc, rebound, cache).await?;
+            // A claim that made it has no retry left to track. Exhaustive, so a
+            // new claim phase must decide whether it keeps the record.
+            match outcome.record.phase.as_ref() {
+                Some(RestoreClaimPhase::Populated | RestoreClaimPhase::AlreadyBound) => {
+                    outcome.record.retry = None;
+                }
+                Some(
+                    RestoreClaimPhase::Pending
+                    | RestoreClaimPhase::Populating
+                    | RestoreClaimPhase::Rebinding
+                    | RestoreClaimPhase::Failed
+                    | RestoreClaimPhase::Unknown(_),
+                )
+                | None => {}
+            }
+            Ok(outcome)
         }
     }
 }
@@ -2169,7 +2375,7 @@ async fn claim_finalize_rebound(
         record,
         requeue: 600,
         event: None,
-        after_patch: Some(PostPatchFinalize {
+        after_patch: Some(PostPatchFinalize::HandoverComplete {
             job: cc.job_name.clone(),
             prime: cc.prime_name.clone(),
             pv: pv_name.to_string(),
@@ -2354,6 +2560,13 @@ async fn claim_populate(
     cc: &ClaimContext<'_>,
     cache: &mut PassCache,
 ) -> Result<ClaimOutcome> {
+    // #813: a claim waiting to run again whose retry budget ran out stops
+    // before anything else, the repository hold included, so it is recorded as
+    // soon as the deadline passes and never launches afterwards.
+    if let Some(outcome) = stop_spent_claim_retry(restore, cc) {
+        return Ok(outcome);
+    }
+
     // PR #706 review: a suspended repository holds each claim's FIRST launch.
     // The Restore-level gate cannot — once any sibling launched, the aggregate
     // phase is past it — so without this a new claimant reached its mover
@@ -2361,14 +2574,77 @@ async fn claim_populate(
     // window anchor is stamped: a fresh claim's window opens only once it can
     // proceed, and an open one is paused by `wait_pause_patch`. A claim whose
     // Job exists, or that is past its mover, runs on.
-    if let Some(suspended) = cache.suspended_repository.as_deref()
+    //
+    // #813: the same hold applies while the repository is not `Ready`. A new
+    // claim on an already-used populator used to launch a mover that could only
+    // fail at `kopia repository connect`.
+    if let Some(hold) = cache.repository_hold.as_deref()
         && claim_awaiting_launch(cc.prev)
     {
-        let (reason, message) =
-            claim_suspension_hold(&suspended.rref, &suspended.base_ns, &cc.consumer_name);
+        let (reason, message) = claim_repository_hold(hold, &cc.consumer_name);
         return Ok(ClaimOutcome {
             record: cc.record(RestoreClaimPhase::Pending, reason, message),
             requeue: 15,
+            event: None,
+            after_patch: None,
+        });
+    }
+
+    // #813: a claim recorded `Failed` reaches here only when `claim_drive`
+    // judged its failure a repository outage worth retrying. Move it to its
+    // retry wait WITHOUT touching the mover: the failed Job is still standing
+    // under the name the next attempt needs, and launching straight away would
+    // skip both the backoff and the repository hold above.
+    if claim_recorded_failed(cc.prev) {
+        let scope = ArtifactScope::of(restore, namespace);
+        let job_api: Api<k8s_openapi::api::batch::v1::Job> =
+            Api::namespaced(ctx.client.clone(), scope.namespace());
+        let job = job_api
+            .get_opt(&cc.job_name)
+            .await?
+            .filter(|job| scope.owns(&job.metadata));
+        let failed = FailedMoverJob {
+            job_uid: job.as_ref().and_then(|j| j.metadata.uid.clone()),
+            pod_attempts: job
+                .as_ref()
+                .and_then(|j| j.status.as_ref())
+                .and_then(|s| s.failed),
+        };
+        return Ok(
+            match claim_mover_failed(ctx, restore, api, namespace, cc, &failed).await? {
+                Some(outcome) => outcome,
+                // No longer retryable on a closer look (the live Job says
+                // otherwise): leave the record exactly as it stands.
+                None => ClaimOutcome {
+                    record: cc.prev.cloned().unwrap_or_default(),
+                    requeue: 600,
+                    event: None,
+                    after_patch: None,
+                },
+            },
+        );
+    }
+    // Waiting out the backoff before the next attempt. The record is carried
+    // as it stands, so nothing is written until the time comes.
+    if let Some(retry) = cc.prev.and_then(|p| p.retry.as_ref())
+        && let Some(wait) = retry_wait(Some(retry), chrono::Utc::now())
+    {
+        let mut record = cc.record(
+            RestoreClaimPhase::Pending,
+            ClaimReason::AwaitingRepositoryRetry,
+            carried_retry_message(
+                cc.prev,
+                &format!("populator: claiming PVC `{}`", cc.consumer_name),
+                retry,
+                restore.spec.repository.as_ref().map(|r| r.name.as_str()),
+            ),
+        );
+        record.job = None;
+        return Ok(ClaimOutcome {
+            record,
+            // The whole remaining wait, not a short poll: every fan-out pass
+            // costs a cluster-wide PersistentVolume LIST.
+            requeue: wait.as_secs().clamp(1, 600),
             event: None,
             after_patch: None,
         });
@@ -2445,6 +2721,34 @@ async fn claim_populate(
         });
     }
 
+    // #813: the last attempt may have left partial data a re-run would keep,
+    // so its prime must be gone before a new one is provisioned. The delete was
+    // issued after the status patch; this is what holds the next attempt until
+    // it has really landed, however that delete went.
+    if prime_recreate_pending(cc.prev)
+        && old_prime_still_present(ctx, &ArtifactScope::of(restore, namespace), &cc.prime_name)
+            .await?
+    {
+        let mut record = cc.record(
+            RestoreClaimPhase::Pending,
+            ClaimReason::AwaitingRepositoryRetry,
+            format!(
+                "populator: claiming PVC `{}`: waiting for prime PVC `{}` to be deleted before \
+                 the next attempt (it may hold partial data)",
+                cc.consumer_name, cc.prime_name
+            ),
+        );
+        record.job = None;
+        record.resolved = resolved_pin;
+        record.source_path = source_path;
+        return Ok(ClaimOutcome {
+            record,
+            requeue: 5,
+            event: None,
+            after_patch: None,
+        });
+    }
+
     ensure_prime_pvc(
         ctx,
         restore,
@@ -2494,7 +2798,22 @@ async fn claim_populate(
                 ),
                 )
             }
-            MoverOutcome::Failed => {
+            MoverOutcome::Failed {
+                job_uid,
+                pod_attempts,
+            } => {
+                // #813: a repository outage is not final. Everything else is.
+                let failed = FailedMoverJob {
+                    job_uid,
+                    pod_attempts,
+                };
+                if let Some(mut outcome) =
+                    claim_mover_failed(ctx, restore, api, namespace, cc, &failed).await?
+                {
+                    outcome.record.resolved = resolved_pin;
+                    outcome.record.source_path = source_path;
+                    return Ok(outcome);
+                }
                 let message = format!(
                     "populator mover Job `{}` failed. Fix: check the Job's pod logs, then \
                      re-create claiming PVC `{}` to retry",
@@ -2613,6 +2932,458 @@ async fn claim_populate(
         event: None,
         after_patch: None,
     })
+}
+
+/// Stop a populator claim that is waiting to retry but may not start another
+/// attempt (see [`retry_budget_spent`]). `None` when it may continue. Only a
+/// claim with no mover in flight is stopped: a running attempt finishes, and
+/// its own failure is judged by [`mover_failure_disposition`].
+fn stop_spent_claim_retry(restore: &Restore, cc: &ClaimContext<'_>) -> Option<ClaimOutcome> {
+    let retry = cc.prev.and_then(|p| p.retry.as_ref())?;
+    let policy = kopiur_api::repository_outage_policy(restore.spec.policy.as_ref());
+    if !claim_awaiting_launch(cc.prev)
+        || !retry_budget_spent(Some(retry), policy, chrono::Utc::now())
+    {
+        return None;
+    }
+    let subject = format!("populator: claiming PVC `{}`", cc.consumer_name);
+    let mut record = cc.record(
+        RestoreClaimPhase::Failed,
+        ClaimReason::RepositoryRetriesExhausted,
+        repository_retries_exhausted_message(&subject, retry),
+    );
+    let mut retry = retry.clone();
+    retry.next_attempt_at = None;
+    record.retry = Some(retry);
+    record.job = None;
+    Some(ClaimOutcome {
+        record,
+        requeue: 600,
+        event: None,
+        after_patch: None,
+    })
+}
+
+/// Stop a direct restore that is waiting to retry but may not start another
+/// attempt (see [`retry_budget_spent`]). `None` when it may continue.
+///
+/// Decided on the cached copy and then confirmed on the LIVE object before
+/// writing: a stale copy can still show a retry wait the restore has since
+/// left (it may even have completed), and `Failed` must never be written over
+/// that.
+async fn stop_spent_direct_retry(
+    restore: &Restore,
+    api: &Api<Restore>,
+    name: &str,
+) -> Result<Option<Action>> {
+    let spent = |r: &Restore| {
+        let status = r.status.as_ref();
+        restore_awaiting_launch(status.and_then(|s| s.phase.as_ref()))
+            && retry_budget_spent(
+                status.and_then(|s| s.retry.as_ref()),
+                kopiur_api::repository_outage_policy(r.spec.policy.as_ref()),
+                chrono::Utc::now(),
+            )
+    };
+    if !spent(restore) {
+        return Ok(None);
+    }
+    let Some(live) = io::live_conditions_source(api, name, restore).await else {
+        return Ok(Some(Action::requeue(std::time::Duration::from_secs(30))));
+    };
+    if !spent(&live) {
+        return Ok(None);
+    }
+    let Some(mut retry) = live.status.as_ref().and_then(|s| s.retry.clone()) else {
+        return Ok(None);
+    };
+    retry.next_attempt_at = None;
+    let message = repository_retries_exhausted_message("restore", &retry);
+    let mut status = restore_ready_status(
+        &live,
+        RestorePhase::Failed,
+        crate::consts::REPOSITORY_RETRIES_EXHAUSTED_REASON,
+        &message,
+    );
+    status["retry"] = serde_json::to_value(&retry)?;
+    io::patch_status(api, name, status).await?;
+    Ok(Some(Action::requeue(std::time::Duration::from_secs(600))))
+}
+
+/// Whether a restore's phase reads `Failed`. Pure + exhaustive.
+fn restore_phase_is_failed(phase: Option<&RestorePhase>) -> bool {
+    match phase {
+        Some(RestorePhase::Failed) => true,
+        Some(
+            RestorePhase::Pending
+            | RestorePhase::Resolving
+            | RestorePhase::Restoring
+            | RestorePhase::Completed
+            | RestorePhase::Unknown(_),
+        )
+        | None => false,
+    }
+}
+
+/// Whether a prime PVC that must be recreated is still there, deleting it if
+/// nobody has yet. `true` means "not gone yet, come back".
+///
+/// Site-aware like every other populate teardown: in the operator namespace
+/// the PVC is deleted only when it is this restore's, and by exact identity.
+async fn old_prime_still_present(
+    ctx: &Context,
+    scope: &ArtifactScope,
+    prime_name: &str,
+) -> Result<bool> {
+    use k8s_openapi::api::core::v1::PersistentVolumeClaim;
+    let pvc_api: Api<PersistentVolumeClaim> =
+        Api::namespaced(ctx.client.clone(), scope.namespace());
+    let Some(prime) = pvc_api.get_opt(prime_name).await? else {
+        return Ok(false);
+    };
+    if !scope.owns(&prime.metadata) {
+        // Not ours: `ensure_prime_pvc` reports the name conflict.
+        return Ok(false);
+    }
+    if prime.metadata.deletion_timestamp.is_none() {
+        delete_exact(&pvc_api, &prime.metadata).await?;
+    }
+    Ok(true)
+}
+
+/// Arm a direct restore for repository-outage retries as its mover Job is
+/// launched: record `retry: { attempts: 0 }` unless a record already exists
+/// (a relaunch after an earlier attempt keeps its count). Pure.
+///
+/// The record is the evidence that the Job was launched by a build that
+/// retries; `direct_retry_eligibility` refuses a restore without it.
+fn arm_direct_retry(status: &mut serde_json::Value, live: &Restore) {
+    if live.status.as_ref().is_some_and(|s| s.retry.is_some()) {
+        return;
+    }
+    status["retry"] = serde_json::json!({ "attempts": 0 });
+}
+
+/// Decide what a DIRECT restore's failed mover means, and carry it out.
+///
+/// Returns `None` when the failure is final, so the caller keeps its existing
+/// handling. The direct peer of [`claim_mover_failed`], sharing its decision
+/// function; the differences are all about the target being the user's:
+///
+/// - It is never recreated. A target that may hold partial data a re-run would
+///   keep (`skipExisting`, `overwriteFiles: false`), or a command that already
+///   received part of a stream, makes the failure final.
+/// - The mover stamps `phase: Failed` before its Job is terminal, and the Job
+///   may still start another pod under `backoffLimit`. Nothing is decided until
+///   the Job has finished: a later pod may yet succeed.
+///
+/// `observed` is the failed Job when the caller already looked at it; `None`
+/// (the reconcile-entry guard) looks it up.
+async fn direct_mover_failed(
+    ctx: &Context,
+    restore: &Restore,
+    api: &Api<Restore>,
+    namespace: &str,
+    name: &str,
+    observed: Option<FailedMoverJob>,
+) -> Result<Option<Action>> {
+    use k8s_openapi::api::batch::v1::Job;
+    let from_guard = observed.is_none();
+    let failed = match observed {
+        Some(failed) => failed,
+        None => {
+            let job_api: Api<Job> = Api::namespaced(ctx.client.clone(), namespace);
+            match job_api.get_opt(name).await? {
+                None => FailedMoverJob {
+                    job_uid: None,
+                    pod_attempts: None,
+                },
+                Some(job) => match crate::snapshot::job_terminal_state(&job) {
+                    // Still running: the owned-Job watch brings us back.
+                    None => {
+                        return Ok(Some(Action::requeue(std::time::Duration::from_secs(30))));
+                    }
+                    // The Job succeeded after the mover reported a failure:
+                    // not an outage to retry. Leave it to the steady path.
+                    Some(true) => return Ok(None),
+                    Some(false) => FailedMoverJob {
+                        job_uid: job.metadata.uid.clone(),
+                        pod_attempts: job.status.as_ref().and_then(|s| s.failed),
+                    },
+                },
+            }
+        }
+    };
+    // Live read when the cached copy has no failure block: the mover PATCHes
+    // it from inside the pod and the watch store can be behind.
+    let Some(live) = io::live_conditions_source(api, name, restore).await else {
+        return Ok(Some(Action::requeue(std::time::Duration::from_secs(30))));
+    };
+    let live_status = live.status.as_ref();
+    // The entry guard acts on the CACHED phase. If the live object is no longer
+    // `Failed`, an earlier pass already moved it on (to its retry wait, say)
+    // and this pass is running on a stale copy: do nothing, and above all do
+    // not fall through to the terminal path, which would write `Failed` back
+    // over a live retry.
+    if from_guard && !restore_phase_is_failed(live_status.and_then(|s| s.phase.as_ref())) {
+        return Ok(Some(Action::requeue(std::time::Duration::from_secs(5))));
+    }
+    let prev_retry = live_status.and_then(|s| s.retry.as_ref());
+    let disposition = mover_failure_disposition(
+        ObservedFailure {
+            failure: live_status.and_then(|s| s.failure.as_ref()),
+            job_uid: failed.job_uid.as_deref(),
+            pod_attempts: failed.pod_attempts,
+        },
+        direct_dirty_target(&restore.spec.target, restore.spec.options.as_ref()),
+        kopiur_api::repository_outage_policy(restore.spec.policy.as_ref()),
+        prev_retry,
+        chrono::Utc::now(),
+    );
+    match disposition {
+        MoverFailureDisposition::Terminal => Ok(None),
+        MoverFailureDisposition::AlreadyCounted => {
+            // Counted on an earlier pass; only the Job delete is owed. When the
+            // restore is still `Failed` the count was the final one (retries
+            // exhausted keep the Job as evidence): leave it to the steady path.
+            match live_status.and_then(|s| s.phase.as_ref()) {
+                Some(RestorePhase::Failed) => Ok(None),
+                Some(
+                    RestorePhase::Pending
+                    | RestorePhase::Resolving
+                    | RestorePhase::Restoring
+                    | RestorePhase::Completed
+                    | RestorePhase::Unknown(_),
+                )
+                | None => {
+                    io::delete_mover_run(&ctx.client, namespace, name).await?;
+                    Ok(Some(Action::requeue(std::time::Duration::from_secs(5))))
+                }
+            }
+        }
+        MoverFailureDisposition::Exhausted { retry } => {
+            let message = repository_retries_exhausted_message("restore", &retry);
+            let mut status = restore_ready_status(
+                &live,
+                RestorePhase::Failed,
+                crate::consts::REPOSITORY_RETRIES_EXHAUSTED_REASON,
+                &message,
+            );
+            status["retry"] = serde_json::to_value(&retry)?;
+            io::patch_status(api, name, status).await?;
+            Ok(Some(Action::requeue(std::time::Duration::from_secs(600))))
+        }
+        MoverFailureDisposition::Retry {
+            retry,
+            // Never set for a direct target: `DirtyTarget::Recreatable` is a
+            // populator-only answer.
+            recreate_target: _,
+        } => {
+            let repository = nudge_repository_after_outage(ctx, restore, namespace).await;
+            let message = repository_retry_message("restore", &retry, repository.as_deref());
+            let mut status = restore_ready_status(
+                &live,
+                RestorePhase::Pending,
+                crate::consts::AWAITING_REPOSITORY_RETRY_REASON,
+                &message,
+            );
+            status["retry"] = serde_json::to_value(&retry)?;
+            // The mover's last words describe a Job about to be deleted; the
+            // reason is kept in `retry.lastFailure`. The wait window reopens
+            // when the next attempt launches.
+            status["failure"] = serde_json::Value::Null;
+            status["logTail"] = serde_json::Value::Null;
+            status["waitStartedAt"] = serde_json::Value::Null;
+            // Status FIRST: it records that this Job's failure was counted, so
+            // a crash before the delete replays the delete instead of counting
+            // the same failure again.
+            io::patch_status(api, name, status).await?;
+            io::delete_mover_run(&ctx.client, namespace, name).await?;
+            ctx.metrics.inc_restore_repository_retries(namespace);
+            tracing::warn!(%namespace, restore = %name, "{message}");
+            io::publish_warning_event(
+                ctx,
+                restore,
+                crate::consts::AWAITING_REPOSITORY_RETRY_REASON,
+                crate::consts::RETRY_AFTER_REPOSITORY_OUTAGE_ACTION,
+                &message,
+            )
+            .await;
+            let wait = retry_wait(Some(&retry), chrono::Utc::now())
+                .map_or(5, |w| w.as_secs().clamp(1, 600));
+            Ok(Some(Action::requeue(std::time::Duration::from_secs(wait))))
+        }
+    }
+}
+
+/// What was observed about a claim's failed mover Job (owned, so it can cross
+/// an await).
+struct FailedMoverJob {
+    /// `metadata.uid` of the failed Job; `None` when it is already gone.
+    job_uid: Option<String>,
+    /// How many of its pods failed; `None` when it is gone.
+    pod_attempts: Option<i32>,
+}
+
+/// Decide what a claim's failed mover means and build the outcome for every
+/// case EXCEPT a final failure, which returns `None` so the caller keeps its
+/// existing `MoverJobFailed` handling untouched.
+///
+/// The decision is the pure [`mover_failure_disposition`]; this only gathers
+/// its inputs and carries out the result:
+///
+/// - **Retry**: the claim goes back to `Pending` under
+///   `AwaitingRepositoryRetry`, its `job` is cleared (the next attempt creates
+///   one), the failed Job is removed AFTER the status patch, and the repository
+///   is asked to re-probe so a backend that still reads `Ready` is caught.
+///   The prime PVC is kept unless it may hold data a re-run would not replace.
+/// - **AlreadyCounted**: only the Job delete is owed.
+/// - **Exhausted**: final, under `RepositoryRetriesExhausted`, with the Job and
+///   prime kept as evidence like any other failed claim.
+async fn claim_mover_failed(
+    ctx: &Context,
+    restore: &Restore,
+    api: &Api<Restore>,
+    namespace: &str,
+    cc: &ClaimContext<'_>,
+    failed: &FailedMoverJob,
+) -> Result<Option<ClaimOutcome>> {
+    // The mover PATCHes its failure block from inside the pod, and the watch
+    // store can be behind it. Reading "no block" off a stale copy would make an
+    // outage look like a silent death and fail the claim for good.
+    let live;
+    let failure = match cc.prev.and_then(|p| p.failure.as_ref()) {
+        Some(f) => Some(f),
+        None => {
+            live = io::live_conditions_source(api, &restore.name_any(), restore).await;
+            live.as_ref()
+                .and_then(|r| r.status.as_ref())
+                .and_then(|s| s.claims.get(&cc.consumer_name))
+                .and_then(|c| c.failure.as_ref())
+        }
+    };
+    let observed = ObservedFailure {
+        failure,
+        job_uid: failed.job_uid.as_deref(),
+        pod_attempts: failed.pod_attempts,
+    };
+    let prev_retry = cc.prev.and_then(|p| p.retry.as_ref());
+    let subject = format!("populator: claiming PVC `{}`", cc.consumer_name);
+    let disposition = mover_failure_disposition(
+        observed,
+        populator_dirty_target(restore.spec.options.as_ref()),
+        kopiur_api::repository_outage_policy(restore.spec.policy.as_ref()),
+        prev_retry,
+        chrono::Utc::now(),
+    );
+    Ok(match disposition {
+        MoverFailureDisposition::Terminal => None,
+        MoverFailureDisposition::Retry {
+            retry,
+            recreate_target,
+        } => {
+            let repository = nudge_repository_after_outage(ctx, restore, namespace).await;
+            let message = repository_retry_message(&subject, &retry, repository.as_deref());
+            let requeue = retry_wait(Some(&retry), chrono::Utc::now())
+                .map_or(5, |w| w.as_secs().clamp(1, 600));
+            let mut record = cc.record(
+                RestoreClaimPhase::Pending,
+                ClaimReason::AwaitingRepositoryRetry,
+                message.clone(),
+            );
+            record.retry = Some(retry);
+            record.job = None;
+            record.pvc_prime = (!recreate_target).then(|| cc.prime_name.clone());
+            // The window reopens when the next attempt launches.
+            record.wait_started_at = None;
+            ctx.metrics.inc_restore_repository_retries(namespace);
+            Some(ClaimOutcome {
+                record,
+                requeue,
+                event: Some(ClaimEvent {
+                    reason: crate::consts::AWAITING_REPOSITORY_RETRY_REASON,
+                    action: crate::consts::RETRY_AFTER_REPOSITORY_OUTAGE_ACTION,
+                    message,
+                }),
+                after_patch: Some(PostPatchFinalize::ReapFailedRun {
+                    job: cc.job_name.clone(),
+                    prime: recreate_target.then(|| cc.prime_name.clone()),
+                }),
+            })
+        }
+        MoverFailureDisposition::AlreadyCounted => {
+            let message = match prev_retry {
+                Some(retry) => carried_retry_message(
+                    cc.prev,
+                    &subject,
+                    retry,
+                    restore.spec.repository.as_ref().map(|r| r.name.as_str()),
+                ),
+                None => subject,
+            };
+            let mut record = cc.record(
+                RestoreClaimPhase::Pending,
+                ClaimReason::AwaitingRepositoryRetry,
+                message,
+            );
+            record.job = None;
+            Some(ClaimOutcome {
+                record,
+                requeue: 5,
+                event: None,
+                after_patch: Some(PostPatchFinalize::ReapFailedRun {
+                    job: cc.job_name.clone(),
+                    prime: None,
+                }),
+            })
+        }
+        MoverFailureDisposition::Exhausted { retry } => {
+            let message = repository_retries_exhausted_message(&subject, &retry);
+            let mut record = cc.record(
+                RestoreClaimPhase::Failed,
+                ClaimReason::RepositoryRetriesExhausted,
+                message,
+            );
+            record.retry = Some(retry);
+            record.pvc_prime = Some(cc.prime_name.clone());
+            record.job = Some(cc.job_name.clone());
+            Some(ClaimOutcome {
+                record,
+                requeue: 600,
+                event: None,
+                after_patch: None,
+            })
+        }
+    })
+}
+
+/// Ask the restore's repository to re-probe after a mover could not reach it,
+/// and return the repository's name for the status message. Best-effort: the
+/// nudge is rate-limited and skips a repository that is already not `Ready`,
+/// and a failure to send it never fails the reconcile.
+///
+/// Without it a backend that went away keeps reading `Ready` until its next
+/// scheduled probe, and every retry in that window fails again.
+async fn nudge_repository_after_outage(
+    ctx: &Context,
+    restore: &Restore,
+    namespace: &str,
+) -> Option<String> {
+    let lookup = restore_repository_ref(ctx, restore, namespace).await.ok()?;
+    match lookup {
+        RepoRefLookup::Derived(rref, base_ns) => {
+            if let Err(e) =
+                io::request_repository_reverify(&ctx.client, &rref, &base_ns, chrono::Utc::now())
+                    .await
+            {
+                tracing::debug!(error = %e, repository = %rref.name, "could not request a repository re-probe");
+            }
+            Some(rref.name)
+        }
+        RepoRefLookup::SnapshotRowMissing
+        | RepoRefLookup::ReferentMissing { .. }
+        | RepoRefLookup::NotDerivable => None,
+    }
 }
 
 /// Resolve ONE claim's restore source — its own kopia source path, its own pin,
@@ -3158,6 +3929,17 @@ fn restore_success_status(
     restore: &Restore,
     resolved: Option<&kopiur_api::restore::ResolvedRestore>,
 ) -> serde_json::Value {
+    let mut status = restore_success_status_inner(restore, resolved);
+    // A restore that made it has no retry left to track (#813). A null on an
+    // absent key is a no-op, so this costs nothing for a first-try success.
+    status["retry"] = serde_json::Value::Null;
+    status
+}
+
+fn restore_success_status_inner(
+    restore: &Restore,
+    resolved: Option<&kopiur_api::restore::ResolvedRestore>,
+) -> serde_json::Value {
     match resolved.and_then(|r| r.resolution) {
         Some(kopiur_api::ResolutionOutcome::NoSnapshot) => {
             // Wave 2, finding 3c: name the derived path and the override.
@@ -3298,6 +4080,22 @@ async fn drive_direct_restore(
         return Ok(Action::requeue(std::time::Duration::from_secs(600)));
     };
 
+    // #813: waiting out the backoff after a repository outage. Nothing is
+    // written; the status already says when the next attempt starts.
+    //
+    // Read LIVE: a pass on a stale copy (one that still shows the failed Job's
+    // `Restoring`) would find no Job, since the retry deleted it, and launch a
+    // new one at once, skipping the backoff and the repository gate.
+    let live_retry = io::live_conditions_source(api, name, restore)
+        .await
+        .and_then(|live| live.status)
+        .and_then(|s| s.retry);
+    if let Some(wait) = retry_wait(live_retry.as_ref(), chrono::Utc::now()) {
+        return Ok(Action::requeue(std::time::Duration::from_secs(
+            wait.as_secs().clamp(1, 600),
+        )));
+    }
+
     // The Job is named after the Restore and writes into the explicit target PVC;
     // the helper creates/tracks it, the phase writes stay here.
     let dispatch = RestoreDispatch {
@@ -3339,7 +4137,20 @@ async fn drive_direct_restore(
             }
             Ok(Action::requeue(std::time::Duration::from_secs(600)))
         }
-        MoverOutcome::Failed => {
+        MoverOutcome::Failed {
+            job_uid,
+            pod_attempts,
+        } => {
+            // #813: a repository outage is not final. `None` means it is.
+            let failed = FailedMoverJob {
+                job_uid,
+                pod_attempts,
+            };
+            if let Some(action) =
+                direct_mover_failed(ctx, restore, api, namespace, name, Some(failed)).await?
+            {
+                return Ok(action);
+            }
             if phase != Some(&RestorePhase::Failed) {
                 // Live conditions base for the same reason as the Succeeded arm.
                 let Some(live) = io::live_conditions_source(api, name, restore).await else {
@@ -3383,12 +4194,21 @@ async fn drive_direct_restore(
                 let Some(live) = io::live_conditions_source(api, name, restore).await else {
                     return Ok(Action::requeue(std::time::Duration::from_secs(30)));
                 };
-                io::patch_status(
-                    api,
-                    name,
-                    restore_ready_status(&live, target_phase, reason, msg),
-                )
-                .await?;
+                let mut status = restore_ready_status(&live, target_phase, reason, msg);
+                arm_direct_retry(&mut status, &live);
+                io::patch_status(api, name, status).await?;
+            } else if restore.status.as_ref().is_some_and(|s| s.retry.is_none()) {
+                // A Job launched by a build without retries (in flight across
+                // the upgrade): arm it once, so an outage it hits is retried.
+                // Decided on the LIVE object: a stale copy without a record
+                // must not reset a live attempt count to zero.
+                if let Some(live) = io::live_conditions_source(api, name, restore).await {
+                    let mut arm = serde_json::json!({});
+                    arm_direct_retry(&mut arm, &live);
+                    if arm.get("retry").is_some() {
+                        io::patch_status(api, name, arm).await?;
+                    }
+                }
             }
             Ok(Action::requeue(std::time::Duration::from_secs(30)))
         }
@@ -3465,8 +4285,14 @@ enum MoverOutcome {
     Running { created: bool },
     /// Completed; `duration_secs` from its start/completion times.
     Succeeded { duration_secs: Option<i64> },
-    /// Terminal failure (the mover Job reported failure).
-    Failed,
+    /// Terminal failure (the mover Job reported failure). Carries what the
+    /// retry decision needs to know about THAT Job (#813).
+    Failed {
+        /// `metadata.uid` of the failed Job, so one failure is counted once.
+        job_uid: Option<String>,
+        /// How many of its pods failed (`status.failed`).
+        pod_attempts: Option<i32>,
+    },
     /// The mover pod can't START past the pod-startup deadline (impossible
     /// securityContext, bad image, unschedulable); the helper reaped the Job. `message`
     /// is the ready-to-surface explanation.
@@ -3543,7 +4369,10 @@ async fn observe_restore_mover(
         Some(true) => MoverOutcome::Succeeded {
             duration_secs: restore_job_duration_seconds(job),
         },
-        Some(false) => MoverOutcome::Failed,
+        Some(false) => MoverOutcome::Failed {
+            job_uid: job.metadata.uid.clone(),
+            pod_attempts: job.status.as_ref().and_then(|s| s.failed),
+        },
         // A mover that can't START (impossible securityContext, bad image,
         // unschedulable) never terminates, so backoffLimit never trips — fail fast
         // past the pod-startup deadline instead of hanging to the 48h backstop.
@@ -4237,20 +5066,21 @@ async fn run_restore_mover(
     let repo_ref = restore.spec.repository.as_ref();
     // A central mover loads the Secret(s) from the operator namespace. Projection
     // is off there: a projected copy must be owned by a CR in the Job's namespace.
+    let projects = match site {
+        io::RestoreSite::InNamespace => restore
+            .spec
+            .credential_projection
+            .as_ref()
+            .is_some_and(|p| p.enabled),
+        io::RestoreSite::Central { .. } => false,
+    };
     let creds = match io::resolve_mover_creds_for(
         &ctx.client,
         mover_ns,
         &io::CredsPrefix::restore(name),
         &owner,
         &repo,
-        match site {
-            io::RestoreSite::InNamespace => restore
-                .spec
-                .credential_projection
-                .as_ref()
-                .is_some_and(|p| p.enabled),
-            io::RestoreSite::Central { .. } => false,
-        },
+        projects,
         repo_ref
             .map(|r| io::repo_kind_str(r.kind))
             .unwrap_or("Repository"),
@@ -4286,6 +5116,19 @@ async fn run_restore_mover(
     if creds.projected > 0 {
         ctx.metrics
             .inc_secrets_projected(namespace, creds.projected);
+    }
+    // A copy now exists for the Job about to be created, so the "reaped" stamp
+    // no longer holds (#812). Cleared BEFORE the Job is created, and sent even
+    // when the cached status shows no stamp: a stale cache must not skip it,
+    // and a null on an absent key is a no-op. A failure returns before any Job
+    // exists, so a Job is only ever created with the stamp cleared.
+    if projects {
+        io::patch_status(
+            api,
+            name,
+            serde_json::json!({ "cleanup": { "credsReapedAt": null } }),
+        )
+        .await?;
     }
     // Creds present (or projected): clear any stale `CredentialsAvailable=False`.
     let (reason, note) = if creds.projected > 0 {
@@ -5816,9 +6659,9 @@ enum RepositoryGate<'a> {
     /// costing nothing.
     ///
     /// The second field is set only for a LAUNCHED populator whose repository
-    /// is verified suspended (PR #706 review): the fan-out then holds every
-    /// claim still awaiting its first launch.
-    Proceed(CarriedRestore<'a>, Option<Box<SuspendedRepository>>),
+    /// is verified suspended or not `Ready`: the fan-out then holds every claim
+    /// still awaiting its first launch.
+    Proceed(CarriedRestore<'a>, Option<Box<RepositoryHold>>),
     /// VERIFIED not ready: the repository object exists and its phase is not
     /// `Ready` (the backend is unreachable). Park + requeue.
     Held(Action),
@@ -5897,7 +6740,7 @@ async fn gate_on_repository_readiness<'a>(
     // one shape whose claims launch movers AFTER the Restore-level gate.
     serves_claims: bool,
 ) -> Result<RepositoryGate<'a>> {
-    let awaiting = restore_awaiting_launch(restore.status.as_ref().and_then(|s| s.phase.as_ref()));
+    let awaiting = gate_awaits_launch(restore.status.as_ref(), serves_claims);
     // A launched DIRECT restore's live Job is tracked to terminal and never
     // re-gated. A launched POPULATOR still reads its repository's availability
     // (PR #706 review): its NEW claims each launch their own mover, and a
@@ -5962,8 +6805,8 @@ async fn gate_on_repository_readiness<'a>(
     // transition (PR #706 review) — before any park or proceed builds on it.
     let carried = settle_wait_pause(restore, api, name, availability).await?;
     if !awaiting {
-        let suspended = suspended_repository(availability, rref, base_ns);
-        return proceed_past_gate(carried, api, name, suspended).await;
+        let hold = repository_hold(availability, rref, base_ns);
+        return proceed_past_gate(carried, api, name, hold).await;
     }
     match repository_restore_hold(availability, &rref, &base_ns) {
         None => proceed_past_gate(carried, api, name, None).await,
@@ -5998,20 +6841,27 @@ async fn gate_on_repository_readiness<'a>(
     }
 }
 
-/// The suspended repository a launched populator's pass holds its unlaunched
-/// claims behind, or `None` when the repository is not suspended. Exhaustive
-/// over [`io::RepositoryAvailability`]: a not-Ready repository keeps the
-/// pre-existing per-claim behavior (the claim's own resolution waits on it).
-fn suspended_repository(
+/// What a launched populator's pass holds its unlaunched claims behind, or
+/// `None` when the repository is available. Exhaustive over
+/// [`io::RepositoryAvailability`].
+///
+/// A not-Ready repository holds too (#813). It used to step aside here on the
+/// assumption that "the claim's own resolution waits on it"; resolution in fact
+/// succeeds from the in-cluster catalog, so the claim launched a mover that
+/// failed at connect.
+fn repository_hold(
     availability: io::RepositoryAvailability,
     rref: RepositoryRef,
     base_ns: String,
-) -> Option<Box<SuspendedRepository>> {
+) -> Option<Box<RepositoryHold>> {
     match availability {
+        io::RepositoryAvailability::Available => None,
         io::RepositoryAvailability::Suspended => {
-            Some(Box::new(SuspendedRepository { rref, base_ns }))
+            Some(Box::new(RepositoryHold::Suspended { rref, base_ns }))
         }
-        io::RepositoryAvailability::Available | io::RepositoryAvailability::NotReady => None,
+        io::RepositoryAvailability::NotReady => {
+            Some(Box::new(RepositoryHold::NotReady { rref, base_ns }))
+        }
     }
 }
 
@@ -6019,20 +6869,23 @@ fn suspended_repository(
 /// the `Restore` the pass continues with — the original when nothing was
 /// written, a copy mirroring the write when something was (so the downstream
 /// parks and the fan-out's per-claim records build on the shifted anchors, not
-/// the reconcile-start ones). A not-Ready repository neither pauses nor
-/// resumes: only a suspension is a deliberate pause.
+/// the reconcile-start ones).
+///
+/// A not-Ready repository pauses the window exactly as a suspended one does
+/// (#813): nothing waiting to launch can make progress during an outage, so
+/// the outage must not spend the window and let `onMissingSnapshot: Continue`
+/// hand out an empty volume.
 async fn settle_wait_pause<'a>(
     restore: &'a Restore,
     api: &Api<Restore>,
     name: &str,
     availability: io::RepositoryAvailability,
 ) -> Result<CarriedRestore<'a>> {
-    let suspended = match availability {
+    let paused = match availability {
         io::RepositoryAvailability::Available => false,
-        io::RepositoryAvailability::Suspended => true,
-        io::RepositoryAvailability::NotReady => return Ok(CarriedRestore::Unchanged(restore)),
+        io::RepositoryAvailability::Suspended | io::RepositoryAvailability::NotReady => true,
     };
-    match wait_pause_patch(restore.status.as_ref(), suspended, chrono::Utc::now()) {
+    match wait_pause_patch(restore.status.as_ref(), paused, chrono::Utc::now()) {
         None => Ok(CarriedRestore::Unchanged(restore)),
         Some(patch) => {
             io::patch_status(api, name, patch.clone()).await?;
@@ -6076,7 +6929,7 @@ async fn proceed_past_gate<'a>(
     carried: CarriedRestore<'a>,
     api: &Api<Restore>,
     name: &str,
-    suspended: Option<Box<SuspendedRepository>>,
+    hold: Option<Box<RepositoryHold>>,
 ) -> Result<RepositoryGate<'a>> {
     let cleared = cleared_referent_conditions(carried.get());
     if let Some(conditions) = &cleared {
@@ -6086,7 +6939,7 @@ async fn proceed_past_gate<'a>(
     // the stale object, because that combination is unwritable here.
     Ok(RepositoryGate::Proceed(
         carried.with_conditions(cleared.as_deref()),
-        suspended,
+        hold,
     ))
 }
 

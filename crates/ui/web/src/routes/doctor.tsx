@@ -183,8 +183,8 @@ function Doctor() {
       </section>
 
       <p className="page__prose">
-        Checks run as you: a check your permissions cannot run is a warning naming the missing
-        grant. The Scope column shows what each check read; installation checks such as{" "}
+        Checks run as you: a check you may not run is marked Not permitted and names the grant it
+        needs. The Scope column shows what each check read; installation checks such as{" "}
         <span className="mono">crds-installed</span> ignore the namespace. A blocked object names
         its gate; the{" "}
         <Link to="/gates" search={namespace !== undefined ? { namespace } : {}}>
@@ -205,7 +205,7 @@ interface SummaryProps {
 
 function Summary({ checks, ranAt, now, namespace }: SummaryProps) {
   const summary = summarizeDoctor(checks);
-  // A check the viewer's RBAC blocked is not a verdict on the cluster, so it
+  // A check the viewer may not run is not a verdict on the cluster, so it
   // does not light the degraded lamp — but it did not pass either, and a run
   // that could not perform part of itself is `unknown`, not green.
   const health: HealthKey =
@@ -213,7 +213,7 @@ function Summary({ checks, ranAt, now, namespace }: SummaryProps) {
       ? "failed"
       : summary.warn > 0 || summary.other > 0
         ? "degraded"
-        : summary.total === 0 || summary.rbac > 0
+        : summary.total === 0 || summary.notPermitted > 0
           ? "unknown"
           : "healthy";
   const lamp = healthLamp(health);
@@ -222,7 +222,7 @@ function Summary({ checks, ranAt, now, namespace }: SummaryProps) {
     `${summary.pass} pass`,
     `${summary.warn} warn`,
     `${summary.fail} fail`,
-    ...(summary.rbac > 0 ? [`${summary.rbac} not permitted`] : []),
+    ...(summary.notPermitted > 0 ? [`${summary.notPermitted} not permitted`] : []),
     ...(summary.other > 0 ? [`${summary.other} unreadable`] : []),
   ];
   return (

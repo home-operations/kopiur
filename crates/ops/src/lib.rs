@@ -14,6 +14,8 @@ pub mod replication;
 pub mod snapshots;
 pub mod status;
 pub mod suspend;
+#[cfg(test)]
+pub(crate) mod testutil;
 pub mod wait;
 
 pub use ctx::{OpsCtx, Scope, merge_patch_params};

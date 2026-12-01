@@ -25,3 +25,6 @@ tracing = { workspace = true }
 [dev-dependencies]
 kopiur-api = { workspace = true, features = ["testutil"] }
 serde-saphyr = { workspace = true }
+# The mock kube client in `src/testutil.rs` (`tower::service_fn`).
+tower = { workspace = true, features = ["util"] }
+http = { workspace = true }

@@ -98,6 +98,7 @@ use kube::api::{DeleteParams, ListParams, Preconditions};
 use kube::core::{DynamicObject, PartialObjectMeta};
 use kube::{Api, Resource, ResourceExt};
 
+use kopiur_api::restore::{Restore, RestorePhase, RestoreTarget};
 use kopiur_api::snapshot::{Snapshot, SnapshotPhase};
 use kopiur_mover::bootstrap::RESULT_CONFIGMAP_KEY;
 
@@ -245,24 +246,50 @@ pub fn terminal_creds_candidates<'a>(
         .collect()
 }
 
-/// Whether ONE stable copy is reapable (see [`terminal_creds_candidates`]). Early
-/// returns keep each guard independently readable.
-fn is_terminal_creds_candidate(
-    s: &SecretMeta,
-    terminal_snapshots: &HashSet<String>,
-    live_creds_refs: &HashSet<(String, String)>,
-    min_age_secs: i64,
-    now_unix: i64,
-) -> bool {
-    let Some(labels) = s.metadata.labels.as_ref() else {
-        return false;
-    };
+/// The kinds whose stable projected copies the sweep may reap. Every other
+/// owner (`Maintenance`, `SnapshotPolicy`) is long-lived and re-uses its copy
+/// between runs, so the sweep never touches it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CredsOwnerKind {
+    /// A one-shot backup run: reapable once the `Snapshot` is terminal.
+    Snapshot,
+    /// A restore: reapable once the `Restore` is idle (see [`restore_is_idle`]).
+    Restore,
+}
+
+impl CredsOwnerKind {
+    /// The kind of a CONTROLLING owner of our API group, or `None` for any
+    /// owner the sweep does not reap for.
+    pub fn from_owner(
+        o: &k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference,
+    ) -> Option<Self> {
+        let ours = o
+            .api_version
+            .split_once('/')
+            .is_some_and(|(group, _)| group == kopiur_api::GROUP);
+        if o.controller != Some(true) || !ours {
+            return None;
+        }
+        match o.kind.as_str() {
+            "Snapshot" => Some(Self::Snapshot),
+            "Restore" => Some(Self::Restore),
+            _ => None,
+        }
+    }
+}
+
+/// The reapable owner of ONE stable projected copy: its kind and uid, or `None`
+/// when the Secret is not a stable projected copy at all, or its controlling
+/// owner is not one the sweep reaps for. Shared by both stable-copy kernels so
+/// they can never disagree on what a stable copy is.
+fn stable_copy_owner(s: &SecretMeta) -> Option<(CredsOwnerKind, &str)> {
+    let labels = s.metadata.labels.as_ref()?;
     if labels.get(MANAGED_BY_LABEL).map(String::as_str) != Some(MANAGED_BY_VALUE)
         || labels.get(COMPONENT_LABEL).map(String::as_str) != Some(CREDS_COMPONENT)
         // The marker is REQUIRED here — a marker-less copy is the legacy kernel's.
         || labels.get(CREDS_SCOPE_LABEL).map(String::as_str) != Some(CREDS_SCOPE_CR)
     {
-        return false;
+        return None;
     }
     // Positively a projected copy (spares the kopia-UI credential mirrors and any
     // user Secret that happens to carry our labels).
@@ -272,20 +299,31 @@ fn is_terminal_creds_candidate(
         .as_ref()
         .is_some_and(|a| a.contains_key(PROJECTED_FROM_ANNOTATION))
     {
-        return false;
+        return None;
     }
-    // Controller-owned by a Snapshot of OUR api group that has finished. A copy
-    // owned by anything else (Maintenance, SnapshotPolicy, Restore) is not ours.
-    let owned_by_terminal_snapshot = s.metadata.owner_references.as_ref().is_some_and(|refs| {
-        refs.iter().any(|o| {
-            o.controller == Some(true)
-                && o.kind == "Snapshot"
-                && o.api_version
-                    .split_once('/')
-                    .is_some_and(|(group, _)| group == kopiur_api::GROUP)
-                && terminal_snapshots.contains(&o.uid)
-        })
-    });
+    s.metadata
+        .owner_references
+        .as_ref()?
+        .iter()
+        .find_map(|o| CredsOwnerKind::from_owner(o).map(|kind| (kind, o.uid.as_str())))
+}
+
+/// Whether ONE stable copy is reapable (see [`terminal_creds_candidates`]). Early
+/// returns keep each guard independently readable.
+fn is_terminal_creds_candidate(
+    s: &SecretMeta,
+    terminal_snapshots: &HashSet<String>,
+    live_creds_refs: &HashSet<(String, String)>,
+    min_age_secs: i64,
+    now_unix: i64,
+) -> bool {
+    // Controller-owned by a Snapshot of OUR api group that has finished. A
+    // Restore-owned copy belongs to [`idle_restore_creds_candidates`]; a copy
+    // owned by anything else (Maintenance, SnapshotPolicy) is not ours.
+    let owned_by_terminal_snapshot = match stable_copy_owner(s) {
+        Some((CredsOwnerKind::Snapshot, uid)) => terminal_snapshots.contains(uid),
+        Some((CredsOwnerKind::Restore, _)) | None => false,
+    };
     if !owned_by_terminal_snapshot {
         return false;
     }
@@ -322,6 +360,81 @@ fn creds_age_secs(s: &SecretMeta, now_unix: i64) -> i64 {
         // Neither stamp (only possible for hand-built objects; the apiserver always
         // stamps creationTimestamp) → treat as brand new, never eligible.
         .unwrap_or(0)
+}
+
+/// Select the stable projected copies whose owning `Restore` is idle — the
+/// backstop for the Restore reconciler's own reap (#812).
+///
+/// A `Restore` differs from a `Snapshot` in two ways that shape this kernel:
+///
+/// - A populator `Restore` is never "finished": it serves every PVC that names it,
+///   so the owner test is [`restore_is_idle`] (no claim in flight), not a terminal
+///   phase.
+/// - A restore mover Job carries no TTL, so a FINISHED Job would shield its copy
+///   forever under the Snapshot kernel's "any Job loads it" test. The in-use test
+///   here is `active_creds_refs`: only Jobs that can still start a pod.
+///
+/// The age floor is measured from the `projected-at` annotation, which every
+/// launch re-stamps, so a copy projected moments ago for a Job the Job list has
+/// not shown yet is never a candidate. Fail-closed on the owner, like the
+/// Snapshot kernel: a failed Restore list reaps nothing.
+pub fn idle_restore_creds_candidates<'a>(
+    secrets: &'a [SecretMeta],
+    idle_restores: &HashSet<String>,
+    active_creds_refs: &HashSet<(String, String)>,
+    min_age_secs: i64,
+    now_unix: i64,
+) -> Vec<&'a SecretMeta> {
+    secrets
+        .iter()
+        .filter(|s| {
+            let owned_by_idle_restore = match stable_copy_owner(s) {
+                Some((CredsOwnerKind::Restore, uid)) => idle_restores.contains(uid),
+                Some((CredsOwnerKind::Snapshot, _)) | None => false,
+            };
+            owned_by_idle_restore
+                && !active_creds_refs.contains(&(s.namespace().unwrap_or_default(), s.name_any()))
+                && creds_age_secs(s, now_unix) >= min_age_secs.max(CREDS_MIN_AGE_FLOOR_SECS)
+        })
+        .collect()
+}
+
+/// Whether a `Restore` has no mover Job that could still load its projected copy.
+///
+/// A direct restore is idle once it is `Completed` or `Failed`. A populator
+/// restore is idle when every claim it has recorded is settled; one with no
+/// claims at all is idle. `Pending` counts as busy on purpose: a held or
+/// retrying restore is about to launch, and the reconciler reaps for itself.
+pub fn restore_is_idle(restore: &Restore) -> bool {
+    use kopiur_api::RestoreClaimPhase as Claim;
+    let status = restore.status.as_ref();
+    match &restore.spec.target {
+        RestoreTarget::Populator(_) => status.is_none_or(|st| {
+            st.claims.values().all(|c| match c.phase.as_ref() {
+                Some(Claim::Populated | Claim::AlreadyBound | Claim::Failed) => true,
+                Some(Claim::Pending | Claim::Populating | Claim::Rebinding) | None => false,
+                // Never reap off a phase this build cannot read.
+                Some(Claim::Unknown(_)) => false,
+            })
+        }),
+        RestoreTarget::Pvc(_) | RestoreTarget::PvcRef(_) | RestoreTarget::StreamExec(_) => {
+            match status.and_then(|st| st.phase.as_ref()) {
+                Some(RestorePhase::Completed | RestorePhase::Failed) => true,
+                Some(RestorePhase::Pending | RestorePhase::Resolving | RestorePhase::Restoring)
+                | None => false,
+                Some(RestorePhase::Unknown(_)) => false,
+            }
+        }
+    }
+}
+
+/// The uids of every idle `Restore` (see [`restore_is_idle`]).
+fn idle_restore_uids(restores: &[Restore]) -> HashSet<String> {
+    restores
+        .iter()
+        .filter(|r| restore_is_idle(r))
+        .filter_map(|r| r.uid())
+        .collect()
 }
 
 /// The uids of every `Snapshot` that has finished — the owners whose projected
@@ -391,6 +504,16 @@ const SWEEP_LIST_PAGE_SIZE: u32 = 500;
 /// finalizer" and reap Jobs that are still needed. A partial page is an error
 /// that aborts the pass, exactly like a failed list.
 async fn list_all_snapshots(api: &Api<Snapshot>) -> kube::Result<Vec<Snapshot>> {
+    list_all(api).await
+}
+
+/// LIST every object of `K` in scope, following `continue` tokens to completion.
+/// Completeness is load-bearing for every caller: a truncated read would make
+/// the owners on the missing pages look absent.
+async fn list_all<K>(api: &Api<K>) -> kube::Result<Vec<K>>
+where
+    K: Clone + std::fmt::Debug + serde::de::DeserializeOwned,
+{
     let mut all = Vec::new();
     let mut token: Option<String> = None;
     loop {
@@ -581,6 +704,9 @@ pub struct SweepOutcome {
     pub projected_secrets: usize,
     /// Stable per-CR copies whose owning `Snapshot` had finished (#240).
     pub terminal_creds_secrets: usize,
+    /// Stable per-CR copies whose owning `Restore` was idle (#812). The Restore
+    /// reconciler reaps these itself; a non-zero count means it missed one.
+    pub restore_creds_secrets: usize,
     /// Leaked TERMINAL batch delete Jobs whose members all drained (M5a). Logged,
     /// never metered — the dispatcher owns the batch-Job outcome counter.
     pub batch_jobs: usize,
@@ -641,6 +767,10 @@ pub async fn run_sweep(
         .items;
     let snapshot_api: Api<Snapshot> = scoped_api(client, scope);
     let snapshots = list_all_snapshots(&snapshot_api).await?;
+    // Listed BEFORE Jobs, like Snapshots: a restore that launches between the
+    // lists shows up in the Job list (keeping its copy), never the reverse.
+    let restore_api: Api<Restore> = scoped_api(client, scope);
+    let restores = list_all(&restore_api).await?;
     let job_api: Api<Job> = scoped_api(client, scope);
     let jobs = job_api
         .list(&ListParams::default().labels(&managed))
@@ -659,7 +789,21 @@ pub async fn run_sweep(
                 .map(move |name| (ns.clone(), name))
         })
         .collect();
+    // Restore Jobs carry no TTL, so "any Job loads it" would shield a finished
+    // restore's copy forever: for Restore-owned copies only a Job that can still
+    // start a pod counts as a user.
+    let active_creds_refs: HashSet<(String, String)> = jobs
+        .iter()
+        .filter(|j| crate::snapshot::job_terminal_state(j).is_none())
+        .flat_map(|j| {
+            let ns = j.namespace().unwrap_or_default();
+            job_env_from_secret_names(j)
+                .into_iter()
+                .map(move |name| (ns.clone(), name))
+        })
+        .collect();
     let terminal = terminal_snapshot_uids(&snapshots);
+    let idle_restores = idle_restore_uids(&restores);
     let finalizer_holding = finalizer_holding_snapshot_uids(&snapshots);
     let now = chrono::Utc::now().timestamp();
 
@@ -719,6 +863,18 @@ pub async fn run_sweep(
             client,
             terminal_creds_candidates(&secrets, &terminal, &live_creds_refs, min_age_secs, now),
             "finished-Snapshot",
+        )
+        .await,
+        restore_creds_secrets: delete_secret_victims(
+            client,
+            idle_restore_creds_candidates(
+                &secrets,
+                &idle_restores,
+                &active_creds_refs,
+                min_age_secs,
+                now,
+            ),
+            "idle-Restore",
         )
         .await,
         batch_jobs: delete_batch_job_victims(
@@ -930,6 +1086,16 @@ pub fn spawn_sweep(
                             "deleted projected credential Secrets of finished Snapshots"
                         );
                     }
+                    if outcome.restore_creds_secrets > 0 {
+                        metrics.inc_creds_secrets_reaped(
+                            "sweep",
+                            outcome.restore_creds_secrets as u64,
+                        );
+                        tracing::info!(
+                            deleted = outcome.restore_creds_secrets,
+                            "deleted projected credential Secrets of idle Restores"
+                        );
+                    }
                     // Leak backstop only — NOT metered (the dispatcher owns the
                     // batch-Job outcome counter; a second increment here would
                     // double-count). Log so a persistent leak is still visible.
@@ -957,7 +1123,9 @@ pub fn spawn_sweep(
                     // the regression alarm this leak had no way to trip.
                     metrics.set_projected_secrets_live(
                         outcome.projected_secrets_live.saturating_sub(
-                            outcome.projected_secrets + outcome.terminal_creds_secrets,
+                            outcome.projected_secrets
+                                + outcome.terminal_creds_secrets
+                                + outcome.restore_creds_secrets,
                         ) as i64,
                     );
                 }
@@ -1213,6 +1381,172 @@ mod tests {
         assert!(legacy_creds_candidates(&[s], &HashSet::new(), HOUR, NOW).is_empty());
     }
 
+    // --- stable copies of idle Restores (#812) ---------------------------------
+
+    fn restore_secret(name: &str, owner_uid: &str, age_secs: i64) -> SecretMeta {
+        let mut s = stable_secret("media", name, owner_uid, age_secs);
+        s.metadata.owner_references =
+            Some(vec![owner_ref("Restore", owner_uid, kopiur_api::GROUP)]);
+        s
+    }
+
+    fn restore_with(target: serde_json::Value, status: serde_json::Value) -> Restore {
+        serde_json::from_value(serde_json::json!({
+            "apiVersion": "kopiur.home-operations.com/v1alpha1",
+            "kind": "Restore",
+            "metadata": { "name": "app", "namespace": "media", "uid": "uid-r" },
+            "spec": { "source": { "snapshotRef": { "name": "b" } }, "target": target },
+            "status": status,
+        }))
+        .expect("a Restore decodes the cluster's way")
+    }
+
+    #[test]
+    fn copy_of_an_idle_restore_is_reaped_once_no_job_can_load_it() {
+        let s = restore_secret("app-restore-creds-0", "uid-r", 2 * HOUR);
+        let picked = idle_restore_creds_candidates(
+            std::slice::from_ref(&s),
+            &uids(&["uid-r"]),
+            &HashSet::new(),
+            HOUR,
+            NOW,
+        );
+        assert_eq!(secret_names(&picked), vec!["app-restore-creds-0"]);
+    }
+
+    #[test]
+    fn copy_of_a_restore_is_spared_while_busy_in_use_or_fresh() {
+        let s = restore_secret("app-restore-creds-0", "uid-r", 2 * HOUR);
+        let idle = uids(&["uid-r"]);
+        // The owner is not idle (or the Restore list did not include it).
+        assert!(
+            idle_restore_creds_candidates(
+                std::slice::from_ref(&s),
+                &HashSet::new(),
+                &HashSet::new(),
+                HOUR,
+                NOW
+            )
+            .is_empty()
+        );
+        // A Job that can still start a pod loads it.
+        let in_use: HashSet<(String, String)> =
+            [("media".to_string(), "app-restore-creds-0".to_string())].into();
+        assert!(
+            idle_restore_creds_candidates(std::slice::from_ref(&s), &idle, &in_use, HOUR, NOW)
+                .is_empty()
+        );
+        // Projected moments ago: its Job may not be in the Job list yet. The floor
+        // holds even when the operator configures a zero min-age.
+        let fresh = restore_secret("app-restore-creds-0", "uid-r", 60);
+        assert!(idle_restore_creds_candidates(&[fresh], &idle, &HashSet::new(), 0, NOW).is_empty());
+    }
+
+    #[test]
+    fn the_two_stable_kernels_never_select_each_others_copies() {
+        let snap = stable_secret("media", "app-20260712-creds-0", "uid-1", 2 * HOUR);
+        let rest = restore_secret("app-restore-creds-0", "uid-1", 2 * HOUR);
+        let both = [snap, rest];
+        let owners = uids(&["uid-1"]);
+        assert_eq!(
+            secret_names(&terminal_creds_candidates(
+                &both,
+                &owners,
+                &HashSet::new(),
+                HOUR,
+                NOW
+            )),
+            vec!["app-20260712-creds-0"]
+        );
+        assert_eq!(
+            secret_names(&idle_restore_creds_candidates(
+                &both,
+                &owners,
+                &HashSet::new(),
+                HOUR,
+                NOW
+            )),
+            vec!["app-restore-creds-0"]
+        );
+    }
+
+    #[test]
+    fn creds_owner_kind_requires_a_controlling_owner_of_our_group() {
+        let ours = |kind: &str| owner_ref(kind, "u", kopiur_api::GROUP);
+        assert_eq!(
+            CredsOwnerKind::from_owner(&ours("Snapshot")),
+            Some(CredsOwnerKind::Snapshot)
+        );
+        assert_eq!(
+            CredsOwnerKind::from_owner(&ours("Restore")),
+            Some(CredsOwnerKind::Restore)
+        );
+        for long_lived in ["Maintenance", "SnapshotPolicy", "Job"] {
+            assert_eq!(
+                CredsOwnerKind::from_owner(&ours(long_lived)),
+                None,
+                "{long_lived}"
+            );
+        }
+        assert_eq!(
+            CredsOwnerKind::from_owner(&owner_ref("Restore", "u", "velero.io")),
+            None
+        );
+        let mut not_controller = ours("Restore");
+        not_controller.controller = Some(false);
+        assert_eq!(CredsOwnerKind::from_owner(&not_controller), None);
+    }
+
+    #[test]
+    fn a_direct_restore_is_idle_only_when_terminal() {
+        let pvc_ref = || serde_json::json!({ "pvcRef": { "name": "data" } });
+        for (phase, idle) in [
+            ("Completed", true),
+            ("Failed", true),
+            ("Pending", false),
+            ("Resolving", false),
+            ("Restoring", false),
+            // A phase this build cannot read never admits a reap.
+            ("SomethingNewer", false),
+        ] {
+            let r = restore_with(pvc_ref(), serde_json::json!({ "phase": phase }));
+            assert_eq!(restore_is_idle(&r), idle, "{phase}");
+        }
+        // No status yet: it has not run, and is about to.
+        assert!(!restore_is_idle(&restore_with(
+            pvc_ref(),
+            serde_json::json!({})
+        )));
+    }
+
+    #[test]
+    fn a_populator_restore_is_idle_when_every_claim_is_settled() {
+        let populator = || serde_json::json!({ "populator": {} });
+        let claims = |phases: &[&str]| {
+            let map: serde_json::Map<String, serde_json::Value> = phases
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (format!("pvc-{i}"), serde_json::json!({ "phase": p })))
+                .collect();
+            serde_json::json!({ "phase": "Completed", "claims": map })
+        };
+        // No claims at all (parked, never claimed) is idle.
+        assert!(restore_is_idle(&restore_with(
+            populator(),
+            serde_json::json!({})
+        )));
+        assert!(restore_is_idle(&restore_with(
+            populator(),
+            claims(&["Populated", "AlreadyBound", "Failed"])
+        )));
+        for busy in ["Pending", "Populating", "Rebinding", "SomethingNewer"] {
+            // The Restore-level phase is ignored for a populator: one busy claim
+            // is enough, whatever the aggregate says.
+            let r = restore_with(populator(), claims(&["Populated", busy]));
+            assert!(!restore_is_idle(&r), "{busy}");
+        }
+    }
+
     // --- stable copies of finished Snapshots (#240) ---------------------------
 
     #[test]
@@ -1247,7 +1581,8 @@ mod tests {
         // live Job. A kernel keyed on "no Job loads it" would delete it every pass and
         // the next run would re-project it: endless churn, and a swept counter that
         // never settles to zero, destroying the one signal that says this leak is shut.
-        // They are bounded 1:1 by #234 and are not a leak. Only Snapshot owners here.
+        // They are bounded 1:1 by #234 and are not a leak. Only Snapshot owners here;
+        // a Restore-owned copy belongs to `idle_restore_creds_candidates`.
         for kind in ["Maintenance", "SnapshotPolicy", "Restore"] {
             let mut s = stable_secret("media", "app-maint-creds-0", "uid-1", 30 * DAY);
             s.metadata.owner_references = Some(vec![owner_ref(kind, "uid-1", kopiur_api::GROUP)]);

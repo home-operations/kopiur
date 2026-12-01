@@ -6,6 +6,44 @@ sidebar:
 
 This page covers upgrading the operator across releases. Most upgrades are a routine `helm upgrade`, or a Flux or Argo reconcile: bump the chart version, roll the Deployments, done. The one exception so far is **0.5.x → 0.6.0**, which moves the CustomResourceDefinitions (CRDs) between two Helm mechanisms and needs one deliberate step to avoid data loss. Read that section before you cross it.
 
+## After 0.11.2: doctor reports a check you may not run as "not permitted" (only if you parse doctor output)
+
+Before this release a doctor check that RBAC refused was a warning, and its text carried the marker `(RBAC)`. It is now its own outcome. Nothing changes for a user who may run every check, and the exit code is unchanged: `1` only when a check failed.
+
+If a script reads doctor's output, check these:
+
+- **Text.** A refused check prints `skip` instead of `warn`, followed by a `fix:` line. The summary line gains a count: `10 check(s): 0 failed, 0 warning(s), 1 not permitted (scope: …)`. The `(RBAC)` marker is gone.
+- **`-o json` and `-o yaml`.** `outcome` has a fourth form, `{ notPermitted: [{ verb, resource, namespace }] }`. Each check may also carry `denied` (the same objects, for any outcome) and `note`. See [`doctor` → `-o json` and `-o yaml`](/cli/operations/#-o-json-and--o-yaml).
+- **`credential secrets present` can pass for a Secret you may not read.** It does so only when the controller recorded the Secret it connected with; the row then carries `denied` and a `note`. See [A check you are not permitted to run](/cli/operations/#a-check-you-are-not-permitted-to-run).
+- **The console's `GET /api/v1/doctor`.** `outcome` gains the value `NotPermitted`, and each check gains `denied` and `note`. A console user now sees `webhook-admits` as **Not permitted**, and `credentials-present` as a pass with a note or as **Not permitted**, rather than as warnings; see [Doctor in the console](/ui/#doctor-in-the-console).
+- **A `ClusterRepository` password reference with no namespace no longer fails `credential secrets present`.** Doctor now reads it from the operator's namespace, as the controller does.
+
+A transport or server error on a check is still a warning. Its text is now short (`cannot list secrets: 500 InternalError: …`) and no longer includes the whole API `Status` object.
+
+**`status.resolvedCredentialVersion` is now recorded for every backend.** It used to be written only for a `filesystem` repository without a `volume`. A repository that connects in a mover Job now records it too, each time that Job connects. A repository that was already `Ready` before the upgrade records it on its first reconcile under the new controller, with no new Job and no reconnect. If that repository's last bootstrap Job is still present, this waits until Kubernetes has removed the finished Job. Until the field is set, the console shows `credentials-present` as **Not permitted** for that repository. There is nothing to apply.
+
+## After 0.11.2: a restore caught in a repository outage retries (no action needed, read if you rely on a restore failing)
+
+Before this release a `Restore` whose mover could not reach the repository failed for good. It now goes back to `Pending` with reason `AwaitingRepositoryRetry` and runs again once the repository is `Ready`, after a wait that starts at 30 seconds and doubles to 10 minutes. There is no limit by default. See [Restores → When the repository is unreachable](/restores/#when-the-repository-is-unreachable).
+
+- **A populator claim that failed this way before the upgrade heals by itself.** On the first reconcile under the new controller, a claim recorded as `Failed` with reason `MoverJobFailed` whose failure was `RepositoryUnavailable` is retried, and its PVC binds once the repository is reachable. No other failed claim is touched.
+- **A direct restore (`target.pvc`, `target.pvcRef`, `target.streamExec`) that failed before the upgrade stays failed.** Its target may hold newer data by now. Create a new `Restore` if you still want it.
+- **If you depend on a restore failing fast during an outage** (a pipeline that reacts to `Failed`), set `policy.onRepositoryUnavailable: Fail`, or bound the retry with `policy.repositoryRetry`.
+- **A new claim on a populator `Restore` is now held while the repository is not `Ready`**, instead of launching a mover that fails. The `waitTimeout` window is paused for the outage as well as for a suspension.
+- **Rolling back.** An older controller does not know the reason `RepositoryRetriesExhausted`. It leaves a claim with that reason alone, including its `prime-<uid>` PVC. Delete and re-create the claiming PVC to clear it.
+
+## After 0.11.2: a `Restore`'s projected credentials are removed when it is idle (no action needed)
+
+With `credentialProjection.enabled: true`, the copy `<restore>-restore-creds-0` used to stay in the namespace for as long as the `Restore` existed. For a populator `Restore` kept as a PVC's `dataSourceRef`, that was forever. It is now deleted once no mover Job of that `Restore` is left, and written again when the next one starts.
+
+- **Copies left by earlier versions are removed after the upgrade**: by the `Restore`'s next reconcile, or by the periodic sweep within a few hours.
+- `status.cleanup.credsReapedAt` on the `Restore` records the last removal.
+- The removal needs the operator's permission to delete Secrets, which the Helm flag `features.credentialProjection.enabled` grants. With the flag off the copies stay, exactly as a `Snapshot`'s do.
+
+## After 0.11.2: a staged backup waits for its volume to detach (no action needed)
+
+A backup that uses a staged PVC (`copyMethod: Snapshot` or `Clone`) used to delete that PVC the moment its mover pod was gone, while the volume was still detaching. The CSI provisioner then logged `VolumeFailedDelete` warnings on the PV until the detach finished. Kopiur now waits, for up to two minutes, until no `VolumeAttachment` names the volume. Expect the staged PVC to live a few seconds longer after each backup, and the warnings to stop. See [Troubleshooting](/troubleshooting/).
+
 ## After 0.11.1: a cache volume no longer holds repository credentials (no action needed)
 
 kopia writes the credentials of the backend in plain text into its configuration file. Before this release the mover kept that file on the cache volume. The credential files of backends such as SFTP and GCS, and the kopia logs, were there too. A `mover.cache` with `mode: Persistent` therefore kept them on its PVC between runs.

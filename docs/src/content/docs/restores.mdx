@@ -7,6 +7,7 @@ import { region } from "@utils/region";
 import examples37RestoreRecordedIdentity from "@repo/deploy/examples/37-restore-recorded-identity.yaml?raw";
 import examples44MultiPvcDeployOrRestore from "@repo/deploy/examples/44-multi-pvc-deploy-or-restore.yaml?raw";
 import examples47RestorePartialInPlace from "@repo/deploy/examples/47-restore-partial-in-place.yaml?raw";
+import examples50RestoreRepositoryOutage from "@repo/deploy/examples/50-restore-repository-outage.yaml?raw";
 import examplesPrivilegedMoverNamespace from "@repo/deploy/examples/privileged-mover-namespace.yaml?raw";
 
 A `Restore` reads a snapshot back into a PersistentVolumeClaim (PVC). It answers three questions. Where to read from (`source`), where to write to (`target`), and how to write (`options` and `policy`). It also gives you the same mover settings a backup has: the UID/GID the mover runs as, the kopia cache, and a retry and deadline policy for the Job. Those are covered in [Mover, cache & failure policy](#mover-cache--failure-policy) below.
@@ -241,7 +242,7 @@ With exactly **one** claim, the ordinary single-PVC app, the `Restore` _is_ that
 
 :::note[A failed claim stalls the Restore, and the other claims keep going]
 
-When one claim fails, the whole `Restore` reports `Failed` and `Stalled=True`, so `kubectl wait` and Flux or Argo see the failure. A claim can fail because its mover pod is stuck, because its source path is ambiguous, or because `onMissingSnapshot: Fail` found nothing to restore. It does **not** stop the other claims. They carry on being populated, and `status.claims` says which one is stuck and why.
+When one claim fails, the whole `Restore` reports `Failed` and `Stalled=True`, so `kubectl wait` and Flux or Argo see the failure. A claim can fail because its mover pod is stuck, because its source path is ambiguous, or because `onMissingSnapshot: Fail` found nothing to restore. A repository outage is **not** on that list: a claim whose mover could not reach the repository waits and runs again by itself. See [When the repository is unreachable](#when-the-repository-is-unreachable). It does **not** stop the other claims. They carry on being populated, and `status.claims` says which one is stuck and why.
 
 **To make a failed claim run again, delete its PVC and create it again**, keeping the `dataSourceRef`. The new PVC gets a new uid, and that new uid is what tells Kopiur to clean up the dead claim's prime PVC, Job and volume and start that claim over from a clean record. You do not touch the `Restore`, and the healthy claims are left alone.
 
@@ -360,6 +361,8 @@ The empty-volume path applies to `fromPolicy` and `identity` sources on **every*
 
 `waitTimeout` takes a Go-style duration such as `5m`. It opens a grace window during which "no matching snapshot yet" means _wait and re-check_ instead of giving up. `onMissingSnapshot` applies only once the window closes. Use it when the Restore may be applied before the thing that produces its snapshot: a schedule about to fire, a GitOps apply ordering, or a populator claim racing the first backup.
 
+The window is paused while the repository is suspended or not `Ready`, and picks up where it left off when the repository is available again, so an outage never spends it.
+
 The window opens when the restore can first actually **proceed**, not when you applied it. Kopiur stamps that instant into `status.waitStartedAt` and measures `waitTimeout` from there. Two things have to be true first. The restore's repository has reached `Ready`, and, for `target.populator`, a PVC already claims the Restore through `dataSourceRef`. Until then the clock has not started.
 
 The window also does **not** open while the objects Kopiur reads the repository from are missing. If the referenced `Repository` object, or the `SnapshotPolicy` a `fromPolicy` source names, does not exist yet, the restore parks in `Pending` with `ReferentAvailable=False reason=RestoreReferentMissing` and `status.waitStartedAt` stays unstamped. It re-checks every 15 s, so it un-parks on its own once you apply the missing object. Two cases deliberately **do** open the window without that check. The first is a `snapshotRef` whose `Snapshot` row does not exist yet: that row is precisely what the window is waiting for, and `onMissingSnapshot` has to be able to fire for a reference that never appears. The second is a restore whose mover Job has already launched, which keeps the deadline it was dispatched with.
@@ -377,6 +380,85 @@ When a populator's claiming PVC is deleted and re-created, the restore resolves 
 :::tip[Restoring on a freshly-seeded repository]
 
 A repository being initialized from a replica with [`spec.seed`](/repositories/#seed--initialize-a-new-repository-from-a-replica) does not reach `Ready` until the copy lands, which can legitimately take hours. A populator `Restore` waits for it, and its `waitTimeout` window opens only at that moment, so a long seed does not spend the window. Before re-applying policies over the recovered history, read the identity and retention hazards in [Scenario 10](/scenarios/dr-with-replicated-repository/#hazards-to-review-before-you-apply). Adoption under the default `deletionPolicy: Delete` prunes everything outside `spec.retention`.
+
+:::
+
+## When the repository is unreachable
+
+A restore needs its repository. If the backend is down when a restore wants to run, Kopiur waits for it instead of failing. This matters most for restore-on-create: a PVC that is re-created during a storage outage must not need a human afterwards.
+
+There are two moments, and Kopiur handles both.
+
+**Kopiur already knows the repository is down.** The repository's phase is not `Ready`. A restore that has not started is held in `Pending` with `Ready=False reason=RepositoryNotReady`, and no mover Job is created. The same goes for a **new** claim on a populator `Restore` that has already filled other PVCs. It starts on its own once the repository is `Ready` again. The [`waitTimeout`](#waittimeout--wait-before-giving-up) window is paused for the whole outage, so an outage can never run the window out and hand you an empty volume.
+
+**Kopiur does not know yet.** A backend can be gone for a while before the next [health probe](/repository-health/) notices. A restore that starts in that gap launches its mover, and the mover fails to connect. That failure is not final:
+
+1. The restore (or that one claim) goes back to `Pending` with reason `AwaitingRepositoryRetry`. The message says when the next attempt is.
+2. The failed mover Job is deleted. For a populator claim the prime PVC is kept, because a failed connect wrote nothing into it.
+3. Kopiur asks the repository to re-check its backend straight away, so the outage is noticed without waiting for the next probe.
+4. Once the repository is `Ready` and the wait has passed, the restore runs again.
+
+The wait between attempts starts at 30 seconds and doubles each time, up to 10 minutes. **By default there is no limit on how many times it tries.**
+
+```console
+$ kubectl get restore app-data-restore -n app -o jsonpath='{.status.claims.app-data.retry}' | jq
+{
+  "attempts": 2,
+  "firstFailedAt": "2026-12-01T22:41:50Z",
+  "nextAttemptAt": "2026-12-01T22:43:55Z",
+  "lastFailure": {
+    "class": "RepositoryUnavailable",
+    "op": "repository connect",
+    "message": "repository backend is unreachable; check the endpoint/network and retry"
+  }
+}
+```
+
+A direct restore (`target.pvc`, `target.pvcRef`, `target.streamExec`) keeps the same record at `status.retry`. A populator keeps one per claim at `status.claims.<pvc>.retry`. The record is removed when the restore succeeds.
+
+### Changing it — `onRepositoryUnavailable` and `repositoryRetry`
+
+| Field                                        | What it does                                                                                    | Default  |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------- | -------- |
+| `policy.onRepositoryUnavailable`             | `Retry` waits and runs again. `Fail` makes a failed connect final.                              | `Retry`  |
+| `policy.repositoryRetry.maxAttempts`         | Give up after this many failed attempts. `1` means one try.                                     | no cap   |
+| `policy.repositoryRetry.within`              | Give up this long after the **first** failed attempt, for example `6h`.                         | no limit |
+| `policy.repositoryRetry.backoff.initial`     | The wait after the first failure. It doubles after each further failure.                        | `30s`    |
+| `policy.repositoryRetry.backoff.max`         | The longest wait between attempts.                                                              | `10m`    |
+
+<Code
+  code={region(examples50RestoreRepositoryOutage, "retry-with-limits")}
+  lang="yaml"
+  title="deploy/examples/50-restore-repository-outage.yaml"
+/>
+
+Both limits are checked before every attempt and while the restore waits for one, not only when an attempt fails. A restore that failed once with `within: 6h` and then waited through a longer outage stops when the six hours are up; it does not write into its target when the repository returns. Lowering `maxAttempts` or switching to `onRepositoryUnavailable: Fail` while a restore is waiting stops it the same way.
+
+When a limit is reached the restore (or that claim) becomes `Failed` with reason `RepositoryRetriesExhausted`. From there it behaves like any other failure: create a new `Restore`, or for a populator claim delete and re-create the PVC.
+
+To get the old behaviour, where a failed connect is final:
+
+<Code
+  code={region(examples50RestoreRepositoryOutage, "fail-fast")}
+  lang="yaml"
+  title="deploy/examples/50-restore-repository-outage.yaml"
+/>
+
+:::caution[A direct restore retries without limit too]
+
+A `Restore` into an existing PVC (`target.pvcRef`) that is caught in an outage stays `Pending` and writes into that PVC when the repository returns, however long that takes. If you have since moved on and no longer want the restore, **delete the `Restore`**: that cancels it. To bound it up front, set `repositoryRetry.within`, or use `onRepositoryUnavailable: Fail`.
+
+:::
+
+Three things to know about what is and is not retried:
+
+- **Only a failure to reach the repository is retried.** A wrong password, a missing snapshot, a full target volume and a stuck mover pod are final, as before.
+- **Kopiur never retries into a target it might corrupt.** If the mover could already have written part of the data and a second run would not replace it (`options.skipExisting: true`, or `options.overwriteFiles: false`), a direct restore fails instead of retrying. A populator in the same position gets a fresh prime PVC. A `streamExec` target is never fed the same stream twice once part of it may have been sent.
+- **`maxAttempts` can be used up before the outage is noticed.** Attempts made while the repository still reads `Ready` count. Once it reads not `Ready`, the restore is held and makes no further attempts until it recovers.
+
+:::note[The repository reads `Ready` but the restore keeps retrying]
+
+That means the operator can reach the backend and the mover in your namespace cannot. Look at `lastFailure` in the retry record, then check what differs for the mover: a `NetworkPolicy` in the workload namespace, or a credentials Secret there that does not match the repository's. The counter `kopiur_restore_repository_retries` rises while this goes on.
 
 :::
 
@@ -526,7 +608,7 @@ None of this needs configuration. It is fixed behavior of the pool. See [Backups
 
 ## Credentials in a fresh namespace — `credentialProjection`
 
-A restore mover loads the repository credentials with `envFrom` from a Secret **in its own namespace**. Restoring into a namespace that has never run a backup, such as a disaster recovery or a clone target, will not have one. Set `credentialProjection.enabled: true` and the operator copies the referenced repository's Secret into the mover's namespace for the run. The copy is owned by the `Restore` and garbage-collected with it. See [example 17](/examples/#example-17--restore-from-a-shared-repo-projection):
+A restore mover loads the repository credentials with `envFrom` from a Secret **in its own namespace**. Restoring into a namespace that has never run a backup, such as a disaster recovery or a clone target, will not have one. Set `credentialProjection.enabled: true` and the operator copies the referenced repository's Secret into the mover's namespace for the run. The copy is named `<restore>-restore-creds-0` and is deleted as soon as no mover Job of this `Restore` is left to read it. For a populator `Restore`, which stays in the cluster as long as its PVCs do, that means the copy exists only while a claim is being populated: it is written again when the next claim starts, and `status.cleanup.credsReapedAt` records when it was last removed. See [example 17](/examples/#example-17--restore-from-a-shared-repo-projection):
 
 ```yaml
 spec:
@@ -561,6 +643,8 @@ The full `Restore` surface, with the examples that exercise each field. `source`
 | `options.ignoreErrors` / `skipExisting`                                     | Tri-state passthroughs to kopia's `--[no-]ignore-errors` / `--[no-]skip-existing`. Kopia default `false` for both.                                                    | Best-effort restores; resuming a partially-written target.                                                                                                                                                               |
 | `policy.onMissingSnapshot`                                                  | `Fail` (explicit sources) vs `Continue` (fromPolicy default).                                                                                                         | `Fail` for deliberate recoveries; `Continue` for deploy-or-restore.                                                                                                                                                      |
 | `policy.waitTimeout`                                                        | How long to wait for the source snapshot to appear.                                                                                                                   | Sources that may lag behind the Restore being applied.                                                                                                                                                                   |
+| `policy.onRepositoryUnavailable`                                            | `Retry` (default) waits and runs again when the mover cannot reach the repository; `Fail` makes that final.                                                           | `Fail` for a one-off restore a human is watching. ([50](#when-the-repository-is-unreachable))                                                                                                                             |
+| `policy.repositoryRetry`                                                    | Limits and pacing for `Retry`: `maxAttempts`, `within`, `backoff.initial`, `backoff.max`. All optional.                                                               | To stop a restore retrying forever, or to slow it down. ([50](#when-the-repository-is-unreachable))                                                                                                                       |
 | `mover.securityContext` / `podSecurityContext`                              | Container UID/GID, and the pod-level `fsGroup` that makes a fresh target volume writable.                                                                             | Own restored files as the app's UID; populate a fresh PVC as non-root (`fsGroup`). See [Mover, cache & failure policy](#mover-cache--failure-policy). ([12](/examples/#example-12--restore-mover-cache--failure-policy)) |
 | `mover.cache` / `resources` / `inheritSecurityContextFrom`                  | Cache sizing/mode, mover resources, inherit-from-pod.                                                                                                                 | Large-restore cache, resource limits, run-as-the-app. ([12](/examples/#example-12--restore-mover-cache--failure-policy))                                                                                                 |
 | `failurePolicy`                                                             | Restore Job `backoffLimit` / `activeDeadlineSeconds`.                                                                                                                 | Retry/deadline control for big or flaky restores. ([12](/examples/#example-12--restore-mover-cache--failure-policy))                                                                                                     |

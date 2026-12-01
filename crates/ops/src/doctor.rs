@@ -2,9 +2,11 @@
 //! operator and webhook health (including a live admission probe), repository
 //! readiness, credential Secrets, blocked/stuck work, recent failures, and
 //! recent warnings. Every check lands in a closed enum and produces Pass /
-//! Warn / Fail{what, why, fix}; [`DoctorReport::exit_code`] is 1 iff anything
-//! failed. RBAC the caller lacks degrades a check to Warn (with the missing
-//! grant named), never a crash.
+//! Warn / NotPermitted / Fail{what, why, fix}; [`DoctorReport::exit_code`] is 1
+//! iff anything failed. A check the caller may not run is
+//! [`Outcome::NotPermitted`], carrying each refused request as a typed
+//! [`Denial`] — never a crash, and never a marker in a message for a renderer
+//! to find (issue #798).
 //!
 //! Rendering is the caller's job: the CLI prints a text report, a server
 //! serializes [`DoctorReport`] as-is.
@@ -140,14 +142,15 @@ impl DoctorCheck {
 }
 
 /// How loudly one check's outcome counts, without its words. The one severity
-/// every surface renders — the CLI's `ok`/`warn`/`FAIL` column and the web
-/// console's `Pass`/`Warn`/`Fail` lamp are both exhaustive matches over this,
-/// so the two cannot disagree about a check's colour for the same report
-/// (issue #695).
+/// every surface renders — the CLI's `ok`/`skip`/`warn`/`FAIL` column and the
+/// web console's lamp are both exhaustive matches over this, so the two cannot
+/// disagree about a check's colour for the same report (issue #695).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub enum Severity {
     /// The check passed.
     Pass,
+    /// The caller may not run the check. Says nothing about the cluster.
+    NotPermitted,
     /// Reported, never counted as red.
     Warn,
     /// The check failed; the run exits 1.
@@ -159,10 +162,79 @@ impl Severity {
     pub fn label(self) -> &'static str {
         match self {
             Self::Pass => "Pass",
+            Self::NotPermitted => "NotPermitted",
             Self::Warn => "Warn",
             Self::Fail => "Fail",
         }
     }
+}
+
+/// One request the API server refused the caller (a 403).
+///
+/// The verb, resource and namespace travel as fields, and [`Self::sentence`]
+/// and [`Self::fix`] are the only place their words are written, so the CLI
+/// and the console say the same thing and neither has to recognise a denial by
+/// reading a message (issue #798).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Denial {
+    /// The refused verb: `get`, `list` or `create`.
+    pub verb: &'static str,
+    /// The resource, lowercase plural (`secrets`, `snapshotpolicies`).
+    pub resource: String,
+    /// The namespace the request named; `None` for a cluster-wide request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
+}
+
+impl Denial {
+    /// A denial of `verb` on `resource`, cluster-wide or in `namespace`.
+    pub fn new(verb: &'static str, resource: &str, namespace: Option<&str>) -> Self {
+        Self {
+            verb,
+            resource: resource.to_string(),
+            namespace: namespace.map(str::to_string),
+        }
+    }
+
+    /// **Pure.** ` in namespace media`, or nothing for a cluster-wide request.
+    fn place(&self) -> String {
+        self.namespace
+            .as_deref()
+            .map(|ns| format!(" in namespace {ns}"))
+            .unwrap_or_default()
+    }
+
+    /// **Pure.** The problem: `you may not get secrets in namespace media`.
+    pub fn sentence(&self) -> String {
+        format!(
+            "you may not {} {}{}",
+            self.verb,
+            self.resource,
+            self.place()
+        )
+    }
+
+    /// **Pure.** The fix: the grant that lets the check run.
+    pub fn fix(&self) -> String {
+        format!(
+            "grant `{}` on `{}`{} to run this check",
+            self.verb,
+            self.resource,
+            self.place()
+        )
+    }
+}
+
+/// **Pure.** `denied` without repeats, first occurrence first.
+fn dedup_denials(denied: impl IntoIterator<Item = Denial>) -> Vec<Denial> {
+    let mut out: Vec<Denial> = Vec::new();
+    for denial in denied {
+        if !out.contains(&denial) {
+            out.push(denial);
+        }
+    }
+    out
 }
 
 /// **Pure.** The scope one doctor run reads, from the namespace its caller
@@ -191,6 +263,9 @@ pub enum Outcome {
     Pass,
     /// Could not fully verify, or a non-fatal observation; message says why.
     Warn(String),
+    /// The caller may not run the check, so nothing was verified. One entry
+    /// per refused request. Not a verdict on the cluster, and not a failure.
+    NotPermitted(Vec<Denial>),
     /// Something is wrong; what/why/fix.
     Fail {
         /// What is broken.
@@ -208,6 +283,7 @@ impl Outcome {
         match self {
             Self::Pass => Severity::Pass,
             Self::Warn(_) => Severity::Warn,
+            Self::NotPermitted(_) => Severity::NotPermitted,
             Self::Fail { .. } => Severity::Fail,
         }
     }
@@ -226,15 +302,59 @@ pub struct CheckResult {
     /// object-scoped checks fill it; the outcome's text stays the report.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub objects: Vec<ObjectFinding>,
+    /// Every request this check made that the API server refused the caller,
+    /// whatever the outcome. An [`Outcome::NotPermitted`] repeats its own list
+    /// here; a `Warn` or `Fail` lists what it could not read beside what it
+    /// found; a `Pass` lists one only in the single case
+    /// [`credentials_outcome`] documents.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub denied: Vec<Denial>,
+    /// One plain sentence to show beside the outcome, when the check has
+    /// something to add that is not a finding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 impl CheckResult {
     /// A check whose outcome names no object.
     pub fn new(check: DoctorCheck, outcome: Outcome) -> Self {
+        Self::with_denials(check, outcome, Vec::new(), Vec::new())
+    }
+
+    /// **Pure.** A check's result from its verdict and the requests it was
+    /// refused while reaching it.
+    ///
+    /// This is where the rule lives: **a `Pass` plus any denial is
+    /// `NotPermitted`**, because a kind nobody could read is not a kind
+    /// anybody verified. A `Warn` or `Fail` keeps its verdict and carries the
+    /// denials beside it.
+    pub fn with_denials(
+        check: DoctorCheck,
+        outcome: Outcome,
+        objects: Vec<ObjectFinding>,
+        denied: Vec<Denial>,
+    ) -> Self {
+        let (outcome, denied) = match outcome {
+            Outcome::NotPermitted(own) => {
+                let all = dedup_denials(own.into_iter().chain(denied));
+                (Outcome::NotPermitted(all.clone()), all)
+            }
+            Outcome::Pass => {
+                let all = dedup_denials(denied);
+                if all.is_empty() {
+                    (Outcome::Pass, all)
+                } else {
+                    (Outcome::NotPermitted(all.clone()), all)
+                }
+            }
+            verdict @ (Outcome::Warn(_) | Outcome::Fail { .. }) => (verdict, dedup_denials(denied)),
+        };
         Self {
             check,
             outcome,
-            objects: Vec::new(),
+            objects,
+            denied,
+            note: None,
         }
     }
 }
@@ -349,7 +469,8 @@ pub struct DoctorReport {
 }
 
 impl DoctorReport {
-    /// Exit code: 1 iff any check failed (warnings don't fail the run).
+    /// Exit code: 1 iff any check failed. A warning does not fail the run, and
+    /// neither does a check the caller was not permitted to run.
     pub fn exit_code(&self) -> u8 {
         let failed = self
             .checks
@@ -374,16 +495,55 @@ impl DoctorReport {
 /// gate reason) tell the user the same thing.
 const UPGRADE_PLUGIN_FIX: &str = "upgrade the plugin to the operator's version (`kubectl krew upgrade kopiur`) and re-run doctor";
 
+/// **Pure.** A kube error in a few words: `403 Forbidden`, or
+/// `500 InternalError: etcd timeout`.
+///
+/// Never `{e}` on an API error: that prints the whole `Status` struct, which
+/// is what put a `Status { status: Some(Failure), … }` dump in the console's
+/// doctor report (issue #798).
+fn short_kube_error(e: &kube::Error) -> String {
+    match e {
+        kube::Error::Api(status) => {
+            let head = format!("{} {}", status.code, status.reason);
+            if status.message.is_empty() {
+                head.trim().to_string()
+            } else {
+                format!("{}: {}", head.trim(), status.message)
+            }
+        }
+        other => other.to_string(),
+    }
+}
+
+/// **Pure.** Whether the API server refused the request (a 403).
+fn is_forbidden(e: &kube::Error) -> bool {
+    matches!(e, kube::Error::Api(status) if status.code == 403)
+}
+
+/// The namespace a scoped listing names; `None` when it reads every namespace.
+fn scope_namespace(scope: &Scope) -> Option<&str> {
+    match scope {
+        Scope::All => None,
+        Scope::Namespace(ns) => Some(ns),
+    }
+}
+
 /// Map a kube error on a check into an outcome.
 ///
-/// Access problems (RBAC) and transport failures **degrade to Warn** naming the
-/// missing grant: doctor must never crash on a restricted kubeconfig.
+/// A refused request is [`Outcome::NotPermitted`] naming the verb, resource
+/// and namespace; a transport failure is a `Warn`. Neither crashes the run:
+/// doctor must work on a restricted kubeconfig.
 ///
-/// A **decode** failure does not: it means the API server is serving a shape
+/// A **decode** failure is neither: it means the API server is serving a shape
 /// this plugin cannot read, so every object of that kind silently vanished from
 /// the checks that follow. Reporting "could not verify" for a whole kind and
 /// still exiting 0 is the #359 failure mode one level up, so it is a Fail.
-fn warn_for(verb: &str, resource: &str, e: &kube::Error) -> Outcome {
+fn degraded_for(
+    verb: &'static str,
+    resource: &str,
+    namespace: Option<&str>,
+    e: &kube::Error,
+) -> Outcome {
     match e {
         kube::Error::SerdeError(se) => Outcome::Fail {
             what: format!("cannot decode the {resource} this cluster serves: {se}"),
@@ -392,10 +552,13 @@ fn warn_for(verb: &str, resource: &str, e: &kube::Error) -> Outcome {
                 .into(),
             fix: UPGRADE_PLUGIN_FIX.into(),
         },
-        kube::Error::Api(ae) if ae.code == 403 => Outcome::Warn(format!(
-            "cannot {verb} {resource} (RBAC); grant `{verb}` on `{resource}` to run this check"
+        forbidden if is_forbidden(forbidden) => {
+            Outcome::NotPermitted(vec![Denial::new(verb, resource, namespace)])
+        }
+        other => Outcome::Warn(format!(
+            "cannot {verb} {resource}: {}",
+            short_kube_error(other)
         )),
-        other => Outcome::Warn(format!("cannot {verb} {resource}: {other}")),
     }
 }
 
@@ -489,7 +652,7 @@ async fn check_crds(ctx: &OpsCtx) -> Outcome {
                 }
             }
             Ok(None) => missing.push(name),
-            Err(e) => return warn_for("get", "customresourcedefinitions", &e),
+            Err(e) => return degraded_for("get", "customresourcedefinitions", None, &e),
         }
     }
     if missing.is_empty() {
@@ -541,7 +704,12 @@ async fn check_deployment(
     let selector = format!("app.kubernetes.io/name=kopiur,app.kubernetes.io/component={component}");
     let listed = match api.list(&ListParams::default().labels(&selector)).await {
         Ok(l) => l,
-        Err(e) => return (warn_for("list", "deployments", &e), true),
+        Err(e) => {
+            return (
+                degraded_for("list", "deployments", operator_namespace, &e),
+                true,
+            );
+        }
     };
     let missing = deployment_not_found(component, operator_namespace, &selector);
     let Some(deploy) = listed.items.first() else {
@@ -617,24 +785,34 @@ async fn check_webhook_admission(ctx: &OpsCtx, webhook_installed: bool) -> Outco
         dry_run: true,
         field_manager: Some(ctx.field_manager.clone()),
     };
-    match api.create(&params, &invalid).await {
+    let result = api.create(&params, &invalid).await;
+    classify_admission_probe(result.as_ref().map(|_| ()), ns)
+}
+
+/// **Pure.** What the admission probe's answer means. `namespace` is where the
+/// dry run was sent.
+///
+/// The order matters. A webhook denial can arrive as a 403, so the two
+/// "denied the request" arms and the "failed calling webhook" arm are read
+/// before the 403 arm: only a refusal that is none of those is the caller
+/// lacking `create`.
+pub fn classify_admission_probe(result: Result<(), &kube::Error>, namespace: &str) -> Outcome {
+    let message = match result {
+        Err(kube::Error::Api(status)) => status.message.as_str(),
+        Ok(()) | Err(_) => "",
+    };
+    let denied_by_a_webhook = message.contains("denied the request");
+    match result {
         // Denied BY KOPIUR's webhook: reachable and validating. Healthy. (The
         // apiserver names the denying webhook; a Kyverno/OPA denial must not
         // mask a broken kopiur webhook behind failurePolicy: Ignore.)
-        Err(kube::Error::Api(ae))
-            if ae.message.contains("denied the request") && ae.message.contains("kopiur") =>
-        {
-            Outcome::Pass
-        }
-        Err(kube::Error::Api(ae)) if ae.message.contains("denied the request") => {
-            Outcome::Warn(format!(
-                "a non-kopiur webhook denied the probe, so kopiur's webhook could not be \
-                 checked: {}",
-                ae.message
-            ))
-        }
+        Err(_) if denied_by_a_webhook && message.contains("kopiur") => Outcome::Pass,
+        Err(_) if denied_by_a_webhook => Outcome::Warn(format!(
+            "a non-kopiur webhook denied the probe, so kopiur's webhook could not be \
+             checked: {message}"
+        )),
         // Admitted: the webhook did NOT intercept an invalid object.
-        Ok(_) => Outcome::Fail {
+        Ok(()) => Outcome::Fail {
             what: "an invalid SnapshotPolicy passed admission (dry-run)".into(),
             why: "the webhook is not checking kopiur objects, so bad specs fail later instead \
                   of at apply time"
@@ -644,24 +822,22 @@ async fn check_webhook_admission(ctx: &OpsCtx, webhook_installed: bool) -> Outco
                 .into(),
         },
         // Webhook wired but unreachable: the failurePolicy surfaces as an error.
-        Err(kube::Error::Api(ae)) if ae.message.contains("failed calling webhook") => {
-            Outcome::Fail {
-                what: "the API server cannot call the kopiur webhook".into(),
-                why: format!(
-                    "admission requests error instead of validating: {}",
-                    ae.message
-                ),
-                fix: "check the webhook Service, the CA bundle, and the webhook pod logs \
-                      (kubectl -n <ns> logs deploy/<release>-webhook)"
-                    .into(),
-            }
-        }
-        Err(kube::Error::Api(ae)) if ae.code == 403 => Outcome::Warn(
-            "cannot dry-run create snapshotpolicies (RBAC); grant `create` to run the \
-             admission probe"
+        Err(_) if message.contains("failed calling webhook") => Outcome::Fail {
+            what: "the API server cannot call the kopiur webhook".into(),
+            why: format!("admission requests error instead of validating: {message}"),
+            fix: "check the webhook Service, the CA bundle, and the webhook pod logs \
+                  (kubectl -n <ns> logs deploy/<release>-webhook)"
                 .into(),
-        ),
-        Err(e) => Outcome::Warn(format!("admission probe inconclusive: {e}")),
+        },
+        Err(e) if is_forbidden(e) => Outcome::NotPermitted(vec![Denial::new(
+            "create",
+            "snapshotpolicies",
+            Some(namespace),
+        )]),
+        Err(e) => Outcome::Warn(format!(
+            "admission probe inconclusive: {}",
+            short_kube_error(e)
+        )),
     }
 }
 
@@ -686,6 +862,168 @@ pub struct RepoSummary {
     pub backend: kopiur_api::Backend,
     /// `spec.encryption`, for the same reason.
     pub encryption: kopiur_api::common::Encryption,
+    /// What the controller recorded about its last connect, for
+    /// [`connect_evidence`].
+    pub connect: ConnectRecord,
+}
+
+/// The fields of a repository's object that say whether the controller has
+/// connected to it with the credentials its current spec names.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConnectRecord {
+    /// `metadata.generation`.
+    pub generation: Option<i64>,
+    /// `status.observedGeneration`.
+    pub observed_generation: Option<i64>,
+    /// `status.resolvedCredentialVersion`: the password Secret's
+    /// `resourceVersion` at the controller's last connect attempt.
+    pub resolved_credential_version: Option<String>,
+    /// `spec.suspend`. A suspended repository stamps `observedGeneration`
+    /// without connecting.
+    pub suspended: bool,
+}
+
+/// What a repository's own status proves about its credential Secrets, for a
+/// caller who may not read them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectEvidence {
+    /// Nothing the caller can rely on.
+    None,
+    /// The controller connected with the Secret for the current spec.
+    Connected {
+        /// When the repository last became `Ready`, if its condition says.
+        ready_since: Option<DateTime<Utc>>,
+    },
+}
+
+/// **Pure.** What `repo`'s status proves: that the controller connected to it,
+/// for its current spec, with the credentials it loaded.
+///
+/// Evidence is all of: phase `Ready`, `observedGeneration` equal to
+/// `metadata.generation`, `resolvedCredentialVersion` set, and not suspended.
+/// The controller records that version on both of its connect paths: its own
+/// in-process connect (a `filesystem` backend with no `volume`) and a
+/// successful bootstrap mover Job (every other backend).
+///
+/// This is about the repository. Whether it covers one particular Secret is
+/// [`secret_evidence`]'s question: only a Secret the proving connect actually
+/// loaded is covered.
+pub fn connect_evidence(repo: &RepoSummary) -> ConnectEvidence {
+    let record = &repo.connect;
+    let current = record.generation.is_some() && record.observed_generation == record.generation;
+    let connected = record
+        .resolved_credential_version
+        .as_deref()
+        .is_some_and(|v| !v.is_empty());
+    if repo.phase.as_deref() != Some("Ready") || !current || !connected || record.suspended {
+        return ConnectEvidence::None;
+    }
+    let ready_since = repo
+        .conditions
+        .iter()
+        .find(|c| c.type_ == kopiur_api::consts::READY_CONDITION && c.status == "True")
+        .and_then(transition_time);
+    ConnectEvidence::Connected { ready_since }
+}
+
+/// Which of a repository's credential references a Secret is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretRole {
+    /// `encryption.passwordSecretRef` (and a backend-auth reference of the
+    /// same name, which is the same reference to a mover).
+    Password,
+    /// The backend's own auth Secret, when it is a different name.
+    BackendAuth,
+}
+
+/// **Pure.** Whether the controller connects to this backend in its own
+/// process rather than in a mover Job: a `filesystem` backend with no `volume`.
+/// Exhaustive, so a new backend must say which path it takes.
+fn connects_in_process(backend: &kopiur_api::Backend) -> bool {
+    use kopiur_api::Backend as B;
+    match backend {
+        B::Filesystem(fs) => fs.volume.is_none(),
+        B::S3(_)
+        | B::Azure(_)
+        | B::Gcs(_)
+        | B::B2(_)
+        | B::Sftp(_)
+        | B::WebDav(_)
+        | B::Rclone(_)
+        | B::Gdrive(_) => false,
+    }
+}
+
+/// **Pure.** The namespace the controller's proving connect loaded this
+/// repository's credential Secrets from, by name. `None` when it cannot be
+/// known (a `ClusterRepository` password reference with no namespace, and no
+/// operator namespace to default it to).
+///
+/// This mirrors the controller, it does not decide anything:
+///
+/// - `Repository`, mover Job: the Job runs in the repository's namespace and
+///   loads every credential Secret from there.
+/// - `Repository`, in-process: the controller reads the password Secret from
+///   the reference's namespace, else the repository's.
+/// - `ClusterRepository`, either path: the password reference's namespace, else
+///   the operator's. The bootstrap Job runs there and loads **every** credential
+///   Secret from there by name — including a backend-auth Secret whose own
+///   reference names a different namespace.
+pub fn connect_namespace(repo: &RepoSummary, operator_namespace: Option<&str>) -> Option<String> {
+    let password_ns = repo.encryption.password_secret_ref.namespace.as_deref();
+    let loaded = match repo.kind {
+        RepositoryKind::Repository if connects_in_process(&repo.backend) => {
+            password_ns.or(repo.namespace.as_deref())
+        }
+        RepositoryKind::Repository => repo.namespace.as_deref(),
+        RepositoryKind::ClusterRepository => password_ns.or(operator_namespace),
+    };
+    loaded.map(str::to_string)
+}
+
+/// **Pure.** The namespace doctor looks for one credential Secret in.
+///
+/// A namespaced `Repository`'s references default to its own namespace. A
+/// `ClusterRepository`'s password reference defaults to the operator's
+/// namespace, as the controller does (`cluster_secret_namespace`); its
+/// backend-auth reference has no such default, so one without a namespace
+/// resolves to none.
+pub fn secret_namespace(
+    repo: &RepoSummary,
+    role: SecretRole,
+    reference_namespace: Option<&str>,
+    operator_namespace: Option<&str>,
+) -> Option<String> {
+    let resolved = match (repo.kind, role) {
+        (RepositoryKind::Repository, SecretRole::Password | SecretRole::BackendAuth) => {
+            reference_namespace.or(repo.namespace.as_deref())
+        }
+        (RepositoryKind::ClusterRepository, SecretRole::Password) => {
+            reference_namespace.or(operator_namespace)
+        }
+        (RepositoryKind::ClusterRepository, SecretRole::BackendAuth) => reference_namespace,
+    };
+    resolved.map(str::to_string)
+}
+
+/// **Pure.** What the repository's evidence proves about ONE Secret: the
+/// repository's evidence, when the Secret doctor is looking at is the object
+/// the proving connect loaded; nothing otherwise.
+///
+/// The connect loads Secrets by name from one namespace
+/// ([`connect_namespace`]), so the Secret is that object exactly when doctor
+/// resolves it to that namespace. A `ClusterRepository` backend-auth reference
+/// naming another namespace fails this: the bootstrap loaded a Secret of that
+/// name from the password Secret's namespace, not the one the reference names.
+pub fn secret_evidence(
+    repository: ConnectEvidence,
+    looked_in: Option<&str>,
+    loaded_from: Option<&str>,
+) -> ConnectEvidence {
+    match (looked_in, loaded_from) {
+        (Some(looked), Some(loaded)) if looked == loaded => repository,
+        (Some(_) | None, Some(_) | None) => ConnectEvidence::None,
+    }
 }
 
 impl RepoSummary {
@@ -731,6 +1069,15 @@ fn summarize_repository(r: &Repository) -> RepoSummary {
         conditions,
         backend: r.spec.backend.clone(),
         encryption: r.spec.encryption.clone(),
+        connect: ConnectRecord {
+            generation: r.metadata.generation,
+            observed_generation: r.status.as_ref().and_then(|s| s.observed_generation),
+            resolved_credential_version: r
+                .status
+                .as_ref()
+                .and_then(|s| s.resolved_credential_version.clone()),
+            suspended: r.spec.suspend,
+        },
     }
 }
 
@@ -754,25 +1101,36 @@ fn summarize_cluster_repository(r: &ClusterRepository) -> RepoSummary {
         conditions,
         backend: r.spec.backend.clone(),
         encryption: r.spec.encryption.clone(),
+        connect: ConnectRecord {
+            generation: r.metadata.generation,
+            observed_generation: r.status.as_ref().and_then(|s| s.observed_generation),
+            resolved_credential_version: r
+                .status
+                .as_ref()
+                .and_then(|s| s.resolved_credential_version.clone()),
+            suspended: r.spec.suspend,
+        },
     }
 }
 
 /// Every `Repository` in scope plus every `ClusterRepository`, summarized. The
-/// listing failing is an [`Outcome`] (a warning), not a hard error: a
-/// kubeconfig that cannot list repositories still deserves the rest of doctor.
+/// listing failing is an [`Outcome`] (not permitted, or a warning), not a hard
+/// error: a kubeconfig that cannot list repositories still deserves the rest of
+/// doctor.
 pub async fn list_repos(ctx: &OpsCtx) -> Result<Vec<RepoSummary>, Outcome> {
     let api: Api<Repository> = match &ctx.scope {
         Scope::All => Api::all(ctx.client.clone()),
         Scope::Namespace(ns) => Api::namespaced(ctx.client.clone(), ns),
     };
+    let namespace = scope_namespace(&ctx.scope);
     let mut repos: Vec<RepoSummary> = match api.list(&ListParams::default()).await {
         Ok(listed) => listed.items.iter().map(summarize_repository).collect(),
-        Err(e) => return Err(warn_for("list", "repositories", &e)),
+        Err(e) => return Err(degraded_for("list", "repositories", namespace, &e)),
     };
     let api: Api<ClusterRepository> = Api::all(ctx.client.clone());
     match api.list(&ListParams::default()).await {
         Ok(listed) => repos.extend(listed.items.iter().map(summarize_cluster_repository)),
-        Err(e) => return Err(warn_for("list", "clusterrepositories", &e)),
+        Err(e) => return Err(degraded_for("list", "clusterrepositories", None, &e)),
     }
     Ok(repos)
 }
@@ -858,47 +1216,290 @@ pub fn repos_ready(repos: &[RepoSummary]) -> (Outcome, Vec<ObjectFinding>) {
     }
 }
 
-async fn check_credentials(ctx: &OpsCtx, repos: &[RepoSummary]) -> Outcome {
-    let mut missing = Vec::new();
-    let mut unverifiable = Vec::new();
-    for repo in repos {
-        let default_ns = repo.namespace.as_deref();
-        for cred in mover_creds_secret_refs(&repo.backend, &repo.encryption, default_ns) {
-            let Some(ns) = cred.namespace.clone().or(default_ns.map(str::to_string)) else {
-                missing.push(format!(
-                    "{:?}/{}: secret {:?} has no namespace (a ClusterRepository must set one)",
-                    repo.kind, repo.name, cred.name
-                ));
-                continue;
+/// What one read of a credential Secret found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SecretProbe {
+    /// The Secret exists.
+    Present,
+    /// The Secret does not exist (or its reference names no namespace).
+    Missing,
+    /// The API server refused the read (403). The Secret may or may not exist.
+    Denied,
+    /// The read failed some other way; the short error.
+    Unreadable(String),
+}
+
+/// One credential Secret a repository references, and what reading it found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CredentialRow {
+    /// The referencing repository, as `Repository/nas`.
+    pub repository: String,
+    /// The Secret's namespace; `None` when the reference resolves to none.
+    pub namespace: Option<String>,
+    /// The Secret's name.
+    pub name: String,
+    /// What the read found.
+    pub probe: SecretProbe,
+    /// What the repository's status proves about **this** Secret
+    /// ([`secret_evidence`]).
+    pub evidence: ConnectEvidence,
+}
+
+impl CredentialRow {
+    /// `media/nas-pw`.
+    fn secret(&self) -> String {
+        format!(
+            "{}/{}",
+            self.namespace.as_deref().unwrap_or_default(),
+            self.name
+        )
+    }
+
+    fn denial(&self) -> Denial {
+        Denial::new("get", "secrets", self.namespace.as_deref())
+    }
+}
+
+/// **Pure.** The line for a missing Secret, in the words this check has
+/// always used.
+fn missing_secret_line(row: &CredentialRow) -> String {
+    match &row.namespace {
+        Some(ns) => format!("{}: secret {ns}/{} not found", row.repository, row.name),
+        None => format!(
+            "{}: secret {:?} has no namespace (set one on the ClusterRepository's reference)",
+            row.repository, row.name
+        ),
+    }
+}
+
+/// **Pure.** The note on a `Pass` whose Secrets the caller could not read but
+/// the controller connected with.
+fn covered_note(covered: &[&CredentialRow]) -> String {
+    match covered {
+        [row] => {
+            let since = match row.evidence {
+                ConnectEvidence::Connected {
+                    ready_since: Some(at),
+                } => format!(" ({} Ready since {})", row.repository, at.to_rfc3339()),
+                ConnectEvidence::Connected { ready_since: None } | ConnectEvidence::None => {
+                    String::new()
+                }
             };
-            let api: Api<Secret> = Api::namespaced(ctx.client.clone(), &ns);
-            match api.get_opt(&cred.name).await {
-                Ok(Some(_)) => {}
-                Ok(None) => missing.push(format!(
-                    "{:?}/{}: secret {}/{} not found",
-                    repo.kind, repo.name, ns, cred.name
-                )),
-                // Don't let one unreadable Secret discard confirmed misses.
-                Err(e) => unverifiable.push(format!("{}/{}: {e}", ns, cred.name)),
-            }
+            format!(
+                "Secret {} is not readable by you; the controller connected with it{since}",
+                row.secret()
+            )
         }
+        rows => format!(
+            "{} Secrets are not readable by you; the controller connected with each",
+            rows.len()
+        ),
     }
-    if missing.is_empty() && !unverifiable.is_empty() {
-        return Outcome::Warn(format!(
-            "could not verify {} secret(s): {}",
-            unverifiable.len(),
-            unverifiable.join("; ")
-        ));
-    }
-    if missing.is_empty() {
-        Outcome::Pass
-    } else {
-        Outcome::Fail {
-            what: format!("missing credential Secret(s): {}", missing.join("; ")),
+}
+
+/// **Pure.** The credentials check's result from one row per Secret reference.
+///
+/// - any `Missing` → `Fail`;
+/// - else any `Unreadable` → `Warn`;
+/// - else no `Denied` → `Pass`;
+/// - else every `Denied` row has [`ConnectEvidence::Connected`] → `Pass`
+///   **that still carries `denied` and a `note`**;
+/// - else → `NotPermitted`, with a `note` naming the Secrets nothing vouches for.
+///
+/// The fourth arm is the one exception to "a `Pass` plus any denial is
+/// `NotPermitted`" ([`CheckResult::with_denials`]): the caller could not read
+/// the Secret, but the controller did and connected with it, so the check has
+/// its answer from someone who could look. The denial stays on the row so a
+/// reader can tell this `Pass` from one where the Secret was really read.
+pub fn credentials_outcome(rows: &[CredentialRow]) -> CheckResult {
+    let check = DoctorCheck::CredentialsPresent;
+    let with = |probe: fn(&SecretProbe) -> bool| -> Vec<&CredentialRow> {
+        rows.iter().filter(|row| probe(&row.probe)).collect()
+    };
+    let denied_rows = with(|p| matches!(p, SecretProbe::Denied));
+    let denied: Vec<Denial> = denied_rows.iter().map(|row| row.denial()).collect();
+
+    let missing = with(|p| matches!(p, SecretProbe::Missing));
+    if !missing.is_empty() {
+        let lines: Vec<String> = missing.iter().map(|row| missing_secret_line(row)).collect();
+        let outcome = Outcome::Fail {
+            what: format!("missing credential Secret(s): {}", lines.join("; ")),
             why: "every run against that repository fails without it".into(),
             fix: "create the Secret in the named namespace (or enable credentialProjection)".into(),
+        };
+        return CheckResult::with_denials(check, outcome, Vec::new(), denied);
+    }
+
+    let unreadable: Vec<String> = rows
+        .iter()
+        .filter_map(|row| match &row.probe {
+            SecretProbe::Unreadable(error) => Some(format!("{}: {error}", row.secret())),
+            SecretProbe::Present | SecretProbe::Missing | SecretProbe::Denied => None,
+        })
+        .collect();
+    if !unreadable.is_empty() {
+        let outcome = Outcome::Warn(format!(
+            "could not verify {} secret(s): {}",
+            unreadable.len(),
+            unreadable.join("; ")
+        ));
+        return CheckResult::with_denials(check, outcome, Vec::new(), denied);
+    }
+
+    let all_covered = denied_rows
+        .iter()
+        .all(|row| matches!(row.evidence, ConnectEvidence::Connected { .. }));
+    if denied_rows.is_empty() {
+        return CheckResult::with_denials(check, Outcome::Pass, Vec::new(), denied);
+    }
+    if !all_covered {
+        // An uncovered denial: NotPermitted, naming the Secrets nothing vouches
+        // for (a covered one beside them is not the reason).
+        let uncovered: Vec<String> = denied_rows
+            .iter()
+            .filter(|row| matches!(row.evidence, ConnectEvidence::None))
+            .map(|row| row.secret())
+            .collect();
+        let mut result = CheckResult::with_denials(check, Outcome::Pass, Vec::new(), denied);
+        result.note = Some(match uncovered.as_slice() {
+            [secret] => format!("Secret {secret} was not checked"),
+            secrets => format!(
+                "{} Secrets were not checked: {}",
+                secrets.len(),
+                join_capped(secrets, 5)
+            ),
+        });
+        return result;
+    }
+    // The explicit exception: every Secret the caller could not read is one
+    // the controller connected with.
+    CheckResult {
+        check,
+        outcome: Outcome::Pass,
+        objects: Vec::new(),
+        denied: dedup_denials(denied),
+        note: Some(covered_note(&denied_rows)),
+    }
+}
+
+/// Read one credential Secret. Presence is all the check needs.
+async fn probe_secret(ctx: &OpsCtx, namespace: &str, name: &str) -> SecretProbe {
+    let api: Api<Secret> = Api::namespaced(ctx.client.clone(), namespace);
+    match api.get_opt(name).await {
+        Ok(Some(_)) => SecretProbe::Present,
+        Ok(None) => SecretProbe::Missing,
+        Err(e) if is_forbidden(&e) => SecretProbe::Denied,
+        Err(e) => SecretProbe::Unreadable(short_kube_error(&e)),
+    }
+}
+
+/// One credential Secret doctor will look for, before it has looked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CredentialTarget {
+    /// Where doctor looks ([`secret_namespace`]); `None` when the reference
+    /// resolves to no namespace.
+    pub namespace: Option<String>,
+    /// The Secret's name.
+    pub name: String,
+    /// Which reference it is.
+    pub role: SecretRole,
+    /// What the repository's status proves about this Secret
+    /// ([`secret_evidence`]).
+    pub evidence: ConnectEvidence,
+}
+
+/// **Pure.** The credential Secrets `repo` references, each with the namespace
+/// doctor looks in and what the controller's connect proves about it.
+///
+/// The password Secret is always the first reference
+/// (`mover_creds_secret_refs`); a backend-auth Secret of the same name is the
+/// same reference and does not appear twice.
+pub fn credential_targets(
+    repo: &RepoSummary,
+    operator_namespace: Option<&str>,
+) -> Vec<CredentialTarget> {
+    let repository = connect_evidence(repo);
+    let loaded_from = connect_namespace(repo, operator_namespace);
+    mover_creds_secret_refs(&repo.backend, &repo.encryption, None)
+        .into_iter()
+        .enumerate()
+        .map(|(idx, cred)| {
+            let role = if idx == 0 {
+                SecretRole::Password
+            } else {
+                SecretRole::BackendAuth
+            };
+            let namespace =
+                secret_namespace(repo, role, cred.namespace.as_deref(), operator_namespace);
+            let evidence =
+                secret_evidence(repository, namespace.as_deref(), loaded_from.as_deref());
+            CredentialTarget {
+                namespace,
+                name: cred.name,
+                role,
+                evidence,
+            }
+        })
+        .collect()
+}
+
+/// The operator's namespace, for a `ClusterRepository` password reference that
+/// names none: the caller's own knowledge when it has it (the console), else
+/// the namespace of the controller Deployment, found by the chart's labels.
+///
+/// The lookup is made only when some reference needs it, and `None` when the
+/// Deployment cannot be listed or found: the reference then resolves to no
+/// namespace, as it always did.
+async fn operator_namespace(
+    ctx: &OpsCtx,
+    known: Option<&str>,
+    repos: &[RepoSummary],
+) -> Option<String> {
+    if let Some(ns) = known {
+        return Some(ns.to_string());
+    }
+    let needed = repos.iter().any(|repo| {
+        repo.kind == RepositoryKind::ClusterRepository
+            && repo.encryption.password_secret_ref.namespace.is_none()
+    });
+    if !needed {
+        return None;
+    }
+    let api: Api<Deployment> = Api::all(ctx.client.clone());
+    let selector = "app.kubernetes.io/name=kopiur,app.kubernetes.io/component=controller";
+    let listed = api
+        .list(&ListParams::default().labels(selector))
+        .await
+        .ok()?;
+    listed
+        .items
+        .first()
+        .and_then(|d| d.metadata.namespace.clone())
+}
+
+async fn check_credentials(
+    ctx: &OpsCtx,
+    repos: &[RepoSummary],
+    known_operator_namespace: Option<&str>,
+) -> CheckResult {
+    let operator_ns = operator_namespace(ctx, known_operator_namespace, repos).await;
+    let mut rows = Vec::new();
+    for repo in repos {
+        for target in credential_targets(repo, operator_ns.as_deref()) {
+            let probe = match target.namespace.as_deref() {
+                Some(ns) => probe_secret(ctx, ns, &target.name).await,
+                None => SecretProbe::Missing,
+            };
+            rows.push(CredentialRow {
+                repository: repo.label(),
+                namespace: target.namespace,
+                name: target.name,
+                probe,
+                evidence: target.evidence,
+            });
         }
     }
+    credentials_outcome(&rows)
 }
 
 // --- SnapshotReplications ----------------------------------------------------
@@ -1067,7 +1668,15 @@ pub fn snapshot_replications(
 /// List `SnapshotReplication`s in scope and evaluate them. A 404 on the whole
 /// resource (the CRD is newer than this cluster's operator) is a Pass — there
 /// is nothing to check, and a brand-new check must not fail older installs.
-async fn check_snapshot_replications(ctx: &OpsCtx, repos: Option<&[RepoSummary]>) -> CheckResult {
+///
+/// `repo_denials` are the requests the repository listing was refused, when
+/// that is why `repos` is `None`: the ref checks were skipped for them, so a
+/// clean result is `NotPermitted` rather than a `Pass`.
+async fn check_snapshot_replications(
+    ctx: &OpsCtx,
+    repos: Option<&[RepoSummary]>,
+    repo_denials: Vec<Denial>,
+) -> CheckResult {
     let check = DoctorCheck::SnapshotReplications;
     let api: Api<kopiur_api::SnapshotReplication> = match &ctx.scope {
         Scope::All => Api::all(ctx.client.clone()),
@@ -1076,16 +1685,20 @@ async fn check_snapshot_replications(ctx: &OpsCtx, repos: Option<&[RepoSummary]>
     let items = match api.list(&ListParams::default()).await {
         Ok(l) => l.items,
         Err(kube::Error::Api(ae)) if ae.code == 404 => {
-            return CheckResult::new(check, Outcome::Pass);
+            return CheckResult::with_denials(check, Outcome::Pass, Vec::new(), repo_denials);
         }
-        Err(e) => return CheckResult::new(check, warn_for("list", "snapshotreplications", &e)),
+        Err(e) => {
+            let outcome = degraded_for(
+                "list",
+                "snapshotreplications",
+                scope_namespace(&ctx.scope),
+                &e,
+            );
+            return CheckResult::with_denials(check, outcome, Vec::new(), repo_denials);
+        }
     };
     let (outcome, objects) = snapshot_replications(&items, repos, matches!(ctx.scope, Scope::All));
-    CheckResult {
-        check,
-        outcome,
-        objects,
-    }
+    CheckResult::with_denials(check, outcome, objects, repo_denials)
 }
 
 // --- the shared structural-gate core (pure) ---------------------------------
@@ -1382,13 +1995,37 @@ fn restore_stuck(
         terminal: phase.is_some_and(RestorePhase::is_terminal),
         unknown: phase.is_some_and(RestorePhase::is_unknown),
     };
+    let conditions = conditions_of(r.status.as_ref().map(|st| &st.conditions));
     classify_stuck(
         &view,
-        conditions_of(r.status.as_ref().map(|st| &st.conditions)),
+        conditions,
         GateScope::covers_restore,
-        stuck_age(&r.metadata, now),
+        repository_wait_age(conditions, now).or_else(|| stuck_age(&r.metadata, now)),
         threshold,
     )
+}
+
+/// How long a `Restore` has been waiting ON ITS REPOSITORY, when that is what
+/// it is doing: held behind a repository that is not `Ready`, or waiting to
+/// run again after its mover could not reach one. `None` otherwise. Pure.
+///
+/// Measured from when its `Ready` condition last changed, not from creation.
+/// A populator `Restore` lives as long as the PVCs that name it, so by the time
+/// an outage catches one it is usually months old; measured from creation it
+/// would be reported as stuck "for longer than the threshold" the moment the
+/// outage began, with advice about an unschedulable mover pod. A restore that
+/// has been waiting on its repository for longer than the threshold is still
+/// reported.
+fn repository_wait_age(conditions: &[Condition], now: DateTime<Utc>) -> Option<chrono::Duration> {
+    let ready = conditions
+        .iter()
+        .find(|c| c.type_ == kopiur_api::consts::READY_CONDITION)?;
+    let waiting = ready.reason == kopiur_api::consts::REPOSITORY_NOT_READY_REASON
+        || ready.reason == kopiur_api::consts::AWAITING_REPOSITORY_RETRY_REASON;
+    if !waiting {
+        return None;
+    }
+    Some(now - transition_time(ready)?)
 }
 
 /// `classify_stuck` for a `SnapshotSchedule` — gates only. Pure.
@@ -1507,7 +2144,12 @@ pub async fn list_work(ctx: &OpsCtx) -> Work {
         match api.list(&ListParams::default()).await {
             Ok(l) => l.items,
             Err(e) => {
-                degraded.push(warn_for("list", resource, &e));
+                degraded.push(degraded_for(
+                    "list",
+                    resource,
+                    scope_namespace(&ctx.scope),
+                    &e,
+                ));
                 Vec::new()
             }
         }
@@ -1522,51 +2164,61 @@ pub async fn list_work(ctx: &OpsCtx) -> Work {
     }
 }
 
-/// The one-line summary of a degradation, whatever severity it carried.
-fn degradation_note(outcome: &Outcome) -> String {
+/// The one-line summary of an outcome that has words. A refusal has none here:
+/// it travels as a [`Denial`], never as text.
+fn degradation_note(outcome: &Outcome) -> Option<String> {
     match outcome {
-        Outcome::Warn(msg) => msg.clone(),
-        Outcome::Fail { what, .. } => what.clone(),
-        Outcome::Pass => String::new(),
+        Outcome::Warn(msg) => Some(msg.clone()),
+        Outcome::Fail { what, .. } => Some(what.clone()),
+        Outcome::Pass | Outcome::NotPermitted(_) => None,
     }
 }
 
-fn with_notes(head: &str, notes: &[String]) -> String {
-    if head.is_empty() {
-        return notes.join("; ");
-    }
-    format!("{head}; {}", notes.join("; "))
+/// `head` and `notes` as one sentence list, skipping whichever is empty.
+fn with_notes(head: Option<String>, notes: &[String]) -> String {
+    head.into_iter()
+        .chain(notes.iter().cloned())
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
-/// Fold per-kind listing degradations into a check's verdict. Pure.
+/// Fold per-kind listing degradations into a check's verdict, returning it
+/// with the requests the listings were refused. Pure.
 ///
-/// A finding always survives: degradation is appended to a `Fail`'s `what`
-/// rather than replacing it, so "a Snapshot is blocked AND schedules were
-/// unreadable" reports both. A degradation that is itself fatal (a decode/skew
-/// failure) escalates a Pass/Warn to `Fail`, because a kind nobody could read
-/// is not a kind anybody verified.
-pub fn merge_degradation(base: Outcome, degraded: &[Outcome]) -> Outcome {
-    if degraded.is_empty() {
-        return base;
-    }
-    let notes: Vec<String> = degraded.iter().map(degradation_note).collect();
+/// A finding always survives: a degradation with words is appended to a
+/// `Fail`'s `what` rather than replacing it, so "a Snapshot is blocked AND
+/// schedules were unreadable" reports both. A degradation that is itself fatal
+/// (a decode/skew failure) escalates a Pass/Warn to `Fail`, because a kind
+/// nobody could read is not a kind anybody verified.
+///
+/// A refused listing adds no words. It is returned as a [`Denial`] for
+/// [`CheckResult::with_denials`], which turns an otherwise clean `Pass` into
+/// `NotPermitted`.
+pub fn merge_degradation(base: Outcome, degraded: &[Outcome]) -> (Outcome, Vec<Denial>) {
+    let denied = dedup_denials(degraded.iter().flat_map(|o| match o {
+        Outcome::NotPermitted(denials) => denials.clone(),
+        Outcome::Pass | Outcome::Warn(_) | Outcome::Fail { .. } => Vec::new(),
+    }));
+    let notes: Vec<String> = degraded.iter().filter_map(degradation_note).collect();
     let fatal = degraded.iter().find_map(|o| match o {
         Outcome::Fail { why, fix, .. } => Some((why.clone(), fix.clone())),
-        Outcome::Pass | Outcome::Warn(_) => None,
+        Outcome::Pass | Outcome::Warn(_) | Outcome::NotPermitted(_) => None,
     });
-    match (base, fatal) {
+    let outcome = match (base, fatal) {
         (Outcome::Fail { what, why, fix }, _) => Outcome::Fail {
-            what: with_notes(&what, &notes),
+            what: with_notes(Some(what), &notes),
             why,
             fix,
         },
         (other, Some((why, fix))) => Outcome::Fail {
-            what: with_notes(&degradation_note(&other), &notes),
+            what: with_notes(degradation_note(&other), &notes),
             why,
             fix,
         },
-        (other, None) => Outcome::Warn(with_notes(&degradation_note(&other), &notes)),
-    }
+        (other, None) if notes.is_empty() => other,
+        (other, None) => Outcome::Warn(with_notes(degradation_note(&other), &notes)),
+    };
+    (outcome, denied)
 }
 
 /// `ns/name`, with the namespace omitted for cluster-scoped objects.
@@ -1968,7 +2620,14 @@ async fn check_warnings(ctx: &OpsCtx, now: DateTime<Utc>) -> Outcome {
         .await
     {
         Ok(l) => l,
-        Err(e) => return warn_for("list", "events.events.k8s.io", &e),
+        Err(e) => {
+            return degraded_for(
+                "list",
+                "events.events.k8s.io",
+                scope_namespace(&ctx.scope),
+                &e,
+            );
+        }
     };
     let recent = recent_warnings(&listed.items, now);
     if recent.is_empty() {
@@ -2187,37 +2846,54 @@ async fn run_repo_checks(ctx: &OpsCtx, params: &DoctorParams, out: &mut Vec<Chec
         Ok(repos) => {
             if params.wants(DoctorCheck::RepositoriesReady) {
                 let (outcome, objects) = repos_ready(&repos);
-                out.push(CheckResult {
-                    check: DoctorCheck::RepositoriesReady,
+                out.push(CheckResult::with_denials(
+                    DoctorCheck::RepositoriesReady,
                     outcome,
                     objects,
-                });
+                    Vec::new(),
+                ));
             }
-            push_if_wanted!(
-                out,
-                params,
-                DoctorCheck::CredentialsPresent,
-                check_credentials(ctx, &repos)
-            );
+            if params.wants(DoctorCheck::CredentialsPresent) {
+                out.push(
+                    check_credentials(ctx, &repos, params.operator_namespace.as_deref()).await,
+                );
+            }
             if params.wants(DoctorCheck::SnapshotReplications) {
-                out.push(check_snapshot_replications(ctx, Some(&repos)).await);
+                out.push(check_snapshot_replications(ctx, Some(&repos), Vec::new()).await);
             }
         }
-        Err(warn) => {
+        Err(unlistable) => {
+            let denials = match &unlistable {
+                Outcome::NotPermitted(denials) => denials.clone(),
+                Outcome::Pass | Outcome::Warn(_) | Outcome::Fail { .. } => Vec::new(),
+            };
+            let credentials = credentials_without_repos(&unlistable);
             if params.wants(DoctorCheck::RepositoriesReady) {
-                out.push(CheckResult::new(DoctorCheck::RepositoriesReady, warn));
+                out.push(CheckResult::new(DoctorCheck::RepositoriesReady, unlistable));
             }
             if params.wants(DoctorCheck::CredentialsPresent) {
                 out.push(CheckResult::new(
                     DoctorCheck::CredentialsPresent,
-                    Outcome::Warn("skipped (repositories not listable)".into()),
+                    credentials,
                 ));
             }
             // Repos unlistable: the ref-resolution arm is skipped, the
             // suspend/phase/overlap arms still run.
             if params.wants(DoctorCheck::SnapshotReplications) {
-                out.push(check_snapshot_replications(ctx, None).await);
+                out.push(check_snapshot_replications(ctx, None, denials).await);
             }
+        }
+    }
+}
+
+/// **Pure.** The credentials check when the repositories it would read the
+/// references from could not be listed: not permitted for the same reason, or
+/// skipped.
+fn credentials_without_repos(unlistable: &Outcome) -> Outcome {
+    match unlistable {
+        Outcome::NotPermitted(denials) => Outcome::NotPermitted(denials.clone()),
+        Outcome::Pass | Outcome::Warn(_) | Outcome::Fail { .. } => {
+            Outcome::Warn("skipped (repositories not listable)".into())
         }
     }
 }
@@ -2248,26 +2924,31 @@ pub fn work_checks(work: &Work, params: &DoctorParams, now: DateTime<Utc>) -> Ve
     let mut out = Vec::new();
     if params.wants(DoctorCheck::NoStuckWork) {
         let (outcome, objects) = stuck(work, params.stuck_threshold, now);
-        out.push(CheckResult {
-            check: DoctorCheck::NoStuckWork,
-            outcome: merge_degradation(outcome, &work.degraded),
+        let (outcome, denied) = merge_degradation(outcome, &work.degraded);
+        out.push(CheckResult::with_denials(
+            DoctorCheck::NoStuckWork,
+            outcome,
             objects,
-        });
+            denied,
+        ));
     }
     if params.wants(DoctorCheck::RecentFailures) {
         let (outcome, objects) = recent_failures(work, params.failure_lookback, now);
-        out.push(CheckResult {
-            check: DoctorCheck::RecentFailures,
-            outcome: merge_degradation(outcome, &work.degraded),
+        let (outcome, denied) = merge_degradation(outcome, &work.degraded);
+        out.push(CheckResult::with_denials(
+            DoctorCheck::RecentFailures,
+            outcome,
             objects,
-        });
+            denied,
+        ));
     }
     out
 }
 
 /// Run the checks this run asked for, in report order, and collect them. Never
-/// fails: an unreachable or RBAC-restricted check degrades to a `Warn`/`Fail`
-/// row rather than aborting the run, so a partial report is still a report.
+/// fails: a check the caller may not run is a `NotPermitted` row and an
+/// unreachable one a `Warn`/`Fail` row, rather than aborting the run, so a
+/// partial report is still a report.
 ///
 /// With [`DoctorParams::checks`] absent — the CLI's case — this runs all ten,
 /// unchanged. With a subset, the checks outside it produce no row **and do no
@@ -2554,17 +3235,440 @@ mod tests {
         );
     }
 
-    #[test]
-    fn rbac_misses_degrade_to_warn_with_the_grant_named() {
-        let e = kube::Error::Api(
-            kube::core::Status::failure("forbidden", "Forbidden")
-                .with_code(403)
+    /// A kube API error with `code`, as the apiserver sends it.
+    fn api_error(code: u16, reason: &str, message: &str) -> kube::Error {
+        kube::Error::Api(
+            kube::core::Status::failure(message, reason)
+                .with_code(code)
                 .boxed(),
-        );
-        let Outcome::Warn(msg) = warn_for("list", "secrets", &e) else {
-            panic!("403 must degrade to Warn");
+        )
+    }
+
+    /// The 403 from the issue, word for word.
+    fn forbidden_error() -> kube::Error {
+        api_error(
+            403,
+            "Forbidden",
+            "secrets \"kopiur-ragnar-secret\" is forbidden: User \"kopiur-ui-anonymous\" cannot \
+             get resource \"secrets\" in API group \"\" in the namespace \"kopiur-system\"",
+        )
+    }
+
+    #[test]
+    fn a_refused_request_is_not_permitted_with_the_grant_named() {
+        let outcome = degraded_for("list", "secrets", Some("media"), &forbidden_error());
+        let Outcome::NotPermitted(denied) = &outcome else {
+            panic!("a 403 must be NotPermitted, got {outcome:?}");
         };
-        assert!(msg.contains("grant `list` on `secrets`"), "{msg}");
+        assert_eq!(denied, &[Denial::new("list", "secrets", Some("media"))]);
+        assert_eq!(outcome.severity(), Severity::NotPermitted);
+        assert_eq!(
+            denied[0].sentence(),
+            "you may not list secrets in namespace media"
+        );
+        assert_eq!(
+            denied[0].fix(),
+            "grant `list` on `secrets` in namespace media to run this check"
+        );
+        // Cluster-wide: no namespace clause.
+        let cluster = Denial::new("get", "customresourcedefinitions", None);
+        assert_eq!(
+            cluster.sentence(),
+            "you may not get customresourcedefinitions"
+        );
+        assert_eq!(
+            cluster.fix(),
+            "grant `get` on `customresourcedefinitions` to run this check"
+        );
+    }
+
+    /// A transport or server error is still a Warn, and its words are short:
+    /// the `Status` struct never reaches a report (#798).
+    #[test]
+    fn an_unreadable_listing_warns_without_the_status_dump() {
+        let e = api_error(500, "InternalError", "etcd timeout");
+        let Outcome::Warn(msg) = degraded_for("list", "secrets", None, &e) else {
+            panic!("a 500 must stay a Warn");
+        };
+        assert_eq!(msg, "cannot list secrets: 500 InternalError: etcd timeout");
+        assert_eq!(
+            short_kube_error(&forbidden_error()).split(':').next(),
+            Some("403 Forbidden")
+        );
+        for text in [msg, short_kube_error(&forbidden_error())] {
+            assert!(!text.contains("Status {"), "{text}");
+        }
+        // The shape being replaced really does dump the struct.
+        assert!(format!("{}", forbidden_error()).contains("Status {"));
+    }
+
+    // --- the admission probe's classifier ------------------------------------
+
+    #[test]
+    fn the_admission_probe_classifier_reads_each_answer() {
+        let ns = "kopiur-system";
+        let denied_by_kopiur = api_error(
+            403,
+            "Forbidden",
+            "admission webhook \"validate.kopiur.home-operations.com\" denied the request: bad ref",
+        );
+        assert!(matches!(
+            classify_admission_probe(Err(&denied_by_kopiur), ns),
+            Outcome::Pass
+        ));
+
+        let denied_by_other = api_error(
+            403,
+            "Forbidden",
+            "admission webhook \"validate.kyverno.svc\" denied the request: policy",
+        );
+        let Outcome::Warn(msg) = classify_admission_probe(Err(&denied_by_other), ns) else {
+            panic!("another webhook's denial must warn");
+        };
+        assert!(
+            msg.contains("a non-kopiur webhook denied the probe"),
+            "{msg}"
+        );
+
+        assert!(matches!(
+            classify_admission_probe(Ok(()), ns),
+            Outcome::Fail { .. }
+        ));
+
+        let unreachable = api_error(
+            500,
+            "InternalError",
+            "failed calling webhook \"validate.kopiur.home-operations.com\": connection refused",
+        );
+        let Outcome::Fail { what, .. } = classify_admission_probe(Err(&unreachable), ns) else {
+            panic!("an unreachable webhook must fail");
+        };
+        assert_eq!(what, "the API server cannot call the kopiur webhook");
+
+        let other = api_error(503, "ServiceUnavailable", "try again");
+        let Outcome::Warn(msg) = classify_admission_probe(Err(&other), ns) else {
+            panic!("anything else is inconclusive");
+        };
+        assert_eq!(
+            msg,
+            "admission probe inconclusive: 503 ServiceUnavailable: try again"
+        );
+    }
+
+    /// #798: a caller without `create` on snapshotpolicies is not permitted to
+    /// run the probe. It is not a warning about the webhook.
+    #[test]
+    fn a_refused_admission_probe_is_not_permitted() {
+        let refused = api_error(
+            403,
+            "Forbidden",
+            "snapshotpolicies.kopiur.home-operations.com is forbidden: User \"alice\" cannot \
+             create resource \"snapshotpolicies\"",
+        );
+        let outcome = classify_admission_probe(Err(&refused), "kopiur-system");
+        let Outcome::NotPermitted(denied) = outcome else {
+            panic!("a 403 that no webhook wrote must be NotPermitted, got {outcome:?}");
+        };
+        assert_eq!(
+            denied,
+            vec![Denial::new(
+                "create",
+                "snapshotpolicies",
+                Some("kopiur-system")
+            )]
+        );
+    }
+
+    // --- Pass + denial ---------------------------------------------------------
+
+    #[test]
+    fn a_pass_with_any_denial_is_not_permitted_and_other_verdicts_keep_theirs() {
+        let denial = Denial::new("list", "repositories", None);
+        let check = DoctorCheck::SnapshotReplications;
+
+        let clean = CheckResult::with_denials(check, Outcome::Pass, Vec::new(), Vec::new());
+        assert!(matches!(clean.outcome, Outcome::Pass));
+        assert!(clean.denied.is_empty());
+
+        let pass = CheckResult::with_denials(
+            check,
+            Outcome::Pass,
+            Vec::new(),
+            vec![denial.clone(), denial.clone()],
+        );
+        assert_eq!(pass.outcome.severity(), Severity::NotPermitted);
+        assert_eq!(pass.denied, vec![denial.clone()], "repeats are dropped");
+
+        let warn = CheckResult::with_denials(
+            check,
+            Outcome::Warn("suspended".into()),
+            Vec::new(),
+            vec![denial.clone()],
+        );
+        assert_eq!(warn.outcome.severity(), Severity::Warn);
+        assert_eq!(warn.denied, vec![denial.clone()]);
+
+        let fail = CheckResult::with_denials(
+            check,
+            Outcome::Fail {
+                what: "w".into(),
+                why: "y".into(),
+                fix: "f".into(),
+            },
+            Vec::new(),
+            vec![denial.clone()],
+        );
+        assert_eq!(fail.outcome.severity(), Severity::Fail);
+        assert_eq!(fail.denied, vec![denial.clone()]);
+
+        // A NotPermitted outcome repeats its own list in `denied`.
+        let own = CheckResult::new(check, Outcome::NotPermitted(vec![denial.clone()]));
+        assert_eq!(own.denied, vec![denial]);
+    }
+
+    /// Only a `Fail` exits 1: a check the caller may not run does not.
+    #[test]
+    fn a_not_permitted_check_does_not_fail_the_run() {
+        let denied = Outcome::NotPermitted(vec![Denial::new("get", "secrets", Some("media"))]);
+        assert_eq!(report(vec![Outcome::Pass, denied]).exit_code(), 0);
+    }
+
+    // --- credentials-present ---------------------------------------------------
+
+    fn ready_since() -> DateTime<Utc> {
+        "2026-06-11T11:00:00Z".parse().expect("fixed instant")
+    }
+
+    fn covered() -> ConnectEvidence {
+        ConnectEvidence::Connected {
+            ready_since: Some(ready_since()),
+        }
+    }
+
+    fn cred_row(name: &str, probe: SecretProbe, evidence: ConnectEvidence) -> CredentialRow {
+        CredentialRow {
+            repository: "Repository/nas".into(),
+            namespace: Some("media".into()),
+            name: name.into(),
+            probe,
+            evidence,
+        }
+    }
+
+    fn secrets_denial() -> Denial {
+        Denial::new("get", "secrets", Some("media"))
+    }
+
+    #[test]
+    fn credentials_all_present_pass_with_nothing_to_add() {
+        let result = credentials_outcome(&[
+            cred_row("pw", SecretProbe::Present, ConnectEvidence::None),
+            cred_row("s3", SecretProbe::Present, ConnectEvidence::None),
+        ]);
+        assert!(matches!(result.outcome, Outcome::Pass));
+        assert!(result.denied.is_empty());
+        assert_eq!(result.note, None);
+    }
+
+    /// The one exception to Pass + denial → NotPermitted: the caller could not
+    /// read the Secret, the controller connected with it. Still a Pass, and it
+    /// still says the read was denied.
+    #[test]
+    fn a_denied_secret_the_controller_connected_with_passes_and_says_so() {
+        let result = credentials_outcome(&[cred_row("pw", SecretProbe::Denied, covered())]);
+        assert!(matches!(result.outcome, Outcome::Pass), "{result:?}");
+        assert_eq!(result.denied, vec![secrets_denial()]);
+        assert_eq!(
+            result.note.as_deref(),
+            Some(
+                "Secret media/pw is not readable by you; the controller connected with it \
+                 (Repository/nas Ready since 2026-06-11T11:00:00+00:00)"
+            )
+        );
+
+        // No dated Ready condition: the note makes no claim about when.
+        let undated = credentials_outcome(&[cred_row(
+            "pw",
+            SecretProbe::Denied,
+            ConnectEvidence::Connected { ready_since: None },
+        )]);
+        assert_eq!(
+            undated.note.as_deref(),
+            Some("Secret media/pw is not readable by you; the controller connected with it")
+        );
+
+        // Several: one sentence, one denial per namespace.
+        let several = credentials_outcome(&[
+            cred_row("pw", SecretProbe::Denied, covered()),
+            cred_row("pw2", SecretProbe::Denied, covered()),
+        ]);
+        assert!(matches!(several.outcome, Outcome::Pass));
+        assert_eq!(several.denied, vec![secrets_denial()]);
+        assert_eq!(
+            several.note.as_deref(),
+            Some("2 Secrets are not readable by you; the controller connected with each")
+        );
+    }
+
+    #[test]
+    fn a_denied_secret_without_evidence_is_not_permitted() {
+        // No evidence at all.
+        let bare =
+            credentials_outcome(&[cred_row("pw", SecretProbe::Denied, ConnectEvidence::None)]);
+        assert_eq!(bare.outcome.severity(), Severity::NotPermitted);
+        assert_eq!(bare.denied, vec![secrets_denial()]);
+        assert_eq!(
+            bare.note.as_deref(),
+            Some("Secret media/pw was not checked")
+        );
+
+        // The password Secret is covered, the backend-auth Secret is not: one
+        // unproven Secret is enough.
+        let partial = credentials_outcome(&[
+            cred_row("pw", SecretProbe::Denied, covered()),
+            cred_row("s3", SecretProbe::Denied, ConnectEvidence::None),
+        ]);
+        assert_eq!(partial.outcome.severity(), Severity::NotPermitted);
+        assert_eq!(
+            partial.note.as_deref(),
+            Some("Secret media/s3 was not checked"),
+            "only the Secret nothing vouches for is named"
+        );
+    }
+
+    #[test]
+    fn a_missing_secret_fails_and_an_unreadable_one_warns_whatever_else_was_denied() {
+        let missing = credentials_outcome(&[
+            cred_row("pw", SecretProbe::Missing, ConnectEvidence::None),
+            cred_row("s3", SecretProbe::Denied, covered()),
+            cred_row(
+                "x",
+                SecretProbe::Unreadable("500 InternalError".into()),
+                covered(),
+            ),
+        ]);
+        let (what, ..) = fail_parts(&missing.outcome);
+        assert_eq!(
+            what,
+            "missing credential Secret(s): Repository/nas: secret media/pw not found"
+        );
+        assert_eq!(
+            missing.denied,
+            vec![secrets_denial()],
+            "a Fail keeps the denial"
+        );
+
+        let mut no_namespace = cred_row("pw", SecretProbe::Missing, ConnectEvidence::None);
+        no_namespace.repository = "ClusterRepository/shared".into();
+        no_namespace.namespace = None;
+        let (what, ..) = fail_parts(&credentials_outcome(&[no_namespace]).outcome);
+        assert_eq!(
+            what,
+            "missing credential Secret(s): ClusterRepository/shared: secret \"pw\" has no \
+             namespace (set one on the ClusterRepository's reference)"
+        );
+
+        let unreadable = credentials_outcome(&[
+            cred_row(
+                "pw",
+                SecretProbe::Unreadable("500 InternalError".into()),
+                covered(),
+            ),
+            cred_row("s3", SecretProbe::Denied, covered()),
+        ]);
+        let Outcome::Warn(msg) = &unreadable.outcome else {
+            panic!("an unreadable Secret must warn, got {unreadable:?}");
+        };
+        assert_eq!(
+            msg,
+            "could not verify 1 secret(s): media/pw: 500 InternalError"
+        );
+        assert_eq!(
+            unreadable.denied,
+            vec![secrets_denial()],
+            "a Warn keeps the denial"
+        );
+        assert_eq!(unreadable.note, None);
+    }
+
+    /// A `Repository` as the controller leaves it, with the connect record
+    /// under test.
+    fn repo_connected(status: serde_json::Value, generation: i64, suspend: bool) -> RepoSummary {
+        let repo: Repository = serde_json::from_value(serde_json::json!({
+            "apiVersion": kopiur_api::consts::API_VERSION,
+            "kind": "Repository",
+            "metadata": { "name": "nas", "namespace": "media", "generation": generation },
+            "spec": {
+                "backend": { "filesystem": { "path": "/repo" } },
+                "encryption": { "passwordSecretRef": { "name": "creds", "key": "KOPIA_PASSWORD" } },
+                "suspend": suspend
+            },
+            "status": status,
+        }))
+        .expect("repository fixture");
+        summarize_repository(&repo)
+    }
+
+    fn ready_status() -> serde_json::Value {
+        serde_json::json!({
+            "phase": "Ready",
+            "observedGeneration": 3,
+            "resolvedCredentialVersion": "8841",
+            "conditions": [{
+                "type": "Ready", "status": "True", "reason": "Ready", "message": "connected",
+                "lastTransitionTime": "2026-06-11T11:00:00Z"
+            }],
+        })
+    }
+
+    #[test]
+    fn connect_evidence_needs_ready_the_current_generation_and_a_recorded_credential() {
+        assert_eq!(
+            connect_evidence(&repo_connected(ready_status(), 3, false)),
+            covered()
+        );
+
+        // Each condition, removed on its own, removes the evidence.
+        let mut not_ready = ready_status();
+        not_ready["phase"] = "Degraded".into();
+        let mut stale = ready_status();
+        stale["observedGeneration"] = 2.into();
+        let mut never_connected = ready_status();
+        never_connected
+            .as_object_mut()
+            .unwrap()
+            .remove("resolvedCredentialVersion");
+        let mut unobserved = ready_status();
+        unobserved
+            .as_object_mut()
+            .unwrap()
+            .remove("observedGeneration");
+        for (why, status) in [
+            ("not Ready", not_ready),
+            ("spec changed since", stale),
+            ("no credential version recorded", never_connected),
+            ("no observedGeneration", unobserved),
+            ("no status", serde_json::json!({})),
+        ] {
+            assert_eq!(
+                connect_evidence(&repo_connected(status, 3, false)),
+                ConnectEvidence::None,
+                "{why}"
+            );
+        }
+        // A suspended repository stamps observedGeneration without connecting.
+        assert_eq!(
+            connect_evidence(&repo_connected(ready_status(), 3, true)),
+            ConnectEvidence::None
+        );
+
+        // An undated or False Ready condition gives evidence with no time.
+        let mut undated = ready_status();
+        undated["conditions"] = serde_json::json!([]);
+        assert_eq!(
+            connect_evidence(&repo_connected(undated, 3, false)),
+            ConnectEvidence::Connected { ready_since: None }
+        );
     }
 
     #[test]
@@ -2588,7 +3692,7 @@ mod tests {
         let e = kube::Error::SerdeError(
             serde_json::from_str::<SnapshotPhase>("not-json").expect_err("decode error"),
         );
-        let Outcome::Fail { what, fix, .. } = warn_for("list", "snapshots", &e) else {
+        let Outcome::Fail { what, fix, .. } = degraded_for("list", "snapshots", None, &e) else {
             panic!("a decode failure must be a Fail");
         };
         assert!(what.contains("cannot decode the snapshots"), "{what}");
@@ -2644,6 +3748,36 @@ mod tests {
             }),
             serde_json::json!({ "phase": phase, "conditions": conditions }),
         )
+    }
+
+    /// #813: an old populator `Restore` caught by an outage is not "stuck for
+    /// months". Its wait is measured from when it began; a wait that itself
+    /// outlasts the threshold is still reported.
+    #[test]
+    fn a_restore_waiting_on_its_repository_is_aged_from_when_the_wait_began() {
+        let waiting = |reason: &str, since_minutes: i64| {
+            let mut ready = condition("Ready", "False", reason, "waiting");
+            ready["lastTransitionTime"] = ago(since_minutes).into();
+            // Created 90 days ago: a restore-on-create populator kept in Git.
+            restore_at("Pending", 90 * 24 * 60, vec![ready])
+        };
+        for reason in ["RepositoryNotReady", "AwaitingRepositoryRetry"] {
+            assert_eq!(
+                restore_stuck(&waiting(reason, 5), now(), hour()),
+                None,
+                "{reason}: five minutes into an outage is not stuck"
+            );
+            assert_eq!(
+                restore_stuck(&waiting(reason, 120), now(), hour()),
+                Some(StuckKind::Overdue),
+                "{reason}: two hours of waiting is worth reporting"
+            );
+        }
+        // Any other Pending restore is aged from creation, as before.
+        assert_eq!(
+            restore_stuck(&waiting("WaitingForSnapshot", 5), now(), hour()),
+            Some(StuckKind::Overdue)
+        );
     }
 
     fn restore_at(phase: &str, age_minutes: i64, conditions: Vec<serde_json::Value>) -> Restore {
@@ -2856,7 +3990,7 @@ mod tests {
 
     #[test]
     fn missing_repo_listing_skips_ref_checks_but_keeps_the_rest() {
-        // Repos unlistable (RBAC): the resolve arm is skipped — no false Fail —
+        // Repos unlistable (not permitted): the resolve arm is skipped — no false Fail —
         // while a suspended replication still warns.
         let items = [replication(
             serde_json::json!({ "suspend": true }),
@@ -3854,15 +4988,14 @@ mod tests {
     // --- per-kind list degradation ------------------------------------------
 
     fn forbidden(resource: &str) -> Outcome {
-        warn_for(
-            "list",
-            resource,
-            &kube::Error::Api(
-                kube::core::Status::failure("forbidden", "Forbidden")
-                    .with_code(403)
-                    .boxed(),
-            ),
-        )
+        degraded_for("list", resource, None, &forbidden_error())
+    }
+
+    /// What `work_checks` does with a verdict: fold the degradations, then
+    /// apply the Pass + denial rule.
+    fn merged(base: Outcome, w: &Work) -> CheckResult {
+        let (outcome, denied) = merge_degradation(base, &w.degraded);
+        CheckResult::with_denials(DoctorCheck::NoStuckWork, outcome, Vec::new(), denied)
     }
 
     #[test]
@@ -3875,46 +5008,594 @@ mod tests {
             vec![],
         );
         w.degraded.push(forbidden("snapshotschedules"));
-        let (what, ..) = fail_parts(&merge_degradation(
+        let result = merged(
             check_stuck(&w, std::time::Duration::from_secs(3600), now()),
-            &w.degraded,
-        ));
+            &w,
+        );
+        let (what, ..) = fail_parts(&result.outcome);
         assert!(what.contains("snapshot media/nightly-1"), "{what}");
         assert!(what.contains("MoverPermitted=False"), "{what}");
+        assert_eq!(
+            result.denied,
+            vec![Denial::new("list", "snapshotschedules", None)],
+            "the refused listing must be named alongside the finding"
+        );
         assert!(
-            what.contains("grant `list` on `snapshotschedules`"),
-            "the degradation must be named alongside the finding: {what}"
+            !what.contains("snapshotschedules"),
+            "a refusal travels as a denial, not as words in the finding: {what}"
         );
     }
 
+    /// A kind nobody could read is not a kind anybody verified: a clean result
+    /// over a refused listing is NotPermitted, never a Pass (and no longer a
+    /// Warn — it says nothing about the cluster).
     #[test]
-    fn a_degraded_listing_with_no_findings_warns() {
+    fn a_refused_listing_with_no_findings_is_not_permitted() {
         let mut w = work(vec![snap_at("Pending", 1, vec![])], vec![]);
         w.degraded.push(forbidden("snapshotschedules"));
-        let Outcome::Warn(msg) = merge_degradation(
+        let result = merged(
             check_stuck(&w, std::time::Duration::from_secs(3600), now()),
-            &w.degraded,
-        ) else {
-            panic!("an RBAC gap with nothing else found must warn");
+            &w,
+        );
+        let Outcome::NotPermitted(denied) = &result.outcome else {
+            panic!("a refused listing with nothing else found must be NotPermitted: {result:?}");
         };
-        assert!(msg.contains("snapshotschedules"), "{msg}");
+        assert_eq!(denied, &[Denial::new("list", "snapshotschedules", None)]);
+        assert_eq!(&result.denied, denied);
+    }
+
+    /// A listing that failed for another reason still warns, and a refusal
+    /// beside it rides along as a denial.
+    #[test]
+    fn an_unreachable_listing_with_no_findings_still_warns() {
+        let mut w = work(vec![], vec![]);
+        w.degraded.push(degraded_for(
+            "list",
+            "restores",
+            None,
+            &api_error(500, "InternalError", "etcd timeout"),
+        ));
+        w.degraded.push(forbidden("snapshotschedules"));
+        let result = merged(
+            check_stuck(&w, std::time::Duration::from_secs(3600), now()),
+            &w,
+        );
+        let Outcome::Warn(msg) = &result.outcome else {
+            panic!("an unreachable listing must warn: {result:?}");
+        };
+        assert_eq!(msg, "cannot list restores: 500 InternalError: etcd timeout");
+        assert_eq!(
+            result.denied,
+            vec![Denial::new("list", "snapshotschedules", None)]
+        );
+    }
+
+    /// The same rule end to end through `work_checks`, for both work checks.
+    #[test]
+    fn work_checks_report_a_refused_listing_as_not_permitted() {
+        let mut w = work(vec![], vec![]);
+        w.degraded.push(forbidden("snapshotschedules"));
+        let rows = work_checks(&w, &params_for(None), now());
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            assert_eq!(row.outcome.severity(), Severity::NotPermitted, "{row:?}");
+            assert_eq!(
+                row.denied,
+                vec![Denial::new("list", "snapshotschedules", None)]
+            );
+        }
+    }
+
+    #[test]
+    fn credentials_follow_an_unlistable_repository_kind() {
+        let refused = forbidden("repositories");
+        let Outcome::NotPermitted(denied) = credentials_without_repos(&refused) else {
+            panic!("refused repositories make the credentials check not permitted");
+        };
+        assert_eq!(denied, vec![Denial::new("list", "repositories", None)]);
+        let Outcome::Warn(msg) = credentials_without_repos(&Outcome::Warn("x".into())) else {
+            panic!("any other reason is a skip");
+        };
+        assert_eq!(msg, "skipped (repositories not listable)");
+    }
+
+    // --- which Secret the controller's connect proves --------------------------
+
+    /// An S3 `ClusterRepository`, Ready on a recorded connect: the password
+    /// Secret in `password_ns` (absent = no namespace on the reference), the
+    /// backend-auth Secret `s3-keys` in `auth_ns`.
+    fn s3_cluster_repo(password_ns: Option<&str>, auth_ns: Option<&str>) -> RepoSummary {
+        let mut password = serde_json::json!({ "name": "kopia-pw", "key": "KOPIA_PASSWORD" });
+        if let Some(ns) = password_ns {
+            password["namespace"] = ns.into();
+        }
+        let mut auth = serde_json::json!({ "name": "s3-keys" });
+        if let Some(ns) = auth_ns {
+            auth["namespace"] = ns.into();
+        }
+        let repo: ClusterRepository = serde_json::from_value(serde_json::json!({
+            "apiVersion": kopiur_api::consts::API_VERSION,
+            "kind": "ClusterRepository",
+            "metadata": { "name": "ragnar", "generation": 3 },
+            "spec": {
+                "backend": { "s3": { "bucket": "backups", "auth": { "secretRef": auth } } },
+                "encryption": { "passwordSecretRef": password },
+                "allowedNamespaces": { "all": true }
+            },
+            "status": ready_status(),
+        }))
+        .expect("cluster repository fixture");
+        summarize_cluster_repository(&repo)
+    }
+
+    /// A namespaced S3 `Repository` in `media`, Ready on a recorded connect.
+    fn s3_repo() -> RepoSummary {
+        let repo: Repository = serde_json::from_value(serde_json::json!({
+            "apiVersion": kopiur_api::consts::API_VERSION,
+            "kind": "Repository",
+            "metadata": { "name": "nas", "namespace": "media", "generation": 3 },
+            "spec": {
+                "backend": { "s3": { "bucket": "backups", "auth": { "secretRef": { "name": "s3-keys" } } } },
+                "encryption": { "passwordSecretRef": { "name": "kopia-pw", "key": "KOPIA_PASSWORD" } }
+            },
+            "status": ready_status(),
+        }))
+        .expect("repository fixture");
+        summarize_repository(&repo)
+    }
+
+    fn target(
+        namespace: Option<&str>,
+        name: &str,
+        role: SecretRole,
+        evidence: ConnectEvidence,
+    ) -> CredentialTarget {
+        CredentialTarget {
+            namespace: namespace.map(str::to_string),
+            name: name.to_string(),
+            role,
+            evidence,
+        }
+    }
+
+    #[test]
+    fn secret_evidence_needs_the_secret_to_be_the_one_the_connect_loaded() {
+        assert_eq!(
+            secret_evidence(covered(), Some("media"), Some("media")),
+            covered()
+        );
+        assert_eq!(
+            secret_evidence(covered(), Some("vault"), Some("media")),
+            ConnectEvidence::None,
+            "a Secret of the same name in another namespace is another object"
+        );
+        assert_eq!(
+            secret_evidence(covered(), None, Some("media")),
+            ConnectEvidence::None
+        );
+        assert_eq!(
+            secret_evidence(covered(), Some("media"), None),
+            ConnectEvidence::None
+        );
+        assert_eq!(
+            secret_evidence(covered(), None, None),
+            ConnectEvidence::None
+        );
+        assert_eq!(
+            secret_evidence(ConnectEvidence::None, Some("media"), Some("media")),
+            ConnectEvidence::None,
+            "no repository evidence, nothing to pass on"
+        );
+    }
+
+    /// A namespaced Repository's mover Job loads both Secrets from the
+    /// repository's namespace: both are covered.
+    #[test]
+    fn a_namespaced_repository_covers_both_of_its_secrets() {
+        assert_eq!(
+            credential_targets(&s3_repo(), None),
+            vec![
+                target(Some("media"), "kopia-pw", SecretRole::Password, covered()),
+                target(Some("media"), "s3-keys", SecretRole::BackendAuth, covered()),
+            ]
+        );
+    }
+
+    /// The issue reporter's shape: an S3 ClusterRepository with both Secrets
+    /// in the operator's namespace. The bootstrap Job ran there and loaded
+    /// both: both are covered.
+    #[test]
+    fn a_cluster_repository_covers_an_auth_secret_in_the_password_secrets_namespace() {
+        let repo = s3_cluster_repo(Some("kopiur-system"), Some("kopiur-system"));
+        assert_eq!(
+            connect_namespace(&repo, None).as_deref(),
+            Some("kopiur-system")
+        );
+        assert_eq!(
+            credential_targets(&repo, None),
+            vec![
+                target(
+                    Some("kopiur-system"),
+                    "kopia-pw",
+                    SecretRole::Password,
+                    covered()
+                ),
+                target(
+                    Some("kopiur-system"),
+                    "s3-keys",
+                    SecretRole::BackendAuth,
+                    covered()
+                ),
+            ]
+        );
+    }
+
+    /// The bootstrap loads the auth Secret by name from the PASSWORD Secret's
+    /// namespace, whatever the auth reference says. So an auth reference naming
+    /// another namespace points at an object no connect loaded: not covered.
+    #[test]
+    fn a_cluster_repository_does_not_cover_an_auth_secret_in_another_namespace() {
+        let repo = s3_cluster_repo(Some("kopiur-system"), Some("vault"));
+        assert_eq!(
+            credential_targets(&repo, None),
+            vec![
+                target(
+                    Some("kopiur-system"),
+                    "kopia-pw",
+                    SecretRole::Password,
+                    covered()
+                ),
+                target(
+                    Some("vault"),
+                    "s3-keys",
+                    SecretRole::BackendAuth,
+                    ConnectEvidence::None
+                ),
+            ]
+        );
+    }
+
+    /// An in-process filesystem repository has one Secret, the password, and
+    /// the controller read it itself.
+    #[test]
+    fn an_in_process_filesystem_repository_has_only_its_password_secret() {
+        let repo = repo_connected(ready_status(), 3, false);
+        assert!(connects_in_process(&repo.backend));
+        assert_eq!(
+            credential_targets(&repo, None),
+            vec![target(
+                Some("media"),
+                "creds",
+                SecretRole::Password,
+                covered()
+            )]
+        );
+        // With a volume it bootstraps in a mover Job instead.
+        assert!(!connects_in_process(&s3_repo().backend));
+    }
+
+    /// A ClusterRepository password reference with no namespace is read from
+    /// the operator's namespace, as the controller does. Doctor used to fail
+    /// it outright on a working repository.
+    #[test]
+    fn a_cluster_password_reference_without_a_namespace_defaults_to_the_operators() {
+        let repo = s3_cluster_repo(None, Some("kopiur-system"));
+        assert_eq!(
+            credential_targets(&repo, Some("kopiur-system")),
+            vec![
+                target(
+                    Some("kopiur-system"),
+                    "kopia-pw",
+                    SecretRole::Password,
+                    covered()
+                ),
+                target(
+                    Some("kopiur-system"),
+                    "s3-keys",
+                    SecretRole::BackendAuth,
+                    covered()
+                ),
+            ]
+        );
+        // The operator's namespace is not known: no namespace, and no evidence.
+        let unknown = credential_targets(&repo, None);
+        assert_eq!(
+            unknown[0],
+            target(
+                None,
+                "kopia-pw",
+                SecretRole::Password,
+                ConnectEvidence::None
+            )
+        );
+        assert_eq!(unknown[1].evidence, ConnectEvidence::None);
+
+        // A backend-auth reference has no such default in the controller, so
+        // doctor gives it none either.
+        let no_auth_ns = credential_targets(
+            &s3_cluster_repo(Some("kopiur-system"), None),
+            Some("kopiur-system"),
+        );
+        assert_eq!(
+            no_auth_ns[1],
+            target(
+                None,
+                "s3-keys",
+                SecretRole::BackendAuth,
+                ConnectEvidence::None
+            )
+        );
+    }
+
+    // --- against a mock apiserver ----------------------------------------------
+
+    /// #798, the reporter's case end to end: an S3 ClusterRepository, both
+    /// Secret reads refused, the repository Ready on a recorded mover connect.
+    #[tokio::test]
+    async fn a_cluster_repository_with_refused_secrets_passes_on_the_mover_connect() {
+        let log = crate::testutil::RequestLog::default();
+        let ctx = mock_ctx(secrets_refused(log.clone()));
+        let repo = s3_cluster_repo(Some("kopiur-system"), Some("kopiur-system"));
+        let result = check_credentials(&ctx, &[repo], Some("kopiur-system")).await;
+        assert_eq!(
+            log.lock().unwrap().as_slice(),
+            [
+                "GET /api/v1/namespaces/kopiur-system/secrets/kopia-pw",
+                "GET /api/v1/namespaces/kopiur-system/secrets/s3-keys",
+            ]
+        );
+        assert!(matches!(result.outcome, Outcome::Pass), "{result:?}");
+        assert_eq!(
+            result.denied,
+            vec![Denial::new("get", "secrets", Some("kopiur-system"))]
+        );
+        assert_eq!(
+            result.note.as_deref(),
+            Some("2 Secrets are not readable by you; the controller connected with each")
+        );
+    }
+
+    /// The same repository with its auth Secret referenced in another
+    /// namespace: the connect did not load that object, so the check is not
+    /// permitted and names only that Secret.
+    #[tokio::test]
+    async fn an_auth_secret_in_another_namespace_stays_not_permitted_and_is_named() {
+        let ctx = mock_ctx(secrets_refused(crate::testutil::RequestLog::default()));
+        let repo = s3_cluster_repo(Some("kopiur-system"), Some("vault"));
+        let result = check_credentials(&ctx, &[repo], Some("kopiur-system")).await;
+        let Outcome::NotPermitted(denied) = &result.outcome else {
+            panic!("an unproven auth Secret must be NotPermitted: {result:?}");
+        };
+        assert_eq!(
+            denied,
+            &[
+                Denial::new("get", "secrets", Some("kopiur-system")),
+                Denial::new("get", "secrets", Some("vault")),
+            ],
+            "both reads were refused, and both are listed"
+        );
+        assert_eq!(
+            result.note.as_deref(),
+            Some("Secret vault/s3-keys was not checked"),
+            "only the Secret no connect vouches for is named"
+        );
+    }
+
+    /// The CLI does not know where the operator runs. When a ClusterRepository
+    /// password reference needs the default, doctor finds the controller
+    /// Deployment's namespace — and makes no such request when nothing needs it.
+    #[tokio::test]
+    async fn the_operator_namespace_is_looked_up_only_when_a_reference_needs_it() {
+        let deployments = |log: crate::testutil::RequestLog| {
+            crate::testutil::mock_client(log, |_method, path| {
+                assert!(
+                    path.ends_with("/deployments"),
+                    "unexpected request to {path}"
+                );
+                (
+                    http::StatusCode::OK,
+                    serde_json::json!({
+                        "kind": "DeploymentList", "apiVersion": "apps/v1", "metadata": {},
+                        "items": [{ "metadata": { "name": "kopiur-controller", "namespace": "backups" } }]
+                    }),
+                )
+            })
+        };
+        let log = crate::testutil::RequestLog::default();
+        let ctx = mock_ctx(deployments(log.clone()));
+        let needs_it = [s3_cluster_repo(None, Some("backups"))];
+        assert_eq!(
+            operator_namespace(&ctx, None, &needs_it).await.as_deref(),
+            Some("backups")
+        );
+        assert_eq!(log.lock().unwrap().len(), 1);
+
+        let log = crate::testutil::RequestLog::default();
+        let ctx = mock_ctx(deployments(log.clone()));
+        let explicit = [
+            s3_cluster_repo(Some("kopiur-system"), Some("kopiur-system")),
+            s3_repo(),
+        ];
+        assert_eq!(operator_namespace(&ctx, None, &explicit).await, None);
+        assert_eq!(
+            operator_namespace(&ctx, Some("kopiur-system"), &needs_it)
+                .await
+                .as_deref(),
+            Some("kopiur-system"),
+            "a caller that knows is believed"
+        );
+        assert!(
+            log.lock().unwrap().is_empty(),
+            "no lookup when none is needed"
+        );
+    }
+
+    fn mock_ctx(client: kube::Client) -> OpsCtx {
+        OpsCtx {
+            client,
+            namespace: "kopiur-system".to_string(),
+            scope: Scope::All,
+            field_manager: "kopiur-test".to_string(),
+        }
+    }
+
+    /// A client whose every Secret read is refused, as the console's
+    /// impersonated users are.
+    fn secrets_refused(log: crate::testutil::RequestLog) -> kube::Client {
+        crate::testutil::mock_client(log, |_method, path| {
+            if path.contains("/secrets/") {
+                crate::testutil::forbidden_status("secrets \"creds\" is forbidden")
+            } else {
+                (http::StatusCode::OK, serde_json::json!({ "items": [] }))
+            }
+        })
+    }
+
+    /// #798, the credentials half: the Secret GET is refused, the repository
+    /// is Ready on a connect the controller made with that Secret. A Pass that
+    /// still says the read was denied.
+    #[tokio::test]
+    async fn a_refused_secret_read_on_a_connected_repository_passes_with_a_note() {
+        let log = crate::testutil::RequestLog::default();
+        let ctx = mock_ctx(secrets_refused(log.clone()));
+        let result =
+            check_credentials(&ctx, &[repo_connected(ready_status(), 3, false)], None).await;
+        assert_eq!(
+            log.lock().unwrap().as_slice(),
+            ["GET /api/v1/namespaces/media/secrets/creds"],
+            "one presence read per referenced Secret"
+        );
+        assert!(matches!(result.outcome, Outcome::Pass), "{result:?}");
+        assert_eq!(result.denied, vec![secrets_denial()]);
+        let note = result.note.expect("a covered denial carries a note");
+        assert!(
+            note.starts_with("Secret media/creds is not readable by you"),
+            "{note}"
+        );
+        assert!(!note.contains("Status {"), "{note}");
+    }
+
+    /// The same refusal on a repository the controller has not connected to
+    /// proves nothing: NotPermitted, in plain words.
+    #[tokio::test]
+    async fn a_refused_secret_read_on_an_unconnected_repository_is_not_permitted() {
+        let ctx = mock_ctx(secrets_refused(crate::testutil::RequestLog::default()));
+        let mut pending = ready_status();
+        pending["phase"] = "Pending".into();
+        let result = check_credentials(&ctx, &[repo_connected(pending, 3, false)], None).await;
+        let Outcome::NotPermitted(denied) = &result.outcome else {
+            panic!("no evidence must be NotPermitted: {result:?}");
+        };
+        assert_eq!(denied, &[secrets_denial()]);
+        assert_eq!(
+            result.note.as_deref(),
+            Some("Secret media/creds was not checked")
+        );
+        let json = serde_json::to_string(&result).unwrap();
+        assert!(!json.contains("Status {"), "{json}");
+    }
+
+    /// #798, the webhook half: the dry-run create is refused.
+    #[tokio::test]
+    async fn a_refused_dry_run_create_is_not_permitted() {
+        let log = crate::testutil::RequestLog::default();
+        let client = crate::testutil::mock_client(log.clone(), |method, _path| {
+            assert_eq!(method, http::Method::POST, "the probe is one create");
+            crate::testutil::forbidden_status(
+                "snapshotpolicies.kopiur.home-operations.com is forbidden: User \
+                 \"kopiur-ui-anonymous\" cannot create resource \"snapshotpolicies\"",
+            )
+        });
+        let outcome = check_webhook_admission(&mock_ctx(client), true).await;
+        let Outcome::NotPermitted(denied) = outcome else {
+            panic!("a refused probe must be NotPermitted: {outcome:?}");
+        };
+        assert_eq!(
+            denied,
+            vec![Denial::new(
+                "create",
+                "snapshotpolicies",
+                Some("kopiur-system")
+            )]
+        );
+        let sent = log.lock().unwrap().join("\n");
+        assert!(
+            sent.contains("/namespaces/kopiur-system/snapshotpolicies"),
+            "{sent}"
+        );
+        assert!(
+            sent.contains("dryRun=All"),
+            "the probe must never persist: {sent}"
+        );
+    }
+
+    /// The ratchet for #798: no check marks a denial in its words, so no
+    /// renderer can be tempted to look for one. Every non-test line of Rust in
+    /// the workspace is free of the old marker.
+    #[test]
+    fn no_rust_source_carries_the_old_permission_marker() {
+        fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("read a source directory") {
+                let path = entry.expect("read a directory entry").path();
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or_default();
+                if path.is_dir() {
+                    // Build output, the SPA's dependencies, and test-only trees.
+                    if !matches!(name, "target" | "node_modules" | "tests") {
+                        rust_files(&path, out);
+                    }
+                } else if name.ends_with(".rs") && name != "tests.rs" {
+                    out.push(path);
+                }
+            }
+        }
+        // Spelled in two halves so this test is not its own offender.
+        let marker = format!("({})", "RBAC");
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates/ops has a parent");
+        let mut files = Vec::new();
+        rust_files(crates, &mut files);
+        assert!(
+            files.len() > 50,
+            "the walk found the workspace: {}",
+            files.len()
+        );
+        let mut offenders = Vec::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file).expect("read a source file");
+            // Everything from the test module on is test code.
+            let shipped = text.split("#[cfg(test)]\nmod ").next().unwrap_or_default();
+            if shipped.contains(&marker) {
+                offenders.push(file.display().to_string());
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "a permission denial is `Outcome::NotPermitted` with a typed `Denial`, never a \
+             marker in a message. Offenders: {offenders:?}"
+        );
     }
 
     #[test]
     fn an_undecodable_kind_escalates_a_clean_check_to_fail() {
         // A kind nobody could decode is not a kind anybody verified.
         let mut w = work(vec![], vec![]);
-        w.degraded.push(warn_for(
+        w.degraded.push(degraded_for(
             "list",
             "snapshots",
+            None,
             &kube::Error::SerdeError(
                 serde_json::from_str::<SnapshotPhase>("not-json").expect_err("decode error"),
             ),
         ));
-        let (what, _, fix) = fail_parts(&merge_degradation(
+        let result = merged(
             check_stuck(&w, std::time::Duration::from_secs(3600), now()),
-            &w.degraded,
-        ));
+            &w,
+        );
+        let (what, _, fix) = fail_parts(&result.outcome);
         assert!(what.contains("cannot decode the snapshots"), "{what}");
         assert!(fix.contains("upgrade the plugin"), "{fix}");
     }

@@ -17,11 +17,11 @@
 use axum::extract::State;
 use axum::{Json, Router, routing::get};
 
-use kopiur_api::Restore;
 use kopiur_api::restore::ResolutionOutcome;
+use kopiur_api::{Restore, RestorePhase};
 use kopiur_ui_model::views::{
-    RestoreClaimView, RestoreDetail, RestoreRow, RestoreSourceView, RestoreTargetView,
-    SnapshotRefView,
+    RestoreClaimView, RestoreDetail, RestoreRetryView, RestoreRow, RestoreSourceView,
+    RestoreTargetView, SnapshotRefView,
 };
 
 use crate::AppState;
@@ -111,11 +111,43 @@ pub fn view_detail(r: &Restore) -> RestoreDetail {
             }),
         conditions: conditions_view(status.map(|s| s.conditions.as_slice()).unwrap_or_default()),
         failure: status.and_then(|s| s.failure.as_ref()).map(failure_view),
+        retry: status.and_then(retry_view),
         log_tail: status
             .and_then(|s| s.log_tail.as_deref())
             .map(|t| t.lines().map(redact_text).collect())
             .unwrap_or_default(),
     }
+}
+
+/// **Pure.** The retry record of a direct restore that has failed to reach its
+/// repository at least once. A record with no counted failure is only the
+/// "armed at launch" marker, which is not something to show.
+///
+/// A `Failed` restore has stopped retrying: it is final whatever its record
+/// still says, so it never reports a next attempt.
+fn retry_view(status: &kopiur_api::RestoreStatus) -> Option<RestoreRetryView> {
+    let retry = status.retry.as_ref().filter(|r| r.attempts > 0)?;
+    let stopped = match status.phase.as_ref() {
+        Some(RestorePhase::Failed) => true,
+        Some(
+            RestorePhase::Pending
+            | RestorePhase::Resolving
+            | RestorePhase::Restoring
+            | RestorePhase::Completed
+            | RestorePhase::Unknown(_),
+        )
+        | None => false,
+    };
+    Some(RestoreRetryView {
+        attempts: retry.attempts,
+        stopped,
+        next_attempt_at: retry.next_attempt_at.clone().filter(|_| !stopped),
+        last_failure: retry
+            .last_failure
+            .as_ref()
+            .map(|f| redact_text(&f.message))
+            .filter(|m| !m.is_empty()),
+    })
 }
 
 /// **Pure.** The display string for a pinned resolution outcome. Exhaustive, so
@@ -396,6 +428,73 @@ status:
         assert_eq!(source.resolution.as_deref(), Some("NoSnapshot"));
         assert!(source.snapshot.is_none(), "there was nothing to point at");
         assert!(source.identity.is_none());
+    }
+
+    /// #813: a direct restore waiting to run again after a repository outage
+    /// says how many attempts failed and when the next one is. The `attempts: 0`
+    /// record written at launch is bookkeeping, not something to show.
+    #[test]
+    fn a_restore_waiting_to_retry_reports_its_attempts_and_next_time() {
+        let restore = |retry: &str| -> Restore {
+            from_yaml(&format!(
+                r#"
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Restore
+metadata: {{ name: back, namespace: media }}
+spec:
+  source: {{ snapshotRef: {{ name: nightly-1 }} }}
+  target: {{ pvcRef: {{ name: data }} }}
+status:
+  phase: Pending
+  retry: {retry}
+"#
+            ))
+        };
+        let waiting = view_detail(&restore(
+            "{ attempts: 2, nextAttemptAt: \"2026-12-01T00:01:00Z\", \
+             lastFailure: { class: RepositoryUnavailable, message: repository backend is unreachable } }",
+        ));
+        let retry = waiting.retry.expect("a counted failure is shown");
+        assert_eq!(retry.attempts, 2);
+        assert_eq!(
+            retry.next_attempt_at.as_deref(),
+            Some("2026-12-01T00:01:00Z")
+        );
+        assert_eq!(
+            retry.last_failure.as_deref(),
+            Some("repository backend is unreachable")
+        );
+        assert!(view_detail(&restore("{ attempts: 0 }")).retry.is_none());
+        assert!(!retry.stopped, "it is waiting, so another attempt will run");
+    }
+
+    /// Greptile P2 on #815: a restore that gave up must not show a next attempt.
+    /// The controller stores the exhausted record without `nextAttemptAt`, and
+    /// the drawer used to render that as "due now".
+    #[test]
+    fn a_restore_that_stopped_retrying_never_reports_a_next_attempt() {
+        let r: Restore = from_yaml(
+            r#"
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Restore
+metadata: { name: back, namespace: media }
+spec:
+  source: { snapshotRef: { name: nightly-1 } }
+  target: { pvcRef: { name: data } }
+status:
+  phase: Failed
+  retry: { attempts: 1, nextAttemptAt: "2026-12-01T00:01:00Z" }
+"#,
+        );
+        let retry = view_detail(&r)
+            .retry
+            .expect("the failed attempt is still shown");
+        assert!(retry.stopped);
+        assert_eq!(
+            retry.next_attempt_at, None,
+            "even a stale stamp is not shown"
+        );
+        assert_eq!(retry.attempts, 1);
     }
 
     /// Same rule as the snapshot detail: kopia's own text reaches the browser

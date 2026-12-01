@@ -3275,6 +3275,80 @@ fn staged_teardown_proceeds_on_terminal_or_absent_job() {
     assert!(staged_teardown_ready(None), "absent Job → reap");
 }
 
+// #784: a `Retry` from the staged-source cleanup must reach the requeue of
+// every arm that used to drop it, and must change nothing when there is none.
+#[test]
+fn a_stage_retry_replaces_the_arms_action_and_a_complete_cleanup_keeps_it() {
+    for action in [
+        Action::await_change(),
+        Action::requeue(Duration::from_secs(120)),
+    ] {
+        assert_eq!(
+            with_stage_retry(action.clone(), io::StageCleanup::Complete),
+            action
+        );
+        assert_eq!(
+            with_stage_retry(action, io::StageCleanup::Retry),
+            Action::requeue(STAGE_CLEANUP_RETRY)
+        );
+    }
+}
+
+// #784: a Snapshot deleted mid-run still has a live in-namespace Job, which
+// replaces the pod the cleanup deletes. Only that Job is deleted: a finished
+// one starts nothing, and one this Snapshot does not own is not ours to touch.
+#[test]
+fn only_a_live_job_of_this_snapshot_is_deleted_before_the_stage_cleanup() {
+    use k8s_openapi::api::batch::v1::JobStatus;
+    let owned_by = |uid: &str, status: Option<JobStatus>| {
+        let mut job = job_with_status(status);
+        job.metadata.owner_references = Some(vec![OwnerReference {
+            kind: "Snapshot".into(),
+            name: "nightly".into(),
+            uid: uid.into(),
+            ..Default::default()
+        }]);
+        job
+    };
+    let running = Some(JobStatus {
+        active: Some(1),
+        ..Default::default()
+    });
+    assert_eq!(staged_job_step(None, "uid-1"), StagedJobStep::Settled);
+    assert_eq!(
+        staged_job_step(Some(&owned_by("uid-1", running.clone())), "uid-1"),
+        StagedJobStep::Delete
+    );
+    assert_eq!(
+        staged_job_step(Some(&owned_by("uid-1", None)), "uid-1"),
+        StagedJobStep::Delete,
+        "a Job with no status yet is live"
+    );
+    assert_eq!(
+        staged_job_step(Some(&owned_by("uid-2", running.clone())), "uid-1"),
+        StagedJobStep::Leave
+    );
+    assert_eq!(
+        staged_job_step(Some(&job_with_status(running)), "uid-1"),
+        StagedJobStep::Leave,
+        "no owner reference is not ours"
+    );
+    for terminal in ["Complete", "Failed"] {
+        let finished = owned_by(
+            "uid-1",
+            Some(JobStatus {
+                conditions: Some(vec![job_condition(terminal, "True")]),
+                ..Default::default()
+            }),
+        );
+        assert_eq!(
+            staged_job_step(Some(&finished), "uid-1"),
+            StagedJobStep::Settled,
+            "{terminal}"
+        );
+    }
+}
+
 // The pin-Job lookup gate: never-pinned Snapshots (the overwhelmingly common
 // case) skip the per-heartbeat GET; anything that ever spawned a pin mover —
 // including one whose spec.pin was toggled back mid-flight — stays findable

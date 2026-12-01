@@ -36,6 +36,8 @@ The mental model: Kopiur separates the **repository** from the **work**. The rep
 
 A `Snapshot` will **not** spawn a mover Job while its repository is not `Ready`. You do not get a storm of pods that each only fail on `kopia repository connect`. That is the classic "volsync spins up jobs that can't do anything" problem after a NAS doesn't come back from a power loss. Instead, the backup holds in `Pending` with reason `RepositoryNotReady` and resumes automatically once the repository reconnects.
 
+A `Restore` is held the same way, and so is each new claim on a populator `Restore`. A restore that launched **before** Kopiur noticed the outage fails to connect, goes back to `Pending` and runs again once the repository is `Ready`; see [When the repository is unreachable](/restores/#when-the-repository-is-unreachable).
+
 ```console
 $ kubectl get snapshot <name> -n <ns> \
     -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'

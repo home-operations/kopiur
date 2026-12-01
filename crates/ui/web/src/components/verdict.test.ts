@@ -5,7 +5,7 @@ import { type VerdictInputs, overviewVerdict } from "./verdict";
 const quiet: VerdictInputs = {
   repositories: { failed: 0, degraded: 0, pending: 0, unknown: 0, suspended: 0, healthy: 3 },
   stalled: 0,
-  doctor: { pass: 10, warn: 0, rbac: 0, fail: 0, other: 0, total: 10 },
+  doctor: { pass: 10, warn: 0, notPermitted: 0, fail: 0, other: 0, total: 10 },
   unavailable: [],
 };
 
@@ -122,7 +122,7 @@ describe("overviewVerdict", () => {
     // off the screen, so there is nowhere to discover what it meant.
     const verdict = overviewVerdict({
       ...quiet,
-      doctor: { pass: 8, warn: 0, rbac: 2, fail: 0, other: 0, total: 10 },
+      doctor: { pass: 8, warn: 0, notPermitted: 2, fail: 0, other: 0, total: 10 },
     });
     expect(verdict.health).toBe("unknown");
     expect(verdict.text).toBe(
@@ -133,7 +133,7 @@ describe("overviewVerdict", () => {
   it("keeps a warning about the cluster distinct from one about the viewer", () => {
     const verdict = overviewVerdict({
       ...quiet,
-      doctor: { pass: 7, warn: 1, rbac: 2, fail: 0, other: 0, total: 10 },
+      doctor: { pass: 7, warn: 1, notPermitted: 2, fail: 0, other: 0, total: 10 },
     });
     expect(verdict.health).toBe("degraded");
     expect(verdict.text).toBe(
@@ -145,7 +145,7 @@ describe("overviewVerdict", () => {
     const verdict = overviewVerdict({
       ...quiet,
       stalled: 1,
-      doctor: { pass: 8, warn: 0, rbac: 1, fail: 0, other: 0, total: 10 },
+      doctor: { pass: 8, warn: 0, notPermitted: 1, fail: 0, other: 0, total: 10 },
     });
     expect(verdict.health).toBe("failed");
     expect(verdict.text).toBe(
@@ -212,7 +212,7 @@ describe("overviewVerdict", () => {
   it("names both a blocked check and a refused kind, each its own sentence", () => {
     const verdict = overviewVerdict({
       ...quiet,
-      doctor: { ...quiet.doctor, rbac: 1 },
+      doctor: { ...quiet.doctor, notPermitted: 1 },
       tallies: [{ kind: "restore", total: 0, byHealth: [], refused: true }],
     });
     expect(verdict.text).toBe(

@@ -1,0 +1,158 @@
+{
+  "credentialsNotPermitted": {
+    "check": "credentials-present",
+    "denied": [
+      {
+        "fix": "grant `get` on `secrets` in namespace media to run this check",
+        "namespace": "media",
+        "resource": "secrets",
+        "sentence": "you may not get secrets in namespace media",
+        "verb": "get"
+      }
+    ],
+    "note": "Secret media/nas-pw was not checked",
+    "objects": [],
+    "outcome": "NotPermitted",
+    "scope": "mixed",
+    "title": "credential secrets present"
+  },
+  "credentialsUnreadable": {
+    "check": "credentials-present",
+    "denied": [],
+    "objects": [],
+    "outcome": "Warn",
+    "scope": "mixed",
+    "title": "credential secrets present",
+    "what": "could not verify 1 secret(s): media/nas-pw: 500 InternalError: etcd timeout"
+  },
+  "report": {
+    "checks": [
+      {
+        "check": "crds-installed",
+        "denied": [],
+        "objects": [],
+        "outcome": "Pass",
+        "scope": "installation",
+        "title": "CRDs installed"
+      },
+      {
+        "check": "controller-running",
+        "denied": [],
+        "objects": [],
+        "outcome": "Pass",
+        "scope": "installation",
+        "title": "controller running"
+      },
+      {
+        "check": "webhook-running",
+        "denied": [],
+        "objects": [],
+        "outcome": "Pass",
+        "scope": "installation",
+        "title": "webhook running"
+      },
+      {
+        "check": "webhook-admits",
+        "denied": [
+          {
+            "fix": "grant `create` on `snapshotpolicies` in namespace kopiur-system to run this check",
+            "namespace": "kopiur-system",
+            "resource": "snapshotpolicies",
+            "sentence": "you may not create snapshotpolicies in namespace kopiur-system",
+            "verb": "create"
+          }
+        ],
+        "objects": [],
+        "outcome": "NotPermitted",
+        "scope": "installation",
+        "title": "webhook admission (live dry-run probe)"
+      },
+      {
+        "check": "repositories-ready",
+        "denied": [],
+        "objects": [],
+        "outcome": "Pass",
+        "scope": "mixed",
+        "title": "repositories ready"
+      },
+      {
+        "check": "credentials-present",
+        "denied": [
+          {
+            "fix": "grant `get` on `secrets` in namespace media to run this check",
+            "namespace": "media",
+            "resource": "secrets",
+            "sentence": "you may not get secrets in namespace media",
+            "verb": "get"
+          }
+        ],
+        "note": "Secret media/nas-pw is not readable by you; the controller connected with it (Repository/nas Ready since 2026-11-08T15:00:00+00:00)",
+        "objects": [],
+        "outcome": "Pass",
+        "scope": "mixed",
+        "title": "credential secrets present"
+      },
+      {
+        "check": "snapshot-replications",
+        "denied": [],
+        "objects": [],
+        "outcome": "Pass",
+        "scope": "mixed",
+        "title": "snapshot replications healthy"
+      },
+      {
+        "check": "no-stuck-work",
+        "denied": [
+          {
+            "fix": "grant `list` on `snapshotschedules` to run this check",
+            "resource": "snapshotschedules",
+            "sentence": "you may not list snapshotschedules",
+            "verb": "list"
+          }
+        ],
+        "fix": "run the command in the condition message above (the operator's own diagnosis); the object then continues on its own",
+        "objects": [
+          {
+            "at": "2026-11-08T15:56:00+00:00",
+            "failing": true,
+            "fix": "run the command in the condition message above (the operator's own diagnosis); the object then continues on its own",
+            "kind": "snapshot",
+            "message": "blocked on MoverPermitted=False (PrivilegedMoverNotPermitted): the mover needs elevated privileges; run: kubectl annotate namespace media kopiur.home-operations.com/privileged-movers=true",
+            "name": "nightly-1",
+            "namespace": "media"
+          }
+        ],
+        "outcome": "Fail",
+        "scope": "namespace",
+        "title": "no blocked or stuck work",
+        "what": "snapshot media/nightly-1: blocked on MoverPermitted=False (PrivilegedMoverNotPermitted): the mover needs elevated privileges; run: kubectl annotate namespace media kopiur.home-operations.com/privileged-movers=true",
+        "why": "this block never self-heals; the object waits until someone acts"
+      },
+      {
+        "check": "recent-failures",
+        "denied": [
+          {
+            "fix": "grant `list` on `snapshotschedules` to run this check",
+            "resource": "snapshotschedules",
+            "sentence": "you may not list snapshotschedules",
+            "verb": "list"
+          }
+        ],
+        "objects": [],
+        "outcome": "NotPermitted",
+        "scope": "namespace",
+        "title": "no recent failed snapshots/restores"
+      },
+      {
+        "check": "recent-warnings",
+        "denied": [],
+        "objects": [],
+        "outcome": "Pass",
+        "scope": "namespace",
+        "title": "recent warning events"
+      }
+    ],
+    "exitCode": 1,
+    "ranAt": "2026-11-08T16:00:00Z"
+  }
+}

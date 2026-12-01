@@ -1,127 +1,114 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { DoctorCheckView } from "../api/types";
+import type { DoctorCheckView, DoctorOutcomeView } from "../api/types";
+import {
+  credentialsNotPermitted,
+  credentialsUnreadable,
+  serverCheck,
+  serverReport,
+} from "../testing/doctorFixture";
 import {
   DOCTOR_DEFAULTS,
   OVERVIEW_DOCTOR_CHECKS,
   doctorOutcomeLamp,
-  isRbacDegraded,
   summarizeDoctor,
 } from "./doctor";
 
-const check = (over: Partial<DoctorCheckView>): DoctorCheckView => ({
-  check: "crds-installed",
-  title: "CRDs installed",
-  outcome: "Pass",
-  // `installation` because that is what the CRD check actually reads; the
-  // server now states each check's scope rather than leaving the client to
-  // guess it. Spread last so a case can override it.
-  scope: "installation",
-  objects: [],
-  ...over,
-});
+/** An outcome a newer server might send that this bundle's union lacks. */
+const unheardOf = (word: string) => word as DoctorOutcomeView;
 
 describe("doctorOutcomeLamp", () => {
-  it("maps the three outcomes onto three distinct lamps, each with a word", () => {
+  it("maps the four outcomes onto four distinct lamps, each with a word", () => {
     expect(doctorOutcomeLamp("Pass")).toMatchObject({ key: "healthy", word: "Pass" });
     expect(doctorOutcomeLamp("Warn")).toMatchObject({ key: "degraded", word: "Warn" });
     expect(doctorOutcomeLamp("Fail")).toMatchObject({ key: "failed", word: "Fail" });
-    const icons = new Set(["Pass", "Warn", "Fail"].map((o) => doctorOutcomeLamp(o).icon));
-    expect(icons.size).toBe(3);
+    // Not a warning: the console does not know, because the viewer may not ask.
+    expect(doctorOutcomeLamp("NotPermitted")).toMatchObject({
+      key: "unknown",
+      word: "Not permitted",
+    });
+    const outcomes: DoctorOutcomeView[] = ["Pass", "Warn", "Fail", "NotPermitted"];
+    expect(new Set(outcomes.map((o) => doctorOutcomeLamp(o).icon)).size).toBe(4);
   });
 
   it("renders an outcome this bundle has never seen as unknown, never as a pass", () => {
-    // `outcome` is a String on the wire (ui-model doc: "stringly-typed on
-    // purpose"), so a default arm must not assume OK.
+    // `DoctorOutcomeView` has no fallback variant, and a newer server can
+    // still send a word this bundle lacks: the default arm must not assume OK.
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    expect(doctorOutcomeLamp("Skipped")).toMatchObject({ key: "unknown", word: "Skipped" });
-    expect(doctorOutcomeLamp("")).toMatchObject({ key: "unknown" });
-    expect(doctorOutcomeLamp("pass")).toMatchObject({ key: "unknown", word: "pass" });
+    expect(doctorOutcomeLamp(unheardOf("Skipped"))).toMatchObject({
+      key: "unknown",
+      word: "Skipped",
+    });
+    expect(doctorOutcomeLamp(unheardOf(""))).toMatchObject({ key: "unknown", word: "Unknown" });
+    expect(doctorOutcomeLamp(unheardOf("pass"))).toMatchObject({ key: "unknown", word: "pass" });
     warn.mockRestore();
   });
 });
 
-describe("isRbacDegraded", () => {
-  it("recognises a warning that doctor degraded for a missing grant", () => {
-    expect(
-      isRbacDegraded(
-        check({
-          outcome: "Warn",
-          what: "cannot list secrets (RBAC); grant `list` on `secrets` or run with a more privileged kubeconfig to enable this check",
-        }),
-      ),
-    ).toBe(true);
-    expect(
-      isRbacDegraded(
-        check({
-          outcome: "Warn",
-          what: "cannot dry-run create snapshotpolicies (RBAC); grant `create` (dryRun) to enable this check",
-        }),
-      ),
-    ).toBe(true);
-  });
-
-  it("leaves an ordinary warning and every failure alone", () => {
-    expect(isRbacDegraded(check({ outcome: "Warn", what: "skipped if not installed" }))).toBe(
-      false,
-    );
-    expect(isRbacDegraded(check({ outcome: "Fail", what: "cannot list secrets (RBAC)" }))).toBe(
-      false,
-    );
-    expect(isRbacDegraded(check({ outcome: "Pass" }))).toBe(false);
-  });
-});
-
 describe("summarizeDoctor", () => {
-  it("counts by outcome from the checks, not from the exit code", () => {
-    const summary = summarizeDoctor([
-      check({ outcome: "Pass" }),
-      check({ outcome: "Warn", what: "x" }),
-      check({ outcome: "Fail", what: "a", why: "b", fix: "c" }),
-      check({ outcome: "Fail", what: "d", why: "e", fix: "f" }),
-      check({ outcome: "Weird" }),
-    ]);
-    expect(summary).toEqual({ pass: 1, warn: 1, rbac: 0, fail: 2, other: 1, total: 5 });
+  it("counts the server's report by outcome, not from the exit code", () => {
+    // The console user's run: the probe and one listing are not permitted,
+    // the blocked Snapshot fails, and the rest pass — including
+    // `credentials-present`, which could not read the Secret but passes on
+    // the controller's connect.
+    expect(summarizeDoctor(serverReport.checks)).toEqual({
+      pass: 7,
+      warn: 0,
+      notPermitted: 2,
+      fail: 1,
+      other: 0,
+      total: 10,
+    });
   });
 
   it("counts a check the viewer may not run as a permission gap, never as a cluster warning", () => {
-    // A read-only viewer on a healthy cluster: every check that could run
-    // passed, and the two that warned did so only because the console asked
-    // as them and was refused. Counting those as `warn` tells the operator
-    // their cluster is degraded when what is actually short is their RBAC.
     const summary = summarizeDoctor([
-      check({ check: "crds-installed", outcome: "Pass" }),
-      check({ check: "controller-running", outcome: "Pass" }),
-      check({ check: "repositories-ready", outcome: "Pass" }),
-      check({ check: "no-stuck-work", outcome: "Pass" }),
-      check({
-        check: "webhook-admits",
-        outcome: "Warn",
-        what: "cannot dry-run create snapshotpolicies (RBAC); grant `create` (dryRun) on `snapshotpolicies` to enable this check",
-      }),
-      check({
-        check: "credentials-present",
-        outcome: "Warn",
-        what: "cannot list secrets (RBAC); grant `list` on `secrets` or run with a more privileged kubeconfig to enable this check",
-      }),
+      serverCheck("crds-installed"),
+      serverCheck("webhook-admits"),
+      credentialsNotPermitted,
     ]);
-    expect(summary).toEqual({ pass: 4, warn: 0, rbac: 2, fail: 0, other: 0, total: 6 });
+    expect(summary).toEqual({ pass: 1, warn: 0, notPermitted: 2, fail: 0, other: 0, total: 3 });
   });
 
-  it("still counts a warning about the cluster as a warning", () => {
-    const summary = summarizeDoctor([
-      check({
-        check: "recent-warnings",
-        outcome: "Warn",
-        what: "3 Warning events in the last hour",
-      }),
-      check({
-        check: "credentials-present",
-        outcome: "Warn",
-        what: "cannot list secrets (RBAC); grant `list` on `secrets`",
-      }),
-    ]);
-    expect(summary).toMatchObject({ warn: 1, rbac: 1, total: 2 });
+  it("reads the outcome and nothing else: a check's words never change its count", () => {
+    // A pass that carries a denial is a pass; a warning is a warning even
+    // when its sentence looks like a permission problem. The server decides
+    // which is which and says so in `outcome` (#798).
+    const noted = serverCheck("credentials-present");
+    expect(noted.denied).toHaveLength(1);
+    const lookalike: DoctorCheckView = {
+      ...credentialsUnreadable,
+      what: `${noted.denied[0]?.sentence ?? ""}; ${noted.denied[0]?.fix ?? ""}`,
+    };
+    expect(summarizeDoctor([noted, credentialsUnreadable, lookalike])).toMatchObject({
+      pass: 1,
+      warn: 2,
+      notPermitted: 0,
+    });
+  });
+
+  it("counts an outcome this bundle cannot read apart from everything else", () => {
+    const unread: DoctorCheckView = {
+      ...serverCheck("crds-installed"),
+      outcome: unheardOf("Weird"),
+    };
+    expect(summarizeDoctor([unread])).toMatchObject({ pass: 0, other: 1, total: 1 });
+  });
+});
+
+describe("the SPA never reads a doctor message to classify it", () => {
+  it("has no substring test on a check's words in the doctor components", async () => {
+    // The ratchet beside `no_rust_source_carries_the_old_permission_marker`
+    // (crates/ops): the server types a denial, so these files have no reason
+    // to search `what`, and the old marker has no reason to exist here.
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const marker = "(RBAC)";
+    for (const file of ["doctor.ts", "DoctorChecks.tsx"]) {
+      const source = readFileSync(join(process.cwd(), "src", "components", file), "utf8");
+      expect(source, file).not.toContain(marker);
+      expect(source, file).not.toMatch(/\.(includes|startsWith|endsWith|match|search)\(/);
+    }
   });
 });
 

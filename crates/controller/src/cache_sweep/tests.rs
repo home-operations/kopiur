@@ -338,6 +338,8 @@ struct World {
     predecessor: Option<serde_json::Value>,
     /// The kopiur-managed Jobs of every namespace.
     jobs: Vec<serde_json::Value>,
+    /// The PVs that a `VolumeAttachment` names.
+    attached: Vec<&'static str>,
 }
 
 const LONG_AGO: &str = "2020-01-01T00:00:00Z";
@@ -480,6 +482,22 @@ async fn one_pass(world: World) -> (CacheSweepOutcome, Vec<String>) {
                                 pod("mover-fresh", "replacement-uid"),
                             ],
                         )
+                    }
+                    ("GET", "/apis/storage.k8s.io/v1/volumeattachments") => {
+                        let items = world
+                            .attached
+                            .iter()
+                            .map(|pv| {
+                                serde_json::json!({
+                                    "metadata": { "name": format!("csi-{pv}") },
+                                    "spec": {
+                                        "attacher": "csi.example.com", "nodeName": "node-a",
+                                        "source": { "persistentVolumeName": pv },
+                                    },
+                                })
+                            })
+                            .collect();
+                        list("VolumeAttachmentList", items)
                     }
                     ("DELETE", p) if p.contains("/pods/") => ok(serde_json::json!({
                         "apiVersion": "v1", "kind": "Pod",
@@ -734,6 +752,54 @@ async fn the_finished_mover_pods_that_hold_a_claim_are_deleted_before_it() {
             .any(|l| l.starts_with("DELETE") && l.contains("/jobs/")),
         "the Job itself is kept: {log:?}"
     );
+}
+
+/// #784: the pods that held a claim are deleted in the pass that deletes the
+/// claim, and the volume is detached only after they are gone. A PV released
+/// before that makes the CSI provisioner log `VolumeFailedDelete`, so a bound
+/// claim whose PV a `VolumeAttachment` still names is kept for a later pass,
+/// with the start of the wait stamped on it. The attachment of another PV does
+/// not hold it.
+#[tokio::test]
+async fn a_retired_claim_waits_for_its_volume_to_detach() {
+    let mut bound = retired(predecessor_claim(), LONG_AGO);
+    bound["spec"] = serde_json::json!({ "volumeName": "pv-cache" });
+    let (outcome, log) = one_pass(World {
+        everywhere: vec![bound.clone()],
+        attached: vec!["pv-cache"],
+        ..World::default()
+    })
+    .await;
+    assert_eq!(outcome.retired, 0, "{log:?}");
+    assert!(with_method(&log, "DELETE").is_empty(), "{log:?}");
+    let patches = with_method(&log, "PATCH");
+    assert_eq!(patches.len(), 1, "{log:?}");
+    assert!(
+        patches[0].contains(PREDECESSOR)
+            && patches[0].contains(crate::consts::DETACH_WAIT_STARTED_ANNOTATION)
+            && patches[0].contains(r#""uid":"pvc-predecessor""#),
+        "the wait is stamped on the claim that was read: {}",
+        patches[0]
+    );
+
+    let (outcome, log) = one_pass(World {
+        everywhere: vec![bound.clone()],
+        attached: vec!["pv-other"],
+        ..World::default()
+    })
+    .await;
+    assert_eq!(outcome.retired, 1, "{log:?}");
+
+    // The wait is bounded: a claim stamped long ago goes even while attached.
+    bound["metadata"]["annotations"][crate::consts::DETACH_WAIT_STARTED_ANNOTATION] =
+        LONG_AGO.into();
+    let (outcome, log) = one_pass(World {
+        everywhere: vec![bound],
+        attached: vec!["pv-cache"],
+        ..World::default()
+    })
+    .await;
+    assert_eq!(outcome.retired, 1, "{log:?}");
 }
 
 /// Which Jobs keep a retired claim: only one that can still start a pod on it.

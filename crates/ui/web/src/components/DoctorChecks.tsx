@@ -7,7 +7,7 @@ import { EMPTY_CELL } from "../util/format";
 import { ColumnLedger } from "./ColumnLedger";
 import { Finding } from "./Finding";
 import { HealthBadge } from "./HealthBadge";
-import { doctorOutcomeLamp, isRbacDegraded } from "./doctor";
+import { doctorOutcomeLamp } from "./doctor";
 import type { SortValue } from "./tableColumns";
 import { DOCTOR_COLUMNS, type DoctorColumn } from "./listColumns";
 import { healthRank } from "./health";
@@ -17,9 +17,10 @@ import { healthRank } from "./health";
  * what the namespace scope does to that check, and the finding.
  *
  * Only a failure carries what / why / fix; a warning is one sentence and is
- * rendered as one. A warning doctor issued because the signed-in user lacks
- * a grant is marked as such — the console asked the cluster as that user
- * and was refused, so the check could not run, not the cluster is broken.
+ * rendered as one. A request the cluster refused the signed-in user arrives
+ * as data (`denied`), each entry with the server's own sentence and fix, and
+ * is shown on its own plate — nothing here reads a check's words to find out
+ * whether it was a permission problem (#798).
  */
 export interface DoctorChecksProps {
   checks: readonly DoctorCheckView[];
@@ -91,7 +92,9 @@ export function DoctorChecks({ checks, namespace }: DoctorChecksProps) {
       columns={DOCTOR_COLUMNS}
       rows={checks}
       rowKey={(check) => check.check}
-      rowProps={(check) => ({ "data-degraded": isRbacDegraded(check) ? "rbac" : undefined })}
+      rowProps={(check) => ({
+        "data-not-permitted": check.outcome === "NotPermitted" ? "true" : undefined,
+      })}
       cell={(check, id) => doctorCell(check, id, namespace)}
       sortValue={doctorSortValue}
     />
@@ -141,30 +144,50 @@ function doctorCell(
     case "scope":
       return scopeCell(check.scope, namespace);
     case "finding":
-      return (
-        <div className="doctor-checks__finding">
-          {/* A pass has nothing to say: whatever text rode along, a passing
-              row shows the empty cell, so an ok check never reads as a finding. */}
-          {check.outcome !== "Pass" &&
-          check.what !== undefined &&
-          check.what !== null &&
-          check.what.length > 0 ? (
-            <Finding what={check.what} why={check.why} fix={check.fix} />
-          ) : (
-            EMPTY_CELL
-          )}
-          {isRbacDegraded(check) ? (
-            <p className="doctor-checks__rbac">
-              <ShieldOff size={14} strokeWidth={2} aria-hidden="true" />
-              <span>
-                You are not permitted to run this check. The grant named above enables it; the
-                cluster itself may be fine.
-              </span>
-            </p>
-          ) : null}
-        </div>
-      );
+      return <FindingCell check={check} />;
     default:
       return id satisfies never;
   }
+}
+
+/**
+ * What a check has to say: its finding, the requests it was refused, and its
+ * note.
+ *
+ * A pass never renders a finding, whatever text rode along — an ok check
+ * must not read as a problem. A pass that carries a denial says so in its
+ * `note` (the server's sentence: the read was refused, and how the check got
+ * its answer anyway), so the denial marks that note rather than adding a
+ * "Fix" to a row with nothing to fix.
+ */
+function FindingCell({ check }: { check: DoctorCheckView }) {
+  const passed = check.outcome === "Pass";
+  const what = passed ? "" : (check.what ?? "");
+  const denied = passed ? [] : check.denied;
+  const note = check.note ?? "";
+  if (what.length === 0 && denied.length === 0 && note.length === 0) {
+    return <div className="doctor-checks__finding">{EMPTY_CELL}</div>;
+  }
+  return (
+    <div className="doctor-checks__finding">
+      {what.length > 0 ? <Finding what={what} why={check.why} fix={check.fix} /> : null}
+      {denied.map((denial) => (
+        <div
+          className="doctor-checks__denied"
+          key={`${denial.verb} ${denial.resource} ${denial.namespace ?? ""}`}
+        >
+          <ShieldOff size={14} strokeWidth={2} aria-hidden="true" />
+          <Finding what={denial.sentence} fix={denial.fix} />
+        </div>
+      ))}
+      {note.length > 0 ? (
+        <p className="doctor-checks__denied">
+          {check.denied.length > 0 ? (
+            <ShieldOff size={14} strokeWidth={2} aria-hidden="true" />
+          ) : null}
+          <span>{note}</span>
+        </p>
+      ) : null}
+    </div>
+  );
 }
