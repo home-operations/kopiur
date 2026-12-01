@@ -58,29 +58,25 @@ files:
   crates/controller/src/leader.rs: 821
   crates/controller/src/maintenance/mod.rs: 1392
   crates/controller/src/metrics.rs: 2400
-  crates/controller/src/pool.rs: 2473
-  crates/controller/src/replication_run.rs: 1520
-  crates/controller/src/repo_seed.rs: 2269
-  crates/controller/src/repository.rs: 3799
-  crates/controller/src/repository_replication.rs: 1720
+  crates/controller/src/pool.rs: 927
+  crates/controller/src/replication_run.rs: 786
+  crates/controller/src/repo_seed.rs: 1153
+  crates/controller/src/repository.rs: 3308
+  crates/controller/src/repository_replication.rs: 1187
   crates/controller/src/restore/mod.rs: 7189
   crates/controller/src/restore/plan.rs: 3112
-  crates/controller/src/restore/tests.rs: 6111
   crates/controller/src/server/mod.rs: 1201
-  crates/controller/src/server/tests.rs: 842
-  crates/controller/src/snapshot/batch.rs: 2405
+  crates/controller/src/snapshot/batch.rs: 837
   crates/controller/src/snapshot/build.rs: 678
   crates/controller/src/snapshot/mod.rs: 6562
   crates/controller/src/snapshot/plan.rs: 1373
-  crates/controller/src/snapshot/tests.rs: 6183
-  crates/controller/src/snapshot_policy.rs: 4768
-  crates/controller/src/snapshot_replication.rs: 2836
-  crates/controller/src/snapshot_schedule.rs: 6601
-  crates/controller/src/startup.rs: 749
-  crates/controller/src/sweep.rs: 2056
-  crates/controller/src/verification.rs: 3685
-  crates/controller/src/watch.rs: 1756
-  crates/controller/src/webhook_tls.rs: 616
+  crates/controller/src/snapshot_policy.rs: 2889
+  crates/controller/src/snapshot_replication.rs: 1876
+  crates/controller/src/snapshot_schedule.rs: 2798
+  crates/controller/src/startup.rs: 659
+  crates/controller/src/sweep.rs: 1160
+  crates/controller/src/verification.rs: 1740
+  crates/controller/src/watch.rs: 871
   crates/e2e/src/builders.rs: 1531
   crates/e2e/src/consts.rs: 1048
   crates/e2e/src/lib.rs: 558
@@ -169,21 +165,6 @@ files:
   crates/xtask/src/wiring.rs: 517
 
 inline_tests:
-  - crates/controller/src/naming.rs
-  - crates/controller/src/pool.rs
-  - crates/controller/src/replication_run.rs
-  - crates/controller/src/repo_seed.rs
-  - crates/controller/src/repository.rs
-  - crates/controller/src/repository_replication.rs
-  - crates/controller/src/snapshot/batch.rs
-  - crates/controller/src/snapshot_policy.rs
-  - crates/controller/src/snapshot_replication.rs
-  - crates/controller/src/snapshot_schedule.rs
-  - crates/controller/src/startup.rs
-  - crates/controller/src/sweep.rs
-  - crates/controller/src/verification.rs
-  - crates/controller/src/watch.rs
-  - crates/controller/src/webhook_tls.rs
   - crates/e2e/src/builders.rs
   - crates/e2e/src/consts.rs
   - crates/e2e/src/lib.rs
