@@ -41,12 +41,10 @@ files:
   crates/api/src/validate/repository.rs: 2092
   crates/api/src/validate/snapshot.rs: 888
   crates/api/src/validate/tests.rs: 9032
-  crates/cli/src/cli.rs: 1983
-  crates/cli/src/cmd/browse/mod.rs: 919
-  crates/cli/src/cmd/logs.rs: 732
-  crates/cli/src/cmd/migrate/mod.rs: 1589
-  crates/cli/src/cmd/snapshots.rs: 530
-  crates/cli/src/cmd/status.rs: 528
+  crates/cli/src/cli.rs: 1236
+  crates/cli/src/cmd/browse/mod.rs: 682
+  crates/cli/src/cmd/logs.rs: 534
+  crates/cli/src/cmd/migrate/mod.rs: 1033
   crates/controller/src/adoption.rs: 1654
   crates/controller/src/browse_session.rs: 680
   crates/controller/src/cache.rs: 1280
@@ -163,15 +161,11 @@ files:
   crates/mover/src/stream/tests.rs: 571
   crates/mover/src/workspec/mod.rs: 2906
   crates/mover/src/workspec/tests.rs: 3393
-  crates/ops/src/actions/restore.rs: 763
-  crates/ops/src/actions/snapshot.rs: 676
-  crates/ops/src/browse/mod.rs: 533
-  crates/ops/src/browse/resolve.rs: 995
-  crates/ops/src/browse/session.rs: 1509
-  crates/ops/src/doctor.rs: 5688
+  crates/ops/src/browse/resolve.rs: 680
+  crates/ops/src/browse/session.rs: 1024
+  crates/ops/src/doctor.rs: 2974
   crates/ops/src/error.rs: 672
-  crates/ops/src/snapshots.rs: 505
-  crates/ops/src/status.rs: 1195
+  crates/ops/src/status.rs: 781
   crates/telemetry/src/lib.rs: 620
   crates/ui-model/src/views.rs: 1660
   crates/ui/src/actions/mod.rs: 2246
@@ -250,20 +244,6 @@ inline_tests:
   - crates/api/src/snapshot_schedule.rs
   - crates/api/src/success_expr.rs
   - crates/api/src/validate/snapshot_replication_overlap.rs
-  - crates/cli/src/cli.rs
-  - crates/cli/src/cmd/browse/local.rs
-  - crates/cli/src/cmd/browse/mod.rs
-  - crates/cli/src/cmd/doctor.rs
-  - crates/cli/src/cmd/logs.rs
-  - crates/cli/src/cmd/maintenance.rs
-  - crates/cli/src/cmd/migrate/io.rs
-  - crates/cli/src/cmd/migrate/mod.rs
-  - crates/cli/src/cmd/restore.rs
-  - crates/cli/src/cmd/snapshots.rs
-  - crates/cli/src/cmd/status.rs
-  - crates/cli/src/cmd/suspend.rs
-  - crates/cli/src/lib.rs
-  - crates/cli/src/output.rs
   - crates/controller/src/adoption.rs
   - crates/controller/src/browse_session.rs
   - crates/controller/src/cache.rs
@@ -330,22 +310,6 @@ inline_tests:
   - crates/mover/src/serve.rs
   - crates/mover/src/status.rs
   - crates/mover/src/verify.rs
-  - crates/ops/src/actions/catalog.rs
-  - crates/ops/src/actions/restore.rs
-  - crates/ops/src/actions/snapshot.rs
-  - crates/ops/src/browse/mod.rs
-  - crates/ops/src/browse/resolve.rs
-  - crates/ops/src/browse/session.rs
-  - crates/ops/src/conditions.rs
-  - crates/ops/src/ctx.rs
-  - crates/ops/src/doctor.rs
-  - crates/ops/src/format.rs
-  - crates/ops/src/maintenance.rs
-  - crates/ops/src/replication.rs
-  - crates/ops/src/snapshots.rs
-  - crates/ops/src/status.rs
-  - crates/ops/src/suspend.rs
-  - crates/ops/src/wait.rs
   - crates/telemetry/src/error.rs
   - crates/telemetry/src/lib.rs
   - crates/ui-model/src/lib.rs
