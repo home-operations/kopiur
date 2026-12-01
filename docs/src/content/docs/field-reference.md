@@ -3406,7 +3406,24 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `onMissingSnapshot` | enum: Fail \| Continue | — | What to do when the resolved source matches no snapshot. Defaults to `Fail` (fail-closed) so an explicit restore can never silently no-op; choose `Continue` to provision an empty volume instead (deploy-or-restore). |
+| `onRepositoryUnavailable` | enum: Retry \| Fail | — | What to do when a restore's mover cannot reach the repository. Defaults to `Retry`, so an outage never leaves a restore-on-create PVC stuck `Pending`. |
+| `repositoryRetry` | [object](#restore-specpolicyrepositoryretry) | — | Limits and pacing for `onRepositoryUnavailable: Retry`. Absent means no attempt cap, no time limit, and a 30s backoff doubling to 10m. |
 | `waitTimeout` | string | — | How long to wait for the source snapshot to appear before giving up (e.g. `5m`). |
+
+##### Restore `spec.policy.repositoryRetry`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `backoff` | [object](#restore-specpolicyrepositoryretrybackoff) | — | Delay between attempts. Absent means `30s` doubling up to `10m`. |
+| `maxAttempts` | integer | —<br><sub>min 1</sub> | Give up after this many failed attempts. Absent means no cap. |
+| `within` | string | — | Give up once this long has passed since the first failure (e.g. `6h`). Absent means no time limit. |
+
+###### Restore `spec.policy.repositoryRetry.backoff`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `initial` | string | — | Delay before the first retry (e.g. `30s`, the default). |
+| `max` | string | — | Longest delay between retries (e.g. `10m`, the default). |
 
 #### Restore `spec.repository`
 
@@ -3427,6 +3444,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `claims` | map[string]object | — | Per-claimant state for a `target.populator` restore, keyed by the claiming PVC's name (#443).<br>A populator `Restore` is claimed by EVERY PVC whose `spec.dataSourceRef` names it, not just the first, and each claimant gets its own prime PVC, its own mover `Job` and its own kopia source path — so each needs its own state. A **map**, not a list, because an RFC-7386 merge patch merges map keys but REPLACES arrays: N concurrent populate movers each patch only their own key and can never clobber a sibling (the same reason as `SnapshotPolicyStatus.verificationStamps`).<br>Absent for a direct `target.pvc`/`target.pvcRef` restore, which keeps using the top-level `resolved`/`target`/`waitStartedAt`/`logTail`/`failure`.<br>The schema renders as an object with `additionalProperties`, which PRUNES unknown keys — so every field any writer (controller or mover) puts under `claims.&lt;pvc&gt;` must exist on `RestoreClaimStatus`. |
+| `cleanup` | [object](#restore-statuscleanup) | — | Cleanup bookkeeping: when the projected credential copy was last reclaimed. Cleared each time a new mover Job is launched. |
 | `conditions` | [][object](#restore-statusconditions) | — | Standard Kubernetes conditions carrying the human-readable status/reason. |
 | `execution` | [object](#restore-statusexecution) | — | Where this populator restore's prime PVCs and mover Jobs live when that is not the `Restore`'s own namespace: set under the repository's `execution.mode: Central`, absent otherwise. Pinned before anything is created there, so cleanup finds the objects even after the repository's `execution` is edited or the repository is deleted. |
 | `failure` | [object](#restore-statusfailure) | — | Structured terminal-failure detail (kopia error class, stderr tail, retry hint). |
@@ -3435,11 +3453,18 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | `phase` | enum: Pending \| Resolving \| Restoring \| Completed \| Failed | — | Lifecycle phase of a restore. |
 | `progress` | [object](#restore-statusprogress) | — | Bytes/files restored so far, patched periodically by the mover. |
 | `resolved` | [object](#restore-statusresolved) | — | The source resolved and pinned at admission; never re-resolved. |
+| `retry` | [object](#restore-statusretry) | — | Retry bookkeeping for a direct restore whose mover could not reach the repository (`policy.onRepositoryUnavailable: Retry`). Absent for a populator restore, which tracks it per claim under `claims.&lt;pvc&gt;.retry`. |
 | `sourceKind` | string | — | The pinned source kind (`SnapshotRef`/`FromPolicy`/`Identity`); backs the `SOURCE` printer column. |
 | `target` | [object](#restore-statustarget) | — | Resolved target details (the PVC written to / populator handshake). |
 | `timing` | [object](#restore-statustiming) | — | Start/end timestamps for the restore run. |
-| `waitPausedAt` | string | — | When the `policy.waitTimeout` window was PAUSED (RFC3339) because the repository was suspended (`spec.suspend: true`) while this restore — or one of its populator claims — was still waiting to launch. Set on the first suspended pass that finds an open window; on the first pass after the repository is resumed, every still-waiting anchor (`waitStartedAt`, and each unlaunched claim's `waitStartedAt`) is moved forward by the paused interval and this field is cleared, so time spent suspended never consumes the window. Absent when nothing is paused. |
+| `waitPausedAt` | string | — | When the `policy.waitTimeout` window was PAUSED (RFC3339) because the repository was suspended (`spec.suspend: true`) or not `Ready` (its backend unreachable) while this restore — or one of its populator claims — was still waiting to launch. Set on the first such pass that finds an open window; on the first pass after the repository is available again, every still-waiting anchor (`waitStartedAt`, and each unlaunched claim's `waitStartedAt`) is moved forward by the paused interval and this field is cleared, so time spent suspended or in an outage never consumes the window. Absent when nothing is paused. |
 | `waitStartedAt` | string | — | When the `policy.waitTimeout` window OPENED (RFC3339) — the first reconcile on which the restore could actually proceed (its repository reached `Ready`, and for a `target.populator` a PVC already claims it), NOT when the Restore was created. The window does NOT open while the referenced `Repository` object or `fromPolicy` `SnapshotPolicy` doesn't exist: the restore parks in `Pending` (`ReferentAvailable=False`, reason `RestoreReferentMissing`) and stays unstamped. It DOES still open for a `snapshotRef` whose `Snapshot` row doesn't exist yet (so `onMissingSnapshot` can fire for a ref that never appears) and for a restore whose mover Job already launched. Stamped once and then honored verbatim, so the window survives controller restarts and Job pod retries; cleared when a populator re-opens resolution for a re-created claim, so that claim gets the full window again. Absent means the window has not opened yet (or no `policy.waitTimeout` is configured, in which case there is no window to anchor). |
+
+#### Restore `status.cleanup`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `credsReapedAt` | string | — | When the run's projected credential Secrets were reclaimed (RFC 3339); absent until the reap has run. A projected copy is only needed while a mover Job can still load it via `envFrom`, but it is owner-ref'd to this CR, which long outlives that Job — so without an explicit reap it would sit in the workload namespace holding live repository credentials until the CR is pruned (#240). |
 
 #### Restore `status.conditions[]`
 
@@ -3509,6 +3534,24 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | --- | --- | --- | --- |
 | `name` | string | **required** | Name of the referenced object. |
 | `namespace` | string | — | Namespace of the referenced object; absent = same namespace as the referrer. |
+
+#### Restore `status.retry`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `attempts` | integer | `0`<br><sub>min 0</sub> | Failed attempts counted so far. |
+| `countedJobUid` | string | — | `metadata.uid` of the mover Job whose failure `attempts` already includes, so the same failed Job is never counted twice. |
+| `firstFailedAt` | string | — | When the first counted attempt failed (RFC3339); `repositoryRetry.within` is measured from here. |
+| `lastFailure` | [object](#restore-statusretrylastfailure) | — | Why the last attempt failed. Kept here because the failed Job and the mover's own failure detail are removed before the next attempt. |
+| `nextAttemptAt` | string | — | The earliest time the next attempt may start (RFC3339). |
+
+##### Restore `status.retry.lastFailure`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `class` | string | — | The kopia error class (e.g. `RepositoryUnavailable`). |
+| `message` | string | — | A one-line description of the failure. |
+| `op` | string | — | The mover operation that failed (e.g. `repository connect`). |
 
 #### Restore `status.target`
 

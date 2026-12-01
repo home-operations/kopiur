@@ -13,6 +13,7 @@ pub mod context;
 mod controllers;
 pub mod error;
 pub mod expand;
+mod failure;
 pub mod health;
 pub mod hooks;
 mod http;

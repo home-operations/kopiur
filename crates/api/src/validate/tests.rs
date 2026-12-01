@@ -1068,6 +1068,7 @@ fn restore_wait_timeout_must_parse_as_go_duration() {
     spec.policy = Some(RestorePolicy {
         on_missing_snapshot: None,
         wait_timeout: Some("soon".into()),
+        ..Default::default()
     });
     let err = validate_restore(&spec).unwrap_err();
     let msg = err.to_string();
@@ -1077,8 +1078,100 @@ fn restore_wait_timeout_must_parse_as_go_duration() {
     spec.policy = Some(RestorePolicy {
         on_missing_snapshot: None,
         wait_timeout: Some("5m".into()),
+        ..Default::default()
     });
     assert!(validate_restore(&spec).is_ok());
+}
+
+/// Build a restore spec whose `policy` is parsed the cluster's way from YAML.
+fn restore_with_policy(policy_yaml: &str) -> crate::restore::RestoreSpec {
+    use crate::common::ObjectRef;
+    let mut spec = restore_with(
+        RestoreSource::SnapshotRef(ObjectRef {
+            name: "b".into(),
+            namespace: None,
+        }),
+        None,
+    );
+    spec.policy = Some(crate::testutil::from_yaml(policy_yaml));
+    spec
+}
+
+#[test]
+fn repository_retry_accepts_every_documented_shape() {
+    for yaml in [
+        "{}",
+        "onRepositoryUnavailable: Retry",
+        "onRepositoryUnavailable: Fail",
+        "repositoryRetry: {}",
+        "repositoryRetry: { maxAttempts: 5 }",
+        "repositoryRetry: { within: 6h }",
+        "repositoryRetry: { backoff: { initial: 30s, max: 10m } }",
+        "repositoryRetry: { backoff: { initial: 10m } }",
+        "onRepositoryUnavailable: Retry\nrepositoryRetry: { maxAttempts: 1, within: 90s }",
+    ] {
+        let spec = restore_with_policy(yaml);
+        assert!(
+            validate_restore(&spec).is_ok(),
+            "{yaml}: {:?}",
+            validate_restore(&spec)
+        );
+    }
+}
+
+#[test]
+fn repository_retry_rejections_name_the_field_and_the_fix() {
+    // (policy, field the message must name, text of the fix it must offer)
+    let cases = [
+        (
+            "repositoryRetry: { maxAttempts: 0 }",
+            "restore.policy.repositoryRetry.maxAttempts",
+            "onRepositoryUnavailable: Fail",
+        ),
+        (
+            "onRepositoryUnavailable: Fail\nrepositoryRetry: { maxAttempts: 3 }",
+            "restore.policy.repositoryRetry",
+            "remove repositoryRetry",
+        ),
+        (
+            "repositoryRetry: { within: soon }",
+            "repositoryRetry.within",
+            "6h",
+        ),
+        (
+            "repositoryRetry: { within: 0s }",
+            "repositoryRetry.within",
+            "greater than zero",
+        ),
+        (
+            "repositoryRetry: { backoff: { initial: nope } }",
+            "repositoryRetry.backoff.initial",
+            "30s",
+        ),
+        (
+            "repositoryRetry: { backoff: { max: \"0\" } }",
+            "repositoryRetry.backoff.max",
+            "greater than zero",
+        ),
+        (
+            "repositoryRetry: { backoff: { initial: 20m, max: 5m } }",
+            "repositoryRetry.backoff",
+            "lower initial or raise max",
+        ),
+        // The default ceiling (10m) is what an unset `max` is compared against.
+        (
+            "repositoryRetry: { backoff: { initial: 1h } }",
+            "repositoryRetry.backoff",
+            "initial (1h) is longer than max (10m)",
+        ),
+    ];
+    for (yaml, field, fix) in cases {
+        let msg = validate_restore(&restore_with_policy(yaml))
+            .unwrap_err()
+            .to_string();
+        assert!(msg.contains(field), "{yaml}: {msg}");
+        assert!(msg.contains(fix), "{yaml}: {msg}");
+    }
 }
 
 #[test]

@@ -449,6 +449,7 @@ mod tests {
             policy: Some(RestorePolicy {
                 on_missing_snapshot: Some(OnMissingSnapshot::Continue),
                 wait_timeout: Some("5m".into()),
+                ..Default::default()
             }),
             credential_projection: true,
             failure_policy: Some(FailurePolicy {

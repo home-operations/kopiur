@@ -688,6 +688,47 @@ spec:
                     - Continue
                     nullable: true
                     type: string
+                  onRepositoryUnavailable:
+                    description: |-
+                      What to do when a restore's mover cannot reach the repository. Defaults to
+                      `Retry`, so an outage never leaves a restore-on-create PVC stuck `Pending`.
+                    enum:
+                    - Retry
+                    - Fail
+                    nullable: true
+                    type: string
+                  repositoryRetry:
+                    description: |-
+                      Limits and pacing for `onRepositoryUnavailable: Retry`. Absent means
+                      no attempt cap, no time limit, and a 30s backoff doubling to 10m.
+                    nullable: true
+                    properties:
+                      backoff:
+                        description: Delay between attempts. Absent means `30s` doubling up to `10m`.
+                        nullable: true
+                        properties:
+                          initial:
+                            description: Delay before the first retry (e.g. `30s`, the default).
+                            nullable: true
+                            type: string
+                          max:
+                            description: Longest delay between retries (e.g. `10m`, the default).
+                            nullable: true
+                            type: string
+                        type: object
+                      maxAttempts:
+                        description: Give up after this many failed attempts. Absent means no cap.
+                        format: uint32
+                        minimum: 1.0
+                        nullable: true
+                        type: integer
+                      within:
+                        description: |-
+                          Give up once this long has passed since the first failure (e.g. `6h`).
+                          Absent means no time limit.
+                        nullable: true
+                        type: string
+                    type: object
                   waitTimeout:
                     description: How long to wait for the source snapshot to appear before giving up (e.g. `5m`).
                     nullable: true
@@ -1159,6 +1200,52 @@ spec:
                           - name
                           type: object
                       type: object
+                    retry:
+                      description: |-
+                        Retry bookkeeping for this claim after a repository outage.
+                        Controller-owned.
+                      nullable: true
+                      properties:
+                        attempts:
+                          default: 0
+                          description: Failed attempts counted so far.
+                          format: uint32
+                          minimum: 0.0
+                          type: integer
+                        countedJobUid:
+                          description: |-
+                            `metadata.uid` of the mover Job whose failure `attempts` already
+                            includes, so the same failed Job is never counted twice.
+                          nullable: true
+                          type: string
+                        firstFailedAt:
+                          description: |-
+                            When the first counted attempt failed (RFC3339); `repositoryRetry.within`
+                            is measured from here.
+                          nullable: true
+                          type: string
+                        lastFailure:
+                          description: |-
+                            Why the last attempt failed. Kept here because the failed Job and the
+                            mover's own failure detail are removed before the next attempt.
+                          nullable: true
+                          properties:
+                            class:
+                              description: The kopia error class (e.g. `RepositoryUnavailable`).
+                              type: string
+                            message:
+                              description: A one-line description of the failure.
+                              type: string
+                            op:
+                              description: The mover operation that failed (e.g. `repository connect`).
+                              nullable: true
+                              type: string
+                          type: object
+                        nextAttemptAt:
+                          description: The earliest time the next attempt may start (RFC3339).
+                          nullable: true
+                          type: string
+                      type: object
                     sourcePath:
                       description: |-
                         The kopia source path this claim restores FROM, derived from the policy's
@@ -1202,6 +1289,23 @@ spec:
                   The schema renders as an object with `additionalProperties`, which PRUNES
                   unknown keys — so every field any writer (controller or mover) puts under
                   `claims.<pvc>` must exist on `RestoreClaimStatus`.
+                type: object
+              cleanup:
+                description: |-
+                  Cleanup bookkeeping: when the projected credential copy was last
+                  reclaimed. Cleared each time a new mover Job is launched.
+                nullable: true
+                properties:
+                  credsReapedAt:
+                    description: |-
+                      When the run's projected credential Secrets were reclaimed (RFC 3339);
+                      absent until the reap has run. A projected copy is only needed while a mover
+                      Job can still load it via `envFrom`, but it is owner-ref'd to this CR, which
+                      long outlives that Job — so without an explicit reap it would sit in the
+                      workload namespace holding live repository credentials until the CR is pruned
+                      (#240).
+                    nullable: true
+                    type: string
                 type: object
               conditions:
                 description: Standard Kubernetes conditions carrying the human-readable status/reason.
@@ -1399,6 +1503,53 @@ spec:
                     - name
                     type: object
                 type: object
+              retry:
+                description: |-
+                  Retry bookkeeping for a direct restore whose mover could not reach the
+                  repository (`policy.onRepositoryUnavailable: Retry`). Absent for a
+                  populator restore, which tracks it per claim under `claims.<pvc>.retry`.
+                nullable: true
+                properties:
+                  attempts:
+                    default: 0
+                    description: Failed attempts counted so far.
+                    format: uint32
+                    minimum: 0.0
+                    type: integer
+                  countedJobUid:
+                    description: |-
+                      `metadata.uid` of the mover Job whose failure `attempts` already
+                      includes, so the same failed Job is never counted twice.
+                    nullable: true
+                    type: string
+                  firstFailedAt:
+                    description: |-
+                      When the first counted attempt failed (RFC3339); `repositoryRetry.within`
+                      is measured from here.
+                    nullable: true
+                    type: string
+                  lastFailure:
+                    description: |-
+                      Why the last attempt failed. Kept here because the failed Job and the
+                      mover's own failure detail are removed before the next attempt.
+                    nullable: true
+                    properties:
+                      class:
+                        description: The kopia error class (e.g. `RepositoryUnavailable`).
+                        type: string
+                      message:
+                        description: A one-line description of the failure.
+                        type: string
+                      op:
+                        description: The mover operation that failed (e.g. `repository connect`).
+                        nullable: true
+                        type: string
+                    type: object
+                  nextAttemptAt:
+                    description: The earliest time the next attempt may start (RFC3339).
+                    nullable: true
+                    type: string
+                type: object
               sourceKind:
                 description: The pinned source kind (`SnapshotRef`/`FromPolicy`/`Identity`); backs the `SOURCE` printer column.
                 nullable: true
@@ -1442,13 +1593,15 @@ spec:
               waitPausedAt:
                 description: |-
                   When the `policy.waitTimeout` window was PAUSED (RFC3339) because the
-                  repository was suspended (`spec.suspend: true`) while this restore — or
-                  one of its populator claims — was still waiting to launch. Set on the
-                  first suspended pass that finds an open window; on the first pass after
-                  the repository is resumed, every still-waiting anchor
+                  repository was suspended (`spec.suspend: true`) or not `Ready` (its
+                  backend unreachable) while this restore — or one of its populator
+                  claims — was still waiting to launch. Set on the first such pass that
+                  finds an open window; on the first pass after the repository is
+                  available again, every still-waiting anchor
                   (`waitStartedAt`, and each unlaunched claim's `waitStartedAt`) is moved
                   forward by the paused interval and this field is cleared, so time spent
-                  suspended never consumes the window. Absent when nothing is paused.
+                  suspended or in an outage never consumes the window. Absent when nothing
+                  is paused.
                 nullable: true
                 type: string
               waitStartedAt:

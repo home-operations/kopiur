@@ -655,6 +655,12 @@ pub(crate) async fn spawn_all(
     let restore_ctrl = Controller::new(restore_api, cfg.clone()).with_config(ctrl_cfg.clone());
     let restore_store = restore_ctrl.store();
     let mut restore_ctrl = restore_ctrl
+        // Own the mover Jobs (in-namespace ones are controller-owned by the
+        // Restore). A Job going terminal is what lets the reconciler reclaim the
+        // projected credential copy (#812) and move a failed run on promptly,
+        // instead of on the next requeue. A central populate Job carries no
+        // ownerRef and is still picked up by the requeue.
+        .owns_with(scoped_api::<Job>(&client, &scope), (), owned_cfg.clone())
         .watches(scoped_api::<Repository>(&client, &scope), cfg.clone(), {
             let store = restore_store.clone();
             move |r: Repository| watch::repository_to_restores(&store, &r)

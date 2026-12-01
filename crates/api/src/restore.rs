@@ -363,6 +363,134 @@ pub struct RestorePolicy {
     /// How long to wait for the source snapshot to appear before giving up (e.g. `5m`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_timeout: Option<String>,
+    /// What to do when the mover cannot reach the repository (`Retry`/`Fail`).
+    /// Absent means `Retry`: the restore goes back to `Pending` and runs again
+    /// once the repository is `Ready`. `Fail` makes such a failure final.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_repository_unavailable: Option<OnRepositoryUnavailable>,
+    /// Limits and pacing for `onRepositoryUnavailable: Retry`. Absent means
+    /// no attempt cap, no time limit, and a 30s backoff doubling to 10m.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_retry: Option<RepositoryRetry>,
+}
+
+/// Default first delay before a restore is retried after a repository outage.
+pub const DEFAULT_REPOSITORY_RETRY_INITIAL: std::time::Duration =
+    std::time::Duration::from_secs(30);
+/// Default ceiling for the delay between repository-outage retries.
+pub const DEFAULT_REPOSITORY_RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// What to do when a restore's mover cannot reach the repository. Defaults to
+/// `Retry`, so an outage never leaves a restore-on-create PVC stuck `Pending`.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, JsonSchema)]
+pub enum OnRepositoryUnavailable {
+    /// Go back to `Pending` and run again once the repository is `Ready`.
+    #[default]
+    Retry,
+    /// Treat the failure as final.
+    Fail,
+}
+
+/// Limits and pacing for retrying a restore after a repository outage.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryRetry {
+    /// Give up after this many failed attempts. Absent means no cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
+    pub max_attempts: Option<u32>,
+    /// Give up once this long has passed since the first failure (e.g. `6h`).
+    /// Absent means no time limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<String>,
+    /// Delay between attempts. Absent means `30s` doubling up to `10m`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backoff: Option<RetryBackoff>,
+}
+
+/// The delay between repository-outage retries: it starts at `initial` and
+/// doubles after each failed attempt, up to `max`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RetryBackoff {
+    /// Delay before the first retry (e.g. `30s`, the default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial: Option<String>,
+    /// Longest delay between retries (e.g. `10m`, the default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<String>,
+}
+
+/// `policy.onRepositoryUnavailable` + `policy.repositoryRetry` resolved to what
+/// a reconciler acts on, with every default applied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepositoryOutagePolicy {
+    /// Retry after a repository outage, within these limits.
+    Retry(ResolvedRepositoryRetry),
+    /// A repository outage fails the restore for good.
+    Fail,
+}
+
+/// [`RepositoryRetry`] with its defaults applied and its durations parsed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResolvedRepositoryRetry {
+    /// Attempt cap; `None` means no cap.
+    pub max_attempts: Option<u32>,
+    /// Time limit measured from the first failure; `None` means no limit.
+    pub within: Option<std::time::Duration>,
+    /// Delay before the first retry.
+    pub initial: std::time::Duration,
+    /// Longest delay between retries (never below `initial`).
+    pub max: std::time::Duration,
+}
+
+impl Default for ResolvedRepositoryRetry {
+    fn default() -> Self {
+        Self {
+            max_attempts: None,
+            within: None,
+            initial: DEFAULT_REPOSITORY_RETRY_INITIAL,
+            max: DEFAULT_REPOSITORY_RETRY_MAX,
+        }
+    }
+}
+
+impl RestorePolicy {
+    /// Resolve the repository-outage policy. Unparseable or zero durations fall
+    /// back to the defaults; the webhook rejects them at admission, so this is
+    /// only a defensive path for an object admitted without the webhook.
+    pub fn repository_outage(&self) -> RepositoryOutagePolicy {
+        match self.on_repository_unavailable.unwrap_or_default() {
+            OnRepositoryUnavailable::Fail => RepositoryOutagePolicy::Fail,
+            OnRepositoryUnavailable::Retry => {
+                let positive = |s: Option<&str>| {
+                    s.and_then(crate::duration::parse_go_duration)
+                        .filter(|d| !d.is_zero())
+                };
+                let retry = self.repository_retry.as_ref();
+                let backoff = retry.and_then(|r| r.backoff.as_ref());
+                let initial = positive(backoff.and_then(|b| b.initial.as_deref()))
+                    .unwrap_or(DEFAULT_REPOSITORY_RETRY_INITIAL);
+                let max = positive(backoff.and_then(|b| b.max.as_deref()))
+                    .unwrap_or(DEFAULT_REPOSITORY_RETRY_MAX)
+                    .max(initial);
+                RepositoryOutagePolicy::Retry(ResolvedRepositoryRetry {
+                    max_attempts: retry.and_then(|r| r.max_attempts).filter(|n| *n > 0),
+                    within: positive(retry.and_then(|r| r.within.as_deref())),
+                    initial,
+                    max,
+                })
+            }
+        }
+    }
+}
+
+/// The repository-outage policy of a spec whose `policy` may be absent.
+pub fn repository_outage_policy(policy: Option<&RestorePolicy>) -> RepositoryOutagePolicy {
+    match policy {
+        Some(p) => p.repository_outage(),
+        None => RepositoryOutagePolicy::Retry(ResolvedRepositoryRetry::default()),
+    }
 }
 
 /// What to do when the resolved source matches no snapshot. Defaults to `Fail`
@@ -530,13 +658,15 @@ pub struct RestoreStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_started_at: Option<String>,
     /// When the `policy.waitTimeout` window was PAUSED (RFC3339) because the
-    /// repository was suspended (`spec.suspend: true`) while this restore — or
-    /// one of its populator claims — was still waiting to launch. Set on the
-    /// first suspended pass that finds an open window; on the first pass after
-    /// the repository is resumed, every still-waiting anchor
+    /// repository was suspended (`spec.suspend: true`) or not `Ready` (its
+    /// backend unreachable) while this restore — or one of its populator
+    /// claims — was still waiting to launch. Set on the first such pass that
+    /// finds an open window; on the first pass after the repository is
+    /// available again, every still-waiting anchor
     /// (`waitStartedAt`, and each unlaunched claim's `waitStartedAt`) is moved
     /// forward by the paused interval and this field is cleared, so time spent
-    /// suspended never consumes the window. Absent when nothing is paused.
+    /// suspended or in an outage never consumes the window. Absent when nothing
+    /// is paused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_paused_at: Option<String>,
     /// Bytes/files restored so far, patched periodically by the mover.
@@ -551,6 +681,15 @@ pub struct RestoreStatus {
     /// Structured terminal-failure detail (kopia error class, stderr tail, retry hint).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<crate::common::FailureBlock>,
+    /// Retry bookkeeping for a direct restore whose mover could not reach the
+    /// repository (`policy.onRepositoryUnavailable: Retry`). Absent for a
+    /// populator restore, which tracks it per claim under `claims.<pvc>.retry`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<RestoreRetryStatus>,
+    /// Cleanup bookkeeping: when the projected credential copy was last
+    /// reclaimed. Cleared each time a new mover Job is launched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleanup: Option<crate::snapshot::CleanupStatus>,
     /// Per-claimant state for a `target.populator` restore, keyed by the claiming
     /// PVC's name (#443).
     ///
@@ -646,6 +785,50 @@ pub struct RestoreClaimStatus {
     /// Structured terminal-failure detail for this claim. Mover-owned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<crate::common::FailureBlock>,
+    /// Retry bookkeeping for this claim after a repository outage.
+    /// Controller-owned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<RestoreRetryStatus>,
+}
+
+/// Retry bookkeeping for a restore (or one populator claim) whose mover could
+/// not reach the repository. Controller-owned.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreRetryStatus {
+    /// Failed attempts counted so far.
+    #[serde(default)]
+    pub attempts: u32,
+    /// When the first counted attempt failed (RFC3339); `repositoryRetry.within`
+    /// is measured from here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_failed_at: Option<String>,
+    /// The earliest time the next attempt may start (RFC3339).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_attempt_at: Option<String>,
+    /// `metadata.uid` of the mover Job whose failure `attempts` already
+    /// includes, so the same failed Job is never counted twice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counted_job_uid: Option<String>,
+    /// Why the last attempt failed. Kept here because the failed Job and the
+    /// mover's own failure detail are removed before the next attempt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_failure: Option<RetryFailure>,
+}
+
+/// Why a retried restore attempt failed.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RetryFailure {
+    /// The kopia error class (e.g. `RepositoryUnavailable`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub class: String,
+    /// The mover operation that failed (e.g. `repository connect`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub op: Option<String>,
+    /// A one-line description of the failure.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub message: String,
 }
 
 /// Lifecycle phase of ONE claiming PVC of a populator `Restore` (#443).
@@ -1714,5 +1897,123 @@ mod cel_guard_tests {
                  re-run `mise run gen`.\nrule: {rule}"
             );
         }
+    }
+
+    #[test]
+    fn repository_outage_defaults_to_an_uncapped_retry() {
+        let default = RepositoryOutagePolicy::Retry(ResolvedRepositoryRetry {
+            max_attempts: None,
+            within: None,
+            initial: std::time::Duration::from_secs(30),
+            max: std::time::Duration::from_secs(600),
+        });
+        assert_eq!(repository_outage_policy(None), default);
+        let empty: RestorePolicy = crate::testutil::from_yaml("{}");
+        assert_eq!(empty.repository_outage(), default);
+        let explicit: RestorePolicy = crate::testutil::from_yaml("onRepositoryUnavailable: Retry");
+        assert_eq!(explicit.repository_outage(), default);
+    }
+
+    #[test]
+    fn repository_outage_resolves_every_knob() {
+        let p: RestorePolicy = crate::testutil::from_yaml(
+            "repositoryRetry: { maxAttempts: 5, within: 6h, backoff: { initial: 1m, max: 30m } }",
+        );
+        assert_eq!(
+            p.repository_outage(),
+            RepositoryOutagePolicy::Retry(ResolvedRepositoryRetry {
+                max_attempts: Some(5),
+                within: Some(std::time::Duration::from_secs(6 * 3600)),
+                initial: std::time::Duration::from_secs(60),
+                max: std::time::Duration::from_secs(1800),
+            })
+        );
+        let fail: RestorePolicy = crate::testutil::from_yaml("onRepositoryUnavailable: Fail");
+        assert_eq!(fail.repository_outage(), RepositoryOutagePolicy::Fail);
+    }
+
+    #[test]
+    fn repository_outage_falls_back_safely_on_values_admission_would_reject() {
+        // Only reachable when the webhook is off: never a zero delay (a hot
+        // loop), never a ceiling below the first delay, never a zero cap.
+        let p: RestorePolicy = crate::testutil::from_yaml(
+            "repositoryRetry: { maxAttempts: 0, within: soon, backoff: { initial: 0s, max: 5s } }",
+        );
+        assert_eq!(
+            p.repository_outage(),
+            RepositoryOutagePolicy::Retry(ResolvedRepositoryRetry {
+                max_attempts: None,
+                within: None,
+                initial: std::time::Duration::from_secs(30),
+                max: std::time::Duration::from_secs(30),
+            })
+        );
+    }
+
+    #[test]
+    fn on_repository_unavailable_is_a_closed_word_on_the_wire() {
+        assert_eq!(
+            serde_json::to_value(OnRepositoryUnavailable::Retry).unwrap(),
+            "Retry"
+        );
+        assert_eq!(
+            serde_json::to_value(OnRepositoryUnavailable::Fail).unwrap(),
+            "Fail"
+        );
+        assert!(
+            serde_json::from_value::<RestorePolicy>(
+                serde_json::json!({ "onRepositoryUnavailable": "Sometimes" })
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn repository_retry_schema_bounds_max_attempts_and_closes_the_mode() {
+        let crd = serde_json::to_value(Restore::crd()).expect("CRD serializes");
+        let policy = &crd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"]
+            ["properties"]["policy"]["properties"];
+        assert_eq!(
+            policy["repositoryRetry"]["properties"]["maxAttempts"]["minimum"],
+            1.0
+        );
+        assert_eq!(
+            policy["onRepositoryUnavailable"]["enum"],
+            serde_json::json!(["Retry", "Fail"])
+        );
+    }
+
+    #[test]
+    fn retry_status_decodes_from_an_empty_object_and_round_trips() {
+        // A hand-patched `retry: {}` must decode, never poison the watcher.
+        let empty: RestoreRetryStatus = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(empty, RestoreRetryStatus::default());
+        let status: RestoreStatus = crate::testutil::from_yaml(
+            "retry:\n  attempts: 2\n  firstFailedAt: \"2026-12-01T00:00:00Z\"\n  \
+             nextAttemptAt: \"2026-12-01T00:01:00Z\"\n  countedJobUid: abc\n  \
+             lastFailure: { class: RepositoryUnavailable, op: repository connect, message: m }\n\
+             cleanup: { credsReapedAt: \"2026-12-01T00:00:00Z\" }\n\
+             claims:\n  data:\n    retry: { attempts: 1 }\n",
+        );
+        let retry = status.retry.as_ref().expect("retry decodes");
+        assert_eq!(retry.attempts, 2);
+        assert_eq!(retry.counted_job_uid.as_deref(), Some("abc"));
+        assert_eq!(
+            retry.last_failure.as_ref().map(|f| f.class.as_str()),
+            Some("RepositoryUnavailable")
+        );
+        assert!(
+            status
+                .cleanup
+                .as_ref()
+                .is_some_and(|c| c.creds_reaped_at.is_some())
+        );
+        assert_eq!(
+            status.claims["data"].retry.as_ref().map(|r| r.attempts),
+            Some(1)
+        );
+        let back: RestoreStatus =
+            serde_json::from_value(serde_json::to_value(&status).unwrap()).unwrap();
+        assert_eq!(back, status);
     }
 }

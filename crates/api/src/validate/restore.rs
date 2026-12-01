@@ -90,6 +90,9 @@ pub fn validate_restore(spec: &RestoreSpec) -> ValidationResult {
             });
         }
     }
+    if let Some(policy) = spec.policy.as_ref() {
+        validate_repository_retry(policy)?;
+    }
     match &spec.target {
         RestoreTarget::Pvc(t) if t.name.trim().is_empty() => {
             return Err(ValidationError::MissingRequiredField {
@@ -392,4 +395,75 @@ pub fn validate_restore_spec(spec: &RestoreSpec) -> Vec<ValidationError> {
         errs.push(e);
     }
     errs
+}
+
+/// `policy.onRepositoryUnavailable` / `policy.repositoryRetry` are consistent:
+/// the retry knobs only make sense with `Retry`, every duration parses and is
+/// positive, and the backoff's start does not exceed its ceiling.
+fn validate_repository_retry(policy: &crate::restore::RestorePolicy) -> ValidationResult {
+    use crate::restore::OnRepositoryUnavailable;
+    let Some(retry) = policy.repository_retry.as_ref() else {
+        return Ok(());
+    };
+    let invalid = |field: &str, reason: String| ValidationError::InvalidFieldValue {
+        field: format!("restore.policy.repositoryRetry{field}"),
+        reason,
+    };
+    match policy.on_repository_unavailable.unwrap_or_default() {
+        OnRepositoryUnavailable::Retry => {}
+        OnRepositoryUnavailable::Fail => {
+            return Err(invalid(
+                "",
+                "is set, but onRepositoryUnavailable is Fail, so nothing is retried. Fix: \
+                 remove repositoryRetry, or set onRepositoryUnavailable: Retry"
+                    .to_string(),
+            ));
+        }
+    }
+    if retry.max_attempts == Some(0) {
+        return Err(invalid(
+            ".maxAttempts",
+            "must be at least 1. Fix: set onRepositoryUnavailable: Fail to turn retries off"
+                .to_string(),
+        ));
+    }
+    let positive = |field: &str, value: Option<&str>| match value {
+        None => Ok(None),
+        Some(v) => match crate::duration::parse_go_duration(v) {
+            Some(d) if !d.is_zero() => Ok(Some(d)),
+            Some(_) => Err(invalid(
+                field,
+                format!(
+                    "{v:?} must be greater than zero. Fix: use a duration like 30s, 10m, or 6h"
+                ),
+            )),
+            None => Err(invalid(
+                field,
+                format!(
+                    "{v:?} is not a valid duration. Fix: use a Go-style duration like 30s, 10m, \
+                     or 6h"
+                ),
+            )),
+        },
+    };
+    positive(".within", retry.within.as_deref())?;
+    let backoff = retry.backoff.as_ref();
+    let initial = positive(
+        ".backoff.initial",
+        backoff.and_then(|b| b.initial.as_deref()),
+    )?
+    .unwrap_or(crate::restore::DEFAULT_REPOSITORY_RETRY_INITIAL);
+    let max = positive(".backoff.max", backoff.and_then(|b| b.max.as_deref()))?
+        .unwrap_or(crate::restore::DEFAULT_REPOSITORY_RETRY_MAX);
+    if initial > max {
+        return Err(invalid(
+            ".backoff",
+            format!(
+                "initial ({}) is longer than max ({}). Fix: lower initial or raise max",
+                crate::duration::render_go_duration(initial),
+                crate::duration::render_go_duration(max)
+            ),
+        ));
+    }
+    Ok(())
 }

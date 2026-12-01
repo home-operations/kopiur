@@ -653,6 +653,7 @@ fn a_populator_is_terminal_at_the_guard_on_neither_completed_nor_failed() {
                 ..Default::default()
             }),
             "u1",
+            false,
         ) == ClaimDrive::Settled,
         "a hijacked populate's claim must rest, not be re-driven every 120s"
     );
@@ -2348,7 +2349,7 @@ fn a_re_armed_claim_drops_the_previous_claims_spent_wait_anchor() {
     // A new claimant uid re-arms rather than settling, even though the record is
     // terminal — that is what makes re-creating the PVC the documented retry.
     assert_eq!(
-        claim_drive(Some(&spent), "new-uid"),
+        claim_drive(Some(&spent), "new-uid", false),
         ClaimDrive::ReArm {
             stale_uid: "old-uid".into()
         }
@@ -3475,7 +3476,7 @@ fn claims_summary_names_the_counts_the_stragglers_and_the_failures() {
 fn claim_drive_has_exactly_three_outcomes() {
     use RestoreClaimPhase as P;
     // No record yet → drive it.
-    assert_eq!(claim_drive(None, "live"), ClaimDrive::Drive);
+    assert_eq!(claim_drive(None, "live", false), ClaimDrive::Drive);
 
     // Record for a DELETED claimant → re-arm, naming the dead uid so its prime
     // PVC / Job / PV can be reaped under it.
@@ -3485,7 +3486,7 @@ fn claim_drive_has_exactly_three_outcomes() {
         ..Default::default()
     };
     assert_eq!(
-        claim_drive(Some(&stale), "live"),
+        claim_drive(Some(&stale), "live", false),
         ClaimDrive::ReArm {
             stale_uid: "dead".into()
         }
@@ -3500,7 +3501,10 @@ fn claim_drive_has_exactly_three_outcomes() {
             phase: Some(phase.clone()),
             ..Default::default()
         };
-        assert_eq!(claim_drive(Some(&settled), "live"), ClaimDrive::Settled);
+        assert_eq!(
+            claim_drive(Some(&settled), "live", false),
+            ClaimDrive::Settled
+        );
     }
 
     // Non-terminal under the live uid → drive.
@@ -3515,7 +3519,7 @@ fn claim_drive_has_exactly_three_outcomes() {
             phase,
             ..Default::default()
         };
-        assert_eq!(claim_drive(Some(&live), "live"), ClaimDrive::Drive);
+        assert_eq!(claim_drive(Some(&live), "live", false), ClaimDrive::Drive);
     }
     // An unreadable phase is driven, never settled.
     let unknown = RestoreClaimStatus {
@@ -3523,7 +3527,10 @@ fn claim_drive_has_exactly_three_outcomes() {
         phase: Some(P::Unknown("Quiescing".into())),
         ..Default::default()
     };
-    assert_eq!(claim_drive(Some(&unknown), "live"), ClaimDrive::Drive);
+    assert_eq!(
+        claim_drive(Some(&unknown), "live", false),
+        ClaimDrive::Drive
+    );
 
     // A record with no uid has nothing to reap: drive rather than re-arm.
     let uidless = RestoreClaimStatus {
@@ -3531,7 +3538,10 @@ fn claim_drive_has_exactly_three_outcomes() {
         phase: Some(P::Pending),
         ..Default::default()
     };
-    assert_eq!(claim_drive(Some(&uidless), "live"), ClaimDrive::Drive);
+    assert_eq!(
+        claim_drive(Some(&uidless), "live", false),
+        ClaimDrive::Drive
+    );
 }
 
 #[test]
@@ -4413,6 +4423,7 @@ fn the_carried_restore_holds_the_shifted_anchors() {
 /// whose Job already exists, or that is handing its volume over, runs on.
 #[test]
 fn a_suspended_repository_holds_each_unlaunched_populator_claim() {
+    // (The not-Ready variant of the same hold is the next test.)
     use kopiur_api::RestoreClaimPhase as P;
     // A brand-new claimant, and one still waiting (for a snapshot, a
     // scheduling hint, …) without a Job: both are held.
@@ -4466,11 +4477,107 @@ fn a_suspended_repository_holds_each_unlaunched_populator_claim() {
         name: "nas".into(),
         namespace: None,
     };
-    let (reason, message) = claim_suspension_hold(&rref, "apps", "data-0");
+    let suspended = RepositoryHold::Suspended {
+        rref: rref.clone(),
+        base_ns: "apps".into(),
+    };
+    let (reason, message) = claim_repository_hold(&suspended, "data-0");
     assert_eq!(reason, ClaimReason::RepositorySuspended);
     assert!(
         message.contains("data-0") && message.contains("spec.suspend: false"),
         "{message}"
+    );
+}
+
+/// #813: a populator that already filled one PVC is past the Restore-level
+/// gate, so a NEW claim launched a mover against a repository that was not
+/// `Ready`; the mover failed at connect and the claim went `Failed` for good.
+/// A not-Ready repository now holds each unlaunched claim exactly as a
+/// suspended one does, under its own reason.
+#[test]
+fn a_not_ready_repository_holds_a_new_claim_of_a_launched_populator() {
+    use crate::io::RepositoryAvailability as A;
+    let rref = kopiur_api::common::RepositoryRef {
+        kind: kopiur_api::common::RepositoryKind::ClusterRepository,
+        name: "nas".into(),
+        namespace: None,
+    };
+    // Exhaustive over availability: only `Available` lets a claim launch.
+    assert_eq!(
+        repository_hold(A::Available, rref.clone(), "apps".into()),
+        None
+    );
+    assert_eq!(
+        repository_hold(A::Suspended, rref.clone(), "apps".into()).as_deref(),
+        Some(&RepositoryHold::Suspended {
+            rref: rref.clone(),
+            base_ns: "apps".into()
+        })
+    );
+    let hold = repository_hold(A::NotReady, rref.clone(), "apps".into())
+        .expect("a not-Ready repository holds unlaunched claims");
+    assert_eq!(
+        *hold,
+        RepositoryHold::NotReady {
+            rref: rref.clone(),
+            base_ns: "apps".into()
+        }
+    );
+
+    // The parked record says what it waits for and names the claim, under the
+    // not-Ready reason (never the suspension wording).
+    let (reason, message) = claim_repository_hold(&hold, "data-1");
+    assert_eq!(reason, ClaimReason::RepositoryNotReady);
+    assert!(
+        message.contains("data-1") && message.contains("`nas`") && message.contains("`Ready`"),
+        "{message}"
+    );
+    assert!(!message.contains("suspend"), "{message}");
+
+    // Which claims it applies to is unchanged: a sibling whose Job exists runs on.
+    use kopiur_api::RestoreClaimPhase as P;
+    assert!(claim_awaiting_launch(None));
+    assert!(!claim_awaiting_launch(Some(&pause_claim(
+        P::Populating,
+        Some("job"),
+        None
+    ))));
+}
+
+/// #813: an outage must not spend a claim's `waitTimeout` window. Without the
+/// pause, a claim parked on a not-yet-visible snapshot would have its window
+/// run out during the outage and `onMissingSnapshot: Continue` would hand the
+/// PVC an EMPTY volume. `settle_wait_pause` passes `paused = true` for a
+/// not-Ready repository, and this is what that does to the anchors.
+#[test]
+fn a_repository_outage_pauses_then_resumes_the_wait_window() {
+    let at = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().to_utc();
+    let waiting: kopiur_api::RestoreStatus = serde_json::from_value(serde_json::json!({
+        "claims": { "data-0": { "phase": "Pending", "waitStartedAt": "2026-12-01T00:00:00Z" } }
+    }))
+    .unwrap();
+    // The outage begins: the window is paused.
+    let pause = wait_pause_patch(Some(&waiting), true, at("2026-12-01T00:01:00Z"))
+        .expect("an open window is paused when the repository goes away");
+    assert_eq!(pause["waitPausedAt"], "2026-12-01T00:01:00+00:00");
+    // Still out an hour later: nothing more to write.
+    let paused: kopiur_api::RestoreStatus = serde_json::from_value(serde_json::json!({
+        "waitPausedAt": "2026-12-01T00:01:00Z",
+        "claims": { "data-0": { "phase": "Pending", "waitStartedAt": "2026-12-01T00:00:00Z" } }
+    }))
+    .unwrap();
+    assert_eq!(
+        wait_pause_patch(Some(&paused), true, at("2026-12-01T01:01:00Z")),
+        None
+    );
+    // The repository returns: the anchor moves forward by the whole outage, so
+    // the claim has exactly as much of its window left as when it began.
+    let resume = wait_pause_patch(Some(&paused), false, at("2026-12-01T01:01:00Z"))
+        .expect("the window resumes when the repository returns");
+    assert_eq!(resume["waitPausedAt"], serde_json::Value::Null);
+    assert_eq!(
+        resume["claims"]["data-0"]["waitStartedAt"],
+        "2026-12-01T01:00:00+00:00"
     );
 }
 
@@ -4758,5 +4865,1066 @@ fn central_primes_are_selected_by_the_populate_op_label_too() {
         super::central_primes_selector("uid-restore"),
         "kopiur.home-operations.com/restore-uid=uid-restore,\
          kopiur.home-operations.com/op=restore-populate"
+    );
+}
+
+/// Every field of `RestoreClaimStatus` has exactly one owner list.
+///
+/// `claim_merge_body` nulls a controller-owned key that a pass drops and strips
+/// the mover-owned ones. A field in neither list is silently never nulled (a
+/// re-created PVC would inherit the dead claimant's value); a field in both is
+/// written by two owners. This fails as soon as a field is added to the struct
+/// without deciding who owns it.
+#[test]
+fn every_claim_status_key_has_exactly_one_owner() {
+    use kopiur_api::common::FailureBlock;
+    // A record with EVERY field set, so each one serializes.
+    let full = kopiur_api::RestoreClaimStatus {
+        uid: Some("u".into()),
+        phase: Some(RestoreClaimPhase::Pending),
+        reason: Some("r".into()),
+        message: Some("m".into()),
+        source_path: Some("/p".into()),
+        resolved: Some(Default::default()),
+        pvc_prime: Some("prime".into()),
+        job: Some("job".into()),
+        wait_started_at: Some("t".into()),
+        observed_at: Some("t".into()),
+        log_tail: Some("l".into()),
+        failure: Some(FailureBlock {
+            kopia_error_class: "RepositoryUnavailable".into(),
+            message: "m".into(),
+            stderr_tail: None,
+            exit_code: None,
+            retry_recommended: true,
+            op: None,
+        }),
+        retry: Some(Default::default()),
+    };
+    let serde_json::Value::Object(wire) = serde_json::to_value(&full).unwrap() else {
+        panic!("a claim record serializes to an object");
+    };
+    let owned: Vec<&str> = plan::claim_key_ownership().concat();
+    for key in wire.keys() {
+        let owners = owned.iter().filter(|k| *k == key).count();
+        assert_eq!(
+            owners, 1,
+            "claim key `{key}` is in {owners} ownership lists; add it to exactly one of \
+             CLAIM_CONTROLLER_KEYS / CLAIM_MOVER_KEYS / CLAIM_SHARED_KEYS in plan.rs"
+        );
+    }
+    for key in &owned {
+        assert!(
+            wire.contains_key(*key),
+            "ownership list names `{key}`, which is not a field"
+        );
+    }
+}
+
+/// A re-created PVC starts with no retry bookkeeping: the dead claimant's
+/// attempt count must not exhaust the new claim on its first failure.
+#[test]
+fn a_re_armed_claim_drops_the_previous_claims_retry_record() {
+    let prev = kopiur_api::RestoreClaimStatus {
+        uid: Some("old".into()),
+        retry: Some(kopiur_api::RestoreRetryStatus {
+            attempts: 4,
+            counted_job_uid: Some("job-uid".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let next = kopiur_api::RestoreClaimStatus {
+        uid: Some("new".into()),
+        phase: Some(RestoreClaimPhase::Pending),
+        ..Default::default()
+    };
+    let body = plan::claim_merge_body(Some(&prev), &next);
+    assert_eq!(body["retry"], serde_json::Value::Null, "{body}");
+}
+
+// --- #812: reclaiming the Restore's projected credential copy ----------------
+
+fn owned_job(owner_uid: &str, terminal: Option<&str>) -> k8s_openapi::api::batch::v1::Job {
+    use k8s_openapi::api::batch::v1::{Job, JobCondition, JobStatus};
+    use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
+    Job {
+        metadata: kube::core::ObjectMeta {
+            owner_references: Some(vec![OwnerReference {
+                api_version: "kopiur.home-operations.com/v1alpha1".into(),
+                kind: "Restore".into(),
+                name: "app".into(),
+                uid: owner_uid.into(),
+                controller: Some(true),
+                block_owner_deletion: None,
+            }]),
+            ..Default::default()
+        },
+        status: Some(JobStatus {
+            conditions: terminal.map(|type_| {
+                vec![JobCondition {
+                    type_: type_.into(),
+                    status: "True".into(),
+                    ..Default::default()
+                }]
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn the_creds_reap_waits_for_every_job_the_restore_owns() {
+    // No Jobs at all: nothing can load the copy.
+    assert!(plan::restore_jobs_all_finished(&[], "uid-r"));
+    // Finished either way counts: a Failed Job starts no more pods.
+    let done = [
+        owned_job("uid-r", Some("Complete")),
+        owned_job("uid-r", Some("Failed")),
+    ];
+    assert!(plan::restore_jobs_all_finished(&done, "uid-r"));
+    // One claim still populating holds the copy for all of them: every claim of
+    // a Restore shares the one `<restore>-restore-creds-N` copy.
+    let mixed = [
+        owned_job("uid-r", Some("Complete")),
+        owned_job("uid-r", None),
+    ];
+    assert!(!plan::restore_jobs_all_finished(&mixed, "uid-r"));
+    // Another CR's running Job loads that CR's copy, not this one.
+    let foreign = [owned_job("uid-other", None)];
+    assert!(plan::restore_jobs_all_finished(&foreign, "uid-r"));
+    // An owner that is not the controller does not make the Job ours.
+    let mut not_controller = owned_job("uid-r", None);
+    not_controller.metadata.owner_references.as_mut().unwrap()[0].controller = Some(false);
+    assert!(plan::restore_jobs_all_finished(&[not_controller], "uid-r"));
+}
+
+fn restore_for_reap(target: serde_json::Value, status: serde_json::Value) -> Restore {
+    serde_json::from_value(serde_json::json!({
+        "apiVersion": "kopiur.home-operations.com/v1alpha1",
+        "kind": "Restore",
+        "metadata": { "name": "app", "namespace": "media", "uid": "uid-r" },
+        "spec": { "source": { "snapshotRef": { "name": "b" } }, "target": target },
+        "status": status,
+    }))
+    .expect("a Restore decodes the cluster's way")
+}
+
+#[test]
+fn the_creds_reap_stamp_is_read_from_status_cleanup() {
+    let stamped = restore_for_reap(
+        serde_json::json!({ "pvcRef": { "name": "data" } }),
+        serde_json::json!({ "cleanup": { "credsReapedAt": "2026-12-01T00:00:00Z" } }),
+    );
+    assert!(plan::creds_reaped(stamped.status.as_ref()));
+    // The launch clears the stamp to an empty `cleanup`, which is NOT reaped.
+    let cleared = restore_for_reap(
+        serde_json::json!({ "pvcRef": { "name": "data" } }),
+        serde_json::json!({ "cleanup": {} }),
+    );
+    assert!(!plan::creds_reaped(cleared.status.as_ref()));
+    assert!(!plan::creds_reaped(None));
+}
+
+#[test]
+fn a_reap_is_attempted_only_when_the_status_shows_no_mover_in_flight() {
+    let direct = |phase: &str| {
+        restore_for_reap(
+            serde_json::json!({ "pvcRef": { "name": "data" } }),
+            serde_json::json!({ "phase": phase }),
+        )
+    };
+    for (phase, worth) in [
+        ("Restoring", false),
+        ("Completed", true),
+        ("Failed", true),
+        // Waiting to retry after a repository outage: no Job, so the copy
+        // should not sit in the namespace for the whole outage.
+        ("Pending", true),
+        ("Resolving", true),
+    ] {
+        assert_eq!(
+            plan::creds_reap_worth_trying(&direct(phase)),
+            worth,
+            "{phase}"
+        );
+    }
+    let populator = |phases: &[&str]| {
+        let claims: serde_json::Map<String, serde_json::Value> = phases
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (format!("pvc-{i}"), serde_json::json!({ "phase": p })))
+            .collect();
+        restore_for_reap(
+            serde_json::json!({ "populator": {} }),
+            serde_json::json!({ "claims": claims }),
+        )
+    };
+    assert!(plan::creds_reap_worth_trying(&populator(&[])));
+    assert!(plan::creds_reap_worth_trying(&populator(&[
+        "Populated",
+        "Failed",
+        "Pending"
+    ])));
+    assert!(!plan::creds_reap_worth_trying(&populator(&[
+        "Populated",
+        "Populating"
+    ])));
+    assert!(!plan::creds_reap_worth_trying(&populator(&["Rebinding"])));
+}
+
+// --- #813: retrying after a repository outage --------------------------------
+
+fn outage_block(op: kopiur_mover::error::KopiaOp) -> kopiur_api::common::FailureBlock {
+    kopiur_api::common::FailureBlock {
+        kopia_error_class: kopiur_kopia::KopiaErrorClass::RepositoryUnavailable
+            .as_str()
+            .to_string(),
+        message: "connection refused".into(),
+        stderr_tail: None,
+        exit_code: Some(1),
+        retry_recommended: true,
+        op: Some(op.as_str().to_string()),
+    }
+}
+
+fn retry_limits(
+    max_attempts: Option<u32>,
+    within_secs: Option<u64>,
+) -> kopiur_api::RepositoryOutagePolicy {
+    kopiur_api::RepositoryOutagePolicy::Retry(kopiur_api::ResolvedRepositoryRetry {
+        max_attempts,
+        within: within_secs.map(std::time::Duration::from_secs),
+        initial: std::time::Duration::from_secs(30),
+        max: std::time::Duration::from_secs(600),
+    })
+}
+
+#[test]
+fn retry_backoff_doubles_from_initial_and_stops_at_max() {
+    let secs = |n: u32| {
+        retry_backoff(
+            n,
+            std::time::Duration::from_secs(30),
+            std::time::Duration::from_secs(600),
+        )
+        .as_secs()
+    };
+    assert_eq!(
+        [1, 2, 3, 4, 5, 6].map(secs),
+        [30, 60, 120, 240, 480, 600],
+        "30s doubling to the 10m ceiling"
+    );
+    // Attempt 0 (never produced, but must not underflow) and absurd counts.
+    assert_eq!(secs(0), 30);
+    assert_eq!(secs(64), 600);
+    assert_eq!(secs(u32::MAX), 600);
+    // Custom pacing, and a zero that admission would reject never yields a
+    // zero delay (a hot loop).
+    let custom = retry_backoff(
+        3,
+        std::time::Duration::from_secs(60),
+        std::time::Duration::from_secs(1800),
+    );
+    assert_eq!(custom.as_secs(), 240);
+    assert_eq!(
+        retry_backoff(1, std::time::Duration::ZERO, std::time::Duration::ZERO).as_secs(),
+        1
+    );
+}
+
+#[test]
+fn a_rerun_overwrites_unless_the_options_say_keep_what_exists() {
+    // Decoded from JSON, the cluster's wire format.
+    let opts = |v: serde_json::Value| -> kopiur_api::restore::RestoreOptions {
+        serde_json::from_value(v).expect("RestoreOptions decodes")
+    };
+    assert!(rerun_overwrites(None));
+    assert!(rerun_overwrites(Some(&opts(serde_json::json!({})))));
+    assert!(rerun_overwrites(Some(&opts(
+        serde_json::json!({ "overwriteFiles": true })
+    ))));
+    assert!(!rerun_overwrites(Some(&opts(
+        serde_json::json!({ "skipExisting": true })
+    ))));
+    assert!(!rerun_overwrites(Some(&opts(
+        serde_json::json!({ "overwriteFiles": false })
+    ))));
+
+    // A populator's prime is ours, so the worst case is "recreate it".
+    assert_eq!(populator_dirty_target(None), DirtyTarget::Rerunnable);
+    assert_eq!(
+        populator_dirty_target(Some(&opts(serde_json::json!({ "skipExisting": true })))),
+        DirtyTarget::Recreatable
+    );
+    // A direct target is the user's: no recreate, and a stream is never re-fed.
+    let pvc_ref: RestoreTarget =
+        serde_json::from_value(serde_json::json!({ "pvcRef": { "name": "data" } })).unwrap();
+    assert_eq!(direct_dirty_target(&pvc_ref, None), DirtyTarget::Rerunnable);
+    assert_eq!(
+        direct_dirty_target(
+            &pvc_ref,
+            Some(&opts(serde_json::json!({ "skipExisting": true })))
+        ),
+        DirtyTarget::Unsafe
+    );
+    let stream: RestoreTarget = serde_json::from_value(serde_json::json!({
+        "streamExec": {
+            "fileName": "dump.sql",
+            "workloadExec": {
+                "podSelector": { "matchLabels": { "app": "db" } },
+                "command": ["psql"]
+            }
+        }
+    }))
+    .expect("a streamExec target decodes");
+    assert_eq!(direct_dirty_target(&stream, None), DirtyTarget::Unsafe);
+}
+
+#[test]
+fn only_a_repository_outage_is_retried() {
+    use kopiur_mover::error::KopiaOp;
+    let now = at("2026-12-01T00:00:00Z");
+    let decide = |failure: Option<&kopiur_api::common::FailureBlock>| {
+        mover_failure_disposition(
+            ObservedFailure {
+                failure,
+                job_uid: Some("job-1"),
+                pod_attempts: Some(1),
+            },
+            DirtyTarget::Rerunnable,
+            retry_limits(None, None),
+            None,
+            now,
+        )
+    };
+    // The mover said nothing: NOT evidence of an outage.
+    assert_eq!(decide(None), MoverFailureDisposition::Terminal);
+    // Wrong password at connect: the backend is involved, waiting won't fix it.
+    let mut auth = outage_block(KopiaOp::RepositoryConnect);
+    auth.kopia_error_class = kopiur_kopia::KopiaErrorClass::AuthFailure.as_str().into();
+    assert_eq!(decide(Some(&auth)), MoverFailureDisposition::Terminal);
+    // A source-side failure.
+    let mut other = outage_block(KopiaOp::SnapshotRestore);
+    other.kopia_error_class = kopiur_kopia::KopiaErrorClass::NotFound.as_str().into();
+    assert_eq!(decide(Some(&other)), MoverFailureDisposition::Terminal);
+
+    // The outage itself: counted once, first failure stamped, 30s backoff, the
+    // Job pinned so it is never counted again, and the reason kept.
+    let block = outage_block(KopiaOp::RepositoryConnect);
+    let MoverFailureDisposition::Retry {
+        retry,
+        recreate_target,
+    } = decide(Some(&block))
+    else {
+        panic!("a repository outage is retried");
+    };
+    assert!(!recreate_target);
+    assert_eq!(retry.attempts, 1);
+    assert_eq!(
+        retry.first_failed_at.as_deref(),
+        Some("2026-12-01T00:00:00+00:00")
+    );
+    assert_eq!(
+        retry.next_attempt_at.as_deref(),
+        Some("2026-12-01T00:00:30+00:00")
+    );
+    assert_eq!(retry.counted_job_uid.as_deref(), Some("job-1"));
+    let last = retry
+        .last_failure
+        .expect("the reason is kept for the reader");
+    assert_eq!(last.class, "RepositoryUnavailable");
+    assert_eq!(last.op.as_deref(), Some("repository connect"));
+    assert!(last.message.contains("unreachable"), "{}", last.message);
+
+    // `onRepositoryUnavailable: Fail` turns it all off.
+    assert_eq!(
+        mover_failure_disposition(
+            ObservedFailure {
+                failure: Some(&block),
+                job_uid: Some("job-1"),
+                pod_attempts: Some(1),
+            },
+            DirtyTarget::Rerunnable,
+            kopiur_api::RepositoryOutagePolicy::Fail,
+            None,
+            now,
+        ),
+        MoverFailureDisposition::Terminal
+    );
+}
+
+#[test]
+fn the_same_failed_job_is_never_counted_twice() {
+    use kopiur_mover::error::KopiaOp;
+    let block = outage_block(KopiaOp::RepositoryConnect);
+    let counted = kopiur_api::RestoreRetryStatus {
+        attempts: 2,
+        first_failed_at: Some("2026-12-01T00:00:00Z".into()),
+        next_attempt_at: Some("2026-12-01T00:02:00Z".into()),
+        counted_job_uid: Some("job-2".into()),
+        last_failure: None,
+    };
+    let decide = |job_uid: Option<&str>| {
+        mover_failure_disposition(
+            ObservedFailure {
+                failure: Some(&block),
+                job_uid,
+                pod_attempts: Some(1),
+            },
+            DirtyTarget::Rerunnable,
+            retry_limits(None, None),
+            Some(&counted),
+            at("2026-12-01T00:03:00Z"),
+        )
+    };
+    // The delete has not landed (or the controller restarted between the
+    // status write and the delete): the Job is still there, already counted.
+    assert_eq!(
+        decide(Some("job-2")),
+        MoverFailureDisposition::AlreadyCounted
+    );
+    // The NEXT Job failing is a new failure: attempts grow, backoff doubles,
+    // and the first-failure time is kept.
+    let MoverFailureDisposition::Retry { retry, .. } = decide(Some("job-3")) else {
+        panic!("a new Job's outage is counted");
+    };
+    assert_eq!(retry.attempts, 3);
+    assert_eq!(
+        retry.first_failed_at.as_deref(),
+        Some("2026-12-01T00:00:00Z")
+    );
+    assert_eq!(
+        retry.next_attempt_at.as_deref(),
+        Some("2026-12-01T00:05:00+00:00")
+    );
+    assert_eq!(retry.counted_job_uid.as_deref(), Some("job-3"));
+}
+
+#[test]
+fn a_possibly_written_target_is_retried_only_when_that_is_safe() {
+    use kopiur_mover::error::KopiaOp;
+    let now = at("2026-12-01T00:00:00Z");
+    let decide = |op: KopiaOp, pod_attempts: Option<i32>, dirty: DirtyTarget| {
+        let block = outage_block(op);
+        mover_failure_disposition(
+            ObservedFailure {
+                failure: Some(&block),
+                job_uid: Some("job-1"),
+                pod_attempts,
+            },
+            dirty,
+            retry_limits(None, None),
+            None,
+            now,
+        )
+    };
+    let retried = |d: &MoverFailureDisposition| match d {
+        MoverFailureDisposition::Retry {
+            recreate_target, ..
+        } => Some(*recreate_target),
+        MoverFailureDisposition::Terminal
+        | MoverFailureDisposition::Exhausted { .. }
+        | MoverFailureDisposition::AlreadyCounted => None,
+    };
+    // One pod, failed at connect: nothing was written, whatever the target.
+    for dirty in [
+        DirtyTarget::Rerunnable,
+        DirtyTarget::Recreatable,
+        DirtyTarget::Unsafe,
+    ] {
+        assert_eq!(
+            retried(&decide(KopiaOp::RepositoryConnect, Some(1), dirty)),
+            Some(false),
+            "{dirty:?}"
+        );
+    }
+    // Several pods ran (or the Job is gone, so the count is unknown): the
+    // connect block on record may be the FIRST pod's, and a later one may have
+    // written before dying. The same goes for a failure during the write.
+    for (op, pods) in [
+        (KopiaOp::RepositoryConnect, Some(3)),
+        (KopiaOp::RepositoryConnect, None),
+        (KopiaOp::SnapshotRestore, Some(1)),
+    ] {
+        assert_eq!(
+            retried(&decide(op, pods, DirtyTarget::Rerunnable)),
+            Some(false),
+            "a re-run overwrites: {op:?} {pods:?}"
+        );
+        assert_eq!(
+            retried(&decide(op, pods, DirtyTarget::Recreatable)),
+            Some(true),
+            "the prime is recreated: {op:?} {pods:?}"
+        );
+        assert_eq!(
+            decide(op, pods, DirtyTarget::Unsafe),
+            MoverFailureDisposition::Terminal,
+            "a user's PVC under skipExisting, or a stream: {op:?} {pods:?}"
+        );
+    }
+}
+
+#[test]
+fn retries_stop_at_the_attempt_cap_or_the_time_limit() {
+    use kopiur_mover::error::KopiaOp;
+    let block = outage_block(KopiaOp::RepositoryConnect);
+    let prev = |attempts: u32| kopiur_api::RestoreRetryStatus {
+        attempts,
+        first_failed_at: Some("2026-12-01T00:00:00Z".into()),
+        ..Default::default()
+    };
+    let decide = |policy, prev: Option<&kopiur_api::RestoreRetryStatus>, now: &str| {
+        mover_failure_disposition(
+            ObservedFailure {
+                failure: Some(&block),
+                job_uid: Some("job-n"),
+                pod_attempts: Some(1),
+            },
+            DirtyTarget::Rerunnable,
+            policy,
+            prev,
+            at(now),
+        )
+    };
+    let exhausted = |d: MoverFailureDisposition| match d {
+        MoverFailureDisposition::Exhausted { retry } => Some(retry.attempts),
+        MoverFailureDisposition::Terminal
+        | MoverFailureDisposition::Retry { .. }
+        | MoverFailureDisposition::AlreadyCounted => None,
+    };
+    // maxAttempts counts failed attempts: 1 means "one try, then give up".
+    assert_eq!(
+        exhausted(decide(
+            retry_limits(Some(1), None),
+            None,
+            "2026-12-01T00:00:00Z"
+        )),
+        Some(1)
+    );
+    // Under the cap: retried. At it: exhausted.
+    assert_eq!(
+        exhausted(decide(
+            retry_limits(Some(3), None),
+            Some(&prev(1)),
+            "2026-12-01T00:01:00Z"
+        )),
+        None
+    );
+    assert_eq!(
+        exhausted(decide(
+            retry_limits(Some(3), None),
+            Some(&prev(2)),
+            "2026-12-01T00:02:00Z"
+        )),
+        Some(3)
+    );
+    // `within` is measured from the FIRST failure, not the latest.
+    assert_eq!(
+        exhausted(decide(
+            retry_limits(None, Some(3600)),
+            Some(&prev(5)),
+            "2026-12-01T00:59:00Z"
+        )),
+        None
+    );
+    assert_eq!(
+        exhausted(decide(
+            retry_limits(None, Some(3600)),
+            Some(&prev(5)),
+            "2026-12-01T01:00:01Z"
+        )),
+        Some(6)
+    );
+    // No cap and no limit: attempt 500 still retries (the owner's default).
+    assert_eq!(
+        exhausted(decide(
+            retry_limits(None, None),
+            Some(&prev(499)),
+            "2026-12-20T00:00:00Z"
+        )),
+        None
+    );
+}
+
+#[test]
+fn retry_wait_is_the_time_left_until_the_next_attempt() {
+    let retry = kopiur_api::RestoreRetryStatus {
+        attempts: 1,
+        next_attempt_at: Some("2026-12-01T00:01:00Z".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        retry_wait(Some(&retry), at("2026-12-01T00:00:20Z")),
+        Some(std::time::Duration::from_secs(40))
+    );
+    // The time has come, or passed.
+    assert_eq!(retry_wait(Some(&retry), at("2026-12-01T00:01:00Z")), None);
+    assert_eq!(retry_wait(Some(&retry), at("2026-12-01T09:00:00Z")), None);
+    // No retry pending, or a stamp that cannot be read: never block on it.
+    assert_eq!(retry_wait(None, at("2026-12-01T00:00:00Z")), None);
+    let unreadable = kopiur_api::RestoreRetryStatus {
+        next_attempt_at: Some("soon".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        retry_wait(Some(&unreadable), at("2026-12-01T00:00:00Z")),
+        None
+    );
+}
+
+fn failed_claim(
+    reason: &str,
+    failure: Option<kopiur_api::common::FailureBlock>,
+) -> kopiur_api::RestoreClaimStatus {
+    kopiur_api::RestoreClaimStatus {
+        uid: Some("live".into()),
+        phase: Some(RestoreClaimPhase::Failed),
+        reason: Some(reason.into()),
+        job: Some("app-populate-abc".into()),
+        pvc_prime: Some("prime-live".into()),
+        failure,
+        ..Default::default()
+    }
+}
+
+/// The upgrade heal, and its guard. A claim that `Failed` on a repository
+/// outage before this build is driven again. A claim that failed for any
+/// OTHER reason is not, even when its record carries a `RepositoryUnavailable`
+/// block: the mover never clears that block, so it can be left over from an
+/// earlier pod of the same Job.
+#[test]
+fn a_claim_failed_by_an_outage_is_driven_again_and_no_other_failed_claim_is() {
+    use kopiur_mover::error::KopiaOp;
+    let now = at("2026-12-01T00:00:00Z");
+    let policy = retry_limits(None, None);
+    let outage = || Some(outage_block(KopiaOp::RepositoryConnect));
+
+    let healed = failed_claim("MoverJobFailed", outage());
+    assert!(failed_claim_retryable(&healed, policy, now));
+    assert_eq!(claim_drive(Some(&healed), "live", true), ClaimDrive::Drive);
+
+    // THE data-safety case: a hijacked populate keeps its prime PVC on purpose
+    // (it holds half-written data). A stale outage block must not get it
+    // re-driven, which would end in that prime being deleted.
+    let hijacked = failed_claim("PopulateHijacked", outage());
+    assert!(!failed_claim_retryable(&hijacked, policy, now));
+    for reason in [
+        "MoverPodWedged",
+        "SnapshotNotFound",
+        "SourcePathAmbiguous",
+        "RepositoryRetriesExhausted",
+        "SomethingANewerOperatorWrote",
+    ] {
+        assert!(
+            !failed_claim_retryable(&failed_claim(reason, outage()), policy, now),
+            "{reason}"
+        );
+    }
+    // A record with no reason at all is never re-driven.
+    let mut reasonless = failed_claim("MoverJobFailed", outage());
+    reasonless.reason = None;
+    assert!(!failed_claim_retryable(&reasonless, policy, now));
+
+    // MoverJobFailed for another cause, or with nothing on record.
+    assert!(!failed_claim_retryable(
+        &failed_claim("MoverJobFailed", None),
+        policy,
+        now
+    ));
+    let mut auth = outage_block(KopiaOp::RepositoryConnect);
+    auth.kopia_error_class = kopiur_kopia::KopiaErrorClass::AuthFailure.as_str().into();
+    assert!(!failed_claim_retryable(
+        &failed_claim("MoverJobFailed", Some(auth)),
+        policy,
+        now
+    ));
+
+    // Retries turned off, or already used up.
+    assert!(!failed_claim_retryable(
+        &healed,
+        kopiur_api::RepositoryOutagePolicy::Fail,
+        now
+    ));
+    assert!(!failed_claim_retryable(
+        &healed,
+        retry_limits(Some(1), None),
+        now
+    ));
+
+    // Only a `Failed` record: a claim in any other phase is driven (or not) on
+    // its own terms.
+    let mut populated = failed_claim("MoverJobFailed", outage());
+    populated.phase = Some(RestoreClaimPhase::Populated);
+    assert!(!failed_claim_retryable(&populated, policy, now));
+
+    // And `retryable` never overrides the other two outcomes: a re-created PVC
+    // still re-arms, and a settled success stays settled.
+    assert_eq!(
+        claim_drive(Some(&healed), "a-new-uid", true),
+        ClaimDrive::ReArm {
+            stale_uid: "live".into()
+        }
+    );
+    assert_eq!(
+        claim_drive(Some(&populated), "live", true),
+        ClaimDrive::Settled
+    );
+    assert_eq!(
+        claim_drive(Some(&healed), "live", false),
+        ClaimDrive::Settled
+    );
+}
+
+#[test]
+fn counting_a_failure_clears_the_movers_last_words_and_keeps_the_pin() {
+    use kopiur_mover::error::KopiaOp;
+    let mut prev = failed_claim(
+        "MoverJobFailed",
+        Some(outage_block(KopiaOp::RepositoryConnect)),
+    );
+    prev.phase = Some(RestoreClaimPhase::Populating);
+    prev.log_tail = Some("connection refused".into());
+    prev.observed_at = Some("2026-12-01T00:00:00Z".into());
+    prev.resolved = Some(Default::default());
+    prev.wait_started_at = Some("2026-12-01T00:00:00Z".into());
+
+    let next = kopiur_api::RestoreClaimStatus {
+        uid: Some("live".into()),
+        phase: Some(RestoreClaimPhase::Pending),
+        reason: Some("AwaitingRepositoryRetry".into()),
+        pvc_prime: Some("prime-live".into()),
+        resolved: prev.resolved.clone(),
+        retry: Some(kopiur_api::RestoreRetryStatus {
+            attempts: 1,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    assert!(claim_failure_counted(&prev, &next));
+    let body = claim_merge_body(Some(&prev), &next);
+    // The mover's words describe a Job that is about to be deleted.
+    for key in ["failure", "logTail", "observedAt"] {
+        assert_eq!(body[key], serde_json::Value::Null, "{key}: {body}");
+    }
+    // The Job and the spent window go; the prime and the pin stay.
+    assert_eq!(body["job"], serde_json::Value::Null, "{body}");
+    assert_eq!(body["waitStartedAt"], serde_json::Value::Null, "{body}");
+    assert_eq!(body["pvcPrime"], "prime-live");
+    assert!(body.get("resolved").is_some_and(|r| !r.is_null()), "{body}");
+    assert_eq!(body["retry"]["attempts"], 1);
+
+    // A pass that counts nothing leaves the mover's keys alone, as before.
+    let waiting = next.clone();
+    assert!(!claim_failure_counted(&next, &waiting));
+    let body = claim_merge_body(Some(&next), &waiting);
+    for key in ["failure", "logTail", "observedAt"] {
+        assert!(body.get(key).is_none(), "{key}: {body}");
+    }
+}
+
+#[test]
+fn a_claim_waiting_to_retry_is_in_flight_and_held_like_an_unlaunched_one() {
+    let waiting = kopiur_api::RestoreClaimStatus {
+        uid: Some("live".into()),
+        phase: Some(RestoreClaimPhase::Pending),
+        reason: Some("AwaitingRepositoryRetry".into()),
+        pvc_prime: Some("prime-live".into()),
+        retry: Some(kopiur_api::RestoreRetryStatus {
+            attempts: 1,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    // Not Failed: the Restore is not stalled and `kubectl wait` keeps waiting.
+    assert_eq!(claim_class(waiting.phase.as_ref()), ClaimClass::InFlight);
+    let claims = [("data".to_string(), waiting.clone())].into();
+    assert_eq!(
+        aggregate_phase(&aggregate_claims(&claims)),
+        RestorePhase::Pending
+    );
+    // No Job: so the repository hold applies to it, exactly as to a new claim.
+    assert!(claim_awaiting_launch(Some(&waiting)));
+    assert_eq!(
+        claim_drive(Some(&waiting), "live", false),
+        ClaimDrive::Drive
+    );
+    // Its artifacts may be reaped if the claimant goes away.
+    assert!(claim_artifacts_reapable(waiting.reason.as_deref()));
+}
+
+#[test]
+fn the_retry_messages_say_what_happened_when_it_runs_again_and_what_to_check() {
+    let retry = kopiur_api::RestoreRetryStatus {
+        attempts: 2,
+        next_attempt_at: Some("2026-12-01T00:01:00+00:00".into()),
+        last_failure: Some(kopiur_api::RetryFailure {
+            class: "RepositoryUnavailable".into(),
+            op: Some("repository connect".into()),
+            message: "repository backend is unreachable".into(),
+        }),
+        ..Default::default()
+    };
+    let msg = repository_retry_message("populator: claiming PVC `data`", &retry, Some("nas"));
+    assert_eq!(
+        msg,
+        "populator: claiming PVC `data`: attempt 2 failed: repository backend is unreachable; \
+         retrying at 2026-12-01T00:01:00+00:00. Fix: check Repository `nas`."
+    );
+    // Same inputs, same bytes: nothing in it moves between reconciles.
+    assert_eq!(
+        msg,
+        repository_retry_message("populator: claiming PVC `data`", &retry, Some("nas"))
+    );
+    let gave_up = repository_retries_exhausted_message("restore", &retry);
+    assert!(gave_up.contains("gave up after 2"), "{gave_up}");
+    assert!(
+        gave_up.contains("policy.repositoryRetry") && gave_up.contains("Fix:"),
+        "{gave_up}"
+    );
+}
+
+// --- #813: a direct restore retries after a repository outage ----------------
+
+fn direct_restore(spec_extra: serde_json::Value, status: serde_json::Value) -> Restore {
+    let mut spec = serde_json::json!({
+        "source": { "snapshotRef": { "name": "b" } },
+        "target": { "pvcRef": { "name": "data" } },
+    });
+    if let (Some(spec), Some(extra)) = (spec.as_object_mut(), spec_extra.as_object()) {
+        for (k, v) in extra {
+            spec.insert(k.clone(), v.clone());
+        }
+    }
+    serde_json::from_value(serde_json::json!({
+        "apiVersion": "kopiur.home-operations.com/v1alpha1",
+        "kind": "Restore",
+        "metadata": { "name": "app", "namespace": "media", "uid": "uid-r" },
+        "spec": spec,
+        "status": status,
+    }))
+    .expect("a Restore decodes the cluster's way")
+}
+
+fn outage_failure_json() -> serde_json::Value {
+    serde_json::json!({
+        "kopiaErrorClass": "RepositoryUnavailable",
+        "message": "connection refused",
+        "retryRecommended": true,
+        "op": "repository connect",
+    })
+}
+
+#[test]
+fn a_failed_direct_restore_is_looked_at_again_only_when_armed_and_out_by_an_outage() {
+    let now = at("2026-12-01T00:00:00Z");
+    let eligible = |spec: serde_json::Value, status: serde_json::Value| {
+        direct_retry_eligibility(&direct_restore(spec, status), now)
+    };
+    let none = || serde_json::json!({});
+    let armed = serde_json::json!({ "attempts": 0 });
+
+    // The case: launched by this build, failed at connect.
+    assert_eq!(
+        eligible(
+            none(),
+            serde_json::json!({ "phase": "Failed", "retry": armed, "failure": outage_failure_json() })
+        ),
+        RetryEligibility::Eligible
+    );
+
+    // NOT armed: it failed before the upgrade. Its target PVC may hold newer
+    // data by now, so it is never re-run on its own.
+    assert_eq!(
+        eligible(
+            none(),
+            serde_json::json!({ "phase": "Failed", "failure": outage_failure_json() })
+        ),
+        RetryEligibility::NotEligible
+    );
+    // Armed, but the mover reported nothing, or something that is not an outage.
+    assert_eq!(
+        eligible(
+            none(),
+            serde_json::json!({ "phase": "Failed", "retry": armed })
+        ),
+        RetryEligibility::NotEligible
+    );
+    let mut auth = outage_failure_json();
+    auth["kopiaErrorClass"] = "AuthFailure".into();
+    assert_eq!(
+        eligible(
+            none(),
+            serde_json::json!({ "phase": "Failed", "retry": armed, "failure": auth })
+        ),
+        RetryEligibility::NotEligible
+    );
+    // Any phase but Failed is not this function's business.
+    for phase in [
+        "Pending",
+        "Resolving",
+        "Restoring",
+        "Completed",
+        "SomethingNewer",
+    ] {
+        assert_eq!(
+            eligible(
+                none(),
+                serde_json::json!({ "phase": phase, "retry": armed, "failure": outage_failure_json() })
+            ),
+            RetryEligibility::NotEligible,
+            "{phase}"
+        );
+    }
+    // A failure this operator already declared final for another reason. Both
+    // can carry a stale outage block; neither is re-run.
+    for reason in ["MoverPodWedged", "RepositoryRetriesExhausted"] {
+        let status = serde_json::json!({
+            "phase": "Failed", "retry": armed, "failure": outage_failure_json(),
+            "conditions": [{
+                "type": "Ready", "status": "False", "reason": reason, "message": "m",
+                "lastTransitionTime": "2026-12-01T00:00:00Z"
+            }]
+        });
+        assert_eq!(
+            eligible(none(), status),
+            RetryEligibility::NotEligible,
+            "{reason}"
+        );
+    }
+    // Retries turned off, or used up.
+    let failed = || serde_json::json!({ "phase": "Failed", "retry": { "attempts": 2 }, "failure": outage_failure_json() });
+    assert_eq!(
+        eligible(
+            serde_json::json!({ "policy": { "onRepositoryUnavailable": "Fail" } }),
+            failed()
+        ),
+        RetryEligibility::NotEligible
+    );
+    assert_eq!(
+        eligible(
+            serde_json::json!({ "policy": { "repositoryRetry": { "maxAttempts": 3 } } }),
+            failed()
+        ),
+        RetryEligibility::NotEligible,
+        "the third failure reaches maxAttempts: 3"
+    );
+    assert_eq!(
+        eligible(
+            serde_json::json!({ "policy": { "repositoryRetry": { "maxAttempts": 4 } } }),
+            failed()
+        ),
+        RetryEligibility::Eligible
+    );
+}
+
+/// A stream target is never fed twice, and a user's PVC under options that
+/// keep existing files is never re-run once a pod may have written. The guard
+/// is optimistic (it assumes one pod); the driver decides against the live
+/// Job, and this is that decision.
+#[test]
+fn a_direct_target_that_may_be_dirty_and_cannot_be_rerun_is_final() {
+    use kopiur_mover::error::KopiaOp;
+    let block = outage_block(KopiaOp::RepositoryConnect);
+    let decide = |restore: &Restore, pod_attempts: Option<i32>| {
+        mover_failure_disposition(
+            ObservedFailure {
+                failure: Some(&block),
+                job_uid: Some("job-1"),
+                pod_attempts,
+            },
+            direct_dirty_target(&restore.spec.target, restore.spec.options.as_ref()),
+            kopiur_api::repository_outage_policy(restore.spec.policy.as_ref()),
+            None,
+            at("2026-12-01T00:00:00Z"),
+        )
+    };
+    let is_retry = |d: MoverFailureDisposition| matches!(d, MoverFailureDisposition::Retry { .. });
+
+    let keep_existing = direct_restore(
+        serde_json::json!({ "options": { "skipExisting": true } }),
+        serde_json::json!({}),
+    );
+    // One pod, failed at connect: nothing was written, so even this is safe.
+    assert!(is_retry(decide(&keep_existing, Some(1))));
+    // Three pods: a later one may have written and died. Final.
+    assert_eq!(
+        decide(&keep_existing, Some(3)),
+        MoverFailureDisposition::Terminal
+    );
+
+    let stream = direct_restore(
+        serde_json::json!({ "target": { "streamExec": {
+            "fileName": "dump.sql",
+            "workloadExec": { "podSelector": { "matchLabels": { "app": "db" } }, "command": ["psql"] }
+        } } }),
+        serde_json::json!({}),
+    );
+    assert!(is_retry(decide(&stream, Some(1))));
+    assert_eq!(decide(&stream, Some(2)), MoverFailureDisposition::Terminal);
+
+    // The default (overwrite) into a PVC re-runs safely either way.
+    let plain = direct_restore(serde_json::json!({}), serde_json::json!({}));
+    assert!(is_retry(decide(&plain, Some(3))));
+}
+
+#[test]
+fn a_direct_restore_is_armed_once_at_launch_and_cleared_on_success() {
+    // First launch: armed.
+    let fresh = direct_restore(
+        serde_json::json!({}),
+        serde_json::json!({ "phase": "Pending" }),
+    );
+    let mut status = serde_json::json!({ "phase": "Restoring" });
+    arm_direct_retry(&mut status, &fresh);
+    assert_eq!(status["retry"], serde_json::json!({ "attempts": 0 }));
+
+    // A relaunch after a counted failure keeps its count (and so its backoff).
+    let retried = direct_restore(
+        serde_json::json!({}),
+        serde_json::json!({ "phase": "Pending", "retry": { "attempts": 3 } }),
+    );
+    let mut status = serde_json::json!({ "phase": "Restoring" });
+    arm_direct_retry(&mut status, &retried);
+    assert!(status.get("retry").is_none(), "{status}");
+
+    // Success clears the record, whichever path writes it.
+    let done = restore_success_status(&retried, None);
+    assert_eq!(done["retry"], serde_json::Value::Null, "{done}");
+    assert_eq!(done["phase"], "Completed");
+}
+
+/// A restore waiting to retry is `Pending`, so everything that already keys on
+/// "not launched yet" applies to it unchanged: the repository gate holds it
+/// behind a not-Ready repository, it is not terminal at the guard, and its
+/// projected credentials are worth reclaiming meanwhile.
+#[test]
+fn a_direct_restore_waiting_to_retry_is_treated_as_not_yet_launched() {
+    let waiting = direct_restore(
+        serde_json::json!({}),
+        serde_json::json!({
+            "phase": "Pending",
+            "retry": { "attempts": 1, "nextAttemptAt": "2026-12-01T00:00:30Z" }
+        }),
+    );
+    let phase = waiting.status.as_ref().and_then(|s| s.phase.as_ref());
+    assert!(restore_awaiting_launch(phase));
+    assert!(!phase_is_terminal_at_guard(
+        phase.unwrap(),
+        PopulatorState::DirectTarget
+    ));
+    assert!(plan::creds_reap_worth_trying(&waiting));
+    assert_eq!(
+        direct_retry_eligibility(&waiting, at("2026-12-01T00:00:00Z")),
+        RetryEligibility::NotEligible,
+        "nothing to decide until it fails again"
+    );
+    assert_eq!(
+        retry_wait(
+            waiting.status.as_ref().and_then(|s| s.retry.as_ref()),
+            at("2026-12-01T00:00:10Z")
+        ),
+        Some(std::time::Duration::from_secs(20))
     );
 }

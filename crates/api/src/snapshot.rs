@@ -607,6 +607,10 @@ pub struct SnapshotStatus {
     pub copied_from: Option<CopiedFrom>,
 }
 
+/// Markers for the cleanups a finished run performs. Used by `Snapshot` (one-shot,
+/// described below) and by `Restore`, where the marker is cleared each time a new
+/// mover Job launches, because a populator restore runs once per claiming PVC.
+///
 /// One-shot markers for the cleanups a terminal `Snapshot` performs, mirroring
 /// [`HookExecutionStatus`]: the stamp IS the idempotence, so a stamped Snapshot's
 /// steady-state reconcile is a no-op forever.

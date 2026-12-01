@@ -137,16 +137,11 @@ fn snapshot_stalled(backup: &Snapshot) -> bool {
 /// `MoverJobFailed` where the mover never PATCHed a failure block) is
 /// fail-safe **true**: with no evidence the failure was source-level, still
 /// nudge — the nudge is cheap, rate-limited, and Ready-gated internally.
+///
+/// The classification itself lives in [`crate::failure`], shared with the
+/// Restore reconciler's retry decision so the two can never disagree.
 pub(crate) fn repository_shaped_failure(failure: Option<&FailureBlock>) -> bool {
-    let Some(f) = failure else {
-        return true;
-    };
-    // Both comparisons reference the producing enums' stable labels
-    // (`kopiur_mover::error::KopiaOp::as_str`, `KopiaErrorClass::as_str`)
-    // rather than string literals, so a label rename breaks compilation here
-    // instead of silently disabling the gate.
-    f.op.as_deref() == Some(kopiur_mover::error::KopiaOp::RepositoryConnect.as_str())
-        || f.kopia_error_class == kopiur_kopia::KopiaErrorClass::RepositoryUnavailable.as_str()
+    crate::failure::failure_shape(failure).nudges_repository()
 }
 
 /// The heal message for a mover-stamped terminal failure. Derived ONLY from

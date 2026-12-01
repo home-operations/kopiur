@@ -374,6 +374,14 @@ pub const POPULATING_PRIME_PVC_REASON: &str = "PopulatingPrimePvc";
 pub const NO_SNAPSHOT_CONTINUE_REASON: &str = "NoSnapshotContinue";
 /// `Restore` failure reason when the mover `Job` failed.
 pub const MOVER_JOB_FAILED_REASON: &str = "MoverJobFailed";
+/// A restore (or one populator claim) whose mover could not reach the
+/// repository is waiting to run again (#813).
+pub const AWAITING_REPOSITORY_RETRY_REASON: &str = "AwaitingRepositoryRetry";
+/// A restore (or one populator claim) gave up retrying after a repository
+/// outage: `repositoryRetry.maxAttempts` or `.within` was reached (#813).
+pub const REPOSITORY_RETRIES_EXHAUSTED_REASON: &str = "RepositoryRetriesExhausted";
+/// Event action for a restore that will run again after a repository outage.
+pub const RETRY_AFTER_REPOSITORY_OUTAGE_ACTION: &str = "RetryAfterRepositoryOutage";
 /// `Restore` failure reason when the mover `Job`'s pod could not be scheduled or
 /// started within its deadline.
 pub const MOVER_POD_WEDGED_REASON: &str = "MoverPodWedged";
