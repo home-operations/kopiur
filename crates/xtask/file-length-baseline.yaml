@@ -97,28 +97,19 @@ files:
   crates/e2e/tests/leak_cleanup.rs: 787
   crates/e2e/tests/lifecycle.rs: 3284
   crates/kopia/src/client/mod.rs: 3284
-  crates/kopia/src/client/tests.rs: 2180
-  crates/kopia/src/error.rs: 877
-  crates/kopia/src/model.rs: 1204
-  crates/kopia/tests/fake_shim.rs: 850
-  crates/kopia/tests/fixtures_parse.rs: 547
-  crates/kopia/tests/integration_epoch_floors.rs: 527
-  crates/kopia/tests/integration_roundtrip.rs: 1305
+  crates/kopia/src/error.rs: 564
+  crates/kopia/src/model.rs: 1071
   crates/migrate/src/kopia.rs: 1560
   crates/migrate/src/translate.rs: 659
   crates/migrate/src/volsync_types.rs: 518
-  crates/mover/src/bootstrap.rs: 2737
-  crates/mover/src/credentials.rs: 786
-  crates/mover/src/error.rs: 1085
-  crates/mover/src/jobs.rs: 2473
-  crates/mover/src/main.rs: 6010
+  crates/mover/src/bootstrap.rs: 1336
+  crates/mover/src/error.rs: 717
+  crates/mover/src/jobs.rs: 986
+  crates/mover/src/main.rs: 4758
   crates/mover/src/replicate.rs: 820
-  crates/mover/src/replicate/tests.rs: 777
-  crates/mover/src/status.rs: 2671
+  crates/mover/src/status.rs: 1284
   crates/mover/src/stream.rs: 763
-  crates/mover/src/stream/tests.rs: 571
   crates/mover/src/workspec/mod.rs: 2906
-  crates/mover/src/workspec/tests.rs: 3393
   crates/ops/src/browse/resolve.rs: 680
   crates/ops/src/browse/session.rs: 1024
   crates/ops/src/doctor.rs: 2974
@@ -171,26 +162,6 @@ inline_tests:
   - crates/e2e/src/pvc.rs
   - crates/e2e/src/slow_mover.rs
   - crates/e2e/src/wait.rs
-  - crates/kopia/src/error.rs
-  - crates/kopia/src/humanize.rs
-  - crates/kopia/src/model.rs
-  - crates/kopia/src/selection.rs
-  - crates/kopia/src/session.rs
-  - crates/kopia/src/testutil.rs
-  - crates/mover/src/batch_delete.rs
-  - crates/mover/src/bootstrap.rs
-  - crates/mover/src/cli.rs
-  - crates/mover/src/credentials.rs
-  - crates/mover/src/digest.rs
-  - crates/mover/src/env.rs
-  - crates/mover/src/error.rs
-  - crates/mover/src/jobs.rs
-  - crates/mover/src/main.rs
-  - crates/mover/src/repo_meta.rs
-  - crates/mover/src/resolve.rs
-  - crates/mover/src/serve.rs
-  - crates/mover/src/status.rs
-  - crates/mover/src/verify.rs
   - crates/ui-model/src/lib.rs
   - crates/ui/src/actions/mod.rs
   - crates/ui/src/api/doctor.rs
