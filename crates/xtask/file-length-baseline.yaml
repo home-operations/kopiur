@@ -14,33 +14,25 @@
 # moving its tests out, never by baselining it. `--fix` never raises or adds.
 
 files:
-  crates/api/src/cluster_repository.rs: 892
   crates/api/src/common/mod.rs: 1552
   crates/api/src/common/mover.rs: 516
-  crates/api/src/common/privileged.rs: 514
-  crates/api/src/common/tests.rs: 2046
-  crates/api/src/consts.rs: 967
+  crates/api/src/consts.rs: 884
   crates/api/src/error.rs: 1043
   crates/api/src/expand.rs: 1469
-  crates/api/src/expand/tests.rs: 1700
-  crates/api/src/gates.rs: 1173
-  crates/api/src/identity.rs: 1174
+  crates/api/src/gates.rs: 643
+  crates/api/src/identity.rs: 573
   crates/api/src/kopia_flags/table.rs: 1516
-  crates/api/src/maintenance.rs: 1238
-  crates/api/src/repository.rs: 1979
-  crates/api/src/restore.rs: 2019
-  crates/api/src/retention.rs: 698
-  crates/api/src/secctx_compat.rs: 1200
-  crates/api/src/seed.rs: 759
-  crates/api/src/snapshot.rs: 1667
-  crates/api/src/snapshot_policy.rs: 2818
-  crates/api/src/snapshot_replication.rs: 787
-  crates/api/src/snapshot_schedule.rs: 580
+  crates/api/src/maintenance.rs: 707
+  crates/api/src/repository.rs: 962
+  crates/api/src/restore.rs: 1041
+  crates/api/src/secctx_compat.rs: 578
+  crates/api/src/snapshot.rs: 988
+  crates/api/src/snapshot_policy.rs: 1341
+  crates/api/src/snapshot_replication.rs: 502
   crates/api/src/validate/identity.rs: 588
   crates/api/src/validate/mod.rs: 987
   crates/api/src/validate/repository.rs: 2092
   crates/api/src/validate/snapshot.rs: 888
-  crates/api/src/validate/tests.rs: 9032
   crates/cli/src/cli.rs: 1236
   crates/cli/src/cmd/browse/mod.rs: 682
   crates/cli/src/cmd/logs.rs: 534
@@ -214,36 +206,6 @@ files:
   crates/xtask/tests/ui_rbac.rs: 530
 
 inline_tests:
-  - crates/api/src/backend.rs
-  - crates/api/src/cluster_repository.rs
-  - crates/api/src/common/cache.rs
-  - crates/api/src/common/privileged.rs
-  - crates/api/src/consts.rs
-  - crates/api/src/creds.rs
-  - crates/api/src/duration.rs
-  - crates/api/src/gates.rs
-  - crates/api/src/identity.rs
-  - crates/api/src/invariants.rs
-  - crates/api/src/jitter.rs
-  - crates/api/src/kopia_flags/argv.rs
-  - crates/api/src/lib.rs
-  - crates/api/src/maintenance.rs
-  - crates/api/src/message.rs
-  - crates/api/src/preflight.rs
-  - crates/api/src/recorded.rs
-  - crates/api/src/repository.rs
-  - crates/api/src/repository_replication.rs
-  - crates/api/src/restore.rs
-  - crates/api/src/retention.rs
-  - crates/api/src/secctx_compat.rs
-  - crates/api/src/seed.rs
-  - crates/api/src/server.rs
-  - crates/api/src/snapshot.rs
-  - crates/api/src/snapshot_policy.rs
-  - crates/api/src/snapshot_replication.rs
-  - crates/api/src/snapshot_schedule.rs
-  - crates/api/src/success_expr.rs
-  - crates/api/src/validate/snapshot_replication_overlap.rs
   - crates/controller/src/adoption.rs
   - crates/controller/src/browse_session.rs
   - crates/controller/src/cache.rs
