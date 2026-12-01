@@ -34,12 +34,16 @@ TypeScript, rather than leaving a file the SPA can still import. See
 [`ui_types`] for that and for why the generated output is whitespace-normalized
 before it is written.
 
-It also hosts two non-generating gates:
+It also hosts three non-generating gates:
 
 - `check-wiring` (`mise run wiring-check`) → fail if a CRD field is defined and
   schema-generated but read by **no** consumer crate.
 - `check-phases` (`mise run phase-check`) → fail if a phase branch opts out of
   the exhaustive-match guarantee without the compiler saying so.
+- `check-file-length` (`mise run file-length-check`) → fail if a hand-written
+  `crates/**/*.{rs,ts,tsx,css}` file is over 500 lines, or a `crates/*/src`
+  file has an inline `#[cfg(test)] mod x { … }` body, beyond the shrink-only
+  `file-length-baseline.yaml`. See [`file_length`].
 
 That gate exists because `gen-check` answers the wrong question. It proves the
 checked-in YAML matches the Rust types; it says nothing about whether anything

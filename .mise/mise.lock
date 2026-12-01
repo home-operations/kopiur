@@ -260,6 +260,9 @@ version = "26.13.1"
 backend = "core:node"
 specifiers = ["26.13.1"]
 
+[tools.node.options]
+compile = "false"
+
 [tools.node."platforms.linux-arm64"]
 checksum = "sha256:80a330b35415382878df18d41afbd106ea89bfb3be0087d6608e289a14c5cc7d"
 url = "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-arm64.tar.gz"

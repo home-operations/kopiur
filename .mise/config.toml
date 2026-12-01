@@ -242,6 +242,24 @@ set -eu
 cargo xtask check-phases
 '''
 
+[tasks.file-length-check]
+description = "Ratchet gate: fail if a source file grows past 500 lines or gains inline tests"
+run = '''
+set -eu
+# A file past ~500 lines can no longer be reviewed as a whole: diffs land in
+# context nobody loaded and every change pays to re-read the lot. Every
+# git-tracked crates/**/*.{rs,ts,tsx,css} must stay at or under 500 lines
+# (`wc -l`; generated ts-rs types, *.gen.ts and *.snap are exempt), and no
+# crates/*/src file may carry an inline `#[cfg(test)] mod x { … }` body — tests
+# live in their own file.
+#
+# Today's offenders are listed in crates/xtask/file-length-baseline.yaml, which
+# only shrinks. The check fails in BOTH directions: a file that grew or a new
+# offender (split it — never add an entry), and a file that shrank or was fixed
+# (run `cargo xtask check-file-length --fix` to lower/delete its entry).
+cargo xtask check-file-length
+'''
+
 # ---------------------------------------------------------------------------
 # Web UI (crates/ui/web) — the SPA served by `kopiur-ui`.
 #

@@ -5,6 +5,7 @@ pub mod artifact;
 pub mod crds;
 pub mod dashboards;
 pub mod docs;
+pub mod file_length;
 pub mod kopia_flags;
 pub mod paths;
 pub mod phases;

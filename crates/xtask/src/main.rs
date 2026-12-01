@@ -10,6 +10,8 @@
 //!   * `gen-all  [--check]`  — all of the above (+ dashboards)
 //!   * `check-wiring`        — fail if a CRD field is read by no consumer crate
 //!   * `check-phases`        — fail if a phase branch is non-exhaustive (#359)
+//!   * `check-file-length [--fix]` — fail if a source file grows past 500 lines
+//!     or gains an inline test module (shrink-only baseline)
 //!
 //! `--check` generates everything in memory and compares it against the
 //! checked-in files, writing nothing and exiting non-zero on any drift. This is
@@ -23,6 +25,7 @@ fn usage() {
         "usage: cargo xtask <gen-crds|gen-rbac|gen-docs|gen-ui-types|gen-kopia-flags|gen-all> [--check]\n\
                 cargo xtask check-wiring\n\
                 cargo xtask check-phases\n\
+                cargo xtask check-file-length [--fix]\n\
          \n\
          gen-crds   generate deploy/crds/*.yaml from the kopiur-api CRD types\n\
          gen-rbac   generate deploy/rbac/*.yaml (ClusterRole + Role install modes)\n\
@@ -56,6 +59,16 @@ fn usage() {
          \x20          Exemptions live in\n\
          \x20          crates/xtask/phase-allowlist.yaml, each with a reason.\n\
          \x20          Takes no --check: it never writes anything.\n\
+         \n\
+         check-file-length\n\
+         \x20          fail if a git-tracked crates/**/*.{{rs,ts,tsx,css}} file is over\n\
+         \x20          500 lines, or a crates/*/src file has an inline\n\
+         \x20          `#[cfg(test)] mod x {{ … }}` body, unless it is listed in\n\
+         \x20          crates/xtask/file-length-baseline.yaml. The baseline only\n\
+         \x20          shrinks: a listed file may not grow, and a shrunk or fixed\n\
+         \x20          one fails until its entry is lowered or deleted.\n\
+         \x20          --fix lowers/deletes entries the tree proves; it never\n\
+         \x20          raises or adds one.\n\
          \n\
          --check    compare generated output against checked-in files; write\n\
                     nothing and exit non-zero if anything differs (CI drift guard)"
@@ -98,6 +111,16 @@ fn main() {
                 std::process::exit(1);
             }
         },
+        "check-file-length" => {
+            let fix = args.iter().skip(1).any(|a| a == "--fix");
+            match xtask::file_length::run(fix) {
+                Ok(code) => std::process::exit(code),
+                Err(e) => {
+                    eprintln!("error: {e:#}");
+                    std::process::exit(1);
+                }
+            }
+        }
         "-h" | "--help" | "help" => {
             usage();
             std::process::exit(0);

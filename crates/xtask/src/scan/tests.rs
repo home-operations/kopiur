@@ -251,8 +251,10 @@ fn sources_returns_workspace_relative_paths_and_skips_test_files() {
 #[test]
 fn sources_is_sorted_and_ignores_a_crate_that_does_not_exist() {
     let files = sources(&["xtask", "definitely-not-a-crate"]).expect("sources");
-    let names: Vec<String> = files.iter().map(|(p, _)| rel_display(p)).collect();
-    let mut sorted = names.clone();
+    // Path order, not string order: `file_length.rs` sorts before
+    // `file_length/inline.rs` component-wise, after it byte-wise ('.' < '/').
+    let paths: Vec<PathBuf> = files.iter().map(|(p, _)| p.clone()).collect();
+    let mut sorted = paths.clone();
     sorted.sort();
-    assert_eq!(names, sorted, "walker order must be deterministic");
+    assert_eq!(paths, sorted, "walker order must be deterministic");
 }

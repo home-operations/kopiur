@@ -1123,6 +1123,19 @@ jobs:
       - name: Check phase-handling exhaustiveness
         run: mise run phase-check
 
+      # Every hand-written source file under crates/ stays at or under 500
+      # lines, and tests live in their own file. Shrink-only baseline of the
+      # files that already broke either rule: they may not grow, and the list
+      # must drain as they are split.
+      - name: Check file length
+        run: mise run file-length-check
+
+      # The count of functions above the cognitive-complexity threshold
+      # (clippy.toml) may never grow — a budget in .mise/config.toml, so a new
+      # overly-complex function fails here while legacy ones are paid down.
+      - name: Check cognitive complexity
+        run: mise run complexity-check
+
   # The one debug compile of the workspace. `mise run test-archive` builds
   # every test target with `--all-features` and packs them into two nextest
   # archives; `Rust Test`, `Integration Test` and all e2e shards download one
