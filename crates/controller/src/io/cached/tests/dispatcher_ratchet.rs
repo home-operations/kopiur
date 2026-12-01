@@ -1,0 +1,130 @@
+// --- #689 ratchet: every mover dispatcher honors repository suspend ------
+
+/// The production half of a source file: inline `mod tests { … }` blocks
+/// are cut off so a test calling the gate cannot satisfy the ratchet.
+fn production(src: &str) -> &str {
+    src.split("#[cfg(test)]\nmod tests {").next().unwrap_or(src)
+}
+
+/// Modules that launch mover work against a repository and MUST consult the
+/// shared availability gate (so a suspended `Repository` OR
+/// `ClusterRepository` holds them). Paths are relative to `src/`.
+const GATED_DISPATCHERS: &[&str] = &[
+    // Backups (first launch) and pin/unpin.
+    "snapshot/mod.rs",
+    // Restores (first launch).
+    "restore/mod.rs",
+    // Maintenance, owned and externally authored alike.
+    "maintenance/mod.rs",
+    // Retention prunes + verification (`verification::verify_step` is only
+    // ever driven over this module's ready subset).
+    "snapshot_policy.rs",
+    // `sync-to` runs (source repository).
+    "repository_replication.rs",
+    // `snapshot migrate` runs (source AND destination repositories).
+    "snapshot_replication.rs",
+    // Seeding a repository FROM another repository.
+    "repo_seed.rs",
+];
+
+/// Modules that build mover Jobs but are deliberately NOT behind the
+/// availability gate, each with the reason. Adding a file here is a design
+/// decision that must be defended in review.
+const EXEMPT_JOB_BUILDERS: &[(&str, &str)] = &[
+    (
+        "repository.rs",
+        "the Repository itself: its own `spec.suspend` branch returns before bootstrap",
+    ),
+    (
+        "cluster_repository.rs",
+        "the ClusterRepository itself: its own `spec.suspend` branch returns before bootstrap",
+    ),
+    (
+        "verification.rs",
+        "verify Jobs are spawned only from snapshot_policy's ready (non-suspended) subset",
+    ),
+];
+
+fn src_dir() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
+}
+
+fn rel_rust_files(dir: &std::path::Path, base: &std::path::Path, out: &mut Vec<String>) {
+    for entry in std::fs::read_dir(dir).expect("read src dir") {
+        let path = entry.expect("dir entry").path();
+        if path.is_dir() {
+            rel_rust_files(&path, base, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            let rel = path.strip_prefix(base).expect("under src");
+            out.push(rel.to_string_lossy().replace('\\', "/"));
+        }
+    }
+}
+
+#[test]
+fn every_gated_dispatcher_consults_the_repository_availability_gate() {
+    for rel in GATED_DISPATCHERS {
+        let src = std::fs::read_to_string(src_dir().join(rel)).expect("read dispatcher");
+        let prod = production(&src);
+        assert!(
+            prod.contains("repository_availability_cached(")
+                || prod.contains("repository_maintainable_cached("),
+            "{rel}: launches mover work but never consults the shared repository \
+                 availability gate, so a suspended Repository/ClusterRepository would not \
+                 hold it (#689). Match on io::repository_availability_cached (or \
+                 repository_maintainable_cached for maintenance)."
+        );
+    }
+    // The repositories' own suspend branches stay in place.
+    for rel in ["repository.rs", "cluster_repository.rs"] {
+        let src = std::fs::read_to_string(src_dir().join(rel)).expect("read repo reconciler");
+        assert!(
+            production(&src).contains("if repo.spec.suspend {"),
+            "{rel}: lost its own spec.suspend branch"
+        );
+    }
+}
+
+/// The ratchet half: a NEW module that builds a mover Job fails this test
+/// until it is classified as gated (and actually gated) or exempt (with a
+/// reason), so the #689 class of bug — a dispatcher that ignores repository
+/// suspend — cannot be reintroduced silently.
+#[test]
+fn every_mover_job_builder_is_classified_gated_or_exempt() {
+    let base = src_dir();
+    let mut files = Vec::new();
+    rel_rust_files(&base, &base, &mut files);
+    files.sort();
+    let mut unclassified = Vec::new();
+    for rel in &files {
+        // Test modules (`tests.rs`, and the `tests/` / `*_tests/` directories
+        // a split test module lives in) are not dispatchers.
+        if rel.ends_with("tests.rs") || rel.contains("tests/") || rel == "jobs.rs" {
+            continue;
+        }
+        let src = std::fs::read_to_string(base.join(rel)).expect("read source");
+        if !production(&src).contains("jobs::build_job(") {
+            continue;
+        }
+        let gated = GATED_DISPATCHERS.contains(&rel.as_str());
+        let exempt = EXEMPT_JOB_BUILDERS.iter().any(|(f, _)| f == rel);
+        if !gated && !exempt {
+            unclassified.push(rel.clone());
+        }
+    }
+    assert!(
+        unclassified.is_empty(),
+        "these modules build mover Jobs but are neither in GATED_DISPATCHERS nor \
+             EXEMPT_JOB_BUILDERS: {unclassified:?}. Gate them on \
+             io::repository_availability_cached (a suspended repository must hold them, \
+             #689) and list them, or exempt them with a reason."
+    );
+    // And the lists themselves stay honest: every entry names a real file.
+    for rel in GATED_DISPATCHERS
+        .iter()
+        .copied()
+        .chain(EXEMPT_JOB_BUILDERS.iter().map(|(f, _)| *f))
+    {
+        assert!(files.iter().any(|f| f == rel), "stale ratchet entry: {rel}");
+    }
+}
