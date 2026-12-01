@@ -101,38 +101,19 @@ files:
   crates/ops/src/error.rs: 672
   crates/ops/src/status.rs: 781
   crates/ui-model/src/views.rs: 1660
-  crates/ui/src/actions/mod.rs: 2246
-  crates/ui/src/api/doctor.rs: 848
-  crates/ui/src/api/graph.rs: 1334
-  crates/ui/src/api/me.rs: 792
-  crates/ui/src/api/mod.rs: 1212
-  crates/ui/src/api/policies.rs: 503
-  crates/ui/src/api/problem.rs: 1094
-  crates/ui/src/api/repositories.rs: 1261
-  crates/ui/src/api/restores.rs: 588
-  crates/ui/src/api/snapshots.rs: 2924
-  crates/ui/src/auth/identity.rs: 1174
-  crates/ui/src/auth/impersonate.rs: 891
-  crates/ui/src/auth/mod.rs: 716
-  crates/ui/src/browse/download.rs: 676
-  crates/ui/src/browse/mod.rs: 2486
-  crates/ui/src/browse/session_pool.rs: 873
-  crates/ui/src/cache/authz.rs: 1291
-  crates/ui/src/cache/mod.rs: 835
-  crates/ui/src/cache/stores.rs: 722
-  crates/ui/src/config.rs: 1958
-  crates/ui/src/lib.rs: 1129
-  crates/ui/src/startup.rs: 794
-  crates/ui/tests/router.rs: 775
+  crates/ui/src/actions/mod.rs: 985
+  crates/ui/src/api/graph.rs: 714
+  crates/ui/src/api/mod.rs: 633
+  crates/ui/src/api/problem.rs: 599
+  crates/ui/src/api/repositories.rs: 615
+  crates/ui/src/api/snapshots.rs: 1352
+  crates/ui/src/auth/identity.rs: 614
+  crates/ui/src/browse/mod.rs: 1318
+  crates/ui/src/cache/authz.rs: 579
+  crates/ui/src/config.rs: 1284
   crates/ui/web/src/api/hooks.ts: 738
-  crates/ui/web/src/components/AppShell.test.tsx: 532
-  crates/ui/web/src/components/ColumnLedger.test.tsx: 507
   crates/ui/web/src/components/actions/RestoreDialog.tsx: 647
-  crates/ui/web/src/components/drawer/repository/RepositoryDrawer.test.tsx: 606
-  crates/ui/web/src/components/drawer/snapshot/SnapshotDrawer.test.tsx: 637
-  crates/ui/web/src/routes/browse.test.tsx: 724
   crates/ui/web/src/routes/browse.tsx: 534
-  crates/ui/web/src/routes/index.test.tsx: 630
   crates/ui/web/src/styles.css: 5124
   crates/webhook/src/handlers.rs: 1637
   crates/xtask/src/docs.rs: 567
@@ -140,42 +121,4 @@ files:
   crates/xtask/src/rbac.rs: 1117
   crates/xtask/src/wiring.rs: 517
 
-inline_tests:
-  - crates/ui-model/src/lib.rs
-  - crates/ui/src/actions/mod.rs
-  - crates/ui/src/api/doctor.rs
-  - crates/ui/src/api/events.rs
-  - crates/ui/src/api/gates.rs
-  - crates/ui/src/api/graph.rs
-  - crates/ui/src/api/maintenance.rs
-  - crates/ui/src/api/me.rs
-  - crates/ui/src/api/mod.rs
-  - crates/ui/src/api/namespaces.rs
-  - crates/ui/src/api/overview.rs
-  - crates/ui/src/api/policies.rs
-  - crates/ui/src/api/problem.rs
-  - crates/ui/src/api/replications.rs
-  - crates/ui/src/api/repositories.rs
-  - crates/ui/src/api/restores.rs
-  - crates/ui/src/api/schedules.rs
-  - crates/ui/src/api/snapshot_sort.rs
-  - crates/ui/src/api/snapshots.rs
-  - crates/ui/src/api/status.rs
-  - crates/ui/src/auth/csrf.rs
-  - crates/ui/src/auth/identity.rs
-  - crates/ui/src/auth/impersonate.rs
-  - crates/ui/src/auth/mod.rs
-  - crates/ui/src/auth/proxy_secret.rs
-  - crates/ui/src/auth/redact.rs
-  - crates/ui/src/browse/download.rs
-  - crates/ui/src/browse/mod.rs
-  - crates/ui/src/browse/session_pool.rs
-  - crates/ui/src/cache/authz.rs
-  - crates/ui/src/cache/mod.rs
-  - crates/ui/src/cache/stores.rs
-  - crates/ui/src/config.rs
-  - crates/ui/src/lib.rs
-  - crates/ui/src/metrics.rs
-  - crates/ui/src/ops_listener.rs
-  - crates/ui/src/startup.rs
-  - crates/ui/src/static_files.rs
+inline_tests: []
