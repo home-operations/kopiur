@@ -45,6 +45,7 @@
 use std::collections::BTreeMap;
 
 use crate::error::ValidationError;
+use crate::naming::short_hash;
 use crate::snapshot::{PvcTargetRef, SnapshotSourceGroup, SnapshotSourceRef, SnapshotSourceTarget};
 use crate::snapshot_policy::SnapshotPolicy;
 use crate::snapshot_policy::{self, Source, SourcePathStrategy};
@@ -748,7 +749,7 @@ fn ambiguous_source_path(policy: &SnapshotPolicy) -> ValidationError {
 /// ```
 pub fn populate_job_name(restore: &str, consumer_uid: &str) -> String {
     const MARKER: &str = "-populate-";
-    let tag = fnv8(consumer_uid);
+    let tag = short_hash(consumer_uid);
     let keep = MAX_CHILD_NAME.saturating_sub(MARKER.len() + tag.len());
     format!("{}{MARKER}{tag}", clip(restore, keep).trim_end_matches('-'))
         .trim_matches('-')
@@ -897,18 +898,6 @@ pub fn fanout_child_name(base: &str, policy_ns: &str, pvc_ns: &str, pvc_name: &s
 /// The marker segment naming the target repository in a multi-repo child name.
 const REPO_MARKER: &str = "-repo-";
 
-/// 8 hex chars of FNV-1a over `input` — the never-clipped injectivity tag
-/// shared by every fan-out naming scheme in this module. One definition so
-/// the hash function can never drift between the schemes.
-fn fnv8(input: &str) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in input.as_bytes() {
-        hash ^= *b as u64;
-        hash = hash.wrapping_mul(0x100_0000_01b3);
-    }
-    format!("{:08x}", (hash & 0xffff_ffff) as u32)
-}
-
 /// The deterministic child `Snapshot` name for one (source-member, repository)
 /// cell of a fan-out — the general form behind [`fanout_child_name`].
 ///
@@ -954,7 +943,7 @@ pub fn fanout_child_name_for(
         }
         (None, Some((rkey, repo_name))) => {
             // <base>-repo-<rslug>-<h8>
-            let tag = fnv8(&format!("{base}\n{rkey}"));
+            let tag = short_hash(&format!("{base}\n{rkey}"));
             let rslug = sanitize_dns1123(repo_name);
             let fixed = REPO_MARKER.len() + 1 + tag.len();
             let mut base_keep = base.len();
@@ -997,8 +986,8 @@ fn member_child_name(
     // mover Job would ever launch — a whole backup slot vanishing with no
     // error anywhere.
     let tag = match repo {
-        None => fnv8(&format!("{base}\n{pvc_ns}/{pvc_name}")),
-        Some((rkey, _)) => fnv8(&format!("{base}\n{pvc_ns}/{pvc_name}\n{rkey}")),
+        None => short_hash(&format!("{base}\n{pvc_ns}/{pvc_name}")),
+        Some((rkey, _)) => short_hash(&format!("{base}\n{pvc_ns}/{pvc_name}\n{rkey}")),
     };
 
     let slug_full = if pvc_ns == policy_ns {
@@ -1085,9 +1074,9 @@ pub fn cache_pvc_name(
         return format!("{PREFIX}{policy_name}");
     };
     let rkey = crate::common::repo_key(repo, policy_ns);
-    // h6: the fnv8 family hash, truncated to 6 hex — enough to disambiguate a
+    // h6: the `short_hash` family hash, truncated to 6 hex — enough to disambiguate a
     // policy's ≤8 repositories while keeping the legible slugs roomy.
-    let tag: String = fnv8(&rkey).chars().take(6).collect();
+    let tag: String = short_hash(&rkey).chars().take(6).collect();
     let pslug = sanitize_dns1123(policy_name);
     let rslug = sanitize_dns1123(&repo.name);
     let fixed = PREFIX.len() + 2 + tag.len(); // two joining dashes + tag
@@ -1175,8 +1164,8 @@ pub fn group_name(
     // members force-SSA conflicting selectors onto one object, so the loser's
     // PVC is never captured and it fails with `GroupMemberMissing`.
     let tag = match repo_key {
-        None => fnv8(&format!("{namespace}#{source_index}")),
-        Some(k) => fnv8(&format!("{namespace}#{source_index}#{k}")),
+        None => short_hash(&format!("{namespace}#{source_index}")),
+        Some(k) => short_hash(&format!("{namespace}#{source_index}#{k}")),
     };
     let room = MAX_CHILD_NAME - suffix.len() - tag.len() - 1;
     format!("{}-{tag}{suffix}", clip(base, room))

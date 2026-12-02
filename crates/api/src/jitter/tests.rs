@@ -90,3 +90,14 @@ fn substitute_h_passes_through_non_h_and_malformed() {
     // Not 5 fields → returned unchanged (validate_cron handles shape).
     assert_eq!(substitute_h("0 2 * *", "s"), "0 2 * *");
 }
+
+#[test]
+fn jitter_values_are_pinned_across_the_shared_hash() {
+    // Captured from the pre-`naming::Fnv1a` inline implementation: HA replicas
+    // and restarts rely on these never moving.
+    assert_eq!(
+        offset("schedule-uid", 1_700_000_000, MAX),
+        Duration::from_secs(1440)
+    );
+    assert_eq!(substitute_h("H H H H H", "schedule-uid"), "5 16 15 5 2");
+}

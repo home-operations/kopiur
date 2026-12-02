@@ -129,3 +129,14 @@ fn populate_job_name_is_capped_and_injective_per_claimant() {
     let dashy = format!("{}-", "r".repeat(60));
     assert!(!populate_job_name(&dashy, "uid").contains("--populate-"));
 }
+
+#[test]
+fn fanout_tags_use_the_shared_pinned_short_hash() {
+    // The tag is `crate::naming::short_hash` (formerly a private `fnv8` copy):
+    // pin a literal so a hash change can never rename live Jobs/Snapshots.
+    assert_eq!(crate::naming::short_hash("uid-a"), "215ee3d3");
+    assert_eq!(
+        populate_job_name("restore-pg", "uid-a"),
+        "restore-pg-populate-215ee3d3"
+    );
+}

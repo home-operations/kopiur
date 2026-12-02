@@ -11,8 +11,8 @@
 //! `std::collections::hash_map::DefaultHasher` is explicitly **not** guaranteed
 //! stable across Rust releases, so a value persisted/expected by one build could
 //! differ after a toolchain bump — fatal for "identical across replicas/restarts".
-//! We therefore inline **FNV-1a (64-bit)**, whose constants are fixed by the
-//! algorithm and will never change. No external dependency is added.
+//! We therefore use **FNV-1a (64-bit)** ([`crate::naming`]), whose constants are
+//! fixed by the algorithm and will never change. No external dependency is added.
 //!
 //! ### Cron `H`
 //!
@@ -26,25 +26,17 @@
 
 use std::time::Duration;
 
-/// FNV-1a 64-bit offset basis.
-const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-/// FNV-1a 64-bit prime.
-const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+use crate::naming::Fnv1a;
 
-/// Stable 64-bit FNV-1a hash of `(seed, slot_start)`. Fixed forever by the
-/// algorithm — safe to rely on across builds and replicas.
+/// Stable 64-bit FNV-1a hash of `(seed, slot_start)` via the shared
+/// [`crate::naming::Fnv1a`]. Fixed forever by the algorithm — safe to rely on
+/// across builds and replicas.
 fn fnv1a(seed: &str, slot_start_unix: i64) -> u64 {
-    let mut h = FNV_OFFSET;
-    for b in seed.as_bytes() {
-        h ^= u64::from(*b);
-        h = h.wrapping_mul(FNV_PRIME);
-    }
     // Mix the slot as 8 little-endian bytes so adjacent slots diverge widely.
-    for b in slot_start_unix.to_le_bytes() {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(FNV_PRIME);
-    }
-    h
+    Fnv1a::new()
+        .write(seed.as_bytes())
+        .write(&slot_start_unix.to_le_bytes())
+        .finish()
 }
 
 /// Deterministic jitter offset in `[0, max)`, derived from a stable hash of

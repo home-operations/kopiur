@@ -21,6 +21,7 @@ use kopiur_api::consts::{
     SESSION_BROWSE, SESSION_CREDS_LABEL, SESSION_CREDS_PROJECTED, SESSION_CREDS_REFUSED_ANNOTATION,
     SESSION_LABEL, SESSION_REPO_LABEL, SESSION_SNAPSHOT_ANNOTATION,
 };
+use kopiur_api::naming::fnv1a;
 use kopiur_kopia::SessionCmd;
 use kopiur_mover::jobs::{self, JobLimits, MoverJobInputs, VolumeMountSpec};
 use kopiur_mover::repo_meta::{
@@ -163,17 +164,6 @@ impl SessionProgress for TracingProgress {
     }
 }
 
-/// FNV-1a 64-bit — a tiny, dependency-free stable hash for deterministic
-/// resource names. NOT a security boundary, just name disambiguation.
-fn fnv1a64(s: &str) -> u64 {
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for b in s.as_bytes() {
-        hash ^= u64::from(*b);
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    hash
-}
-
 /// Deterministic session Job name for a repository:
 /// `kopiur-browse-<name≤24>-<hash8 of kind/ns/name>`. Deterministic so a second
 /// invocation finds (and reuses) the warm session; hashed so two repositories
@@ -181,7 +171,7 @@ fn fnv1a64(s: &str) -> u64 {
 /// 63-char limit pod names derive from.
 pub fn session_job_name(kind: RepositoryKind, namespace: Option<&str>, name: &str) -> String {
     let key = format!("{kind:?}/{}/{name}", namespace.unwrap_or_default());
-    let hash8 = format!("{:016x}", fnv1a64(&key));
+    let hash8 = format!("{:016x}", fnv1a(key.as_bytes()));
     let short: String = name.chars().take(24).collect();
     format!("kopiur-browse-{short}-{}", &hash8[..8])
 }

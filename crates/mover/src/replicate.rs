@@ -19,6 +19,7 @@ use kopiur_api::consts::{
     ORIGIN_LABEL, PRUNED_BY_ANNOTATION, REPOSITORY_UID_LABEL, SNAPSHOT_ID_LABEL,
     SNAPSHOT_REPLICATION_LABEL,
 };
+use kopiur_api::naming::{capped_name, short_hash};
 use kopiur_api::retention::{SnapshotLike, select_kept};
 use kopiur_api::snapshot::{
     CopiedFrom, Origin, PrunedBy, ResolvedSnapshot, Snapshot, SnapshotInfo, SnapshotPhase,
@@ -248,34 +249,6 @@ pub fn copy_cr_name(repl_name: &str, dest_manifest_id: &str) -> String {
     let short: String = dest_manifest_id.chars().take(16).collect();
     let hash = short_hash(dest_manifest_id);
     capped_name(&format!("{repl_name}-copy-{short}-{hash}"))
-}
-
-/// Cap a generated name at Kubernetes' 63-char limit, keeping a stable prefix
-/// and appending a 16-hex FNV-1a of the FULL name for uniqueness.
-///
-/// TODO(orchestrator): byte-identical to `kopiur_controller::naming::capped_name`
-/// (and `short_hash`/`fnv1a` below); dedupe into a shared home at wave end.
-fn capped_name(full: &str) -> String {
-    if full.len() <= 63 {
-        return full.to_string();
-    }
-    let prefix: String = full.chars().take(46).collect();
-    format!("{}-{:016x}", prefix.trim_end_matches('-'), fnv1a(full))
-}
-
-/// A short, stable 8-hex-char FNV-1a hash for name disambiguation.
-fn short_hash(s: &str) -> String {
-    format!("{:08x}", (fnv1a(s) & 0xffff_ffff))
-}
-
-/// 64-bit FNV-1a over the string's bytes.
-fn fnv1a(s: &str) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in s.bytes() {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    h
 }
 
 /// Parse the wire `kind` string back to the api enum. The controller writes it

@@ -11,18 +11,13 @@
 
 use kopiur_api::common::{RepositoryKind, RepositoryRef};
 
-/// Cap a generated object name at the 63-character DNS-label limit while keeping
-/// it unique and deterministic: long names keep their leading 46 characters plus
-/// a stable FNV-1a hash of the full name. A cross-namespace cascade-delete Job
-/// embeds the source namespace in its name (two namespaces can each hold a
-/// `Snapshot` of the same name), which can exceed the limit.
-pub fn capped_name(full: &str) -> String {
-    if full.len() <= 63 {
-        return full.to_string();
-    }
-    let prefix: String = full.chars().take(46).collect();
-    format!("{}-{:016x}", prefix.trim_end_matches('-'), fnv1a(full))
-}
+/// [`capped_name`] (63-char DNS-label cap: 46-char prefix + 16-hex FNV-1a),
+/// [`short_hash`] (8 hex) and [`wide_hash`] (16 hex) live in
+/// [`kopiur_api::naming`] so the controller, mover, ops and api schemes share one
+/// hash; re-exported here so existing `crate::naming::*` paths keep working.
+/// `capped_name` also names Secrets and adopted `Snapshot` CRs: changing it would
+/// rename live objects.
+pub use kopiur_api::naming::{capped_name, short_hash, wide_hash};
 
 /// Cap a generated **Job** name at [`kopiur_api::consts::JOB_NAME_MAX`] (57) so the
 /// `<job>-pgt-0` pod-group template Kubernetes 1.37's `WorkloadWithJob` derives
@@ -44,9 +39,9 @@ pub fn capped_job_name(full: &str) -> String {
     let keep = JOB_NAME_MAX - 17;
     let prefix: String = full.chars().take(keep).collect();
     format!(
-        "{}-{:016x}",
+        "{}-{}",
         prefix.trim_end_matches(['-', '.']),
-        fnv1a(full)
+        wide_hash(full)
     )
 }
 
@@ -58,24 +53,6 @@ pub fn capped_job_name(full: &str) -> String {
 /// created (Kubernetes rejects it), so it is not worth a lookup either.
 pub fn legacy_job_name(legacy: &str, current: &str) -> Option<String> {
     (legacy != current && legacy.len() <= 63).then(|| legacy.to_string())
-}
-
-/// A short, stable (run-independent) 8-hex-char FNV-1a hash for name truncation.
-pub fn short_hash(s: &str) -> String {
-    format!("{:08x}", (fnv1a(s) & 0xffff_ffff))
-}
-
-/// The FULL 64-bit FNV-1a as 16 stable hex chars, for tags that must
-/// disambiguate far more than a handful of siblings.
-///
-/// [`short_hash`] keeps the low 32 bits, which is ample for the ≤8 values
-/// [`repo_tag6`] separates but NOT for a truncated tag over hundreds of
-/// members: birthday collisions grow with the square of the population, so a
-/// 24-bit tag over the 400-member verification fan-out cap collides about once
-/// in 200 policies. Callers take a prefix of this instead and state the bit
-/// budget they are buying — see [`crate::verification::member_tag`].
-pub fn wide_hash(s: &str) -> String {
-    format!("{:016x}", fnv1a(s))
 }
 
 /// The stable 6-hex per-repository tag used by multi-repo verify Job names
@@ -148,16 +125,6 @@ pub fn repo_label(r: &RepositoryRef) -> String {
 pub fn snapdel_cache_pvc_name(r: &RepositoryRef) -> String {
     let label = repo_label(r).replace('.', "-").to_ascii_lowercase();
     capped_name(&format!("kopiur-cache-snapdel-{label}"))
-}
-
-/// 64-bit FNV-1a over the string's bytes.
-fn fnv1a(s: &str) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in s.bytes() {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    h
 }
 
 #[cfg(test)]

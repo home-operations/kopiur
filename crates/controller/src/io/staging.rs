@@ -442,12 +442,7 @@ pub fn staged_child_name(base: &str, suffix: &str) -> String {
         return full;
     }
     // Stable FNV-1a hash of the base → 8 hex chars; keep the suffix legible.
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for b in base.as_bytes() {
-        hash ^= *b as u64;
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    let tag = format!("{:08x}", (hash & 0xffff_ffff) as u32);
+    let tag = crate::naming::short_hash(base);
     let keep = MAX_NAME_LEN - tag.len() - suffix.len() - 2; // two '-'
     format!("{}-{tag}-{suffix}", &base[..keep.min(base.len())])
 }

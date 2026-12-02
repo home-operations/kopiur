@@ -481,3 +481,14 @@ fn a_pinned_mover_image_bypasses_the_cluster_lookup() {
         None
     );
 }
+
+#[test]
+fn session_job_name_hash_is_pinned_to_the_high_32_bits_of_shared_fnv1a() {
+    // `kopiur_api::naming::fnv1a` replaced a private copy; the name must not
+    // move (a warm session is found by it). It deliberately keeps the HIGH 32
+    // bits of the 64-bit hash, unlike `short_hash` (the low 32).
+    assert_eq!(
+        session_job_name(RepositoryKind::Repository, Some("media"), "nas"),
+        "kopiur-browse-nas-e60e65f3"
+    );
+}

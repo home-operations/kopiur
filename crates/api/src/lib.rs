@@ -29,6 +29,7 @@ pub mod invariants;
 pub mod jitter;
 pub mod kopia_flags;
 pub mod message;
+pub mod naming;
 pub mod preflight;
 pub mod recorded;
 pub mod retention;
