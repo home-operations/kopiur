@@ -1,6 +1,15 @@
 use super::*;
+
+// Formerly in scope via the flat `server/mod.rs`.
+use super::reconcile::map_server_secret_error;
 use crate::jobs::CredsEnvFrom;
+use k8s_openapi::api::apps::v1::Deployment;
+use k8s_openapi::api::core::v1::PodSecurityContext;
+use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
 use kopiur_api::creds::CredsSecretRef;
+use kopiur_mover::serve::{ServerAuthSpec, ServerWorkSpec};
+use kopiur_mover::workspec::RepositoryConnect;
+use std::collections::BTreeMap;
 mod creds_plan;
 mod deployment;
 mod errors_and_naming;
