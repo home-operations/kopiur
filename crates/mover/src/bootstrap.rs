@@ -202,15 +202,13 @@ fn order_for_window(listing: Vec<SnapshotListEntry>) -> Vec<SnapshotListEntry> {
 /// Logical bytes under management: the sum, over each distinct source PATH, of
 /// the newest (max `end_time`) snapshot's `stats.total_size`.
 ///
-/// **Must match the controller's `repository::logical_bytes_under_management`
-/// exactly** (pinned by `crates/controller/tests/logical_bytes_parity.rs`): the
-/// controller prefers this value over its own when present, and falls back to
-/// its own over the window when not, so any drift would make
-/// `storageStats.totalSizeBytes` jump between mover versions. Same key
-/// (`source.path` alone — not the full identity), same tie-break (on an equal
-/// `end_time` the FIRST-listed entry wins), same per-entry saturation of an
-/// out-of-range `u64` to `i64::MAX`. The sum saturates too, where the
-/// controller's would overflow — unreachable (≈9.2 EB) and strictly safer.
+/// The ONE implementation: the controller re-exports it as
+/// `repository::logical_bytes_under_management` and runs it over the window when
+/// an old mover supplies no value, so `storageStats.totalSizeBytes` cannot jump
+/// between mover versions. Keyed by `source.path` alone (not the full identity);
+/// on an equal `end_time` the FIRST-listed entry wins; an out-of-range `u64`
+/// saturates to `i64::MAX`, and so does the sum (pinned by
+/// `crates/controller/tests/logical_bytes_parity.rs`).
 pub fn logical_bytes_under_management(listing: &[SnapshotListEntry]) -> i64 {
     use std::collections::HashMap;
     let mut newest: HashMap<&str, &SnapshotListEntry> = HashMap::new();
@@ -230,9 +228,8 @@ pub fn logical_bytes_under_management(listing: &[SnapshotListEntry]) -> i64 {
 }
 
 /// Byte cap on the `description` a returned entry carries on the result wire —
-/// the same cap the controller applies when copying it onto the CR
-/// (`catalog::DESCRIPTION_CAP_BYTES`), so the wire never carries bytes the CR
-/// would drop anyway. Foreign-writer-controlled input.
+/// the controller's `catalog::DESCRIPTION_CAP_BYTES` is defined AS this value, so
+/// the wire never carries bytes the CR would drop anyway. Foreign-writer-controlled input.
 pub const DESCRIPTION_WIRE_CAP_BYTES: usize = 1024;
 
 /// Byte cap on an UNDECODABLE `kopiur-meta` value carried bounded-verbatim on

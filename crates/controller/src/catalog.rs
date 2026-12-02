@@ -128,7 +128,7 @@ use kube::api::{Api, DeleteParams, ListParams};
 use kopiur_api::cluster_repository::AllowedNamespaces;
 use kopiur_api::common::{CatalogBounds, CatalogRetain, ForeignSnapshots, RepositoryKind};
 use kopiur_api::snapshot::repository_ref_for;
-use kopiur_api::{HostClass, Snapshot, classify_hostname, validate};
+use kopiur_api::{HostClass, Origin, Snapshot, classify_hostname, validate};
 use kopiur_kopia::{SnapshotListEntry, SnapshotSource};
 use kopiur_mover::bootstrap::BootstrapResult;
 use kopiur_mover::digest::DecodedDigest;
@@ -898,7 +898,7 @@ pub fn rows_for(repo_uid: &str, snapshots: &[Snapshot]) -> Vec<CatalogRow> {
         .filter_map(|s| {
             let labels = s.labels();
             if labels.get(ORIGIN_LABEL).map(String::as_str)
-                != Some(kopiur_api::Origin::Discovered.label_value())
+                != Some(Origin::Discovered.label_value())
             {
                 return None;
             }
@@ -991,7 +991,6 @@ pub fn produced_ids_for(
     repo_uid: &str,
     snapshots: &[Snapshot],
 ) -> BTreeSet<String> {
-    use kopiur_api::Origin;
     snapshots
         .iter()
         .filter(|s| match crate::snapshot::resolve_origin(s) {
@@ -1934,11 +1933,10 @@ pub fn recorded_from_entry(entry: &SnapshotListEntry) -> kopiur_api::MetaTagDeco
     kopiur_api::decode_meta_tag(&entry.tags)
 }
 
-/// Byte cap on the kopia description copied onto a `Snapshot` CR
-/// (char-boundary-safe; also stated in the CRD field doc). The description is
-/// foreign-writer-controlled repository data — a multi-MB value must never 4xx
-/// the CR write.
-pub const DESCRIPTION_CAP_BYTES: usize = 1024;
+/// Byte cap on the kopia description copied onto a `Snapshot` CR (char-boundary-safe;
+/// also in the CRD field doc): the mover's wire cap, one value for both. Foreign-writer
+/// data — a multi-MB value must never 4xx the CR write.
+pub const DESCRIPTION_CAP_BYTES: usize = kopiur_mover::bootstrap::DESCRIPTION_WIRE_CAP_BYTES;
 
 /// The (capped) description a listing entry contributes to a CR, `None` when empty.
 fn entry_description(entry: &SnapshotListEntry) -> Option<String> {
@@ -2024,21 +2022,18 @@ fn discovered_snapshot(
     entry: &SnapshotListEntry,
     recorded: Option<&kopiur_api::RecordedSnapshotMeta>,
 ) -> Snapshot {
+    use kopiur_api::SnapshotPhase;
     use kopiur_api::common::{DeletionPolicy, ResolvedIdentity};
     use kopiur_api::snapshot::{
         SnapshotInfo, SnapshotSpec, SnapshotStats, SnapshotStatus, SnapshotTiming,
     };
-    use kopiur_api::{Origin, SnapshotPhase};
 
     // CR name: stable from the (short) snapshot id, namespaced under the repo.
     let short = entry.id.chars().take(16).collect::<String>();
     let cr_name = format!("{repo_name}-disc-{short}");
 
     let mut labels = BTreeMap::new();
-    labels.insert(
-        ORIGIN_LABEL.to_string(),
-        Origin::Discovered.label_value().to_string(),
-    );
+    labels.insert(ORIGIN_LABEL.into(), Origin::Discovered.label_value().into());
     labels.insert(REPOSITORY_UID_LABEL.to_string(), repo_uid.to_string());
     labels.insert(SNAPSHOT_ID_LABEL.to_string(), entry.id.clone());
 

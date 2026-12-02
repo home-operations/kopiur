@@ -43,26 +43,9 @@ use crate::jobs::{self, JobLimits, MoverJobInputs};
 use crate::repo_seed;
 use crate::snapshot::backend_to_repository_connect;
 
-/// Logical bytes under management: the sum, over each distinct snapshot source,
-/// of the most-recent snapshot's logical `total_size`. Older snapshots of the
-/// same source are not added (they would double-count unchanged data). Pure.
-pub fn logical_bytes_under_management(listing: &[SnapshotListEntry]) -> i64 {
-    use std::collections::HashMap;
-    let mut newest: HashMap<&str, &SnapshotListEntry> = HashMap::new();
-    for e in listing {
-        let key = e.source.path.as_str();
-        match newest.get(key) {
-            Some(prev) if prev.end_time >= e.end_time => {}
-            _ => {
-                newest.insert(key, e);
-            }
-        }
-    }
-    newest
-        .values()
-        .map(|e| i64::try_from(e.stats.total_size).unwrap_or(i64::MAX))
-        .sum()
-}
+/// Logical bytes under management — one (saturating) home, in the mover, so the
+/// controller's window fallback can never drift from the mover's full-listing value.
+pub use kopiur_mover::bootstrap::logical_bytes_under_management;
 
 /// Reconcile a `Repository`.
 #[tracing::instrument(skip(repo, ctx), fields(kind = "Repository", namespace = %repo.namespace().unwrap_or_default(), name = %repo.name_any()))]
