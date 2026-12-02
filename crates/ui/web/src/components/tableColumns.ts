@@ -241,6 +241,8 @@ export function columnWidth(spec: ColumnSpec, prefs: TablePrefs): number {
  * That share is worked out from the card and the declared widths **only**,
  * never from what anyone dragged: resizing one column must not move another.
  * With the room unknown (not laid out yet), the declared widths stand.
+ * Shares round DOWN, so the columns never add up to a pixel more than the
+ * card — a one-pixel overflow still scrolls, and still clips the last column.
  */
 export function fitWidths(
   columns: readonly ColumnSpec[],
@@ -256,7 +258,7 @@ export function fitWidths(
   return columns.map((c) =>
     prefs.width?.[c.id] !== undefined
       ? columnWidth(c, prefs)
-      : Math.round(c.min + (c.width - c.min) * share),
+      : Math.floor(c.min + (c.width - c.min) * share),
   );
 }
 

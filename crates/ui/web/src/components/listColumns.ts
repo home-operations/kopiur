@@ -82,8 +82,12 @@ export const SCHEDULE_COLUMNS: readonly ColumnSpec<ScheduleColumn>[] = [
   { id: "cron", label: "Cron", width: 200, min: 200, className: "mono schedule-table__cron" },
   { id: "fires", label: "Fires", width: 220, min: 160 },
   { id: "state", label: "State", width: 150, min: 140, sort: "state" },
-  { id: "lastFire", label: "Last fire", width: 150, min: 150, numeric: true, sort: "time" },
-  { id: "nextFire", label: "Next fire", width: 170, min: 170, numeric: true, sort: "time" },
+  // Floors sized to their longest words ("never fired", "none computed"), not
+  // to their declared widths: with the action column the floors must sum to
+  // less than a desktop card (1440px viewport, a 1150px card), or the table
+  // scrolls and clips the row's Suspend button at the card's edge.
+  { id: "lastFire", label: "Last fire", width: 150, min: 110, numeric: true, sort: "time" },
+  { id: "nextFire", label: "Next fire", width: 170, min: 120, numeric: true, sort: "time" },
 ];
 
 /** With the route's suspend control: a column of buttons, kept last. */
