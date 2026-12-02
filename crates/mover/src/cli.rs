@@ -6,11 +6,11 @@
 //! spec path via `KOPIUR_WORK_SPEC_PATH`), `kopiur-mover serve` (server
 //! Deployment, spec path via `KOPIUR_SERVER_SPEC_PATH`) and `kopiur-mover
 //! ready` (browse-session readinessProbe). Every one of those must keep
-//! parsing byte-identically; the tests below are the regression guard.
+//! parsing byte-identically; the tests in `cli/tests.rs` are the regression guard.
 //!
 //! The two spec paths deliberately do NOT use `#[arg(env)]`: their positional
-//! → env fallback stays manual (in `main.rs`'s `work_spec_path` /
-//! `server_spec_path` helpers), which preserves the exact argv > env
+//! → env fallback stays manual (in `main.rs`'s `resolve_work_spec` and
+//! `flow/serve.rs`'s `server_spec_path` helpers), which preserves the exact argv > env
 //! precedence and keeps env-filled positionals out of clap's
 //! positional-vs-subcommand resolution.
 

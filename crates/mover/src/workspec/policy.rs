@@ -89,7 +89,8 @@ impl PolicyArgsSpec {
     /// (create-time retention) fields are likewise never set here: `PolicyArgsSpec`
     /// is the wire work-spec, and Kopiur's `KOPIA_KEEP_MAX` pin is deliberately NOT
     /// user-configurable — the mover applies it directly at the identity scope
-    /// (`crates/mover/src/main.rs`), so it never rides this struct.
+    /// (`crates/mover/src/flow/snapshot.rs`, via [`identity_retention_policy`]), so it
+    /// never rides this struct.
     pub fn to_kopia(&self) -> kopiur_kopia::PolicyArgs {
         kopiur_kopia::PolicyArgs {
             compression: self.compression.clone(),

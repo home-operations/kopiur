@@ -205,7 +205,8 @@ async fn connect_and_read_lease(
         return Err((KopiaOp::MaintenanceSetClient, e));
     }
 
-    // Read the current lease holder and apply the takeover policy.
+    // Read the current lease holder. The takeover policy is applied by the
+    // caller, [`run_maintenance_flow`], against what this returns.
     client
         .maintenance_info()
         .await
@@ -258,7 +259,7 @@ async fn run_owned_maintenance(
     // and a repo the controller bootstrapped in-process is owned by the
     // controller's identity — so without this the run fails with
     // "maintenance must be run by designated user: …". The operator's own
-    // lease (decided above via op.owner/takeover_policy) is the real
+    // lease (decided by `run_maintenance_flow` via op.owner/takeover_policy) is the real
     // coordination; this just satisfies kopia's per-connection guard.
     if let Err(e) = client.maintenance_set_owner_me().await {
         return maintenance_terminal(&spec.target_ref, KopiaOp::MaintenanceSetOwner, e).await;
@@ -270,7 +271,7 @@ async fn run_owned_maintenance(
     // strictly best-effort. `kopia maintenance run` prints nothing
     // machine-readable, so the only way to learn what it reclaimed is to
     // diff the per-task run history it appended to the schedule blob
-    // against the pre-run `info` read above for the lease decision (which
+    // against the pre-run `info` the caller read for the lease decision (which
     // makes "before" free). A failure here must never turn a successful
     // maintenance run into a failed Job — it would make the operator
     // retry work that already completed.

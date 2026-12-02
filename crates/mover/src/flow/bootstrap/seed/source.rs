@@ -232,7 +232,8 @@ pub(crate) async fn seed_probe_source_password(
     // would make the probe a different operation than the one it is standing in
     // for, and a backend whose credentials kopia does NOT persist would probe
     // this repository's storage instead of the source's. Only the PASSWORD
-    // differs, and deliberately: see the polarity note above.
+    // differs, and deliberately: see the probe-polarity note on
+    // [`kopiur_mover::two_repo::probe_persisted_password`].
     probe_persisted_password(
         seed_source_builder(spec, source_connect, kopia_binary, paths),
         &paths.source_config,

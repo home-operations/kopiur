@@ -12,7 +12,8 @@ use crate::flow::bootstrap::result::{digest_salt, log_catalog_preparation};
 use crate::flow::bootstrap::seed::SeedStep;
 
 /// Self-heal a stale maintenance owner on connect-to-EXISTING. The stable,
-/// lease-derived owner is only stamped on CREATE (above); a repo created by an
+/// lease-derived owner is only stamped on CREATE (`stamp_owner_on_new_repository` in
+/// [`crate::flow::bootstrap::init`]); a repo created by an
 /// older operator (or where that stamp failed) keeps kopia's auto-assigned
 /// EPHEMERAL pod identity as the owner, so every later maintenance mover sees a
 /// foreign owner and — with the default `takeoverPolicy: Never` — yields forever:
@@ -82,7 +83,8 @@ pub(crate) async fn reconcile_parameters(
     // declaration about a LIVE repository, and the generation-bump re-bootstrap is what
     // delivers an edit to it.
     //
-    // Best-effort, exactly like the maintenance-owner stamp above: a bad parameter must not
+    // Best-effort, exactly like the maintenance-owner restamp ([`restamp_existing_owner`],
+    // which `run_bootstrap` calls just before this): a bad parameter must not
     // fail the bootstrap and take an otherwise-healthy repository to `Failed`. The apply
     // stays visible either way — `status.parameters.epoch` mirrors what the repository
     // actually reports, so a failed apply shows up as drift from `spec` rather than as
@@ -128,7 +130,7 @@ async fn apply_parameters(
             (reread_status(client, status).await, None)
         }
         Err(e) => {
-            // Best-effort, like the maintenance-owner restamp above: a bad parameter
+            // Best-effort, like the maintenance-owner restamp (`restamp_existing_owner`): a bad parameter
             // must not take an otherwise healthy repository to `Failed`. But it must
             // not be silent either — carry the reason back so the controller can raise
             // a Warning event, rather than leaving only this log line and a

@@ -188,7 +188,8 @@ struct InitOutcome {
     /// cluster's storage rather than by `repository create`. It stays out of
     /// `created` on purpose (the controller's created-vs-connected event, and the
     /// create-time-only maintenance stamp, both key on a genuine create) and
-    /// instead drives the unconditional owner restamp below — the copied
+    /// instead drives the unconditional owner restamp in
+    /// [`restamp_existing_owner`] — the copied
     /// `kopia.maintenance` blob names the source cluster's operator, which under
     /// `OwnFormatsOnly` the normal self-heal would refuse to touch, yielding
     /// maintenance forever.
@@ -197,7 +198,7 @@ struct InitOutcome {
     /// standing no-op, and its outcome must be emitted even though nothing ran:
     /// the controller reads its presence as proof this mover image understood
     /// `spec.seed` at all. Computed up front so the invariant holds on every
-    /// route out of the match below; the Seed arm overwrites it with what the
+    /// route out of the `match` in [`apply_init_action`]; the Seed arm overwrites it with what the
     /// seed actually did.
     seed_outcome: Option<SeedOutcome>,
 }

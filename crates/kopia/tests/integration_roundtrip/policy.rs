@@ -45,7 +45,8 @@ async fn identity_scope_keep_max_pin_survives_twelve_creates() {
 
     // Mirrors the mover's mandatory identity-scope pin exactly (same six
     // flags, same value) — see `identity_retention_policy` in
-    // `crates/mover/src/main.rs` and `KOPIA_KEEP_MAX`'s doc comment.
+    // `crates/mover/src/workspec/policy.rs` (applied by `crates/mover/src/flow/snapshot.rs`)
+    // and `KOPIA_KEEP_MAX`'s doc comment.
     const KOPIA_KEEP_MAX: i64 = 2_147_483_647;
     let identity_scope = "retentionuser@retentionhost";
     client
