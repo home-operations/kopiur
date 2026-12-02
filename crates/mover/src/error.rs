@@ -1,13 +1,11 @@
 //! The mover's typed error surface (ADR §5.5, [[actionable-error-messages]]).
 //!
-//! One `thiserror` enum per failure domain instead of stringly `anyhow`
-//! wrapping: the structured [`kopiur_kopia::KopiaError`] (class, stderr tail,
-//! exit code) survives **all the way to the status PATCH** — stringification
-//! happens only at the [`FailureBlock`](crate::status::FailureBlock) /
-//! log-line surface, never before. Every kopia call site names which
-//! invocation failed via [`KopiaOp`], so a `kubectl logs` line or a
-//! `status.failure.message` always says *what* failed, not just *that* kopia
-//! exited non-zero.
+//! One `thiserror` enum per failure domain instead of stringly `anyhow` wrapping: the
+//! structured [`kopiur_kopia::KopiaError`] (class, stderr tail, exit code) survives **all the
+//! way to the status PATCH** — stringification happens only at the
+//! [`FailureBlock`](crate::status::FailureBlock) / log-line surface, never before. Every kopia
+//! call site names which invocation failed via [`KopiaOp`], so a `kubectl logs` line or a
+//! `status.failure.message` always says *what* failed, not just *that* kopia exited non-zero.
 
 use std::path::PathBuf;
 
@@ -39,6 +37,8 @@ pub enum KopiaOp {
     BatchDeleteSnapshotList,
     /// `repository connect` for a maintenance run.
     MaintenanceConnect,
+    /// `repository set-client` assuming the stable lease identity for maintenance.
+    MaintenanceSetClient,
     /// `maintenance info` (lease holder read).
     MaintenanceInfo,
     /// `maintenance set-owner` (kopia's per-connection owner guard).
@@ -123,6 +123,7 @@ impl KopiaOp {
             KopiaOp::SnapshotPin => "snapshot pin",
             KopiaOp::BatchDeleteSnapshotList => "batch delete snapshot list",
             KopiaOp::MaintenanceConnect => "maintenance connect",
+            KopiaOp::MaintenanceSetClient => "maintenance set-client identity",
             KopiaOp::MaintenanceInfo => "maintenance info",
             KopiaOp::MaintenanceSetOwner => "maintenance set-owner",
             KopiaOp::MaintenanceRun => "maintenance run",
@@ -153,10 +154,9 @@ impl KopiaOp {
     }
 }
 
-/// How many missing `(identity, startTime)` pairs a
-/// [`MoverError::MigrateIncomplete`] message lists before truncating — the
-/// status message must stay readable (and under the apiserver's limits) even
-/// when a whole first-full-history run failed.
+/// How many missing `(identity, startTime)` pairs a [`MoverError::MigrateIncomplete`] message
+/// lists before truncating — the status message must stay readable (and under the apiserver's
+/// limits) even when a whole first-full-history run failed.
 pub const MISSING_SAMPLE_CAP: usize = 10;
 
 /// Everything the mover binary can fail on. Replaces the old `anyhow` paths so

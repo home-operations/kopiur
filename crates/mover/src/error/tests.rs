@@ -15,6 +15,7 @@ fn kopia_op_labels_are_stable_for_every_variant() {
         KopiaOp::SnapshotPin,
         KopiaOp::BatchDeleteSnapshotList,
         KopiaOp::MaintenanceConnect,
+        KopiaOp::MaintenanceSetClient,
         KopiaOp::MaintenanceInfo,
         KopiaOp::MaintenanceSetOwner,
         KopiaOp::MaintenanceRun,

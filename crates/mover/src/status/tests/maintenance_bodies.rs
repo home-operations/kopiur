@@ -2,6 +2,9 @@
 //! reclaimed-bytes and index-blob figures are reported (#458).
 
 use super::*;
+use crate::error::KopiaOp;
+use crate::workspec::MaintenanceOp;
+use kopiur_kopia::MaintenanceMode;
 
 fn maint_op(mode: MaintenanceMode) -> MaintenanceOp {
     MaintenanceOp {
@@ -179,4 +182,44 @@ fn measured_zero_is_reported() {
         },
     );
     assert_eq!(body["status"]["quick"]["lastContentReclaimedBytes"], 0);
+}
+
+/// MOV-3: the `MaintenanceFailed` condition names the step that ACTUALLY
+/// failed — a bad-credentials connect no longer reads "throttle failed", nor a
+/// set-client / info / set-owner failure "run failed" — and the message stays
+/// byte-stable across repeated failures (no status churn).
+#[test]
+fn maintenance_failed_body_names_the_failing_step() {
+    let auth = KopiaError::NonZeroExit {
+        args: "x".into(),
+        code: Some(1),
+        class: KopiaErrorClass::AuthFailure,
+        stderr_tail: "invalid repository password".into(),
+    };
+    let message = |op: KopiaOp| {
+        maintenance_failed_body(op, &auth)["status"]["conditions"][0]["message"]
+            .as_str()
+            .expect("message is a string")
+            .to_string()
+    };
+    for (op, step) in [
+        (KopiaOp::MaintenanceConnect, "connect"),
+        (KopiaOp::ThrottleSet, "throttle"),
+        (KopiaOp::MaintenanceSetClient, "set-client identity"),
+        (KopiaOp::MaintenanceInfo, "info"),
+        (KopiaOp::MaintenanceSetOwner, "ownership claim"),
+        (KopiaOp::MaintenanceRun, "run"),
+    ] {
+        assert_eq!(maintenance_step(op), step);
+        let first = message(op);
+        assert!(
+            first.starts_with(&format!("kopia maintenance {step} failed")),
+            "{op:?} must name step {step:?}: {first}"
+        );
+        assert!(
+            first.contains(KopiaErrorClass::AuthFailure.summary()),
+            "{first}"
+        );
+        assert_eq!(first, message(op), "{op:?} message must be byte-stable");
+    }
 }

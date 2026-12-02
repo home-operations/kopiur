@@ -12,6 +12,9 @@ mod verify_bodies;
 /// mover RBAC authorizes, so it is asserted literally.
 mod reporter;
 
+/// `KubeStatusReporter::patch_raw`, the raw-body flows' transport (MOV-8).
+mod raw_patch;
+
 // --- #443: claim-scoped status bodies ---------------------------------
 
 mod claim_scoped_bodies;

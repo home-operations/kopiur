@@ -42,10 +42,10 @@ use kopiur_mover::resolve::{match_current_manifest, matches_source};
 use kopiur_mover::serve::ServerWorkSpec;
 use kopiur_mover::status::{
     MaintenanceObservations, SnapshotReplicationRunStats, StatusReporter, StatusUpdate,
-    lease_blocked_body, maintenance_failed_body, maintenance_failed_body_from_mover,
-    maintenance_ran_body, replicate_failed_body, replicate_ok_body, snapshot_replicate_failed_body,
+    kube_client, lease_blocked_body, maintenance_failed_body, maintenance_ran_body,
+    patch_target_status, replicate_failed_body, replicate_ok_body, snapshot_replicate_failed_body,
     snapshot_replicate_no_match_message, snapshot_replicate_ok_body,
-    snapshot_replicate_success_message, split_api_version, verify_failed_body, verify_ok_body,
+    snapshot_replicate_success_message, verify_failed_body, verify_ok_body,
 };
 use kopiur_mover::verify::quick_coverage;
 use kopiur_mover::workspec::{
@@ -365,24 +365,28 @@ async fn run_generic_flow(
 enum ConnectFailure {
     /// `repository connect` itself failed.
     Connect(KopiaError),
-    /// The connection opened, but `repository throttle set` failed. Already
-    /// carries [`KopiaOp::ThrottleSet`].
-    Throttle(MoverError),
+    /// The connection opened, but `repository throttle set` failed
+    /// ([`KopiaOp::ThrottleSet`]).
+    Throttle(KopiaError),
 }
 
 impl ConnectFailure {
-    /// The typed mover failure, labeled with the CALLING flow's connect op
-    /// (`MaintenanceConnect`, `VerifyConnect`, `ReplicateConnect`, …). A
-    /// throttle failure passes through with its own label intact, so a status
-    /// block always names the invocation that actually failed.
-    fn into_mover_error(self, connect_op: KopiaOp) -> MoverError {
+    /// The failing invocation and its kopia error, with a connect failure
+    /// labeled by the CALLING flow's connect op (`MaintenanceConnect`,
+    /// `VerifyConnect`, `ReplicateConnect`, …) and a throttle failure by
+    /// [`KopiaOp::ThrottleSet`], so a status block always names the invocation
+    /// that actually failed.
+    fn into_kopia(self, connect_op: KopiaOp) -> (KopiaOp, KopiaError) {
         match self {
-            ConnectFailure::Connect(source) => MoverError::Kopia {
-                op: connect_op,
-                source,
-            },
-            ConnectFailure::Throttle(e) => e,
+            ConnectFailure::Connect(source) => (connect_op, source),
+            ConnectFailure::Throttle(source) => (KopiaOp::ThrottleSet, source),
         }
+    }
+
+    /// [`Self::into_kopia`] as the typed mover failure.
+    fn into_mover_error(self, connect_op: KopiaOp) -> MoverError {
+        let (op, source) = self.into_kopia(connect_op);
+        MoverError::Kopia { op, source }
     }
 }
 
@@ -421,7 +425,7 @@ async fn connect_and_throttle(
         .repository_connect_with(connect, cache, options)
         .await
         .map_err(ConnectFailure::Connect)?;
-    apply_repository_throttle(client, throttle)
+    repository_throttle_set(client, throttle)
         .await
         .map_err(ConnectFailure::Throttle)
 }
@@ -484,16 +488,24 @@ async fn connect_and_throttle(
 /// needed anywhere, and `mode: ReadOnly` repositories are throttled like any
 /// other.
 async fn apply_repository_throttle(client: &KopiaClient, throttle: &ThrottleSpec) -> Result<()> {
-    if throttle.is_empty() {
-        return Ok(());
-    }
-    client
-        .repository_throttle_set(&throttle.to_kopia())
+    repository_throttle_set(client, throttle)
         .await
         .map_err(|source| MoverError::Kopia {
             op: KopiaOp::ThrottleSet,
             source,
-        })?;
+        })
+}
+
+/// [`apply_repository_throttle`] with the bare kopia error, for
+/// [`connect_and_throttle`], whose [`ConnectFailure`] labels the op itself.
+async fn repository_throttle_set(
+    client: &KopiaClient,
+    throttle: &ThrottleSpec,
+) -> std::result::Result<(), KopiaError> {
+    if throttle.is_empty() {
+        return Ok(());
+    }
+    client.repository_throttle_set(&throttle.to_kopia()).await?;
     info!(
         upload = ?throttle.upload_bytes_per_second,
         download = ?throttle.download_bytes_per_second,
@@ -3274,11 +3286,7 @@ async fn write_result_configmap(
     use k8s_openapi::api::core::v1::ConfigMap;
     use kube::api::{Patch, PatchParams};
 
-    let client = kube::Client::try_default()
-        .await
-        .map_err(|source| MoverError::KubeClient {
-            source: Box::new(source),
-        })?;
+    let client = kube_client().await?;
     let api: kube::Api<ConfigMap> = kube::Api::namespaced(client, namespace);
     let body = serde_json::json!({
         "data": {
@@ -3424,10 +3432,8 @@ async fn run_maintenance_flow(
     )
     .await
     {
-        let e = e.into_mover_error(KopiaOp::MaintenanceConnect);
-        patch_maintenance_status(&spec.target_ref, &maintenance_failed_body_from_mover(&e)).await;
-        error!(class = %e.kopia_class(), "could not open a throttled connection for maintenance");
-        return Err(e);
+        let (op, source) = e.into_kopia(KopiaOp::MaintenanceConnect);
+        return maintenance_terminal(&spec.target_ref, op, source).await;
     }
 
     // Assume the STABLE lease-derived client identity before anything else:
@@ -3440,25 +3446,13 @@ async fn run_maintenance_flow(
         .repository_set_client_identity(&lease_user, &lease_host)
         .await
     {
-        patch_maintenance_status(&spec.target_ref, &maintenance_failed_body(&e)).await;
-        error!(class = %e.class(), "maintenance set-client identity failed");
-        return Err(MoverError::Kopia {
-            op: KopiaOp::MaintenanceConnect,
-            source: e,
-        });
+        return maintenance_terminal(&spec.target_ref, KopiaOp::MaintenanceSetClient, e).await;
     }
 
     // Read the current lease holder and apply the takeover policy.
     let info = match client.maintenance_info().await {
         Ok(i) => i,
-        Err(e) => {
-            patch_maintenance_status(&spec.target_ref, &maintenance_failed_body(&e)).await;
-            error!(class = %e.class(), "maintenance info failed");
-            return Err(MoverError::Kopia {
-                op: KopiaOp::MaintenanceInfo,
-                source: e,
-            });
-        }
+        Err(e) => return maintenance_terminal(&spec.target_ref, KopiaOp::MaintenanceInfo, e).await,
     };
     // Held by another when kopia's recorded owner is neither empty, OUR stable
     // identity, nor one of our recognized owner-format aliases (the M6
@@ -3482,7 +3476,7 @@ async fn run_maintenance_flow(
          ownership.takeoverPolicy: Force once";
     match lease_action(op.takeover_policy, held_by_other) {
         LeaseAction::Yield => {
-            patch_maintenance_status(
+            patch_target_status(
                 &spec.target_ref,
                 &lease_blocked_body(
                     &info.owner,
@@ -3498,7 +3492,7 @@ async fn run_maintenance_flow(
             Ok(())
         }
         LeaseAction::Prompt => {
-            patch_maintenance_status(
+            patch_target_status(
                 &spec.target_ref,
                 &lease_blocked_body(
                     &info.owner,
@@ -3519,20 +3513,11 @@ async fn run_maintenance_flow(
             // lease (decided above via op.owner/takeover_policy) is the real
             // coordination; this just satisfies kopia's per-connection guard.
             if let Err(e) = client.maintenance_set_owner_me().await {
-                patch_maintenance_status(&spec.target_ref, &maintenance_failed_body(&e)).await;
-                error!(class = %e.class(), "maintenance ownership claim failed");
-                return Err(MoverError::Kopia {
-                    op: KopiaOp::MaintenanceSetOwner,
-                    source: e,
-                });
+                return maintenance_terminal(&spec.target_ref, KopiaOp::MaintenanceSetOwner, e)
+                    .await;
             }
             if let Err(e) = client.maintenance_run(op.mode).await {
-                patch_maintenance_status(&spec.target_ref, &maintenance_failed_body(&e)).await;
-                error!(class = %e.class(), "maintenance run failed");
-                return Err(MoverError::Kopia {
-                    op: KopiaOp::MaintenanceRun,
-                    source: e,
-                });
+                return maintenance_terminal(&spec.target_ref, KopiaOp::MaintenanceRun, e).await;
             }
             // The run itself succeeded; everything below is MEASUREMENT and is
             // strictly best-effort. `kopia maintenance run` prints nothing
@@ -3543,7 +3528,7 @@ async fn run_maintenance_flow(
             // maintenance run into a failed Job — it would make the operator
             // retry work that already completed.
             let observations = measure_maintenance(client, &info).await;
-            patch_maintenance_status(
+            patch_target_status(
                 &spec.target_ref,
                 &maintenance_ran_body(op, &chrono::Utc::now(), &observations),
             )
@@ -3602,10 +3587,7 @@ async fn run_verify_flow(
     )
     .await
     {
-        let e = e.into_mover_error(KopiaOp::VerifyConnect);
-        patch_verify_failure(spec, op, &e.to_string()).await;
-        error!(class = %e.kopia_class(), "could not open a throttled connection for verification");
-        return Err(e);
+        return verify_terminal(spec, op, e.into_mover_error(KopiaOp::VerifyConnect)).await;
     }
 
     // Run the tier and collect the result environment for successExpr. A kopia
@@ -3621,13 +3603,12 @@ async fn run_verify_flow(
             // recorded the snapshot under.
             let mut opts = q.to_kopia();
             opts.sources = vec![spec.identity.source_spec()];
-            if let Err(e) = client.snapshot_verify(&opts).await {
-                patch_verify_failure(spec, op, &e.to_string()).await;
-                error!(class = %e.class(), "snapshot verify failed");
-                return Err(MoverError::Kopia {
+            if let Err(source) = client.snapshot_verify(&opts).await {
+                let err = MoverError::Kopia {
                     op: KopiaOp::SnapshotVerify,
-                    source: e,
-                });
+                    source,
+                };
+                return verify_terminal(spec, op, err).await;
             }
             // kopia `snapshot verify` reports no machine-readable file/byte counts on
             // its own, so derive the predicate environment from the snapshot manifest:
@@ -3664,20 +3645,17 @@ async fn run_verify_flow(
                          older snapshots are under the old path",
                         spec.identity.source_spec()
                     );
-                    patch_verify_failure(spec, op, &msg).await;
-                    error!(class = %err.kopia_class(), "{msg}");
-                    return Err(err);
+                    return verify_terminal_with(spec, op, err, &msg).await;
                 }
                 // A LISTING failure is a different verdict from "no snapshot":
                 // the integrity verdict above may well be sound, but we cannot
                 // PROVE what was covered, so we must not claim success.
-                Err(e) => {
-                    patch_verify_failure(spec, op, &e.to_string()).await;
-                    error!(class = %e.class(), "could not list snapshots to confirm what the quick verify covered");
-                    return Err(MoverError::Kopia {
+                Err(source) => {
+                    let err = MoverError::Kopia {
                         op: KopiaOp::SnapshotVerify,
-                        source: e,
-                    });
+                        source,
+                    };
+                    return verify_terminal(spec, op, err).await;
                 }
             }
         }
@@ -3692,15 +3670,14 @@ async fn run_verify_flow(
                         let err = MoverError::VerifyNoSnapshot {
                             source_path: spec.identity.source_path.clone(),
                         };
-                        patch_verify_failure(spec, op, &err.to_string()).await;
-                        return Err(err);
+                        return verify_terminal(spec, op, err).await;
                     }
-                    Err(e) => {
-                        patch_verify_failure(spec, op, &e.to_string()).await;
-                        return Err(MoverError::Kopia {
+                    Err(source) => {
+                        let err = MoverError::Kopia {
                             op: KopiaOp::DeepVerifySnapshotList,
-                            source: e,
-                        });
+                            source,
+                        };
+                        return verify_terminal(spec, op, err).await;
                     }
                 },
             };
@@ -3715,9 +3692,7 @@ async fn run_verify_flow(
                     uid: kopiur_api::common::MOVER_NONROOT_ID,
                     source,
                 };
-                patch_verify_failure(spec, op, &err.to_string()).await;
-                error!(class = %err.kopia_class(), "deep verify scratch path not writable");
-                return Err(err);
+                return verify_terminal(spec, op, err).await;
             }
             if let Err(e) = client
                 .snapshot_restore_with(
@@ -3730,12 +3705,11 @@ async fn run_verify_flow(
                 )
                 .await
             {
-                patch_verify_failure(spec, op, &e.to_string()).await;
-                error!(class = %e.class(), "deep verify scratch-restore failed");
-                return Err(MoverError::Kopia {
+                let err = MoverError::Kopia {
                     op: KopiaOp::DeepVerifyRestore,
                     source: e,
-                });
+                };
+                return verify_terminal(spec, op, err).await;
             }
             // Count what the scratch-restore produced so `restored.files`/`stats.files`
             // are meaningful to a successExpr. A read failure here is non-fatal: we
@@ -3774,20 +3748,16 @@ async fn run_verify_flow(
             Ok(true) => {}
             Ok(false) => {
                 let err = MoverError::SuccessExprFalse { expr: expr.clone() };
-                let msg = err.to_string();
-                patch_verify_failure(spec, op, &msg).await;
-                warn!("{msg}");
-                return Err(err);
+                return verify_terminal(spec, op, err).await;
             }
             Err(e) => {
                 let err = MoverError::SuccessExprEval { source: e };
-                patch_verify_failure(spec, op, &err.to_string()).await;
-                return Err(err);
+                return verify_terminal(spec, op, err).await;
             }
         }
     }
 
-    patch_verify_status(
+    patch_target_status(
         &spec.target_ref,
         &verify_ok_body(
             op.tier.kind_str(),
@@ -3844,13 +3814,6 @@ fn count_files(dir: &str) -> Option<i64> {
     Some(count)
 }
 
-/// PATCH a raw `{ "status": ... }` merge body onto the `SnapshotPolicy` `.status`
-/// (best-effort; logged on failure). Reuses the same dynamic-API pattern as
-/// [`patch_maintenance_status`].
-async fn patch_verify_status(target: &workspec::TargetRef, body: &serde_json::Value) {
-    patch_maintenance_status(target, body).await;
-}
-
 /// The (repository x member) `verificationStamps` key this verify run owns, or
 /// `None` for the classic flat flow (one repository, one verification member).
 ///
@@ -3862,17 +3825,54 @@ fn verify_stamp_key(op: &VerifyOp) -> Option<&str> {
     op.stamp_key.as_deref().or(op.repository_key.as_deref())
 }
 
-/// Report a failed verification on the `SnapshotPolicy`, from the one run that
-/// owns the conditions array.
+/// A terminal verify failure: report `err`'s own `Display` (which names the
+/// failing op) on the `SnapshotPolicy`, log it at error level with its class
+/// (so `grep class=` finds every verify failure), and return it so the Job
+/// fails.
+async fn verify_terminal(spec: &MoverWorkSpec, op: &VerifyOp, err: MoverError) -> Result<()> {
+    let message = err.to_string();
+    verify_terminal_with(spec, op, err, &message).await
+}
+
+/// [`verify_terminal`] with a more specific condition `message` than `err`'s
+/// `Display` (e.g. a fix naming the policy knob that moved the source path).
+async fn verify_terminal_with(
+    spec: &MoverWorkSpec,
+    op: &VerifyOp,
+    err: MoverError,
+    message: &str,
+) -> Result<()> {
+    let stamp_key = verify_stamp_key(op);
+    report_verify_terminal(
+        &patch_target_status,
+        &spec.target_ref,
+        stamp_key,
+        err,
+        message,
+    )
+    .await
+}
+
+/// The body of [`verify_terminal_with`], over an injected status `patch` (the
+/// unit tests' seam; production passes [`patch_target_status`]).
 ///
-/// A cell of #456's (repository x member) fan-out writes NOTHING here: N of
-/// them run concurrently on one policy and a merge-patched `conditions` array
-/// replaces its siblings' — and the controller's `Ready`. See
-/// [`verify_failed_body`] for what surfaces the failure instead.
-async fn patch_verify_failure(spec: &MoverWorkSpec, op: &VerifyOp, message: &str) {
-    if let Some(body) = verify_failed_body(verify_stamp_key(op), message) {
-        patch_verify_status(&spec.target_ref, &body).await;
+/// Reported from the one run that owns the conditions array: a cell of #456's
+/// (repository x member) fan-out writes NOTHING here, because N of them run
+/// concurrently on one policy and a merge-patched `conditions` array replaces
+/// its siblings' — and the controller's `Ready`. See [`verify_failed_body`] for
+/// what surfaces the failure instead. The error-level log is unconditional.
+async fn report_verify_terminal(
+    patch: &impl AsyncFn(&workspec::TargetRef, &serde_json::Value),
+    target: &workspec::TargetRef,
+    stamp_key: Option<&str>,
+    err: MoverError,
+    message: &str,
+) -> Result<()> {
+    if let Some(body) = verify_failed_body(stamp_key, message) {
+        patch(target, &body).await;
     }
+    error!(class = %err.kopia_class(), "{message}");
+    Err(err)
 }
 
 /// Drive a `Replicate` run (ADR-0005 §13(d)): connect to the *source* repository,
@@ -3907,10 +3907,11 @@ async fn run_replicate_flow(
     )
     .await
     {
-        let e = e.into_mover_error(KopiaOp::ReplicateConnect);
-        patch_replicate_status(&spec.target_ref, &replicate_failed_body(&e.to_string())).await;
-        error!(class = %e.kopia_class(), "could not open a throttled connection to the replication source");
-        return Err(e);
+        return replicate_terminal(
+            &spec.target_ref,
+            e.into_mover_error(KopiaOp::ReplicateConnect),
+        )
+        .await;
     }
 
     // The destination's credentials arrive under the KOPIUR_DEST_ env prefix so they
@@ -3928,8 +3929,7 @@ async fn run_replicate_flow(
     {
         // The CredentialWrite/CredentialStagingDir variants already name the env
         // key, path, and fix — propagate them untouched.
-        patch_replicate_status(&spec.target_ref, &replicate_failed_body(&e.to_string())).await;
-        return Err(e);
+        return replicate_terminal(&spec.target_ref, e).await;
     }
 
     // Direct-env destinations (S3/Azure/B2/WebDAV): remap the destination backend's
@@ -3941,15 +3941,14 @@ async fn run_replicate_flow(
         .repository_sync_to_with_env(&dest, &op.sync_options(), &dest_env)
         .await
     {
-        patch_replicate_status(&spec.target_ref, &replicate_failed_body(&e.to_string())).await;
-        error!(class = %e.class(), "repository sync-to failed");
-        return Err(MoverError::Kopia {
+        let err = MoverError::Kopia {
             op: KopiaOp::RepositorySyncTo,
             source: e,
-        });
+        };
+        return replicate_terminal(&spec.target_ref, err).await;
     }
 
-    patch_replicate_status(
+    patch_target_status(
         &spec.target_ref,
         &replicate_ok_body(op.destination.kind_str(), &chrono::Utc::now()),
     )
@@ -3961,16 +3960,28 @@ async fn run_replicate_flow(
     Ok(())
 }
 
-/// PATCH a raw `{ "status": ... }` merge body onto the `RepositoryReplication`
-/// `.status` (best-effort; logged on failure). Reuses the dynamic-API pattern.
-async fn patch_replicate_status(target: &workspec::TargetRef, body: &serde_json::Value) {
-    patch_maintenance_status(target, body).await;
+/// A terminal replication failure: PATCH `err`'s own `Display` (which names
+/// the failing op) onto the `RepositoryReplication`, log it at error level with
+/// its class, and return it so the Job fails.
+async fn replicate_terminal(target: &workspec::TargetRef, err: MoverError) -> Result<()> {
+    patch_target_status(target, &replicate_failed_body(&err.to_string())).await;
+    error!(class = %err.kopia_class(), "{err}");
+    Err(err)
 }
 
-/// PATCH a raw `{ "status": ... }` merge body onto the `SnapshotReplication`
-/// `.status` (best-effort; logged on failure). Reuses the dynamic-API pattern.
-async fn patch_snapshot_replicate_status(target: &workspec::TargetRef, body: &serde_json::Value) {
-    patch_maintenance_status(target, body).await;
+/// A terminal maintenance failure: kopia invocation `op` failed with `source`.
+/// PATCHes the byte-stable `MaintenanceFailed` condition naming the real step
+/// ([`maintenance_failed_body`]), logs at error level with the class, and
+/// returns the typed error so the Job fails.
+async fn maintenance_terminal(
+    target: &workspec::TargetRef,
+    op: KopiaOp,
+    source: KopiaError,
+) -> Result<()> {
+    patch_target_status(target, &maintenance_failed_body(op, &source)).await;
+    let err = MoverError::Kopia { op, source };
+    error!(class = %err.kopia_class(), "{err}");
+    Err(err)
 }
 
 /// Base kopia-client builder for the snapshot-replication clients: binary
@@ -4000,7 +4011,7 @@ async fn srepl_terminal_kopia(
     source: KopiaError,
 ) -> Result<()> {
     let err = MoverError::Kopia { op, source };
-    patch_snapshot_replicate_status(
+    patch_target_status(
         target,
         &snapshot_replicate_failed_body(&err.to_string(), None),
     )
@@ -4022,7 +4033,7 @@ async fn srepl_terminal(
     err: MoverError,
     stats: Option<&SnapshotReplicationRunStats>,
 ) -> Result<()> {
-    patch_snapshot_replicate_status(
+    patch_target_status(
         target,
         &snapshot_replicate_failed_body(&err.to_string(), stats),
     )
@@ -4144,7 +4155,7 @@ async fn srepl_connect_source(
              encryption Secret",
             paths.source_config
         );
-        patch_snapshot_replicate_status(
+        patch_target_status(
             &spec.target_ref,
             &snapshot_replicate_failed_body(&msg, None),
         )
@@ -4296,7 +4307,7 @@ async fn srepl_migrate_and_verify(
             ..Default::default()
         };
         let message = snapshot_replicate_no_match_message(&stats);
-        patch_snapshot_replicate_status(
+        patch_target_status(
             &spec.target_ref,
             &snapshot_replicate_ok_body(
                 op.destination.kind_str(),
@@ -4388,12 +4399,9 @@ async fn srepl_sync_and_prune(
     expected_len: usize,
     stats: &mut SnapshotReplicationRunStats,
 ) -> Result<()> {
-    let kube_client = match kube::Client::try_default().await {
+    let kube_client = match kube_client().await {
         Ok(c) => c,
-        Err(e) => {
-            let err = MoverError::KubeClient {
-                source: Box::new(e),
-            };
+        Err(err) => {
             srepl_terminal(&spec.target_ref, err, Some(stats)).await?;
             unreachable!("srepl_terminal always errors");
         }
@@ -4523,7 +4531,7 @@ async fn run_snapshot_replicate_flow(
     // 10. Terminal success PATCH. observedGeneration stays 0 — the controller
     // heals it (and Ready) on its next pass; the success arm there must not
     // re-patch (the two-pass contract).
-    patch_snapshot_replicate_status(
+    patch_target_status(
         &spec.target_ref,
         &snapshot_replicate_ok_body(
             op.destination.kind_str(),
@@ -4611,39 +4619,6 @@ async fn run_browse_session_flow(
         "browse session TTL elapsed; exiting"
     );
     Ok(())
-}
-
-/// PATCH a raw `{ "status": ... }` merge body onto the `Maintenance` `.status`
-/// (best-effort; logged on failure, like [`StatusReporter`]). Uses a dynamic API
-/// so the mover need not depend on the typed CRD struct.
-async fn patch_maintenance_status(target: &workspec::TargetRef, body: &serde_json::Value) {
-    use kube::api::{Patch, PatchParams};
-    use kube::core::{ApiResource, DynamicObject, GroupVersionKind};
-
-    let attempt = async {
-        let client =
-            kube::Client::try_default()
-                .await
-                .map_err(|source| MoverError::KubeClient {
-                    source: Box::new(source),
-                })?;
-        let (group, version) = split_api_version(&target.api_version);
-        let gvk = GroupVersionKind::gvk(&group, &version, &target.kind);
-        let ar = ApiResource::from_gvk(&gvk);
-        let api = kube::Api::<DynamicObject>::namespaced_with(client, &target.namespace, &ar);
-        api.patch_status(&target.name, &PatchParams::default(), &Patch::Merge(body))
-            .await
-            .map_err(|source| MoverError::StatusPatch {
-                kind: target.kind.clone(),
-                namespace: target.namespace.clone(),
-                name: target.name.clone(),
-                source: Box::new(source),
-            })?;
-        Ok::<(), MoverError>(())
-    };
-    if let Err(e) = attempt.await {
-        warn!(error = %e, target = %target.name, "maintenance status PATCH failed");
-    }
 }
 
 /// Report a terminal failure (PATCH the structured failure block) and return

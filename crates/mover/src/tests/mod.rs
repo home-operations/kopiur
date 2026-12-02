@@ -7,6 +7,7 @@ mod identity_retention;
 mod restore_selection;
 mod session_ready;
 mod stream_restore;
+mod terminal_reports;
 mod verify_coverage;
 
 // --- #374: the repository throttle every own-connect flow now applies ---

@@ -3,28 +3,26 @@
 
 use super::*;
 
-/// #374: a maintenance run can now fail on the repository THROTTLE, whose
-/// typed cause is a `MoverError`. Both constructors must produce the same
-/// `MaintenanceFailed` condition shape and carry the real class, so the
-/// controller's retry hint is identical whichever step failed.
+/// #374: a maintenance run can also fail on the repository THROTTLE. Every
+/// failing step must produce the same `MaintenanceFailed` condition shape and
+/// carry the real class, so the controller's retry hint is identical whichever
+/// step failed.
 #[test]
 fn both_maintenance_failure_bodies_share_one_condition_shape() {
-    let kopia = KopiaError::NonZeroExit {
-        args: "maintenance run".into(),
+    let locked = |args: &str| KopiaError::NonZeroExit {
+        args: args.into(),
         code: Some(1),
         class: KopiaErrorClass::Locked,
         stderr_tail: "repository is locked".into(),
     };
-    let from_kopia = maintenance_failed_body(&kopia);
-    let from_mover = maintenance_failed_body_from_mover(&crate::error::MoverError::Kopia {
-        op: crate::error::KopiaOp::ThrottleSet,
-        source: KopiaError::NonZeroExit {
-            args: "repository throttle set".into(),
-            code: Some(1),
-            class: KopiaErrorClass::Locked,
-            stderr_tail: "repository is locked".into(),
-        },
-    });
+    let from_kopia = maintenance_failed_body(
+        crate::error::KopiaOp::MaintenanceRun,
+        &locked("maintenance run"),
+    );
+    let from_mover = maintenance_failed_body(
+        crate::error::KopiaOp::ThrottleSet,
+        &locked("repository throttle set"),
+    );
     for body in [&from_kopia, &from_mover] {
         let cond = &body["status"]["conditions"][0];
         assert_eq!(cond["type"], kopiur_api::maintenance::LEASE_OWNED_CONDITION);

@@ -15,14 +15,14 @@ use chrono::{DateTime, Utc};
 use kopiur_api::common::ResolvedIdentity;
 use kopiur_api::restore::{ResolutionOutcome, ResolvedRestore, RestorePhase};
 use kopiur_api::snapshot::SnapshotInfo;
-use kopiur_api::{Diagnostic, PhaseLabel, SnapshotStats, SnapshotTiming};
-use kopiur_kopia::{KopiaError, MaintenanceMode, SnapshotCreateResult};
+use kopiur_api::{PhaseLabel, SnapshotStats, SnapshotTiming};
+use kopiur_kopia::{KopiaError, SnapshotCreateResult};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use tracing::{info, warn};
 
 use crate::error::{MoverError, Result};
-use crate::workspec::{self, MaintenanceOp, MoverWorkSpec};
+use crate::workspec::{self, MoverWorkSpec};
 
 /// Map a kopia create result to the CRD `status.stats` shape (`SnapshotStats`).
 ///
@@ -849,164 +849,6 @@ pub fn snapshot_replicate_failed_body(
     serde_json::json!({ "status": status })
 }
 
-/// What a successful maintenance run measured about the repository, for
-/// [`maintenance_ran_body`]. A sub-object rather than positional `Option<i64>`
-/// arguments so the two figures — which are both nullable integers — cannot be
-/// silently transposed at a call site.
-///
-/// Every field is best-effort: `kopia maintenance run` emits no machine-readable
-/// result, so each figure comes from a follow-up kopia call that must never turn
-/// a successful run into a failed Job. `None` is therefore "not measured", and is
-/// written as an omitted key, never as `0`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct MaintenanceObservations {
-    /// Bytes of backend storage the run actually freed, from the
-    /// `kopia maintenance info` run-history delta
-    /// ([`kopiur_kopia::reclaimed_bytes_since`]).
-    pub reclaimed_bytes: Option<i64>,
-    /// Content-index blob count re-counted after the run (`kopia index list`).
-    ///
-    /// The repository reconcilers adopt this when it is newer than their own
-    /// bootstrap observation, so the `IndexBlobHealth` warning stops quoting a
-    /// pre-compaction number (#458).
-    pub index_blob_count: Option<i64>,
-}
-
-/// `{ "status": ... }` body for a successful maintenance run. A full run also
-/// advances the quick clock (full subsumes quick).
-///
-/// `lastContentReclaimedBytes` is stamped on **only the mode that actually
-/// ran**, and is written on EVERY successful run — as a number when the run was
-/// measured, and as an explicit `null` when it was not.
-///
-/// The `null` matters as much as the number. This is a merge patch, so an
-/// omitted key leaves whatever was there before; a bumped `lastRunAt` beside the
-/// PREVIOUS run's byte figure reads as "this run reclaimed 3.9 GB" for a run
-/// whose figure is unknown, which is the exact class of lie #458 was filed
-/// about. `null` removes the key instead, so an unmeasured run reports nothing
-/// rather than someone else's number. Two paths reach it: a post-run
-/// `maintenance info` that failed or timed out, and — permanently — a quick run
-/// on a repository using the epoch index manager, which deletes no blobs.
-///
-/// The same reasoning covers the other direction: on a full run the subsumed
-/// quick block also carries an explicit `null`, because its `lastRunAt` is being
-/// bumped by a run that was not a quick run.
-///
-/// The field was previously hardcoded to `0`, which reported "reclaimed
-/// nothing" for a run that freed gigabytes. `0` now means a measured zero, and
-/// absent means unmeasured; they are never conflated.
-pub fn maintenance_ran_body(
-    op: &MaintenanceOp,
-    now: &chrono::DateTime<chrono::Utc>,
-    obs: &MaintenanceObservations,
-) -> serde_json::Value {
-    let ts = now.to_rfc3339();
-    // The block for the mode that ran: it owns the measured figures. The key is
-    // ALWAYS present — `null` when unmeasured, so the merge patch CLEARS a
-    // previous run's figure rather than leaving it beside the new `lastRunAt`.
-    let ran = serde_json::json!({
-        "lastRunAt": ts,
-        "lastContentReclaimedBytes": obs.reclaimed_bytes,
-    });
-    let mut status = serde_json::json!({
-        "ownership": { "owner": op.owner, "claimedAt": ts },
-        "conditions": [lease_condition_body("True", "LeaseClaimed", "maintenance lease claimed", now)],
-    });
-    // The recount is mode-independent — it describes the repository, not this
-    // run's kind — so it sits at the top of the status rather than inside the
-    // per-mode block, and carries its own timestamp so the repository
-    // reconcilers can tell it apart from their own (older) bootstrap
-    // observation. Omitted entirely when the recount did not complete: a `0`
-    // here would read as a perfectly healthy index.
-    if let Some(count) = obs.index_blob_count {
-        status["observedIndexBlobs"] = serde_json::json!({ "count": count, "observedAt": ts });
-    }
-    match op.mode {
-        MaintenanceMode::Quick => {
-            status["quick"] = ran;
-        }
-        MaintenanceMode::Full => {
-            // Clock-only for quick, plus the explicit clear described above.
-            status["quick"] =
-                serde_json::json!({ "lastRunAt": ts, "lastContentReclaimedBytes": null });
-            status["full"] = ran;
-        }
-    }
-    serde_json::json!({ "status": status })
-}
-
-/// `{ "status": ... }` body when the lease is held by another owner (yield /
-/// prompt): record the observed holder and a `LeaseOwned=False` condition.
-pub fn lease_blocked_body(owner: &str, reason: &str, message: &str) -> serde_json::Value {
-    serde_json::json!({
-        "status": {
-            "ownership": { "owner": owner },
-            "conditions": [lease_condition_body("False", reason, message, &chrono::Utc::now())],
-        }
-    })
-}
-
-/// `{ "status": ... }` body for a failed kopia maintenance call.
-pub fn maintenance_failed_body(e: &KopiaError) -> serde_json::Value {
-    maintenance_failure_body(e.class(), "run")
-}
-
-/// [`maintenance_failed_body`] for a maintenance step whose typed cause is a
-/// [`MoverError`] rather than a bare [`KopiaError`] — the repository throttle
-/// applied right after the maintenance connect. Same condition shape; the class
-/// comes from the error's own classification
-/// ([`MoverError::kopia_class`](crate::error::MoverError::kopia_class)) so the
-/// controller's retry hint cannot drift from the message.
-pub fn maintenance_failed_body_from_mover(e: &MoverError) -> serde_json::Value {
-    maintenance_failure_body(e.kopia_class(), "throttle")
-}
-
-/// The one `MaintenanceFailed` condition body, so the two constructors above
-/// cannot drift in reason, wording or timestamp shape. `step` names which
-/// maintenance step failed (`"run"` vs the post-connect `"throttle"`), so the
-/// condition still tells them apart.
-///
-/// The message is built from the STABLE per-class [`summary`](kopiur_kopia::KopiaErrorClass::summary)
-/// — not the raw error `Display` — for the same two reasons repository conditions
-/// use it (see `repository.rs`): it is actionable per class, and it is byte-stable
-/// across repeated failures, so re-patching an unchanged `MaintenanceFailed` does
-/// not churn status. The volatile kopia detail (stderr tail, exit code) stays in
-/// the Job/pod logs. This replaces the old triple-nested
-/// `maintenance failed (class X): <op> failed (class X): kopia … failed (…): …`.
-fn maintenance_failure_body(class: kopiur_kopia::KopiaErrorClass, step: &str) -> serde_json::Value {
-    let message = Diagnostic::new(format!("kopia maintenance {step} failed"))
-        .because(class.summary())
-        .to_string();
-    serde_json::json!({
-        "status": {
-            "conditions": [lease_condition_body(
-                "False",
-                "MaintenanceFailed",
-                &message,
-                &chrono::Utc::now(),
-            )],
-        }
-    })
-}
-
-/// A single `LeaseOwned` condition. The codebase uses a single-element
-/// `conditions` array (last-writer-wins for the salient state) for `Maintenance`.
-pub fn lease_condition_body(
-    status: &str,
-    reason: &str,
-    message: &str,
-    now: &chrono::DateTime<chrono::Utc>,
-) -> serde_json::Value {
-    serde_json::json!({
-        "type": kopiur_api::maintenance::LEASE_OWNED_CONDITION,
-        "status": status,
-        "reason": reason,
-        "message": message,
-        "lastTransitionTime": now.to_rfc3339(),
-        "observedGeneration": 0,
-    })
-}
-
 /// A thin, best-effort wrapper around the kube status PATCH. Kept separate from
 /// the pure mapping so `main`'s correctness lives in the unit-tested layers.
 /// When no cluster is reachable, status updates are logged instead.
@@ -1116,6 +958,31 @@ impl StatusReporter {
     }
 }
 
+/// The in-cluster kube client every mover API call goes through, as a typed
+/// [`MoverError::KubeClient`] when none can be built.
+pub async fn kube_client() -> Result<kube::Client> {
+    kube::Client::try_default()
+        .await
+        .map_err(|source| MoverError::KubeClient {
+            source: Box::new(source),
+        })
+}
+
+/// PATCH a raw `{ "status": ... }` merge body onto `target`'s `.status`
+/// (best-effort: a failure is logged as a warning naming the kind, never
+/// returned — the flow's own outcome is authoritative, like [`StatusReporter`]).
+pub async fn patch_target_status(target: &workspec::TargetRef, body: &serde_json::Value) {
+    let attempt = async {
+        KubeStatusReporter::try_new(target)
+            .await?
+            .patch_raw(body)
+            .await
+    };
+    if let Err(e) = attempt.await {
+        warn!(error = %e, kind = %target.kind, target = %target.name, "{} status PATCH failed", target.kind);
+    }
+}
+
 /// The real kube PATCH path. Uses a dynamic API so the mover does not need to
 /// depend on the typed CRD structs (it PATCHes a merge body under `.status`).
 pub struct KubeStatusReporter {
@@ -1132,13 +999,7 @@ impl KubeStatusReporter {
     /// Build the dynamic-API reporter for `target`, erroring when no kube
     /// client can be constructed.
     pub async fn try_new(target: &workspec::TargetRef) -> Result<Self> {
-        let client =
-            kube::Client::try_default()
-                .await
-                .map_err(|source| MoverError::KubeClient {
-                    source: Box::new(source),
-                })?;
-        Ok(Self::from_client(client, target))
+        Ok(Self::from_client(kube_client().await?, target))
     }
 
     /// Build the reporter around an existing client. The seam the unit tests
@@ -1180,13 +1041,32 @@ impl KubeStatusReporter {
         self.api
             .patch_status(&self.name, &PatchParams::default(), &Patch::Merge(&body))
             .await
-            .map_err(|source| MoverError::StatusPatch {
-                kind: self.kind.clone(),
-                namespace: self.namespace.clone(),
-                name: self.name.clone(),
-                source: Box::new(source),
-            })?;
+            .map_err(|e| self.status_patch_err(e))?;
         Ok(())
+    }
+
+    /// PATCH a raw, already-built `{ "status": ... }` merge body onto the
+    /// target's `/status` subresource — the flows whose targets carry their own
+    /// body shape (`Maintenance`, the verify `SnapshotPolicy`,
+    /// `RepositoryReplication`, `SnapshotReplication`). No claim-key nesting:
+    /// those targets never carry one.
+    pub async fn patch_raw(&self, body: &serde_json::Value) -> Result<()> {
+        use kube::api::{Patch, PatchParams};
+        self.api
+            .patch_status(&self.name, &PatchParams::default(), &Patch::Merge(body))
+            .await
+            .map_err(|e| self.status_patch_err(e))?;
+        Ok(())
+    }
+
+    /// The typed error for a rejected status PATCH on this target.
+    fn status_patch_err(&self, source: kube::Error) -> MoverError {
+        MoverError::StatusPatch {
+            kind: self.kind.clone(),
+            namespace: self.namespace.clone(),
+            name: self.name.clone(),
+            source: Box::new(source),
+        }
     }
 
     /// GET the target THROUGH THE `/status` SUBRESOURCE (which returns the full
@@ -1229,12 +1109,7 @@ impl KubeStatusReporter {
         self.api
             .patch_status(&self.name, &PatchParams::default(), &Patch::Merge(&body))
             .await
-            .map_err(|source| MoverError::StatusPatch {
-                kind: self.kind.clone(),
-                namespace: self.namespace.clone(),
-                name: self.name.clone(),
-                source: Box::new(source),
-            })?;
+            .map_err(|e| self.status_patch_err(e))?;
         Ok(())
     }
 }
@@ -1279,6 +1154,12 @@ pub fn split_api_version(api_version: &str) -> (String, String) {
         None => (String::new(), api_version.to_string()),
     }
 }
+
+mod maintenance;
+pub use maintenance::{
+    MaintenanceObservations, lease_blocked_body, lease_condition_body, maintenance_failed_body,
+    maintenance_ran_body, maintenance_step,
+};
 
 #[cfg(test)]
 mod tests;
