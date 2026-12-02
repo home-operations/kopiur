@@ -153,23 +153,45 @@
   flex-direction: column;
   min-height: 0;
 }
-/* The hairline is an inset shadow, not a border, so the selected tab's
-   underline sits on it rather than below it. */
-.tabs__list {
+/* The bar stays put over the scrolling panel and carries the surface and the
+   hairline; the list inside it scrolls, so its faded edges fade only the
+   names, never the bar's background. The hairline is an inset shadow, not a
+   border, so the selected tab's underline sits on it rather than below it. */
+.tabs__bar {
   position: sticky;
   top: 0;
   z-index: 1;
+  flex: none;
+  background: var(--bg-surface);
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+.tabs__list {
+  position: relative; /* the tabs' offsetParent, for revealing the selected one */
   display: flex;
   gap: var(--space-4);
-  flex: none;
   padding: 0 var(--space-5);
   overflow-x: auto;
   overflow-y: hidden;
   /* It still scrolls (swipe, shift-wheel, arrow keys move between tabs); a
      scrollbar under a row of names only reads as clutter. */
   scrollbar-width: none;
-  background: var(--bg-surface);
-  box-shadow: inset 0 -1px 0 var(--line);
+}
+/* An edge with tabs beyond it fades, so a name cut there reads as "more this
+   way" rather than as a broken label (a 390px drawer cuts "Conditions"). */
+.tabs__list[data-overflow="after"] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+}
+.tabs__list[data-overflow="before"] {
+  mask-image: linear-gradient(to left, #000 calc(100% - 2.5rem), transparent);
+}
+.tabs__list[data-overflow="both"] {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 2.5rem,
+    #000 calc(100% - 2.5rem),
+    transparent
+  );
 }
 .tabs__tab {
   flex: none;

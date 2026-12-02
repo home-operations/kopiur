@@ -920,13 +920,21 @@ everything that is not the resource's main information.
 
 ```html
 <div class="tabs">
-  <div class="tabs__list" role="tablist" aria-label="About this repository">
-    <button role="tab" id="t-storage" aria-selected="true" aria-controls="p-storage" tabindex="0">
-      Storage
-    </button>
-    <button role="tab" id="t-catalog" aria-selected="false" aria-controls="p-catalog" tabindex="-1">
-      Catalog <span class="tabs__count">3</span>
-    </button>
+  <div class="tabs__bar">
+    <div class="tabs__list" role="tablist" aria-label="About this repository" data-overflow="after">
+      <button role="tab" id="t-storage" aria-selected="true" aria-controls="p-storage" tabindex="0">
+        Storage
+      </button>
+      <button
+        role="tab"
+        id="t-catalog"
+        aria-selected="false"
+        aria-controls="p-catalog"
+        tabindex="-1"
+      >
+        Catalog <span class="tabs__count">3</span>
+      </button>
+    </div>
   </div>
   <div class="tabs__panel" role="tabpanel" id="p-storage" aria-labelledby="t-storage" tabindex="0">
     …
@@ -940,5 +948,10 @@ everything that is not the resource's main information.
 - 40px tabs, `--text-sm` semibold in `--fg-muted`; the selected one is `--fg`
   with a 2.5px `--accent` underline sitting on the list's hairline (an inset
   shadow, not a border). The list scrolls sideways rather than wrapping.
+- A list wider than its panel (a 390px drawer) never shows a bare cut-off
+  name: the edge with tabs beyond it fades (`data-overflow="before|after|both"`,
+  a `mask-image` on the list), and the selected tab is scrolled fully into
+  view, clear of the fade, whenever it changes. The sticky surface and hairline
+  live on `.tabs__bar`, so the fade only fades names, never the bar.
 - A count sits beside a tab's name as a small inset pill, and is read with it.
 - A tab id the list does not have selects the first tab.
