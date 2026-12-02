@@ -32,7 +32,7 @@ Each entry is exactly one of three things: a single PVC by name, a `pvcSelector`
 Per-source fields:
 
 - `pvc` names a single `PersistentVolumeClaim` in the policy's namespace.
-- `pvcSelector` is a Kubernetes `labelSelector` plus an optional `namespaceSelector`. Its `matchNames` restricts the search; leaving it out searches the policy's own namespace.
+- `pvcSelector` is a Kubernetes `labelSelector` plus an optional `namespaceSelector`. The selector only ever searches the policy's own namespace, because a mover Pod can only mount PVCs there: admission refuses any `matchNames`, and the operator, `kubectl kopiur snapshot now` and the console's Snapshot-now all refuse a `matchNames` that names another namespace.
 - `nfs` backs up an NFS export directly, with no PVC. Kopiur mounts it read-only.
 - `sourcePathOverride` sets what kopia records as the source path. It defaults to `/pvc/<name>` for a PVC, or to the NFS export's `path` for an NFS source.
 - `sourcePathStrategy` applies to `pvcSelector` sources only, and decides how each matched PVC's source path is derived. `PvcName`, the default, uses the name alone. `PvcNamespacedName` uses `<namespace>/<name>`, which disambiguates same-named PVCs across namespaces.

@@ -169,3 +169,57 @@ fn a_match_expressions_only_selector_still_excludes() {
         "an object with no labels at all must not match an In constraint"
     );
 }
+
+// --- pvc_selector_namespaces / finalize_pvc_matches (X-2) --------------------
+
+fn selector(names: Option<Vec<&str>>) -> PvcSelector {
+    PvcSelector {
+        namespace_selector: names.map(|n| NamespaceSelector {
+            match_names: n.into_iter().map(String::from).collect(),
+        }),
+        label_selector: None,
+    }
+}
+
+#[test]
+fn pvc_selector_namespaces_rule() {
+    let own = || Ok(vec!["billing".to_string()]);
+    assert_eq!(pvc_selector_namespaces("billing", &selector(None)), own());
+    assert_eq!(
+        pvc_selector_namespaces("billing", &selector(Some(vec![]))),
+        own()
+    );
+    assert_eq!(
+        pvc_selector_namespaces("billing", &selector(Some(vec!["billing"]))),
+        own()
+    );
+    for names in [vec!["other"], vec!["billing", "other"]] {
+        let err = pvc_selector_namespaces("billing", &selector(Some(names.clone())))
+            .expect_err("a foreign namespace must be refused");
+        let msg = err.to_string();
+        assert!(msg.contains("\"other\""), "names the foreign ns: {msg}");
+        assert!(
+            !msg.contains("\"billing\""),
+            "only foreign names listed: {msg}"
+        );
+        assert!(msg.contains("own namespace (`billing`)"), "{msg}");
+        assert!(
+            msg.contains("Fix: use one SnapshotPolicy per namespace"),
+            "{msg}"
+        );
+    }
+}
+
+#[test]
+fn finalize_pvc_matches_sorts_by_namespace_then_name_and_dedups() {
+    let got = finalize_pvc_matches(vec![
+        target("b", "x"),
+        target("a", "z"),
+        target("a", "y"),
+        target("a", "z"),
+    ]);
+    assert_eq!(
+        got,
+        vec![target("a", "y"), target("a", "z"), target("b", "x")]
+    );
+}

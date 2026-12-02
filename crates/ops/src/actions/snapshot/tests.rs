@@ -297,3 +297,51 @@ fn a_pinned_cell_lands_spec_repository_on_the_wire() {
         "manual"
     );
 }
+
+// --- pvcSelector namespace scope (X-2): the operator's rule, shared ---------
+
+#[tokio::test]
+async fn a_foreign_match_names_selector_is_refused_without_listing() {
+    let policy: SnapshotPolicy = serde_json::from_value(serde_json::json!({
+        "apiVersion": "kopiur.home-operations.com/v1alpha1",
+        "kind": "SnapshotPolicy",
+        "metadata": { "name": "nightly", "namespace": "media" },
+        "spec": {
+            "repository": { "kind": "Repository", "name": "nas" },
+            "sources": [ { "pvcSelector": {
+                "namespaceSelector": { "matchNames": ["media", "other"] },
+            } } ],
+        }
+    }))
+    .expect("selector policy fixture");
+    let log = crate::testutil::RequestLog::default();
+    let client = crate::testutil::mock_client(log.clone(), |method, path| {
+        panic!("a refused selector must not reach the apiserver: {method} {path}")
+    });
+    let ctx = OpsCtx {
+        client,
+        namespace: "media".to_string(),
+        scope: crate::ctx::Scope::Namespace("media".to_string()),
+        field_manager: "kopiur-test".to_string(),
+    };
+    let err = plan_snapshots(&ctx, &req(), &policy, "media", at())
+        .await
+        .expect_err("a foreign matchNames must be refused");
+    let OpsError::AdmissionDenied { message } = &err else {
+        panic!("expected the validation refusal, got {err:?}");
+    };
+    assert_eq!(err.kind(), crate::error::OpsErrorKind::Admission);
+    assert_eq!(
+        message,
+        &format!(
+            "SnapshotPolicy nightly: {}",
+            kopiur_api::expand::pvc_selector_namespaces(
+                "media",
+                policy.spec.sources[0].pvc_selector.as_ref().unwrap()
+            )
+            .unwrap_err()
+        )
+    );
+    assert!(message.contains("\"other\""), "{message}");
+    assert!(log.lock().unwrap().is_empty(), "no PVC list was issued");
+}

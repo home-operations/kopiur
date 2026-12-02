@@ -51,6 +51,9 @@ use crate::snapshot_policy::SnapshotPolicy;
 use crate::snapshot_policy::{self, Source, SourcePathStrategy};
 use kube::ResourceExt;
 
+mod pvc_scope;
+pub use pvc_scope::{finalize_pvc_matches, pvc_selector_namespaces};
+
 /// Max name length for a `Snapshot` CR produced by expansion.
 ///
 /// **63, not 253.** The CR's name becomes the mover `Job`'s name, and

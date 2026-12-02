@@ -594,7 +594,7 @@ pub struct PvcSource {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PvcSelector {
-    /// Restricts the search to specific namespaces; absent means the policy's own namespace.
+    /// Namespace scope; only the policy's own namespace is allowed (a mover can only mount PVCs there).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub namespace_selector: Option<NamespaceSelector>,
     /// Standard Kubernetes label selector matching the PVCs to include.
@@ -606,7 +606,7 @@ pub struct PvcSelector {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NamespaceSelector {
-    /// Exact namespace names to search; empty means the policy's own namespace.
+    /// Namespace names; may only name the policy's own namespace (empty means the same).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub match_names: Vec<String>,
 }

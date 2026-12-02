@@ -263,10 +263,17 @@ async fn match_pvcs(
         let Some(selector) = source.pvc_selector.as_ref() else {
             continue;
         };
-        let namespaces: Vec<String> = match selector.namespace_selector.as_ref() {
-            Some(n) if !n.match_names.is_empty() => n.match_names.clone(),
-            _ => vec![namespace.to_string()],
-        };
+        // The operator's rule, shared: only the policy's own namespace. A foreign
+        // `matchNames` is refused before any listing, exactly as a scheduled run.
+        let namespaces =
+            kopiur_api::expand::pvc_selector_namespaces(namespace, selector).map_err(|e| {
+                OpsError::AdmissionDenied {
+                    message: format!(
+                        "SnapshotPolicy {}: {e}",
+                        kube::ResourceExt::name_any(policy)
+                    ),
+                }
+            })?;
         let label_selector = selector
             .label_selector
             .as_ref()
@@ -300,9 +307,7 @@ async fn match_pvcs(
             }
         }
         // Deterministic: the child names derive from this order.
-        found.sort_by(|a, b| (&a.namespace, &a.name).cmp(&(&b.namespace, &b.name)));
-        found.dedup();
-        matched.insert(index, found);
+        matched.insert(index, kopiur_api::expand::finalize_pvc_matches(found));
     }
     Ok(matched)
 }

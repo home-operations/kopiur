@@ -139,6 +139,12 @@ allow:
       expansion stamps a shared VolumeGroupSnapshot onto each member. It lives
       in the API crate because the CLI expands selectors too and cannot depend
       on the controller; the controller and CLI both call it.
+  - path: SnapshotPolicy.spec.sources.pvcSelector.namespaceSelector.matchNames
+    reason: >-
+      Consumed by kopiur_api::expand::pvc_selector_namespaces
+      (api/src/expand/pvc_scope.rs), the one namespace-scope rule the
+      controller's controller/src/expand.rs and ops' actions/snapshot.rs (CLI +
+      console snapshot-now) both call; a foreign name is a validation error.
   - path: "*.gdrive.credentialsSecretRef"
     reason: >-
       Consumed by kopiur_api::creds::backend_auth_secret_ref, which the
