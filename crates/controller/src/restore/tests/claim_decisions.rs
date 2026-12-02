@@ -342,7 +342,7 @@ fn every_claim_status_key_has_exactly_one_owner() {
         assert_eq!(
             owners, 1,
             "claim key `{key}` is in {owners} ownership lists; add it to exactly one of \
-             CLAIM_CONTROLLER_KEYS / CLAIM_MOVER_KEYS / CLAIM_SHARED_KEYS in plan.rs"
+             CLAIM_CONTROLLER_KEYS / CLAIM_MOVER_KEYS / CLAIM_SHARED_KEYS in plan/claim_record.rs"
         );
     }
     for key in &owned {
