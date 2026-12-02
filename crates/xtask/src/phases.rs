@@ -79,7 +79,7 @@
 //! * **Not every equality is visible to Rule D.** A compare has to name a
 //!   variant *path* for the scanner to see it. Three shapes in the reviewed
 //!   Tier-3 inventory do not, and Rule D does not pretend to cover them:
-//!   `io/repo.rs::repository_ready` and `request_repository_reverify` compare
+//!   `repository_ready` and `request_repository_reverify` (under `io/repo/`) compare
 //!   against a `ready` **binding** (`== ready` / `!= ready`), and
 //!   `snapshot/plan.rs::needs_terminal_pin` is generic over its caller's target
 //!   (`observed != Some(target)`). A rewrite of one of those into the same defect

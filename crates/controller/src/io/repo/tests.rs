@@ -1,7 +1,8 @@
 use super::*;
 use kopiur_api::backend::BackendAuth;
-use kopiur_api::backend::{FilesystemBackend, S3Backend};
-use kopiur_api::common::{SecretKeyRef, SecretRef};
+use kopiur_api::backend::{Backend, FilesystemBackend, S3Backend};
+use kopiur_api::common::{Encryption, RepositoryKind, RepositoryRef, SecretKeyRef, SecretRef};
+use kopiur_api::{ClusterRepository, Repository};
 
 fn enc(name: &str, ns: Option<&str>) -> Encryption {
     Encryption {

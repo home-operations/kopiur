@@ -160,9 +160,9 @@ allow:
   #     classification that an exhaustive `match` already made.
   #
   # NOT VISIBLE to this rule, and deliberately not faked into it: the compares
-  # that name no variant path. `io/repo.rs::repository_ready` and
-  # `request_repository_reverify` compare against a `ready` binding, and
-  # `snapshot/plan/run.rs::needs_terminal_pin` is generic over its caller's target
+  # that name no variant path. `io/repo/readiness.rs::repository_ready` and
+  # `io/repo/requests.rs::request_repository_reverify` compare against a
+  # `ready` binding, and `snapshot/plan/run.rs::needs_terminal_pin` is generic over its caller's target
   # (`observed != Some(target)`). See the "Deliberate limits" section of
   # crates/xtask/src/phases.rs.
 
@@ -195,7 +195,7 @@ allow:
       `phase_is_ready` for `health::reinit_requested` in the shared in-process
       bare-path arm: a standing ack on a `Ready` repository must be a complete
       no-op. Any other phase means "not currently healthy". One bit.
-  - file: crates/controller/src/io/repo.rs
+  - file: crates/controller/src/io/repo/readiness.rs
     snippet: "phase == Some(&RepositoryPhase::Ready)"
     reason: >-
       `repo_status_to_inputs` projects the same one-bit "usable now" answer into
