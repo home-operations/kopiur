@@ -358,10 +358,13 @@ async fn run_generic_flow(
 }
 
 /// Why a repository connection is not usable for work: it never opened, or it
-/// opened UNCAPPED. Mirrors [`BootstrapConnectFailure`] and for the same reason
-/// — the two are different facts and some callers must tell them apart — but
-/// unlike bootstrap's, this one is generic over the calling flow's connect op
-/// label.
+/// opened UNCAPPED. The two are different facts and some callers must tell them
+/// apart: bootstrap's [`bootstrap_connect_probe`] reads a `Connect` failure to
+/// decide whether this backend holds a repository, is uninitialized (create/seed
+/// it), or is simply unreachable. A throttle failure says nothing about any of
+/// that — folding it into the connect error would let a `NotFound`-classified
+/// throttle failure be read as "empty backend" and initialize a repository.
+/// Generic over the calling flow's connect op label.
 enum ConnectFailure {
     /// `repository connect` itself failed.
     Connect(KopiaError),
@@ -388,15 +391,33 @@ impl ConnectFailure {
         let (op, source) = self.into_kopia(connect_op);
         MoverError::Kopia { op, source }
     }
+
+    /// The terminal [`BootstrapResult`] this failure reports to the controller:
+    /// a connect failure as the bare (unlabeled) kopia failure the probe
+    /// classifies, a throttle failure labeled [`KopiaOp::ThrottleSet`].
+    fn into_bootstrap_result(self) -> BootstrapResult {
+        match self {
+            ConnectFailure::Connect(e) => BootstrapResult::failed(&e),
+            ConnectFailure::Throttle(source) => {
+                BootstrapResult::from_mover_error(&MoverError::Kopia {
+                    op: KopiaOp::ThrottleSet,
+                    source,
+                })
+            }
+        }
+    }
 }
 
 /// Open a repository connection **and** apply its throttle, as ONE operation.
 ///
-/// This is the funnel every flow that owns its own read-write connect goes
-/// through (the generic `run()` arm, maintenance, verify, replicate, and a
-/// seed's local repository); bootstrap has its own funnel,
-/// [`bootstrap_connect`], because its connect failure additionally feeds a
-/// create-vs-seed verdict.
+/// This is the funnel every flow that owns its own connect goes through (the
+/// generic `run()` arm, maintenance, verify, replicate, a seed's local
+/// repository, and every bootstrap connect — probe, post-create reconnect,
+/// post-seed reconnect — whose [`ConnectFailure::Connect`] additionally feeds a
+/// create-vs-seed verdict). The bootstrap `--readonly` probe is throttled too:
+/// `throttle set` is accepted on a read-only connect (see
+/// [`apply_repository_throttle`]), and a bootstrap's catalog scan reads real
+/// backend traffic that a capped link must not carry unthrottled.
 ///
 /// **Why a funnel rather than two calls.** #374 was not a missing feature, it
 /// was six remembered call sites: `repository_connect` and `throttle set` were
@@ -434,8 +455,8 @@ async fn connect_and_throttle(
 /// §13(e)) to the repository connection the caller just opened.
 ///
 /// **The invariant: every mover flow that connects a repository applies the
-/// throttle to that connection.** Reached through one of the two funnels —
-/// [`connect_and_throttle`] or [`bootstrap_connect`] — never by a flow
+/// throttle to that connection.** Reached through the one funnel —
+/// [`connect_and_throttle`] — never by a flow
 /// remembering to call this itself. #374 shipped because the `throttle set`
 /// lived in ONE connect arm of `run()`, while bootstrap, seed, maintenance,
 /// verify and replicate each open their own connection — so a cap the user
@@ -1819,69 +1840,6 @@ async fn run_bootstrap_flow(
     }
 }
 
-/// Why a bootstrap connect did not leave a usable, throttled connection.
-///
-/// The two are kept apart because only ONE of them is a verdict about the
-/// backend: [`bootstrap_connect_probe`] reads a `Connect` failure to decide
-/// whether this backend holds a repository, is uninitialized (create/seed it),
-/// or is simply unreachable. A throttle failure says nothing about any of that
-/// — folding it into the connect error would let a `NotFound`-classified
-/// throttle failure be read as "empty backend" and initialize a repository.
-enum BootstrapConnectFailure {
-    /// `repository connect` itself failed — the shape the probe classifies.
-    Connect(KopiaError),
-    /// The connection opened, but the repository throttle could not be applied.
-    /// Terminal for the bootstrap, and never a statement about the backend.
-    Throttle(MoverError),
-}
-
-impl BootstrapConnectFailure {
-    /// The terminal [`BootstrapResult`] this failure reports to the controller.
-    fn into_result(self) -> BootstrapResult {
-        match self {
-            BootstrapConnectFailure::Connect(e) => BootstrapResult::failed(&e),
-            BootstrapConnectFailure::Throttle(e) => BootstrapResult::from_mover_error(&e),
-        }
-    }
-}
-
-/// Connect for bootstrap with `access` — [`BootstrapRepositoryOp::repository_access`],
-/// i.e. [`BootstrapRepositoryOp::read_only`] (M6): a `mode: ReadOnly`
-/// repository's bootstrap connects with `--readonly` instead of the normal
-/// read-write connect —
-/// bootstrap is a connect/scan probe, and a read-write connect from a
-/// ReadOnly consumer repo was exactly what let it clobber the primary's
-/// maintenance owner. The other flows state their own mode to
-/// [`connect_and_throttle`] (a restore always connects `--readonly`; see
-/// [`RestoreOp::REPOSITORY_ACCESS`]).
-///
-/// The ONE funnel for every bootstrap connect (probe, post-create reconnect,
-/// post-seed reconnect), so [`apply_repository_throttle`]'s no-exceptions
-/// invariant holds for all of them by construction rather than by three
-/// remembered call sites. The `--readonly` probe is throttled too: `throttle
-/// set` is accepted on a read-only connect (see `apply_repository_throttle`),
-/// and a bootstrap's catalog scan reads real backend traffic that a capped link
-/// must not carry unthrottled.
-async fn bootstrap_connect(
-    client: &KopiaClient,
-    spec: &ConnectSpec,
-    cache: kopiur_kopia::CacheTuning,
-    access: RepositoryAccess,
-    throttle: &ThrottleSpec,
-) -> std::result::Result<(), BootstrapConnectFailure> {
-    let options = ConnectOptions {
-        readonly: access.connects_read_only(),
-        persist_credentials: false,
-    };
-    client
-        .repository_connect_with(spec, cache, options)
-        .await
-        .map_err(BootstrapConnectFailure::Connect)?;
-    apply_repository_throttle(client, throttle)
-        .await
-        .map_err(BootstrapConnectFailure::Throttle)
-}
-
 /// How a seed step reports failure: `Ok` on success, or the terminal
 /// [`BootstrapResult`] the whole bootstrap reports.
 ///
@@ -2633,16 +2591,16 @@ async fn bootstrap_create_arm(
     {
         return Err(Box::new(BootstrapResult::failed(&ce)));
     }
-    if let Err(ce) = bootstrap_connect(
+    if let Err(ce) = connect_and_throttle(
         client,
         connect_spec,
         cache,
-        op.repository_access(),
         throttle,
+        op.repository_access(),
     )
     .await
     {
-        return Err(Box::new(ce.into_result()));
+        return Err(Box::new(ce.into_bootstrap_result()));
     }
     stamp_owner_on_new_repository(client, op.maintenance_owner.as_ref()).await;
     Ok(())
@@ -2699,16 +2657,16 @@ async fn bootstrap_seed_arm(
         workspec::SeedModeSpec::Blob => false,
         workspec::SeedModeSpec::Migrate => !local_initialized,
     };
-    if let Err(ce) = bootstrap_connect(
+    if let Err(ce) = connect_and_throttle(
         client,
         connect_spec,
         cache,
-        op.repository_access(),
         &spec.throttle,
+        op.repository_access(),
     )
     .await
     {
-        return Err(Box::new(ce.into_result()));
+        return Err(Box::new(ce.into_bootstrap_result()));
     }
     if created {
         stamp_owner_on_new_repository(client, op.maintenance_owner.as_ref()).await;
@@ -2752,18 +2710,18 @@ async fn bootstrap_connect_probe(
     // THROTTLE failure ends the bootstrap here — the connection is open but
     // uncapped, and nothing about the backend has been learned that would
     // justify creating or seeding a repository over it.
-    let err = match bootstrap_connect(
+    let err = match connect_and_throttle(
         client,
         connect_spec,
         cache,
-        op.repository_access(),
         throttle,
+        op.repository_access(),
     )
     .await
     {
         Ok(()) => None,
-        Err(BootstrapConnectFailure::Connect(e)) => Some(e),
-        Err(e @ BootstrapConnectFailure::Throttle(_)) => return Err(Box::new(e.into_result())),
+        Err(ConnectFailure::Connect(e)) => Some(e),
+        Err(e @ ConnectFailure::Throttle(_)) => return Err(Box::new(e.into_bootstrap_result())),
     };
     let local_initialized = err.is_none();
     let uninitialized = err

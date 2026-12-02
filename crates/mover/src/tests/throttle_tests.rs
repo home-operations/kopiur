@@ -161,14 +161,13 @@ async fn writer_operations_connect_read_write_through_the_generic_arm() {
 const MAIN_RS: &str = include_str!("../main.rs");
 
 /// Every DIRECT `repository_connect*` call `main.rs` is allowed to
-/// contain. Two are the funnels themselves; the rest are the connects
+/// contain. One is the funnel itself; the rest are the connects
 /// that legitimately do not carry a `MoverWorkSpec.throttle` — keep in
 /// step with the exception list on `apply_repository_throttle`.
 const SANCTIONED_DIRECT_CONNECTS: &[(&str, &str)] = &[
-    ("connect_and_throttle", "the funnel (1 call)"),
     (
-        "bootstrap_connect",
-        "the bootstrap funnel (1 call; mode from RepositoryAccess)",
+        "connect_and_throttle",
+        "the funnel, bootstrap included (1 call; mode from RepositoryAccess)",
     ),
     (
         "main_serve",
@@ -196,10 +195,10 @@ const SANCTIONED_DIRECT_CONNECTS: &[(&str, &str)] = &[
 ];
 
 /// Total direct calls the sanctioned list above accounts for.
-const SANCTIONED_DIRECT_CONNECT_CALLS: usize = 8;
+const SANCTIONED_DIRECT_CONNECT_CALLS: usize = 7;
 
 /// **The #374 ratchet.** A mover flow must obtain its connection from
-/// [`connect_and_throttle`] or [`bootstrap_connect`], so that "connects
+/// [`connect_and_throttle`], so that "connects
 /// a repository" and "applies the repository throttle" are one
 /// operation. Nothing in the type system stops a new flow from calling
 /// `client.repository_connect` directly and quietly shipping #374 again
@@ -226,7 +225,7 @@ fn connect_funnel_is_the_only_way_flows_connect() {
         direct, SANCTIONED_DIRECT_CONNECT_CALLS,
         "direct `repository_connect*` calls in main.rs changed ({direct} found, \
                  {SANCTIONED_DIRECT_CONNECT_CALLS} sanctioned). A flow that connects a \
-                 repository must go through `connect_and_throttle` (or `bootstrap_connect`) \
+                 repository must go through `connect_and_throttle` \
                  so it cannot get a connection without its throttle — that separation is \
                  exactly how #374 shipped. If a new connect genuinely carries no \
                  `MoverWorkSpec.throttle`, add it here AND to the exception list on \
@@ -241,28 +240,25 @@ fn connect_funnel_is_the_only_way_flows_connect() {
 /// throttle failure says nothing about the backend, and conflating them
 /// could initialize a repository on the strength of an unrelated error.
 #[test]
-fn connect_and_throttle_failures_report_differently() {
+fn into_bootstrap_result_maps_connect_and_throttle() {
     let kopia_err = KopiaError::NonZeroExit {
         args: "repository connect filesystem".into(),
         code: Some(1),
         class: KopiaErrorClass::NotFound,
         stderr_tail: "repository not initialized".into(),
     };
-    let connect = BootstrapConnectFailure::Connect(kopia_err).into_result();
+    let connect = ConnectFailure::Connect(kopia_err).into_bootstrap_result();
     let cf = connect.failure.expect("a connect failure is reported");
     assert_eq!(cf.kopia_error_class, "NotFound");
     assert_eq!(cf.op, None, "a bare connect error carries no op label");
 
-    let throttled = BootstrapConnectFailure::Throttle(MoverError::Kopia {
-        op: KopiaOp::ThrottleSet,
-        source: KopiaError::NonZeroExit {
-            args: "repository throttle set".into(),
-            code: Some(1),
-            class: KopiaErrorClass::RepositoryUnavailable,
-            stderr_tail: "backend went away".into(),
-        },
+    let throttled = ConnectFailure::Throttle(KopiaError::NonZeroExit {
+        args: "repository throttle set".into(),
+        code: Some(1),
+        class: KopiaErrorClass::RepositoryUnavailable,
+        stderr_tail: "backend went away".into(),
     })
-    .into_result();
+    .into_bootstrap_result();
     let tf = throttled.failure.expect("a throttle failure is reported");
     assert_eq!(tf.kopia_error_class, "RepositoryUnavailable");
     assert_eq!(
