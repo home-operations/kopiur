@@ -1,5 +1,7 @@
 use super::*;
 
+use kopiur_api::Snapshot;
+
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 

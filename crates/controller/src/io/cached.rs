@@ -23,12 +23,11 @@
 
 use std::sync::Arc;
 
-use kube::api::ListParams;
+use kube::Api;
 use kube::runtime::reflector::ObjectRef;
-use kube::{Api, ResourceExt};
 
 use kopiur_api::common::RepositoryRef;
-use kopiur_api::{ClusterRepository, Repository, Snapshot, SnapshotPolicy};
+use kopiur_api::{ClusterRepository, Repository, SnapshotPolicy};
 
 use crate::context::Context;
 use crate::error::{Error, Result};
@@ -39,8 +38,13 @@ use super::repo::{
 };
 
 mod kernel;
+mod snapshots;
+mod tenancy;
 pub(crate) use kernel::fetch_cached;
 pub use kernel::read_from_store;
+pub(crate) use snapshots::{confirm_row_live, namespace_snapshots, snapshot_children};
+pub use snapshots::{live_row_actionable, snapshot_matches};
+pub use tenancy::{consumer_tenancy_refusal, ensure_consumer_tenancy};
 
 /// Point-read a namespaced [`Repository`]: reflector-store hit when the store
 /// is published+synced, live `get_opt` on miss/cold (R1 — never a stale
@@ -167,95 +171,6 @@ impl RepositoryAvailability {
             (true, _) => Self::Suspended,
             (false, true) => Self::Available,
             (false, false) => Self::NotReady,
-        }
-    }
-}
-
-/// **Pure.** The controller-side `ClusterRepository` tenancy decision for a
-/// consumer in `consumer_ns`: `None` = permitted, `Some(message)` = refused with
-/// an actionable what/why/fix message.
-///
-/// Evaluated by the SAME fail-closed shared validator the admission webhook uses
-/// ([`kopiur_api::validate::validate_consumer_against_cluster_repo`]), so the two
-/// enforcement points cannot disagree. `labels` are the consumer namespace's
-/// labels (`None` = unresolved; a `Selector` gate then refuses).
-pub fn consumer_tenancy_refusal(
-    consumer_ns: &str,
-    repo_name: &str,
-    allowed: &kopiur_api::AllowedNamespaces,
-    labels: Option<&std::collections::BTreeMap<String, String>>,
-) -> Option<String> {
-    kopiur_api::validate::validate_consumer_against_cluster_repo(
-        consumer_ns,
-        repo_name,
-        allowed,
-        labels,
-    )
-    .err()
-    .map(|e| {
-        format!(
-            "{e}. Fix: an administrator adds namespace `{consumer_ns}` to \
-             `spec.allowedNamespaces` of ClusterRepository `{repo_name}` (this object then \
-             reconciles automatically), or point this object at a repository its namespace may \
-             use"
-        )
-    })
-}
-
-/// Enforce a `ClusterRepository`'s `allowedNamespaces` gate for a CONSUMER in
-/// `consumer_ns` before any work is done against the repository (issue #677).
-///
-/// The admission webhook is the first enforcement point, but it ADMITS a consumer
-/// whose `ClusterRepository` does not exist yet (GitOps apply order must not be
-/// enforced at admission), so there was no gate to evaluate then. This is the
-/// second enforcement point that makes admitting safe: a tenant cannot pre-create
-/// a consumer for a repository name and inherit access when an administrator later
-/// creates a `ClusterRepository` that does not allow its namespace. It also means
-/// narrowing `allowedNamespaces` stops new work for consumers it no longer admits.
-///
-/// - A namespaced `Repository` ref is not gated (same as admission).
-/// - Repository absent → [`Error::MissingDependency`] (the caller's usual park).
-/// - Refused → [`Error::BlockedOnGrant`]: the grant is an administrator's edit of
-///   the watched `ClusterRepository`, so the edit re-enqueues this consumer.
-///
-/// Launch-side only — deletion/finalizer paths must NOT call this: tearing down
-/// data a consumer already owns never needs (and must never be blocked by) a
-/// grant it may since have lost.
-pub async fn ensure_consumer_tenancy(
-    ctx: &Context,
-    repo_ref: &RepositoryRef,
-    consumer_ns: &str,
-) -> Result<()> {
-    use kopiur_api::AllowedNamespaces;
-    use kopiur_api::common::RepositoryKind;
-    match repo_ref.kind {
-        RepositoryKind::Repository => Ok(()),
-        RepositoryKind::ClusterRepository => {
-            let name = &repo_ref.name;
-            let repo = fetch_cluster_repository(ctx, name)
-                .await?
-                .ok_or_else(|| Error::MissingDependency(format!("ClusterRepository {name}")))?;
-            // Labels only matter to a Selector gate; never let a Namespace read
-            // block a List/All gate.
-            let labels = match &repo.spec.allowed_namespaces {
-                AllowedNamespaces::Selector(_) => {
-                    let nss: Api<k8s_openapi::api::core::v1::Namespace> =
-                        Api::all(ctx.client.clone());
-                    nss.get_opt(consumer_ns)
-                        .await?
-                        .map(|ns| ns.metadata.labels.unwrap_or_default())
-                }
-                AllowedNamespaces::List(_) | AllowedNamespaces::All(_) => None,
-            };
-            match consumer_tenancy_refusal(
-                consumer_ns,
-                name,
-                &repo.spec.allowed_namespaces,
-                labels.as_ref(),
-            ) {
-                None => Ok(()),
-                Some(message) => Err(Error::BlockedOnGrant(message)),
-            }
         }
     }
 }
@@ -423,107 +338,6 @@ pub async fn repository_maintainable_cached(
             ))
         }
     }
-}
-
-/// **Pure** (#382 M3, audit C4). Whether a cached `Snapshot` row belongs to
-/// the namespaced label population `namespace` + `label_key=label_value`.
-///
-/// The namespace check is NOT optional: the Snapshot reflector store is
-/// install-scope-wide, so a label-only filter would merge another namespace's
-/// same-named policy/schedule children into this owner's population — for the
-/// retention path that means cross-namespace GFS math and cross-namespace
-/// deletion. Every in-process filter that replaces a namespaced label-selector
-/// LIST must go through this predicate (or reproduce both checks).
-pub fn snapshot_matches(s: &Snapshot, namespace: &str, label_key: &str, label_value: &str) -> bool {
-    s.namespace().as_deref() == Some(namespace)
-        && s.labels().get(label_key).map(String::as_str) == Some(label_value)
-}
-
-/// Enumerate the `Snapshot` children in `namespace` carrying
-/// `label_key=label_value`, served from the Snapshot reflector store when it
-/// is published AND synced, else via today's live label-selector LIST (#382
-/// M3 — this replaces the per-reconcile full-collection LISTs that were the
-/// headline apiserver load).
-///
-/// - **R2**: an unset or not-yet-synced store is NEVER read as "no children"
-///   — that would erase a policy's whole population from retention math (and
-///   let a schedule's Forbid gate see "no active runs") on a cold cache. The
-///   fallback is a live LIST, never a deferral.
-/// - **C4**: the store path filters namespace AND label ([`snapshot_matches`]).
-/// - **C8**: the store's `Arc` rows are filtered first; only matches are
-///   deep-cloned.
-///
-/// Consumers that select rows for DESTRUCTION from this population must
-/// live-verify each selected row first ([`confirm_row_live`], audit C2).
-pub(crate) async fn snapshot_children(
-    ctx: &Context,
-    namespace: &str,
-    label_key: &str,
-    label_value: &str,
-) -> Result<Vec<Snapshot>> {
-    if let Some(store) = ctx.synced_snapshot_store() {
-        return Ok(store
-            .state()
-            .iter()
-            .filter(|row| snapshot_matches(row.as_ref(), namespace, label_key, label_value))
-            .map(|row| (**row).clone())
-            .collect());
-    }
-    let api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), namespace);
-    let lp = ListParams::default().labels(&format!("{label_key}={label_value}"));
-    Ok(api.list(&lp).await?.items)
-}
-
-/// Every `Snapshot` in `namespace`, whatever its labels: the reflector store
-/// when published AND synced (namespace-filtered, C4), else a live LIST of the
-/// namespace. Same cold-cache rule as [`snapshot_children`] (R2): an unsynced
-/// store is never read as "no Snapshots" — a schedule's concurrency gate reads
-/// this to find runs it did not start (#584), and an empty answer would let it
-/// fire beside them.
-pub(crate) async fn namespace_snapshots(ctx: &Context, namespace: &str) -> Result<Vec<Snapshot>> {
-    if let Some(store) = ctx.synced_snapshot_store() {
-        return Ok(store
-            .state()
-            .iter()
-            .filter(|row| row.namespace().as_deref() == Some(namespace))
-            .map(|row| (**row).clone())
-            .collect());
-    }
-    let api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), namespace);
-    Ok(api.list(&ListParams::default()).await?.items)
-}
-
-/// **Pure** (#382 M3, audits C2/C6): the trust-cache-for-selection /
-/// verify-live-before-acting skip decision. A row selected from the reflector
-/// store is actionable only if the LIVE read still finds it and it is not
-/// already terminating:
-///
-/// - gone (`None`): a prune would 404-race a finished drain, and an adoption
-///   CREATE would mint a phantom restore point for a snapshot whose CR
-///   vanished (C6);
-/// - terminating: its finalizer is already draining — re-deleting is noise,
-///   and re-creating (adoption) would resurrect an id that is mid-expiry.
-pub fn live_row_actionable(live: Option<&Snapshot>) -> bool {
-    match live {
-        Some(row) => row.metadata.deletion_timestamp.is_none(),
-        None => false,
-    }
-}
-
-/// Live-verify a store-derived selection before destruction or creation (#382
-/// M3, audits C2/C6): one `get_opt` per SELECTED row (never per population
-/// row), then the pure [`live_row_actionable`] decision. `Ok(false)` means
-/// "skip this row" and has already been debug-logged.
-pub(crate) async fn confirm_row_live(api: &Api<Snapshot>, name: &str) -> Result<bool> {
-    let live = api.get_opt(name).await?;
-    let actionable = live_row_actionable(live.as_ref());
-    if !actionable {
-        tracing::debug!(
-            snapshot = %name,
-            "skipping cache-selected row: gone or terminating on live read"
-        );
-    }
-    Ok(actionable)
 }
 
 #[cfg(test)]
