@@ -1,0 +1,89 @@
+/** The snapshot file browser: its session (read, start, stop) and directory listings. */
+
+import { useQuery, type UseQueryOptions } from "@tanstack/react-query";
+
+import { apiDelete, apiFetch, apiPost, isApiProblemError, withQuery } from "../client";
+import { browsed } from "../../components/browse/browsed";
+import { isSessionRequired } from "../problem";
+import type { DirListing, SessionCreateBody, SessionInfo } from "../types";
+import { type ReadOptions, useApiMutation, useApiQuery } from "./core";
+import { paths, queryKeys, staleTime, type TreeParams } from "./keys";
+
+/**
+ * The browse session for a snapshot, or `null` when none is running.
+ *
+ * `GET …/session` answers a `session-required` problem (as a 404) when no
+ * session exists — that is a state, not an error, so it resolves to `null`
+ * and the route renders "start a browse session". The check is on the
+ * problem's type, never its status (addenda item 14).
+ */
+export function useBrowseSession(namespace: string, name: string, options: ReadOptions = {}) {
+  const queryOptions: UseQueryOptions<SessionInfo | null> = {
+    queryKey: queryKeys.snapshotSession(namespace, name),
+    queryFn: async ({ signal }) => {
+      try {
+        return await apiFetch<SessionInfo>(paths.snapshotSession(namespace, name), { signal });
+      } catch (error: unknown) {
+        if (isApiProblemError(error) && isSessionRequired(error.problem)) {
+          return null;
+        }
+        throw error;
+      }
+    },
+    staleTime: staleTime.session,
+    retry: false,
+  };
+  if (options.enabled !== undefined) {
+    queryOptions.enabled = options.enabled;
+  }
+  if (options.refetchInterval !== undefined) {
+    queryOptions.refetchInterval = options.refetchInterval;
+  }
+  return useQuery(queryOptions);
+}
+
+/** A directory listing through a running session; enable it once one exists. */
+export function useSnapshotTree(
+  namespace: string,
+  name: string,
+  params: TreeParams,
+  options: ReadOptions = {},
+) {
+  return useApiQuery<DirListing>(
+    queryKeys.snapshotTree(namespace, name, params),
+    withQuery(paths.snapshotTree(namespace, name), { ...params }),
+    { staleTime: staleTime.session, ...options },
+  );
+}
+
+/** `POST /snapshots/{ns}/{name}/session` → 201 with the session. Needs two grants. */
+export function useStartSession() {
+  return useApiMutation<SessionInfo, { namespace: string; name: string; body: SessionCreateBody }>({
+    mutationFn: ({ namespace, name, body }, init) =>
+      apiPost<SessionInfo>(paths.snapshotSession(namespace, name), body, init),
+    describe: ({ namespace, name }) => `Start a browse session on ${namespace}/${name}`,
+    announce: "errors",
+    invalidates: ({ namespace, name }) => [queryKeys.snapshotSession(namespace, name)],
+    // The sidebar's Browse line turns red on a failed start, green once one runs.
+    onSuccess: (_session, { namespace, name }) => {
+      browsed.started(`${namespace}/${name}`, true);
+    },
+    onError: (_error, { namespace, name }) => {
+      browsed.started(`${namespace}/${name}`, false);
+    },
+  });
+}
+
+/** `DELETE /snapshots/{ns}/{name}/session` → 204, no body. */
+export function useEndSession() {
+  return useApiMutation<undefined, { namespace: string; name: string }>({
+    mutationFn: ({ namespace, name }, init) =>
+      apiDelete(paths.snapshotSession(namespace, name), init),
+    describe: ({ namespace, name }) => `Stop the browse session on ${namespace}/${name}`,
+    announce: "errors",
+    invalidates: ({ namespace, name }) => [
+      queryKeys.snapshotSession(namespace, name),
+      ["repositories"],
+    ],
+  });
+}
