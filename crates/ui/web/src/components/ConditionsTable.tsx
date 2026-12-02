@@ -1,5 +1,6 @@
 import type { ConditionView } from "../api/types";
-import { EMPTY_CELL, relativeTime } from "../util/format";
+import { EMPTY_CELL } from "../util/format";
+import { RelativeTime } from "./RelativeTime";
 
 /**
  * `status.conditions`, verbatim — the evidence for everything a detail screen
@@ -50,14 +51,7 @@ export function ConditionsTable({
               <td className="mono">{condition.reason ?? EMPTY_CELL}</td>
               <td>{condition.message ?? EMPTY_CELL}</td>
               <td className="num">
-                {condition.lastTransitionTime !== null &&
-                condition.lastTransitionTime !== undefined ? (
-                  <time dateTime={condition.lastTransitionTime}>
-                    {relativeTime(condition.lastTransitionTime, now)}
-                  </time>
-                ) : (
-                  EMPTY_CELL
-                )}
+                <RelativeTime at={condition.lastTransitionTime} now={now} absent={EMPTY_CELL} />
               </td>
             </tr>
           ))}

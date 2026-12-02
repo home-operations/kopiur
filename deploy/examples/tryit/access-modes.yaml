@@ -15,7 +15,7 @@
 # Fill in BOTH REPLACE_ME values (storageClassName + KOPIA_PASSWORD).
 #
 # Field shapes verified against crates/api (accessModes ReadWriteOncePod;
-# snapshot_policy.rs spec.copyMethod=Snapshot; snapshot.rs status.staged.pvcName;
+# snapshot_policy.rs spec.copyMethod=Snapshot; snapshot/status.rs status.staged.pvcName;
 # externally-tagged backend.filesystem).
 #
 # The `# region NAME` / `# endregion NAME` lines are region

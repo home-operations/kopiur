@@ -1,5 +1,5 @@
 use super::*;
-use crate::error::{ValidationError, ValidationResult};
+use crate::error::{ReplicationError, SeedError, ValidationError, ValidationResult};
 
 /// A DNS-1123 subdomain (the shape of every Kubernetes object name): non-empty,
 /// ≤253 chars, lowercase alphanumerics / `-` / `.`, starting and ending
@@ -185,6 +185,86 @@ pub fn validate_backend(backend: &crate::backend::Backend) -> ValidationResult {
         }
         Backend::B2(_) | Backend::Sftp(_) | Backend::WebDav(_) => Ok(()),
     }
+}
+
+/// WHICH two-backends-in-one-mover-pod pairing [`backend_pair`] is judging.
+/// Each kind picks its own same-storage and mount-collision variants and its
+/// [`AuthPairKind`]; an enum (matched exhaustively) so a new pairing cannot be
+/// added without deciding what each of its rejections says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PairKind {
+    /// A `RepositoryReplication`: `a` = the source repository's backend,
+    /// `b` = `spec.destination`.
+    RepositoryReplication,
+    /// A `SnapshotReplication`: `a` = the resolved source, `b` = the resolved
+    /// destination. The refs are rendered (`Kind name`) for the same-storage
+    /// rejection, which names both.
+    SnapshotReplication {
+        /// The source reference, rendered as `Kind name`.
+        source_ref: String,
+        /// The destination reference, rendered the same way.
+        destination_ref: String,
+    },
+    /// A repository `spec.seed`: `a` = the repository's own `spec.backend`,
+    /// `b` = `spec.seed.from.backend`.
+    Seed,
+}
+
+/// The source/destination pair rules every two-backend mover pod shares, in
+/// check order: (1) the two must not be the same storage target
+/// ([`replication_destination_differs`]); (2) two filesystem backends must not
+/// mount at one in-pod path ([`replication_filesystem_mount_collision`]);
+/// (3) the credential pair must be safe in one pod
+/// ([`validate_replication_auth`]). ACCUMULATES: every failing rule is
+/// reported, so the user fixes them all in one apply. `b` names the backend
+/// kind in a same-storage rejection.
+pub fn backend_pair(
+    a: &crate::backend::Backend,
+    b: &crate::backend::Backend,
+    kind: PairKind,
+) -> Vec<ValidationError> {
+    let auth_kind = match &kind {
+        PairKind::RepositoryReplication | PairKind::SnapshotReplication { .. } => {
+            AuthPairKind::Replication
+        }
+        PairKind::Seed => AuthPairKind::Seed,
+    };
+    let mut errs = Vec::new();
+    if !replication_destination_differs(a, b) {
+        let backend = b.kind_str().to_string();
+        errs.push(match &kind {
+            PairKind::RepositoryReplication => {
+                ValidationError::Replication(ReplicationError::ReplicationDestinationSameAsSource {
+                    backend,
+                })
+            }
+            PairKind::SnapshotReplication {
+                source_ref,
+                destination_ref,
+            } => ValidationError::Replication(ReplicationError::SnapshotReplicationSameStorage {
+                source_ref: source_ref.clone(),
+                destination_ref: destination_ref.clone(),
+                backend,
+            }),
+            PairKind::Seed => {
+                ValidationError::Seed(SeedError::SeedSourceSameAsRepository { backend })
+            }
+        });
+    }
+    if let Some(path) = replication_filesystem_mount_collision(a, b) {
+        errs.push(match &kind {
+            PairKind::RepositoryReplication | PairKind::SnapshotReplication { .. } => {
+                ValidationError::Replication(ReplicationError::ReplicationMountPathCollision {
+                    path,
+                })
+            }
+            PairKind::Seed => ValidationError::Seed(SeedError::SeedMountPathCollision { path }),
+        });
+    }
+    if let Err(e) = validate_replication_auth(a, b, auth_kind) {
+        errs.push(e);
+    }
+    errs
 }
 
 /// WHICH one-pod credential pairing [`validate_replication_auth`] is judging.

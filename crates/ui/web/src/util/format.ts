@@ -14,6 +14,20 @@
  */
 export const EMPTY_CELL = "-";
 
+/**
+ * A count where zero is a measurement and absent is not one: `0`, `12,345`.
+ * Grouped in a fixed locale (`en-US`, comma thousands) so the same fact reads
+ * the same in every browser and beside every other card and drawer fact; an
+ * absent (or `NaN`) count is the empty cell, never `0`. Card, drawer and
+ * stat-strip sites map that {@link EMPTY_CELL} to their typed absence.
+ */
+export function humanCount(n: number | null | undefined): string {
+  if (n === null || n === undefined || Number.isNaN(n)) {
+    return EMPTY_CELL;
+  }
+  return n.toLocaleString("en-US");
+}
+
 const BYTE_UNITS = ["KiB", "MiB", "GiB", "TiB", "PiB"] as const;
 
 /**
@@ -97,6 +111,31 @@ export function relativeTime(at: string | Date | null | undefined, now: Date = n
     return "now";
   }
   return delta < 0 ? `${kubectlUnit(-delta)} ago` : `in ${kubectlUnit(delta)}`;
+}
+
+/**
+ * Whole seconds from `start` to `end` (RFC3339), rounded to the nearest
+ * second — the one rule every "took" in the console uses, so a card and a
+ * drawer never disagree about the same run.
+ *
+ * `null` while a run is still going and when either instant is absent or
+ * unparseable — never a `0`, which would read as a run that finished
+ * instantly. An end before its start (clock skew across two nodes) is `null`
+ * too, so it renders as a worded absence rather than a negative duration.
+ */
+export function elapsedSeconds(
+  start: string | null | undefined,
+  end: string | null | undefined,
+): number | null {
+  if (start === null || start === undefined || end === null || end === undefined) {
+    return null;
+  }
+  const from = Date.parse(start);
+  const to = Date.parse(end);
+  if (Number.isNaN(from) || Number.isNaN(to) || to < from) {
+    return null;
+  }
+  return Math.round((to - from) / 1000);
 }
 
 /**

@@ -1,0 +1,202 @@
+/* ---- popover: a panel anchored to the button that opened it ------------------
+   Options for an action, a menu of a table's columns: floating just below
+   its trigger, lined up with the trigger's start or end edge, kept inside a
+   phone-width viewport. Not modal; see `Popover.tsx`. */
+.popover {
+  position: relative;
+  display: inline-block;
+}
+
+.popover__panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  z-index: 30;
+  display: grid;
+  gap: var(--space-2);
+  max-width: calc(100vw - 2 * var(--space-4));
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-2);
+}
+
+.popover__panel[data-align="start"] {
+  left: 0;
+}
+
+.popover__panel[data-align="end"] {
+  right: 0;
+}
+
+.popover__panel[data-side="top"] {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+/* Pinned to the trigger on screen (`strategy="fixed"`): the inline style
+   places it, so the flow offsets above must not. */
+.popover__panel[data-strategy="fixed"] {
+  inset: auto;
+}
+
+/* In a drawer's foot the buttons sit at the bottom of the panel: a question
+   opens upward, over the content it is about, and a tall one scrolls inside
+   itself. */
+.side-panel__foot .popover__panel {
+  top: auto;
+  bottom: calc(100% + 6px);
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+/* The table's own tools sit just above its card, on the right: the
+   "Columns" menu. One frame, so a section's gap falls around the pair. */
+.ledger-frame {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.ledger-tools {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.column-picker__count {
+  color: var(--fg-muted);
+  font-weight: var(--weight-regular);
+}
+
+.column-picker__panel {
+  width: 18rem;
+}
+
+.column-picker__list {
+  display: grid;
+  gap: 2px;
+}
+
+.column-picker__row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 34px;
+  padding: 0 4px;
+  border-radius: var(--radius-md);
+}
+
+.column-picker__row:hover {
+  background: var(--bg-hover);
+}
+
+.column-picker__toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.column-picker__toggle input {
+  accent-color: var(--accent);
+}
+
+.column-picker__grip,
+.column-picker__move {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+}
+
+.column-picker__grip {
+  cursor: grab;
+  touch-action: none;
+}
+
+.column-picker__grip:active {
+  cursor: grabbing;
+}
+
+.column-picker__move:hover:not([disabled]),
+.column-picker__grip:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.column-picker__move[disabled] {
+  opacity: 0.35;
+}
+
+.column-picker__moves {
+  display: inline-flex;
+}
+
+/* A drag: the row's slot stays behind as a dashed outline, a lifted copy
+   rides under the pointer (kept inside the list), and the other rows slide
+   out of its way (`ColumnPicker`, a Web Animations slide). */
+.column-picker__stack {
+  position: relative;
+}
+
+.column-picker__row[data-dragging] {
+  outline: 1px dashed var(--line-strong);
+  outline-offset: -1px;
+  background: var(--bg-inset);
+}
+
+.column-picker__row[data-dragging] > * {
+  visibility: hidden;
+}
+
+.column-picker__ghost {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-2);
+  color: var(--fg);
+  font-size: var(--text-sm);
+  pointer-events: none;
+  transform: scale(1.02);
+}
+
+.column-picker__ghost svg {
+  color: var(--accent);
+}
+
+.column-picker__panel[data-dragging],
+.column-picker__panel[data-dragging] * {
+  cursor: grabbing;
+}
+
+.column-picker__panel[data-dragging] .column-picker__row:hover {
+  background: transparent;
+}
+
+.column-picker__panel[data-dragging] .column-picker__row[data-dragging]:hover {
+  background: var(--bg-inset);
+}
+
+.column-picker__foot {
+  display: flex;
+  justify-content: flex-start;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}

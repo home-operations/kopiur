@@ -11,7 +11,7 @@
  * whose only repository does not exist — the dangling reference the server
  * mints as a `missing` ghost at `failed`.
  *
- * Ids and labels are spelled exactly as `crates/ui/src/api/graph.rs` builds
+ * Ids and labels are spelled exactly as `crates/ui/src/api/graph/` builds
  * them (its own test fixture is the source of every string here), so the
  * assertions are about the same node and edge sets the server's tests pin.
  */

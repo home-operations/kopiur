@@ -26,9 +26,9 @@ use k8s_openapi::api::core::v1::Pod;
 use k8s_openapi::api::events::v1::Event;
 use kube::Api;
 use kube::api::{ListParams, LogParams, PostParams};
-use serde::de::DeserializeOwned;
 
 use kopiur_api::{Maintenance, Repository};
+use kopiur_e2e::common::{cr, wait_phase};
 use kopiur_e2e::{E2E_NAMESPACE, Need, World, default_timeout, poll_interval, wait_until};
 
 /// The Kubernetes Event `note` byte limit the apiserver enforces.
@@ -43,11 +43,6 @@ const CACHE_ERROR_SIGNATURES: &[&str] = &[
     "Unable to create logs directory",
     "Unable to create cache marker",
 ];
-
-/// Deserialize a CR from a JSON literal into its typed kube object.
-fn cr<T: DeserializeOwned>(v: serde_json::Value) -> T {
-    serde_json::from_value(v).expect("CR JSON deserializes into typed object")
-}
 
 /// A filesystem `Repository` (create-on-first-use) backed by the harness's
 /// hostPath repo PVC, which the controller mounts at `/repo` for in-process ops.
@@ -88,30 +83,6 @@ fn s3_connect_only_repository_json(name: &str, bucket: &str) -> serde_json::Valu
             "create": { "enabled": false }
         }
     })
-}
-
-/// Poll a namespaced CR until `status.phase == want_phase`.
-async fn wait_phase(api: &Api<Repository>, name: &str, want_phase: &str) -> anyhow::Result<()> {
-    wait_until(
-        &format!("{name} phase={want_phase}"),
-        default_timeout(),
-        poll_interval(),
-        || async {
-            match api.get_opt(name).await? {
-                Some(obj) => {
-                    let v = serde_json::to_value(&obj).unwrap_or_default();
-                    let phase = v
-                        .get("status")
-                        .and_then(|s| s.get("phase"))
-                        .and_then(|p| p.as_str())
-                        .unwrap_or("");
-                    Ok((phase == want_phase).then_some(()))
-                }
-                None => Ok(None),
-            }
-        },
-    )
-    .await
 }
 
 /// Read the logs of the first non-terminating pod matching `selector`.

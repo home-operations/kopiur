@@ -2,8 +2,9 @@
 //! client plus the resolved namespace scope. Building it is the caller's job
 //! (the CLI reads kubeconfig; a server reads its in-cluster credentials).
 
-use kube::Client;
-use kube::api::PatchParams;
+use kube::api::{Api, PatchParams};
+use kube::core::NamespaceResourceScope;
+use kube::{Client, Resource};
 
 /// Where a list-style command looks. Exhaustive — every list call site
 /// `match`es this, so the `-A`/`-n` decision can never be half-applied.
@@ -24,6 +25,15 @@ impl Scope {
             Scope::All => " -A".to_string(),
         }
     }
+
+    /// The namespace a scoped listing names; `None` when it reads every
+    /// namespace. The `Option<&str>` every list error message is scoped by.
+    pub fn namespace(&self) -> Option<&str> {
+        match self {
+            Scope::All => None,
+            Scope::Namespace(ns) => Some(ns),
+        }
+    }
 }
 
 /// A connected client plus the resolved namespace scope.
@@ -42,6 +52,22 @@ pub struct OpsCtx {
     pub field_manager: String,
 }
 
+impl OpsCtx {
+    /// An `Api` for a namespaced kind in this context's list scope:
+    /// [`Api::all`] under `-A`, [`Api::namespaced`] otherwise. The one place
+    /// the `-A`/`-n` decision becomes an `Api`.
+    pub fn scoped_api<K>(&self) -> Api<K>
+    where
+        K: Resource<Scope = NamespaceResourceScope>,
+        K::DynamicType: Default,
+    {
+        match &self.scope {
+            Scope::All => Api::all(self.client.clone()),
+            Scope::Namespace(ns) => Api::namespaced(self.client.clone(), ns),
+        }
+    }
+}
+
 /// **Pure.** The `PatchParams` every kopiur client-side MERGE patch uses.
 ///
 /// Merge, never apply: the annotations these operations stamp are requests the
@@ -56,20 +82,4 @@ pub fn merge_patch_params(field_manager: &str) -> PatchParams {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scope_flag_suffix_matches_kubectl_flags() {
-        assert_eq!(Scope::Namespace("media".into()).flag_suffix(), " -n media");
-        assert_eq!(Scope::All.flag_suffix(), " -A");
-    }
-
-    #[test]
-    fn merge_patch_params_carries_the_managers_name_and_never_forces() {
-        let params = merge_patch_params("kubectl-kopiur");
-        assert_eq!(params.field_manager.as_deref(), Some("kubectl-kopiur"));
-        assert!(!params.force, "a merge patch must not force-take ownership");
-        assert!(!params.dry_run);
-    }
-}
+mod tests;

@@ -418,3 +418,34 @@ fn every_allowlist_entry_carries_a_reason() {
         );
     }
 }
+
+#[test]
+fn crd_list_matches_rbac_resources() {
+    // `crds::all()` is the one CRD list the generators and this ratchet walk;
+    // the RBAC plural lists are hand-written beside it. A CRD added to one and
+    // not the other must fail here, not ship unwatched or ungranted.
+    use std::collections::BTreeSet;
+    let all = crate::crds::all();
+    assert_eq!(
+        all.len(),
+        crate::rbac::NAMESPACED_CRDS.len() + crate::rbac::CLUSTER_CRDS.len()
+    );
+    let plurals: BTreeSet<String> = all.iter().map(|c| c.spec.names.plural.clone()).collect();
+    let rbac: BTreeSet<String> = crate::rbac::NAMESPACED_CRDS
+        .iter()
+        .chain(crate::rbac::CLUSTER_CRDS)
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(plurals, rbac);
+    // Scope agrees too: exactly the RBAC cluster list is cluster-scoped.
+    let cluster: BTreeSet<String> = all
+        .iter()
+        .filter(|c| c.spec.scope == "Cluster")
+        .map(|c| c.spec.names.plural.clone())
+        .collect();
+    let rbac_cluster: BTreeSet<String> = crate::rbac::CLUSTER_CRDS
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(cluster, rbac_cluster);
+}

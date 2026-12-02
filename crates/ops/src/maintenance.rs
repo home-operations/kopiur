@@ -18,25 +18,28 @@ use kube::api::{Api, ListParams, Patch};
 use crate::ctx::{OpsCtx, merge_patch_params};
 use crate::error::{OpsError, classify_kube, scope_suffix};
 
-/// Does this Maintenance cover the wanted repository? An absent ref namespace
-/// means "same as the Maintenance" for a namespaced Repository. Pure.
-pub fn covers_repository(maint: &Maintenance, kind: RepositoryKind, name: &str) -> bool {
-    let rref = &maint.spec.repository;
-    if rref.kind != kind || rref.name != name {
-        return false;
-    }
-    match kind {
-        RepositoryKind::ClusterRepository => true,
-        // Same-namespace semantics: the caller lists Maintenances in ONE
-        // namespace, so an absent ref namespace is that namespace.
-        RepositoryKind::Repository => {
-            let effective = rref
-                .namespace
-                .as_deref()
-                .or(maint.metadata.namespace.as_deref());
-            effective == maint.metadata.namespace.as_deref()
-        }
-    }
+/// Does this Maintenance cover the wanted repository `(kind, name, repo_ns)`?
+/// `repo_ns` is the repository's own namespace (`None` for a
+/// ClusterRepository). **Pure.**
+///
+/// Delegates to [`RepositoryRef::resolves_to`](kopiur_api::common::RepositoryRef::resolves_to)
+/// with the Maintenance's namespace as the owner — exactly the rule the
+/// controller uses to decide a repository is already maintained. So an absent
+/// ref namespace means the Maintenance's own namespace, and an explicit
+/// `spec.repository.namespace` covers that namespace's repository even when the
+/// Maintenance lives elsewhere.
+pub fn covers_repository(
+    maint: &Maintenance,
+    kind: RepositoryKind,
+    name: &str,
+    repo_ns: Option<&str>,
+) -> bool {
+    maint.spec.repository.resolves_to(
+        maint.metadata.namespace.as_deref().unwrap_or_default(),
+        kind,
+        name,
+        repo_ns,
+    )
 }
 
 /// The annotation merge-patch for one run request. BOTH annotations are always
@@ -151,43 +154,73 @@ pub async fn resolve(ctx: &OpsCtx, target: &MaintenanceTarget) -> Result<Mainten
         }
         MaintenanceTarget::ByRepository { kind, name } => (*kind, name.as_str()),
     };
-    // A ClusterRepository's managed Maintenance is usually placed in the
-    // OPERATOR namespace, not the caller's — search every namespace for that
-    // kind (covers_repository ignores namespace for cluster repos).
-    let listed = match kind {
-        RepositoryKind::Repository => api
-            .list(&ListParams::default())
-            .await
-            .map_err(|e| classify_kube("list", "Maintenance", "maintenances", Some(ns), None, e))?,
-        RepositoryKind::ClusterRepository => {
-            let all: Api<Maintenance> = Api::all(ctx.client.clone());
-            all.list(&ListParams::default())
-                .await
-                .map_err(|e| classify_kube("list", "Maintenance", "maintenances", None, None, e))?
-        }
+    // A Maintenance may live in ANY namespace: a ClusterRepository's managed
+    // one usually sits in the OPERATOR namespace, and a Repository can be
+    // covered by a Maintenance elsewhere that names `spec.repository.namespace`
+    // (the controller honours both). So list cluster-wide; for a Repository a
+    // namespace-scoped user whose cluster-wide list is refused falls back to
+    // `-n` (a cross-namespace Maintenance may then be missed, and NotFound says
+    // so).
+    let repo_ns = match kind {
+        RepositoryKind::Repository => Some(ns),
+        RepositoryKind::ClusterRepository => None,
     };
+    let (listed, fell_back) = list_candidates(ctx, kind).await?;
     let mut covering: Vec<Maintenance> = listed
-        .items
         .into_iter()
-        .filter(|m| covers_repository(m, kind, repo))
+        .filter(|m| covers_repository(m, kind, repo, repo_ns))
         .collect();
+    let kind_label = kind.kind_str();
     match covering.len() {
         1 => Ok(covering.remove(0)),
         0 => Err(OpsError::NotFound {
             kind: "Maintenance",
             plural: "maintenances",
-            name: format!("(covering {kind:?}/{repo})"),
+            name: if fell_back {
+                format!(
+                    "(covering {kind_label}/{repo}; listing Maintenances in all namespaces \
+                     was forbidden, so one in another namespace may cover it)"
+                )
+            } else {
+                format!("(covering {kind_label}/{repo})")
+            },
             scope: scope_suffix(Some(ns)),
             scope_flag: format!(" -n {ns}"),
         }),
         n => Err(OpsError::AmbiguousTarget {
-            what: format!("{n} Maintenance objects cover {kind:?}/{repo}"),
+            what: format!("{n} Maintenance objects cover {kind_label}/{repo}"),
             candidates: covering
                 .iter()
                 .map(|m| m.name_any())
                 .collect::<Vec<_>>()
                 .join(", "),
         }),
+    }
+}
+
+/// List every Maintenance that could cover a `kind` repository: cluster-wide,
+/// or — for a namespaced Repository when the cluster-wide list is Forbidden —
+/// the context namespace only. The `bool` is `true` when that fallback was
+/// taken.
+async fn list_candidates(
+    ctx: &OpsCtx,
+    kind: RepositoryKind,
+) -> Result<(Vec<Maintenance>, bool), OpsError> {
+    let all: Api<Maintenance> = Api::all(ctx.client.clone());
+    let err = match all.list(&ListParams::default()).await {
+        Ok(list) => return Ok((list.items, false)),
+        Err(e) => classify_kube("list", "Maintenance", "maintenances", None, None, e),
+    };
+    match (kind, err) {
+        (RepositoryKind::Repository, OpsError::Forbidden { .. }) => {
+            let ns = ctx.namespace.as_str();
+            let api: Api<Maintenance> = Api::namespaced(ctx.client.clone(), ns);
+            let list = api.list(&ListParams::default()).await.map_err(|e| {
+                classify_kube("list", "Maintenance", "maintenances", Some(ns), None, e)
+            })?;
+            Ok((list.items, true))
+        }
+        (RepositoryKind::Repository | RepositoryKind::ClusterRepository, err) => Err(err),
     }
 }
 
@@ -235,133 +268,4 @@ pub async fn request_run(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn maint(v: serde_json::Value) -> Maintenance {
-        serde_json::from_value(v).unwrap()
-    }
-
-    fn base(name: &str, repo_kind: &str, repo: &str) -> Maintenance {
-        maint(serde_json::json!({
-            "apiVersion": "kopiur.home-operations.com/v1alpha1",
-            "kind": "Maintenance",
-            "metadata": { "name": name, "namespace": "media" },
-            "spec": {
-                "repository": { "kind": repo_kind, "name": repo },
-                "schedule": { "quick": { "cron": "0 */6 * * *" }, "full": { "cron": "0 3 * * *" } },
-                "ownership": { "owner": "kopiur" }
-            }
-        }))
-    }
-
-    #[test]
-    fn covers_repository_matches_kind_and_name() {
-        let m = base("m", "Repository", "nas");
-        assert!(covers_repository(&m, RepositoryKind::Repository, "nas"));
-        assert!(!covers_repository(&m, RepositoryKind::Repository, "other"));
-        assert!(!covers_repository(
-            &m,
-            RepositoryKind::ClusterRepository,
-            "nas"
-        ));
-        let c = base("m", "ClusterRepository", "shared");
-        assert!(covers_repository(
-            &c,
-            RepositoryKind::ClusterRepository,
-            "shared"
-        ));
-    }
-
-    #[test]
-    fn run_patch_always_sets_both_annotations() {
-        // A stale run-mode=full must never leak into a later quick request.
-        let p = run_patch("2026-06-11T12:00:00Z", ManualRunMode::Quick);
-        assert_eq!(
-            p["metadata"]["annotations"]["kopiur.home-operations.com/run-requested"],
-            "2026-06-11T12:00:00Z"
-        );
-        assert_eq!(
-            p["metadata"]["annotations"]["kopiur.home-operations.com/run-mode"],
-            "quick"
-        );
-        let p = run_patch("2026-06-11T12:00:00Z", ManualRunMode::Full);
-        assert_eq!(
-            p["metadata"]["annotations"]["kopiur.home-operations.com/run-mode"],
-            "full"
-        );
-    }
-
-    #[test]
-    fn answered_matches_only_this_request_and_is_exhaustive() {
-        let with_manual = |requested: &str, phase: &str| {
-            let mut m = base("m", "Repository", "nas");
-            m.status = Some(kopiur_api::MaintenanceStatus {
-                manual_run: Some(
-                    serde_json::from_value(serde_json::json!({
-                        "requestedAt": requested,
-                        "mode": "quick",
-                        "phase": phase
-                    }))
-                    .unwrap(),
-                ),
-                ..Default::default()
-            });
-            m
-        };
-        let ts = "2026-06-11T12:00:00Z";
-        assert!(answered(&with_manual(ts, "Running"), ts).is_none());
-        assert!(matches!(
-            answered(&with_manual(ts, "Succeeded"), ts),
-            Some(Ok(_))
-        ));
-        assert!(matches!(
-            answered(&with_manual(ts, "Failed"), ts),
-            Some(Err(_))
-        ));
-        // A PREVIOUS request's terminal answer must not satisfy this one.
-        assert!(answered(&with_manual("2026-06-11T11:00:00Z", "Succeeded"), ts).is_none());
-        // No manual status at all: keep waiting.
-        assert!(answered(&base("m", "Repository", "nas"), ts).is_none());
-    }
-
-    #[test]
-    fn failure_detail_carries_the_condition_reason() {
-        let mut m = base("m", "Repository", "nas");
-        m.status = Some(kopiur_api::MaintenanceStatus {
-            conditions: vec![k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition {
-                type_: "Ready".into(),
-                status: "False".into(),
-                reason: "MaintenanceFailed".into(),
-                message: "manual maintenance Job failed; see the Job/pod logs".into(),
-                last_transition_time: k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(
-                    "2026-06-11T12:00:00Z".parse().unwrap(),
-                ),
-                observed_generation: None,
-            }],
-            ..Default::default()
-        });
-        let detail = failure_detail(&m, "2026-06-11T12:00:00Z");
-        assert!(
-            detail.contains("manual run (requested 2026-06-11T12:00:00Z) failed"),
-            "{detail}"
-        );
-        assert!(detail.contains("MaintenanceFailed"), "{detail}");
-        assert!(
-            detail.contains("kopiur.home-operations.com/maintenance=m"),
-            "{detail}"
-        );
-    }
-
-    #[test]
-    fn the_run_request_patch_is_attributed_to_the_contexts_field_manager() {
-        // `request_run` builds its PatchParams with `merge_patch_params(&ctx.
-        // field_manager)`; this module holds no manager string of its own any
-        // more, so the CLI and a server are told apart in `managedFields`.
-        let cli = merge_patch_params("kubectl-kopiur");
-        assert_eq!(cli.field_manager.as_deref(), Some("kubectl-kopiur"));
-        let ui = merge_patch_params("kopiur-web-ui");
-        assert_eq!(ui.field_manager.as_deref(), Some("kopiur-web-ui"));
-        assert!(!cli.force, "a run request must not force-take ownership");
-    }
-}
+mod tests;

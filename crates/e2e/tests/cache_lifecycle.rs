@@ -9,7 +9,7 @@
 //!    under a mover Job. The PVC is retired, a run that starts meanwhile uses a
 //!    per-run volume, and the PVC goes after the Job that mounts it finishes.
 //!
-//! The sweep of central cache PVCs is in `central_execution.rs`, beside the
+//! The sweep of central cache PVCs is in `central_execution/`, beside the
 //! central fixtures it needs.
 //!
 //! Gated by `#[cfg(feature = "e2e")]` + `#[ignore]`; driven by

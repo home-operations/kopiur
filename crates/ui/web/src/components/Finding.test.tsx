@@ -16,7 +16,7 @@ describe("Finding", () => {
     const finding = screen.getByRole("article", { name: "no blocked or stuck work" });
     expect(finding.querySelector(".finding__what")).toHaveTextContent("is parked on");
     expect(finding.querySelector(".finding__why")).toHaveTextContent("has not opted in");
-    const fix = finding.querySelector(".finding__fix");
+    const fix = finding.querySelector(".fix-plate");
     expect(fix).toHaveTextContent("Fix");
     expect(fix).toHaveTextContent("annotate namespace media");
   });
@@ -33,7 +33,7 @@ describe("Finding", () => {
     expect(finding).not.toBeNull();
     expect(finding?.querySelector(".finding__what")).toHaveTextContent("cannot list secrets");
     expect(finding?.querySelector(".finding__why")).toBeNull();
-    expect(finding?.querySelector(".finding__fix")).toBeNull();
+    expect(finding?.querySelector(".fix-plate")).toBeNull();
     expect(finding?.querySelector("h3")).toBeNull();
   });
 });
@@ -43,7 +43,7 @@ describe("Finding — the look the design system fixes", () => {
     const { cssRules, readStyles } = await import("../testing/css");
     const rules = cssRules(readStyles());
     const body = (selector: string) => rules.find((r) => r.selector === selector)?.body ?? "";
-    expect(body(".finding__fix")).toMatch(/background:\s*var\(--accent-soft\)/);
+    expect(body(".fix-plate")).toMatch(/background:\s*var\(--accent-soft\)/);
     expect(body('.finding[data-health="failed"]')).toMatch(
       /border-left-color:\s*var\(--health-failed-fg\)/,
     );

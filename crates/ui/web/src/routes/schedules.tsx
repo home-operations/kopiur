@@ -5,8 +5,7 @@ import { useState } from "react";
 import { useSchedules } from "../api/hooks";
 import type { ScheduleRow } from "../api/types";
 import { EmptyState } from "../components/EmptyState";
-import { ErrorState } from "../components/ErrorState";
-import { LoadingState } from "../components/LoadingState";
+import { QueryState } from "../components/QueryState";
 import { ScheduleTable } from "../components/ScheduleTable";
 import { SuspendToggle } from "../components/actions/SuspendToggle";
 import { useCurrentNamespace } from "../util/namespace";
@@ -50,23 +49,21 @@ function Schedules() {
       </p>
 
       <section className="page__section" aria-label="Schedules">
-        {schedules.isPending ? (
-          <LoadingState what="schedules" rows={6} />
-        ) : schedules.isError ? (
-          <ErrorState
-            problem={schedules.error.problem}
-            what="schedules"
-            onRetry={() => void schedules.refetch()}
-          />
-        ) : schedules.data.length === 0 ? (
-          <EmptyState title={`No schedules in ${scope}`} icon={CalendarClock}>
-            A SnapshotSchedule fires a SnapshotPolicy on a cron. Without one, a policy only runs
-            when started from its own page.
-          </EmptyState>
-        ) : (
-          <>
+        <QueryState
+          query={schedules}
+          what="schedules"
+          rows={6}
+          isEmpty={(data) => data.length === 0}
+          empty={
+            <EmptyState title={`No schedules in ${scope}`} icon={CalendarClock}>
+              A SnapshotSchedule fires a SnapshotPolicy on a cron. Without one, a policy only runs
+              when started from its own page.
+            </EmptyState>
+          }
+        >
+          {(data) => (
             <ScheduleTable
-              schedules={schedules.data}
+              schedules={data}
               renderAction={(schedule) => (
                 <SuspendToggle
                   kind="schedule"
@@ -86,8 +83,8 @@ function Schedules() {
                 />
               )}
             />
-          </>
-        )}
+          )}
+        </QueryState>
       </section>
 
       <p className="page__prose">

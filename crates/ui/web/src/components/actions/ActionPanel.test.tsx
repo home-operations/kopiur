@@ -112,3 +112,33 @@ describe("ActionPanel focus", () => {
     expect(trigger).toHaveFocus();
   });
 });
+
+describe("ActionPanel confirmVariant", () => {
+  it("confirms with the primary button by default", async () => {
+    const user = userEvent.setup();
+    render(panel());
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    const confirm = screen.getByRole("button", { name: "Delete it" });
+    expect(confirm).toHaveClass("button--primary");
+    expect(confirm).not.toHaveClass("button--danger");
+  });
+
+  it("confirms with the danger button when asked to", async () => {
+    const user = userEvent.setup();
+    render(
+      <ActionPanel
+        label="Delete"
+        confirmLabel="Delete it"
+        confirmVariant="danger"
+        running={false}
+        onConfirm={vi.fn()}
+      >
+        <p>This destroys the snapshot.</p>
+      </ActionPanel>,
+    );
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    const confirm = screen.getByRole("button", { name: "Delete it" });
+    expect(confirm).toHaveClass("button--danger");
+    expect(confirm).not.toHaveClass("button--primary");
+  });
+});

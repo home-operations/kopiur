@@ -13,10 +13,10 @@
 //! - `RUST_LOG`                               tracing filter (default `info`).
 
 use clap::Parser as _;
+use kopiur_serve::{TlsFiles, serve_http, serve_tls};
 use kopiur_webhook::app;
-use kopiur_webhook::config::WebhookArgs;
-use std::net::SocketAddr;
-use tokio::signal;
+use kopiur_webhook::config::{TLS_RELOAD_INTERVAL, WebhookArgs};
+use std::path::Path;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -55,7 +55,22 @@ async fn main() -> anyhow::Result<()> {
     match (args.tls_cert, args.tls_key) {
         (Some(cert), Some(key)) => {
             tracing::info!(%addr, cert, key, "serving admission webhook over HTTPS");
-            serve_tls(addr, router, &cert, &key).await
+            // Hot-reload the serving cert so an operator-rotated leaf (the
+            // `webhook.tls.mode: self` path: the controller rewrites the mounted
+            // Secret, which the kubelet syncs into these files) is served without
+            // a pod restart. A reload failure (e.g. mid-write files) keeps the
+            // current config and is retried next tick — never fatal.
+            let tls = TlsFiles {
+                cert: Path::new(&cert),
+                key: Path::new(&key),
+                reload_every: TLS_RELOAD_INTERVAL,
+            };
+            let bind_error = format!(
+                "could not bind the webhook TLS server to {addr}. Fix: if IPv6 is disabled, \
+                 set KOPIUR_WEBHOOK_ADDR=0.0.0.0:{} (via webhook.extraEnv)",
+                addr.port()
+            );
+            serve_tls(addr, router, tls, &bind_error, "webhook").await
         }
         _ => {
             tracing::warn!(
@@ -64,114 +79,12 @@ async fn main() -> anyhow::Result<()> {
                  the API server requires HTTPS, so this only works behind a TLS-terminating mesh \
                  or for local testing"
             );
-            serve_http(addr, router).await
-        }
-    }
-}
-
-async fn serve_http(addr: SocketAddr, router: axum::Router) -> anyhow::Result<()> {
-    use anyhow::Context as _;
-    let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| {
-        format!(
-            "could not bind the webhook server to {addr}. Fix: if IPv6 is disabled, set \
-             KOPIUR_WEBHOOK_ADDR=0.0.0.0:{} (via webhook.extraEnv)",
-            addr.port()
-        )
-    })?;
-    tracing::info!(%addr, "listening (http)");
-    axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
-    Ok(())
-}
-
-async fn serve_tls(
-    addr: SocketAddr,
-    router: axum::Router,
-    cert_path: &str,
-    key_path: &str,
-) -> anyhow::Result<()> {
-    use anyhow::Context as _;
-    use axum_server::Handle;
-    use axum_server::tls_rustls::RustlsConfig;
-
-    let config = RustlsConfig::from_pem_file(cert_path, key_path)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to load TLS cert/key: {e}"))?;
-
-    // Hot-reload the serving cert so an operator-rotated leaf (the
-    // `webhook.tls.mode: self` path: the controller rewrites the mounted Secret,
-    // which the kubelet syncs into these files) is served without a pod restart.
-    // A reload failure (e.g. mid-write files) keeps the current config and is
-    // retried next tick — never fatal.
-    spawn_cert_reload(config.clone(), cert_path.to_string(), key_path.to_string());
-
-    let handle = Handle::new();
-    // Trigger graceful shutdown of axum-server when a signal arrives.
-    let shutdown_handle = handle.clone();
-    tokio::spawn(async move {
-        shutdown_signal().await;
-        tracing::info!("shutdown signal received; draining connections");
-        shutdown_handle.graceful_shutdown(Some(std::time::Duration::from_secs(10)));
-    });
-
-    tracing::info!(%addr, "listening (https)");
-    axum_server::bind_rustls(addr, config)
-        .handle(handle)
-        .serve(router.into_make_service())
-        .await
-        .with_context(|| {
-            format!(
-                "could not bind the webhook TLS server to {addr}. Fix: if IPv6 is disabled, \
-                 set KOPIUR_WEBHOOK_ADDR=0.0.0.0:{} (via webhook.extraEnv)",
+            let bind_error = format!(
+                "could not bind the webhook server to {addr}. Fix: if IPv6 is disabled, set \
+                 KOPIUR_WEBHOOK_ADDR=0.0.0.0:{} (via webhook.extraEnv)",
                 addr.port()
-            )
-        })?;
-    Ok(())
-}
-
-/// Periodically re-read the cert/key PEM files into the live [`RustlsConfig`],
-/// so a rotated serving leaf is picked up with zero downtime. The first tick
-/// fires immediately and is skipped (the config was just loaded).
-fn spawn_cert_reload(
-    config: axum_server::tls_rustls::RustlsConfig,
-    cert_path: String,
-    key_path: String,
-) {
-    tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(kopiur_webhook::config::TLS_RELOAD_INTERVAL);
-        ticker.tick().await; // consume the immediate first tick
-        loop {
-            ticker.tick().await;
-            match config.reload_from_pem_file(&cert_path, &key_path).await {
-                Ok(()) => tracing::debug!("reloaded webhook TLS cert from disk"),
-                Err(e) => {
-                    tracing::warn!(error = %e, "failed to reload webhook TLS cert; keeping current")
-                }
-            }
+            );
+            serve_http(addr, router, &bind_error).await
         }
-    });
-}
-
-/// Resolve on SIGTERM (Kubernetes pod termination) or Ctrl-C.
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        signal::ctrl_c().await.ok();
-    };
-
-    #[cfg(unix)]
-    let terminate = async {
-        signal::unix::signal(signal::unix::SignalKind::terminate())
-            .expect("install SIGTERM handler")
-            .recv()
-            .await;
-    };
-
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
-    tokio::select! {
-        _ = ctrl_c => {},
-        _ = terminate => {},
     }
 }

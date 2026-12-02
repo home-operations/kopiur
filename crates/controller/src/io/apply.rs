@@ -1,9 +1,9 @@
-use kube::api::{Patch, PatchParams};
+use kube::api::{DeleteParams, Patch, PatchParams};
 use kube::{Api, Resource};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 /// The field-manager used for every server-side apply the controller performs.
 pub const FIELD_MANAGER: &str = "kopiur.home-operations.com/controller";
@@ -18,6 +18,21 @@ where
 {
     let pp = PatchParams::apply(FIELD_MANAGER).force();
     Ok(api.patch(name, &pp, &Patch::Apply(obj)).await?)
+}
+
+/// Delete `name` with `dp`, treating `404 NotFound` as success (idempotent
+/// cleanup: the object is gone, which is the goal). Every other error
+/// propagates. The single home of the tolerant by-name delete; each caller
+/// passes its own propagation (`DeleteParams::default()` / `::background()`).
+pub async fn delete_if_present<K>(api: &Api<K>, name: &str, dp: &DeleteParams) -> Result<()>
+where
+    K: Resource + DeserializeOwned + Clone + std::fmt::Debug,
+{
+    match api.delete(name, dp).await {
+        Ok(_) => Ok(()),
+        Err(kube::Error::Api(e)) if e.code == 404 => Ok(()),
+        Err(e) => Err(Error::Kube(e)),
+    }
 }
 
 /// Patch an object's `.status` subresource with a strategic-merge body.
@@ -269,3 +284,6 @@ pub fn terminal_gate_holds(
         && is_terminal_for_generation(phase, observed_generation, generation)
         && recorded_version == Some(current_version)
 }
+
+#[cfg(test)]
+mod tests;

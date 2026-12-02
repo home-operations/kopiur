@@ -52,6 +52,8 @@ $ kubectl get snapshots -n billing \
     --sort-by=.status.timing.startTime
 ```
 
+Pinning a snapshot makes kopia give it a new manifest id. When the recorded id is gone, the mover looks up the current id by the snapshot's source path, start time, and identity (username and hostname). It does this **only** when the restore Job carries all four. The controller takes them from the `Snapshot` CR the restore resolves to: the one a `snapshotRef` names, or the catalog row a `fromPolicy`/`identity` source was pinned to. If that CR can't be read, it uses the catalog row that recorded the same snapshot id, as long as that row's identity matches. A start time that isn't valid RFC3339, or one without the full identity (path, username, hostname), turns the lookup off. Without it, the only other match at that path could be a newer backup, or a different source that shares the path. So the restore fails with not-found and does not switch to a different snapshot. The error says how to fix it: create a new `Restore` (it re-resolves the current id), restore by the current id from `kubectl kopiur snapshots list`, or restore via `fromPolicy`/`identity` with `asOf`.
+
 ### `fromPolicy` — resolve via a SnapshotPolicy's identity
 
 Restore the latest snapshot for a `SnapshotPolicy`'s identity, or one at an offset or a point in time. This works **even when no `Snapshot` CR exists yet**. It is what powers deploy-or-restore (see below) and point-in-time rollback. See [example 14](/examples/#example-14--point-in-time--offset-restore) and [scenario 07](/scenarios/point-in-time-rollback/). The default is `onMissingSnapshot: Continue`.

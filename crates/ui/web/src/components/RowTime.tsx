@@ -1,6 +1,6 @@
-import { formatTimestamp, relativeTime } from "../util/format";
 import { InspectLink } from "./InspectLink";
 import type { InspectTarget } from "./inspect";
+import { RelativeTime } from "./RelativeTime";
 
 /**
  * When, in an overview row: how long ago beside the pill, and the absolute
@@ -15,9 +15,7 @@ import type { InspectTarget } from "./inspect";
 export function RowTime({ at, now, target }: { at: string; now: Date; target: InspectTarget }) {
   return (
     <InspectLink className="row-time" target={target} tabIndex={-1}>
-      <time className="attention-row__at" dateTime={at} title={formatTimestamp(at)}>
-        {relativeTime(at, now)}
-      </time>
+      <RelativeTime className="attention-row__at" at={at} now={now} absent={null} />
     </InspectLink>
   );
 }

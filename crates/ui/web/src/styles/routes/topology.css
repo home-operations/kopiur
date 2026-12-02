@@ -1,0 +1,181 @@
+/* ---- topology board ------------------------------------------------------- */
+
+.topo-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+/* The chassis the graph sits on: the inset, so the plates (surface) read as
+   raised off it, with a hairline edge like every other region. The canvas is
+   larger than the viewport more often than not, so the board scrolls in both
+   directions inside its own frame rather than stretching the page. */
+.topo-board {
+  /* A grid item's automatic minimum is its content, and the canvas is wider
+     than the page more often than not — without this the board pushes past
+     its track instead of scrolling inside it. */
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-inset);
+  overflow: auto;
+  max-height: 70vh;
+}
+
+.topo-board__canvas {
+  position: relative;
+}
+
+.topo-board__edges {
+  position: absolute;
+  inset: 0;
+}
+
+.topo-edge {
+  stroke-linejoin: round;
+  stroke-linecap: butt;
+}
+
+/* The label sits on the line, so knock the line out behind it: the stroke is
+   painted first in the board's own ground, then the fill on top. */
+.topo-edge__label {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  fill: var(--fg-muted);
+  stroke: var(--bg-inset);
+  stroke-width: 4px;
+  paint-order: stroke;
+}
+
+.topo-board__nodes {
+  position: relative;
+}
+
+.topo-board__node {
+  position: absolute;
+}
+
+/* A plate: the label strip's two lines and a lamp, on the surface. Fixed
+   width (the layout reserved it) but free to grow downward, so the missing
+   node's longer words are never clipped into a shorter, kinder message. */
+.topo-node {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  min-height: 64px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+/* A resource plate is a link to its drawer; it still reads as a plate. */
+a.topo-node {
+  color: inherit;
+  text-decoration: none;
+}
+
+.topo-node:hover {
+  background: var(--bg-hover);
+}
+
+/* A kopiur object's plate wears its kind's stripe, like a summary card. A
+   ghost's dashed outline (below) replaces it: "not a real thing" wins. */
+.topo-node.has-stripe {
+  border-left: var(--stripe) solid var(--kc);
+}
+
+.topo-node__id {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.topo-node__text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.topo-node:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* The one current marker the system has, applied to a plate. An inset ring
+   rather than only a border colour, so it is still the marker on a ghost —
+   whose dashed failed-lamp border it must not overwrite. */
+.topo-node[data-selected="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+/* The dangling reference. A dashed edge is the one structural difference on
+   the board: it says "this outline is not a real thing" before any word is
+   read, and the lamp inside it says so in words. */
+.topo-node[data-missing="true"] {
+  border: 2px dashed var(--health-failed-fg);
+  background: var(--health-failed-bg);
+}
+
+.topo-node__kind {
+  font-weight: var(--weight-medium);
+  color: var(--fg-muted);
+}
+
+.topo-node__name {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The plate's lamp is the only one on the console allowed to wrap: the
+   missing node's word is a sentence, and truncating it would turn a dangling
+   reference back into an ordinary failure. */
+.topo-node__lamp .health {
+  font-size: var(--text-xs);
+  white-space: normal;
+  text-align: left;
+}
+
+/* ---- edge legend: the dash vocabulary, always on the page ------------------ */
+
+.edge-legend {
+  display: grid;
+  grid-template-columns: max-content max-content 1fr;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+}
+
+.edge-legend__item {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+
+.edge-legend__sample {
+  stroke: var(--fg-muted);
+  fill: var(--fg-muted);
+}
+
+.edge-legend__word {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.edge-legend__meaning {
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}

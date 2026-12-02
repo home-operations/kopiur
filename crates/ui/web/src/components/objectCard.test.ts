@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type {
   MaintenanceRow,
+  OriginView,
   PolicyRow,
   RepositoryReplicationRow,
   RepositorySummary,
@@ -142,6 +143,19 @@ describe("cardFacts — each kind carries the three facts that say whether it is
     expect(f.lamp.word).toBe("Active");
   });
 
+  it("policy: an absent live-snapshot count is the typed absence, never a hand-typed dash", () => {
+    const f = cardFacts(
+      { kind: "snapshotPolicy", row: { ...policy, activeSnapshotCount: null } },
+      NOW,
+    );
+    expect(f.stats[0].value).toEqual({ absent: "na" });
+    const big = cardFacts(
+      { kind: "snapshotPolicy", row: { ...policy, activeSnapshotCount: 12345 } },
+      NOW,
+    );
+    expect(big.stats[0].value).toBe("12,345");
+  });
+
   it("schedule: next fire, last fire, failures; a failing one wears its failure count", () => {
     const f = cardFacts(
       { kind: "snapshotSchedule", row: { ...schedule, consecutiveFailures: 3 } },
@@ -163,11 +177,40 @@ describe("cardFacts — each kind carries the three facts that say whether it is
     expect(odd.lamp).toMatchObject({ key: "unknown", word: "Archiving" });
   });
 
+  it("snapshot: a run whose end precedes its start (clock skew) took the na absence", () => {
+    const f = cardFacts(
+      { kind: "snapshot", row: { ...snapshot, endTime: "2026-10-08T10:59:59Z" } },
+      NOW,
+    );
+    expect(f.stats[2].value).toEqual({ absent: "na" });
+  });
+
+  it("snapshot: a fractional run rounds to the nearest second, as the drawer does", () => {
+    const f = cardFacts(
+      { kind: "snapshot", row: { ...snapshot, endTime: "2026-10-08T11:00:59.600Z" } },
+      NOW,
+    );
+    expect(f.stats[2].value).toBe("1m");
+  });
+
   it("restore: restored, files, took", () => {
     const f = cardFacts({ kind: "restore", row: restore }, NOW);
     expect(labels(f.stats)).toEqual(["Restored", "Files", "Took"]);
     expect(f.stats[2].value).toBe("16s");
     expect(f.meta).toContain("app-data-restored");
+  });
+
+  it("restore: a skewed run took the na absence", () => {
+    const f = cardFacts(
+      { kind: "restore", row: { ...restore, endTime: "2026-10-08T10:00:00Z" } },
+      NOW,
+    );
+    expect(f.stats[2].value).toEqual({ absent: "na" });
+  });
+
+  it("schedule: an active schedule wears the healthy pill reading Active", () => {
+    const f = cardFacts({ kind: "snapshotSchedule", row: schedule }, NOW);
+    expect(f.lamp).toMatchObject({ key: "healthy", word: "Active" });
   });
 
   it("maintenance: a full track that never ran is loud; failures make the pill", () => {
@@ -224,5 +267,30 @@ describe("cardFacts — suspension comes from spec.suspend for every suspendable
       expect(lamp.key, card.kind).not.toBe("suspended");
       expect(lamp.word, card.kind).not.toBe("Suspended");
     }
+  });
+});
+
+describe("cardFacts — snapshot origin", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("snapshot card renders an unknown origin through unknownVariant", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const f = cardFacts(
+      { kind: "snapshot", row: { ...snapshot, origin: "cloned" as OriginView } },
+      NOW,
+    );
+    expect(f.meta.startsWith("cloned")).toBe(true);
+    expect(f.meta.startsWith("Cloned")).toBe(false);
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it("renders a known origin in its label and omits a null one", () => {
+    expect(
+      cardFacts({ kind: "snapshot", row: { ...snapshot, origin: "scheduled" } }, NOW).meta,
+    ).toMatch(/^Scheduled/);
+    const none = cardFacts({ kind: "snapshot", row: { ...snapshot, origin: null } }, NOW);
+    expect(none.meta).toBe("pinned");
   });
 });

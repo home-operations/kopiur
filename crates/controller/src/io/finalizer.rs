@@ -379,6 +379,22 @@ pub fn set_ready(
     )
 }
 
+/// The transition guard every "patch Ready only when it changes" writer shares:
+/// whether `existing` already carries the `Ready` condition [`set_ready`] would
+/// write for `(outcome, reason)` — same status AND same reason. A missing `Ready`
+/// condition is a change. Exhaustive over [`ReadyOutcome`] (no `_ => "False"`
+/// catch-all) so a fourth outcome must state its `Ready` status here.
+pub fn ready_unchanged(existing: &[Condition], outcome: ReadyOutcome, reason: &str) -> bool {
+    let target = match outcome {
+        ReadyOutcome::Ready => "True",
+        ReadyOutcome::Reconciling | ReadyOutcome::Stalled => "False",
+    };
+    existing
+        .iter()
+        .find(|c| c.type_ == crate::consts::READY_CONDITION)
+        .is_some_and(|c| c.status == target && c.reason == reason)
+}
+
 /// Map a [`RepositoryPhase`](kopiur_api::RepositoryPhase) to its kstatus
 /// [`ReadyOutcome`] (issue #245). `Repository`/`ClusterRepository` must call
 /// [`set_ready`] with this on EVERY terminal status write — not just the suspend

@@ -3,8 +3,7 @@ import { ArchiveRestore } from "lucide-react";
 
 import { useRestores } from "../api/hooks";
 import { EmptyState } from "../components/EmptyState";
-import { ErrorState } from "../components/ErrorState";
-import { LoadingState } from "../components/LoadingState";
+import { QueryState } from "../components/QueryState";
 import { RestoreTable } from "../components/RestoreTable";
 import { RestoreDialog } from "../components/actions/RestoreDialog";
 import { useCurrentNamespace } from "../util/namespace";
@@ -52,22 +51,20 @@ function Restores() {
       </section>
 
       <section className="page__section" aria-label="Restores">
-        {restores.isPending ? (
-          <LoadingState what="restores" rows={6} />
-        ) : restores.isError ? (
-          <ErrorState
-            problem={restores.error.problem}
-            what="restores"
-            onRetry={() => void restores.refetch()}
-          />
-        ) : restores.data.length === 0 ? (
-          <EmptyState title={`No restores in ${scope}`} icon={ArchiveRestore}>
-            Nothing has been restored here. A Restore names a snapshot and the claim to write it
-            into.
-          </EmptyState>
-        ) : (
-          <RestoreTable restores={restores.data} />
-        )}
+        <QueryState
+          query={restores}
+          what="restores"
+          rows={6}
+          isEmpty={(data) => data.length === 0}
+          empty={
+            <EmptyState title={`No restores in ${scope}`} icon={ArchiveRestore}>
+              Nothing has been restored here. A Restore names a snapshot and the claim to write it
+              into.
+            </EmptyState>
+          }
+        >
+          {(data) => <RestoreTable restores={data} />}
+        </QueryState>
       </section>
     </div>
   );

@@ -24,6 +24,60 @@ pub fn to_yaml<T: serde::Serialize>(value: &T) -> Result<String, serde_saphyr::S
     serde_saphyr::to_string_with_options(value, options)
 }
 
+/// The two machine-readable `-o` formats. Call sites map their
+/// [`OutputFormat::Yaml`]/[`OutputFormat::Json`] arms onto this in their own
+/// exhaustive `match`, then render through [`structured`] — so the encoding
+/// and the error mapping live in exactly one place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Structured {
+    /// `-o yaml`.
+    Yaml,
+    /// `-o json`.
+    Json,
+}
+
+/// Render `value` as `-o yaml` / `-o json`.
+///
+/// YAML is always produced from a [`serde_json::Value`] first, so an
+/// externally-tagged enum is emitted in the cluster's plain-mapping encoding
+/// whatever the YAML emitter's own enum style (convention #6) — the output
+/// must not depend on whether `T` happens to contain one today. JSON is
+/// `serde_json` already (the cluster's encoding), pretty-printed with a
+/// trailing newline. A serialization failure maps to
+/// [`OpsError::Serialization`] naming `what`.
+///
+/// [`OpsError::Serialization`]: kopiur_ops::OpsError::Serialization
+pub fn structured<T: serde::Serialize + ?Sized>(
+    value: &T,
+    fmt: Structured,
+    what: &'static str,
+) -> Result<String, crate::error::CliError> {
+    let fail = |source: Box<dyn std::error::Error + Send + Sync>| {
+        crate::error::CliError::Ops(kopiur_ops::OpsError::Serialization { what, source })
+    };
+    match fmt {
+        Structured::Yaml => {
+            let value = serde_json::to_value(value).map_err(|e| fail(e.into()))?;
+            to_yaml(&value).map_err(|e| fail(e.into()))
+        }
+        Structured::Json => {
+            let mut s = serde_json::to_string_pretty(value).map_err(|e| fail(e.into()))?;
+            s.push('\n');
+            Ok(s)
+        }
+    }
+}
+
+/// The error for `-o name` on a command whose output is a report rather than a
+/// resource. `what` is the full phrase naming the report and the alternative,
+/// e.g. `"status report as -o name (status is a report, not a resource; use -o json)"`.
+pub fn not_a_resource(what: &'static str) -> crate::error::CliError {
+    crate::error::CliError::Ops(kopiur_ops::OpsError::Serialization {
+        what,
+        source: Box::new(std::io::Error::other("unsupported output format")),
+    })
+}
+
 /// Every `-o` value the plugin accepts. Dispatchers `match` this exhaustively,
 /// so adding a format forces every command to handle it.
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -126,35 +180,4 @@ pub fn human_age(then: DateTime<Utc>, now: DateTime<Utc>) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use chrono::TimeZone;
-
-    #[test]
-    fn table_pads_columns_and_strips_trailing_space() {
-        let mut t = Table::new(vec!["NAME", "PHASE"]);
-        t.push(vec!["a-very-long-name".into(), "Running".into()]);
-        t.push(vec!["b".into(), "Succeeded".into()]);
-        let rendered = t.render();
-        let lines: Vec<&str> = rendered.lines().collect();
-        assert_eq!(lines[0], "NAME              PHASE");
-        assert_eq!(lines[1], "a-very-long-name  Running");
-        assert_eq!(lines[2], "b                 Succeeded");
-        assert!(lines.iter().all(|l| !l.ends_with(' ')));
-    }
-
-    #[test]
-    fn human_age_matches_kubectl_style() {
-        let now = Utc.with_ymd_and_hms(2026, 6, 11, 12, 0, 0).unwrap();
-        let at = |secs: i64| now - chrono::Duration::seconds(secs);
-        assert_eq!(human_age(at(42), now), "42s");
-        assert_eq!(human_age(at(119), now), "119s");
-        assert_eq!(human_age(at(120), now), "2m");
-        assert_eq!(human_age(at(3 * 3600), now), "3h");
-        assert_eq!(human_age(at(40 * 3600), now), "40h");
-        assert_eq!(human_age(at(3 * 86400), now), "3d");
-        assert_eq!(human_age(at(800 * 86400), now), "2y");
-        // A clock-skewed future timestamp clamps to 0s rather than going negative.
-        assert_eq!(human_age(now + chrono::Duration::seconds(30), now), "0s");
-    }
-}
+mod tests;

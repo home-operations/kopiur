@@ -13,15 +13,33 @@
 //! hand-maintained copy that can silently go stale.
 
 use anyhow::{Context, Result};
+use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use kube::core::CustomResourceExt;
 
 use crate::artifact::{Artifact, GEN_HEADER};
 
-/// Serialize a single CRD type to YAML with the generated header prepended.
-fn render_crd<T: CustomResourceExt>() -> Result<(String, String)> {
-    let crd = T::crd();
+/// Every kopiur CRD, in the one stable order every generator walks: the CRD
+/// files, the field-reference page and the wiring ratchet all iterate this, so
+/// a 10th CRD added here reaches all three (and a CRD missing here fails the
+/// `crd_list_matches_rbac_resources` test against the RBAC plural lists).
+pub fn all() -> Vec<CustomResourceDefinition> {
+    vec![
+        kopiur_api::Repository::crd(),
+        kopiur_api::ClusterRepository::crd(),
+        kopiur_api::SnapshotPolicy::crd(),
+        kopiur_api::Snapshot::crd(),
+        kopiur_api::SnapshotSchedule::crd(),
+        kopiur_api::Restore::crd(),
+        kopiur_api::Maintenance::crd(),
+        kopiur_api::RepositoryReplication::crd(),
+        kopiur_api::SnapshotReplication::crd(),
+    ]
+}
+
+/// Serialize a single CRD to YAML with the generated header prepended.
+fn render_crd(crd: &CustomResourceDefinition) -> Result<(String, String)> {
     let plural = crd.spec.names.plural.clone();
-    let body = crate::yaml::to_string(&crd)
+    let body = crate::yaml::to_string(crd)
         .with_context(|| format!("serializing CRD '{plural}' to YAML"))?;
     let content = format!("{GEN_HEADER}{body}");
     Ok((plural, content))
@@ -29,18 +47,8 @@ fn render_crd<T: CustomResourceExt>() -> Result<(String, String)> {
 
 /// Generate all CRD artifacts (9 per-CRD files plus the concatenated bundle).
 pub fn artifacts() -> Result<Vec<Artifact>> {
-    // (plural, content) for each CRD, generated in a stable order.
-    let crds: Vec<(String, String)> = vec![
-        render_crd::<kopiur_api::Repository>()?,
-        render_crd::<kopiur_api::ClusterRepository>()?,
-        render_crd::<kopiur_api::SnapshotPolicy>()?,
-        render_crd::<kopiur_api::Snapshot>()?,
-        render_crd::<kopiur_api::SnapshotSchedule>()?,
-        render_crd::<kopiur_api::Restore>()?,
-        render_crd::<kopiur_api::Maintenance>()?,
-        render_crd::<kopiur_api::RepositoryReplication>()?,
-        render_crd::<kopiur_api::SnapshotReplication>()?,
-    ];
+    // (plural, content) for each CRD, generated in [`all`]'s stable order.
+    let crds = all().iter().map(render_crd).collect::<Result<Vec<_>>>()?;
 
     let mut out = Vec::with_capacity(crds.len() + 1);
     let mut bundle_parts: Vec<String> = Vec::with_capacity(crds.len());

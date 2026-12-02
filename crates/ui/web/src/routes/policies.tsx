@@ -3,9 +3,8 @@ import { ScrollText } from "lucide-react";
 
 import { usePolicies } from "../api/hooks";
 import { EmptyState } from "../components/EmptyState";
-import { ErrorState } from "../components/ErrorState";
-import { LoadingState } from "../components/LoadingState";
 import { PolicyTable } from "../components/PolicyTable";
+import { QueryState } from "../components/QueryState";
 import { useCurrentNamespace } from "../util/namespace";
 
 /**
@@ -41,22 +40,20 @@ function Policies() {
       </p>
 
       <section className="page__section" aria-label="Policies">
-        {policies.isPending ? (
-          <LoadingState what="policies" rows={6} />
-        ) : policies.isError ? (
-          <ErrorState
-            problem={policies.error.problem}
-            what="policies"
-            onRetry={() => void policies.refetch()}
-          />
-        ) : policies.data.length === 0 ? (
-          <EmptyState title={`No policies in ${scope}`} icon={ScrollText}>
-            A SnapshotPolicy names the sources to back up and the repository to write them into.
-            Create one and it appears here.
-          </EmptyState>
-        ) : (
-          <PolicyTable policies={policies.data} />
-        )}
+        <QueryState
+          query={policies}
+          what="policies"
+          rows={6}
+          isEmpty={(data) => data.length === 0}
+          empty={
+            <EmptyState title={`No policies in ${scope}`} icon={ScrollText}>
+              A SnapshotPolicy names the sources to back up and the repository to write them into.
+              Create one and it appears here.
+            </EmptyState>
+          }
+        >
+          {(data) => <PolicyTable policies={data} />}
+        </QueryState>
       </section>
     </div>
   );

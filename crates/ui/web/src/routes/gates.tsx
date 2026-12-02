@@ -3,9 +3,8 @@ import { ShieldAlert } from "lucide-react";
 
 import { useGates } from "../api/hooks";
 import { EmptyState } from "../components/EmptyState";
-import { ErrorState } from "../components/ErrorState";
 import { GateList } from "../components/GateList";
-import { LoadingState } from "../components/LoadingState";
+import { QueryState } from "../components/QueryState";
 import { useCurrentNamespace } from "../util/namespace";
 
 /**
@@ -36,21 +35,19 @@ function Gates() {
         names any object currently blocked by one.
       </p>
       <section className="page__section" aria-label="Structural gates">
-        {gates.isPending ? (
-          <LoadingState what="the gate registry" rows={8} />
-        ) : gates.isError ? (
-          <ErrorState
-            problem={gates.error.problem}
-            what="the gate registry"
-            onRetry={() => void gates.refetch()}
-          />
-        ) : gates.data.length === 0 ? (
-          <EmptyState title="No gates registered" icon={ShieldAlert}>
-            The server returned no gates. Every gate the operator can raise would be listed here.
-          </EmptyState>
-        ) : (
-          <GateList gates={gates.data} />
-        )}
+        <QueryState
+          query={gates}
+          what="the gate registry"
+          rows={8}
+          isEmpty={(data) => data.length === 0}
+          empty={
+            <EmptyState title="No gates registered" icon={ShieldAlert}>
+              The server returned no gates. Every gate the operator can raise would be listed here.
+            </EmptyState>
+          }
+        >
+          {(data) => <GateList gates={data} />}
+        </QueryState>
       </section>
     </div>
   );

@@ -3,79 +3,13 @@
 //! is unit-tested). Both `kubectl kopiur` and the web UI render these — the CLI
 //! prints the message, a server maps [`OpsError::kind`] onto a status code.
 
-/// Why the operator will not copy a credential Secret into a browse session's
-/// namespace: the gates a backup's projection passes, read for the session.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ProjectionBlock {
-    /// Only a `ClusterRepository`'s Secrets are ever projected; a namespaced
-    /// `Repository` keeps its Secrets beside it.
-    NotAClusterRepository,
-    /// The `ClusterRepository` does not allow its Secrets to be copied out.
-    OwnerNotAllowed {
-        /// The `ClusterRepository`'s name.
-        repository: String,
-    },
-    /// The run that took this `Snapshot` did not opt into projection, so the
-    /// session may not either: browsing never widens what the backup was allowed.
-    ConsumerNotOptedIn {
-        /// The `Snapshot`'s name.
-        snapshot: String,
-    },
-    /// The `ClusterRepository` sets `execution.mode: Central`: its session
-    /// runs in the operator namespace, and its Secrets are never copied.
-    CentralExecution {
-        /// The `ClusterRepository`'s name.
-        repository: String,
-    },
-}
+mod classify;
+mod kind;
+mod projection;
 
-impl ProjectionBlock {
-    /// The change that would let the operator copy it.
-    pub fn fix(&self) -> String {
-        match self {
-            ProjectionBlock::NotAClusterRepository => {
-                "keep the Repository and its Secret in the snapshot's namespace".to_string()
-            }
-            ProjectionBlock::OwnerNotAllowed { repository } => format!(
-                "set spec.credentialProjection.allowed: true on ClusterRepository {repository}"
-            ),
-            ProjectionBlock::ConsumerNotOptedIn { .. } => {
-                "set spec.credentialProjection.enabled: true on the SnapshotPolicy, and \
-                 browse a snapshot it takes after that"
-                    .to_string()
-            }
-            ProjectionBlock::CentralExecution { repository } => format!(
-                "move the Secret into the operator namespace and point ClusterRepository \
-                 {repository} at it there"
-            ),
-        }
-    }
-}
-
-impl std::fmt::Display for ProjectionBlock {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ProjectionBlock::NotAClusterRepository => {
-                f.write_str("Only a ClusterRepository's Secrets are copied for a session")
-            }
-            ProjectionBlock::OwnerNotAllowed { repository } => write!(
-                f,
-                "ClusterRepository {repository} does not allow its Secrets to be copied \
-                 into other namespaces"
-            ),
-            ProjectionBlock::ConsumerNotOptedIn { snapshot } => write!(
-                f,
-                "Snapshot {snapshot} was taken without credentialProjection, so its \
-                 credentials are not copied for a session either"
-            ),
-            ProjectionBlock::CentralExecution { repository } => write!(
-                f,
-                "ClusterRepository {repository} sets execution.mode: Central, so its \
-                 credentials stay in the operator namespace and are never copied"
-            ),
-        }
-    }
-}
+pub use classify::{KIND_NOT_FOUND_NEEDLE, classify_kube, scope_suffix};
+pub use kind::OpsErrorKind;
+pub use projection::ProjectionBlock;
 
 /// Everything a kopiur operation can fail with. Exhaustive — a new failure mode
 /// is a new variant, never a stringly-typed catch-all.
@@ -186,6 +120,27 @@ pub enum OpsError {
     AdmissionDenied {
         /// The webhook's denial message (already actionable by project norm).
         message: String,
+    },
+
+    /// The named `SnapshotPolicy` fails kopiur's own validation when it is run
+    /// (e.g. a `pvcSelector` asking for a foreign namespace). It is refused
+    /// here, before anything is created, by the same shared rule the operator
+    /// applies. Not an admission denial: no webhook was consulted. The
+    /// validation message carries the field, the why and (normally) its `Fix:`;
+    /// [`policy_fix_fallback`] supplies a remediation when it does not.
+    #[error(
+        "SnapshotPolicy {policy} in namespace {namespace} cannot be run: {source}{}",
+        policy_fix_fallback(source)
+    )]
+    PolicyInvalid {
+        /// The policy's name.
+        policy: String,
+        /// The policy's namespace.
+        namespace: String,
+        /// The shared validator's refusal; boxed to keep `OpsError` small
+        /// (`clippy::result_large_err`).
+        #[source]
+        source: Box<kopiur_api::error::ValidationError>,
     },
 
     /// A `--wait` deadline expired before the object reached a terminal state.
@@ -520,151 +475,15 @@ pub enum OpsError {
     },
 }
 
-/// Coarse class of a failure, for HTTP status mapping and retry decisions.
-/// The CLI never needs this (it prints the message); a server does — the
-/// message text is for humans, this is for the protocol.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OpsErrorKind {
-    /// RBAC refused the caller (403).
-    Forbidden,
-    /// The named object, path, or catalog entry does not exist (404).
-    NotFound,
-    /// The kopiur CRDs are missing from the cluster — an install problem, not
-    /// a request problem.
-    KindNotInstalled,
-    /// An admission webhook rejected the object.
-    Admission,
-    /// The request cannot be satisfied as stated because the cluster's shape
-    /// conflicts with it (cross-namespace reference, ambiguous target).
-    Conflict,
-    /// The caller's input is malformed or names something invalid (400).
-    Invalid,
-    /// A dependency (the API server, the session pod, kopia) failed or was
-    /// unreachable — usually retryable.
-    Upstream,
-    /// A bounded wait expired; the work itself may still be running.
-    Timeout,
-    /// A kopiur bug: serialization failures and output we cannot interpret.
-    Internal,
-}
-
-impl OpsError {
-    /// This failure's coarse class. Exhaustive — a new variant must pick a
-    /// kind here before it compiles, so no failure can reach a server without
-    /// a deliberate status-code decision.
-    pub fn kind(&self) -> OpsErrorKind {
-        match self {
-            OpsError::Forbidden { .. } => OpsErrorKind::Forbidden,
-            OpsError::NotFound { .. }
-            | OpsError::SnapshotMissingInRepo { .. }
-            | OpsError::PathNotFound { .. } => OpsErrorKind::NotFound,
-            OpsError::KindNotInstalled { .. } => OpsErrorKind::KindNotInstalled,
-            OpsError::AdmissionDenied { .. } => OpsErrorKind::Admission,
-            OpsError::RepoOutsideSessionNamespace { .. }
-            | OpsError::CredsOutsideSessionNamespace { .. }
-            | OpsError::ClusterRepoSecretNamespaceMissing { .. }
-            | OpsError::AmbiguousTarget { .. } => OpsErrorKind::Conflict,
-            OpsError::SelectorMatchedNothing { .. }
-            | OpsError::UnknownPolicyRepository { .. }
-            | OpsError::InvalidPath { .. }
-            | OpsError::IsADirectory { .. }
-            | OpsError::NotADirectory { .. }
-            | OpsError::NotAFile { .. }
-            | OpsError::SnapshotNotBrowsable { .. }
-            | OpsError::RepositoryUnderivable { .. } => OpsErrorKind::Invalid,
-            OpsError::WaitTimeout { .. } | OpsError::SessionNotReady { .. } => {
-                OpsErrorKind::Timeout
-            }
-            OpsError::Api { .. }
-            | OpsError::SessionExec { .. }
-            | OpsError::SessionPodFailed { .. }
-            | OpsError::SessionCredsMissing { .. }
-            | OpsError::SessionCredsRefused { .. }
-            | OpsError::MoverImageUnresolvable { .. }
-            | OpsError::OperatorNamespaceUnresolvable { .. }
-            | OpsError::CaBundleUnresolvable { .. }
-            | OpsError::GoneWhileWaiting { .. } => OpsErrorKind::Upstream,
-            OpsError::Serialization { .. }
-            | OpsError::UnexpectedKopiaOutput { .. }
-            | OpsError::StreamIo { .. } => OpsErrorKind::Internal,
-        }
-    }
-}
-
-/// Human-readable scope suffix for error messages: `" in namespace x"` for a
-/// namespaced call, `""` for a cluster-scoped one.
-pub fn scope_suffix(namespace: Option<&str>) -> String {
-    match namespace {
-        Some(ns) => format!(" in namespace {ns}"),
-        None => String::new(),
-    }
-}
-
-/// The API server's NotFoundHandler message when the URL's resource *type* is
-/// unknown (the CRD is absent). An object-level 404 instead names the object
-/// (`snapshots.kopiur… "x" not found`). kube's `Status` carries no structured
-/// discriminator between the two, so this message match is the only signal —
-/// single definition here, exercised by the tests below.
-pub const KIND_NOT_FOUND_NEEDLE: &str = "could not find the requested resource";
-
-/// Classify a `kube::Error` from a `{verb} {resource}` call into the matching
-/// [`OpsError`] variant, so every command surfaces the same actionable
-/// messages without forking the mapping logic. Pass `name` for object-level
-/// calls (get/patch/delete) so their 404 maps to [`OpsError::NotFound`]; a 404
-/// whose message says the *resource type* is unknown maps to
-/// [`OpsError::KindNotInstalled`] either way.
-pub fn classify_kube(
-    verb: &'static str,
-    kind: &'static str,
-    resource: &'static str,
-    namespace: Option<&str>,
-    name: Option<&str>,
-    source: kube::Error,
-) -> OpsError {
-    let scope = scope_suffix(namespace);
-    match &source {
-        // An admission-webhook denial (apiserver relays it as 400/403 with the
-        // webhook's message). Checked before the RBAC arm — a denial can be 403.
-        kube::Error::Api(ae) if ae.message.contains("denied the request") => {
-            OpsError::AdmissionDenied {
-                message: ae.message.clone(),
-            }
-        }
-        kube::Error::Api(ae) if ae.code == 403 => OpsError::Forbidden {
-            verb,
-            resource,
-            scope,
-            source: Box::new(source),
-        },
-        kube::Error::Api(ae) if ae.code == 404 && ae.message.contains(KIND_NOT_FOUND_NEEDLE) => {
-            OpsError::KindNotInstalled {
-                kind,
-                source: Box::new(source),
-            }
-        }
-        kube::Error::Api(ae) if ae.code == 404 => match name {
-            Some(n) => OpsError::NotFound {
-                kind,
-                plural: resource,
-                name: n.to_string(),
-                scope,
-                scope_flag: namespace.map(|ns| format!(" -n {ns}")).unwrap_or_default(),
-            },
-            // A collection-level 404 that doesn't carry the unknown-type
-            // message: don't guess, surface it as a plain API failure.
-            None => OpsError::Api {
-                verb,
-                resource,
-                scope,
-                source: Box::new(source),
-            },
-        },
-        _ => OpsError::Api {
-            verb,
-            resource,
-            scope,
-            source: Box::new(source),
-        },
+/// The remediation [`OpsError::PolicyInvalid`] appends when the validation
+/// message carries no `Fix:` of its own, so the message always ends in one.
+/// Empty when the validator already said what to do.
+pub fn policy_fix_fallback(source: &kopiur_api::error::ValidationError) -> &'static str {
+    if source.to_string().contains("Fix: ") {
+        ""
+    } else {
+        ". Fix: correct the SnapshotPolicy's sources (its pvcSelector or source \
+         paths) so they validate, then run it again"
     }
 }
 

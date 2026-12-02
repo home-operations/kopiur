@@ -12,15 +12,15 @@ use axum::{Json, Router, routing::get};
 
 use kopiur_api::common::repo_key;
 use kopiur_api::gates::GateScope;
-use kopiur_api::snapshot_policy::{is_multi_repo, repository_refs};
+use kopiur_api::snapshot_policy::{SourceShape, is_multi_repo, repository_refs, source_shape};
 use kopiur_api::{Snapshot, SnapshotPolicy, SnapshotSchedule};
-use kopiur_ops::snapshots::sort_key;
+use kopiur_ops::snapshots::newest_first;
 use kopiur_ui_model::views::{
     PolicyDetail, PolicyRow, RepoVerificationView, RetentionView, SnapshotRow,
 };
 
 use crate::AppState;
-use crate::api::problem::{ApiError, problem};
+use crate::api::problem::{ApiError, not_found};
 use crate::api::schedules::{fires_policy, schedule_row};
 use crate::api::snapshots::view_row;
 use crate::api::{
@@ -131,30 +131,28 @@ fn sources_view(policy: &SnapshotPolicy) -> Vec<String> {
 /// matches: enumerating them needs a `persistentvolumeclaims` LIST the read API
 /// does not perform, and showing an empty list would read as "this backs up
 /// nothing".
+///
+/// Exhaustive over [`SourceShape`], so a new source form cannot compile until it
+/// is described here. `Source` is a struct of optional shapes, so a stored
+/// object with none or several set is representable; it reads `(invalid source)`
+/// rather than guessing which shape was meant.
 fn describe_source(source: &kopiur_api::snapshot_policy::Source) -> String {
-    if let Some(pvc) = &source.pvc {
-        return format!("pvc/{}", pvc.name);
-    }
-    if let Some(selector) = &source.pvc_selector {
-        let labels = selector
-            .label_selector
-            .as_ref()
-            .map(kopiur_api::expand::label_selector_string)
-            .unwrap_or_default();
-        return format!("pvcSelector({labels})");
-    }
-    if let Some(nfs) = &source.nfs {
-        return format!("nfs://{}{}", nfs.server, nfs.path);
-    }
-    if let Some(stream) = &source.stream {
+    match source_shape(source) {
+        Ok(SourceShape::Pvc(pvc)) => format!("pvc/{}", pvc.name),
+        Ok(SourceShape::PvcSelector(selector)) => {
+            let labels = selector
+                .label_selector
+                .as_ref()
+                .map(kopiur_api::expand::label_selector_string)
+                .unwrap_or_default();
+            format!("pvcSelector({labels})")
+        }
+        Ok(SourceShape::Nfs(nfs)) => format!("nfs://{}{}", nfs.server, nfs.path),
         // The kopia path a stream source records under (`/stream/<fileName>`),
         // so the row reads the same as the identity it produces.
-        return format!("stream/{}", stream.file_name);
+        Ok(SourceShape::Stream(stream)) => format!("stream/{}", stream.file_name),
+        Err(_) => "(invalid source)".to_string(),
     }
-    // `Source` is a struct of optional shapes rather than an enum, so a source
-    // that sets none of them is representable — and is exactly what a newer
-    // operator's third source kind looks like to this build.
-    "(unrecognized source)".to_string()
 }
 
 /// **Pure.** Everything the policy detail screen shows.
@@ -175,11 +173,7 @@ pub fn view_detail(
         .filter(|s| policy_of(s) == Some(name.as_str()))
         .cloned()
         .collect();
-    recent.sort_by(|a, b| {
-        sort_key(b)
-            .cmp(&sort_key(a))
-            .then_with(|| a.metadata.name.cmp(&b.metadata.name))
-    });
+    recent.sort_by(|a, b| newest_first(a, b));
 
     PolicyDetail {
         row: view_row_of(policy),
@@ -234,7 +228,15 @@ async fn detail(
         .source
         .get::<SnapshotPolicy>(&id, &client, Some(&namespace), &name)
         .await?
-        .ok_or_else(|| not_found(&namespace, &name))?;
+        .ok_or_else(|| {
+            not_found(
+                "SnapshotPolicy",
+                Some(&namespace),
+                &name,
+                "It was deleted or renamed.",
+                "policies",
+            )
+        })?;
     let schedules = app
         .source
         .list::<SnapshotSchedule>(&id, &client, Some(&namespace))
@@ -246,17 +248,6 @@ async fn detail(
     Ok(Json(view_detail(&policy, &schedules, &snapshots)))
 }
 
-/// The 404 for a policy that is not there.
-fn not_found(namespace: &str, name: &str) -> ApiError {
-    problem(
-        404,
-        "not-found",
-        format!("There is no SnapshotPolicy called {name} in namespace {namespace}."),
-        "It was deleted or renamed.",
-        "reload the policies list",
-    )
-}
-
 /// Whether a policy's repository set contains `key`. Exposed for the repository
 /// detail screen's own join.
 pub fn writes_into(policy: &SnapshotPolicy, key: &str) -> bool {
@@ -265,239 +256,4 @@ pub fn writes_into(policy: &SnapshotPolicy, key: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use kopiur_api::testutil::from_yaml;
-
-    fn multi_repo() -> SnapshotPolicy {
-        from_yaml(
-            r#"
-apiVersion: kopiur.home-operations.com/v1alpha1
-kind: SnapshotPolicy
-metadata: { name: nightly, namespace: media, labels: { tier: gold } }
-spec:
-  repositories:
-    - { kind: Repository, name: nas }
-    - { kind: ClusterRepository, name: shared }
-  sources: [{ pvc: { name: data } }]
-  retention: { keepDaily: 7, keepMonthly: 6 }
-status:
-  lastSuccessfulSnapshot: "2026-09-08T02:04:00Z"
-  lastVerified: "2026-09-07T04:00:00Z"
-  retention: { activeSnapshotCount: 42 }
-  resolved:
-    identity: { username: kopiur, hostname: media, sourcePath: /data }
-    sources: [{ pvc: "media/data", sourcePath: "/data" }]
-  verification:
-    - repository: { kind: Repository, name: nas, namespace: media }
-      lastVerified: "2026-09-07T04:00:00Z"
-    - repository: { kind: ClusterRepository, name: shared }
-"#,
-        )
-    }
-
-    #[test]
-    fn a_policy_row_names_every_repository_it_writes_into() {
-        let row = view_row_of(&multi_repo());
-        assert_eq!(row.namespace, "media");
-        assert_eq!(row.name, "nightly");
-        assert_eq!(
-            row.repositories,
-            vec!["Repository/media/nas", "ClusterRepository/shared"]
-        );
-        assert!(row.multi_repo);
-        assert!(!row.suspended);
-        assert_eq!(
-            row.last_successful_snapshot.as_deref(),
-            Some("2026-09-08T02:04:00Z")
-        );
-        assert_eq!(row.active_snapshot_count, Some(42));
-    }
-
-    #[test]
-    fn a_single_repository_policy_is_not_multi_repo() {
-        let single: SnapshotPolicy = from_yaml(
-            r#"
-apiVersion: kopiur.home-operations.com/v1alpha1
-kind: SnapshotPolicy
-metadata: { name: simple, namespace: media }
-spec:
-  repository: { kind: Repository, name: nas }
-  sources: [{ pvc: { name: data } }]
-"#,
-        );
-        let row = view_row_of(&single);
-        assert!(!row.multi_repo);
-        assert_eq!(row.repositories, vec!["Repository/media/nas"]);
-    }
-
-    #[test]
-    fn verification_is_per_repository_for_a_multi_repo_policy() {
-        let views = verification_view(&multi_repo());
-        assert_eq!(views.len(), 2);
-        assert_eq!(views[0].repository, "Repository/media/nas");
-        assert_eq!(
-            views[0].last_verified.as_deref(),
-            Some("2026-09-07T04:00:00Z")
-        );
-        assert_eq!(views[1].repository, "ClusterRepository/shared");
-        assert_eq!(
-            views[1].last_verified, None,
-            "a member that has never verified says so rather than borrowing a sibling's date"
-        );
-    }
-
-    #[test]
-    fn verification_falls_back_to_the_flat_timestamp_for_a_single_repo_policy() {
-        let single: SnapshotPolicy = from_yaml(
-            r#"
-apiVersion: kopiur.home-operations.com/v1alpha1
-kind: SnapshotPolicy
-metadata: { name: simple, namespace: media }
-spec:
-  repository: { kind: Repository, name: nas }
-  sources: [{ pvc: { name: data } }]
-status: { lastVerified: "2026-09-07T04:00:00Z" }
-"#,
-        );
-        let views = verification_view(&single);
-        assert_eq!(views.len(), 1);
-        assert_eq!(views[0].repository, "Repository/media/nas");
-        assert_eq!(
-            views[0].last_verified.as_deref(),
-            Some("2026-09-07T04:00:00Z")
-        );
-    }
-
-    #[test]
-    fn sources_prefer_what_the_last_run_expanded_to() {
-        assert_eq!(sources_view(&multi_repo()), vec!["/data"]);
-    }
-
-    #[test]
-    fn an_unexpanded_selector_is_shown_as_the_selector_not_as_nothing() {
-        let selector: SnapshotPolicy = from_yaml(
-            r#"
-apiVersion: kopiur.home-operations.com/v1alpha1
-kind: SnapshotPolicy
-metadata: { name: everything, namespace: media }
-spec:
-  repository: { kind: Repository, name: nas }
-  sources:
-    - pvcSelector: { labelSelector: { matchLabels: { backup: "yes" } } }
-    - nfs: { server: "10.0.0.1", path: "/exports/media" }
-"#,
-        );
-        assert_eq!(
-            sources_view(&selector),
-            vec!["pvcSelector(backup=yes)", "nfs://10.0.0.1/exports/media"]
-        );
-    }
-
-    #[test]
-    fn a_stream_source_is_named_not_shown_as_unrecognized() {
-        // `stream` (#451) arrived after this view was written; without its own
-        // arm it fell through to "(unrecognized source)" on a perfectly valid policy.
-        let dump: SnapshotPolicy = from_yaml(
-            r#"
-apiVersion: kopiur.home-operations.com/v1alpha1
-kind: SnapshotPolicy
-metadata: { name: pg, namespace: media }
-spec:
-  repository: { kind: Repository, name: nas }
-  sources:
-    - stream:
-        fileName: postgres.sql
-        workloadExec:
-          podSelector: { matchLabels: { app: postgres } }
-          command: ["sh", "-ec", "pg_dumpall"]
-"#,
-        );
-        assert_eq!(sources_view(&dump), vec!["stream/postgres.sql"]);
-    }
-
-    #[test]
-    fn the_detail_joins_schedules_and_the_ten_most_recent_runs() {
-        let policy = multi_repo();
-        let by_ref: SnapshotSchedule = from_yaml(
-            r#"
-apiVersion: kopiur.home-operations.com/v1alpha1
-kind: SnapshotSchedule
-metadata: { name: nightly-cron, namespace: media }
-spec:
-  policyRef: { name: nightly }
-  schedule: { cron: "0 2 * * *" }
-"#,
-        );
-        let by_selector: SnapshotSchedule = from_yaml(
-            r#"
-apiVersion: kopiur.home-operations.com/v1alpha1
-kind: SnapshotSchedule
-metadata: { name: gold-cron, namespace: media }
-spec:
-  policySelector: { matchLabels: { tier: gold } }
-  schedule: { cron: "0 3 * * *" }
-"#,
-        );
-        let unrelated: SnapshotSchedule = from_yaml(
-            r#"
-apiVersion: kopiur.home-operations.com/v1alpha1
-kind: SnapshotSchedule
-metadata: { name: other-cron, namespace: media }
-spec:
-  policyRef: { name: weekly }
-  schedule: { cron: "0 4 * * 0" }
-"#,
-        );
-        let schedules = vec![Arc::new(by_ref), Arc::new(by_selector), Arc::new(unrelated)];
-
-        let snapshots: Vec<Arc<Snapshot>> = (0..12)
-            .map(|i| {
-                Arc::new(from_yaml::<Snapshot>(&format!(
-                    r#"
-apiVersion: kopiur.home-operations.com/v1alpha1
-kind: Snapshot
-metadata:
-  name: nightly-{i:02}
-  namespace: media
-  labels: {{ "kopiur.home-operations.com/config": nightly }}
-spec: {{ policyRef: {{ name: nightly }} }}
-status:
-  phase: Succeeded
-  timing: {{ startTime: "2026-09-{:02}T02:00:00Z" }}
-"#,
-                    i + 1
-                )))
-            })
-            .collect();
-
-        let detail = view_detail(&policy, &schedules, &snapshots);
-        let schedule_names: Vec<&str> = detail.schedules.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(
-            schedule_names,
-            vec!["nightly-cron", "gold-cron"],
-            "both a direct reference and a matching selector fire this recipe"
-        );
-        assert_eq!(detail.recent_snapshots.len(), 10, "capped at ten");
-        assert_eq!(
-            detail.recent_snapshots[0].name, "nightly-11",
-            "newest first"
-        );
-        assert_eq!(detail.identity.as_deref(), Some("kopiur@media:/data"));
-        let retention = detail.retention.expect("this recipe configures retention");
-        assert_eq!(retention.keep_daily, Some(7));
-        assert_eq!(retention.keep_monthly, Some(6));
-        assert_eq!(retention.keep_hourly, None);
-    }
-
-    #[test]
-    fn writes_into_compares_normalized_repository_keys() {
-        let policy = multi_repo();
-        assert!(writes_into(&policy, "Repository/media/nas"));
-        assert!(writes_into(&policy, "ClusterRepository/shared"));
-        assert!(
-            !writes_into(&policy, "Repository/apps/nas"),
-            "a same-named repository in another namespace is a different repository"
-        );
-    }
-}
+mod tests;

@@ -6,9 +6,8 @@
 //! `kopiur_ops::snapshots`; what stays here is the table this command draws.
 
 use chrono::{DateTime, Utc};
-use kopiur_api::common::PhaseLabel;
-use kopiur_api::{Origin, Snapshot, SnapshotPhase};
-use kopiur_ops::OpsError;
+use kopiur_api::common::{PhaseLabel, repo_key};
+use kopiur_api::{Origin, Snapshot, SnapshotPhase, SnapshotStats};
 use kopiur_ops::snapshots::{
     RepoFilter, SnapshotListFilter, label_selector, list_snapshots, matches_repository, meta_time,
     resolve_repo_filter_for,
@@ -18,7 +17,9 @@ use kube::ResourceExt;
 use crate::cli::SnapshotsListArgs;
 use crate::context::{KubeCtx, Scope};
 use crate::error::CliError;
-use crate::output::{EMPTY_CELL, OutputFormat, Table, human_age, human_bytes};
+use crate::output::{
+    EMPTY_CELL, OutputFormat, Structured, Table, human_age, human_bytes, structured,
+};
 
 /// The table headers, in render order. `namespaced` adds the NAMESPACE column
 /// (for `-A`), `wide` appends the detail columns.
@@ -80,18 +81,22 @@ fn description_cell(status: Option<&kopiur_api::SnapshotStatus>) -> String {
     }
 }
 
-/// `status.copiedFrom` as a compact `<Kind>/<name>:<sourceManifestId>` cell —
-/// the replication lineage of an `origin: replicated` row (which SOURCE
-/// repository it was migrated from and which manifest it corresponds to
-/// there). The named CLI consumer of `Snapshot.status.copiedFrom`; empty on
-/// every other origin. Full detail (including the preserved `startTime`) stays
+/// `status.copiedFrom` as a `<repo_key>:<sourceManifestId>` cell — the
+/// replication lineage of an `origin: replicated` row (which SOURCE repository
+/// it was migrated from and which manifest it corresponds to there). The
+/// repository is named by [`repo_key`] (`Repository/<ns>/<name>`, an absent ref
+/// namespace being the Snapshot's own), the console's rendering, so two
+/// same-named repositories in different namespaces stay distinguishable under
+/// `-A`. The named CLI consumer of `Snapshot.status.copiedFrom`; empty on every
+/// other origin. Full detail (including the preserved `startTime`) stays
 /// available via `-o yaml`.
-fn copied_from_cell(status: Option<&kopiur_api::SnapshotStatus>) -> String {
+fn copied_from_cell(status: Option<&kopiur_api::SnapshotStatus>, snapshot_ns: &str) -> String {
     match status.and_then(|s| s.copied_from.as_ref()) {
         None => EMPTY_CELL.into(),
         Some(cf) => format!(
-            "{:?}/{}:{}",
-            cf.repository.kind, cf.repository.name, cf.source_manifest_id
+            "{}:{}",
+            repo_key(&cf.repository, snapshot_ns),
+            cf.source_manifest_id
         ),
     }
 }
@@ -122,11 +127,10 @@ pub fn row(snap: &Snapshot, now: DateTime<Utc>, all_namespaces: bool, wide: bool
     let size = stats
         .and_then(|s| s.size_bytes)
         .map_or_else(|| EMPTY_CELL.into(), human_bytes);
+    // Shared with the web UI and the file-count metric (unknown != 0).
     let files = stats
-        .map(|s| [s.files_new, s.files_modified, s.files_unchanged])
-        .filter(|counts| counts.iter().any(Option::is_some))
-        .map(|counts| counts.into_iter().flatten().sum::<i64>().to_string())
-        .unwrap_or_else(|| EMPTY_CELL.into());
+        .and_then(SnapshotStats::total_files)
+        .map_or_else(|| EMPTY_CELL.into(), |n| n.to_string());
     let start = status
         .and_then(|s| s.timing.as_ref())
         .and_then(|t| t.start_time.clone())
@@ -163,10 +167,7 @@ pub fn row(snap: &Snapshot, now: DateTime<Utc>, all_namespaces: bool, wide: bool
     if wide {
         let identity = status
             .and_then(|s| s.snapshot.as_ref())
-            .map(|i| match &i.identity.source_path {
-                Some(path) => format!("{}@{}:{}", i.identity.username, i.identity.hostname, path),
-                None => format!("{}@{}", i.identity.username, i.identity.hostname),
-            })
+            .map(|i| kopiur_api::identity::identity_string(&i.identity))
             .unwrap_or_else(|| EMPTY_CELL.into());
         let deletion = snap
             .spec
@@ -189,7 +190,10 @@ pub fn row(snap: &Snapshot, now: DateTime<Utc>, all_namespaces: bool, wide: bool
             pinned,
             recorded_cell(status),
             description_cell(status),
-            copied_from_cell(status),
+            copied_from_cell(
+                status,
+                snap.metadata.namespace.as_deref().unwrap_or_default(),
+            ),
         ]);
     }
     cells
@@ -240,6 +244,15 @@ pub async fn list(
     render_list(&snaps, &ctx.scope, output, now)
 }
 
+/// The snapshots wrapped as a `v1/List`, like `kubectl get -o yaml|json`.
+fn v1_list(snaps: &[Snapshot]) -> serde_json::Value {
+    serde_json::json!({
+        "apiVersion": "v1",
+        "kind": "List",
+        "items": snaps,
+    })
+}
+
 /// Render the filtered, sorted list. Pure.
 pub fn render_list(
     snaps: &[Snapshot],
@@ -263,31 +276,8 @@ pub fn render_list(
             }
             Ok(table.render())
         }
-        OutputFormat::Yaml | OutputFormat::Json => {
-            let list = serde_json::json!({
-                "apiVersion": "v1",
-                "kind": "List",
-                "items": snaps,
-            });
-            match output {
-                OutputFormat::Yaml => crate::output::to_yaml(&list).map_err(|e| {
-                    CliError::Ops(OpsError::Serialization {
-                        what: "snapshot list",
-                        source: e.into(),
-                    })
-                }),
-                _ => {
-                    let mut s = serde_json::to_string_pretty(&list).map_err(|e| {
-                        CliError::Ops(OpsError::Serialization {
-                            what: "snapshot list",
-                            source: e.into(),
-                        })
-                    })?;
-                    s.push('\n');
-                    Ok(s)
-                }
-            }
-        }
+        OutputFormat::Yaml => structured(&v1_list(snaps), Structured::Yaml, "snapshot list"),
+        OutputFormat::Json => structured(&v1_list(snaps), Structured::Json, "snapshot list"),
         OutputFormat::Name => Ok(snaps
             .iter()
             .map(|s| format!("snapshot.{}/{}\n", kopiur_api::GROUP, s.name_any()))
@@ -296,235 +286,4 @@ pub fn render_list(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use chrono::TimeZone;
-
-    /// Parse a manifest the way the cluster does (YAML → JSON value → typed),
-    /// matching the api crate's testutil convention.
-    fn from_yaml<T: serde::de::DeserializeOwned>(yaml: &str) -> T {
-        let value: serde_json::Value = serde_saphyr::from_str(yaml).expect("yaml -> json value");
-        serde_json::from_value(value).expect("json value -> typed")
-    }
-
-    const SUCCEEDED_SNAPSHOT: &str = r#"
-apiVersion: kopiur.home-operations.com/v1alpha1
-kind: Snapshot
-metadata:
-  name: nightly-20260611
-  namespace: media
-  creationTimestamp: "2026-06-11T03:00:00Z"
-  labels:
-    kopiur.home-operations.com/origin: scheduled
-    kopiur.home-operations.com/config: nightly
-spec:
-  policyRef:
-    name: nightly
-  deletionPolicy: Delete
-status:
-  phase: Succeeded
-  origin: scheduled
-  snapshot:
-    kopiaSnapshotID: a1b2c3d4e5f6
-    identity:
-      username: nightly
-      hostname: media
-      sourcePath: /pvc/data
-  timing:
-    startTime: "2026-06-11T03:00:12Z"
-    endTime: "2026-06-11T03:05:12Z"
-    durationSeconds: 300
-  stats:
-    sizeBytes: 5368709120
-    filesNew: 10
-    filesModified: 5
-    filesUnchanged: 985
-  resolved:
-    repository:
-      kind: Repository
-      name: nas
-"#;
-
-    #[test]
-    fn row_renders_the_succeeded_snapshot() {
-        let snap: Snapshot = from_yaml(SUCCEEDED_SNAPSHOT);
-        let now = Utc.with_ymd_and_hms(2026, 6, 11, 12, 0, 0).unwrap();
-        let cells = row(&snap, now, false, false);
-        assert_eq!(
-            cells,
-            vec![
-                "nightly-20260611",
-                "nightly",
-                "scheduled",
-                "Succeeded",
-                "a1b2c3d4e5f6",
-                "5.0 GiB",
-                "1000",
-                "2026-06-11T03:00:12Z",
-                "9h",
-            ]
-        );
-    }
-
-    #[test]
-    fn wide_row_appends_identity_deletion_policy_pin_recorded_and_description() {
-        let snap: Snapshot = from_yaml(SUCCEEDED_SNAPSHOT);
-        let now = Utc.with_ymd_and_hms(2026, 6, 11, 12, 0, 0).unwrap();
-        let cells = row(&snap, now, true, true);
-        // -A inserts NAMESPACE after NAME.
-        assert_eq!(cells[1], "media");
-        let tail = &cells[cells.len() - 6..];
-        // Nothing recorded / no description / not replicated → placeholder cells.
-        assert_eq!(
-            tail,
-            ["nightly@media:/pvc/data", "delete", "-", "-", "-", "-"]
-        );
-        assert_eq!(headers(true, true).len(), cells.len());
-    }
-
-    #[test]
-    fn wide_row_renders_recorded_identity_and_description() {
-        let mut snap: Snapshot = from_yaml(SUCCEEDED_SNAPSHOT);
-        let status = snap.status.as_mut().unwrap();
-        status.recorded = serde_json::from_value(serde_json::json!({
-            "schema": 1, "src": "explicit", "uid": 3001, "fsGroup": 65532
-        }))
-        .unwrap();
-        status.snapshot.as_mut().unwrap().description =
-            Some("pre-upgrade snapshot with a description far past the forty character cap".into());
-        let now = Utc.with_ymd_and_hms(2026, 6, 11, 12, 0, 0).unwrap();
-        let cells = row(&snap, now, false, true);
-        let tail = &cells[cells.len() - 3..];
-        // uid recorded, gid image-determined → `3001:-`; description truncated
-        // with an ellipsis (the full value stays available via -o yaml).
-        assert_eq!(tail[0], "3001:-");
-        assert!(tail[1].starts_with("pre-upgrade snapshot"), "{}", tail[1]);
-        assert!(tail[1].ends_with('…'), "{}", tail[1]);
-        assert!(tail[1].chars().count() <= 40);
-        // Not a replicated row → COPIED-FROM stays the placeholder.
-        assert_eq!(tail[2], "-");
-    }
-
-    #[test]
-    fn wide_row_renders_copied_from_for_a_replicated_row() {
-        // The named consumer of Snapshot.status.copiedFrom: a replicated copy
-        // CR shows which source repository (and source manifest) it came from.
-        let snap: Snapshot = from_yaml(
-            r#"
-apiVersion: kopiur.home-operations.com/v1alpha1
-kind: Snapshot
-metadata:
-  name: srepl-copy-1
-  namespace: media
-  creationTimestamp: "2026-06-11T06:00:00Z"
-  labels:
-    kopiur.home-operations.com/origin: replicated
-spec:
-  deletionPolicy: Delete
-status:
-  phase: Succeeded
-  origin: replicated
-  snapshot:
-    kopiaSnapshotID: dst111
-    identity:
-      username: pg
-      hostname: billing
-      sourcePath: /pvc/data
-  copiedFrom:
-    repository:
-      kind: Repository
-      name: nas-src
-    sourceManifestId: src999
-    startTime: "2026-06-10T03:00:00Z"
-"#,
-        );
-        let now = Utc.with_ymd_and_hms(2026, 6, 11, 12, 0, 0).unwrap();
-        let cells = row(&snap, now, false, true);
-        assert_eq!(cells.last().unwrap(), "Repository/nas-src:src999");
-        // Narrow (non-wide) rows still render the origin column as replicated.
-        let narrow = row(&snap, now, false, false);
-        assert!(narrow.contains(&"replicated".to_string()), "{narrow:?}");
-    }
-
-    #[test]
-    fn discovered_snapshot_with_empty_spec_renders_placeholders() {
-        let snap: Snapshot = from_yaml(
-            r#"
-apiVersion: kopiur.home-operations.com/v1alpha1
-kind: Snapshot
-metadata:
-  name: discovered-1
-  namespace: media
-  labels:
-    kopiur.home-operations.com/origin: discovered
-    kopiur.home-operations.com/repository-uid: repo-uid-1
-spec: {}
-status:
-  phase: Discovered
-  origin: discovered
-"#,
-        );
-        let now = Utc.with_ymd_and_hms(2026, 6, 11, 12, 0, 0).unwrap();
-        let cells = row(&snap, now, false, false);
-        assert_eq!(
-            cells,
-            vec![
-                "discovered-1",
-                "-",
-                "discovered",
-                "Discovered",
-                "-",
-                "-",
-                "-",
-                "-",
-                "-"
-            ]
-        );
-    }
-
-    #[test]
-    fn empty_table_says_no_snapshots_with_scope() {
-        let now = Utc::now();
-        let out = render_list(
-            &[],
-            &Scope::Namespace("media".into()),
-            OutputFormat::Table,
-            now,
-        )
-        .unwrap();
-        assert_eq!(out, "No snapshots found in namespace media.\n");
-        let out = render_list(&[], &Scope::All, OutputFormat::Table, now).unwrap();
-        assert_eq!(out, "No snapshots found.\n");
-    }
-
-    #[test]
-    fn name_output_matches_kubectl_o_name() {
-        let snap: Snapshot = from_yaml(SUCCEEDED_SNAPSHOT);
-        let now = Utc::now();
-        let out = render_list(
-            &[snap],
-            &Scope::Namespace("media".into()),
-            OutputFormat::Name,
-            now,
-        )
-        .unwrap();
-        assert_eq!(
-            out,
-            "snapshot.kopiur.home-operations.com/nightly-20260611\n"
-        );
-    }
-
-    #[test]
-    fn json_output_is_a_v1_list_of_verbatim_objects() {
-        let snap: Snapshot = from_yaml(SUCCEEDED_SNAPSHOT);
-        let now = Utc::now();
-        let out = render_list(&[snap], &Scope::All, OutputFormat::Json, now).unwrap();
-        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v["kind"], "List");
-        assert_eq!(v["items"][0]["kind"], "Snapshot");
-        assert_eq!(
-            v["items"][0]["status"]["snapshot"]["kopiaSnapshotID"],
-            "a1b2c3d4e5f6"
-        );
-    }
-}
+mod tests;

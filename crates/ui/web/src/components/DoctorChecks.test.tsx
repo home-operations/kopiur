@@ -61,7 +61,7 @@ describe("DoctorChecks", () => {
     expect(fail.querySelector(".health")).toHaveAttribute("data-health", "failed");
     expect(fail).toHaveTextContent("snapshot media/nightly-1: blocked on MoverPermitted=False");
     expect(fail).toHaveTextContent("this block never self-heals");
-    const fix = fail.querySelector(".finding__fix");
+    const fix = fail.querySelector(".fix-plate");
     expect(fix).toHaveTextContent("Fix");
     expect(fix).toHaveTextContent("run the command in the condition message above");
 
@@ -78,7 +78,7 @@ describe("DoctorChecks", () => {
     expect(row).toHaveTextContent(
       "could not verify 1 secret(s): media/nas-pw: 500 InternalError: etcd timeout",
     );
-    expect(row.querySelector(".finding__fix")).toBeNull();
+    expect(row.querySelector(".fix-plate")).toBeNull();
     // A warning about the cluster is not a permission problem.
     expect(row).not.toHaveAttribute("data-not-permitted");
     expect(row.querySelector(".doctor-checks__denied")).toBeNull();
@@ -158,7 +158,7 @@ describe("DoctorChecks", () => {
     expect(secrets.querySelector(".health")).toHaveTextContent("Not permitted");
     const plate = secrets.querySelector(".doctor-checks__denied");
     expect(plate).toHaveTextContent("you may not get secrets in namespace media");
-    expect(plate?.querySelector(".finding__fix")).toHaveTextContent(
+    expect(plate?.querySelector(".fix-plate")).toHaveTextContent(
       "grant `get` on `secrets` in namespace media to run this check",
     );
     // What the issue reported: kube's `Status` struct in the row.
@@ -185,7 +185,7 @@ describe("DoctorChecks", () => {
     expect(fail).not.toHaveAttribute("data-not-permitted");
     const plate = fail.querySelector(".doctor-checks__denied");
     expect(plate).toHaveTextContent("you may not list snapshotschedules");
-    expect(plate?.querySelector(".finding__fix")).toHaveTextContent(
+    expect(plate?.querySelector(".fix-plate")).toHaveTextContent(
       "grant `list` on `snapshotschedules` to run this check",
     );
     warn.mockRestore();
@@ -208,6 +208,6 @@ describe("DoctorChecks", () => {
     // The denial marks the note; it does not turn a pass into a finding.
     expect(note?.querySelector("svg")).not.toBeNull();
     expect(row.querySelector(".finding")).toBeNull();
-    expect(row.querySelector(".finding__fix")).toBeNull();
+    expect(row.querySelector(".fix-plate")).toBeNull();
   });
 });

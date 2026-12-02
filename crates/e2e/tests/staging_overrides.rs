@@ -20,7 +20,7 @@
 //!    CSI restore still consumed it.
 //!
 //! Requires the CSI snapshot stack (`mise run //crates/e2e:snapshot-stack`) like
-//! `copy_methods.rs`. Gated by `#[cfg(feature = "e2e")]` + `#[ignore]`; skips
+//! `copy_methods/`. Gated by `#[cfg(feature = "e2e")]` + `#[ignore]`; skips
 //! gracefully without a cluster.
 
 #![cfg(all(unix, feature = "e2e"))]
@@ -56,7 +56,7 @@ fn volume_snapshots(client: &kube::Client) -> Api<DynamicObject> {
 }
 
 /// The snapshot stack must be installed (hard requirement, mirrors
-/// `copy_methods.rs`); returns the hostpath driver's provisioner for building the
+/// `copy_methods/`); returns the hostpath driver's provisioner for building the
 /// Immediate override class.
 async fn require_snapshot_stack(client: &kube::Client) -> String {
     let scs: Api<StorageClass> = Api::all(client.clone());

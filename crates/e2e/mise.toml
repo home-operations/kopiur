@@ -67,7 +67,7 @@ if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
   # tear it down (force-reaping the node container) and recreate so a bad cluster self-heals.
   # The feature gates of kind-config.yaml are set when the cluster is created and
   # cannot be added to a running one. A healthy cluster from before that file
-  # existed lacks them, and tests/central_execution.rs would then fail on a
+  # existed lacks them, and tests/central_execution/ would then fail on a
   # dropped cross-namespace dataSourceRef. Treat it as a cluster to recreate.
   if kind export kubeconfig --name "$CLUSTER" --kubeconfig "$KUBECONFIG" >/dev/null 2>&1 \\
      && kubectl --kubeconfig "$KUBECONFIG" get --raw=/healthz >/dev/null 2>&1 \\
@@ -138,18 +138,18 @@ preload() {
     && echo "   preloaded $img" || echo "   warn: could not preload $img (will pull in-cluster)"
 }
 # pgsty fork, tag + digest pinned: upstream MinIO withdrew Docker Hub (404) and
-# then quay.io (401). Lockstep with crates/e2e/src/consts.rs MINIO_IMAGE / MC_IMAGE.
+# then quay.io (401). Lockstep with crates/e2e/src/consts/minio.rs MINIO_IMAGE / MC_IMAGE.
 preload docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
 preload docker.io/pgsty/mc:RELEASE.2026-09-13T00-00-00Z@sha256:aa5cc1401b3e1ab482d215d5717e9e69b4f14970a3656f330ed20a549fe19020
-# Backend servers for the SFTP/WebDAV e2e (mirror crates/e2e/src/consts.rs).
+# Backend servers for the SFTP/WebDAV e2e (mirror crates/e2e/src/consts/backends.rs).
 # atmoz/sftp:debian (OpenSSH 9.x) — NOT :alpine (OpenSSH 10.2 hangs kopia's go-ssh).
 preload atmoz/sftp:debian
 preload bytemark/webdav:2.4
 # HTTP header-echo receiver for the httpRequest-hook headers e2e (#290, mirror
-# crates/e2e/src/consts.rs HTTP_ECHO_IMAGE). Preloaded so the http-echo Deployment
+# crates/e2e/src/consts/backends.rs HTTP_ECHO_IMAGE). Preloaded so the http-echo Deployment
 # doesn't miss its 180s readiness window on GitHub runners pulling in-cluster.
 preload mendhak/http-https-echo:37
-# Userspace NFS-Ganesha (digest-pinned; mirror crates/e2e/src/consts.rs NFS_IMAGE).
+# Userspace NFS-Ganesha (digest-pinned; mirror crates/e2e/src/consts/backends.rs NFS_IMAGE).
 # Preloading avoids an in-cluster pull that previously made the nfs Deployment miss
 # its 180s readiness window on GitHub runners.
 preload janeczku/nfs-ganesha@sha256:17fe1813fd20d9fdfa497a26c8a2e39dd49748cd39dbb0559df7627d9bcf4c53
@@ -166,7 +166,7 @@ docker exec "$NODE" sh -c '
   set -e
   # Pin every NFS mount on the node to NFSv4.0. The kubelet mounts inline nfs
   # volumes with the RUNNER kernel NFS client, which negotiates the highest minor
-  # version. The e2e server (crates/e2e/src/consts.rs NFS_IMAGE, Ganesha 2.3.2)
+  # version. The e2e server (crates/e2e/src/consts/backends.rs NFS_IMAGE, Ganesha 2.3.2)
   # mishandles v4.1+ against newer kernels (ubuntu-26.04 runners, 7.x): READDIR
   # and GETATTR on the export root return "Remote I/O error", so the NFS repo
   # never bootstraps. v4.0 works on every kernel. That Ganesha does not know
@@ -179,7 +179,7 @@ docker exec "$NODE" sh -c '
   # filesystem repo PVC at backend.path AND runs kopia --path=backend.path, so the
   # PVC ROOT is the kopia repo — a subdir under one shared PVC gives no isolation.
   # Each scenario binds its own PVC over one of these dirs. KEEP IN LOCKSTEP with
-  # crates/e2e/src/consts.rs::REPO_SUBPATHS.
+  # crates/e2e/src/consts/volumes.rs::REPO_SUBPATHS.
   for s in stream stream-fail moverdefaults scc-shadow recmeta nsdel-orphan nsdel-delete pin pinrestore populator populator2 popempty popempty2 readonly kstatus verify vfydeep vfyinh vfygate vfycache repl-src repl-dst repl-s3-src repl-run-src repl-run-dst projgate hooks gfs errh colocation colocation-off colocation-missing copymethod copymethod-csi copymethod-explicit copymethod-detach idxhealth epochparams epochparams-default staging-recover staging-timeout staging-override staging-mismatch massdel-cascade massdel-breaker massdel-prune massdel-single massdel-nooverlap massdel-throttle massdel-outage massdel-cap2 massdel-heldprune massdel-cache adopt-prune adopt-ignore adopt-quiet polcasc-retain polcasc-delete polcasc-simul recrestore partial waitanchor waitref multipvc-fanout multipvc-group vfyfanout populator-fanout unchanged-dedup unchanged-default srepl-src srepl-dst srepl-coex-src srepl-coex-dst srepl-sel-src srepl-sel-dst srepl-susp-src srepl-susp-dst srepl-run-src srepl-run-dst mrepo-a mrepo-b mrepo-ret-a mrepo-ret-b mrepo-down-a mrepo-down-b mrepo-rest-a mrepo-rest-b seed-primary seed-mirror seed-blob seed-mig-src seed-mig-dst seed-empty-src seed-empty-dst conc-cap conc-counted conc-restore conc-uncapped conc-env-a conc-env-b conc-replace ui ui-cluster privroot cachebudget cachegrow pwkey central central-refuse central-cache central-sweep cachescrub cachereset; do
     mkdir -p "/kopiur-e2e/repos/$s"
   done
@@ -205,7 +205,7 @@ docker exec "$NODE" sh -c '
   chmod 0555 /kopiur-e2e/ro-repo
 '
 # Tiny helper image for hook workloads / sentinel reader pods (mirror
-# crates/e2e/src/consts.rs::BUSYBOX_IMAGE). Preloaded HERE (not minio-preload)
+# crates/e2e/src/consts/backends.rs::BUSYBOX_IMAGE). Preloaded HERE (not minio-preload)
 # because Filesystem-only shards skip the backend preload. Best-effort: pods
 # fall back to an in-cluster pull (IfNotPresent) if this fails.
 BUSYBOX="busybox@sha256:9532d8c39891ca2ecde4d30d7710e01fb739c87a8b9299685c63704296b16028"
@@ -268,7 +268,7 @@ preload registry.k8s.io/sig-storage/livenessprobe:v2.20.0
 echo "==> applying snapshot CRDs from the chart + waiting for establishment"
 helm show crds "$CHART" > "$CHART_DIR/snapshot-crds.yaml"
 kubectl apply -f "$CHART_DIR/snapshot-crds.yaml"
-# The ReferenceGrant CRD, for cross-namespace data sources (tests/central_execution.rs).
+# The ReferenceGrant CRD, for cross-namespace data sources (tests/central_execution/).
 kubectl apply -f "$MANIFESTS/gateway-api/gateway.networking.k8s.io_referencegrants.yaml"
 kubectl wait --for=condition=established --timeout=60s \\
   crd/volumesnapshotclasses.snapshot.storage.k8s.io \\
@@ -283,7 +283,7 @@ echo "==> installing snapshot-controller from the pinned chart"
 helm upgrade --install snapshot-controller "$CHART" --namespace kube-system \\
   --skip-crds --set controller.verbosity=5 --wait --timeout=150s
 
-# tests/central_execution.rs needs the CrossNamespaceVolumeDataSource gate on the
+# tests/central_execution/ needs the CrossNamespaceVolumeDataSource gate on the
 # csi-provisioner sidecar. vendir fetches the upstream plugin manifest unchanged, so
 # the gate is added to a copy. With the gate on, the provisioner syncs a
 # ReferenceGrant informer at startup: the CRD above and the RBAC fixture below must
@@ -359,7 +359,7 @@ helm upgrade --install kopiur deploy/helm/kopiur \\
 # CREATE/UPDATE of a kopiur kind is rejected until that settles. Gate suite
 # start on a REAL admission round-trip: server-side dry-run create of a
 # spec-valid Repository (same shape kubectl-kopiur's `doctor` probe and
-# tests/webhook.rs use) — dry-run passes through both webhooks but persists
+# tests/webhook/ use) — dry-run passes through both webhooks but persists
 # nothing, so it is safe to retry and never leaves cluster state behind.
 echo "==> waiting for webhook admission readiness (dry-run probe)"
 deadline=$(($(date +%s) + 120))
@@ -623,7 +623,7 @@ if [ -n "${KOPIUR_E2E_ARCHIVE:-}" ]; then
 fi
 BINS=""
 for b in ${KOPIUR_E2E_BINS:-}; do BINS="$BINS --test $b"; done
-# The CLI e2e (tests/cli.rs) runs the compiled plugin binary (`kopiur`) as a
+# The CLI e2e (tests/cli/) runs the compiled plugin binary (`kopiur`) as a
 # subprocess; build it here so the tests never race a stale/missing binary.
 echo "==> building kopiur CLI (e2e subject)"
 cargo build -p kopiur-cli --locked
@@ -675,7 +675,7 @@ mise run //crates/e2e:minio-preload
 mise run //crates/e2e:node-seed
 # CSI snapshot stack (pinned chart + vendored driver) for the Snapshot/Clone tests: a
 # required step. Set KOPIUR_E2E_SKIP_SNAPSHOT_STACK=1 only for a shard that excludes
-# copy_methods.rs (the positive test then hard-fails with a "run snapshot-stack" hint).
+# copy_methods/ (the positive test then hard-fails with a "run snapshot-stack" hint).
 if [ "${KOPIUR_E2E_SKIP_SNAPSHOT_STACK:-0}" != "1" ]; then
   mise run //crates/e2e:snapshot-stack
 fi

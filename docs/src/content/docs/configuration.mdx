@@ -195,7 +195,7 @@ This is the operator itself. The settings worth knowing:
 
 :::note[Why the controller ships with no memory limit]
 
-On start or restart the controller reconciles every existing resource at once, spawning concurrent in-process `kopia` subprocesses to list and connect repositories that may hold many snapshots. Those subprocesses' RSS counts against this container's cgroup. That makes RSS **burst** well above steady state, which is around 120Mi. A memory limit that doesn't cover the burst OOMKills the controller, which then crash-loops: OOM, restart, re-reconcile burst, OOM. So the chart sets no limit by default. If you add one, size it for the burst, not steady state, and measure your own ceiling first. See `crates/e2e/tests/lifecycle.rs`.
+On start or restart the controller reconciles every existing resource at once, spawning concurrent in-process `kopia` subprocesses to list and connect repositories that may hold many snapshots. Those subprocesses' RSS counts against this container's cgroup. That makes RSS **burst** well above steady state, which is around 120Mi. A memory limit that doesn't cover the burst OOMKills the controller, which then crash-loops: OOM, restart, re-reconcile burst, OOM. So the chart sets no limit by default. If you add one, size it for the burst, not steady state, and measure your own ceiling first. See `crates/e2e/tests/lifecycle/`.
 
 :::
 

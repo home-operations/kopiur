@@ -2,14 +2,51 @@
  * Reading a `ScheduleRow`: what it fires, and what it has been doing.
  *
  * As with policies, a schedule has no operator health: no phase, no
- * condition the server folds into a lamp. The only lamp these screens light
- * is the suspended one, which is `spec.schedule.suspend` rendered rather than
- * a verdict derived. A run of failures is loud as a *count*, in the failed
- * lamp's ink, because the number is the fact and turning it into a lamp would
- * be this bundle inventing a health the operator never published.
+ * condition the server folds into a lamp. Its state is read from two facts it
+ * does publish — `spec.schedule.suspend` and the run of consecutive failures —
+ * in the kind's own words: Active · Suspended · N failed runs. A run of
+ * failures is loud as a *count* (`loudLamp`), because the number is the fact.
  */
 
 import type { ScheduleRow } from "../api/types";
+import { type Lamp, healthLamp, loudLamp } from "./health";
+
+/**
+ * A schedule's state: suspended first (nothing else is happening while it
+ * holds), then a failure run, else active. Every screen that shows or sorts
+ * by it switches over `kind`, so a new state cannot slip past one of them.
+ */
+export interface ScheduleState {
+  kind: "suspended" | "failing" | "active";
+  /** The consecutive failed runs the operator counted (0 when active). */
+  failures: number;
+}
+
+export function scheduleState(row: ScheduleRow): ScheduleState {
+  const failures = row.consecutiveFailures;
+  if (row.suspended) return { kind: "suspended", failures };
+  if (failures > 0) return { kind: "failing", failures };
+  return { kind: "active", failures };
+}
+
+/**
+ * The pill for a schedule's state, the same in the table and on the card: the
+ * suspended lamp, a loud "N failed runs", or the healthy pill reading "Active".
+ */
+export function scheduleStateLamp(state: ScheduleState): Lamp {
+  switch (state.kind) {
+    case "suspended":
+      return healthLamp("suspended");
+    case "failing": {
+      const n = state.failures;
+      return loudLamp(`${String(n)} failed run${n === 1 ? "" : "s"}`);
+    }
+    case "active":
+      return { ...healthLamp("healthy"), word: "Active" };
+    default:
+      return state.kind satisfies never;
+  }
+}
 
 /**
  * What this schedule fires, in the terms it was written in.
@@ -63,16 +100,23 @@ export function scheduleCron(row: ScheduleRow): string {
 /**
  * One sentence for a schedule's state, never asserting health.
  *
- * Suspension first, because nothing else about the schedule is happening
- * while it holds. Then the failure run, which is a count the operator wrote.
+ * Reads {@link scheduleState} — the one suspended > failing > active
+ * precedence every screen shares — and switches over its `kind`, so a new
+ * state cannot compile until this sentence says something for it. The
+ * failure run is the count the operator wrote.
  */
 export function scheduleSummary(row: ScheduleRow): string {
-  if (row.suspended) {
-    return `Suspended — ${scheduleCron(row)} is not being evaluated.`;
+  const state = scheduleState(row);
+  switch (state.kind) {
+    case "suspended":
+      return `Suspended — ${scheduleCron(row)} is not being evaluated.`;
+    case "failing": {
+      const runs = state.failures === 1 ? "run has" : "runs have";
+      return `${String(state.failures)} ${runs} failed since the last success.`;
+    }
+    case "active":
+      return `Firing on ${scheduleCron(row)}.`;
+    default:
+      return state.kind satisfies never;
   }
-  if (row.consecutiveFailures > 0) {
-    const runs = row.consecutiveFailures === 1 ? "run" : "runs";
-    return `${row.consecutiveFailures.toString()} ${runs} have failed since the last success.`;
-  }
-  return `Firing on ${scheduleCron(row)}.`;
 }

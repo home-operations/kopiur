@@ -124,7 +124,7 @@ Notes:
 
 **The attribution split with `kopiur_watcher_restarts_total`:** kube-rs `Controller`s drive their own internal trigger streams (the primary reflector, `.owns()`, `.watches()`), and those expose **no error or event hook** — they cannot be individually instrumented. The two metrics divide the job:
 
-- `kopiur_watcher_restarts_total{kind}` counts watch **errors** (→ backoff + watch restart, i.e. re-LIST load) on the streams kopiur drives itself: the metadata-only referent trigger streams (`controllers.rs::referent_meta` — Secrets/ConfigMaps/ServiceAccounts/Namespaces) and the standalone Maintenance informer (`startup.rs`). Controller-internal trigger streams are **not** in this counter.
+- `kopiur_watcher_restarts_total{kind}` counts watch **errors** (→ backoff + watch restart, i.e. re-LIST load) on the streams kopiur drives itself: the metadata-only referent trigger streams (`controllers/wiring.rs::referent_meta` — Secrets/ConfigMaps/ServiceAccounts/Namespaces) and the standalone Maintenance informer (`startup/informer.rs`). Controller-internal trigger streams are **not** in this counter.
 - `kopiur_kube_client_requests_total` sits **below** every stream at the HTTP layer, so the traffic of the uninterceptable Controller-internal streams is still fully attributed there — a watcher stuck in a restart loop shows up as a climbing `verb="list"`/`verb="watch"` rate on its `group`/`kind` even though no restart counter exists for it.
 
 Steady-state expectations: `verb="watch"` recycles at ~1 per stream per ~290s (the server-side watch timeout); `verb="list"` should stay near the catalog/sweep cadence — a sustained LIST rate on `kind="snapshots"` is exactly the #382 signature.

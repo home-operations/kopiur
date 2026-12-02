@@ -7,6 +7,7 @@ import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { Finding } from "../components/Finding";
 import { LoadingState } from "../components/LoadingState";
+import { Pager } from "../components/Pager";
 import { PickerField } from "../components/PickerField";
 import { PolicyField, RepositoryField } from "../components/ResourceFields";
 import { repositoryKey } from "../components/pickerChoices";
@@ -21,6 +22,7 @@ import {
   isPhaseFilter,
 } from "../components/snapshot";
 import { useCurrentNamespace } from "../util/namespace";
+import { pageWindow } from "../util/pagination";
 
 /**
  * Snapshots — every `Snapshot` resource the caller may see, filtered by the
@@ -230,6 +232,27 @@ function Snapshots() {
   const items = page?.items ?? [];
   const total = page?.total ?? items.length;
   const serverWindow = { offset: page?.offset ?? 0, limit: page?.limit ?? limit };
+  // Every step keeps the filters; back to the first page drops `offset`
+  // rather than spelling `offset=0` — one view must not have two URLs.
+  const stepBase: Record<string, string | number> = firstPage(asked, namespace);
+  if (serverWindow.limit !== DEFAULT_LIMIT) {
+    stepBase.limit = serverWindow.limit;
+  }
+  const pager = (
+    <Pager
+      label="Snapshot pages"
+      page={pageWindow({ ...serverWindow, shown: items.length, total })}
+      step={(to, children) => (
+        <Link
+          className="button"
+          to="/snapshots"
+          search={to > 0 ? { ...stepBase, offset: to } : stepBase}
+        >
+          {children}
+        </Link>
+      )}
+    />
+  );
   const overCap =
     snapshots.isError && problemKind(snapshots.error.problem) === "list-too-large"
       ? snapshots.error.problem
@@ -281,15 +304,18 @@ function Snapshots() {
             onRetry={() => void snapshots.refetch()}
           />
         ) : items.length === 0 && total > 0 ? (
-          <EmptyState title="This page is past the end of the list" icon={Camera}>
-            The filter matches {total} {total === 1 ? "snapshot" : "snapshots"}, but this link
-            starts after the last one, often because retention pruned rows since it was saved.
-            <div className="state__actions">
-              <Link className="button" to="/snapshots" search={firstPage(asked, namespace)}>
-                Back to the first page
-              </Link>
-            </div>
-          </EmptyState>
+          <>
+            <EmptyState title="This page is past the end of the list" icon={Camera}>
+              The filter matches {total} {total === 1 ? "snapshot" : "snapshots"}, but this link
+              starts after the last one, often because retention pruned rows since it was saved.
+              <div className="state__actions">
+                <Link className="button" to="/snapshots" search={firstPage(asked, namespace)}>
+                  Back to the first page
+                </Link>
+              </div>
+            </EmptyState>
+            {pager}
+          </>
         ) : items.length === 0 ? (
           <EmptyState title={`No snapshots in ${scope}`} icon={Camera}>
             Snapshots appear when a <span className="mono">SnapshotSchedule</span> fires, when one
@@ -299,14 +325,7 @@ function Snapshots() {
         ) : (
           <>
             <SnapshotTable rows={items} />
-            <Pager
-              total={total}
-              offset={serverWindow.offset}
-              limit={serverWindow.limit}
-              count={items.length}
-              search={asked}
-              namespace={namespace}
-            />
+            {pager}
           </>
         )}
       </section>
@@ -329,58 +348,6 @@ function firstPage(
     base.namespace = namespace;
   }
   return base;
-}
-
-interface PagerProps {
-  total: number;
-  offset: number;
-  limit: number;
-  count: number;
-  search: Record<string, string | undefined>;
-  namespace: string | undefined;
-}
-
-/**
- * "Showing 21–40 of 137", with the two moves either side.
- *
- * The window is the server's own — `Page` carries back the `offset` and `limit`
- * that produced it — so the sentence cannot drift from the rows beneath it even
- * when the server clamped what was asked for.
- *
- * Back to the first page drops the key rather than spelling `offset=0`: the
- * default is the absence, and one view must not have two URLs.
- */
-function Pager({ total, offset, limit, count, search, namespace }: PagerProps) {
-  const first = offset + 1;
-  const last = offset + count;
-  const prev = Math.max(0, offset - limit);
-  const next = offset + limit;
-  const base: Record<string, string | number> = firstPage(search, namespace);
-  if (limit !== DEFAULT_LIMIT) {
-    base.limit = limit;
-  }
-
-  return (
-    <div className="pager">
-      <span className="pager__window" role="status">
-        Showing {first}–{last} of {total}
-      </span>
-      {offset > 0 ? (
-        <Link
-          className="button"
-          to="/snapshots"
-          search={prev > 0 ? { ...base, offset: prev } : base}
-        >
-          Previous
-        </Link>
-      ) : null}
-      {next < total ? (
-        <Link className="button" to="/snapshots" search={{ ...base, offset: next }}>
-          Next
-        </Link>
-      ) : null}
-    </div>
-  );
 }
 
 interface FiltersProps {

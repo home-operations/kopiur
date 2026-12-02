@@ -205,7 +205,7 @@ pub fn repository_controller_ref(
     owner_refs.iter().find(|o| {
         o.controller == Some(true)
             && o.api_version.starts_with(&format!("{}/", crate::GROUP))
-            && matches!(o.kind.as_str(), "Repository" | "ClusterRepository")
+            && crate::common::RepositoryKind::from_kind_str(&o.kind).is_some()
     })
 }
 

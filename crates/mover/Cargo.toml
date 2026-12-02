@@ -28,14 +28,17 @@ chrono = { workspace = true }
 clap = { workspace = true }
 
 [dev-dependencies]
+# Shared hermetic mock kube clients (`logging_client`, `json_client`, …).
+kopiur-testkit = { workspace = true }
 serial_test = { workspace = true }
 # Race-free fake-kopia shim writing for the KopiaClient-backed tests.
 kopiur-kopia = { workspace = true, features = ["testutil"] }
 tempfile = "3"
-# Mock kube client for the KubeStatusReporter tests (`tower::service_fn` needs
-# the `util` feature — the workspace `tower` is default-features, and relying on
-# feature unification with kube-client would make `cargo test -p kopiur-mover`
-# fragile on its own).
+# The bespoke recording mock kube client in src/status/tests/raw_patch.rs (it
+# captures method, query and content type, which kopiur-testkit's clients do
+# not). `tower::service_fn` needs the `util` feature — the workspace `tower` is
+# default-features, and relying on feature unification with kube-client would
+# make `cargo test -p kopiur-mover` fragile on its own.
 tower = { workspace = true, features = ["util"] }
 http = "1"
 http-body-util = "0.1"

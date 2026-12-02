@@ -105,7 +105,7 @@ it in the `World`** rather than skipping the test:
 The only features that legitimately skip e2e are those with no runtime-observable
 behavior (a pure type change/refactor) — and then say so explicitly.
 
-### Harness conventions (mirror `crates/e2e/tests/lifecycle.rs`)
+### Harness conventions (mirror `crates/e2e/tests/lifecycle/`)
 
 - **Gate:** `#![cfg(all(unix, feature = "e2e"))]` at the top of the test file,
   and `#[ignore = "requires the e2e harness (mise run //crates/e2e:test)"]` on

@@ -103,7 +103,7 @@ fired gates, a snapshot's failure.
   <div class="finding__body">
     <p class="finding__what">Repository <code>media/nas-offsite</code> cannot reach its bucket.</p>
     <p class="finding__why">kopia returned <code>403 AccessDenied</code> …</p>
-    <p class="finding__fix"><span class="finding__fix-label">Fix</span>Give the keys in Secret …</p>
+    <p class="fix-plate"><span class="fix-plate__label">Fix</span>Give the keys in Secret …</p>
     <p class="finding__meta">repository-unreachable · 2026-10-07 22:41:03Z</p>
   </div>
 </article>
@@ -182,13 +182,13 @@ plotted"), the SVG, then a `<details>` holding the same numbers as a table.
 
 ## Derived screens (no separate mockup)
 
-| Screen / part  | Built from                                                                                                                                                                                                   |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Retention plan | verdict line + one table per bucket; the subject row gets `--accent-soft` and the words "this snapshot"; pruned rows use the unknown pill (pruning is the policy working); the holding rule is a text column |
-| Doctor         | verdict line + a table of checks (outcome pill, check, scope, finding)                                                                                                                                       |
-| Conditions     | a table: type, status, reason, message, since                                                                                                                                                                |
-| Gates          | findings (one per fired gate); the registry page is a table                                                                                                                                                  |
-| File browser   | breadcrumbs + table (entry, kind, size, modified, mode, download) + session bar as a finding-style panel                                                                                                     |
-| Log tail       | mono block on `--bg-inset`, `--radius-md`, max 22rem, scrolls, never wraps; empty is a sentence                                                                                                              |
-| Lineage        | the trail pattern, one hop up and one down                                                                                                                                                                   |
-| Topology       | graph board with summary-card plates (see Relationships)                                                                                                                                                     |
+| Screen / part  | Built from                                                                                                                                                                                                                              |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Retention plan | verdict line + one table per bucket; the subject row gets `--accent-soft` and the words "this snapshot"; pruned rows use the unknown pill (pruning is the policy working); the holding rule is a text column                            |
+| Doctor         | verdict line + a table of checks (outcome pill, check, scope, finding)                                                                                                                                                                  |
+| Conditions     | a table: type, status, reason, message, since                                                                                                                                                                                           |
+| Gates          | findings (one per fired gate); the registry page is a table                                                                                                                                                                             |
+| File browser   | breadcrumbs + table (entry, kind, size, modified, mode, download) + session bar as a finding-style panel                                                                                                                                |
+| Log tail       | mono block on `--bg-inset` with a `--line` border, `--radius-lg`, max 22rem, scrolls vertically; long lines wrap (`pre-wrap`), never scroll sideways, because the end of an error line is what the reader came for; empty is a sentence |
+| Lineage        | the trail pattern, one hop up and one down                                                                                                                                                                                              |
+| Topology       | graph board with summary-card plates (see Relationships)                                                                                                                                                                                |

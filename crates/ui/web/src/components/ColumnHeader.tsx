@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 
 import { commitWidths, resetWidth, setWidth } from "./columnPrefs";
 import {
@@ -11,6 +11,7 @@ import {
   clampWidth,
   nextSort,
 } from "./tableColumns";
+import { useDragHandle } from "./useDragHandle";
 
 /**
  * One column's header, with the handle on its right edge that resizes it.
@@ -59,73 +60,46 @@ export function ColumnHeader({
   }, [width]);
   const resizable = spec.resizable !== false && !last;
 
-  useEffect(() => {
-    const node = handle.current;
-    if (node === null) return;
-    // A focusable separator is a widget the a11y lint's role table does not
-    // yet know; the tab stop is set here, as on the drawer's grip.
-    node.tabIndex = 0;
-    const resize = (px: number) => {
-      setWidth(table, spec.id, clampWidth(spec, px));
-    };
-    // Where a change starts from is the width on screen now — the window or
-    // the sidebar may have moved it since anything was measured — falling
-    // back to what the table asked for where nothing is laid out.
-    const current = () => {
-      const measured = Math.round(header.current?.getBoundingClientRect().width ?? 0);
-      return measured > 0 ? measured : widthRef.current;
-    };
-    let start: { x: number; width: number } | null = null;
-    const onDown = (event: PointerEvent) => {
-      if (event.button !== 0) return;
-      event.preventDefault();
-      event.stopPropagation();
-      start = { x: event.clientX, width: current() };
-      node.setPointerCapture(event.pointerId);
-      node.dataset.dragging = "true";
-    };
-    const onMove = (event: PointerEvent) => {
-      if (start === null) return;
-      resize(start.width + (event.clientX - start.x));
-    };
-    const onUp = (event: PointerEvent) => {
-      if (start === null) return;
-      start = null;
-      node.releasePointerCapture(event.pointerId);
-      delete node.dataset.dragging;
-      commitWidths();
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Home") {
+  const resize = (px: number) => {
+    setWidth(table, spec.id, clampWidth(spec, px));
+  };
+  // Where a change starts from is the width on screen now — the window or the
+  // sidebar may have moved it since anything was measured — falling back to
+  // what the table asked for where nothing is laid out.
+  const current = () => {
+    const measured = Math.round(header.current?.getBoundingClientRect().width ?? 0);
+    return measured > 0 ? measured : widthRef.current;
+  };
+  useDragHandle(
+    handle,
+    {
+      begin: (event) => ({ x: event.clientX, width: current() }),
+      drag: (event, start) => {
+        resize(start.width + (event.clientX - start.x));
+      },
+      end: commitWidths,
+      onKey: (event) => {
+        if (event.key === "Home") {
+          event.preventDefault();
+          resetWidth(table, spec.id);
+          return;
+        }
+        const step =
+          event.key === "ArrowRight" ? COLUMN_STEP : event.key === "ArrowLeft" ? -COLUMN_STEP : 0;
+        if (step === 0) return;
         event.preventDefault();
+        resize(current() + step);
+        commitWidths();
+      },
+      onDoubleClick: () => {
         resetWidth(table, spec.id);
-        return;
-      }
-      const step =
-        event.key === "ArrowRight" ? COLUMN_STEP : event.key === "ArrowLeft" ? -COLUMN_STEP : 0;
-      if (step === 0) return;
-      event.preventDefault();
-      resize(current() + step);
-      commitWidths();
-    };
-    const onDouble = () => {
-      resetWidth(table, spec.id);
-    };
-    node.addEventListener("pointerdown", onDown);
-    node.addEventListener("pointermove", onMove);
-    node.addEventListener("pointerup", onUp);
-    node.addEventListener("pointercancel", onUp);
-    node.addEventListener("keydown", onKey);
-    node.addEventListener("dblclick", onDouble);
-    return () => {
-      node.removeEventListener("pointerdown", onDown);
-      node.removeEventListener("pointermove", onMove);
-      node.removeEventListener("pointerup", onUp);
-      node.removeEventListener("pointercancel", onUp);
-      node.removeEventListener("keydown", onKey);
-      node.removeEventListener("dblclick", onDouble);
-    };
-  }, [table, spec, resizable]);
+      },
+      // A drag on the edge must never reach the header (or its sort button).
+      stopPropagation: true,
+      markDragging: true,
+    },
+    [table, spec, resizable],
+  );
 
   const kind = sort === undefined ? undefined : spec.sort;
   const label = (

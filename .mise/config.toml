@@ -175,7 +175,10 @@ set -eu
 # the worst offender — so a NEW overly-complex function fails immediately
 # even while the legacy offenders are still being paid down. Refactored one
 # under the threshold? Lower BUDGET to match (the task reminds you).
-BUDGET=27
+# 24 -> 5 after the file-length refactor; the five left are all repository
+# reconcile async fns (bootstrap/finalize, bootstrap/launch, bootstrap/launch_job,
+# inprocess, inprocess/owner) — `mise run complexity` lists them.
+BUDGET=5
 COUNT=$(cargo clippy --workspace --all-targets --all-features --locked -q -- -W clippy::cognitive_complexity 2>&1 \
   | grep -A1 'cognitive complexity of' | grep -oE '[-]{2}> [^ ]+' | sort -u | wc -l)
 echo "==> functions above the cognitive-complexity threshold: $COUNT (budget: $BUDGET)"
@@ -240,6 +243,24 @@ set -eu
 # reason. The check fails in BOTH directions: a new non-exhaustive construct,
 # and an exemption that matches nothing any more (delete the entry).
 cargo xtask check-phases
+'''
+
+[tasks.file-length-check]
+description = "Hard gate: fail if a source file is over 500 lines or has inline tests"
+run = '''
+set -eu
+# A file past ~500 lines can no longer be reviewed as a whole: diffs land in
+# context nobody loaded and every change pays to re-read the lot. Every
+# git-tracked crates/**/*.{rs,ts,tsx,css} must stay at or under 500 lines
+# (`wc -l`; generated ts-rs types, *.gen.ts and *.snap are exempt), and no
+# crates/*/src file may carry an inline `#[cfg(test)] mod x { … }` body — tests
+# live in their own file.
+#
+# The cap is hard: there is no baseline or allowlist (the original shrink-only
+# baseline drained to empty and was deleted). A file over the cap is split by
+# responsibility — never chunked with include!/#[path]/partN, and never made to
+# fit by shortening its documentation.
+cargo xtask check-file-length
 '''
 
 # ---------------------------------------------------------------------------
@@ -314,7 +335,7 @@ run = [
 set -eu
 out="$(python3 .claude/skills/kopiur-ui-design/scripts/check-contrast.py)" || {
   printf '%s\n' "$out" | grep -E '^FAIL|failing' >&2
-  echo "       fix: adjust the token in .claude/skills/kopiur-ui-design/references/tokens.md, then copy it into styles.css." >&2
+  echo "       fix: adjust the token in .claude/skills/kopiur-ui-design/references/tokens.md, then copy it into crates/ui/web/src/styles/tokens.css." >&2
   exit 1
 }
 printf '%s\n' "$out" | tail -1

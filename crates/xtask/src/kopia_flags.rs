@@ -26,7 +26,7 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 use kopiur_api::kopia_flags::{KopiaCommand, StorageBackend};
 
-use crate::artifact::{Artifact, check_all, write_all};
+use crate::artifact::Artifact;
 
 /// Where the snapshots live, relative to the workspace root.
 pub const FIXTURE_DIR: &str = "crates/api/tests/fixtures/kopia-flags";
@@ -36,27 +36,13 @@ type FlagSet = BTreeMap<String, String>;
 
 /// Generate (or `--check`) the snapshots. Returns the exit code.
 pub fn run(check: bool) -> Result<i32> {
-    let artifacts = artifacts()?;
-    if check {
-        if check_all(&artifacts)? {
-            println!(
-                "gen-kopia-flags --check: OK (no drift, {} files)",
-                artifacts.len()
-            );
-            Ok(0)
-        } else {
-            eprintln!(
-                "gen-kopia-flags --check: DRIFT detected — run `mise run gen` (with the \
-                 pinned kopia on PATH), then classify any new flag the \
-                 kopia_flag_coverage test names"
-            );
-            Ok(1)
-        }
-    } else {
-        write_all(&artifacts)?;
-        println!("gen-kopia-flags: wrote {} files", artifacts.len());
-        Ok(0)
-    }
+    crate::run_artifacts_with(
+        "gen-kopia-flags",
+        &artifacts()?,
+        check,
+        "run `mise run gen` (with the pinned kopia on PATH), then classify any new \
+         flag the kopia_flag_coverage test names",
+    )
 }
 
 /// Build every snapshot by running kopia.
@@ -255,41 +241,4 @@ fn render(file: &str, version: &str, source: &str, flags: &FlagSet) -> Artifact 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const HELP: &str = "\
-usage: kopia snapshot restore [<flags>] <sources>...
-
-Restore a directory.
-
---no-overwrite-files --no-overwrite-directories
-
-Flags:
-      --[no-]help                Show context-sensitive help (also try
-                                 --help-long and --help-man).
-  -p, --password=PASSWORD        Repository password.
-      --description=DESCRIPTIONFree-form snapshot description.
-      --parallel=8               Restore parallelism
-  -a, --[no-]all                 All
-
-Args:
-  <sources>  --not-a-flag
-";
-
-    #[test]
-    fn parses_only_the_flag_column_of_the_flags_section() {
-        let set = parse_flags(HELP);
-        let lines: Vec<&str> = set.values().map(String::as_str).collect();
-        assert_eq!(
-            lines,
-            vec![
-                "-a, --[no-]all",
-                "--description=V",
-                "--[no-]help",
-                "--parallel=V",
-                "-p, --password=V",
-            ]
-        );
-    }
-}
+mod tests;

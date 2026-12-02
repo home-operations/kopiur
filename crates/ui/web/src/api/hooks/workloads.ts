@@ -1,0 +1,139 @@
+/**
+ * The objects that do the work — policies, schedules, restores, maintenance
+ * and replications — and the actions that drive them (restore, suspend, run).
+ */
+
+import { apiPost, withQuery } from "../client";
+import type {
+  ActionReceipt,
+  MaintenanceRow,
+  MaintenanceRunBody,
+  PolicyDetail,
+  PolicyRow,
+  ReplicationRunBody,
+  ReplicationsView,
+  RestoreBody,
+  RestoreDetail,
+  RestoreRow,
+  ScheduleRow,
+  SuspendBody,
+} from "../types";
+import { type ReadOptions, useApiMutation, useApiQuery } from "./core";
+import { type Namespace, paths, queryKeys, staleTime } from "./keys";
+
+export function usePolicies(namespace: Namespace, options: ReadOptions = {}) {
+  return useApiQuery<PolicyRow[]>(
+    queryKeys.policies(namespace),
+    withQuery(paths.policies, { namespace }),
+    { staleTime: staleTime.list, ...options },
+  );
+}
+
+export function usePolicy(namespace: string, name: string, options: ReadOptions = {}) {
+  return useApiQuery<PolicyDetail>(
+    queryKeys.policy(namespace, name),
+    paths.policy(namespace, name),
+    {
+      staleTime: staleTime.detail,
+      ...options,
+    },
+  );
+}
+
+export function useSchedules(namespace: Namespace, options: ReadOptions = {}) {
+  return useApiQuery<ScheduleRow[]>(
+    queryKeys.schedules(namespace),
+    withQuery(paths.schedules, { namespace }),
+    { staleTime: staleTime.list, ...options },
+  );
+}
+
+export function useRestores(namespace: Namespace, options: ReadOptions = {}) {
+  return useApiQuery<RestoreRow[]>(
+    queryKeys.restores(namespace),
+    withQuery(paths.restores, { namespace }),
+    { staleTime: staleTime.list, ...options },
+  );
+}
+
+export function useRestore(namespace: string, name: string, options: ReadOptions = {}) {
+  return useApiQuery<RestoreDetail>(
+    queryKeys.restore(namespace, name),
+    paths.restore(namespace, name),
+    { staleTime: staleTime.detail, ...options },
+  );
+}
+
+export function useMaintenance(namespace: Namespace, options: ReadOptions = {}) {
+  return useApiQuery<MaintenanceRow[]>(
+    queryKeys.maintenance(namespace),
+    withQuery(paths.maintenance, { namespace }),
+    { staleTime: staleTime.list, ...options },
+  );
+}
+
+export function useReplications(namespace: Namespace, options: ReadOptions = {}) {
+  return useApiQuery<ReplicationsView>(
+    queryKeys.replications(namespace),
+    withQuery(paths.replications, { namespace }),
+    { staleTime: staleTime.list, ...options },
+  );
+}
+
+/** `POST /actions/restore` → 201. The destructive lever is `overwrite`; name it. */
+export function useCreateRestore() {
+  return useApiMutation<ActionReceipt, RestoreBody>({
+    mutationFn: (body, init) => apiPost<ActionReceipt>(paths.actions.restore, body, init),
+    describe: (body) => `Create a restore in ${body.namespace}`,
+    invalidates: (body) => [
+      ["restores"],
+      queryKeys.status(body.namespace),
+      queryKeys.status(undefined),
+    ],
+  });
+}
+
+/** A suspend body's `kind` token (`suspendable.ts`), in the words a sentence uses. */
+function suspendNoun(kind: string): string {
+  return kind.replaceAll("-", " ");
+}
+
+/** `POST /actions/suspend` → 200. Explicit `suspend: true|false`, never a toggle. */
+export function useSuspend() {
+  return useApiMutation<ActionReceipt, SuspendBody>({
+    mutationFn: (body, init) => apiPost<ActionReceipt>(paths.actions.suspend, body, init),
+    // Which list a suspend touches depends on `kind`; a kind this bundle does
+    // not know still invalidates every candidate rather than none.
+    describe: (body) =>
+      `${body.suspend ? "Suspend" : "Resume"} ${suspendNoun(body.kind)} ${
+        body.namespace !== null && body.namespace !== undefined ? `${body.namespace}/` : ""
+      }${body.name}`,
+    invalidates: () => [
+      ["policies"],
+      ["schedules"],
+      ["repositories"],
+      ["replications"],
+      ["graph"],
+      ["status"],
+    ],
+  });
+}
+
+/** `POST /actions/maintenance-run` → 202. */
+export function useMaintenanceRun() {
+  return useApiMutation<ActionReceipt, MaintenanceRunBody>({
+    mutationFn: (body, init) => apiPost<ActionReceipt>(paths.actions.maintenanceRun, body, init),
+    describe: (body) =>
+      `Run ${body.mode} maintenance on ${body.namespace}/${body.name ?? "its repository"}`,
+    invalidates: () => [["maintenance"], ["status"]],
+  });
+}
+
+/** `POST /actions/replication-run` → 202. */
+export function useReplicationRun() {
+  return useApiMutation<ActionReceipt, ReplicationRunBody>({
+    mutationFn: (body, init) => apiPost<ActionReceipt>(paths.actions.replicationRun, body, init),
+    describe: (body) => `Run replication ${body.namespace}/${body.name}`,
+    invalidates: () => [["replications"], ["graph"], ["status"]],
+  });
+}

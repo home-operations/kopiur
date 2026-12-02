@@ -17,11 +17,15 @@ KIND        NAME  NAMESPACE  PHASE  BACKEND  MODE       SUSPENDED  MAINTENANCE  
 Repository  nas   media      Ready  S3       ReadWrite  false      configured   -        -        0
 
 POLICIES
-NAME     NAMESPACE  REPOSITORY      SUSPENDED  LAST-SNAPSHOT  LAST-VERIFIED
-nightly  media      Repository/nas  false      9h ago         -
+NAME     NAMESPACE  REPOSITORY            SUSPENDED  LAST-SNAPSHOT  LAST-VERIFIED
+nightly  media      Repository/media/nas  false      9h ago         -
 …
 IN FLIGHT: 0 snapshot(s), 0 restore(s)
 ```
+
+`IN FLIGHT` counts every Snapshot and Restore that hasn't reached a final phase. That includes a Snapshot stuck in `Deleting`, such as one held by the deletion breaker or a wedged finalizer, and a phase this plugin version doesn't recognise. The console overview counts the same objects.
+
+The `REPOSITORY` column, and the source and destination of a snapshot replication, name a namespaced repository as `Repository/<namespace>/<name>` and a cluster-scoped one as `ClusterRepository/<name>`. This is the same form the console and `doctor` use, so two repositories called `nas` in different namespaces stay distinguishable under `-A`.
 
 `DISCOVERED` is the repository's `status.catalog.discoveredBackupCount`: how many `Snapshot` objects the last catalog scan materialized from snapshots already in the repository. It shows `-` when the repository has never been scanned. When the last scan's `status.catalog.coverage` isn't `Complete`, the coverage follows the count, for example `7836 (partial)`; see [The catalog → keeping the row count bounded](/repositories/#keeping-the-row-count-bounded--the-window-coverage-and-retain).
 
@@ -44,7 +48,7 @@ $ kubectl kopiur doctor -n media
   ok    webhook running
   ok    webhook admission (live dry-run probe)
   ok    repositories ready
-  FAIL  credential secrets present: Repository/nas: secret media/kopia-creds not found
+  FAIL  credential secrets present: Repository/media/nas: secret media/kopia-creds not found
         why: every run against that repository fails without it
         fix: create the Secret in the named namespace (or enable credentialProjection)
   ok    snapshot replications healthy
@@ -69,7 +73,7 @@ Doctor runs as you, so it can only check what your Role-Based Access Control (RB
 **Credential Secrets you may not read.** `credential secrets present` reads each repository's Secrets. If you may not read one, doctor looks at what the controller recorded instead. When the repository is `Ready` for its current spec and the controller recorded the password Secret it connected with (`status.resolvedCredentialVersion`), the check passes and says so:
 
 ```console
-  ok    credential secrets present: Secret media/kopia-creds is not readable by you; the controller connected with it (Repository/nas Ready since 2026-06-11T11:00:00+00:00)
+  ok    credential secrets present: Secret media/kopia-creds is not readable by you; the controller connected with it (Repository/media/nas Ready since 2026-06-11T11:00:00+00:00)
 ```
 
 This covers a Secret only when it is the one the controller's connect loaded. That is the password Secret, and a backend-auth Secret in the namespace the connect ran in: the repository's own namespace for a `Repository`, the password Secret's namespace for a `ClusterRepository`. A `ClusterRepository` backend-auth Secret referenced in a different namespace is not covered.
@@ -106,6 +110,8 @@ $ kubectl kopiur doctor -n media
         fix: run the command in the condition message above (the operator's own diagnosis); the object then continues on its own
 ```
 
+A newer operator can park an object with a condition reason this plugin doesn't know yet. Doctor still reports it, naming the raw reason and telling you to upgrade the plugin, and it uses the severity of the gate whose condition and status match. So an unknown reason on a blocking gate such as `MoverPermitted=False` fails, the same as the console shows it, and an unknown reason on a warning-level gate only warns.
+
 `--stuck-threshold`, default `1h`, governs only the **age**-based verdict, meaning an in-flight Snapshot or Restore that is not blocked but is slow. A Snapshot being deleted is measured from its `deletionTimestamp` rather than its creation, so a routine retention prune of month-old snapshots is never reported as stuck. Only a finalizer that is genuinely wedged is.
 
 :::tip[Failed work is a separate check]
@@ -133,6 +139,8 @@ maintenance nas full run completed at 2026-06-11T12:01:42Z
 ```
 
 `--full` selects the full pass, which compacts and reclaims. The default is the quick pass. `--wait` exits 0 on `Succeeded` and 1 on `Failed`.
+
+`--repository` finds the `Maintenance` the same way the operator does, so it searches every namespace. A `Maintenance` in another namespace counts when its `spec.repository.namespace` names the repository's namespace. If your RBAC doesn't allow listing Maintenances cluster-wide, the plugin searches only `-n`, and a not-found error then warns that a `Maintenance` in another namespace may cover the repository.
 
 ## `replication run`
 
@@ -202,8 +210,8 @@ KIND        NAME  NAMESPACE  PHASE  BACKEND  MODE       SUSPENDED  MAINTENANCE  
 Repository  nas   media      Ready  S3       ReadWrite  false      configured   -        -        0
 
 POLICIES
-NAME     NAMESPACE  REPOSITORY      SUSPENDED  LAST-SNAPSHOT  LAST-VERIFIED
-nightly  media      Repository/nas  false      -              -
+NAME     NAMESPACE  REPOSITORY            SUSPENDED  LAST-SNAPSHOT  LAST-VERIFIED
+nightly  media      Repository/media/nas  false      -              -
 
 SCHEDULES
 NAME     NAMESPACE  SCHEDULE   SUSPENDED  LAST-FIRE  NEXT-FIRE             FAILURES

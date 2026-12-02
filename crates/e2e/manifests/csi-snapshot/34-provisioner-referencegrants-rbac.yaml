@@ -1,6 +1,6 @@
 # Lets the csi-provisioner sidecar read ReferenceGrants, which it needs once
 # the CrossNamespaceVolumeDataSource feature gate is on (kopiur
-# `execution.mode: Central`, tests/central_execution.rs).
+# `execution.mode: Central`, tests/central_execution/).
 #
 # Upstream ships this rule commented out in external-provisioner's
 # `deploy/kubernetes/rbac.yaml`. vendir fetches that file unchanged, so the

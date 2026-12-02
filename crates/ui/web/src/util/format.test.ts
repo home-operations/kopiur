@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   EMPTY_CELL,
+  elapsedSeconds,
   formatTimestamp,
   humanAge,
   humanBytes,
+  humanCount,
   humanDuration,
   relativeTime,
 } from "./format";
@@ -113,8 +115,51 @@ describe("formatTimestamp", () => {
   });
 });
 
+describe("humanCount", () => {
+  it("renders an absent count as the empty cell, never zero", () => {
+    expect(humanCount(null)).toBe(EMPTY_CELL);
+    expect(humanCount(undefined)).toBe(EMPTY_CELL);
+    expect(humanCount(Number.NaN)).toBe(EMPTY_CELL);
+  });
+
+  it("renders zero as a measurement", () => {
+    expect(humanCount(0)).toBe("0");
+  });
+
+  it("groups thousands in the fixed en-US locale", () => {
+    expect(humanCount(12345)).toBe("12,345");
+    expect(humanCount(1234567)).toBe("1,234,567");
+    expect(humanCount(999)).toBe("999");
+  });
+});
+
 describe("EMPTY_CELL", () => {
   it("is the CLI's single placeholder", () => {
     expect(EMPTY_CELL).toBe("-");
+  });
+});
+
+describe("elapsedSeconds", () => {
+  const start = "2026-09-09T01:00:00Z";
+
+  it("is null when either instant is absent", () => {
+    expect(elapsedSeconds(null, start)).toBeNull();
+    expect(elapsedSeconds(start, undefined)).toBeNull();
+    expect(elapsedSeconds(undefined, null)).toBeNull();
+  });
+
+  it("is null when either instant is unparseable", () => {
+    expect(elapsedSeconds("yesterday", start)).toBeNull();
+    expect(elapsedSeconds(start, "soon")).toBeNull();
+  });
+
+  it("is null when the end is before the start (clock skew)", () => {
+    expect(elapsedSeconds(start, "2026-09-09T00:59:59Z")).toBeNull();
+  });
+
+  it("rounds to the nearest whole second", () => {
+    expect(elapsedSeconds(start, "2026-09-09T01:00:59.600Z")).toBe(60);
+    expect(elapsedSeconds(start, "2026-09-09T01:00:10Z")).toBe(10);
+    expect(elapsedSeconds(start, start)).toBe(0);
   });
 });

@@ -1,6 +1,6 @@
 /**
- * Reading `styles.css` as text, for the guards that cannot be written any
- * other way.
+ * Reading `styles.css` (and the partials it imports) as text, for the guards
+ * that cannot be written any other way.
  *
  * Two defects this console has actually shipped are invisible to every other
  * gate: a later `box-shadow` silently eating a focus ring, and a health colour
@@ -14,7 +14,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 /** One declaration block, with where it sits in source order. */
 export interface CssRule {
@@ -24,15 +24,31 @@ export interface CssRule {
   at: number;
 }
 
+/** One `@import "./relative/path.css";` line, alone on its line. */
+const IMPORT = /^@import\s+"([^"]+)";[ \t]*$/gm;
+
 /**
- * The stylesheet off disk.
+ * A stylesheet with every relative `@import` replaced by the imported file's
+ * text, recursively — the order and content Vite bundles.
+ *
+ * Imports are resolved, not skipped: the guards ask "is X declared after Y",
+ * and only the inlined text answers that across partials.
+ */
+function inlineImports(path: string): string {
+  const css = readFileSync(path, "utf8");
+  return css.replace(IMPORT, (_line, rel: string) => inlineImports(join(dirname(path), rel)));
+}
+
+/**
+ * The stylesheet off disk: `styles.css` with its partials (`src/styles/`)
+ * inlined in import order, so every rule the bundle carries is in the text.
  *
  * Read rather than imported: vitest stubs CSS modules to an empty string
  * (`test.css` is off), so `import "./styles.css?raw"` silently yields `""` and
  * every assertion built on it would pass against nothing.
  */
 export function readStyles(): string {
-  return readFileSync(join(process.cwd(), "src/styles.css"), "utf8");
+  return inlineImports(join(process.cwd(), "src/styles.css"));
 }
 
 /** The stylesheet with its comments removed. */

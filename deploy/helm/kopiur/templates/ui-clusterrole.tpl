@@ -9,7 +9,7 @@
 # (only with the read cache on) read the Kopiur kinds and create access reviews.
 # It must never hold `secrets` or `pods/exec`: a ServiceAccount with impersonate
 # AND either of those could read every repository credential in the cluster
-# while appearing to be nobody in particular. `crates/xtask/tests/ui_rbac.rs`
+# while appearing to be nobody in particular. `crates/xtask/tests/ui_rbac/`
 # asserts those absences.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole

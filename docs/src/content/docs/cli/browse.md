@@ -6,7 +6,7 @@ List what is in the catalog, then read a snapshot's **files** without restoring 
 
 ## `snapshots list`
 
-A richer `kubectl get snapshots`. It shows the policy, the origin, the phase, the kopia snapshot ID, real size and file counts from the run's stats, and the start time. Rows are sorted newest first, can be filtered, and `-A` lists across namespaces.
+A richer `kubectl get snapshots`. It shows the policy, the origin, the phase, the kopia snapshot ID, real size and file counts from the run's stats, and the start time. Rows are sorted newest first (snapshots that started in the same second are ordered by name, then namespace), can be filtered, and `-A` lists across namespaces.
 
 ```console
 $ kubectl kopiur snapshots list -n media

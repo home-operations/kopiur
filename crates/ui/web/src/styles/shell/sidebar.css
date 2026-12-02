@@ -1,0 +1,220 @@
+/* ---- skip link: the first focusable element, visible only on focus -------- */
+
+.skip-link {
+  position: fixed;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: 100;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: var(--fg-on-accent);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+  box-shadow: var(--shadow-2);
+  transform: translateY(calc(-100% - var(--space-4)));
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+/* The ring is repeated here, and that is not redundancy. The global
+   `:focus-visible` rule sets `box-shadow`, and so does `.skip-link` above —
+   same specificity, later in the file, so the elevation shadow wins and the
+   FIRST control a keyboard user reaches has no visible focus. Any rule that
+   sets a non-inset `box-shadow` after that global rule owes its own
+   `:focus-visible`; `styles.focus.test.ts` fails the build if one forgets. */
+.skip-link:focus-visible {
+  transform: none;
+  box-shadow: var(--focus-ring), var(--shadow-2);
+}
+
+/* The skip target takes focus programmatically; it needs no ring of its own. */
+.main:focus-visible {
+  box-shadow: none;
+}
+
+/* ---- shell: a sidebar and the page — no header bar ------------------------ */
+
+.shell {
+  display: grid;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+.mobile-bar {
+  display: none;
+}
+
+.sidebar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  height: 100vh;
+  /* No overflow here: the nav scrolls instead, so the user card's panel can
+     open over the page instead of being clipped at the sidebar's edge. The
+     z-index keeps that panel above the page it spills onto. */
+  z-index: 20;
+  padding: 14px 12px;
+  border-right: 1px solid var(--line);
+  background: var(--bg-surface);
+}
+
+.sidebar__brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 2px 6px 12px;
+  color: var(--fg);
+  font-size: 15px;
+  font-weight: var(--weight-bold);
+  text-decoration: none;
+}
+
+.sidebar__mark {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--fg-on-accent);
+}
+
+.sidebar__nav {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin-top: var(--space-1);
+}
+
+.nav-group {
+  display: grid;
+  gap: 2px;
+}
+
+.nav-group__label {
+  padding: 12px 8px 4px;
+  color: var(--fg-muted);
+  font-weight: var(--weight-bold);
+}
+
+.nav-group__rule {
+  width: calc(100% - 12px);
+  margin: var(--space-2) 6px;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+/* A section: chip, name, and — for a kind — its count (with a failed pill
+   when anything fails) and a thin health bar under the name. */
+.nav-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "chip label tally";
+  align-items: center;
+  column-gap: 10px;
+  padding: 6px 8px;
+  border-radius: var(--radius-md);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.nav-item:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.nav-item[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.nav-item:has(.status-bar--nav) {
+  grid-template-areas:
+    "chip label tally"
+    "chip bar bar";
+}
+
+.nav-item__label {
+  grid-area: label;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-item__tally {
+  grid-area: tally;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nav-item__count {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-item[aria-current="page"] .nav-item__count {
+  color: var(--accent-ink);
+}
+
+.health--compact {
+  gap: 2px;
+  padding: 0 6px 0 4px;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+.health--compact svg {
+  width: 11px;
+  height: 11px;
+}
+
+.status-bar--nav {
+  grid-area: bar;
+  gap: 2px;
+  height: 3px;
+  margin-top: 4px;
+}
+
+.status-bar--nav > span {
+  border-radius: 2px;
+}
+
+.nav-item__chip,
+.kind-chip--nav {
+  grid-area: chip;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+}
+
+.nav-item__chip {
+  background: var(--bg-inset);
+  color: var(--fg-muted);
+}
+
+.nav-item__chip svg,
+.kind-chip--nav svg {
+  width: 14px;
+  height: 14px;
+}
+
+.nav-item[aria-current="page"] .nav-item__chip,
+.nav-item[aria-current="page"] .kind-chip--nav {
+  background: transparent;
+  color: var(--accent-ink);
+}

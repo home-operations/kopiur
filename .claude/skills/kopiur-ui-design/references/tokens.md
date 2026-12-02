@@ -1,8 +1,8 @@
 # Tokens
 
 The CSS block below is the **single source** for every colour, size, radius,
-shadow and motion value in the console. `crates/ui/web/src/styles.css` adopts it
-verbatim at the top of the sheet; `scripts/check-contrast.py` parses it. Change a
+shadow and motion value in the console. `crates/ui/web/src/styles/tokens.css` (the first
+partial `styles.css` imports) adopts it verbatim; `scripts/check-contrast.py` parses it. Change a
 value here first, re-run the script, then copy the block.
 
 Rules that shape the block:

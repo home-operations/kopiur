@@ -10,6 +10,8 @@
 //!   * `gen-all  [--check]`  — all of the above (+ dashboards)
 //!   * `check-wiring`        — fail if a CRD field is read by no consumer crate
 //!   * `check-phases`        — fail if a phase branch is non-exhaustive (#359)
+//!   * `check-file-length`   — fail if a source file is over 500 lines or has
+//!     an inline test module (a hard cap; no baseline)
 //!
 //! `--check` generates everything in memory and compares it against the
 //! checked-in files, writing nothing and exiting non-zero on any drift. This is
@@ -23,6 +25,7 @@ fn usage() {
         "usage: cargo xtask <gen-crds|gen-rbac|gen-docs|gen-ui-types|gen-kopia-flags|gen-all> [--check]\n\
                 cargo xtask check-wiring\n\
                 cargo xtask check-phases\n\
+                cargo xtask check-file-length\n\
          \n\
          gen-crds   generate deploy/crds/*.yaml from the kopiur-api CRD types\n\
          gen-rbac   generate deploy/rbac/*.yaml (ClusterRole + Role install modes)\n\
@@ -57,9 +60,27 @@ fn usage() {
          \x20          crates/xtask/phase-allowlist.yaml, each with a reason.\n\
          \x20          Takes no --check: it never writes anything.\n\
          \n\
+         check-file-length\n\
+         \x20          fail if a git-tracked crates/**/*.{{rs,ts,tsx,css}} file is over\n\
+         \x20          500 lines, or a crates/*/src file has an inline\n\
+         \x20          `#[cfg(test)] mod x {{ … }}` body. A hard cap with no\n\
+         \x20          allowlist: split the file by responsibility.\n\
+         \x20          Takes no flags: it never writes anything.\n\
+         \n\
          --check    compare generated output against checked-in files; write\n\
                     nothing and exit non-zero if anything differs (CI drift guard)"
     );
+}
+
+/// Exit with a subcommand's code, or print its error chain and exit 1.
+fn exit_with(r: anyhow::Result<i32>) -> ! {
+    match r {
+        Ok(code) => std::process::exit(code),
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            std::process::exit(1);
+        }
+    }
 }
 
 fn main() {
@@ -75,29 +96,19 @@ fn main() {
 
     match cmd {
         "gen-crds" | "gen-rbac" | "gen-docs" | "gen-ui-types" | "gen-kopia-flags" | "gen-all" => {
-            match xtask::run(cmd, check) {
-                Ok(code) => std::process::exit(code),
-                Err(e) => {
-                    eprintln!("error: {e:#}");
-                    std::process::exit(1);
-                }
-            }
+            exit_with(xtask::run(cmd, check))
         }
         // Not artifact subcommands: no output files, so no --check mode.
-        "check-wiring" => match xtask::wiring::run() {
-            Ok(code) => std::process::exit(code),
-            Err(e) => {
-                eprintln!("error: {e:#}");
-                std::process::exit(1);
+        "check-wiring" => exit_with(xtask::wiring::run()),
+        "check-phases" => exit_with(xtask::phases::run()),
+        "check-file-length" => {
+            if let Some(other) = args.get(1) {
+                eprintln!("error: check-file-length takes no arguments, got '{other}'\n");
+                usage();
+                std::process::exit(2);
             }
-        },
-        "check-phases" => match xtask::phases::run() {
-            Ok(code) => std::process::exit(code),
-            Err(e) => {
-                eprintln!("error: {e:#}");
-                std::process::exit(1);
-            }
-        },
+            exit_with(xtask::file_length::run())
+        }
         "-h" | "--help" | "help" => {
             usage();
             std::process::exit(0);

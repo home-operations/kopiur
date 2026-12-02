@@ -7,6 +7,14 @@ use serde::Serialize;
 
 use super::volsync_types::{ReplicationDestinationSpec, ReplicationSourceSpec};
 
+mod shared;
+pub(crate) use shared::*;
+
+mod restic_backend;
+pub use restic_backend::{
+    BackendScheme, CredCarry, PASSWORD_PLACEHOLDER, backend_from_restic_repository, cred_plan,
+};
+
 /// What happened to one VolSync field. Closed enum.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", tag = "disposition")]
@@ -137,73 +145,31 @@ pub fn translate_source(
         "sources": [ { "pvc": { "name": source_pvc } } ],
     });
 
-    // copyMethod: ALWAYS emit an explicit value in the translated output — never leave
-    // it absent, which would instead pick up kopiur's OWN copyMethod default (which can
-    // change independently of what this VolSync source actually needs; it defaults to
-    // `Snapshot` as of this release). VolSync `Snapshot`/`Clone` map 1:1; VolSync
-    // `Direct`, `None`, and an absent field all mean "read the live PVC" in VolSync, so
-    // they all translate to an explicit kopiur `Direct` — preserving the exact
-    // VolSync-era behavior regardless of kopiur's current default.
-    let raw_copy_method = restic.copy_method.as_deref();
-    let kopiur_method = match raw_copy_method {
-        Some("Snapshot") => "Snapshot",
-        Some("Clone") => "Clone",
-        Some("Direct") | Some("None") | None => "Direct",
-        Some(other) => {
-            t.unmappable(
-                "spec.restic.copyMethod",
-                &format!(
-                    "unknown VolSync copyMethod {other:?}; set to an explicit copyMethod: Direct. \
-                     Change it to Snapshot or Clone if this source needs CSI staging"
-                ),
-            );
-            "Direct"
-        }
-    };
-    policy_spec["copyMethod"] = serde_json::json!(kopiur_method);
-    match raw_copy_method {
-        // Recognized explicit value — a plain field mapping.
-        Some("Snapshot") | Some("Clone") | Some("Direct") | Some("None") => {
-            t.mapped("spec.restic.copyMethod", "SnapshotPolicy.spec.copyMethod");
-        }
-        // Absent — VolSync's implicit live-read default, pinned explicitly so the
-        // translated manifest is immune to kopiur's own copyMethod default changing.
-        None => {
-            t.mapped(
-                "spec.restic.copyMethod (absent; VolSync default is a live read)",
-                "SnapshotPolicy.spec.copyMethod: Direct (set explicitly)",
-            );
-        }
-        // Unknown value — already recorded as Unmappable above.
-        Some(_) => {}
-    }
-    if let Some(class) = &restic.volume_snapshot_class_name {
-        policy_spec["volumeSnapshotClassName"] = serde_json::json!(class);
-        t.mapped(
-            "spec.restic.volumeSnapshotClassName",
-            "SnapshotPolicy.spec.volumeSnapshotClassName",
-        );
-    }
+    const P: &str = "spec.restic";
+    let method = map_copy_method(&mut t, P, restic.copy_method.as_deref());
+    policy_spec["copyMethod"] = serde_json::json!(method);
+    map_volume_snapshot_class(
+        &mut t,
+        P,
+        restic.volume_snapshot_class_name.as_deref(),
+        &mut policy_spec,
+    );
 
     // Retention: restic forget → kopiur GFS. `last` IS keepLatest; `within`
     // has no kopia equivalent.
     if let Some(retain) = &restic.retain {
-        let mut retention = serde_json::Map::new();
-        let mut map = |t: &mut Translation, vs: &str, val: Option<u32>, kopiur: &str| {
-            if let Some(v) = val {
-                retention.insert(kopiur.to_string(), serde_json::json!(v));
-                t.mapped(
-                    &format!("spec.restic.retain.{vs}"),
-                    &format!("SnapshotPolicy.spec.retention.{kopiur}"),
-                );
-            }
-        };
-        map(&mut t, "last", retain.last, "keepLatest");
-        map(&mut t, "hourly", retain.hourly, "keepHourly");
-        map(&mut t, "daily", retain.daily, "keepDaily");
-        map(&mut t, "weekly", retain.weekly, "keepWeekly");
-        map(&mut t, "monthly", retain.monthly, "keepMonthly");
-        map(&mut t, "yearly", retain.yearly, "keepAnnual");
+        let retention = map_retention(
+            &mut t,
+            P,
+            &[
+                ("last", retain.last, "keepLatest"),
+                ("hourly", retain.hourly, "keepHourly"),
+                ("daily", retain.daily, "keepDaily"),
+                ("weekly", retain.weekly, "keepWeekly"),
+                ("monthly", retain.monthly, "keepMonthly"),
+                ("yearly", retain.yearly, "keepAnnual"),
+            ],
+        );
         if let Some(within) = &retain.within {
             t.unmappable(
                 "spec.restic.retain.within",
@@ -213,8 +179,8 @@ pub fn translate_source(
                 ),
             );
         }
-        if !retention.is_empty() {
-            policy_spec["retention"] = serde_json::Value::Object(retention);
+        if let Some(retention) = retention {
+            policy_spec["retention"] = retention;
         }
     }
 
@@ -235,20 +201,13 @@ pub fn translate_source(
             "SnapshotPolicy.spec.mover.cache.storageClassName",
         );
     }
-    if let Some(resources) = &restic.mover_resources {
-        mover.insert("resources".into(), resources.clone());
-        t.mapped(
-            "spec.restic.moverResources",
-            "SnapshotPolicy.spec.mover.resources",
-        );
-    }
-    if let Some(sc) = &restic.mover_security_context {
-        mover.insert("podSecurityContext".into(), sc.clone());
-        t.mapped(
-            "spec.restic.moverSecurityContext",
-            "SnapshotPolicy.spec.mover.podSecurityContext",
-        );
-    }
+    map_mover_pod(
+        &mut t,
+        P,
+        restic.mover_resources.as_ref(),
+        restic.mover_security_context.as_ref(),
+        &mut mover,
+    );
     if !mover.is_empty() {
         policy_spec["mover"] = serde_json::Value::Object(mover);
     }
@@ -267,80 +226,19 @@ pub fn translate_source(
             "kopia has no restic-style repo lock to clear",
         );
     }
-    if restic.mover_service_account.is_some() {
-        t.unmappable(
-            "spec.restic.moverServiceAccount",
-            "kopiur creates its own least-privilege mover ServiceAccount per namespace",
-        );
-    }
-    if restic.custom_ca.is_some() {
-        t.unmappable(
-            "spec.restic.customCA",
-            "set the kopiur Repository's backend tls.caBundleRef (S3) instead",
-        );
-    }
-    if let Some(class) = &restic.storage_class_name {
-        t.unmappable(
-            "spec.restic.storageClassName",
-            &format!(
-                "kopiur stages Snapshot/Clone copies with the source PVC's StorageClass; \
-                 there is no per-policy override (was {class:?})"
-            ),
-        );
-    }
-    if restic.access_modes.is_some() {
-        t.unmappable(
-            "spec.restic.accessModes",
-            "kopiur derives staging access modes from the source PVC",
-        );
-    }
-    if restic.cache_access_modes.is_some() {
-        t.unmappable(
-            "spec.restic.cacheAccessModes",
-            "the kopiur mover cache has no access-mode setting",
-        );
-    }
+    note_mover_service_account(&mut t, P, restic.mover_service_account.is_some());
+    note_shared_unmappables(
+        &mut t,
+        P,
+        SharedKnobs {
+            custom_ca: restic.custom_ca.is_some(),
+            storage_class_name: restic.storage_class_name.as_deref(),
+            access_modes: restic.access_modes.is_some(),
+            cache_access_modes: restic.cache_access_modes.is_some(),
+        },
+    );
 
-    t.objects.push(serde_json::json!({
-        "apiVersion": kopiur_api::consts::API_VERSION,
-        "kind": "SnapshotPolicy",
-        "metadata": { "name": name, "namespace": namespace },
-        "spec": policy_spec,
-    }));
-
-    // --- SnapshotSchedule (cron trigger only) ---
-    match spec.trigger.as_ref() {
-        Some(trigger) if trigger.schedule.is_some() => {
-            let cron = trigger.schedule.clone().expect("checked");
-            t.mapped(
-                "spec.trigger.schedule",
-                "SnapshotSchedule.spec.schedule.cron",
-            );
-            t.objects.push(serde_json::json!({
-                "apiVersion": kopiur_api::consts::API_VERSION,
-                "kind": "SnapshotSchedule",
-                "metadata": { "name": name, "namespace": namespace },
-                "spec": {
-                    "policyRef": { "name": name },
-                    "schedule": { "cron": cron }
-                }
-            }));
-        }
-        Some(trigger) if trigger.manual.is_some() => {
-            t.ignored(
-                "spec.trigger.manual",
-                "manual triggers map to `kubectl kopiur snapshot now --policy <name>`; \
-                 no SnapshotSchedule emitted",
-            );
-        }
-        _ => {
-            t.ignored(
-                "spec.trigger",
-                "no trigger: no SnapshotSchedule emitted (run manually or add one later)",
-            );
-        }
-    }
-
+    emit_policy_and_schedule(&mut t, name, namespace, spec.trigger.as_ref(), policy_spec);
     Ok(t)
 }
 
@@ -358,68 +256,27 @@ pub fn translate_destination(
     })?;
     let mut t = Translation::default();
 
-    let mut source = serde_json::json!({ "fromPolicy": { "name": policy_name } });
-    if let Some(as_of) = &restic.restore_as_of {
-        source["fromPolicy"]["asOf"] = serde_json::json!(as_of);
-        t.mapped(
-            "spec.restic.restoreAsOf",
-            "Restore.spec.source.fromPolicy.asOf",
-        );
-    }
-    if let Some(previous) = restic.previous {
-        source["fromPolicy"]["offset"] = serde_json::json!(previous);
-        t.mapped(
-            "spec.restic.previous",
-            "Restore.spec.source.fromPolicy.offset",
-        );
-    }
-
-    let target = match (&restic.destination_pvc, &restic.capacity) {
-        (Some(existing), _) => {
-            t.mapped(
-                "spec.restic.destinationPVC",
-                "Restore.spec.target.pvcRef.name",
-            );
-            // Provisioning knobs are moot when restoring into an existing PVC.
-            for (field, present) in [
-                ("capacity", restic.capacity.is_some()),
-                ("accessModes", restic.access_modes.is_some()),
-                ("storageClassName", restic.storage_class_name.is_some()),
-            ] {
-                if present {
-                    t.ignored(
-                        &format!("spec.restic.{field}"),
-                        "destinationPVC wins; the restore writes into that existing PVC",
-                    );
-                }
-            }
-            serde_json::json!({ "pvcRef": { "name": existing } })
-        }
-        (None, Some(capacity)) => {
-            let mut pvc = serde_json::json!({
-                "name": format!("{name}-restored"),
-                "capacity": capacity,
-            });
-            t.mapped("spec.restic.capacity", "Restore.spec.target.pvc.capacity");
-            if let Some(modes) = &restic.access_modes {
-                map_access_modes(&mut t, &mut pvc, "spec.restic.accessModes", modes);
-            }
-            if let Some(class) = &restic.storage_class_name {
-                pvc["storageClassName"] = serde_json::json!(class);
-                t.mapped(
-                    "spec.restic.storageClassName",
-                    "Restore.spec.target.pvc.storageClassName",
-                );
-            }
-            serde_json::json!({ "pvc": pvc })
-        }
-        (None, None) => {
-            return Err(format!(
-                "ReplicationDestination {namespace}/{name} has neither destinationPVC nor \
-                 capacity; set one so kopiur knows where to restore"
-            ));
-        }
-    };
+    const P: &str = "spec.restic";
+    let from_policy = map_from_policy(
+        &mut t,
+        P,
+        policy_name,
+        restic.restore_as_of.as_deref(),
+        restic.previous,
+    );
+    let source = serde_json::json!({ "fromPolicy": from_policy });
+    let target = map_restore_target(
+        &mut t,
+        P,
+        name,
+        namespace,
+        TargetKnobs {
+            destination_pvc: restic.destination_pvc.as_deref(),
+            capacity: restic.capacity.as_deref(),
+            access_modes: restic.access_modes.as_deref(),
+            storage_class_name: restic.storage_class_name.as_deref(),
+        },
+    )?;
 
     if let Some(method) = &restic.copy_method {
         t.ignored(
@@ -462,483 +319,5 @@ pub fn translate_destination(
     Ok(t)
 }
 
-/// The placeholder a `--resolve-secrets` password Secret carries. A restic
-/// password CANNOT initialize a kopia repository's encryption — the user must
-/// choose a NEW kopia password; `--apply` refuses to create this value.
-pub const PASSWORD_PLACEHOLDER: &str = "REPLACE_ME-choose-a-new-kopia-password";
-
-/// Which backend a `RESTIC_REPOSITORY` URL maps to. Closed enum — the
-/// credential carry-over below `match`es it exhaustively.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BackendScheme {
-    /// `s3:…`
-    S3,
-    /// `b2:bucket[:prefix]`
-    B2,
-    /// `azure:container[:path]`
-    Azure,
-    /// `gs:bucket[:path]`
-    Gcs,
-    /// A local/absolute path.
-    Filesystem,
-}
-
-/// Parse a `RESTIC_REPOSITORY` URL into a kopiur Backend JSON + its scheme.
-/// Supported: `s3:`/`b2:`/`azure:`/`gs:`/local paths; anything else is an
-/// error naming the scheme. kopia prefixes are LITERAL strings — the kopiur
-/// convention is a trailing slash, normalized here for every scheme.
-pub fn backend_from_restic_repository(
-    url: &str,
-    creds_secret: &str,
-) -> Result<(serde_json::Value, BackendScheme), String> {
-    let prefixify = |p: &str| -> Option<String> {
-        let trimmed = p.trim_matches('/');
-        (!trimmed.is_empty()).then(|| format!("{trimmed}/"))
-    };
-    if let Some(rest) = url.strip_prefix("s3:") {
-        // Forms: s3:https://endpoint/bucket/prefix… or s3:s3.amazonaws.com/bucket/prefix…
-        let (endpoint, path) = if let Some(stripped) = rest
-            .strip_prefix("https://")
-            .or_else(|| rest.strip_prefix("http://"))
-        {
-            let insecure = rest.starts_with("http://");
-            let (host, path) = stripped.split_once('/').ok_or_else(|| {
-                format!("RESTIC_REPOSITORY {url:?}: no bucket after the endpoint")
-            })?;
-            ((host.to_string(), insecure), path)
-        } else {
-            let (host, path) = rest.split_once('/').ok_or_else(|| {
-                format!("RESTIC_REPOSITORY {url:?}: no bucket after the endpoint")
-            })?;
-            ((host.to_string(), false), path)
-        };
-        let (bucket, prefix) = match path.split_once('/') {
-            Some((b, p)) => (b.to_string(), prefixify(p)),
-            None => (path.trim_end_matches('/').to_string(), None),
-        };
-        let mut s3 = serde_json::json!({
-            "bucket": bucket,
-            "endpoint": endpoint.0,
-            "auth": { "secretRef": { "name": creds_secret } }
-        });
-        if let Some(p) = prefix {
-            s3["prefix"] = serde_json::json!(p);
-        }
-        if endpoint.1 {
-            s3["tls"] = serde_json::json!({ "disableTls": true });
-        }
-        Ok((serde_json::json!({ "s3": s3 }), BackendScheme::S3))
-    } else if let Some(rest) = url.strip_prefix("b2:") {
-        let (bucket, prefix) = match rest.split_once(':') {
-            Some((b, p)) => (b.to_string(), prefixify(p)),
-            None => (rest.to_string(), None),
-        };
-        let mut b2 = serde_json::json!({
-            "bucket": bucket,
-            "auth": { "secretRef": { "name": creds_secret } }
-        });
-        if let Some(p) = prefix {
-            b2["prefix"] = serde_json::json!(p);
-        }
-        Ok((serde_json::json!({ "b2": b2 }), BackendScheme::B2))
-    } else if let Some(rest) = url.strip_prefix("azure:") {
-        let (container, prefix) = match rest.split_once(':') {
-            Some((c, p)) => (c.to_string(), prefixify(p)),
-            None => (rest.to_string(), None),
-        };
-        let mut azure = serde_json::json!({
-            "container": container,
-            "auth": { "secretRef": { "name": creds_secret } }
-        });
-        if let Some(p) = prefix {
-            azure["prefix"] = serde_json::json!(p);
-        }
-        Ok((serde_json::json!({ "azure": azure }), BackendScheme::Azure))
-    } else if let Some(rest) = url.strip_prefix("gs:") {
-        let (bucket, prefix) = match rest.split_once(':') {
-            Some((b, p)) => (b.to_string(), prefixify(p)),
-            None => (rest.trim_end_matches('/').to_string(), None),
-        };
-        let mut gcs = serde_json::json!({
-            "bucket": bucket,
-            "auth": { "secretRef": { "name": creds_secret } }
-        });
-        if let Some(p) = prefix {
-            gcs["prefix"] = serde_json::json!(p);
-        }
-        Ok((serde_json::json!({ "gcs": gcs }), BackendScheme::Gcs))
-    } else if url.starts_with('/') {
-        Ok((
-            serde_json::json!({ "filesystem": { "path": url } }),
-            BackendScheme::Filesystem,
-        ))
-    } else {
-        let scheme = url.split(':').next().unwrap_or(url);
-        Err(format!(
-            "RESTIC_REPOSITORY {url:?}: scheme {scheme:?} is not translatable (supported: \
-             s3/b2/azure/gcs/filesystem); write the kopiur Repository by hand"
-        ))
-    }
-}
-
-/// How one restic credential key carries into the kopiur world.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CredCarry {
-    /// Copy the VALUE into the kopiur creds Secret under `to` (kopia's env
-    /// names differ from restic's for several backends).
-    Env {
-        /// The restic Secret key to read.
-        from: &'static str,
-        /// The kopia env key to write.
-        to: &'static str,
-    },
-    /// The VALUE belongs in a backend FIELD, not the Secret.
-    BackendField {
-        /// The restic Secret key to read.
-        from: &'static str,
-        /// JSON pointer into the backend object (e.g. `/azure/storageAccount`).
-        pointer: &'static str,
-    },
-}
-
-/// The credential plan per scheme — what kopiur's OWN mover actually reads
-/// (`crates/mover/src/credentials.rs` / kopia env contract), which is NOT
-/// restic's env surface for B2/Azure/GCS.
-pub fn cred_plan(scheme: BackendScheme) -> Vec<CredCarry> {
-    match scheme {
-        BackendScheme::S3 => vec![
-            CredCarry::Env {
-                from: "AWS_ACCESS_KEY_ID",
-                to: "AWS_ACCESS_KEY_ID",
-            },
-            CredCarry::Env {
-                from: "AWS_SECRET_ACCESS_KEY",
-                to: "AWS_SECRET_ACCESS_KEY",
-            },
-            CredCarry::Env {
-                from: "AWS_SESSION_TOKEN",
-                to: "AWS_SESSION_TOKEN",
-            },
-            // kopia takes the region as a backend field, not this env var.
-            CredCarry::BackendField {
-                from: "AWS_DEFAULT_REGION",
-                pointer: "/s3/region",
-            },
-        ],
-        BackendScheme::B2 => vec![
-            // restic names vs kopia names differ.
-            CredCarry::Env {
-                from: "B2_ACCOUNT_ID",
-                to: "B2_KEY_ID",
-            },
-            CredCarry::Env {
-                from: "B2_ACCOUNT_KEY",
-                to: "B2_KEY",
-            },
-        ],
-        BackendScheme::Azure => vec![
-            CredCarry::Env {
-                from: "AZURE_ACCOUNT_KEY",
-                to: "AZURE_STORAGE_KEY",
-            },
-            // kopia takes the account NAME as a backend field.
-            CredCarry::BackendField {
-                from: "AZURE_ACCOUNT_NAME",
-                pointer: "/azure/storageAccount",
-            },
-        ],
-        // GCS has no carry: restic's GOOGLE_APPLICATION_CREDENTIALS is a file
-        // PATH inside the VolSync pod; kopiur needs the JSON CONTENT under
-        // KOPIA_GCS_CREDENTIALS. Surfaced as an Unmappable note by the caller.
-        BackendScheme::Gcs => vec![],
-        BackendScheme::Filesystem => vec![],
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn source_spec(v: serde_json::Value) -> ReplicationSourceSpec {
-        serde_json::from_value(v).unwrap()
-    }
-
-    fn repo_ref() -> serde_json::Value {
-        serde_json::json!({ "kind": "Repository", "name": "migrated" })
-    }
-
-    #[test]
-    fn full_source_translates_with_complete_accounting() {
-        let spec = source_spec(serde_json::json!({
-            "sourcePVC": "data",
-            "trigger": { "schedule": "0 3 * * *" },
-            "restic": {
-                "repository": "restic-secret",
-                "copyMethod": "Snapshot",
-                "volumeSnapshotClassName": "csi-snapclass",
-                "retain": { "hourly": 6, "daily": 7, "weekly": 4, "monthly": 6, "yearly": 1, "last": 3, "within": "3d" },
-                "cacheCapacity": "2Gi",
-                "moverResources": { "limits": { "memory": "1Gi" } },
-                "pruneIntervalDays": 7,
-                "moverServiceAccount": "custom-sa"
-            }
-        }));
-        let t = translate_source("app", "media", &spec, &repo_ref()).unwrap();
-
-        // Two objects: policy + schedule.
-        assert_eq!(t.objects.len(), 2);
-        let policy = &t.objects[0];
-        assert_eq!(policy["kind"], "SnapshotPolicy");
-        assert_eq!(policy["spec"]["sources"][0]["pvc"]["name"], "data");
-        assert_eq!(policy["spec"]["copyMethod"], "Snapshot");
-        assert_eq!(policy["spec"]["volumeSnapshotClassName"], "csi-snapclass");
-        assert_eq!(policy["spec"]["retention"]["keepLatest"], 3);
-        assert_eq!(policy["spec"]["retention"]["keepHourly"], 6);
-        assert_eq!(policy["spec"]["retention"]["keepAnnual"], 1);
-        assert_eq!(policy["spec"]["mover"]["cache"]["capacity"], "2Gi");
-        assert_eq!(
-            policy["spec"]["mover"]["resources"]["limits"]["memory"],
-            "1Gi"
-        );
-        let schedule = &t.objects[1];
-        assert_eq!(schedule["kind"], "SnapshotSchedule");
-        assert_eq!(schedule["spec"]["schedule"]["cron"], "0 3 * * *");
-        assert_eq!(schedule["spec"]["policyRef"]["name"], "app");
-
-        // Accounting: within is unmappable, prune ignored, SA unmappable.
-        assert!(t.has_unmappable);
-        let note = |field: &str| {
-            t.notes
-                .iter()
-                .find(|n| n.field == field)
-                .unwrap_or_else(|| panic!("no note for {field}: {:?}", t.notes))
-        };
-        assert!(matches!(
-            note("spec.restic.retain.within").disposition,
-            Disposition::Unmappable { .. }
-        ));
-        assert!(matches!(
-            note("spec.restic.pruneIntervalDays").disposition,
-            Disposition::Ignored { .. }
-        ));
-        assert!(matches!(
-            note("spec.restic.moverServiceAccount").disposition,
-            Disposition::Unmappable { .. }
-        ));
-        assert!(matches!(
-            note("spec.restic.retain.last").disposition,
-            Disposition::Mapped { .. }
-        ));
-        // The emitted policy parses as the REAL kopiur type (admission shape).
-        let spec_typed: kopiur_api::SnapshotPolicySpec =
-            serde_json::from_value(policy["spec"].clone()).expect("valid SnapshotPolicySpec");
-        assert_eq!(spec_typed.sources.len(), 1);
-    }
-
-    #[test]
-    fn absent_copy_method_translates_to_explicit_direct() {
-        // A VolSync ReplicationSource with no spec.restic.copyMethod at all defaults to a
-        // live read in VolSync — the translated SnapshotPolicy must pin that as an
-        // EXPLICIT `copyMethod: Direct`, never leave the field absent (which would
-        // instead pick up kopiur's own copyMethod default, currently Snapshot).
-        let spec = source_spec(serde_json::json!({
-            "sourcePVC": "data",
-            "restic": { "repository": "restic-secret" }
-        }));
-        let t = translate_source("app", "media", &spec, &repo_ref()).unwrap();
-        let policy = &t.objects[0];
-        assert_eq!(policy["spec"]["copyMethod"], "Direct");
-        assert!(!t.has_unmappable);
-        let note = t
-            .notes
-            .iter()
-            .find(|n| n.field.starts_with("spec.restic.copyMethod"))
-            .unwrap_or_else(|| panic!("no copyMethod note: {:?}", t.notes));
-        assert!(matches!(note.disposition, Disposition::Mapped { .. }));
-    }
-
-    #[test]
-    fn unknown_copy_method_translates_to_explicit_direct_and_is_unmappable() {
-        // An unrecognized copyMethod string still must not leave the field absent —
-        // it falls back to an explicit Direct, and the accounting message must not lie
-        // about "defaulting to kopiur's Direct" (kopiur's default is Snapshot now).
-        let spec = source_spec(serde_json::json!({
-            "sourcePVC": "data",
-            "restic": { "repository": "restic-secret", "copyMethod": "Wat" }
-        }));
-        let t = translate_source("app", "media", &spec, &repo_ref()).unwrap();
-        let policy = &t.objects[0];
-        assert_eq!(policy["spec"]["copyMethod"], "Direct");
-        assert!(t.has_unmappable);
-        let note = t
-            .notes
-            .iter()
-            .find(|n| n.field == "spec.restic.copyMethod")
-            .expect("copyMethod note");
-        match &note.disposition {
-            Disposition::Unmappable { reason } => {
-                assert!(reason.contains("explicit"), "{reason}");
-                assert!(
-                    !reason.contains("defaulting to kopiur's Direct"),
-                    "message must not claim kopiur defaults to Direct: {reason}"
-                );
-            }
-            other => panic!("expected Unmappable, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn non_restic_source_is_an_explicit_error() {
-        let spec = source_spec(serde_json::json!({ "sourcePVC": "data" }));
-        let err = translate_source("app", "media", &spec, &repo_ref()).unwrap_err();
-        assert!(err.contains("non-restic mover"), "{err}");
-    }
-
-    #[test]
-    fn destination_maps_to_deploy_or_restore() {
-        let spec: ReplicationDestinationSpec = serde_json::from_value(serde_json::json!({
-            "trigger": { "manual": "once" },
-            "restic": {
-                "repository": "restic-secret",
-                "destinationPVC": "data",
-                "restoreAsOf": "2026-06-01T00:00:00Z",
-                "previous": 1
-            }
-        }))
-        .unwrap();
-        let t = translate_destination("app-dst", "media", &spec, "app").unwrap();
-        let restore = &t.objects[0];
-        assert_eq!(restore["kind"], "Restore");
-        assert_eq!(restore["spec"]["source"]["fromPolicy"]["name"], "app");
-        assert_eq!(
-            restore["spec"]["source"]["fromPolicy"]["asOf"],
-            "2026-06-01T00:00:00Z"
-        );
-        assert_eq!(restore["spec"]["source"]["fromPolicy"]["offset"], 1);
-        assert_eq!(restore["spec"]["target"]["pvcRef"]["name"], "data");
-        assert_eq!(restore["spec"]["policy"]["onMissingSnapshot"], "Continue");
-        // Real type round-trip.
-        let _typed: kopiur_api::RestoreSpec =
-            serde_json::from_value(restore["spec"].clone()).expect("valid RestoreSpec");
-    }
-
-    #[test]
-    fn restic_repository_urls_parse_into_backends() {
-        let (backend, scheme) =
-            backend_from_restic_repository("s3:https://minio.local:9000/bucket/pre/fix", "creds")
-                .unwrap();
-        assert_eq!(scheme, BackendScheme::S3);
-        assert_eq!(backend["s3"]["bucket"], "bucket");
-        assert_eq!(backend["s3"]["endpoint"], "minio.local:9000");
-        assert_eq!(backend["s3"]["prefix"], "pre/fix/");
-
-        // Trailing slash on the prefix must not double up.
-        let (backend, _) =
-            backend_from_restic_repository("s3:https://e/bucket/pre/", "creds").unwrap();
-        assert_eq!(backend["s3"]["prefix"], "pre/");
-
-        let (backend, _) =
-            backend_from_restic_repository("s3:s3.amazonaws.com/just-bucket", "creds").unwrap();
-        assert_eq!(backend["s3"]["bucket"], "just-bucket");
-        assert!(backend["s3"].get("prefix").is_none());
-
-        // b2: prefix normalized to the kopiur trailing-slash convention;
-        // a trailing colon is an empty prefix, not part of the bucket.
-        let (backend, scheme) = backend_from_restic_repository("b2:bkt:pre", "creds").unwrap();
-        assert_eq!(scheme, BackendScheme::B2);
-        assert_eq!(backend["b2"]["bucket"], "bkt");
-        assert_eq!(backend["b2"]["prefix"], "pre/");
-        let (backend, _) = backend_from_restic_repository("b2:bkt:", "creds").unwrap();
-        assert_eq!(backend["b2"]["bucket"], "bkt");
-        assert!(backend["b2"].get("prefix").is_none());
-
-        // azure/gs paths land in prefix instead of being dropped.
-        let (backend, _) =
-            backend_from_restic_repository("azure:cont:/some/path", "creds").unwrap();
-        assert_eq!(backend["azure"]["container"], "cont");
-        assert_eq!(backend["azure"]["prefix"], "some/path/");
-        let (backend, _) = backend_from_restic_repository("gs:bkt:/p", "creds").unwrap();
-        assert_eq!(backend["gcs"]["bucket"], "bkt");
-        assert_eq!(backend["gcs"]["prefix"], "p/");
-
-        let (backend, scheme) = backend_from_restic_repository("/mnt/repo", "creds").unwrap();
-        assert_eq!(scheme, BackendScheme::Filesystem);
-        assert_eq!(backend["filesystem"]["path"], "/mnt/repo");
-
-        let err = backend_from_restic_repository("sftp:user@host:/x", "creds").unwrap_err();
-        assert!(err.contains("not translatable"), "{err}");
-        assert!(err.contains("by hand"), "{err}");
-    }
-
-    #[test]
-    fn cred_plans_use_kopias_env_names_not_restics() {
-        // The kopiur mover reads kopia's env surface (B2_KEY_ID/B2_KEY,
-        // AZURE_STORAGE_KEY, region/storageAccount as backend FIELDS) — NOT
-        // restic's names. Carrying restic names verbatim produces inert vars.
-        let b2 = cred_plan(BackendScheme::B2);
-        assert!(b2.contains(&CredCarry::Env {
-            from: "B2_ACCOUNT_ID",
-            to: "B2_KEY_ID"
-        }));
-        assert!(b2.contains(&CredCarry::Env {
-            from: "B2_ACCOUNT_KEY",
-            to: "B2_KEY"
-        }));
-        let azure = cred_plan(BackendScheme::Azure);
-        assert!(azure.contains(&CredCarry::Env {
-            from: "AZURE_ACCOUNT_KEY",
-            to: "AZURE_STORAGE_KEY"
-        }));
-        assert!(azure.contains(&CredCarry::BackendField {
-            from: "AZURE_ACCOUNT_NAME",
-            pointer: "/azure/storageAccount"
-        }));
-        let s3 = cred_plan(BackendScheme::S3);
-        assert!(s3.contains(&CredCarry::BackendField {
-            from: "AWS_DEFAULT_REGION",
-            pointer: "/s3/region"
-        }));
-        assert!(s3.contains(&CredCarry::Env {
-            from: "AWS_SESSION_TOKEN",
-            to: "AWS_SESSION_TOKEN"
-        }));
-        // GCS: no carry (file PATH vs JSON CONTENT mismatch — caller notes it).
-        assert!(cred_plan(BackendScheme::Gcs).is_empty());
-    }
-
-    #[test]
-    fn map_access_modes_refuses_non_canonical_values() {
-        // kopiur's CRD schema is a closed enum: passing a bogus VolSync mode
-        // through would only fail later, at `kubectl apply` — refuse it up front
-        // as Unmappable (drives --strict) and omit accessModes entirely.
-        let mut t = Translation::default();
-        let mut pvc = serde_json::json!({ "name": "x" });
-        map_access_modes(
-            &mut t,
-            &mut pvc,
-            "spec.restic.accessModes",
-            &["ReadWriteOnce".into(), "ReadWriteOnze".into()],
-        );
-        assert!(pvc.get("accessModes").is_none(), "{pvc}");
-        assert!(t.has_unmappable);
-        let note = t
-            .notes
-            .iter()
-            .find(|n| n.field == "spec.restic.accessModes")
-            .expect("a note for the refused field");
-        let rendered = serde_json::to_string(note).unwrap();
-        assert!(rendered.contains("ReadWriteOnze"), "{rendered}");
-        assert!(rendered.contains("ReadWriteOncePod"), "{rendered}");
-
-        // A canonical list passes straight through.
-        let mut t = Translation::default();
-        map_access_modes(
-            &mut t,
-            &mut pvc,
-            "spec.restic.accessModes",
-            &["ReadOnlyMany".into()],
-        );
-        assert_eq!(pvc["accessModes"], serde_json::json!(["ReadOnlyMany"]));
-        assert!(!t.has_unmappable);
-    }
-}
+mod tests;

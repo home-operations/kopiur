@@ -2,7 +2,6 @@ use super::*;
 use k8s_openapi::api::core::v1::{
     Affinity, PodSecurityContext, ResourceRequirements, SecurityContext, Toleration,
 };
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelector;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -258,54 +257,6 @@ pub struct MoverDefaults {
 /// their pods self-GC instead of lingering (ADR-0005 §12).
 pub const DEFAULT_JOB_TTL_SECONDS: i64 = 3600;
 
-/// Per-side throttle overrides for a `kopia snapshot migrate` run, which reads
-/// from a SOURCE repository and writes into a DESTINATION repository under two
-/// separate kopia connections.
-///
-/// `snapshot migrate` has **no speed flags of its own** — the only lever is
-/// `kopia repository throttle set` on each side's connection (kopia persists the
-/// limits in that connection's client config, and the migrate honors them when it
-/// reopens it). So a cap here is expressed per side, and each side overrides
-/// **that side's repository's** `moverDefaults.throttle` field by field: a field
-/// set here wins, a field left unset falls back to the repository default, and
-/// all four [`Throttle`] knobs are available on each side independently.
-///
-/// Not `Copy` (neither is [`Throttle`]).
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct MigrateThrottle {
-    /// Caps for the SOURCE (read) side, overriding the source repository's
-    /// `moverDefaults.throttle` field by field. Applied with `repository
-    /// throttle set` on the migrate's read-only source connection — accepted
-    /// there, so a read-only source is throttled like any other.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source: Option<Throttle>,
-    /// Caps for the DESTINATION (write) side, overriding the destination
-    /// repository's `moverDefaults.throttle` field by field. Applied with
-    /// `repository throttle set` on the destination connection the migrate
-    /// writes through.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub destination: Option<Throttle>,
-}
-
-/// Repository-wide throttling for a mover's kopia connection; each `None` leaves kopia's current limit.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct Throttle {
-    /// Cap upload throughput in bytes/sec (`--upload-bytes-per-second`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub upload_bytes_per_second: Option<i64>,
-    /// Cap download throughput in bytes/sec (`--download-bytes-per-second`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub download_bytes_per_second: Option<i64>,
-    /// Cap read/list ops/sec (`--read-requests-per-second`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub read_ops_per_second: Option<i64>,
-    /// Cap write ops/sec (`--write-requests-per-second`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub write_ops_per_second: Option<i64>,
-}
-
 /// The fully-resolved mover configuration for a single run, after the 3-layer
 /// field-wise merge `hardened ⊂ repo.moverDefaults ⊂ recipe.mover` (ADR-0004 §1/§2).
 /// `security_context` is ALWAYS present (the hardened base guarantees it); the rest are
@@ -468,49 +419,4 @@ impl ResolvedMover {
             effect,
         )
     }
-}
-
-/// Selects workload pods by label.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct PodSelector {
-    /// Label selector matching the workload pod(s) to read context/hooks from.
-    pub pod_selector: LabelSelector,
-    /// Which container within the matched pod; absent uses the first/only container.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub container: Option<String>,
-}
-
-/// Where the mover copies its security context from instead of an explicit context.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub enum InheritSecurityContextFrom {
-    /// Inherit from workload pod(s) matched by an explicit label selector (backup or restore).
-    WorkloadSelector(PodSelector),
-    /// Backup sources only: auto-derive the workload from the PVC this snapshot backs up.
-    PvcConsumer(PvcConsumerInherit),
-    /// Restores only: inherit the identity RECORDED on the backup itself
-    /// (`Snapshot.status.recorded`, decoded from the `kopiur-meta` kopia tag) —
-    /// uid/gid/fsGroup the backup mover actually ran as. Needs no live workload
-    /// pod, so it works on a rebuilt cluster and with `target.populator`.
-    /// Rejected at admission on SnapshotPolicy/Maintenance (backups read the
-    /// live workload; maintenance has no snapshot). Write it as `snapshot: {}`
-    /// (an empty sub-object) — a bare `snapshot:` is null and rejected.
-    Snapshot(SnapshotInherit),
-}
-
-/// Tuning for [`InheritSecurityContextFrom::Snapshot`]. Empty today; a
-/// sub-object (like [`PopulatorTarget`](crate::restore::PopulatorTarget)) so
-/// future knobs slot in without API breakage.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct SnapshotInherit {}
-
-/// Tuning for [`InheritSecurityContextFrom::PvcConsumer`].
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct PvcConsumerInherit {
-    /// Which container within the matched consumer pod to inherit from; absent uses the first/only.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub container: Option<String>,
 }

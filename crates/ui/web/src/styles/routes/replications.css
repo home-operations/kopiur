@@ -1,0 +1,32 @@
+/* ---- replication ledger --------------------------------------------------- */
+
+.replication-table__route,
+.replication-table__schedule {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.replication-table__object {
+  min-width: 10rem;
+}
+
+/* Source, arrow and destination on one wrapping line rather than three, so a
+   route reads as a route and the arrow never sits alone. */
+.replication-table__hops {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.replication-table__schedule .mono {
+  white-space: nowrap;
+}
+
+.replication-table__run {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}

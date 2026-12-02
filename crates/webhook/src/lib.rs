@@ -13,5 +13,7 @@ pub mod replication_overlap;
 pub mod routes;
 pub mod secctx;
 pub mod tenancy;
+#[cfg(test)]
+pub(crate) mod test_support;
 
 pub use routes::{AppState, app};

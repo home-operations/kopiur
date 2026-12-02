@@ -73,7 +73,7 @@ kopiur's `groupBy: VolumeGroupSnapshot` path is testable in kind at all.
 
 ## Cross-namespace data sources
 
-`tests/central_execution.rs` restores a `VolumeSnapshot` into a PVC in another
+`tests/central_execution/` restores a `VolumeSnapshot` into a PVC in another
 namespace (kopiur `execution.mode: Central`). That is the alpha
 `CrossNamespaceVolumeDataSource` feature, and it needs all of:
 

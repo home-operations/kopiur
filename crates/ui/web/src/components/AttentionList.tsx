@@ -93,8 +93,8 @@ function Problems({ problems }: { problems: readonly AttentionProblem[] }) {
         <div key={problem.what} className="attention-row__problem">
           <p className="attention-row__what">{problem.what}</p>
           {problem.fix !== undefined ? (
-            <p className="finding__fix">
-              <span className="finding__fix-label">Fix</span>
+            <p className="fix-plate">
+              <span className="fix-plate__label">Fix</span>
               <span>{problem.fix}</span>
             </p>
           ) : null}

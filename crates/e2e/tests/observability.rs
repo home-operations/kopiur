@@ -99,7 +99,7 @@ async fn operator_binaries_emit_logs() {
 /// Sum every series of the client-side kube request counter, optionally
 /// filtered to samples whose label set contains all of `labels`. Test-local
 /// Prometheus-text parsing, same pattern as
-/// `steady_state.rs::reconciliations_by_kind` / `repo_breaker.rs::metric_sum`.
+/// `steady_state.rs::reconciliations_by_kind` / `repo_breaker/main.rs::metric_sum`.
 fn kube_client_requests_sum(text: &str, labels: &[(&str, &str)]) -> Option<f64> {
     let mut sum = None;
     for line in text.lines() {

@@ -4,7 +4,7 @@ title: "Watches & reconcile triggers"
 
 How a change to _anything a CR depends on_ turns into a reconcile of that CR —
 and how a terminally-failed object un-sticks. The implementation lives in
-`crates/controller/src/watch.rs` (mappers) and `crates/controller/src/lib.rs::run`
+`crates/controller/src/watch/` (mappers) and `crates/controller/src/lib.rs::run`
 (wiring); the terminal gate is `crates/controller/src/io/apply.rs::terminal_gate_holds`.
 
 ## Why referent watches exist
@@ -24,7 +24,7 @@ answers "which referrers care about this referent event?". Two rules:
 
 1. **Scan a shared reflector `Store`, never `Api::list`.** Every mapper reads the
    referrer controller's own store (shared via `Controller::store()`) and does one
-   in-memory pass (`select()` in `watch.rs`). A per-event API list would hammer the
+   in-memory pass (`select()` in `watch/predicates.rs`). A per-event API list would hammer the
    API server on every Secret change in the cluster; the store scan is free, and a
    non-matching event (most Secrets) maps to the empty set.
 2. **Matching is pure and unit-tested.** The predicates
@@ -63,7 +63,7 @@ Keying on generation alone is the historical bug this design fixes: a Secret
 content edit bumps neither generation nor any spec field, so a _fixed_ password
 would never reopen the gate. With (2), the Secret watch fires, the gate sees a new
 `resourceVersion`, and the repository retries immediately. The e2e guard is
-`fixed_credential_secret_unsticks_failed_repository` (`crates/e2e/tests/repository_lifecycle.rs`).
+`fixed_credential_secret_unsticks_failed_repository` (`crates/e2e/tests/repository_lifecycle/`).
 
 ## Status-write discipline (don't self-trigger)
 
@@ -95,7 +95,7 @@ that, plus its own outputs (`kopiaSnapshotID`, `lastReplicated`, `logTail`). The
 **controller** then heals the _derived_ status in a FOLLOW-UP reconcile: the
 kstatus trio (`Ready`/`Reconciling`/`Stalled`) and `status.hooks.*`. The terminal
 gate's self-check keys on the distinctive healed condition, not the phase,
-precisely because the phase lands first (`restore.rs::kstatus_settled_for`). The
+precisely because the phase lands first (`restore/plan/status.rs::kstatus_settled_for`). The
 same split applies to controller-driven kinds whose Ready heal is a separate
 write from their primary bookkeeping (`Maintenance::set_ready_if_changed`).
 
@@ -120,11 +120,11 @@ field itself. In e2e use `common::wait_ready` (or `wait_condition(.., "Ready",
 "True")`) before asserting any kstatus condition or `hooks.*` (the
 `kopiur_resource_phase` gauge is the exception — it observes `status.phase`
 directly, not a healed field, so it needs no such wait). The guards live in
-`restore.rs::restore_completed_reports_kstatus_ready`,
-`hooks.rs::http_request_post_hook_hits_in_cluster_receiver`,
-`lifecycle.rs::metrics_reflect_backup_lifecycle` /
-`maintenance_claims_lease`, and
-`replication.rs::repository_replication_mirrors_to_second_filesystem_repo`.
+`restore/job_shape_and_status.rs::restore_completed_reports_kstatus_ready`,
+`hooks/http_hooks.rs::http_request_post_hook_hits_in_cluster_receiver`,
+`lifecycle/metrics.rs::metrics_reflect_backup_lifecycle`,
+`lifecycle/maintenance.rs::maintenance_claims_lease`, and
+`replication/mirroring.rs::repository_replication_mirrors_to_second_filesystem_repo`.
 
 ## Memory footprint
 
@@ -196,7 +196,7 @@ uncapped, and both cost **zero** API calls while uncapped:
   and a run must satisfy both. Counting is one label-selector LIST on
   `kopiur.home-operations.com/repo-pool` per gated reconcile, short-circuited
   entirely when neither cap is set, and scoped to the install's watch scope like
-  every other reconcile-time list (`crates/controller/src/pool.rs`).
+  every other reconcile-time list (`crates/controller/src/pool/observe.rs`).
 
 Observe it: `kopiur_process_resident_memory_bytes` (an observable gauge sampled from
 `/proc/self/statm` at scrape time) exposes the controller's RSS on `/metrics` and
@@ -250,7 +250,7 @@ election Lease logged `transitions=80`). The defenses, layered:
 
 The axum accept loop needed no change: axum 0.8 already sleeps 1s and retries on
 `EMFILE` (exactly the cadence the incident logs showed) and recovers once fds free.
-Regression guards: hermetic tests across `config.rs`/`error.rs`/`io/tests.rs`/
+Regression guards: hermetic tests across `config.rs`/`error.rs`/`io/tests/`/
 `leader.rs`/`startup.rs`, plus the `apiserver_flap` e2e shard (kills the kind
 apiserver under a seeded fleet; asserts no EMFILE, bounded restarts/lease
 transitions, and post-recovery convergence).

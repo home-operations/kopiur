@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { DirEntryView, DirListing, Problem, SessionInfo } from "../../api/types";
+import type { DirEntryView, Problem, SessionInfo } from "../../api/types";
 import {
   breadcrumbs,
   browseOffsetParam,
@@ -11,7 +11,6 @@ import {
   entryAction,
   entryKindLabel,
   isDirectory,
-  pageWindow,
   parseSnapshotParam,
   sessionExpiry,
   validateBrowsePath,
@@ -44,18 +43,6 @@ function problem(type: string, status: number): Problem {
     fix: "f",
     instance: null,
     kubeReason: null,
-  };
-}
-
-function listing(over: Partial<DirListing> = {}): DirListing {
-  return {
-    path: "",
-    entries: [entry()],
-    total: 1,
-    offset: 0,
-    limit: 500,
-    session: SESSION,
-    ...over,
   };
 }
 
@@ -232,49 +219,6 @@ describe("breadcrumbs", () => {
       { label: "var", path: "var" },
       { label: "log", path: "var/log" },
     ]);
-  });
-});
-
-describe("pageWindow", () => {
-  it("describes the first page of a directory with more to come", () => {
-    expect(pageWindow(listing({ entries: [entry(), entry()], total: 1200, limit: 500 }))).toEqual({
-      first: 1,
-      last: 2,
-      total: 1200,
-      previousOffset: null,
-      nextOffset: 2,
-    });
-  });
-
-  it("steps by what arrived, not by the limit that was asked for", () => {
-    // The server clamps `limit` to MAX_TREE_LIMIT, so stepping by the request
-    // could skip entries that were never shown.
-    const window = pageWindow(
-      listing({ entries: [entry(), entry(), entry()], total: 10, offset: 4, limit: 9000 }),
-    );
-    expect(window.nextOffset).toBe(7);
-    expect(window.first).toBe(5);
-    expect(window.last).toBe(7);
-  });
-
-  it("offers no next page once the window reaches the total", () => {
-    expect(
-      pageWindow(listing({ entries: [entry(), entry()], total: 2, offset: 0 })).nextOffset,
-    ).toBeNull();
-  });
-
-  it("reads an offset past the end as an empty page, not as a failure", () => {
-    expect(pageWindow(listing({ entries: [], total: 3, offset: 900, limit: 500 }))).toEqual({
-      first: 0,
-      last: 0,
-      total: 3,
-      previousOffset: 400,
-      nextOffset: null,
-    });
-  });
-
-  it("clamps the previous offset to the start", () => {
-    expect(pageWindow(listing({ offset: 10, limit: 500 })).previousOffset).toBe(0);
   });
 });
 

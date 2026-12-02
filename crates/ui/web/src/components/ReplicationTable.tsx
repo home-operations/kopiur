@@ -5,19 +5,18 @@ import { useReplicationRun } from "../api/hooks";
 import { lagSeries, lagShare } from "../charts/lag";
 import { ActionButton } from "./ActionButton";
 import { ColumnLedger } from "./ColumnLedger";
+import { ObjectCell } from "./ObjectCell";
 import { HealthBadge } from "./HealthBadge";
 import {
   type ReplicationRow,
   lastRunSummary,
   replicationHealth,
-  replicationLag,
   replicationStateLabel,
 } from "./replication";
 import { NotReported } from "./NotReported";
-import { KindChip, KindName } from "./KindMark";
+import { RelativeTime } from "./RelativeTime";
 import { KIND_META } from "./kind";
 import { useCapabilityReason } from "./useCapabilityReason";
-import { InspectLink } from "./InspectLink";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
 import { REPLICATION_COLUMNS, type ReplicationColumn } from "./listColumns";
 import { healthLamp, healthRank } from "./health";
@@ -94,27 +93,13 @@ function replicationCell(
   switch (id) {
     case "replication":
       return (
-        <div className="table__object">
-          <KindChip kind={replicationKind(row)} size="sm" />
-          <div className="replication-table__object">
-            <span className="label-strip">
-              <KindName kind={replicationKind(row)} />
-              <span className="label-strip__name">
-                <InspectLink
-                  className="row-link"
-                  target={{
-                    kind: replicationKind(row),
-                    namespace: row.namespace,
-                    name: row.name,
-                  }}
-                >
-                  {row.name}
-                </InspectLink>
-              </span>
-            </span>
-            <span className="replication-table__namespace mono">{row.namespace}</span>
-          </div>
-        </div>
+        <ObjectCell
+          kind={replicationKind(row)}
+          name={row.name}
+          namespace={row.namespace}
+          showKindName
+          className="replication-table__object"
+        />
       );
     case "state":
       return (
@@ -128,7 +113,7 @@ function replicationCell(
         <div className="replication-table__route">
           <span className="replication-table__hops">
             <span className="mono">{row.source}</span>
-            <span className="replication-table__arrow" aria-hidden="true">
+            <span className="table__arrow" aria-hidden="true">
               →
             </span>
             <span className="mono">
@@ -136,7 +121,7 @@ function replicationCell(
               <span className="visually-hidden"> (destination)</span>
             </span>
           </span>
-          <span className="replication-table__note">
+          <span className="table__note">
             {row.destinationIsRepository
               ? "snapshots copied into another repository"
               : "blobs synced to a bare backend"}
@@ -151,7 +136,7 @@ function replicationCell(
       return (
         <div className="replication-table__schedule">
           <span className="mono">{row.cron}</span>
-          <span className="replication-table__note">
+          <span className="table__note">
             next run{" "}
             {row.destinationIsRepository ? (
               <NotReported reason="SnapshotReplication reports no next-run time; see the cron." />
@@ -179,14 +164,16 @@ function replicationCell(
  * has no bar — there is no age to draw.
  */
 function Lag({ at, now, max }: { at: string | null | undefined; now: Date; max: number }) {
-  const text = replicationLag(at, now);
+  const time = (
+    <RelativeTime at={at} now={now} absent={<span className="table__never">never</span>} />
+  );
   if (at === null || at === undefined || at.length === 0) {
-    return <span className="replication-table__never">{text}</span>;
+    return time;
   }
   const ms = new Date(at).getTime();
   return (
     <div className="lag">
-      <time dateTime={at}>{text}</time>
+      {time}
       {Number.isNaN(ms) ? null : (
         <span className="lag-bar" aria-hidden="true">
           <span
@@ -252,7 +239,7 @@ function RunAction({ row }: { row: ReplicationRow }) {
         <PlayCircle size={14} strokeWidth={2} aria-hidden="true" />
         Run now
       </ActionButton>
-      {word !== undefined ? <span className="replication-table__note">{word}</span> : null}
+      {word !== undefined ? <span className="table__note">{word}</span> : null}
     </div>
   );
 }

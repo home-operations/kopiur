@@ -1,0 +1,180 @@
+//! The shared lifecycle of the operations without a flow of their own
+//! (snapshot, restore, partial restore, delete, batch delete, pin): connect +
+//! throttle, run with periodic progress PATCHes, report the terminal outcome.
+
+use std::time::Duration;
+
+use kopiur_kopia::{ConnectSpec, KopiaClient};
+use tracing::{error, info};
+
+use kopiur_mover::error::{KopiaOp, MoverError, RestoreError, Result};
+use kopiur_mover::status::{StatusReporter, StatusUpdate};
+use kopiur_mover::workspec::{MoverWorkSpec, Operation, RepositoryAccess};
+
+use crate::flow::connect::connect_and_throttle;
+use crate::flow::delete::{delete_batch, delete_one};
+use crate::flow::kopia;
+use crate::flow::pin::run_pin;
+use crate::flow::restore::run_restore;
+use crate::flow::snapshot::run_snapshot;
+
+/// The shared lifecycle of the operations without a flow of their own
+/// (snapshot, restore, partial restore, delete, batch delete, pin): connect
+/// with `access` (`Operation::repository_access`) and
+/// apply the repository throttle as one step, then run with periodic progress
+/// PATCHes and report the terminal outcome.
+pub(crate) async fn run_generic_flow(
+    client: &KopiaClient,
+    spec: &MoverWorkSpec,
+    connect: &ConnectSpec,
+    access: RepositoryAccess,
+) -> Result<()> {
+    // A best-effort status reporter. If we cannot build a kube client
+    // (e.g. running outside a cluster), we log instead of failing.
+    // SnapshotDeleteBatch's targetRef names the Job itself — nothing
+    // the controller owns — and the mover is deliberately NOT granted
+    // RBAC to PATCH it, so hand-select the log-only reporter for it:
+    // a PATCH must never even be attempted, not just best-effort
+    // degraded (this selection is hand-wired, not compiler-enforced —
+    // see `wants_log_only_reporter`).
+    let reporter = if wants_log_only_reporter(&spec.operation) {
+        StatusReporter::log_only(spec.target_ref.clone())
+    } else {
+        StatusReporter::try_new(spec).await
+    };
+    // Connect AND throttle as one operation — see `connect_and_throttle`.
+    match connect_and_throttle(client, connect, spec.cache, &spec.throttle, access).await {
+        Err(e) => terminal_failure(&reporter, e.into_mover_error(KopiaOp::RepositoryConnect)).await,
+        Ok(()) => match execute(client, spec, &reporter).await {
+            Ok(update) => {
+                reporter.report(&update).await;
+                info!(
+                    phase = update.phase.as_deref().unwrap_or("done"),
+                    "operation succeeded"
+                );
+                Ok(())
+            }
+            Err(e) => terminal_failure(&reporter, e).await,
+        },
+    }
+}
+
+/// Whether `run()`'s generic connect+execute path must hand-select the
+/// log-only status reporter instead of `StatusReporter::try_new`'s
+/// best-effort kube-client attempt. There is no compiler-enforced link
+/// between an [`Operation`] variant and its reporter (unlike the exhaustive
+/// `run_operation`/`kind_str` matches), so this hand-wired selection is
+/// pulled out to be unit-testable on its own.
+///
+/// Only [`Operation::SnapshotDeleteBatch`] wants this: its `targetRef` names
+/// the Job itself (nothing the controller owns), and the mover is
+/// deliberately not granted RBAC to PATCH it.
+pub(crate) fn wants_log_only_reporter(op: &Operation) -> bool {
+    matches!(op, Operation::SnapshotDeleteBatch(_))
+}
+
+/// Execute the work-spec operation, emitting periodic "Running" updates while
+/// kopia works. Returns the terminal success update or the kopia error.
+async fn execute(
+    client: &KopiaClient,
+    spec: &MoverWorkSpec,
+    reporter: &StatusReporter,
+) -> Result<StatusUpdate> {
+    let interval = Duration::from_secs(spec.options.progress_interval_secs.max(1));
+
+    // Spawn the operation as a future and tick progress alongside it.
+    let op = run_operation(client, spec, reporter);
+    tokio::pin!(op);
+
+    let mut ticker = tokio::time::interval(interval);
+    // First tick fires immediately; skip reporting until the period elapses.
+    ticker.tick().await;
+
+    loop {
+        tokio::select! {
+            result = &mut op => return result,
+            _ = ticker.tick() => {
+                // A phase-less heartbeat: the controller owns every in-flight
+                // phase (and never reads the mover's), so asserting one here only
+                // risks a value the target CR's enum forbids — the Restore
+                // "Running" 422 this replaced.
+                reporter
+                    .report(&StatusUpdate::progress(chrono::Utc::now()))
+                    .await;
+            }
+        }
+    }
+}
+
+/// Dispatch on the operation kind. Exhaustive `match` — a new [`Operation`]
+/// variant fails to compile until handled (the project's type-safety thesis).
+pub(crate) async fn run_operation(
+    client: &KopiaClient,
+    spec: &MoverWorkSpec,
+    reporter: &StatusReporter,
+) -> Result<StatusUpdate> {
+    match &spec.operation {
+        Operation::Snapshot(op) => run_snapshot(client, spec, op).await,
+        Operation::Restore(op) => run_restore(client, op, reporter).await,
+        // #689: the selection rides its own variant so an older mover fails
+        // closed on it (see `Operation::PartialRestore`). A malformed one — no
+        // paths, or a stream target — must fail here too, never degrade into a
+        // whole-root restore of a live volume.
+        Operation::PartialRestore(op) => {
+            match kopiur_mover::workspec::partial_restore_problem(op) {
+                Some(reason) => Err(RestoreError::PartialRestoreInvalid { reason }.into()),
+                None => run_restore(client, op, reporter).await,
+            }
+        }
+        Operation::SnapshotDelete(op) => {
+            // Delete the recorded snapshot, self-healing a stale id via its
+            // anchor. Space reclamation (maintenance) is a separate concern
+            // owned by the Maintenance CRD, not the mover.
+            delete_one(client, &op.snapshot_id, &op.anchor)
+                .await
+                .map_err(kopia(KopiaOp::SnapshotDelete))?;
+            Ok(StatusUpdate::succeeded(chrono::Utc::now()))
+        }
+        Operation::SnapshotDeleteBatch(op) => delete_batch(client, op).await,
+        Operation::SnapshotPin(op) => run_pin(client, spec, op).await,
+        // Bootstrap, Maintenance, and Verify are dispatched in `run()` before the
+        // connect+execute path; they own their own connect lifecycle and never
+        // reach here. Named explicitly (not `_`) so a future Operation variant
+        // still fails to compile until handled (ADR §5.5).
+        Operation::BootstrapRepository(_) => {
+            unreachable!("BootstrapRepository is handled by run_bootstrap_flow, not execute()")
+        }
+        Operation::Maintenance(_) => {
+            unreachable!("Maintenance is handled by run_maintenance_flow, not execute()")
+        }
+        Operation::Verify(_) => {
+            unreachable!("Verify is handled by run_verify_flow, not execute()")
+        }
+        Operation::Replicate(_) => {
+            unreachable!("Replicate is handled by run_replicate_flow, not execute()")
+        }
+        Operation::BrowseSession(_) => {
+            unreachable!("BrowseSession is handled by run_browse_session_flow, not execute()")
+        }
+        Operation::SnapshotReplicate(_) => {
+            unreachable!(
+                "SnapshotReplicate is handled by run_snapshot_replicate_flow, not execute()"
+            )
+        }
+    }
+}
+
+/// Report a terminal failure (PATCH the structured failure block) and return
+/// the typed error so `main` exits non-zero. Takes ownership: the same
+/// [`MoverError`] that built the `status.failure` block (class, stderr tail,
+/// retry hint) is what the process exits with — no stringly re-wrap.
+async fn terminal_failure(reporter: &StatusReporter, err: MoverError) -> Result<()> {
+    let update = StatusUpdate::failed_mover(&err, chrono::Utc::now());
+    reporter.report(&update).await;
+    error!(
+        class = %err.kopia_class(),
+        retry = err.retry_recommended(),
+        "kopia operation failed terminally"
+    );
+    Err(err)
+}

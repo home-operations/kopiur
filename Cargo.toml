@@ -14,6 +14,8 @@ members = [
     "crates/mover",
     "crates/xtask",
     "crates/e2e",
+    "crates/testkit",
+    "crates/serve",
 ]
 
 [workspace.package]
@@ -31,8 +33,9 @@ kopiur-kopia = { path = "crates/kopia" }
 kopiur-migrate = { path = "crates/migrate" }
 kopiur-mover = { path = "crates/mover" }
 kopiur-ops = { path = "crates/ops" }
+kopiur-serve = { path = "crates/serve" }
 kopiur-telemetry = { path = "crates/telemetry" }
-kopiur-ui = { path = "crates/ui" }
+kopiur-testkit = { path = "crates/testkit" }
 kopiur-ui-model = { path = "crates/ui-model" }
 
 # Kubernetes / controller-runtime

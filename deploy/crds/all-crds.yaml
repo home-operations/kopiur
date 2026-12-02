@@ -10053,11 +10053,11 @@ spec:
                               type: object
                           type: object
                         namespaceSelector:
-                          description: Restricts the search to specific namespaces; absent means the policy's own namespace.
+                          description: Namespace scope; only the policy's own namespace is allowed (a mover can only mount PVCs there).
                           nullable: true
                           properties:
                             matchNames:
-                              description: Exact namespace names to search; empty means the policy's own namespace.
+                              description: Namespace names; may only name the policy's own namespace (empty means the same).
                               items:
                                 type: string
                               type: array

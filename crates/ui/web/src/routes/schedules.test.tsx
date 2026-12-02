@@ -175,7 +175,7 @@ describe("Schedules", () => {
     await user.click(await screen.findByRole("button", { name: "Suspend gold-cron" }));
     const alert = await within(await notifications()).findByRole("alert");
     expect(alert).toHaveTextContent("Suspend schedule prod/gold-cron");
-    expect(alert.querySelector(".problem__fix")).not.toBeNull();
+    expect(alert.querySelector(".fix-plate")).not.toBeNull();
     expect(alert.querySelector(".toast__timer")).toBeNull();
     expect(document.querySelector(".problem--banner")).toBeNull();
   });

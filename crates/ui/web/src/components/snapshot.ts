@@ -33,7 +33,7 @@ import { CircleHelp } from "lucide-react";
 
 import type { OriginView, SnapshotPhaseView, SnapshotRow } from "../api/types";
 import { unknownVariant } from "../util/assertNever";
-import { EMPTY_CELL } from "../util/format";
+import { EMPTY_CELL, elapsedSeconds } from "../util/format";
 import { type Lamp, healthLamp, inFlightLamp } from "./health";
 
 /** A lamp carrying a phase's own word instead of the health word. */
@@ -268,14 +268,5 @@ export function snapshotVerdict(row: SnapshotRow): SnapshotVerdict {
  * duration rendered as an empty cell by accident.
  */
 export function durationSeconds(row: SnapshotRow): number | null {
-  const { startTime, endTime } = row;
-  if (startTime === null || startTime === undefined || endTime === null || endTime === undefined) {
-    return null;
-  }
-  const start = new Date(startTime).getTime();
-  const end = new Date(endTime).getTime();
-  if (Number.isNaN(start) || Number.isNaN(end) || end < start) {
-    return null;
-  }
-  return Math.round((end - start) / 1000);
+  return elapsedSeconds(row.startTime, row.endTime);
 }

@@ -74,6 +74,12 @@ export interface ActionPanelProps {
   shortReason?: string | undefined;
   /** The confirm button's words, e.g. "Take the snapshot". */
   confirmLabel: string;
+  /**
+   * The confirm button's look. `danger` keeps a destructive confirmation
+   * (deleting a snapshot) visually destructive at the moment it is answered;
+   * everything else confirms with the primary button.
+   */
+  confirmVariant?: "primary" | "danger" | undefined;
   /** Blocks the confirm button only: a required choice not yet made. */
   blockedReason?: string | undefined;
   /** True while the request is in flight. */
@@ -108,6 +114,7 @@ export function ActionPanel({
   disabledReason,
   shortReason,
   confirmLabel,
+  confirmVariant = "primary",
   blockedReason,
   running,
   onConfirm,
@@ -167,7 +174,7 @@ export function ActionPanel({
       <div className="action__prose">{children}</div>
       <div className="action__actions">
         <ActionButton
-          variant="primary"
+          variant={confirmVariant}
           disabledReason={confirmReason}
           reasonKind={
             disabledReason !== undefined && disabledReason.length > 0 ? "refused" : "blocked"

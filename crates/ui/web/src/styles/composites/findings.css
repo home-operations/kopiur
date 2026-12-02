@@ -1,0 +1,166 @@
+/* ---- health strip: the fleet counted by lamp, worst first ----------------- */
+
+.health-strip__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+
+.health-strip__lamp {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2.25rem;
+  padding: 0 var(--space-3) 0 var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--fg);
+  text-decoration: none;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.health-strip__lamp:hover {
+  background: var(--bg-hover);
+  border-color: var(--line-strong);
+  text-decoration: none;
+}
+
+.health-strip__count {
+  min-width: 1.5ch;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  text-align: right;
+  line-height: 1;
+}
+
+.health-strip__list [data-empty="true"] .health-strip__lamp {
+  color: var(--fg-muted);
+}
+
+.health-strip__list [data-empty="true"] .health {
+  color: var(--fg-muted);
+  background: var(--bg-inset);
+}
+
+/* ---- finding: what / why / fix, the fix on its own plate ----------------------
+   A problem explained in the server's own words: a card edged in its state's
+   colour, an icon tile, what (semibold), why (muted), and the fix on the
+   accent plate led by a "Fix" label. */
+
+.finding {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-2) var(--space-3);
+  padding: 14px 16px;
+  border: 1px solid var(--card-border);
+  border-left: var(--stripe) solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-1);
+  font-size: var(--text-sm);
+}
+
+.finding[data-health="failed"] {
+  border-left-color: var(--health-failed-fg);
+}
+
+.finding[data-health="degraded"] {
+  border-left-color: var(--health-degraded-fg);
+}
+
+.finding[data-health="healthy"] {
+  border-left-color: var(--health-healthy-fg);
+}
+
+.finding__icon {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  background: var(--health-unknown-bg);
+  color: var(--health-unknown-fg);
+}
+
+.finding[data-health="failed"] .finding__icon {
+  background: var(--health-failed-bg);
+  color: var(--health-failed-fg);
+}
+
+.finding[data-health="degraded"] .finding__icon {
+  background: var(--health-degraded-bg);
+  color: var(--health-degraded-fg);
+}
+
+.finding[data-health="healthy"] .finding__icon {
+  background: var(--health-healthy-bg);
+  color: var(--health-healthy-fg);
+}
+
+.finding__body {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.finding__title {
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.finding__what {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.finding__why {
+  margin: 0;
+  color: var(--fg-muted);
+  line-height: var(--leading-prose);
+  overflow-wrap: anywhere;
+}
+
+/* The fix plate — a finding's, and a request error's (`ProblemBody`): the
+   fix on the accent plate, led by a "Fix" label in accent caps. Spacing above
+   it is the parent's gap, never a margin of its own. */
+.fix-plate {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--fg);
+  line-height: var(--leading-prose);
+  overflow-wrap: anywhere;
+}
+
+.fix-plate__label {
+  flex-shrink: 0;
+  font-weight: var(--weight-bold);
+  color: var(--accent-ink);
+}
+
+.finding__meta {
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.finding-list {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.ledger time {
+  white-space: nowrap;
+}

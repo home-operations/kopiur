@@ -13,8 +13,8 @@
 
 use kopiur_api::backend::{Backend, RepoVolume};
 
-use crate::jobs::MountSource;
-use crate::workspec::RepositoryConnect;
+use crate::jobs::{MountSource, VolumeMountSpec};
+use crate::workspec::{RepositoryAccess, RepositoryConnect};
 
 /// The filesystem repo path for a `Filesystem` backend, or `None` for object
 /// stores. Used to decide whether to mount a repo PVC and run kopia in-process.
@@ -39,6 +39,38 @@ pub fn filesystem_repo_mount_source(backend: &Backend) -> Option<MountSource> {
                 path: n.path.clone(),
             },
         }),
+        _ => None,
+    }
+}
+
+/// The repository volume a mover Job mounts for a `Filesystem` backend with a
+/// PVC/NFS source — [`filesystem_repo_mount_source`] mounted at
+/// [`filesystem_repo_path`] — or `None` for object stores and bare-path repos.
+///
+/// THE one place a repository volume is built. Its `readOnly` is derived from
+/// the `access` the mover CONNECTS that repository with
+/// ([`RepositoryAccess::mounts_read_only`]), so the mount and the connect cannot
+/// drift apart: a read-only mount under a read-write connect fails every read
+/// once kopia auto-compacts the repository's manifests (the populator-fanout
+/// flake; see [`RepositoryAccess`]). A site that writes passes
+/// [`RepositoryAccess::ReadWrite`]; a read-only-capable site passes its op's
+/// access (`Operation::repository_access`, `SnapshotReplicateOp::SOURCE_ACCESS`,
+/// `SeedOpSpec::SOURCE_ACCESS`, `BrowseSessionOp::REPOSITORY_ACCESS`). There is
+/// no `read_only` bool to set; a literal `RepositoryAccess::ReadOnly` argument
+/// is still expressible, and the controller's
+/// `repository_volumes_never_pass_a_literal_read_only_access` guard refuses it.
+pub fn filesystem_repo_volume(
+    backend: &Backend,
+    access: RepositoryAccess,
+) -> Option<VolumeMountSpec> {
+    match backend {
+        Backend::Filesystem(f) => {
+            filesystem_repo_mount_source(backend).map(|source| VolumeMountSpec {
+                source,
+                mount_path: f.path.clone(),
+                read_only: access.mounts_read_only(),
+            })
+        }
         _ => None,
     }
 }
@@ -144,180 +176,4 @@ pub fn backend_to_repository_connect(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use kopiur_api::backend::FilesystemBackend;
-
-    #[test]
-    fn filesystem_path_and_pvc_extracted() {
-        use kopiur_api::backend::{PvcVolume, RepoVolume};
-        let b = Backend::Filesystem(FilesystemBackend {
-            path: "/repo".into(),
-            volume: Some(RepoVolume::Pvc(PvcVolume {
-                name: "repo-pvc".into(),
-            })),
-        });
-        assert_eq!(filesystem_repo_path(&b).as_deref(), Some("/repo"));
-        assert_eq!(
-            filesystem_repo_mount_source(&b),
-            Some(MountSource::Pvc {
-                claim_name: "repo-pvc".into()
-            })
-        );
-    }
-
-    #[test]
-    fn filesystem_nfs_volume_extracted() {
-        use kopiur_api::backend::{NfsVolume, RepoVolume};
-        let b = Backend::Filesystem(FilesystemBackend {
-            path: "/repo".into(),
-            volume: Some(RepoVolume::Nfs(NfsVolume {
-                server: "nas.lan".into(),
-                path: "/export/kopia".into(),
-            })),
-        });
-        assert_eq!(filesystem_repo_path(&b).as_deref(), Some("/repo"));
-        assert_eq!(
-            filesystem_repo_mount_source(&b),
-            Some(MountSource::Nfs {
-                server: "nas.lan".into(),
-                path: "/export/kopia".into(),
-            })
-        );
-    }
-
-    #[test]
-    fn s3_backend_has_no_filesystem_path() {
-        use kopiur_api::backend::S3Backend;
-        let b = Backend::S3(S3Backend {
-            bucket: "b".into(),
-            prefix: None,
-            endpoint: None,
-            region: None,
-            auth: None,
-            tls: None,
-        });
-        assert_eq!(filesystem_repo_path(&b), None);
-        assert_eq!(filesystem_repo_mount_source(&b), None);
-    }
-
-    #[test]
-    fn s3_workload_identity_maps_to_ambient_credentials() {
-        use kopiur_api::backend::{BackendAuth, S3Backend, WorkloadIdentity};
-        let s3 = |auth: Option<BackendAuth>| {
-            Backend::S3(S3Backend {
-                bucket: "b".into(),
-                prefix: None,
-                endpoint: None,
-                region: None,
-                auth,
-                tls: None,
-            })
-        };
-        let wi = s3(Some(BackendAuth {
-            secret_ref: None,
-            workload_identity: Some(WorkloadIdentity {
-                service_account_name: "backup-mover".into(),
-            }),
-        }));
-        match backend_to_repository_connect(&wi, None) {
-            RepositoryConnect::S3 {
-                ambient_credentials,
-                ..
-            } => assert!(ambient_credentials, "workload identity ⇒ ambient chain"),
-            other => panic!("expected S3, got {other:?}"),
-        }
-        // Static-Secret and auth-less repos keep the env-key path.
-        for backend in [
-            s3(None),
-            s3(Some(BackendAuth {
-                secret_ref: Some(kopiur_api::common::SecretRef {
-                    name: "creds".into(),
-                    namespace: None,
-                }),
-                workload_identity: None,
-            })),
-        ] {
-            match backend_to_repository_connect(&backend, None) {
-                RepositoryConnect::S3 {
-                    ambient_credentials,
-                    ..
-                } => assert!(!ambient_credentials),
-                other => panic!("expected S3, got {other:?}"),
-            }
-        }
-    }
-
-    // --- backend_to_repository_connect: every CRD Backend variant must map to a
-    // mover RepositoryConnect (no silent reject). A new Backend variant fails to
-    // compile in the mapping until handled. ---
-
-    #[test]
-    fn every_backend_maps_to_a_repository_connect() {
-        use kopiur_api::backend::{
-            AzureBackend, B2Backend, FilesystemBackend, GcsBackend, GdriveBackend, RcloneBackend,
-            S3Backend, SftpBackend, WebDavBackend,
-        };
-        let cases = vec![
-            Backend::Filesystem(FilesystemBackend {
-                path: "/repo".into(),
-                volume: None,
-            }),
-            Backend::S3(S3Backend {
-                bucket: "b".into(),
-                prefix: None,
-                endpoint: None,
-                region: None,
-                auth: None,
-                tls: None,
-            }),
-            Backend::Azure(AzureBackend {
-                container: "c".into(),
-                prefix: None,
-                storage_account: Some("acct".into()),
-                auth: None,
-            }),
-            Backend::Gcs(GcsBackend {
-                bucket: "b".into(),
-                prefix: None,
-                auth: None,
-            }),
-            Backend::B2(B2Backend {
-                bucket: "b".into(),
-                prefix: None,
-                auth: None,
-            }),
-            Backend::Sftp(SftpBackend {
-                host: "h".into(),
-                path: "/r".into(),
-                port: Some(22),
-                username: Some("u".into()),
-                auth: None,
-            }),
-            Backend::WebDav(WebDavBackend {
-                url: "https://dav".into(),
-                auth: None,
-            }),
-            Backend::Rclone(RcloneBackend {
-                remote_path: "r:bucket".into(),
-                config_secret_ref: None,
-                startup_timeout: None,
-            }),
-            Backend::Gdrive(GdriveBackend {
-                folder_id: "fid".into(),
-                credentials_secret_ref: None,
-            }),
-        ];
-        // Each maps without panicking and converts cleanly to a kopia ConnectSpec
-        // whose discriminant matches the backend kind.
-        for backend in cases {
-            let rc = backend_to_repository_connect(&backend, None);
-            let spec = rc.to_connect_spec();
-            let want = match backend.kind_str() {
-                "WebDav" => "webdav",
-                other => &other.to_ascii_lowercase(),
-            };
-            assert_eq!(spec.kind_str(), want, "backend {}", backend.kind_str());
-        }
-    }
-}
+mod tests;

@@ -208,7 +208,8 @@ describe("Restore drawer", () => {
     mountApp(OPEN);
     const region = within(await openTab("Log")).getByRole("region", { name: "Log tail" });
     expect(region).toHaveTextContent("wrote 12 files");
-    expect(region).toHaveTextContent("redacted at the server");
+    expect(within(region).getByLabelText("Last lines of the mover log")).toBeInTheDocument();
+    expect(region).toHaveTextContent("redacted by the server");
   });
 
   it("says the mover wrote no lines rather than showing an empty block", async () => {
@@ -289,5 +290,20 @@ describe("Restore drawer — head", () => {
     expect(facts).toHaveTextContent("12");
     expect(facts).toHaveTextContent("Started");
     expect(facts).not.toHaveTextContent("%");
+  });
+
+  it("says Took is not available when the end precedes the start (clock skew)", async () => {
+    mockApi({
+      [PATH]: jsonResponse({
+        ...detail,
+        row: { ...detail.row, endTime: "2026-09-10T11:59:00Z" },
+      }),
+    });
+    mountApp(OPEN);
+    await screen.findByRole("status", { name: "Restore verdict" });
+    const took = [...(await drawer()).querySelectorAll<HTMLElement>(".stats__item")].find((item) =>
+      item.textContent.startsWith("Took"),
+    );
+    expect(took?.querySelector(".absent")).toHaveTextContent("—");
   });
 });

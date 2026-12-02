@@ -5,11 +5,10 @@
 
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::{ConfigMap, Secret, Service};
+use kube::Api;
 use kube::api::{DeleteParams, PostParams};
-use kube::{Api, Resource};
-use serde::de::DeserializeOwned;
 
-use super::apply;
+use super::{apply, delete_if_present};
 use crate::error::{Error, Result};
 
 /// Generate a random alphanumeric UI password (used by `Generate` auth, written
@@ -26,18 +25,45 @@ pub async fn read_secret_value(
     secret_name: &str,
     key: &str,
 ) -> Result<String> {
+    Ok(read_secret_key(client, namespace, secret_name, key)
+        .await?
+        .0)
+}
+
+/// Read one key of a Secret as a UTF-8 string, together with the Secret's
+/// `resourceVersion` (always populated on a fetched object; `""` otherwise) — the
+/// one Secret-key reader behind [`read_secret_value`] and the repository
+/// credential read.
+///
+/// A failed GET is [`Error::MissingDependency`] (transient: the Secret may be
+/// created later), as is a missing key; non-UTF-8 data is [`Error::Invariant`].
+pub async fn read_secret_key(
+    client: &kube::Client,
+    namespace: &str,
+    secret_name: &str,
+    key: &str,
+) -> Result<(String, String)> {
+    use kube::ResourceExt;
     let api: Api<Secret> = Api::namespaced(client.clone(), namespace);
     let secret = api.get(secret_name).await.map_err(|e| {
-        Error::MissingDependency(format!("secret {namespace}/{secret_name} not found: {e}"))
-    })?;
-    let data = secret.data.unwrap_or_default();
-    let raw = data.get(key).ok_or_else(|| {
         Error::MissingDependency(format!(
-            "secret {namespace}/{secret_name} missing key {key}"
+            "secret {namespace}/{secret_name} could not be read: {e}. Fix: create it, or grant \
+             the operator `get` on it"
         ))
     })?;
-    String::from_utf8(raw.0.clone())
-        .map_err(|e| Error::Invariant(format!("secret value not valid utf-8: {e}")))
+    let version = secret.resource_version().unwrap_or_default();
+    let raw = secret.data.unwrap_or_default().remove(key).ok_or_else(|| {
+        Error::MissingDependency(format!(
+            "secret {namespace}/{secret_name} missing key {key}. Fix: add key `{key}` to it"
+        ))
+    })?;
+    let value = String::from_utf8(raw.0).map_err(|e| {
+        Error::Invariant(format!(
+            "key {key} of secret {namespace}/{secret_name} is not valid UTF-8: {e}. Fix: store \
+             the value as UTF-8 text"
+        ))
+    })?;
+    Ok((value, version))
 }
 
 /// Create a Secret **once**, never overwriting existing data. Returns `Ok` whether
@@ -130,18 +156,6 @@ pub async fn apply_server_objects(
     Ok(())
 }
 
-/// Delete a named object, treating `404 NotFound` as success (idempotent cleanup).
-async fn delete_if_present<K>(api: &Api<K>, name: &str) -> Result<()>
-where
-    K: Resource + DeserializeOwned + Clone + std::fmt::Debug,
-{
-    match api.delete(name, &DeleteParams::default()).await {
-        Ok(_) => Ok(()),
-        Err(kube::Error::Api(ae)) if ae.code == 404 => Ok(()),
-        Err(e) => Err(e.into()),
-    }
-}
-
 /// Delete the server's `Deployment`, `Service`, `ConfigMap`, and (optionally) the
 /// generated-auth `Secret` by name in `namespace`. Idempotent. Used for toggle-off,
 /// namespace migration, and `ClusterRepository` finalizer cleanup (where owner-ref
@@ -153,14 +167,14 @@ pub async fn delete_server_objects(
     generated_secret: Option<&str>,
 ) -> Result<()> {
     let dep_api: Api<Deployment> = Api::namespaced(client.clone(), namespace);
-    delete_if_present(&dep_api, name).await?;
+    delete_if_present(&dep_api, name, &DeleteParams::default()).await?;
     let svc_api: Api<Service> = Api::namespaced(client.clone(), namespace);
-    delete_if_present(&svc_api, name).await?;
+    delete_if_present(&svc_api, name, &DeleteParams::default()).await?;
     let cm_api: Api<ConfigMap> = Api::namespaced(client.clone(), namespace);
-    delete_if_present(&cm_api, name).await?;
+    delete_if_present(&cm_api, name, &DeleteParams::default()).await?;
     if let Some(secret) = generated_secret {
         let secret_api: Api<Secret> = Api::namespaced(client.clone(), namespace);
-        delete_if_present(&secret_api, secret).await?;
+        delete_if_present(&secret_api, secret, &DeleteParams::default()).await?;
     }
     Ok(())
 }
@@ -172,5 +186,5 @@ pub async fn delete_secret_if_present(
     name: &str,
 ) -> Result<()> {
     let api: Api<Secret> = Api::namespaced(client.clone(), namespace);
-    delete_if_present(&api, name).await
+    delete_if_present(&api, name, &DeleteParams::default()).await
 }

@@ -7,6 +7,7 @@ import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
 import { healthLamp } from "../components/health";
+import { QueryState } from "../components/QueryState";
 import { EdgeLegend } from "../components/topology/EdgeLegend";
 import { Graph } from "../components/topology/Graph";
 import { useTopologyLayout } from "../components/topology/layout";
@@ -84,30 +85,35 @@ function Topology() {
       {model !== null ? <Verdict model={model} /> : null}
 
       <section className="page__section" aria-label="Topology">
-        {graph.isPending ? (
-          <LoadingState what="the topology" rows={6} />
-        ) : graph.isError ? (
-          <ErrorState
-            problem={graph.error.problem}
-            what="the topology"
-            onRetry={() => void graph.refetch()}
-          />
-        ) : graph.data.nodes.length === 0 ? (
-          <EmptyState title={`Nothing to draw in ${namespace ?? "any namespace"}`} icon={Waypoints}>
-            The board shows repositories, their backends, and the policies that write to them.
-            Create a Repository or ClusterRepository and it appears here.
-          </EmptyState>
-        ) : layoutFailure !== null ? (
-          // No retry: the layout is deterministic, so the same graph would
-          // fail the same way. The problem's fix names what to do instead.
-          <ErrorState problem={layoutFailure} what="the topology" />
-        ) : laying || layout === null || model === null ? (
-          <LoadingState what="the topology layout" rows={6} />
-        ) : (
-          <div className="topo-layout">
-            <Graph model={model} layout={layout} />
-          </div>
-        )}
+        <QueryState
+          query={graph}
+          what="the topology"
+          rows={6}
+          isEmpty={(data) => data.nodes.length === 0}
+          empty={
+            <EmptyState
+              title={`Nothing to draw in ${namespace ?? "any namespace"}`}
+              icon={Waypoints}
+            >
+              The board shows repositories, their backends, and the policies that write to them.
+              Create a Repository or ClusterRepository and it appears here.
+            </EmptyState>
+          }
+        >
+          {() =>
+            layoutFailure !== null ? (
+              // No retry: the layout is deterministic, so the same graph would
+              // fail the same way. The problem's fix names what to do instead.
+              <ErrorState problem={layoutFailure} what="the topology" />
+            ) : laying || layout === null || model === null ? (
+              <LoadingState what="the topology layout" rows={6} />
+            ) : (
+              <div className="topo-layout">
+                <Graph model={model} layout={layout} />
+              </div>
+            )
+          }
+        </QueryState>
       </section>
 
       {board ? (

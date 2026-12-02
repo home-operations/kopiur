@@ -106,7 +106,7 @@ diverge at any length.
 
 `trimSuffix "-"` drops a separator the cut may have landed on, so the stem is
 always a valid DNS-1123 label prefix. Pinned against the Rust derivation by
-`crates/controller/src/io/tests.rs::mover_identity_names_agree_with_the_chart_at_every_length`.
+`crates/controller/src/io/tests/mover_identity.rs::mover_identity_names_agree_with_the_chart_at_every_length`.
 */}}
 {{- define "kopiur.moverBaseName" -}}
 {{- include "kopiur.fullname" . | trunc 36 | trimSuffix "-" }}

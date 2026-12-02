@@ -54,13 +54,11 @@
 
 use std::collections::BTreeSet;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::JSONSchemaProps;
-use kube::core::CustomResourceExt;
 use serde::Deserialize;
 
-use crate::paths::workspace_root;
-use crate::scan;
+use crate::scan::{self, Boundary, find_bounded};
 // The text-scanning primitives moved to [`crate::scan`] when the phase ratchet
 // grew a second consumer of them. Re-exported so `xtask::wiring::scrub` and
 // friends keep resolving — this module is where they were first documented, and
@@ -95,7 +93,7 @@ const CONSUMER_CRATES: &[&str] = &[
 // resolver helpers (`api::identity`, `CatalogBounds`, `effective_*`). Including
 // it was tried and reverted: it makes the check miss the very bug it exists for.
 // `pvcSelector` is named by `source_mutates_live_volume`
-// (`snapshot_policy.rs:414`) for an unrelated read-only guard, which would have
+// (`snapshot_policy/source.rs`) for an unrelated read-only guard, which would have
 // read as "wired" for the whole time #346 was reachable. So a field whose only
 // reader lives in `crates/api` goes in `allow` with the helper named — that is
 // documentation a reviewer can check, not noise.
@@ -170,10 +168,7 @@ pub struct Allowlist {
 impl Allowlist {
     /// Read and parse the checked-in allowlist.
     pub fn load() -> Result<Self> {
-        let p = workspace_root().join(ALLOWLIST_REL);
-        let raw =
-            std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?;
-        serde_saphyr::from_str(&raw).with_context(|| format!("parsing {}", p.display()))
+        crate::yaml::load_checked_in(ALLOWLIST_REL)
     }
 
     /// Whether `path` carries a reviewed exemption.
@@ -213,17 +208,7 @@ pub struct Field {
 /// Every `spec`/`status` field of every CRD. The walk records each field but
 /// stops descending at a pruned one (see [`Allowlist::prune`]).
 pub fn schema_fields(prune: &Allowlist) -> Vec<Field> {
-    let crds = [
-        kopiur_api::Repository::crd(),
-        kopiur_api::ClusterRepository::crd(),
-        kopiur_api::SnapshotPolicy::crd(),
-        kopiur_api::Snapshot::crd(),
-        kopiur_api::SnapshotSchedule::crd(),
-        kopiur_api::Restore::crd(),
-        kopiur_api::Maintenance::crd(),
-        kopiur_api::RepositoryReplication::crd(),
-        kopiur_api::SnapshotReplication::crd(),
-    ];
+    let crds = crate::crds::all();
     let mut out = Vec::new();
     for crd in &crds {
         let kind = &crd.spec.names.kind;
@@ -336,23 +321,9 @@ pub fn camel_to_pascal(name: &str) -> String {
 /// assert!(!mentions_variant("Backend::S3Extra", "S3"));
 /// ```
 pub fn mentions_variant(haystack: &str, variant: &str) -> bool {
-    if variant.is_empty() {
-        return false;
-    }
-    let needle = format!("::{variant}");
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    let mut from = 0;
-    while let Some(rel) = haystack[from..].find(&needle) {
-        let start = from + rel;
-        let end = start + needle.len();
-        // Only the trailing boundary matters: `::` is itself a boundary, and
-        // whatever precedes it is the type/module path.
-        if end >= haystack.len() || !haystack[end..].chars().next().is_some_and(word) {
-            return true;
-        }
-        from = start + 1;
-    }
-    false
+    // Only the trailing boundary matters: `::` is itself a boundary, and
+    // whatever precedes it is the type/module path.
+    !variant.is_empty() && find_bounded(haystack, &format!("::{variant}"), Boundary::Trailing)
 }
 
 // --- source scanning -------------------------------------------------------
@@ -366,22 +337,7 @@ pub fn mentions_variant(haystack: &str, variant: &str) -> bool {
 /// assert!(!mentions("let my_pvc_selector = 1;", "pvc_selector"));
 /// ```
 pub fn mentions(haystack: &str, ident: &str) -> bool {
-    if ident.is_empty() {
-        return false;
-    }
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    let mut from = 0;
-    while let Some(rel) = haystack[from..].find(ident) {
-        let start = from + rel;
-        let end = start + ident.len();
-        let before_ok = start == 0 || !haystack[..start].chars().next_back().is_some_and(word);
-        let after_ok = end >= haystack.len() || !haystack[end..].chars().next().is_some_and(word);
-        if before_ok && after_ok {
-            return true;
-        }
-        from = start + 1;
-    }
-    false
+    find_bounded(haystack, ident, Boundary::Both)
 }
 
 /// The scrubbed, test-stripped text of every consumer source, concatenated.

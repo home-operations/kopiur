@@ -22,6 +22,12 @@ thiserror = { workspace = true }
 chrono = { workspace = true }
 tracing = { workspace = true }
 
+[features]
+# Exposes `kopiur_ops::browse::testutil` (the fake `SnapshotAccess` the browse
+# tests drive) to the CLI's and the web console's tests. Never enable it in a
+# shipping build.
+testutil = []
+
 [dev-dependencies]
 kopiur-api = { workspace = true, features = ["testutil"] }
 serde-saphyr = { workspace = true }

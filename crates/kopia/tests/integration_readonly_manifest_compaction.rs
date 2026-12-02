@@ -49,7 +49,7 @@ const IDENTITY_USER: &str = "rouser";
 const IDENTITY_HOST: &str = "rohost";
 
 /// A client whose kopia state is isolated inside `config_dir`, same pattern as
-/// `integration_epoch_floors.rs`.
+/// `integration_epoch_floors/`.
 fn isolated_client(config_dir: &Path) -> KopiaClient {
     KopiaClient::builder()
         .binary("kopia")

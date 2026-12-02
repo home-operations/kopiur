@@ -1,0 +1,75 @@
+//! The shared referent predicates and the generic in-memory store scan every
+//! mapper is built from.
+
+use kube::runtime::reflector::{ObjectRef, Store};
+
+use kopiur_api::backend::Backend;
+use kopiur_api::common::{Encryption, PolicyRef, RepositoryKind, RepositoryRef};
+
+use crate::io;
+
+// --- predicates -------------------------------------------------------------
+
+/// Does a repository with `backend`/`encryption` (whose own namespace is
+/// `repo_ns`, `None` for cluster-scoped) reference the Secret `(sec_ns, sec_name)`?
+/// Covers the encryption-password Secret and the backend `auth`/rclone-config
+/// Secret, with the same namespace-defaulting the mover uses
+/// ([`io::mover_creds_secret_refs`]).
+pub(super) fn repo_references_secret(
+    backend: &Backend,
+    encryption: &Encryption,
+    repo_ns: Option<&str>,
+    sec_ns: &str,
+    sec_name: &str,
+) -> bool {
+    io::mover_creds_secret_refs(backend, encryption, repo_ns)
+        .iter()
+        .any(|r| r.name == sec_name && r.namespace.as_deref() == Some(sec_ns))
+}
+
+/// Whether a consumer's [`RepositoryRef`] targets the namespaced `Repository`
+/// `(repo_ns, repo_name)`; `consumer_ns` (the referrer's own) fills an omitted ref
+/// namespace. A thin adapter over [`RepositoryRef::resolves_to`], the one rule.
+pub(crate) fn ref_targets_repository(
+    r: &RepositoryRef,
+    consumer_ns: Option<&str>,
+    repo_ns: &str,
+    repo_name: &str,
+) -> bool {
+    let owner = consumer_ns.unwrap_or_default();
+    r.resolves_to(owner, RepositoryKind::Repository, repo_name, Some(repo_ns))
+}
+
+/// Whether a consumer's [`RepositoryRef`] targets the `ClusterRepository` `name`
+/// (namespace is ignored) — [`RepositoryRef::resolves_to`] again.
+pub(crate) fn ref_targets_cluster(r: &RepositoryRef, name: &str) -> bool {
+    r.resolves_to("", RepositoryKind::ClusterRepository, name, None)
+}
+
+/// Whether a consumer's [`PolicyRef`] (in `consumer_ns`) targets the namespaced
+/// `SnapshotPolicy` `(policy_ns, policy_name)`.
+pub(super) fn ref_targets_policy(
+    r: &PolicyRef,
+    consumer_ns: Option<&str>,
+    policy_ns: &str,
+    policy_name: &str,
+) -> bool {
+    r.name == policy_name && r.namespace.as_deref().or(consumer_ns) == Some(policy_ns)
+}
+
+// --- generic store scans ----------------------------------------------------
+
+/// Scan a referrer `Store` and return an [`ObjectRef`] for each referrer for which
+/// `matches` holds. The single in-memory pass shared by every mapper below.
+pub(super) fn select<K, F>(store: &Store<K>, matches: F) -> Vec<ObjectRef<K>>
+where
+    K: kube::Resource<DynamicType = ()> + Clone + 'static,
+    F: Fn(&K) -> bool,
+{
+    store
+        .state()
+        .iter()
+        .filter(|obj| matches(obj.as_ref()))
+        .map(|obj| ObjectRef::from_obj(obj.as_ref()))
+        .collect()
+}

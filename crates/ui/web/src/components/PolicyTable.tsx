@@ -1,14 +1,13 @@
 import type { ReactNode } from "react";
 
 import type { PolicyRow } from "../api/types";
-import { relativeTime } from "../util/format";
+import { humanCount } from "../util/format";
 import { ColumnLedger } from "./ColumnLedger";
+import { ObjectCell } from "./ObjectCell";
 import { LampBadge } from "./HealthBadge";
 import { healthLamp, healthRank, loudLamp } from "./health";
-import { snapshotCount } from "./policy";
-import { KindChip } from "./KindMark";
 import { WireRef } from "./ObjectRef";
-import { InspectLink } from "./InspectLink";
+import { RelativeTime } from "./RelativeTime";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
 import { POLICY_COLUMNS, type PolicyColumn } from "./listColumns";
 
@@ -69,26 +68,12 @@ function policyCell(policy: PolicyRow, id: PolicyColumn, now: Date): ReactNode {
   switch (id) {
     case "policy":
       return (
-        <div className="table__object">
-          <KindChip kind="snapshotPolicy" size="sm" />
-          <div className="policy-table__object">
-            <span className="label-strip">
-              <span className="label-strip__name">
-                <InspectLink
-                  className="row-link"
-                  target={{
-                    kind: "snapshotPolicy",
-                    namespace: policy.namespace,
-                    name: policy.name,
-                  }}
-                >
-                  {policy.name}
-                </InspectLink>
-              </span>
-            </span>
-            <span className="policy-table__namespace mono">{policy.namespace}</span>
-          </div>
-        </div>
+        <ObjectCell
+          kind="snapshotPolicy"
+          name={policy.name}
+          namespace={policy.namespace}
+          className="policy-table__object"
+        />
       );
     case "writesInto":
       return <Repositories policy={policy} />;
@@ -103,7 +88,7 @@ function policyCell(policy: PolicyRow, id: PolicyColumn, now: Date): ReactNode {
     case "lastVerified":
       return <Instant at={policy.lastVerified} now={now} never="never verified" />;
     case "snapshots":
-      return snapshotCount(policy.activeSnapshotCount);
+      return humanCount(policy.activeSnapshotCount);
     default:
       return id satisfies never;
   }
@@ -112,7 +97,7 @@ function policyCell(policy: PolicyRow, id: PolicyColumn, now: Date): ReactNode {
 /** The repositories a policy writes into, and whether that is a fan-out. */
 function Repositories({ policy }: { policy: PolicyRow }) {
   if (policy.repositories.length === 0) {
-    return <span className="policy-table__never">names no repository</span>;
+    return <span className="table__never">names no repository</span>;
   }
   return (
     <div className="policy-table__repos">
@@ -124,7 +109,7 @@ function Repositories({ policy }: { policy: PolicyRow }) {
         ))}
       </ul>
       {policy.multiRepo ? (
-        <span className="policy-table__note">fans out — one Snapshot per repository, per run</span>
+        <span className="table__note">fans out — one Snapshot per repository, per run</span>
       ) : null}
     </div>
   );
@@ -142,14 +127,7 @@ function Repositories({ policy }: { policy: PolicyRow }) {
  * wording and adds the icon; nothing here claims a `Health`.
  */
 function Instant({ at, now, never }: { at: string | null | undefined; now: Date; never: string }) {
-  if (at === null || at === undefined || at.length === 0) {
-    return <LampBadge lamp={loudLamp(never)} />;
-  }
-  return (
-    <time dateTime={at} title={at}>
-      {relativeTime(at, now)}
-    </time>
-  );
+  return <RelativeTime at={at} now={now} absent={<LampBadge lamp={loudLamp(never)} />} />;
 }
 
 /**

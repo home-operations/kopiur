@@ -2560,13 +2560,13 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc` · `pvcSelector` ·
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `labelSelector` | core/v1 LabelSelector | — | Standard Kubernetes label selector matching the PVCs to include. |
-| `namespaceSelector` | [object](#snapshotpolicy-specsourcespvcselectornamespaceselector) | — | Restricts the search to specific namespaces; absent means the policy's own namespace. |
+| `namespaceSelector` | [object](#snapshotpolicy-specsourcespvcselectornamespaceselector) | — | Namespace scope; only the policy's own namespace is allowed (a mover can only mount PVCs there). |
 
 ###### SnapshotPolicy `spec.sources[].pvcSelector.namespaceSelector`
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `matchNames` | []string | — | Exact namespace names to search; empty means the policy's own namespace. |
+| `matchNames` | []string | — | Namespace names; may only name the policy's own namespace (empty means the same). |
 
 ##### SnapshotPolicy `spec.sources[].stream`
 

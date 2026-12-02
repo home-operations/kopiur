@@ -10,6 +10,7 @@ authors.workspace = true
 
 [dependencies]
 kopiur-api = { workspace = true }
+kopiur-serve = { workspace = true }
 kopiur-telemetry = { workspace = true }
 kube = { workspace = true, features = ["client", "admission"] }
 k8s-openapi = { workspace = true, features = ["v1_33"] }
@@ -17,7 +18,6 @@ schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 axum = { workspace = true }
-axum-server = { workspace = true }
 rustls = { workspace = true }
 json-patch = { workspace = true }
 opentelemetry = { workspace = true }
@@ -29,6 +29,8 @@ anyhow = { workspace = true }
 clap = { workspace = true }
 
 [dev-dependencies]
+# Shared hermetic mock kube clients (`logging_client`, `json_client`, …).
+kopiur-testkit = { workspace = true }
 tower = { workspace = true, features = ["util"] }
 base64 = "0.23"
 http = "1"

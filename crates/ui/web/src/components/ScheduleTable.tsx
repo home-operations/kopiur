@@ -1,14 +1,19 @@
 import type { ReactNode } from "react";
 
 import type { ScheduleRow } from "../api/types";
-import { relativeTime } from "../util/format";
 import { ColumnLedger } from "./ColumnLedger";
+import { ObjectCell } from "./ObjectCell";
 import { LampBadge } from "./HealthBadge";
-import { healthLamp, healthRank, loudLamp } from "./health";
-import { firesBySelector, scheduleCron, scheduleFires } from "./schedule";
-import { KindChip } from "./KindMark";
+import { healthRank } from "./health";
+import {
+  firesBySelector,
+  scheduleCron,
+  scheduleFires,
+  scheduleState,
+  scheduleStateLamp,
+} from "./schedule";
 import { ObjectRef } from "./ObjectRef";
-import { InspectLink } from "./InspectLink";
+import { RelativeTime } from "./RelativeTime";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
 import { SCHEDULE_COLUMNS, SCHEDULE_COLUMNS_WITH_ACTION, type ScheduleColumn } from "./listColumns";
 
@@ -17,9 +22,8 @@ import { SCHEDULE_COLUMNS, SCHEDULE_COLUMNS_WITH_ACTION, type ScheduleColumn } f
  * fired and when it fires next.
  *
  * As on the policies ledger there is no health column, because a schedule
- * publishes none. What it does publish is a run of failures, and that number
- * is rendered loudly rather than turned into a lamp — the count is the fact,
- * and a lamp would be this bundle inventing a verdict.
+ * publishes none. Its State column is the same pill as its card
+ * (`scheduleStateLamp`): Suspended, a loud "N failed runs", or Active.
  *
  * Presentation only: the suspend control is built by the route, which owns
  * the hooks, so this table renders with no query client.
@@ -53,10 +57,7 @@ function scheduleSortValue(schedule: ScheduleRow, id: ScheduleColumn): SortValue
     case "schedule":
       return nameValue(schedule.name, schedule.namespace);
     case "state":
-      // The State cell's own reading: suspended, failing, or active.
-      return healthRank(
-        schedule.suspended ? "suspended" : schedule.consecutiveFailures > 0 ? "failed" : "healthy",
-      );
+      return stateSortValue(schedule);
     case "lastFire":
       return timeValue(schedule.lastFire);
     case "nextFire":
@@ -70,6 +71,21 @@ function scheduleSortValue(schedule: ScheduleRow, id: ScheduleColumn): SortValue
   }
 }
 
+/** The State cell's own reading, ranked the way its pill is lit. */
+function stateSortValue(schedule: ScheduleRow): SortValue {
+  const { kind } = scheduleState(schedule);
+  switch (kind) {
+    case "suspended":
+      return healthRank("suspended");
+    case "failing":
+      return healthRank("failed");
+    case "active":
+      return healthRank("healthy");
+    default:
+      return kind satisfies never;
+  }
+}
+
 function scheduleCell(
   schedule: ScheduleRow,
   id: ScheduleColumn,
@@ -79,33 +95,19 @@ function scheduleCell(
   switch (id) {
     case "schedule":
       return (
-        <div className="table__object">
-          <KindChip kind="snapshotSchedule" size="sm" />
-          <div className="schedule-table__object">
-            <span className="label-strip">
-              <span className="label-strip__name">
-                <InspectLink
-                  className="row-link"
-                  target={{
-                    kind: "snapshotSchedule",
-                    namespace: schedule.namespace,
-                    name: schedule.name,
-                  }}
-                >
-                  {schedule.name}
-                </InspectLink>
-              </span>
-            </span>
-            <span className="schedule-table__namespace mono">{schedule.namespace}</span>
-          </div>
-        </div>
+        <ObjectCell
+          kind="snapshotSchedule"
+          name={schedule.name}
+          namespace={schedule.namespace}
+          className="schedule-table__object"
+        />
       );
     case "cron":
       return scheduleCron(schedule);
     case "fires":
       return <Fires schedule={schedule} />;
     case "state":
-      return <State schedule={schedule} />;
+      return <LampBadge lamp={scheduleStateLamp(scheduleState(schedule))} />;
     case "lastFire":
       return <Fire at={schedule.lastFire} now={now} never="never fired" />;
     case "nextFire":
@@ -131,12 +133,12 @@ function Fires({ schedule }: { schedule: ScheduleRow }) {
   const fires = scheduleFires(schedule);
   if (named === null || named === undefined || named.length === 0) {
     if (!bySelector) {
-      return <span className="schedule-table__never">{fires}</span>;
+      return <span className="table__never">{fires}</span>;
     }
     return (
       <div className="schedule-table__fires">
         <span className="mono">{fires}</span>
-        <span className="schedule-table__note">
+        <span className="table__note">
           by selector — membership follows the policies&apos; labels
         </span>
       </div>
@@ -155,27 +157,6 @@ function Fires({ schedule }: { schedule: ScheduleRow }) {
 }
 
 /**
- * Suspended lamp, a loud failure run, or the quiet word for "it is firing".
- *
- * All three are one column, so all three are read the same way: two lamps and
- * one deliberately quiet word. The failure run used to be the failed ink on
- * bare text while the row beside it carried a suspended *lamp* — one column,
- * two encodings, and the louder of the two was the one a colour-blind reader
- * could not pick out. It keeps its own count-and-noun (`loudLamp`), because a
- * schedule publishes no health for this bundle to name.
- */
-function State({ schedule }: { schedule: ScheduleRow }) {
-  if (schedule.suspended) {
-    return <LampBadge lamp={healthLamp("suspended")} />;
-  }
-  if (schedule.consecutiveFailures > 0) {
-    const runs = schedule.consecutiveFailures === 1 ? "run" : "runs";
-    return <LampBadge lamp={loudLamp(`${schedule.consecutiveFailures} failed ${runs}`)} />;
-  }
-  return <span className="schedule-table__active">Active</span>;
-}
-
-/**
  * A fire time, or the word for its absence.
  *
  * "Never fired" and "no next fire computed" are different absences and are
@@ -184,12 +165,11 @@ function State({ schedule }: { schedule: ScheduleRow }) {
  * for.
  */
 function Fire({ at, now, never }: { at: string | null | undefined; now: Date; never: string }) {
-  if (at === null || at === undefined || at.length === 0) {
-    return <span className="schedule-table__absent">{never}</span>;
-  }
   return (
-    <time dateTime={at} title={at}>
-      {relativeTime(at, now)}
-    </time>
+    <RelativeTime
+      at={at}
+      now={now}
+      absent={<span className="schedule-table__absent">{never}</span>}
+    />
   );
 }

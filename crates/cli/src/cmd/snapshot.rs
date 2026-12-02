@@ -8,7 +8,6 @@
 
 use chrono::{DateTime, Utc};
 use kopiur_api::{Snapshot, SnapshotPolicy};
-use kopiur_ops::OpsError;
 use kopiur_ops::actions::snapshot::{
     SnapshotNowRequest, create_snapshots, failure_detail, plan_snapshots, success_summary, terminal,
 };
@@ -18,7 +17,7 @@ use crate::CmdOutput;
 use crate::cli::SnapshotNowArgs;
 use crate::context::KubeCtx;
 use crate::error::{CliError, classify_kube};
-use crate::output::OutputFormat;
+use crate::output::{OutputFormat, Structured, structured};
 use crate::wait::{DEFAULT_WAIT_TIMEOUT, wait_for};
 
 /// Run `snapshot now`.
@@ -90,33 +89,10 @@ pub async fn run(
     if !wait {
         let text = match output {
             OutputFormat::Table | OutputFormat::Wide => created_line,
-            OutputFormat::Yaml => {
-                // Via a JSON Value: keeps the cluster's encoding for any
-                // externally-tagged enum (see cmd/restore.rs; SnapshotSpec has
-                // none today, but the route must not depend on that).
-                let value = serde_json::to_value(&created).map_err(|e| {
-                    CliError::Ops(OpsError::Serialization {
-                        what: "created Snapshot",
-                        source: e.into(),
-                    })
-                })?;
-                crate::output::to_yaml(&value).map_err(|e| {
-                    CliError::Ops(OpsError::Serialization {
-                        what: "created Snapshot",
-                        source: e.into(),
-                    })
-                })?
-            }
-            OutputFormat::Json => {
-                let mut s = serde_json::to_string_pretty(&created).map_err(|e| {
-                    CliError::Ops(OpsError::Serialization {
-                        what: "created Snapshot",
-                        source: e.into(),
-                    })
-                })?;
-                s.push('\n');
-                s
-            }
+            // `structured` routes YAML through a JSON Value, so any
+            // externally-tagged enum keeps the cluster's encoding.
+            OutputFormat::Yaml => structured(&created, Structured::Yaml, "created Snapshot")?,
+            OutputFormat::Json => structured(&created, Structured::Json, "created Snapshot")?,
             OutputFormat::Name => format!("snapshot.{}/{}\n", kopiur_api::GROUP, name),
         };
         return Ok(CmdOutput { text, exit: 0 });

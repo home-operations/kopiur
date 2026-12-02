@@ -1,13 +1,12 @@
 import type { ReactNode } from "react";
 
 import type { RestoreRow } from "../api/types";
-import { relativeTime } from "../util/format";
 import { ColumnLedger } from "./ColumnLedger";
+import { ObjectCell } from "./ObjectCell";
 import { LampBadge } from "./HealthBadge";
 import { restorePhaseLamp, restoreProgress } from "./restore";
-import { KindChip } from "./KindMark";
 import { WireRef } from "./ObjectRef";
-import { InspectLink } from "./InspectLink";
+import { RelativeTime } from "./RelativeTime";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
 import { RESTORE_COLUMNS, type RestoreColumn } from "./listColumns";
 import { healthRank } from "./health";
@@ -71,26 +70,12 @@ function restoreCell(restore: RestoreRow, id: RestoreColumn, now: Date): ReactNo
   switch (id) {
     case "restore":
       return (
-        <div className="table__object">
-          <KindChip kind="restore" size="sm" />
-          <div className="restore-table__object">
-            <span className="label-strip">
-              <span className="label-strip__name">
-                <InspectLink
-                  className="row-link"
-                  target={{
-                    kind: "restore",
-                    namespace: restore.namespace,
-                    name: restore.name,
-                  }}
-                >
-                  {restore.name}
-                </InspectLink>
-              </span>
-            </span>
-            <span className="restore-table__namespace mono">{restore.namespace}</span>
-          </div>
-        </div>
+        <ObjectCell
+          kind="restore"
+          name={restore.name}
+          namespace={restore.namespace}
+          className="restore-table__object"
+        />
       );
     case "phase":
       return <LampBadge lamp={restorePhaseLamp(restore.phase)} />;
@@ -98,13 +83,13 @@ function restoreCell(restore: RestoreRow, id: RestoreColumn, now: Date): ReactNo
       return (
         <div className="restore-table__route">
           <span className="mono">{restore.sourceKind ?? "source not pinned"}</span>
-          <span className="restore-table__arrow" aria-hidden="true">
+          <span className="table__arrow" aria-hidden="true">
             →
           </span>
           <span className="visually-hidden">into</span>
           <span className="mono">{restore.targetKind}</span>
           {restore.claims.length > 0 ? (
-            <span className="restore-table__note">
+            <span className="table__note">
               {restore.claims.length} {restore.claims.length === 1 ? "claim" : "claims"}
             </span>
           ) : null}
@@ -115,12 +100,12 @@ function restoreCell(restore: RestoreRow, id: RestoreColumn, now: Date): ReactNo
     case "restored":
       return restoreProgress(restore);
     case "started":
-      return restore.startTime !== null && restore.startTime !== undefined ? (
-        <time dateTime={restore.startTime} title={restore.startTime}>
-          {relativeTime(restore.startTime, now)}
-        </time>
-      ) : (
-        <span className="restore-table__absent">not started</span>
+      return (
+        <RelativeTime
+          at={restore.startTime}
+          now={now}
+          absent={<span className="restore-table__absent">not started</span>}
+        />
       );
     default:
       return id satisfies never;

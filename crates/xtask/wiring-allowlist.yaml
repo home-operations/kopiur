@@ -51,7 +51,7 @@ prune:
   - path: "*.workloadSelector"
     reason: >-
       k8s-openapi LabelSelector wrapper. Serialized as a whole by
-      io::label_selector_to_string to build the pod list query; its
+      kopiur_api::expand::label_selector_string to build the pod list query; its
       matchLabels/matchExpressions leaves are upstream shape.
   - path: "*.labelSelector"
     reason: >-
@@ -93,52 +93,60 @@ allow:
   # ==========================================================================
   - path: "*.identityDefaults.hostnameExpr"
     reason: >-
-      Consumed by kopiur_api::identity (identity.rs:270), the CEL resolver the
-      Snapshot/Restore/verification reconcilers call to build a kopia identity.
+      Consumed by kopiur_api::identity::resolve_identity (identity.rs, rendering
+      through identity/expr.rs), the CEL resolver the Snapshot/Restore/
+      verification reconcilers call to build a kopia identity.
   - path: "*.identityDefaults.usernameExpr"
     reason: >-
-      Consumed by kopiur_api::identity (identity.rs:278), same CEL resolver as
-      hostnameExpr.
+      Consumed by kopiur_api::identity::resolve_identity (identity.rs), same CEL
+      resolver as hostnameExpr.
   - path: "*.health.indexBlobWarnThreshold"
     reason: >-
       Consumed by kopiur_api::repository::resolve_index_blob_warn_threshold,
-      called from controller/src/{repository,cluster_repository}.rs.
+      called from controller/src/repository/ (bootstrap finalize + steady state,
+      inprocess), shared by both repository kinds.
   - path: "*.cache.contentCacheSize"
     reason: >-
       Consumed by kopiur_api::common::resolve_cache_budgets
-      (api/src/common/cache_budget.rs, #613), called from controller/src/cache.rs
+      (api/src/common/cache_budget.rs, #613), called from controller/src/cache/budgets.rs
       (cache_budgets/cache_tuning) for every mover's --content-cache-size-mb.
   - path: "*.cache.contentCacheSize.percent"
     reason: >-
       The CacheSize::Percent variant, matched by resolve_cache_budgets
-      (api/src/common/cache_budget.rs), called from controller/src/cache.rs.
+      (api/src/common/cache_budget.rs), called from controller/src/cache/budgets.rs.
   - path: "*.cache.metadataCacheSize"
     reason: >-
       Consumed by kopiur_api::common::resolve_cache_budgets
-      (api/src/common/cache_budget.rs, #613), called from controller/src/cache.rs
+      (api/src/common/cache_budget.rs, #613), called from controller/src/cache/budgets.rs
       (cache_budgets/cache_tuning) for every mover's --metadata-cache-size-mb.
   - path: "*.cache.metadataCacheSize.percent"
     reason: >-
       The CacheSize::Percent variant, matched by resolve_cache_budgets
-      (api/src/common/cache_budget.rs), called from controller/src/cache.rs.
+      (api/src/common/cache_budget.rs), called from controller/src/cache/budgets.rs.
   - path: "*.catalog.periodicRefresh"
     reason: >-
       Consumed by CatalogBounds::periodic_refresh_enabled
-      (api/src/common/cache.rs), called from controller/src/catalog.rs.
+      (api/src/common/cache.rs), called from controller/src/catalog/cadence.rs.
   - path: "*.catalog.refreshInterval"
     reason: >-
       Consumed by CatalogBounds::effective_refresh_interval
-      (api/src/common/cache.rs), called from controller/src/catalog.rs.
+      (api/src/common/cache.rs), called from controller/src/catalog/cadence.rs.
   - path: SnapshotPolicy.spec.deletion.onPolicyDelete
     reason: >-
       Consumed by kopiur_api::snapshot_policy::effective_on_policy_delete,
-      called from controller/src/snapshot_policy.rs.
+      called from controller/src/snapshot_policy/cascade.rs.
   - path: SnapshotPolicy.spec.groupBy
     reason: >-
       Consumed by kopiur_api::expand::expand_sources, which decides whether an
       expansion stamps a shared VolumeGroupSnapshot onto each member. It lives
       in the API crate because the CLI expands selectors too and cannot depend
       on the controller; the controller and CLI both call it.
+  - path: SnapshotPolicy.spec.sources.pvcSelector.namespaceSelector.matchNames
+    reason: >-
+      Consumed by kopiur_api::expand::pvc_selector_namespaces
+      (api/src/expand/pvc_scope.rs), the one namespace-scope rule the
+      controller's controller/src/expand.rs and ops' actions/snapshot.rs (CLI +
+      console snapshot-now) both call; a foreign name is a validation error.
   - path: "*.gdrive.credentialsSecretRef"
     reason: >-
       Consumed by kopiur_api::creds::backend_auth_secret_ref, which the
@@ -155,12 +163,12 @@ allow:
   # ==========================================================================
   - path: "*.server.auth.insecure.acknowledgeInsecure"
     reason: >-
-      Acknowledgment gate read only by validate/mod.rs — its whole purpose is to
+      Acknowledgment gate read only by validate/server.rs — its whole purpose is to
       make an unauthenticated repository server a deliberate admission-time
       choice. There is nothing for a reconciler to do with it.
   - path: SnapshotPolicy.spec.sources.acknowledgeLiveMutation
     reason: >-
-      Acknowledgment gate read only by validate/snapshot.rs, for backing up a
+      Acknowledgment gate read only by validate/snapshot/policy.rs, for backing up a
       writable live volume. Admission-time consent, no runtime behavior.
 
   # ==========================================================================
@@ -196,7 +204,7 @@ allow:
   - path: SnapshotPolicy.status.repositorySummary
     reason: >-
       Status OUTPUT, not input: written every reconcile by
-      controller/src/snapshot_policy.rs::final_status_body (as the merge-patch
+      controller/src/snapshot_policy/status.rs::final_status_body (as the merge-patch
       JSON key) solely to back the `Repositories` CRD print column (#368 B1) —
       its consumer is `kubectl get snapshotpolicies`, not a Rust crate. No
       controller behavior may ever key off it.

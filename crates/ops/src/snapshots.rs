@@ -6,12 +6,12 @@
 //! web UI draws something else, and both agree on these rows.
 
 use chrono::{DateTime, Utc};
-use kopiur_api::common::RepositoryKind;
+use kopiur_api::common::{RepositoryKind, RepositoryRef};
 use kopiur_api::consts::{CONFIG_LABEL, ORIGIN_LABEL, REPOSITORY_UID_LABEL};
 use kopiur_api::{ClusterRepository, Origin, Repository, Snapshot};
 use kube::api::{Api, ListParams};
 
-use crate::ctx::{OpsCtx, Scope};
+use crate::ctx::OpsCtx;
 use crate::error::{OpsError, classify_kube};
 
 /// A resolved `--repository` filter: the repo's identity plus its UID (which
@@ -132,20 +132,22 @@ pub fn matches_repository(snap: &Snapshot, filter: &RepoFilter) -> bool {
     else {
         return false;
     };
-    if rref.kind != filter.kind || rref.name != filter.name {
-        return false;
-    }
-    match filter.kind {
-        // Cluster-scoped: name+kind is the whole identity.
-        RepositoryKind::ClusterRepository => true,
-        // Namespaced: an absent ref namespace means "same as the Snapshot".
-        RepositoryKind::Repository => {
-            let effective = rref
-                .namespace
-                .as_deref()
-                .or(snap.metadata.namespace.as_deref());
-            effective == filter.namespace.as_deref()
-        }
+    filter.matches_ref(rref, snap.metadata.namespace.as_deref())
+}
+
+impl RepoFilter {
+    /// Does `rref`, written on an object in `owner_ns`, point at this
+    /// repository? **Pure.** Delegates to [`RepositoryRef::resolves_to`] — the
+    /// one targeting rule the controller also uses — so an absent ref
+    /// namespace means the owner's namespace, and a ClusterRepository matches
+    /// on kind + name alone.
+    pub fn matches_ref(&self, rref: &RepositoryRef, owner_ns: Option<&str>) -> bool {
+        rref.resolves_to(
+            owner_ns.unwrap_or_default(),
+            self.kind,
+            &self.name,
+            self.namespace.as_deref(),
+        )
     }
 }
 
@@ -172,6 +174,17 @@ pub fn sort_key(snap: &Snapshot) -> DateTime<Utc> {
             .as_ref()
             .and_then(meta_time))
         .unwrap_or(DateTime::<Utc>::MIN_UTC)
+}
+
+/// The one "newest run first" order every snapshot list uses: [`sort_key`]
+/// descending, then name, then namespace ascending — total and deterministic,
+/// so two snapshots that started in the same second never swap places between
+/// polls (the console) or depend on apiserver list order (the CLI under `-A`).
+pub fn newest_first(a: &Snapshot, b: &Snapshot) -> std::cmp::Ordering {
+    sort_key(b)
+        .cmp(&sort_key(a))
+        .then_with(|| a.metadata.name.cmp(&b.metadata.name))
+        .then_with(|| a.metadata.namespace.cmp(&b.metadata.namespace))
 }
 
 /// Resolve a `--repository NAME` into a [`RepoFilter`] by looking the repo up
@@ -226,7 +239,7 @@ where
 }
 
 /// List Snapshots in the context's scope, narrowed server-side by `selector`
-/// (build one with [`label_selector`]), newest run first per [`sort_key`].
+/// (build one with [`label_selector`]), newest run first per [`newest_first`].
 ///
 /// A repository filter is applied by the caller with [`matches_repository`]:
 /// it is client-side by necessity, and filtering a stably-sorted list keeps
@@ -235,271 +248,21 @@ pub async fn list_snapshots(
     ctx: &OpsCtx,
     selector: Option<&str>,
 ) -> Result<Vec<Snapshot>, OpsError> {
-    let api: Api<Snapshot> = match &ctx.scope {
-        Scope::All => Api::all(ctx.client.clone()),
-        Scope::Namespace(ns) => Api::namespaced(ctx.client.clone(), ns),
-    };
+    let api: Api<Snapshot> = ctx.scoped_api();
     let mut params = ListParams::default();
     if let Some(selector) = selector {
         params = params.labels(selector);
     }
-    let list_ns = match &ctx.scope {
-        Scope::All => None,
-        Scope::Namespace(ns) => Some(ns.as_str()),
-    };
+    let list_ns = ctx.scope.namespace();
     let listed = api
         .list(&params)
         .await
         .map_err(|e| classify_kube("list", "Snapshot", "snapshots", list_ns, None, e))?;
 
     let mut snaps = listed.items;
-    snaps.sort_by_key(|s| std::cmp::Reverse(sort_key(s)));
+    snaps.sort_by(newest_first);
     Ok(snaps)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use chrono::TimeZone;
-    use kopiur_api::testutil::from_yaml;
-
-    const SUCCEEDED_SNAPSHOT: &str = r#"
-apiVersion: kopiur.home-operations.com/v1alpha1
-kind: Snapshot
-metadata:
-  name: nightly-20260611
-  namespace: media
-  creationTimestamp: "2026-06-11T03:00:00Z"
-  labels:
-    kopiur.home-operations.com/origin: scheduled
-    kopiur.home-operations.com/config: nightly
-spec:
-  policyRef:
-    name: nightly
-  deletionPolicy: Delete
-status:
-  phase: Succeeded
-  origin: scheduled
-  snapshot:
-    kopiaSnapshotID: a1b2c3d4e5f6
-    identity:
-      username: nightly
-      hostname: media
-      sourcePath: /pvc/data
-  timing:
-    startTime: "2026-06-11T03:00:12Z"
-    endTime: "2026-06-11T03:05:12Z"
-    durationSeconds: 300
-  stats:
-    sizeBytes: 5368709120
-    filesNew: 10
-    filesModified: 5
-    filesUnchanged: 985
-  resolved:
-    repository:
-      kind: Repository
-      name: nas
-"#;
-
-    #[test]
-    fn selector_combines_policy_and_origin_labels() {
-        let mut filter = SnapshotListFilter::default();
-        assert_eq!(label_selector(&filter), None);
-        filter.policy = Some("nightly".into());
-        filter.origin = Some(Origin::Discovered);
-        assert_eq!(
-            label_selector(&filter).unwrap(),
-            "kopiur.home-operations.com/config=nightly,kopiur.home-operations.com/origin=discovered"
-        );
-    }
-
-    #[test]
-    fn repository_filter_matches_via_uid_label_or_resolved_ref() {
-        let produced: Snapshot = from_yaml(SUCCEEDED_SNAPSHOT);
-        let filter = RepoFilter {
-            uid: "repo-uid-1".into(),
-            name: "nas".into(),
-            kind: RepositoryKind::Repository,
-            namespace: Some("media".into()),
-        };
-        // Produced snapshot: matches through status.resolved.repository
-        // (ref namespace absent = the snapshot's own namespace).
-        assert!(matches_repository(&produced, &filter));
-
-        // Same repo name in a different namespace must NOT match.
-        let other_ns = RepoFilter {
-            namespace: Some("other".into()),
-            ..filter.clone()
-        };
-        assert!(!matches_repository(&produced, &other_ns));
-
-        // A ClusterRepository filter of the same name must NOT match either.
-        let cluster = RepoFilter {
-            kind: RepositoryKind::ClusterRepository,
-            namespace: None,
-            ..filter.clone()
-        };
-        assert!(!matches_repository(&produced, &cluster));
-
-        // Discovered snapshot: matches through the repository-uid label.
-        let discovered: Snapshot = from_yaml(
-            r#"
-metadata:
-  name: discovered-1
-  namespace: media
-  labels:
-    kopiur.home-operations.com/repository-uid: repo-uid-1
-spec: {}
-"#,
-        );
-        assert!(matches_repository(&discovered, &filter));
-        let wrong_uid = RepoFilter {
-            uid: "other-uid".into(),
-            ..filter
-        };
-        assert!(!matches_repository(&discovered, &wrong_uid));
-    }
-
-    #[test]
-    fn sort_key_prefers_start_time_and_falls_back_to_creation() {
-        let with_start: Snapshot = from_yaml(SUCCEEDED_SNAPSHOT);
-        assert_eq!(
-            sort_key(&with_start),
-            Utc.with_ymd_and_hms(2026, 6, 11, 3, 0, 12).unwrap()
-        );
-        let pending: Snapshot = from_yaml(
-            r#"
-metadata:
-  name: pending-1
-  creationTimestamp: "2026-06-10T00:00:00Z"
-spec: {}
-"#,
-        );
-        assert_eq!(
-            sort_key(&pending),
-            Utc.with_ymd_and_hms(2026, 6, 10, 0, 0, 0).unwrap()
-        );
-    }
-
-    /// The two halves of one query must select the same rows. `label_selector`
-    /// goes to the apiserver; `matches_filter` runs over an object a cache
-    /// already holds. A caller that cannot push the selector server-side (the
-    /// web UI in cache mode) has to get the same answer, so the agreement is
-    /// asserted rather than assumed.
-    #[test]
-    fn label_selector_and_matches_filter_agree() {
-        let labelled: Snapshot = from_yaml(
-            r#"
-metadata:
-  name: nightly-1
-  labels:
-    kopiur.home-operations.com/config: nightly
-    kopiur.home-operations.com/origin: scheduled
-spec: {}
-"#,
-        );
-        let other_policy: Snapshot = from_yaml(
-            r#"
-metadata:
-  name: weekly-1
-  labels:
-    kopiur.home-operations.com/config: weekly
-    kopiur.home-operations.com/origin: scheduled
-spec: {}
-"#,
-        );
-        let unlabelled: Snapshot = from_yaml(
-            r#"
-metadata: { name: found-1 }
-spec: {}
-"#,
-        );
-
-        // Every filter shape the CLI's flags can build, against every fixture.
-        let filters = [
-            SnapshotListFilter::default(),
-            SnapshotListFilter {
-                policy: Some("nightly".into()),
-                origin: None,
-            },
-            SnapshotListFilter {
-                policy: None,
-                origin: Some(Origin::Scheduled),
-            },
-            SnapshotListFilter {
-                policy: Some("nightly".into()),
-                origin: Some(Origin::Scheduled),
-            },
-            SnapshotListFilter {
-                policy: Some("nightly".into()),
-                origin: Some(Origin::Manual),
-            },
-        ];
-
-        for filter in &filters {
-            for snap in [&labelled, &other_policy, &unlabelled] {
-                let selector = label_selector(filter);
-                // What the apiserver would do with that selector, spelled out:
-                // every `k=v` term must be present on the object.
-                let server_side = selector.as_deref().is_none_or(|s| {
-                    s.split(',').all(|term| {
-                        let (k, v) = term.split_once('=').expect("terms are k=v");
-                        snap.metadata
-                            .labels
-                            .as_ref()
-                            .and_then(|l| l.get(k))
-                            .map(String::as_str)
-                            == Some(v)
-                    })
-                });
-                assert_eq!(
-                    matches_filter(snap, filter),
-                    server_side,
-                    "client-side and server-side disagree for {:?} on {:?}",
-                    filter,
-                    snap.metadata.name
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn policy_of_prefers_the_spec_reference_over_the_label() {
-        // The two disagree only mid-adoption, when the controller has rewritten
-        // the label but the user's spec still says what they asked for.
-        let both: Snapshot = from_yaml(
-            r#"
-metadata:
-  name: adopted-1
-  labels:
-    kopiur.home-operations.com/config: relabelled
-spec:
-  policyRef: { name: as-written }
-"#,
-        );
-        assert_eq!(policy_of(&both), Some("as-written"));
-
-        let label_only: Snapshot = from_yaml(
-            r#"
-metadata:
-  name: adopted-2
-  labels:
-    kopiur.home-operations.com/config: nightly
-spec: {}
-"#,
-        );
-        assert_eq!(policy_of(&label_only), Some("nightly"));
-
-        let neither: Snapshot = from_yaml(
-            r#"
-metadata: { name: found-1 }
-spec: {}
-"#,
-        );
-        assert_eq!(
-            policy_of(&neither),
-            None,
-            "a discovered snapshot no policy claims has no policy to show"
-        );
-    }
-}
+mod tests;

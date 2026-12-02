@@ -75,7 +75,7 @@ describe("Doctor", () => {
     // `credentials-present`: a pass, with the server's note.
     expect(nth(rows, 5).querySelector(".health")).toHaveAttribute("data-health", "healthy");
     expect(nth(rows, 5)).toHaveTextContent("the controller connected with it");
-    expect(nth(rows, 7).querySelector(".finding__fix")).toHaveTextContent(
+    expect(nth(rows, 7).querySelector(".fix-plate")).toHaveTextContent(
       "run the command in the condition message above",
     );
 

@@ -1,0 +1,92 @@
+//! Snapshot/repository replication failures raised by the mover itself: a
+//! missing destination password, an incomplete migrate post-verify, and the
+//! dest-side copy-CR reconciliation/pruning waves.
+
+/// How many missing `(identity, startTime)` pairs a [`ReplicationError::MigrateIncomplete`] message
+/// lists before truncating — the status message must stay readable (and under the apiserver's
+/// limits) even when a whole first-full-history run failed.
+pub const MISSING_SAMPLE_CAP: usize = 10;
+
+/// A replication run the mover failed outside a kopia invocation. Wrapped
+/// transparently by [`MoverError::Replication`](super::MoverError::Replication),
+/// so the message is exactly the variant's own.
+#[derive(Debug, thiserror::Error)]
+pub enum ReplicationError {
+    /// The replication destination's kopia password env var is unset. The
+    /// controller injects it via a `secretKeyRef` under the dedicated name so
+    /// it can never collide with the source's `KOPIA_PASSWORD`.
+    #[error(
+        "the replication destination's kopia password is missing (${env_key} is unset). Fix: \
+         check that the destination repository's encryption Secret (or its projected copy) \
+         exists"
+    )]
+    DestPasswordMissing {
+        /// The env var that should carry the destination password
+        /// ([`crate::env::DEST_KOPIA_PASSWORD`]).
+        env_key: &'static str,
+    },
+
+    /// `kopia snapshot migrate` exited 0 but the post-verify listing found
+    /// expected `(identity, startTime)` pairs missing on the destination.
+    /// kopia's per-source migration goroutines only LOG their errors, so exit
+    /// code 0 does not mean every selected snapshot arrived — the post-verify
+    /// is the real success gate.
+    #[error(
+        "snapshot replication is incomplete: {missing} of {expected} snapshot(s) did not \
+         arrive on the destination (kopia's per-source errors are in the mover pod logs). \
+         Missing (up to {sample_cap} shown): {sample}. Retried automatically; only missing \
+         snapshots are copied",
+        sample_cap = MISSING_SAMPLE_CAP
+    )]
+    MigrateIncomplete {
+        /// How many expected snapshots are missing on the destination.
+        missing: usize,
+        /// How many snapshots were expected in total.
+        expected: usize,
+        /// A capped, human-readable `identity@startTime` sample list.
+        sample: String,
+    },
+
+    /// Some dest-side copy `Snapshot` CRs could not be created/stamped/deduped
+    /// this run. The reconciliation is SSA-idempotent and re-runs over the full
+    /// correspondence set every run, so a retry converges.
+    #[error(
+        "snapshot replication copied data but {failed} of {total} destination Snapshot CR(s) \
+         could not be created or updated (errors are in the mover pod logs). The next run \
+         retries them"
+    )]
+    CopyCrSyncIncomplete {
+        /// How many copy-CR reconciliations failed.
+        failed: usize,
+        /// The correspondence set's size.
+        total: usize,
+    },
+
+    /// A copy-CR LIST (the reconciliation's or pruning's candidate read)
+    /// failed, so the whole wave could not even start.
+    #[error(
+        "snapshot replication could not list Snapshot CRs for {context}: {source}. Fix: check \
+         the snapshot-replication mover Role grants get/list/create/patch/delete on snapshots \
+         and patch on snapshots/status. The run will be retried"
+    )]
+    ReplicationCrList {
+        /// Which wave needed the LIST ("copy-CR reconciliation" / "pruning").
+        context: &'static str,
+        /// The underlying kube error (boxed, see [`MoverError::KubeClient`](super::MoverError::KubeClient)).
+        #[source]
+        source: Box<kube::Error>,
+    },
+
+    /// Some prune deletes (retention/mirrorSource) failed this run. Pruning
+    /// re-selects from live state every run, so a retry converges.
+    #[error(
+        "snapshot replication pruning: {failed} of {total} Snapshot CR delete(s) failed \
+         (errors are in the mover pod logs). The next run retries them"
+    )]
+    PruneIncomplete {
+        /// How many prune deletes failed.
+        failed: usize,
+        /// How many prune deletes were attempted.
+        total: usize,
+    },
+}

@@ -50,8 +50,8 @@ export function Finding({ title, what, why, fix, lamp, meta }: FindingProps) {
           <p className="finding__why">{why}</p>
         ) : null}
         {fix !== undefined && fix !== null && fix.length > 0 ? (
-          <p className="finding__fix">
-            <span className="finding__fix-label">Fix</span>
+          <p className="fix-plate">
+            <span className="fix-plate__label">Fix</span>
             <span>{fix}</span>
           </p>
         ) : null}

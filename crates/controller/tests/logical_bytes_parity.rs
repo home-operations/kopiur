@@ -1,11 +1,8 @@
-//! Parity pin (issue #476): the mover's full-listing `logical_bytes` and the
-//! controller's own `logical_bytes_under_management` must agree.
-//!
-//! The controller prefers the mover's value for `storageStats.totalSizeBytes`
-//! when a new mover supplies it and falls back to computing its own when an old
-//! mover does not, so any drift between the two would make the reported size
-//! jump with the mover version. This lives in the controller crate because it
-//! is the only crate that can see both functions. Hermetic: no cluster.
+//! Single-home pin (issue #476): the controller's window fallback for
+//! `storageStats.totalSizeBytes` IS the mover's `logical_bytes_under_management`
+//! (re-exported, not copied), so the reported size cannot jump with the mover
+//! version. These smoke tests drive it through the controller path, pin the
+//! saturating sum, and check the mover pipeline agrees. Hermetic: no cluster.
 
 use kopiur_kopia::{SnapshotListEntry, SnapshotSource, SnapshotStats};
 
@@ -51,30 +48,40 @@ fn fixture() -> Vec<SnapshotListEntry> {
 }
 
 #[test]
-fn mover_and_controller_logical_bytes_agree() {
+fn controller_logical_bytes_is_the_mover_kernel() {
     let listing = fixture();
     let controller = kopiur_controller::repository::logical_bytes_under_management(&listing);
-    let mover = kopiur_mover::bootstrap::logical_bytes_under_management(&listing);
-    assert_eq!(mover, controller);
-    assert_eq!(mover, 150 + 1 + 3_000_000_000, "pinned expected value");
-
-    // And reversed listing order (ties then resolve to the other entry, in both).
+    assert_eq!(controller, 150 + 1 + 3_000_000_000, "pinned expected value");
+    // Reversed order: the c1/c2 end_time tie resolves to the other entry.
     let mut reversed = listing;
     reversed.reverse();
     assert_eq!(
-        kopiur_mover::bootstrap::logical_bytes_under_management(&reversed),
         kopiur_controller::repository::logical_bytes_under_management(&reversed),
-    );
-
-    // A single out-of-range size saturates identically.
-    let huge = vec![entry("h", "h", "/pvc/h", 1, u64::MAX)];
-    assert_eq!(
-        kopiur_mover::bootstrap::logical_bytes_under_management(&huge),
-        kopiur_controller::repository::logical_bytes_under_management(&huge),
+        150 + 2 + 3_000_000_000,
     );
     assert_eq!(
         kopiur_controller::repository::logical_bytes_under_management(&[]),
-        kopiur_mover::bootstrap::logical_bytes_under_management(&[]),
+        0
+    );
+}
+
+/// The arbiter's X-7 verdict: the sum SATURATES at `i64::MAX` (the former
+/// controller copy `.sum()`ed — a debug panic / release wrap to negative).
+#[test]
+fn logical_bytes_sum_saturates() {
+    // Two sources each already at i64::MAX: one per-entry saturation (u64::MAX)
+    // and one exact i64::MAX.
+    let two_max = vec![
+        entry("x", "x", "/pvc/x", 1, u64::MAX),
+        entry("y", "y", "/pvc/y", 1, i64::MAX as u64),
+    ];
+    assert_eq!(
+        kopiur_controller::repository::logical_bytes_under_management(&two_max),
+        i64::MAX
+    );
+    assert_eq!(
+        kopiur_mover::bootstrap::logical_bytes_under_management(&two_max),
+        i64::MAX
     );
 }
 

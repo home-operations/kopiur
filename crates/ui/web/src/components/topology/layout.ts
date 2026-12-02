@@ -23,7 +23,7 @@ import type { ELK, ElkNode } from "elkjs/lib/elk-api";
 import ElkConstructor from "elkjs/lib/elk-api.js";
 import { useEffect, useState } from "react";
 
-import { CLIENT_PROBLEM_PREFIX } from "../../api/problem";
+import { CLIENT_PROBLEM_PREFIX, describeCause } from "../../api/problem";
 import type { Problem } from "../../api/types";
 import { type LaidOut, fromElkLayout, toElkGraph } from "./elk";
 import type { TopologyModel } from "./model";
@@ -57,16 +57,6 @@ export interface RunningLayout {
    * rejection for an answer nobody wants.
    */
   cancel: () => void;
-}
-
-function describeCause(cause: unknown): string {
-  if (cause instanceof Error) {
-    return cause.message;
-  }
-  if (typeof cause === "string") {
-    return cause;
-  }
-  return "unknown cause";
 }
 
 /**

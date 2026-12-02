@@ -42,7 +42,7 @@ incident worse than one Job:
    never closed — one doomed Job per schedule tick, not one per outage.
 2. **The nudge itself was asymmetric and the schedule's slot pin could wedge**
    (fixed as this feature's M1 groundwork; see
-   `crates/controller/src/snapshot_schedule.rs::SlotDisposition` for the
+   `crates/controller/src/snapshot_schedule/disposition.rs::SlotDisposition` for the
    missed-deadline re-pin).
 
 ADR-0006 already establishes the shape of the answer: when a fault would fan
@@ -55,7 +55,7 @@ plus one dead Job per schedule tick per consumer kind".
 ### 1. The probe is ON by default, and its default action is to pause
 
 `spec.health.probe.enabled` now schema-defaults to `true`
-(`crates/api/src/repository.rs::default_health_probe_enabled`): every
+(`crates/api/src/repository/health.rs::default_health_probe_enabled`): every
 `Repository`/`ClusterRepository` re-connects its backend on the probe cadence
 (default `interval: 30m`, min `30s`; `failureThreshold` default `3`) unless
 explicitly opted out with `enabled: false`. A new field,
@@ -73,7 +73,7 @@ The cost of default-on is one short connect Job per repository per 30 minutes
 (object-store/server/volume-backed backends; bare-path filesystem repos connect
 in-process). To avoid a thundering first probe after upgrade, a successful
 bootstrap/strict connect **seeds the probe clock**
-(`crates/controller/src/health.rs::success_fold`): a repository that has never
+(`crates/controller/src/health/probe_outcome.rs::success_fold`): a repository that has never
 probed gets its `lastProbeAt` stamped by the connect that just succeeded, so the
 first real probe lands one full interval later, not immediately.
 
@@ -89,27 +89,27 @@ that say nothing about the backend — a broken _source_ PVC, a full scratch
 volume, an app-level hook error — and a breaker fed by consumer failures would
 pause a healthy repository over a sick workload. Only a failed _connect_,
 observed by the repository's own probe/bootstrap machinery
-(`crates/controller/src/health.rs::reconcile_probe_failure`), counts.
+(`crates/controller/src/health/probe_outcome.rs::reconcile_probe_failure`), counts.
 `status.health.consecutiveProbeFailures` accumulates across probe **and**
 strict-retry failures, so the streak is also the outage-duration signal.
 
 ### 3. Open, half-open, close
 
-- **Open** (`crates/controller/src/health.rs::breaker_verdict` /
+- **Open** (`crates/controller/src/health/breaker.rs::breaker_verdict` /
   `probe_failure_phase`): at `failureThreshold` under `Degrade`, phase →
   `Degraded`, `BackendReachable=False`, `Ready=False`, a
   `kopiur_repository_breaker_trips_total` increment and a Warning Event — on
   the **transition only**. Every consumer gate closes: `Snapshot`,
   `SnapshotPolicy`, `Maintenance`, `RepositoryReplication` already gated on
   `Ready`; **`Restore` now does too**
-  (`crates/controller/src/restore/mod.rs`), closing the one write path that
+  (`crates/controller/src/restore/readiness_gate.rs`), closing the one write path that
   previously launched movers against a dead backend. Gated work parks
   (`Pending`, `Ready` reason `RepositoryNotReady`) — deferred, never refused —
   and repository→pending-consumer watch mappers
   (`crates/controller/src/watch.rs`) re-reconcile parked CRs promptly on
   recovery instead of waiting out a requeue.
 - **Phase stability while open.** A `Degraded` repository holds `Degraded`
-  through its retry cycles (`crates/controller/src/health.rs::launch_phase`):
+  through its retry cycles (`crates/controller/src/health/breaker.rs::launch_phase`):
   no `Degraded`→`Initializing` flapping, so `for:`-clause alerting and the
   parked-work gates see one stable open state.
 - **Half-open** — the strict retry loop: the repository recycles its bootstrap
@@ -128,7 +128,7 @@ terminal `Failed` (kstatus `Stalled`). Now exactly the
 `RepositoryUnavailable` verdict class — connection refused/timeout, DNS, the
 transport-shaped failures an outage produces — reroutes into the `Degraded`
 retry loop (`crates/controller/src/repository.rs::recycle_bootstrap_outage`;
-verdict classification in `crates/kopia/src/error.rs`). `Locked`,
+verdict classification in `crates/kopia/src/error/class.rs`). `Locked`,
 `SourceError`, auth/password failures keep their terminal `Failed`: those need
 a human (a wrong password will not fix itself, and hammering a locked
 repository is harmful), and blurring them into "retrying" would hide an
@@ -186,13 +186,13 @@ While the breaker is open, a `SnapshotSchedule` keeps ticking:
   contract — choosing `Allow` is choosing unbounded overlap.
 - `startingDeadlineSeconds` now actually works for a due-but-expired slot: it
   is **skipped and re-pinned forward** (CronJob semantics,
-  `snapshot_schedule.rs::SlotDisposition::SkipExpired`) instead of wedging the
+  `snapshot_schedule/disposition.rs::SlotDisposition::SkipExpired`) instead of wedging the
   reconciler in a 1-second requeue loop on a past slot — the M1 fix that makes
   "bounded parked work" true even for schedules that set a deadline.
 
 ### 8. Observability
 
-New metrics (`crates/controller/src/metrics.rs`):
+New metrics (`crates/controller/src/metrics/`):
 `kopiur_repository_breaker_trips_total{kind,namespace,name,probe_kind}`
 (transition-only counter),
 `kopiur_repository_consecutive_backend_failures{kind,namespace,name}`
@@ -274,7 +274,7 @@ an outage between backups is seen within one probe interval.
   as-was, add a breaker-specific health check). Rejected — two sensors over
   the same backend drift, double the Job cost, and invite the question of
   which one the gate believes. One sensor, one streak, one verdict
-  (`health.rs` keeps the whole state machine in one place, exhaustively
+  (the `health` module keeps the whole state machine in one place, exhaustively
   matched).
 - **Feeding the breaker from consumer (mover) failures.** Rejected — a broken
   source PVC or hook would trip a repository-wide pause over a single sick

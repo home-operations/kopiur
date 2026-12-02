@@ -58,6 +58,8 @@ __pycache__/
 # Distribution / packaging
 .Python
 build/
+# ...but not the Rust `snapshot::build` module directory (crates/controller/src/snapshot/build.rs).
+!crates/controller/src/snapshot/build/
 develop-eggs/
 dist/
 downloads/
@@ -180,6 +182,8 @@ celerybeat.pid
 .env
 .venv
 env/
+# ...but a Rust module directory named `env` under crates/ is source, not a virtualenv.
+!crates/**/src/**/env/
 venv/
 ENV/
 env.bak/

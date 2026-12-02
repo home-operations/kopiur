@@ -1,9 +1,10 @@
-import { Database, HardDrive, ListTree, TerminalSquare } from "lucide-react";
+import { Database, HardDrive, ListTree } from "lucide-react";
 
 import type { RestoreDetail } from "../../../api/types";
-import { EMPTY_CELL, relativeTime } from "../../../util/format";
+import { EMPTY_CELL } from "../../../util/format";
 import { Facts } from "../../Facts";
 import { restoreProgress } from "../../restore";
+import { RelativeTime } from "../../RelativeTime";
 import { DrawerSection } from "../DrawerSection";
 
 /** What the restore reads: the source as it resolved, once, at creation. */
@@ -137,27 +138,6 @@ export function TargetTab({ detail, now }: { detail: RestoreDetail; now: Date })
   );
 }
 
-export function LogTab({ detail }: { detail: RestoreDetail }) {
-  return (
-    <DrawerSection title="Log tail" icon={TerminalSquare}>
-      {detail.logTail.length === 0 ? (
-        <p className="page__section-note">
-          The mover Job wrote no log lines. If it failed before starting, see the failure above.
-        </p>
-      ) : (
-        <>
-          <pre className="log-tail" aria-label="Log tail">
-            {detail.logTail.join("\n")}
-          </pre>
-          <p className="page__section-note">
-            The last lines kopia wrote, with URLs and tokens redacted at the server.
-          </p>
-        </>
-      )}
-    </DrawerSection>
-  );
-}
-
 /** An identifier, or the ledger's empty cell when the server carries none. */
 function Mono({ value }: { value: string | null | undefined }) {
   if (value === null || value === undefined || value.length === 0) {
@@ -176,12 +156,11 @@ function Instant({
   now: Date;
   absent: string;
 }) {
-  if (at === null || at === undefined || at.length === 0) {
-    return <span className="restore-table__absent">{absent}</span>;
-  }
   return (
-    <time dateTime={at} title={at}>
-      {relativeTime(at, now)}
-    </time>
+    <RelativeTime
+      at={at}
+      now={now}
+      absent={<span className="restore-table__absent">{absent}</span>}
+    />
   );
 }

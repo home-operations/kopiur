@@ -6,6 +6,7 @@
 
 use super::*;
 use chrono::{TimeZone, Utc};
+use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 
 fn t(h: u32) -> chrono::DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 8, 5, h, 0, 0).unwrap()

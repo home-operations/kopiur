@@ -6,7 +6,7 @@ import type {
   RepositoryDetail,
   RunStatusView,
 } from "../../../api/types";
-import { EMPTY_CELL, humanBytes, relativeTime } from "../../../util/format";
+import { EMPTY_CELL, humanBytes, humanCount, relativeTime } from "../../../util/format";
 import { admitsText } from "../../admits";
 import { type Fact, Facts } from "../../Facts";
 import { NotReported } from "../../NotReported";
@@ -14,11 +14,6 @@ import { accessLabel, catalogCoverageNote } from "../../repository";
 import { LastObserved } from "../../RepositoryTable";
 import { DrawerSection, Instant } from "../DrawerSection";
 import { StopSession } from "./StopSession";
-
-/** A count, where zero is a measurement and absent is not one. */
-function count(value: number | null | undefined): string {
-  return value === null || value === undefined ? EMPTY_CELL : String(value);
-}
 
 export function StorageTab({ detail, now }: { detail: RepositoryDetail; now: Date }) {
   const { summary } = detail;
@@ -30,10 +25,13 @@ export function StorageTab({ detail, now }: { detail: RepositoryDetail; now: Dat
           facts={[
             { term: "Backend", value: summary.backend ?? EMPTY_CELL },
             { term: "Mode", value: summary.mode },
-            { term: "Snapshots", value: count(summary.snapshotCount) },
+            { term: "Snapshots", value: humanCount(summary.snapshotCount) },
             { term: "Size", value: humanBytes(summary.totalSizeBytes) },
-            { term: "Index blobs", value: count(summary.indexBlobCount) },
-            { term: "Last observed", value: <LastObserved at={summary.lastObservedAt} /> },
+            { term: "Index blobs", value: humanCount(summary.indexBlobCount) },
+            {
+              term: "Last observed",
+              value: <LastObserved at={summary.lastObservedAt} now={now} />,
+            },
             ...(summary.admits !== null && summary.admits !== undefined
               ? [{ term: "Namespaces", value: admitsText(summary.admits) }]
               : []),
@@ -92,7 +90,7 @@ export function StorageTab({ detail, now }: { detail: RepositoryDetail; now: Dat
                 value: <span className="mono">{detail.seed.source ?? EMPTY_CELL}</span>,
               },
               { term: "Completed", value: <Instant at={detail.seed.seededAt} now={now} /> },
-              { term: "Snapshots copied", value: count(detail.seed.snapshotsCopied) },
+              { term: "Snapshots copied", value: humanCount(detail.seed.snapshotsCopied) },
             ]}
           />
         </DrawerSection>
@@ -103,7 +101,7 @@ export function StorageTab({ detail, now }: { detail: RepositoryDetail; now: Dat
 
 /** The discovered count, qualified when the scan saw only part of the repository. */
 function discoveredWithCoverage(catalog: CatalogView): string {
-  const base = count(catalog.discoveredBackupCount);
+  const base = humanCount(catalog.discoveredBackupCount);
   const note = catalogCoverageNote(catalog.coverage);
   return note === null || base === EMPTY_CELL ? base : `${base} (${note})`;
 }
@@ -122,7 +120,7 @@ export function CatalogTab({ detail, now }: { detail: RepositoryDetail; now: Dat
             label="Catalog"
             facts={[
               { term: "Discovered backups", value: discoveredWithCoverage(detail.catalog) },
-              { term: "Foreign snapshots", value: count(detail.catalog.foreignSnapshotCount) },
+              { term: "Foreign snapshots", value: humanCount(detail.catalog.foreignSnapshotCount) },
               { term: "Last scan", value: <Instant at={detail.catalog.lastRefreshAt} now={now} /> },
             ]}
           />
@@ -146,7 +144,7 @@ export function CatalogTab({ detail, now }: { detail: RepositoryDetail; now: Dat
               },
               {
                 term: "Failures since success",
-                value: count(detail.health.consecutiveProbeFailures),
+                value: humanCount(detail.health.consecutiveProbeFailures),
               },
             ]}
           />

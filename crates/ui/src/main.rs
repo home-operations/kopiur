@@ -32,18 +32,17 @@
 //! Configuration is flag > env > default; every env name lives in
 //! [`kopiur_ui::config`].
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use clap::Parser as _;
-use tokio::signal;
 
 use k8s_openapi::api::authorization::v1::{
     ResourceAttributes, SelfSubjectAccessReview, SelfSubjectAccessReviewSpec,
 };
 use kube::api::{Api, PostParams};
 
+use kopiur_serve::{TlsFiles, serve_http, serve_tls};
 use kopiur_ui::config::{UiArgs, UiConfig};
 use kopiur_ui::metrics::UiMetrics;
 use kopiur_ui::ops_listener::{CacheState, Readiness, serve_ops};
@@ -159,7 +158,24 @@ async fn main() -> anyhow::Result<()> {
                 let (cert, key) = (tls.cert.clone(), tls.key.clone());
                 tracing::info!(%addr, cert = %cert.display(), key = %key.display(),
                     "serving the kopiur-ui app over HTTPS");
-                serve_tls(addr, router, &cert, &key).await
+                // Used only when `KOPIUR_UI_TLS_CERT`/`_KEY` are both set — for a
+                // deployment that reaches the UI without a TLS-terminating proxy in
+                // front of it. The serving cert is hot-reloaded so a rotated leaf
+                // (cert-manager rewrites the Secret, the kubelet syncs it into these
+                // files) is served without a pod restart; a reload failure — mid-write
+                // files, most often — keeps the current config and is retried next
+                // tick; it is never fatal.
+                let tls = TlsFiles {
+                    cert: &cert,
+                    key: &key,
+                    reload_every: TLS_RELOAD_INTERVAL,
+                };
+                let bind_error = format!(
+                    "binding the kopiur-ui TLS server to {addr}; if IPv6 is disabled, set \
+                     KOPIUR_UI_ADDR=0.0.0.0:{} (via the chart's ui.extraEnv)",
+                    addr.port()
+                );
+                serve_tls(addr, router, tls, &bind_error, "kopiur-ui").await
             }
             None => {
                 tracing::info!(
@@ -167,7 +183,15 @@ async fn main() -> anyhow::Result<()> {
                     "serving the kopiur-ui app over plain HTTP; set KOPIUR_UI_TLS_CERT/KEY \
                      to serve HTTPS"
                 );
-                serve_http(addr, router).await
+                // The default: TLS normally terminates at the authenticating proxy
+                // in front of the UI, so the app port carries plain HTTP inside the
+                // cluster.
+                let bind_error = format!(
+                    "binding the kopiur-ui app server to {addr}; if IPv6 is disabled, set \
+                     KOPIUR_UI_ADDR=0.0.0.0:{} (via the chart's ui.extraEnv)",
+                    addr.port()
+                );
+                serve_http(addr, router, &bind_error).await
             }
         }
     };
@@ -347,131 +371,5 @@ fn ops_ended_early(joined: Result<anyhow::Result<()>, tokio::task::JoinError>) -
         Err(e) => anyhow::Error::new(e).context(format!(
             "the kopiur-ui ops server (/metrics, /healthz, /readyz) task panicked; {CONSEQUENCE}"
         )),
-    }
-}
-
-/// Serve `router` on `addr` over plain HTTP until SIGTERM or Ctrl-C.
-///
-/// The default: TLS normally terminates at the authenticating proxy in front of
-/// the UI, so the app port carries plain HTTP inside the cluster.
-async fn serve_http(addr: SocketAddr, router: axum::Router) -> anyhow::Result<()> {
-    use anyhow::Context as _;
-    let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| {
-        format!(
-            "binding the kopiur-ui app server to {addr}; if IPv6 is disabled, set \
-             KOPIUR_UI_ADDR=0.0.0.0:{} (via the chart's ui.extraEnv)",
-            addr.port()
-        )
-    })?;
-    tracing::info!(%addr, "listening (http)");
-    axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
-    Ok(())
-}
-
-/// Serve `router` on `addr` over HTTPS until SIGTERM or Ctrl-C, terminating TLS
-/// with the cert/key at `cert_path`/`key_path`.
-///
-/// Used only when `KOPIUR_UI_TLS_CERT`/`_KEY` are both set — for a deployment
-/// that reaches the UI without a TLS-terminating proxy in front of it. The
-/// serving cert is re-read periodically ([`spawn_cert_reload`]) so a rotation
-/// does not need a pod restart.
-async fn serve_tls(
-    addr: SocketAddr,
-    router: axum::Router,
-    cert_path: &std::path::Path,
-    key_path: &std::path::Path,
-) -> anyhow::Result<()> {
-    use anyhow::Context as _;
-    use axum_server::Handle;
-    use axum_server::tls_rustls::RustlsConfig;
-
-    let config = RustlsConfig::from_pem_file(cert_path, key_path)
-        .await
-        .map_err(|e| {
-            anyhow::anyhow!(
-                "failed to load the kopiur-ui TLS cert/key from {} and {}: {e}",
-                cert_path.display(),
-                key_path.display()
-            )
-        })?;
-
-    // Hot-reload the serving cert so a rotated leaf (cert-manager rewrites the
-    // Secret, the kubelet syncs it into these files) is served without a pod
-    // restart. A reload failure — mid-write files, most often — keeps the current
-    // config and is retried next tick; it is never fatal.
-    spawn_cert_reload(
-        config.clone(),
-        cert_path.to_path_buf(),
-        key_path.to_path_buf(),
-    );
-
-    let handle = Handle::new();
-    let shutdown_handle = handle.clone();
-    tokio::spawn(async move {
-        shutdown_signal().await;
-        tracing::info!("shutdown signal received; draining connections");
-        shutdown_handle.graceful_shutdown(Some(std::time::Duration::from_secs(10)));
-    });
-
-    tracing::info!(%addr, "listening (https)");
-    axum_server::bind_rustls(addr, config)
-        .handle(handle)
-        .serve(router.into_make_service())
-        .await
-        .with_context(|| {
-            format!(
-                "binding the kopiur-ui TLS server to {addr}; if IPv6 is disabled, set \
-                 KOPIUR_UI_ADDR=0.0.0.0:{} (via the chart's ui.extraEnv)",
-                addr.port()
-            )
-        })?;
-    Ok(())
-}
-
-/// Periodically re-read the cert/key PEM files into the live `RustlsConfig`.
-/// The first tick fires immediately and is skipped — the config was just loaded.
-fn spawn_cert_reload(
-    config: axum_server::tls_rustls::RustlsConfig,
-    cert_path: std::path::PathBuf,
-    key_path: std::path::PathBuf,
-) {
-    tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(TLS_RELOAD_INTERVAL);
-        ticker.tick().await; // consume the immediate first tick
-        loop {
-            ticker.tick().await;
-            match config.reload_from_pem_file(&cert_path, &key_path).await {
-                Ok(()) => tracing::debug!("reloaded the kopiur-ui TLS cert from disk"),
-                Err(e) => tracing::warn!(
-                    error = %e,
-                    "failed to reload the kopiur-ui TLS cert; keeping the current one"
-                ),
-            }
-        }
-    });
-}
-
-/// Resolve on SIGTERM (Kubernetes pod termination) or Ctrl-C.
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        signal::ctrl_c().await.ok();
-    };
-
-    #[cfg(unix)]
-    let terminate = async {
-        signal::unix::signal(signal::unix::SignalKind::terminate())
-            .expect("install SIGTERM handler")
-            .recv()
-            .await;
-    };
-
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
-    tokio::select! {
-        _ = ctrl_c => {},
-        _ = terminate => {},
     }
 }

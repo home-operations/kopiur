@@ -1,0 +1,254 @@
+/* ---- panel: one level of enclosure, never nested ------------------------- */
+
+.panel {
+  background: var(--bg-surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+
+.panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.panel__body {
+  padding: var(--space-4);
+}
+
+/* ---- side panel: a resource's details, floating over the page's right edge ----
+   A native modal dialog: the browser puts it in the top layer and makes the
+   page behind it inert. Inset from the edges, so it reads as a sheet laid over
+   the page rather than a column of it. The head and foot stay put; the body is
+   the only thing that scrolls. */
+html:has(dialog.side-panel[open]) {
+  overflow: hidden;
+}
+.side-panel {
+  --panel-w: min(
+    clamp(min(var(--drawer-min), var(--drawer-max)), var(--drawer-width), var(--drawer-max)),
+    calc(100vw - 2 * var(--space-3))
+  );
+  /* Stacked: a panel sits a step further left per panel over it, so its edge
+     shows past the one covering it. */
+  --panel-peek: calc(var(--panels-above, 0) * var(--space-4));
+  position: fixed;
+  inset: var(--space-3) calc(var(--space-3) + var(--panel-peek)) var(--space-3) auto;
+  width: var(--panel-w);
+  transition: right var(--dur-base) var(--ease-out);
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background: var(--bg-surface);
+  color: var(--fg);
+  box-shadow: var(--shadow-2);
+  /* Visible, so the resize handle can hang outside the left edge; the frame
+     clips the content to the corners instead. */
+  overflow: visible;
+  animation: side-panel-in var(--dur-base) var(--ease-out);
+}
+.side-panel[data-leaving] {
+  animation: side-panel-out var(--dur-base) var(--ease-out) forwards;
+}
+.side-panel[data-leaving]::backdrop {
+  animation: side-panel-fade-out var(--dur-base) var(--ease-out) forwards;
+}
+/* The panel takes focus only as the starting point for Tab; it is a container,
+   not a control, so it keeps its elevation and draws no ring around itself.
+   Every control inside it carries its own. */
+.side-panel:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-2);
+}
+.side-panel.has-stripe {
+  border-left: var(--stripe) solid var(--kc);
+}
+.side-panel::backdrop {
+  background: var(--scrim);
+  animation: side-panel-fade var(--dur-base) var(--ease-out);
+}
+/* A panel opened over another sets that one back without darkening the page
+   a second time: its scrim is clear, and the edge of the one beneath, in
+   shadow, is what says there is one. */
+.side-panel:not([data-depth="0"])::backdrop {
+  background: transparent;
+}
+/* Past the right edge by the inset and the handle, so neither peeks in.
+   The slide moves the right edge, not a transform: a transformed dialog would
+   become the box the toasts inside it are placed in, and they would ride in
+   and out with the panel instead of holding their corner. */
+@keyframes side-panel-in {
+  from {
+    right: calc(var(--space-3) - var(--panel-w) - 4rem);
+  }
+}
+@keyframes side-panel-out {
+  to {
+    right: calc(var(--space-3) - var(--panel-w) - 4rem);
+  }
+}
+@keyframes side-panel-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes side-panel-fade {
+  from {
+    opacity: 0;
+  }
+}
+/* The resize handle hangs outside the left edge, over the scrim: a
+   full-height strip to grab, carrying a raised rectangular tab with three
+   dots, always shown, standing a few pixels clear of the panel. */
+.side-panel__grip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(-1 * var(--space-7));
+  z-index: 1;
+  width: var(--space-7);
+  cursor: ew-resize;
+  touch-action: none;
+}
+.side-panel__grip::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: var(--space-3);
+  width: 22px;
+  height: 64px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background-color: var(--bg-surface);
+  /* Three dots, stacked: the conventional "grab here". */
+  background-image:
+    radial-gradient(circle, var(--fg-muted) 2px, transparent 2.5px),
+    radial-gradient(circle, var(--fg-muted) 2px, transparent 2.5px),
+    radial-gradient(circle, var(--fg-muted) 2px, transparent 2.5px);
+  background-position:
+    center calc(50% - 10px),
+    center 50%,
+    center calc(50% + 10px);
+  background-repeat: no-repeat;
+  background-size: 8px 8px;
+  box-shadow: var(--shadow-2);
+  transform: translateY(-50%);
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+/* Stacked, the strip left of a panel is the edge of the one beneath, and a
+   click there backs up one drawer. The handle keeps only its tab there, and
+   a covered panel has none: it cannot be resized until it is on top. */
+.side-panel:not([data-depth="0"]) .side-panel__grip {
+  top: calc(50% - 40px);
+  bottom: auto;
+  height: 80px;
+}
+.side-panel[data-covered] .side-panel__grip {
+  display: none;
+}
+.side-panel__grip:hover::after,
+.side-panel__grip:active::after {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+}
+/* The strip is invisible; its ring is drawn on the tab below, not round the
+   whole strip. */
+.side-panel__grip:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.side-panel__grip:focus-visible::after {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-2), var(--focus-ring);
+}
+.side-panel__frame {
+  border-radius: inherit;
+  overflow: hidden;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100%;
+  min-height: 0;
+}
+.side-panel__head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-4) var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--line);
+}
+.side-panel__heading {
+  display: grid;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 0;
+}
+.side-panel__title {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.side-panel__status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.side-panel__body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-5);
+  display: grid;
+  align-content: start;
+  gap: var(--space-5);
+}
+.side-panel__body[data-layout="fill"] {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+}
+/* The foot holds the actions, and is always as tall as its buttons: they
+   never scroll out of view. A question opens upward from its button, over
+   the body, in a popover. */
+.side-panel__foot {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--line);
+  background: var(--bg-canvas);
+}
+.side-panel__foot a.button {
+  text-decoration: none;
+}
+@media (max-width: 560px) {
+  .side-panel__grip {
+    display: none;
+  }
+  .side-panel {
+    inset: 0;
+    width: 100vw;
+    border-radius: 0;
+    border-width: 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+      env(safe-area-inset-left);
+  }
+}
+
+.side-panel__ns {
+  color: var(--fg-muted);
+  font-weight: 500;
+}

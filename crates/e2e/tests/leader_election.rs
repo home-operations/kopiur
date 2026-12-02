@@ -25,6 +25,7 @@ use k8s_openapi::api::coordination::v1::Lease;
 use k8s_openapi::api::core::v1::Pod;
 
 use kopiur_api::{Repository, Snapshot, SnapshotPolicy};
+use kopiur_e2e::common::cr;
 use kopiur_e2e::consts::CONTROLLER_DEPLOYMENT;
 use kopiur_e2e::{
     E2E_NAMESPACE, Need, World, apply_secret, default_timeout, poll_interval, wait_until,
@@ -35,10 +36,6 @@ use kopiur_e2e::{
 const LEASE_NAME: &str = "kopiur";
 /// The repository password Secret the chart-installed operator reads.
 const CREDS_SECRET: &str = "kopia-creds";
-
-fn cr<T: DeserializeOwned>(v: serde_json::Value) -> T {
-    serde_json::from_value(v).expect("CR JSON deserializes into typed object")
-}
 
 async fn lease_holder(api: &Api<Lease>) -> Option<String> {
     api.get_opt(LEASE_NAME)

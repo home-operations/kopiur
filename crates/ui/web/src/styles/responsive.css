@@ -1,0 +1,102 @@
+/* ---- responsive: structural, not fluid ------------------------------------ */
+
+@media (max-width: 900px) {
+  /* The sidebar becomes a drawer behind a compact bar; the page takes the
+     whole width. */
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mobile-bar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-4);
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-surface);
+  }
+
+  .mobile-bar__menu {
+    display: inline-grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--bg-canvas);
+    color: var(--fg);
+  }
+
+  .mobile-bar__brand {
+    font-weight: var(--weight-bold);
+  }
+
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 50;
+    width: min(var(--sidebar-width), 85vw);
+    transform: translateX(-100%);
+    transition: transform var(--dur-base) var(--ease-out);
+  }
+
+  .shell[data-nav-open="true"] .sidebar {
+    transform: none;
+    box-shadow: var(--shadow-2);
+  }
+
+  .page-head,
+  .content {
+    padding-right: var(--space-4);
+    padding-left: var(--space-4);
+  }
+  :root {
+    --rail-width: 100%;
+  }
+
+  .topo-board {
+    max-height: 60vh;
+  }
+
+  /* One column: the sample above the words rather than a 56px column
+     squeezing the meaning into two characters. */
+  .edge-legend {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .edge-legend__item {
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--space-1) var(--space-3);
+  }
+
+  .edge-legend__meaning {
+    grid-column: 2;
+  }
+
+  .controls__actions {
+    margin-left: 0;
+  }
+
+  .verdict__meta {
+    margin-left: 0;
+    flex-basis: 100%;
+  }
+
+  /* `.facts__row`'s narrow override does NOT live here — it would be dead.
+     The base rule is declared further down the file, in the facts section,
+     and an equal-specificity rule that comes later wins whatever the media
+     query says. It sits beside its base rule instead. */
+}
+
+@media (max-width: 560px) {
+  .retention-rules > li {
+    grid-template-columns: 2.5rem minmax(0, 1fr);
+  }
+
+  .retention-rules__field {
+    grid-column: 2;
+  }
+}

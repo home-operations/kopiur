@@ -15,17 +15,13 @@
 
 use kube::Api;
 use kube::api::{DeleteParams, PostParams};
-use serde::de::DeserializeOwned;
 
 use k8s_openapi::api::batch::v1::Job;
 use kopiur_api::{Repository, Snapshot, SnapshotPolicy};
+use kopiur_e2e::common::{condition_field, cr, retain, snapshot_json_unlabelled, status_json};
 use kopiur_e2e::{E2E_NAMESPACE, Need, World, default_timeout, poll_interval, wait_until};
 
 const CREDS_SECRET: &str = "kopia-creds";
-
-fn cr<T: DeserializeOwned>(v: serde_json::Value) -> T {
-    serde_json::from_value(v).expect("CR JSON deserializes into typed object")
-}
 
 fn repository_json(name: &str) -> serde_json::Value {
     serde_json::json!({
@@ -70,25 +66,6 @@ fn policy_with_preflight(
     })
 }
 
-fn snapshot_json(name: &str, policy: &str) -> serde_json::Value {
-    serde_json::json!({
-        "apiVersion": "kopiur.home-operations.com/v1alpha1",
-        "kind": "Snapshot",
-        "metadata": { "name": name, "namespace": E2E_NAMESPACE },
-        "spec": { "policyRef": { "name": policy }, "deletionPolicy": "Retain" }
-    })
-}
-
-async fn snapshot_status(api: &Api<Snapshot>, name: &str) -> serde_json::Value {
-    match api.get_opt(name).await.ok().flatten() {
-        Some(obj) => serde_json::to_value(&obj)
-            .ok()
-            .and_then(|v| v.get("status").cloned())
-            .unwrap_or(serde_json::Value::Null),
-        None => serde_json::Value::Null,
-    }
-}
-
 fn phase_of(status: &serde_json::Value) -> Option<String> {
     status
         .get("phase")
@@ -98,13 +75,7 @@ fn phase_of(status: &serde_json::Value) -> Option<String> {
 
 /// The `Ready` condition's `reason` (Kopiur surfaces `PreflightFailed` there).
 fn ready_reason(status: &serde_json::Value) -> Option<String> {
-    status
-        .get("conditions")?
-        .as_array()?
-        .iter()
-        .find(|c| c.get("type").and_then(|t| t.as_str()) == Some("Ready"))
-        .and_then(|c| c.get("reason").and_then(|r| r.as_str()))
-        .map(str::to_string)
+    condition_field(status, "Ready", "reason")
 }
 
 async fn wait_snapshot_phase(api: &Api<Snapshot>, name: &str, want: &str) {
@@ -113,10 +84,7 @@ async fn wait_snapshot_phase(api: &Api<Snapshot>, name: &str, want: &str) {
         default_timeout(),
         poll_interval(),
         || async {
-            Ok(
-                (phase_of(&snapshot_status(api, name).await).as_deref() == Some(want))
-                    .then_some(()),
-            )
+            Ok((phase_of(&status_json(api, name).await).as_deref() == Some(want)).then_some(()))
         },
     )
     .await
@@ -161,7 +129,12 @@ async fn preflight_satisfiable_runs_the_backup() {
     backups
         .create(
             &PostParams::default(),
-            &cr(snapshot_json("e2e-pf-ok-backup", "e2e-pf-ok")),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                "e2e-pf-ok-backup",
+                "e2e-pf-ok",
+                retain(),
+            )),
         )
         .await
         .expect("create Snapshot");
@@ -217,7 +190,12 @@ async fn preflight_unsatisfiable_blocks_then_fails_and_deletes_cleanly() {
     backups
         .create(
             &PostParams::default(),
-            &cr(snapshot_json("e2e-pf-block-backup", "e2e-pf-block")),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                "e2e-pf-block-backup",
+                "e2e-pf-block",
+                retain(),
+            )),
         )
         .await
         .expect("create Snapshot");
@@ -228,7 +206,7 @@ async fn preflight_unsatisfiable_blocks_then_fails_and_deletes_cleanly() {
         default_timeout(),
         poll_interval(),
         || async {
-            let s = snapshot_status(&backups, "e2e-pf-block-backup").await;
+            let s = status_json(&backups, "e2e-pf-block-backup").await;
             let blocked = phase_of(&s).as_deref() == Some("Pending")
                 && ready_reason(&s).as_deref() == Some("PreflightFailed");
             Ok(blocked.then_some(()))

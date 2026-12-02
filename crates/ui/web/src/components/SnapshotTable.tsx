@@ -2,13 +2,19 @@ import { Pin } from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { SnapshotRow } from "../api/types";
-import { EMPTY_CELL, humanAge, humanBytes, humanDuration } from "../util/format";
+import {
+  EMPTY_CELL,
+  formatTimestamp,
+  humanAge,
+  humanBytes,
+  humanCount,
+  humanDuration,
+} from "../util/format";
 import { ColumnLedger } from "./ColumnLedger";
+import { ObjectCell } from "./ObjectCell";
 import { LampBadge } from "./HealthBadge";
-import { KindChip } from "./KindMark";
 import { ObjectRef, WireRef } from "./ObjectRef";
 import { durationSeconds, originLabel, snapshotPhaseLamp } from "./snapshot";
-import { InspectLink } from "./InspectLink";
 import { SNAPSHOT_COLUMNS, type SnapshotColumn } from "./listColumns";
 
 /**
@@ -73,24 +79,19 @@ function snapshotCell(row: SnapshotRow, id: SnapshotColumn, now: Date): ReactNod
   switch (id) {
     case "snapshot":
       return (
-        <div className="table__object">
-          <KindChip kind="snapshot" size="sm" />
-          <div className="snapshot-table__object">
-            <InspectLink
-              className="row-link mono snapshot-table__name"
-              target={{ kind: "snapshot", namespace: row.namespace, name: row.name }}
-            >
-              {row.name}
-            </InspectLink>
-            <span className="snapshot-table__namespace mono">{row.namespace}</span>
-            {row.pinned ? (
-              <span className="snapshot-table__pin">
-                <Pin size={12} strokeWidth={2} aria-hidden="true" />
-                pinned
-              </span>
-            ) : null}
-          </div>
-        </div>
+        <ObjectCell
+          kind="snapshot"
+          name={row.name}
+          namespace={row.namespace}
+          className="snapshot-table__object"
+        >
+          {row.pinned ? (
+            <span className="snapshot-table__pin">
+              <Pin size={12} strokeWidth={2} aria-hidden="true" />
+              pinned
+            </span>
+          ) : null}
+        </ObjectCell>
       );
     case "phase":
       return <LampBadge lamp={snapshotPhaseLamp(row.phase)} />;
@@ -115,7 +116,9 @@ function snapshotCell(row: SnapshotRow, id: SnapshotColumn, now: Date): ReactNod
       return <FilesCell total={row.filesTotal} failed={row.filesFailed} />;
     case "started":
       return row.startTime !== null && row.startTime !== undefined ? (
-        <time dateTime={row.startTime}>{humanAge(row.startTime, now)}</time>
+        <time dateTime={row.startTime} title={formatTimestamp(row.startTime)}>
+          {humanAge(row.startTime, now)}
+        </time>
       ) : (
         EMPTY_CELL
       );
@@ -141,7 +144,7 @@ interface FilesCellProps {
  * where it is not zero.
  */
 function FilesCell({ total, failed }: FilesCellProps) {
-  const count = total !== null && total !== undefined ? total.toLocaleString() : EMPTY_CELL;
+  const count = humanCount(total);
   if (failed === null || failed === undefined || failed === 0) {
     return <>{count}</>;
   }
@@ -149,7 +152,7 @@ function FilesCell({ total, failed }: FilesCellProps) {
     <>
       {count}{" "}
       <span className="snapshot-table__failed">
-        {failed.toLocaleString()} failed
+        {humanCount(failed)} failed
         <span className="visually-hidden"> to read</span>
       </span>
     </>

@@ -17,7 +17,7 @@
 # Leave volumeSnapshotClassName unset to auto-pick your driver's default class.
 #
 # Field shapes verified against crates/api (snapshot_policy.rs spec.copyMethod is
-# a top-level CopyMethod enum {Direct,Snapshot,Clone}; snapshot.rs status.staged =
+# a top-level CopyMethod enum {Direct,Snapshot,Clone}; snapshot/status.rs status.staged =
 # {copyMethod,volumeSnapshotName,pvcName,ready}; the staged PVC is <snapshot>-src;
 # externally-tagged backend.filesystem).
 #

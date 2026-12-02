@@ -22,85 +22,12 @@
 
 use kube::Api;
 use kube::api::PostParams;
-use serde::Serialize;
-use serde::de::DeserializeOwned;
 
 use kopiur_api::{Repository, Restore, Snapshot, SnapshotPolicy};
-use kopiur_e2e::{E2E_NAMESPACE, Need, World, consts, default_timeout, poll_interval, wait_until};
-
-/// Deserialize a CR from a JSON literal into its typed kube object.
-fn cr<T: DeserializeOwned>(v: serde_json::Value) -> T {
-    serde_json::from_value(v).expect("CR JSON deserializes into typed object")
-}
-
-/// Poll a namespaced CR until `status.phase == want_phase`.
-async fn wait_phase<K>(api: &Api<K>, name: &str, want_phase: &str) -> anyhow::Result<()>
-where
-    K: kube::Resource + Clone + DeserializeOwned + Serialize + std::fmt::Debug,
-    <K as kube::Resource>::DynamicType: Default,
-{
-    wait_until(
-        &format!("{name} phase={want_phase}"),
-        default_timeout(),
-        poll_interval(),
-        || async {
-            match api.get_opt(name).await? {
-                Some(obj) => {
-                    let v = serde_json::to_value(&obj).unwrap_or_default();
-                    let phase = v
-                        .get("status")
-                        .and_then(|s| s.get("phase"))
-                        .and_then(|p| p.as_str())
-                        .unwrap_or("");
-                    Ok((phase == want_phase).then_some(()))
-                }
-                None => Ok(None),
-            }
-        },
-    )
-    .await
-}
-
-/// Read a CR's `status` as JSON (or `null` if absent).
-async fn status_json<K>(api: &Api<K>, name: &str) -> serde_json::Value
-where
-    K: kube::Resource + Clone + DeserializeOwned + Serialize + std::fmt::Debug,
-    <K as kube::Resource>::DynamicType: Default,
-{
-    match api.get_opt(name).await.ok().flatten() {
-        Some(obj) => serde_json::to_value(&obj)
-            .ok()
-            .and_then(|v| v.get("status").cloned())
-            .unwrap_or(serde_json::Value::Null),
-        None => serde_json::Value::Null,
-    }
-}
-
-fn backup_config_json(name: &str, repo: &str, src_pvc: &str) -> serde_json::Value {
-    serde_json::json!({
-        "apiVersion": "kopiur.home-operations.com/v1alpha1",
-        "kind": "SnapshotPolicy",
-        "metadata": { "name": name, "namespace": E2E_NAMESPACE },
-        "spec": {
-            "repository": { "kind": "Repository", "name": repo },
-            "sources": [ { "pvc": { "name": src_pvc } } ],
-            // src_pvc is a statically-provisioned (non-CSI) hostPath PVC in this
-            // suite; copyMethod now defaults to Snapshot, which would fail preflight
-            // against it.
-            "copyMethod": "Direct",
-            "retention": { "keepLatest": 5 }
-        }
-    })
-}
-
-fn backup_json(name: &str, config: &str) -> serde_json::Value {
-    serde_json::json!({
-        "apiVersion": "kopiur.home-operations.com/v1alpha1",
-        "kind": "Snapshot",
-        "metadata": { "name": name, "namespace": E2E_NAMESPACE },
-        "spec": { "policyRef": { "name": config }, "deletionPolicy": "Retain" }
-    })
-}
+use kopiur_e2e::common::{
+    cr, retain, snapshot_json_unlabelled, snapshot_policy_json_for_pvc, status_json, wait_phase,
+};
+use kopiur_e2e::{E2E_NAMESPACE, Need, World, consts};
 
 fn restore_json(name: &str, repo: &str, backup: &str) -> serde_json::Value {
     serde_json::json!({
@@ -154,12 +81,27 @@ async fn run_backend_lifecycle(world: &World, prefix: &str, repository_json: ser
     configs
         .create(
             &PostParams::default(),
-            &cr(backup_config_json(&cfg, &repo, consts::PVC_SRC)),
+            &cr(snapshot_policy_json_for_pvc(
+                E2E_NAMESPACE,
+                &cfg,
+                "Repository",
+                &repo,
+                consts::PVC_SRC,
+                serde_json::json!({}),
+            )),
         )
         .await
         .unwrap_or_else(|e| panic!("create {prefix} SnapshotPolicy: {e}"));
     backups
-        .create(&PostParams::default(), &cr(backup_json(&backup, &cfg)))
+        .create(
+            &PostParams::default(),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                &backup,
+                &cfg,
+                retain(),
+            )),
+        )
         .await
         .unwrap_or_else(|e| panic!("create {prefix} Snapshot: {e}"));
     wait_phase(&backups, &backup, "Succeeded")
@@ -444,7 +386,12 @@ async fn nfs_source_backup() {
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json("e2e-nfssrc-backup", "e2e-nfssrc-cfg")),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                "e2e-nfssrc-backup",
+                "e2e-nfssrc-cfg",
+                retain(),
+            )),
         )
         .await
         .expect("create NFS-source Snapshot");

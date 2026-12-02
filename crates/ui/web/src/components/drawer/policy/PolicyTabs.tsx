@@ -2,12 +2,13 @@ import { Link } from "@tanstack/react-router";
 import { Camera, Database, FolderTree, ShieldCheck, Timer } from "lucide-react";
 
 import type { PolicyDetail, SnapshotRow } from "../../../api/types";
-import { EMPTY_CELL, humanBytes, relativeTime } from "../../../util/format";
+import { EMPTY_CELL, humanBytes, humanCount } from "../../../util/format";
 import { Facts } from "../../Facts";
 import { LampBadge } from "../../HealthBadge";
 import { InspectLink } from "../../InspectLink";
 import { KindChip } from "../../KindMark";
-import { snapshotCount, retentionRules } from "../../policy";
+import { retentionRules } from "../../policy";
+import { RelativeTime } from "../../RelativeTime";
 import { LastSuccess } from "../../PolicyTable";
 import { ROW_LINK_ROW, followRowLink } from "../../rowLink";
 import { snapshotPhaseLamp } from "../../snapshot";
@@ -79,7 +80,7 @@ export function BacksUpTab({ detail, now }: { detail: PolicyDetail; now: Date })
                 ? "yes — one Snapshot per repository per run"
                 : "no — one Snapshot per run",
             },
-            { term: "Live snapshots", value: snapshotCount(row.activeSnapshotCount) },
+            { term: "Live snapshots", value: humanCount(row.activeSnapshotCount) },
             {
               term: "Last successful snapshot",
               value: <LastSuccess at={row.lastSuccessfulSnapshot} now={now} />,
@@ -245,11 +246,7 @@ function RecentSnapshots({ snapshots, now }: { snapshots: readonly SnapshotRow[]
               <td className="mono">{snapshot.repository ?? EMPTY_CELL}</td>
               <td className="num">{humanBytes(snapshot.sizeBytes)}</td>
               <td className="num">
-                {snapshot.startTime !== null && snapshot.startTime !== undefined ? (
-                  <time dateTime={snapshot.startTime}>{relativeTime(snapshot.startTime, now)}</time>
-                ) : (
-                  EMPTY_CELL
-                )}
+                <RelativeTime at={snapshot.startTime} now={now} absent={EMPTY_CELL} />
               </td>
             </tr>
           ))}
@@ -279,7 +276,7 @@ function SnapshotPhase({ phase, pinned }: { phase: SnapshotRow["phase"]; pinned:
   return (
     <>
       <LampBadge lamp={snapshotPhaseLamp(phase)} />
-      {pinned ? <span className="policy-table__note"> pinned</span> : null}
+      {pinned ? <span className="table__note"> pinned</span> : null}
     </>
   );
 }

@@ -1,0 +1,319 @@
+//! The operator's and movers' `PolicyRule` sets, each block documented inline.
+
+use k8s_openapi::api::rbac::v1::PolicyRule;
+
+use super::{
+    CLUSTER_CRDS, KOPIA_GROUP, MOVER_STATUS_CRDS, NAMESPACED_CRDS, WEBHOOK_MUTATING_CONFIG,
+    WEBHOOK_TLS_SECRET, WEBHOOK_VALIDATING_CONFIG, rule, rule_named,
+};
+
+pub(super) const FULL_VERBS: &[&str] = &[
+    "get", "list", "watch", "create", "update", "patch", "delete",
+];
+pub(super) const SUBRESOURCE_VERBS: &[&str] = &["get", "update", "patch"];
+pub(super) const READ_VERBS: &[&str] = &["get", "list", "watch"];
+
+/// Build the `kopiur.home-operations.com` CRD rules shared by both flavours.
+///
+/// `include_cluster_crds` adds the cluster-scoped `clusterrepositories` CRD,
+/// which only belongs in the cluster-scoped `ClusterRole`.
+pub(super) fn kopia_crd_rules(include_cluster_crds: bool) -> Vec<PolicyRule> {
+    let mut crds: Vec<&str> = NAMESPACED_CRDS.to_vec();
+    if include_cluster_crds {
+        crds.extend_from_slice(CLUSTER_CRDS);
+    }
+
+    // Primary resources: full CRUD.
+    let primary: Vec<String> = crds.iter().map(|s| s.to_string()).collect();
+    // Subresources: status + finalizers, get/update/patch only.
+    let mut sub: Vec<String> = Vec::with_capacity(crds.len() * 2);
+    for c in &crds {
+        sub.push(format!("{c}/status"));
+        sub.push(format!("{c}/finalizers"));
+    }
+
+    vec![
+        rule(&[KOPIA_GROUP], &primary, FULL_VERBS),
+        rule(&[KOPIA_GROUP], &sub, SUBRESOURCE_VERBS),
+    ]
+}
+
+/// Core / batch / snapshot rules the controller needs to drive movers, hooks,
+/// jobs, and CSI snapshots (§4.12).
+///
+/// Includes the `serviceaccounts` + `rolebindings` minting rules: before every
+/// mover Job the controller ensures a least-privilege `kopiur-mover`
+/// ServiceAccount and a RoleBinding (to the `kopiur-mover` ClusterRole/Role)
+/// exist in the Job's namespace — the workload namespace, which differs from the
+/// operator's. Without this the mover Job's SA does not exist in that namespace
+/// and the Job never schedules a pod (`FailedCreate: serviceaccount ... not
+/// found`). The controller already holds a superset of the mover role's perms, so
+/// creating the binding is not a privilege escalation (no `bind` verb needed).
+pub(super) fn workload_rules() -> Vec<PolicyRule> {
+    vec![
+        // Mover pods + exec for pre/post hooks; PVCs for snapshot/restore I/O;
+        // events for surfacing reconcile outcomes; configmaps carry the
+        // repository-bootstrap result channel (and the sweep reaps LEGACY
+        // per-run work-spec ConfigMaps) — the mover runs as this SA, so its
+        // result write reuses these configmaps verbs (no separate rule needed).
+        rule(
+            &[""],
+            &[
+                "pods".into(),
+                "persistentvolumeclaims".into(),
+                "configmaps".into(),
+            ],
+            FULL_VERBS,
+        ),
+        // Hook execution into running workload pods.
+        rule(&[""], &["pods/exec".into()], &["create", "get"]),
+        // Surface reconcile outcomes as Kubernetes Events. kube's `Recorder`
+        // writes the modern `events.k8s.io/v1` Event (not the legacy core Event),
+        // so BOTH api groups are required — the core `""` group alone yields a 403
+        // on create and the Event is silently dropped.
+        rule(&[""], &["events".into()], &["create", "patch"]),
+        rule(&["events.k8s.io"], &["events".into()], &["create", "patch"]),
+        // Secrets READ is always required: the controller resolves repository
+        // credentials (KOPIA_PASSWORD + backend creds) on every reconcile.
+        rule(&[""], &["secrets".into()], &["get", "list", "watch"]),
+        // Secrets WRITE backs two opt-in features. This generated artifact is the
+        // maximal "all features on" set; the Helm chart gates each write
+        // INDEPENDENTLY behind a feature flag for least privilege:
+        //   1. Credential projection (`spec.credentialProjection`,
+        //      `features.credentialProjection.enabled`): the controller copies a
+        //      repository's Secret(s) into each mover Job's namespace via
+        //      server-side apply (a PATCH). `create` cannot be resourceName-scoped
+        //      (the authorizer can't match a name at create time) and the projected
+        //      name embeds the consuming CR's name, so this is necessarily unscoped.
+        //      Needs create+patch+delete: ownerRef GC reaps the stable copy with its
+        //      CR, while `delete` backs the cleanup paths (the leader-only sweep of
+        //      legacy per-run copies, reap-on-shrink, reap-on-disable).
+        //   2. kopia web-UI server (`spec.server`, `features.kopiaUi.enabled`):
+        //      create-once the generated-auth Secret (Generate mode), SSA-patch the
+        //      cross-namespace credentials mirror for ClusterRepository servers, and
+        //      `delete` both on server teardown / namespace migration (owner-ref GC
+        //      can't reach a cluster-scoped owner's namespaced children).
+        // Union = create+patch+delete. There is deliberately NO `update`: every
+        // write site is an SSA PATCH, a create-once, or a delete — nothing updates a
+        // Secret in place. (The webhook-TLS rules below grant a separate, name-scoped
+        // `update` on the serving Secret only.)
+        rule(&[""], &["secrets".into()], &["create", "patch", "delete"]),
+        // Services exposing the kopia web-UI server (`spec.server`).
+        rule(&[""], &["services".into()], FULL_VERBS),
+        // Mover Jobs and the kopia web-UI server Deployment (`spec.server`).
+        rule(&["batch"], &["jobs".into()], FULL_VERBS),
+        rule(&["apps"], &["deployments".into()], FULL_VERBS),
+        // CSI volume snapshots used as a consistent source for snapshotting
+        // (`copyMethod: Snapshot`/`Clone`, ADR §3.3) — namespaced, so they live here.
+        // `patch` backs the server-side apply the controller uses to (idempotently)
+        // create the staged VolumeSnapshot. The cluster-scoped VolumeSnapshotClasses /
+        // VolumeSnapshotContents / StorageClasses are granted in the ClusterRole only.
+        rule(
+            &["snapshot.storage.k8s.io"],
+            &["volumesnapshots".into()],
+            &["get", "list", "watch", "create", "patch", "delete"],
+        ),
+        // `patch` is required because `io::apply` is a server-side apply (a
+        // PATCH): N members race to converge the SAME shared group object, and
+        // SSA over a deterministic name is what makes that safe. `create`
+        // alone would 403 every one of them.
+        rule(
+            &["groupsnapshot.storage.k8s.io"],
+            &["volumegroupsnapshots".into()],
+            &["get", "list", "watch", "create", "patch", "delete"],
+        ),
+        // `execution.mode: Central`: the per-Snapshot `ReferenceGrant` that lets
+        // the operator namespace's staged PVC restore from ONE VolumeSnapshot in
+        // the workload namespace. `create`+`patch` back the server-side apply,
+        // `delete` the cleanup; nothing reads them back.
+        rule(
+            &["gateway.networking.k8s.io"],
+            &["referencegrants".into()],
+            &["create", "patch", "delete"],
+        ),
+        // Per-namespace mover RBAC minted by the controller (§4.12): a
+        // `kopiur-mover` ServiceAccount plus a RoleBinding to the `kopiur-mover`
+        // role, created in each mover Job's namespace. `io::ensure_mover_rbac`
+        // mints via server-side apply (a PATCH), so `patch` (and `update`) are
+        // REQUIRED alongside `create`/`get` — without `patch` the apply is 403'd
+        // and the SA is never minted, so the mover Job FailedCreates.
+        // `list`/`watch` added for workload identity: the Repository /
+        // ClusterRepository controllers watch ServiceAccounts so creating the
+        // `auth.workloadIdentity` SA un-sticks a blocked repo immediately.
+        rule(
+            &[""],
+            &["serviceaccounts".into()],
+            &["get", "list", "watch", "create", "update", "patch"],
+        ),
+        rule(
+            &["rbac.authorization.k8s.io"],
+            &["rolebindings".into()],
+            &["get", "create", "update", "patch"],
+        ),
+    ]
+}
+
+/// Leader election (`--leader-elect` / `controller.leaderElection.enabled`):
+/// the controller claims and renews a `coordination.k8s.io/v1` Lease in its own
+/// namespace (`crates/controller/src/leader.rs`). `get`/`update` (the CAS
+/// renew/claim is a `replace`) are `resourceName`-scoped to the one Lease the
+/// protocol ever touches; `create` cannot be name-scoped (the authorizer can't
+/// match a name at create time) but stays namespace-local. No `list`/`watch` —
+/// the protocol polls its one Lease by name. Deliberately a namespaced Role in
+/// BOTH install flavours (the cluster artifact pairs its ClusterRole with a
+/// small Role+RoleBinding): a cluster-wide leases grant would let the operator
+/// re-stamp node-heartbeat Leases or steal other controllers' elections.
+pub(super) fn leader_election_rules(lease_name: &str) -> Vec<PolicyRule> {
+    vec![
+        rule(&["coordination.k8s.io"], &["leases".into()], &["create"]),
+        rule_named(
+            &["coordination.k8s.io"],
+            &["leases".into()],
+            &["get", "update"],
+            &[lease_name.into()],
+        ),
+    ]
+}
+
+/// RBAC for self-managed webhook TLS (`webhook.tls.mode: self`): the controller
+/// mints its own serving certificate and injects the `caBundle` into its webhook
+/// configurations, removing the cert-manager dependency. Carried by both install
+/// flavours (admission configs are cluster-scoped; the Secret is namespace-local);
+/// the chart only grants these in `self` mode.
+///
+/// The **cluster-scoped** half: `get`+`patch` on the two webhook configurations,
+/// scoped by `resourceName`. The controller GETs each by name and patches its
+/// `caBundle` (no `list`/`watch` needed — and those can't be name-scoped anyway).
+/// Webhook configurations are cluster-scoped, so this only belongs in a
+/// `ClusterRole`; a namespaced install pairs its Role with a small ClusterRole
+/// the chart renders for `self` mode.
+pub(super) fn webhook_cert_cluster_rules() -> Vec<PolicyRule> {
+    vec![rule_named(
+        &["admissionregistration.k8s.io"],
+        &[
+            "validatingwebhookconfigurations".into(),
+            "mutatingwebhookconfigurations".into(),
+        ],
+        &["get", "patch"],
+        &[
+            WEBHOOK_VALIDATING_CONFIG.into(),
+            WEBHOOK_MUTATING_CONFIG.into(),
+        ],
+    )]
+}
+
+/// The **namespace-local** half: writing the serving Secret. `create` is unscoped
+/// because the authorizer cannot match a `resourceName` at create time; the
+/// rotation re-apply (`update`/`patch`) is scoped to the serving Secret by name.
+/// Reads come from the existing `secrets` `get`/`list`/`watch` rule. Valid in
+/// both a Role and a ClusterRole.
+pub(super) fn webhook_cert_secret_rules() -> Vec<PolicyRule> {
+    vec![
+        rule(&[""], &["secrets".into()], &["create"]),
+        rule_named(
+            &[""],
+            &["secrets".into()],
+            &["update", "patch"],
+            &[WEBHOOK_TLS_SECRET.into()],
+        ),
+    ]
+}
+
+/// The minimal RBAC a mover Job actually uses, verified against `crates/mover/src/`:
+/// it PATCHes the owning CR's `.status` subresource (the target kind is dynamic —
+/// `backups`, `restores`, `repositories`, `clusterrepositories`, `maintenances`)
+/// and PATCHes the result `ConfigMap` to write the repository-bootstrap result.
+/// Nothing else — credentials are env-mounted (no `secrets` access) and the work
+/// spec rides the Job's own pod env (no `configmaps` get for it). This is deliberately a
+/// tiny subset of [`workload_rules`]; the mover runs as its own least-privilege SA.
+///
+/// The `get` verb on `{crd}/status` is LOAD-BEARING (#401): the restore mover
+/// reads the CR's pinned `status.resolved` (retry determinism) via a GET on the
+/// status subresource — the one route this role authorizes. The mover must
+/// never GET/LIST the base resources, and this role must never grant them; the
+/// mover-side counterpart is `KubeStatusReporter::read_resolved` using
+/// `get_status`, guarded by tests on both sides.
+///
+/// `cluster` decides whether `clusterrepositories/status` is included. The
+/// namespaced mover Role must EXCLUDE it: RBAC escalation prevention rejects a
+/// RoleBinding whose referenced role grants permissions the binder does not
+/// hold, and the operator's namespaced Role can never hold a cluster-scoped
+/// kind — so an "inert parity" entry here made the controller's runtime
+/// RoleBinding mint 403 and blocked EVERY mover in a namespaced install.
+pub(super) fn mover_rules(cluster: bool) -> Vec<PolicyRule> {
+    let statuses: Vec<String> = MOVER_STATUS_CRDS
+        .iter()
+        .filter(|c| cluster || **c != "clusterrepositories")
+        .map(|c| format!("{c}/status"))
+        .collect();
+    vec![
+        rule(&[KOPIA_GROUP], &statuses, &["get", "patch"]),
+        rule(&[""], &["configmaps".into()], &["get", "patch"]),
+    ]
+}
+
+/// The dedicated snapshot-replication mover's RBAC, verified against
+/// `crates/mover/src/replicate/sync.rs` + `flow/snapshot_replicate/`:
+///
+/// - `snapshots` get/list/create/patch/delete: the copy-CR reconciliation
+///   LISTs the dest repo's rows, server-side-APPLIES each copy CR (SSA is a
+///   `patch`, plus `create` for a first write — m:217cd0be), and deletes
+///   discovered duplicates / pruned copies.
+/// - `snapshots/status` get/patch: the atomic per-copy status body.
+/// - `snapshotreplications/status` get/patch: the terminal run stamp
+///   (phase/lastReplicated/lastRun).
+/// - `configmaps` get/patch: parity with the generic mover role (the shared
+///   result-channel machinery), nothing broader.
+///
+/// **Deliberately NOT a widening of the generic mover role**: namespace-wide
+/// `snapshots` create/delete must never reach every mover pod — see
+/// [`SNAPSHOT_REPLICATION_MOVER_NAME`](super::SNAPSHOT_REPLICATION_MOVER_NAME).
+pub(super) fn snapshot_replication_mover_rules() -> Vec<PolicyRule> {
+    vec![
+        rule(
+            &[KOPIA_GROUP],
+            &["snapshots".into()],
+            &["get", "list", "create", "patch", "delete"],
+        ),
+        rule(
+            &[KOPIA_GROUP],
+            &[
+                "snapshots/status".into(),
+                "snapshotreplications/status".into(),
+            ],
+            &["get", "patch"],
+        ),
+        rule(&[""], &["configmaps".into()], &["get", "patch"]),
+    ]
+}
+
+/// Rules for the dedicated stream-source mover.
+///
+/// The generic mover rules PLUS the two the exec needs:
+/// - `pods` get/list: resolve the selector to exactly one running pod.
+/// - `pods/exec` create/get: open the exec websocket.
+///
+/// **Deliberately NOT a widening of the generic mover role** — see
+/// [`STREAM_MOVER_NAME`](super::STREAM_MOVER_NAME).
+pub(super) fn stream_mover_rules(cluster: bool) -> Vec<PolicyRule> {
+    let mut rules = mover_rules(cluster);
+    rules.push(rule(&[""], &["pods".into()], &["get", "list"]));
+    rules.push(rule(&[""], &["pods/exec".into()], &["create", "get"]));
+    rules
+}
+
+/// Rules for the dedicated central mover: the status of the three kinds it
+/// runs for (a backup's or a pin's `Snapshot`, a populator `Restore`, a
+/// verification's `SnapshotPolicy`). See [`CENTRAL_MOVER_NAME`](super::CENTRAL_MOVER_NAME) for why nothing
+/// else belongs here.
+pub(super) fn central_mover_rules() -> Vec<PolicyRule> {
+    vec![rule(
+        &[KOPIA_GROUP],
+        &[
+            "snapshots/status".into(),
+            "restores/status".into(),
+            "snapshotpolicies/status".into(),
+        ],
+        &["get", "patch"],
+    )]
+}

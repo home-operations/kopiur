@@ -62,7 +62,7 @@
 //! # Restore contract
 //!
 //! Enabling reshapes the RUNNING operator (a Deployment rollout), exactly like
-//! `mass_deletion.rs`'s `set_delete_job_cap`. A leaked slow image makes every
+//! `mass_deletion/`'s `set_delete_job_cap`. A leaked slow image makes every
 //! later scenario in the same `--test-threads=1` run mysteriously slow, so it
 //! MUST be restored on every exit path.
 //!
@@ -86,17 +86,18 @@
 //!
 //! If a scenario needs the guard form instead, call
 //! [`SlowMoverGuard::restore`] on every path (`?`-propagate inside the window,
-//! restore before returning) — the discipline `mass_deletion.rs` documents.
+//! restore before returning) — the discipline `mass_deletion/` documents.
 
 use std::time::Duration;
 
-use anyhow::{Context, Result};
-use k8s_openapi::api::apps::v1::Deployment;
-use k8s_openapi::api::core::v1::Secret;
-use kube::api::{Patch, PatchParams};
-use kube::{Api, Client};
+use anyhow::Result;
+use kube::Client;
 
 use crate::{consts, world::World};
+
+mod deployment;
+
+use deployment::{require_creds_secret, restore, set_delay_knobs, set_mover_image};
 
 /// Env the fixture image reads for its pre-exec sleep, in whole seconds. `"0"`
 /// disables the delay. Set on a repository's credentials Secret to override the
@@ -121,7 +122,7 @@ pub const DEFAULT_CREDS_SECRET: &str = consts::SECRET_FS_CREDS;
 ///
 /// Mirrors `kopiur_mover::workspec::Operation` — externally tagged, `camelCase`
 /// — as DELIBERATE literals: the e2e crate does not depend on the mover crate
-/// (the same pattern `mass_deletion.rs` uses for the batch-delete label), so a
+/// (the same pattern `mass_deletion/` uses for the batch-delete label), so a
 /// rename there must fail an e2e run loudly rather than silently widen a filter.
 /// Exhaustive `match` in [`MoverOp::wire_key`]: a new variant forces a new arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -411,338 +412,5 @@ impl Drop for SlowMoverGuard {
     }
 }
 
-/// Shared restore path: real image first (rollout wait), then clear the knobs.
-///
-/// Restores [`consts::CHART_MOVER_IMAGE`], the string the chart actually renders
-/// — NOT `consts::MOVER_IMAGE`. containerd resolves the two to the same image
-/// (`kopiur/mover:e2e` normalizes to `docker.io/kopiur/mover:e2e`), so either
-/// would run, but only the chart's exact spelling leaves the Deployment
-/// byte-identical to its installed state — so a `helm diff`, a re-`helm upgrade`,
-/// or a later assertion on the env value sees no phantom drift from the fixture.
-///
-/// Every Secret in the list is attempted even if an earlier one fails, so a
-/// partial enable cannot strand knobs on the untouched remainder; the FIRST
-/// error is returned once the sweep is done.
-async fn restore(client: &Client, creds_secrets: &[String]) -> Result<()> {
-    eprintln!("[slow_mover] restoring {}", consts::CHART_MOVER_IMAGE);
-    let image = set_mover_image(client, consts::CHART_MOVER_IMAGE).await;
-    let mut first_err = image.err();
-    for secret in creds_secrets {
-        if let Err(e) = set_delay_knobs(client, secret, None, None).await {
-            eprintln!("[slow_mover] could not clear the knobs on Secret {secret}: {e:#}");
-            first_err.get_or_insert(e);
-        }
-    }
-    match first_err {
-        Some(e) => Err(e),
-        None => Ok(()),
-    }
-}
-
-/// Patch the controller Deployment's [`consts::MOVER_IMAGE_ENV`] and wait for the
-/// rollout, so the only running controller pod is the one carrying `image`.
-///
-/// Strategic-merge on the container by name; `env` merges by the entry's `name`,
-/// so this updates the value the chart renders rather than duplicating it. Same
-/// shape as `mass_deletion.rs::set_delete_job_cap`.
-///
-/// The wait is [`rollout_complete`] rather than [`wait::deployment_ready`]: the
-/// latter's `is_deployment_completed` looks only at `Progressing=True/
-/// NewReplicaSetAvailable`, which is still true of the PREVIOUS rollout for the
-/// moment between this patch landing and the deployment controller acting on it
-/// — so it can return while the old (fast-mover) pod is the one running. For a
-/// delete-job cap that costs nothing; here it would let a scenario stamp a
-/// full-speed mover Job and lose its premise as a timing flake.
-async fn set_mover_image(client: &Client, image: &str) -> Result<()> {
-    let api: Api<Deployment> = Api::namespaced(client.clone(), consts::OPERATOR_NS);
-    let patched = api
-        .patch(
-            consts::CONTROLLER_DEPLOYMENT,
-            &PatchParams::default(),
-            &Patch::Strategic(serde_json::json!({
-                "spec": { "template": { "spec": { "containers": [
-                    { "name": consts::CONTROLLER_CONTAINER,
-                      "env": [ { "name": consts::MOVER_IMAGE_ENV, "value": image } ] }
-                ]}}}
-            })),
-        )
-        .await
-        .with_context(|| {
-            format!(
-                "patching {}/{} {} to {image}",
-                consts::OPERATOR_NS,
-                consts::CONTROLLER_DEPLOYMENT,
-                consts::MOVER_IMAGE_ENV
-            )
-        })?;
-    let generation = patched.metadata.generation.unwrap_or_default();
-
-    crate::wait_until(
-        &format!("controller Deployment rolls out {image}"),
-        crate::default_timeout(),
-        crate::poll_interval(),
-        || async {
-            let live = api.get(consts::CONTROLLER_DEPLOYMENT).await?;
-            Ok(rollout_complete(&live, generation).then_some(()))
-        },
-    )
-    .await
-}
-
-/// True once the deployment controller has OBSERVED `generation` and finished
-/// its rollout with no old pods left (`replicas == desired`, so a surge pod from
-/// the previous template has terminated).
-fn rollout_complete(deployment: &Deployment, generation: i64) -> bool {
-    let desired = deployment
-        .spec
-        .as_ref()
-        .and_then(|s| s.replicas)
-        .unwrap_or(1);
-    let Some(status) = deployment.status.as_ref() else {
-        return false;
-    };
-    status.observed_generation.unwrap_or(0) >= generation
-        && status.updated_replicas.unwrap_or(0) == desired
-        && status.available_replicas.unwrap_or(0) == desired
-        && status.replicas.unwrap_or(0) == desired
-}
-
-/// Set (or, with `None`s, remove) the fixture's env knobs on a credentials
-/// Secret in [`consts::OPERATOR_NS`], which mover pods pick up via `envFrom`.
-///
-/// A JSON-merge patch under a field manager of its own: `World::ensure` re-applies
-/// these Secrets with server-side apply as `kopiur-e2e`, and SSA prunes fields
-/// that manager owns but no longer sends — so writing the knobs under the SAME
-/// manager would let a later `ensure` silently drop them mid-scenario.
-/// `stringData` is write-only (the API server folds it into `data`), hence the
-/// removal side patches `data` with nulls.
-///
-/// Clearing (`delay_secs: None`) tolerates a missing Secret — an absent Secret
-/// carries no knobs, which is the state the caller asked for — so [`disable`]
-/// stays idempotent before `World::ensure` has ever run. SETTING still errors on
-/// a missing Secret; that case is caught earlier by [`require_creds_secret`].
-async fn set_delay_knobs(
-    client: &Client,
-    secret: &str,
-    delay_secs: Option<u64>,
-    ops: Option<&str>,
-) -> Result<()> {
-    let api: Api<Secret> = Api::namespaced(client.clone(), consts::OPERATOR_NS);
-    let pp = PatchParams {
-        field_manager: Some("kopiur-e2e-slow-mover".to_string()),
-        ..Default::default()
-    };
-    let patch = delay_knob_patch(delay_secs, ops);
-    match api.patch(secret, &pp, &Patch::Merge(&patch)).await {
-        Ok(_) => Ok(()),
-        Err(kube::Error::Api(e)) if tolerate_api_error(e.code, delay_secs.is_none()) => Ok(()),
-        Err(e) => Err(e).with_context(|| {
-            format!(
-                "patching the slow-mover env knobs onto Secret {}/{secret}",
-                consts::OPERATOR_NS
-            )
-        }),
-    }
-}
-
-/// The JSON-merge patch body for [`set_delay_knobs`]. Pure, so the set/clear
-/// shapes are unit-tested without a cluster.
-fn delay_knob_patch(delay_secs: Option<u64>, ops: Option<&str>) -> serde_json::Value {
-    match delay_secs {
-        Some(secs) => serde_json::json!({ "stringData": {
-            DELAY_ENV: secs.to_string(),
-            // An unset filter must CLEAR a previous one, not inherit it.
-            DELAY_OPS_ENV: ops.unwrap_or_default(),
-        }}),
-        None => serde_json::json!({ "data": { DELAY_ENV: null, DELAY_OPS_ENV: null } }),
-    }
-}
-
-/// Whether an API error on the knob patch is benign: only a `404` while
-/// CLEARING, because an absent Secret already carries no knobs. A 404 while
-/// SETTING is a real misconfiguration and must surface.
-fn tolerate_api_error(code: u16, clearing: bool) -> bool {
-    code == 404 && clearing
-}
-
-/// Fail before mutating anything if a named credentials Secret does not exist.
-///
-/// Without this the fixture degrades SILENTLY: the repository's movers still run
-/// the slow image, but with no [`DELAY_ENV`] in their env they sleep the
-/// image-baked [`DEFAULT_DELAY`] (60s) instead of the requested delay, and a
-/// scenario sized around a 20s window just looks flaky. The classic case is an
-/// S3 repository left on the filesystem default (see the module docs).
-async fn require_creds_secret(client: &Client, secret: &str) -> Result<()> {
-    let api: Api<Secret> = Api::namespaced(client.clone(), consts::OPERATOR_NS);
-    let found = api.get_opt(secret).await.with_context(|| {
-        format!(
-            "checking that credentials Secret {}/{secret} exists",
-            consts::OPERATOR_NS
-        )
-    })?;
-    anyhow::ensure!(
-        found.is_some(),
-        "the slow-mover fixture was pointed at credentials Secret {}/{secret}, which does not \
-         exist. Its movers would silently sleep the image default ({}s) instead of the requested \
-         delay. Provision it first (world.ensure(&[Need::Filesystem]) for `{}`, Need::Minio for \
-         `{}`), or name the Secret the repository under test actually uses via \
-         SlowMover::creds_secrets.",
-        consts::OPERATOR_NS,
-        DEFAULT_DELAY.as_secs(),
-        consts::SECRET_FS_CREDS,
-        consts::SECRET_S3_CREDS,
-    );
-    Ok(())
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Every [`MoverOp`] must map to a distinct, lowerCamelCase key — the shape
-    /// the fixture entrypoint matches (`"operation":{"<key>":`).
-    #[test]
-    fn wire_keys_are_distinct_lower_camel_case() {
-        let all = [
-            MoverOp::Snapshot,
-            MoverOp::Restore,
-            MoverOp::PartialRestore,
-            MoverOp::SnapshotDelete,
-            MoverOp::SnapshotDeleteBatch,
-            MoverOp::BootstrapRepository,
-            MoverOp::Maintenance,
-            MoverOp::SnapshotPin,
-            MoverOp::Verify,
-            MoverOp::Replicate,
-            MoverOp::BrowseSession,
-            MoverOp::SnapshotReplicate,
-        ];
-        let keys: std::collections::BTreeSet<&str> = all.iter().map(|o| o.wire_key()).collect();
-        assert_eq!(keys.len(), all.len(), "duplicate MoverOp::wire_key");
-        for key in keys {
-            let first = key.chars().next().expect("non-empty key");
-            assert!(
-                first.is_ascii_lowercase() && key.chars().all(|c| c.is_ascii_alphanumeric()),
-                "`{key}` is not the camelCase discriminant serde renders for Operation"
-            );
-        }
-    }
-
-    #[test]
-    fn ops_value_is_none_for_the_unfiltered_default() {
-        assert_eq!(ops_value(&[]), None);
-        assert_eq!(
-            ops_value(&[MoverOp::Snapshot, MoverOp::Restore]).as_deref(),
-            Some("snapshot,restore")
-        );
-    }
-
-    fn deployment(
-        generation: i64,
-        observed: i64,
-        replicas: i32,
-        updated: i32,
-        available: i32,
-    ) -> Deployment {
-        serde_json::from_value(serde_json::json!({
-            "apiVersion": "apps/v1",
-            "kind": "Deployment",
-            "metadata": { "name": "kopiur-controller", "generation": generation },
-            "spec": { "replicas": 1, "selector": { "matchLabels": {} },
-                      "template": { "metadata": {}, "spec": { "containers": [] } } },
-            "status": {
-                "observedGeneration": observed,
-                "replicas": replicas,
-                "updatedReplicas": updated,
-                "availableReplicas": available,
-            },
-        }))
-        .expect("valid Deployment")
-    }
-
-    /// The whole point of the custom wait: a status that predates the patch must
-    /// NOT count as rolled out, however healthy it looks.
-    #[test]
-    fn rollout_is_incomplete_until_the_new_generation_is_observed() {
-        // Fully healthy, but the controller has not seen generation 7 yet — this
-        // is exactly the stale-status window that would hand a scenario the old
-        // (fast-mover) pod.
-        assert!(!rollout_complete(&deployment(7, 6, 1, 1, 1), 7));
-        assert!(rollout_complete(&deployment(7, 7, 1, 1, 1), 7));
-    }
-
-    /// Mid-rollout the old pod is still up (surge ⇒ replicas > desired), or the
-    /// new one is not available yet.
-    #[test]
-    fn rollout_is_incomplete_while_old_or_unready_pods_remain() {
-        assert!(
-            !rollout_complete(&deployment(7, 7, 2, 1, 1), 7),
-            "surge pod"
-        );
-        assert!(
-            !rollout_complete(&deployment(7, 7, 1, 1, 0), 7),
-            "new pod not available"
-        );
-        assert!(
-            !rollout_complete(&deployment(7, 7, 1, 0, 1), 7),
-            "new pod not yet updated"
-        );
-    }
-
-    /// A Deployment with no status at all (freshly created) is not rolled out.
-    #[test]
-    fn rollout_is_incomplete_without_status() {
-        let mut d = deployment(1, 1, 1, 1, 1);
-        d.status = None;
-        assert!(!rollout_complete(&d, 1));
-    }
-
-    /// Setting writes `stringData` (write-only, folded into `data` server-side);
-    /// clearing nulls the `data` keys. An unset ops filter must CLEAR a previous
-    /// one, not silently inherit it into the next window.
-    #[test]
-    fn delay_knob_patch_sets_via_string_data_and_clears_via_data_nulls() {
-        let set = delay_knob_patch(Some(45), Some("snapshot"));
-        assert_eq!(set["stringData"][DELAY_ENV], "45");
-        assert_eq!(set["stringData"][DELAY_OPS_ENV], "snapshot");
-        assert!(set.get("data").is_none(), "must not write `data` directly");
-
-        let unfiltered = delay_knob_patch(Some(45), None);
-        assert_eq!(
-            unfiltered["stringData"][DELAY_OPS_ENV], "",
-            "an unset filter must blank a previous one"
-        );
-
-        let clear = delay_knob_patch(None, None);
-        assert!(clear["data"][DELAY_ENV].is_null());
-        assert!(clear["data"][DELAY_OPS_ENV].is_null());
-        assert!(
-            clear.get("stringData").is_none(),
-            "clearing goes through `data` nulls; `stringData` cannot remove a key"
-        );
-    }
-
-    /// A missing Secret is only benign when CLEARING — otherwise the fixture
-    /// would degrade silently to the 60s image default.
-    #[test]
-    fn only_a_404_while_clearing_is_tolerated() {
-        assert!(tolerate_api_error(404, true));
-        assert!(!tolerate_api_error(404, false), "404 while setting is real");
-        assert!(
-            !tolerate_api_error(403, true),
-            "RBAC denial is never benign"
-        );
-        assert!(!tolerate_api_error(409, true));
-        assert!(!tolerate_api_error(500, true));
-    }
-
-    #[test]
-    fn builder_defaults_target_the_shared_filesystem_creds_secret() {
-        let cfg = SlowMover::new(Duration::from_secs(5));
-        assert_eq!(cfg.creds_secrets, vec![DEFAULT_CREDS_SECRET.to_string()]);
-        assert!(cfg.ops.is_empty(), "the default delays every operation");
-        let cfg = cfg.creds_secrets(&["a", "b"]).ops(&[MoverOp::Snapshot]);
-        assert_eq!(cfg.creds_secrets, vec!["a".to_string(), "b".to_string()]);
-        assert_eq!(cfg.ops, vec![MoverOp::Snapshot]);
-    }
-}
+mod tests;

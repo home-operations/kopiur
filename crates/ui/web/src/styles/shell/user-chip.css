@@ -1,0 +1,221 @@
+/* User chip: compact, with the rest behind it. */
+.user-chip {
+  position: relative;
+  margin-top: auto;
+}
+
+.user-chip > summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.user-chip > summary::-webkit-details-marker {
+  display: none;
+}
+
+.user-chip > summary:hover,
+.user-chip[open] > summary {
+  border-color: var(--line);
+  background: var(--bg-canvas);
+}
+
+.user-chip > summary > svg {
+  margin-left: auto;
+  color: var(--fg-muted);
+}
+
+.user-chip__who {
+  display: grid;
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.identity__user {
+  overflow: hidden;
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.identity__source {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
+/* The panel opens above the chip from its left edge, wider than the sidebar
+   so it spills out over the page — who you are on the left, what you may do
+   on the right. */
+.identity__panel {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 60;
+  display: grid;
+  grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
+  align-content: start;
+  gap: 10px 22px;
+  width: min(44rem, calc(100vw - 24px));
+  max-height: calc(100vh - 90px);
+  overflow-y: auto;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-2);
+}
+
+.identity__panel > * {
+  grid-column: 1;
+}
+
+.identity__panel > .cap-list {
+  grid-column: 2;
+  grid-row: 1 / span 5;
+  align-self: start;
+}
+
+/* In the mobile drawer the sidebar is the whole width it can have: the panel
+   opens above the chip, inside it, in one column. */
+@media (max-width: 900px) {
+  .identity__panel {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 0;
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+  }
+
+  .identity__panel > .cap-list {
+    grid-column: 1;
+    grid-row: auto;
+  }
+}
+
+.identity__grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.identity__grid dt {
+  color: var(--fg-muted);
+}
+
+.identity__grid dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.identity__note {
+  display: block;
+  color: var(--fg-muted);
+}
+
+/* The groups allowedGroups dropped: troubleshooting, not identity, so one
+   muted line that opens to the names. */
+.identity__dropped {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.identity__dropped > summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.identity__dropped > p {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.identity__count {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.cap-list {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 10px;
+  font-size: var(--text-sm);
+}
+
+.cap-list li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cap-list li[data-allowed="true"] svg {
+  color: var(--health-healthy-fg);
+}
+
+.cap-list li[data-allowed="false"] {
+  color: var(--fg-muted);
+}
+
+.cap-list li[data-allowed="false"] svg {
+  color: var(--health-failed-fg);
+}
+
+.identity__theme {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.identity__theme-label {
+  color: var(--fg-muted);
+  font-weight: var(--weight-bold);
+}
+
+/* Theme switch: a segmented control. */
+.theme-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+}
+
+.theme-switch__option {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
+.theme-switch__option span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.theme-switch__option[aria-pressed="true"] {
+  background: var(--bg-surface);
+  color: var(--fg);
+  box-shadow: var(--shadow-1);
+}
+
+.theme-switch__option[aria-pressed="true"]:focus-visible {
+  box-shadow: var(--focus-ring);
+}

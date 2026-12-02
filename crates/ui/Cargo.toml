@@ -12,6 +12,7 @@ authors.workspace = true
 kopiur-api = { workspace = true }
 kopiur-kopia = { workspace = true }
 kopiur-ops = { workspace = true }
+kopiur-serve = { workspace = true }
 kopiur-telemetry = { workspace = true }
 kopiur-ui-model = { workspace = true }
 
@@ -21,7 +22,6 @@ kube = { workspace = true, features = ["client", "runtime", "ws", "rustls-tls"] 
 k8s-openapi = { workspace = true, features = ["v1_33"] }
 
 axum = { workspace = true }
-axum-server = { workspace = true }
 # `limit` is `GlobalConcurrencyLimitLayer`, the `/api` in-flight cap. Declared
 # here rather than relied on through feature unification: kube-client happens to
 # enable it today, and a router that stopped compiling because a transitive
@@ -52,6 +52,8 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 kopiur-api = { workspace = true, features = ["testutil"] }
+# The shared browse fake (`kopiur_ops::browse::testutil`).
+kopiur-ops = { workspace = true, features = ["testutil"] }
 # Test-only, and the reason is the bug it exists to prevent: the console decides
 # which `impersonate` permissions to CHECK at startup, and xtask decides which to
 # GRANT. Both were right on their own and disagreed about `resourceNames`, which

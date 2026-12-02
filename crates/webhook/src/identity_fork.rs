@@ -48,7 +48,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use kopiur_api as api;
 
 use api::consts::ALLOW_IDENTITY_CHANGE_ANNOTATION;
-use api::error::ValidationError;
+use api::error::{IdentityError, ValidationError};
 use api::snapshot_policy::{PolicyRepositories, SnapshotPolicySpec, SnapshotPolicyStatus};
 use kube::Client;
 
@@ -58,7 +58,11 @@ use crate::identity_collision::{RepoDefaults, repo_key};
 
 /// Whether the incoming object acknowledges an intentional re-identification via the
 /// [`ALLOW_IDENTITY_CHANGE_ANNOTATION`] (any non-empty value; presence-only).
-fn acknowledged(annotations: Option<&BTreeMap<String, String>>) -> bool {
+///
+/// The single definition of the acknowledgement semantics: the repository
+/// `identityDefaults` guard ([`crate::identity_repo_edit`]) calls this too, so
+/// neither guard can accept an ack the other rejects.
+pub(crate) fn acknowledged(annotations: Option<&BTreeMap<String, String>>) -> bool {
     annotations
         .and_then(|a| a.get(ALLOW_IDENTITY_CHANGE_ANNOTATION))
         .is_some_and(|v| !v.trim().is_empty())
@@ -160,8 +164,8 @@ fn removed_repo_warning(
 
 /// Check whether an UPDATE to a `SnapshotPolicy` would fork its kopia identity while it
 /// already has snapshot history. Returns a [`ForkOutcome`]: the
-/// [`ValidationError::IdentityWouldFork`] /
-/// [`ValidationError::IdentityWouldForkInRepository`] to reject with (or `None` to
+/// [`IdentityError::IdentityWouldFork`](api::error::IdentityError::IdentityWouldFork) /
+/// [`IdentityError::IdentityWouldForkInRepository`](api::error::IdentityError::IdentityWouldForkInRepository) to reject with (or `None` to
 /// allow), plus any non-blocking warnings.
 ///
 /// `old_spec`/`old_status` come from the admission request's `oldObject`. The guard:
@@ -255,12 +259,13 @@ pub async fn check_identity_fork(
                         api::validate::detect_identity_fork(&old, &new, has_history, acked)
                     }
                     ForkCheck::Degrade => None,
-                    ForkCheck::Uncheckable { old } => {
-                        Some(ValidationError::IdentityForkUncheckable {
+                    ForkCheck::Uncheckable { old } => Some(
+                        IdentityError::IdentityForkUncheckable {
                             repo: repo_key(repo, namespace),
                             old,
-                        })
-                    }
+                        }
+                        .into(),
+                    ),
                 },
             }
         }
@@ -297,7 +302,7 @@ async fn multi_repo_fork(
             }
             ForkCheck::Degrade => {}
             ForkCheck::Uncheckable { old } => {
-                return Some(ValidationError::IdentityForkUncheckable { repo: key, old });
+                return Some(IdentityError::IdentityForkUncheckable { repo: key, old }.into());
             }
         }
     }
@@ -441,356 +446,4 @@ async fn fork_comparison(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::{Value, json};
-
-    fn spec(v: Value) -> SnapshotPolicySpec {
-        serde_json::from_value(v).expect("spec fixture decodes")
-    }
-
-    fn status(v: Value) -> SnapshotPolicyStatus {
-        serde_json::from_value(v).expect("status fixture decodes")
-    }
-
-    /// Repositories a/b in the policy's namespace.
-    fn multi_spec_with_identity(hostname: Option<&str>) -> SnapshotPolicySpec {
-        let mut s = json!({
-            "repositories": [
-                { "kind": "Repository", "name": "a" },
-                { "kind": "Repository", "name": "b" },
-            ],
-            "sources": [ { "pvc": { "name": "data" } } ],
-        });
-        if let Some(h) = hostname {
-            s["identity"] = json!({ "hostname": h });
-        }
-        spec(s)
-    }
-
-    /// A multi-repo status: per-repo pins for a/b (username `pg`, hostname =
-    /// the policy namespace `billing`), top-level identity None, with history.
-    fn multi_status_with_history() -> SnapshotPolicyStatus {
-        status(json!({
-            "resolved": { "repositories": [
-                {
-                    "repository": { "kind": "Repository", "name": "a" },
-                    "identity": { "username": "pg", "hostname": "billing" },
-                },
-                {
-                    "repository": { "kind": "Repository", "name": "b" },
-                    "identity": { "username": "pg", "hostname": "billing" },
-                },
-            ] },
-            "lastSuccessfulSnapshot": "2026-06-19T00:00:00Z",
-        }))
-    }
-
-    /// A `Client` whose every request returns a minimal `Repository` with no
-    /// `identityDefaults` — enough for the per-repo defaults GETs the guard
-    /// performs while resolving new identities.
-    fn mock_repo_client() -> Client {
-        let body = json!({
-            "apiVersion": "kopiur.home-operations.com/v1alpha1",
-            "kind": "Repository",
-            "metadata": { "name": "r", "namespace": "billing" },
-            "spec": {
-                "backend": { "filesystem": { "path": "/r" } },
-                "encryption": { "passwordSecretRef": { "name": "s" } },
-            }
-        });
-        let svc = tower::service_fn(move |_req: http::Request<kube::client::Body>| {
-            let body = body.clone();
-            async move {
-                let resp = http::Response::builder()
-                    .status(http::StatusCode::OK)
-                    .header("content-type", "application/json")
-                    .body(kube::client::Body::from(serde_json::to_vec(&body).unwrap()))
-                    .unwrap();
-                Ok::<_, std::convert::Infallible>(resp)
-            }
-        });
-        Client::new(svc, "billing")
-    }
-
-    /// The audit's must-have: a multi-repo policy with history and an unacked
-    /// re-identifying edit is DENIED — the old code's early `?` on the (None)
-    /// top-level identity would have silently admitted this.
-    #[tokio::test]
-    async fn multi_repo_unacked_identity_change_with_history_is_denied() {
-        let client = mock_repo_client();
-        let outcome = check_identity_fork(
-            Some(&client),
-            "pg",
-            "billing",
-            &multi_spec_with_identity(Some("payments")), // pg@billing → pg@payments
-            None,
-            None,
-            &multi_spec_with_identity(None),
-            &multi_status_with_history(),
-            None,
-            None,
-        )
-        .await;
-        match outcome.error {
-            Some(ValidationError::IdentityWouldForkInRepository { repo, old, new }) => {
-                assert_eq!(repo, "Repository/billing/a", "first differing member named");
-                assert_eq!(old, "pg@billing");
-                assert_eq!(new, "pg@payments");
-            }
-            other => panic!("expected IdentityWouldForkInRepository, got {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn multi_repo_ack_annotation_releases_the_fork() {
-        let client = mock_repo_client();
-        let annotations: BTreeMap<String, String> = [(
-            ALLOW_IDENTITY_CHANGE_ANNOTATION.to_string(),
-            "intentional".to_string(),
-        )]
-        .into();
-        let outcome = check_identity_fork(
-            Some(&client),
-            "pg",
-            "billing",
-            &multi_spec_with_identity(Some("payments")),
-            None,
-            Some(&annotations),
-            &multi_spec_with_identity(None),
-            &multi_status_with_history(),
-            None,
-            None,
-        )
-        .await;
-        assert_eq!(outcome.error, None, "acked edit must be allowed");
-    }
-
-    #[tokio::test]
-    async fn multi_repo_no_history_allows_the_change() {
-        let client = mock_repo_client();
-        let no_history = status(json!({
-            "resolved": { "repositories": [
-                {
-                    "repository": { "kind": "Repository", "name": "a" },
-                    "identity": { "username": "pg", "hostname": "billing" },
-                },
-            ] }
-        }));
-        let outcome = check_identity_fork(
-            Some(&client),
-            "pg",
-            "billing",
-            &multi_spec_with_identity(Some("payments")),
-            None,
-            None,
-            &multi_spec_with_identity(None),
-            &no_history,
-            None,
-            None,
-        )
-        .await;
-        assert_eq!(outcome, ForkOutcome::default());
-    }
-
-    /// An ADDED repository has no baseline → no fork. Single→multi: the old
-    /// top-level identity is keyed under the OLD single repo, matches the new
-    /// resolution for that member, and the new member is ignored.
-    #[tokio::test]
-    async fn added_repository_is_not_a_fork() {
-        let client = mock_repo_client();
-        let old_spec = spec(json!({
-            "repository": { "kind": "Repository", "name": "a" },
-            "sources": [ { "pvc": { "name": "data" } } ],
-        }));
-        let old_status = status(json!({
-            "resolved": { "identity": { "username": "pg", "hostname": "billing" } },
-            "lastSuccessfulSnapshot": "2026-06-19T00:00:00Z",
-        }));
-        let outcome = check_identity_fork(
-            Some(&client),
-            "pg",
-            "billing",
-            &multi_spec_with_identity(None), // a + b, identity unchanged
-            None,
-            None,
-            &old_spec,
-            &old_status,
-            None,
-            None,
-        )
-        .await;
-        assert_eq!(outcome.error, None, "added repo must not fork");
-        assert!(
-            outcome.warnings.is_empty(),
-            "nothing was removed: {:?}",
-            outcome.warnings
-        );
-    }
-
-    /// …but the same single→multi edit that ALSO re-identifies the retained
-    /// member is still caught via the top-level-identity fallback baseline.
-    #[tokio::test]
-    async fn single_to_multi_edit_with_identity_change_is_denied() {
-        let client = mock_repo_client();
-        let old_spec = spec(json!({
-            "repository": { "kind": "Repository", "name": "a" },
-            "sources": [ { "pvc": { "name": "data" } } ],
-        }));
-        let old_status = status(json!({
-            "resolved": { "identity": { "username": "pg", "hostname": "billing" } },
-            "lastSuccessfulSnapshot": "2026-06-19T00:00:00Z",
-        }));
-        let outcome = check_identity_fork(
-            Some(&client),
-            "pg",
-            "billing",
-            &multi_spec_with_identity(Some("payments")),
-            None,
-            None,
-            &old_spec,
-            &old_status,
-            None,
-            None,
-        )
-        .await;
-        match outcome.error {
-            Some(ValidationError::IdentityWouldForkInRepository { repo, .. }) => {
-                assert_eq!(repo, "Repository/billing/a");
-            }
-            other => panic!("expected IdentityWouldForkInRepository, got {other:?}"),
-        }
-    }
-
-    /// Removing a member from a multi-repo policy with history warns (never
-    /// denies), naming the removed repository. No client needed — the warning
-    /// is a pure spec diff.
-    #[tokio::test]
-    async fn removed_repository_with_history_warns() {
-        let new_spec = spec(json!({
-            "repositories": [ { "kind": "Repository", "name": "a" } ],
-            "sources": [ { "pvc": { "name": "data" } } ],
-        }));
-        let outcome = check_identity_fork(
-            None,
-            "pg",
-            "billing",
-            &new_spec,
-            None,
-            None,
-            &multi_spec_with_identity(None),
-            &multi_status_with_history(),
-            None,
-            None,
-        )
-        .await;
-        assert_eq!(outcome.error, None);
-        assert_eq!(outcome.warnings.len(), 1, "{:?}", outcome.warnings);
-        assert!(
-            outcome.warnings[0].contains("Repository/billing/b"),
-            "must name the removed repository: {:?}",
-            outcome.warnings
-        );
-        assert!(
-            !outcome.warnings[0].contains("Repository/billing/a,"),
-            "must not name the retained repository: {:?}",
-            outcome.warnings
-        );
-    }
-
-    /// A single→single repository swap keeps its historical silence: no
-    /// removed-repo warning, and (identity unchanged) no fork.
-    #[tokio::test]
-    async fn single_repo_swap_stays_silent() {
-        let client = mock_repo_client();
-        let old_spec = spec(json!({
-            "repository": { "kind": "Repository", "name": "a" },
-            "sources": [ { "pvc": { "name": "data" } } ],
-        }));
-        let new_spec = spec(json!({
-            "repository": { "kind": "Repository", "name": "b" },
-            "sources": [ { "pvc": { "name": "data" } } ],
-        }));
-        let old_status = status(json!({
-            "resolved": { "identity": { "username": "pg", "hostname": "billing" } },
-            "lastSuccessfulSnapshot": "2026-06-19T00:00:00Z",
-        }));
-        let outcome = check_identity_fork(
-            Some(&client),
-            "pg",
-            "billing",
-            &new_spec,
-            None,
-            None,
-            &old_spec,
-            &old_status,
-            None,
-            None,
-        )
-        .await;
-        assert_eq!(outcome, ForkOutcome::default());
-    }
-
-    /// Multi→single edit: the retained member's baseline comes from the
-    /// per-repo entries (the top-level identity is None on a multi-repo
-    /// policy), so a re-identifying multi→single edit is still denied — with
-    /// the single-repo error, since the new shape is single.
-    #[tokio::test]
-    async fn multi_to_single_edit_with_identity_change_is_denied() {
-        let client = mock_repo_client();
-        let new_spec = spec(json!({
-            "repository": { "kind": "Repository", "name": "a" },
-            "identity": { "hostname": "payments" },
-            "sources": [ { "pvc": { "name": "data" } } ],
-        }));
-        let outcome = check_identity_fork(
-            Some(&client),
-            "pg",
-            "billing",
-            &new_spec,
-            None,
-            None,
-            &multi_spec_with_identity(None),
-            &multi_status_with_history(),
-            None,
-            None,
-        )
-        .await;
-        match outcome.error {
-            Some(ValidationError::IdentityWouldFork { old, new }) => {
-                assert_eq!(old, "pg@billing");
-                assert_eq!(new, "pg@payments");
-            }
-            other => panic!("expected IdentityWouldFork, got {other:?}"),
-        }
-        // The dropped member b is surfaced as the removed-repo warning.
-        assert!(
-            outcome
-                .warnings
-                .iter()
-                .any(|w| w.contains("Repository/billing/b")),
-            "{:?}",
-            outcome.warnings
-        );
-    }
-
-    /// No client on a multi-repo edit → degrade to allow (no new identities
-    /// resolvable), same fail-open posture as the single-repo arm.
-    #[tokio::test]
-    async fn multi_repo_without_client_degrades_to_allow() {
-        let outcome = check_identity_fork(
-            None,
-            "pg",
-            "billing",
-            &multi_spec_with_identity(Some("payments")),
-            None,
-            None,
-            &multi_spec_with_identity(None),
-            &multi_status_with_history(),
-            None,
-            None,
-        )
-        .await;
-        assert_eq!(outcome.error, None, "no client must degrade to allow");
-    }
-}
+mod tests;

@@ -1,18 +1,17 @@
-import { ScrollText } from "lucide-react";
-
 import type { PolicyDetail, RepositorySummary } from "../../../api/types";
-import { relativeTime } from "../../../util/format";
-import { ConditionsTable } from "../../ConditionsTable";
+import { humanCount, relativeTime } from "../../../util/format";
+import { countFact } from "../../countFact";
 import { gateSeverityLamp } from "../../gates";
 import { type Lamp, healthLamp } from "../../health";
 import { parseRef } from "../../kind";
 import { cardFacts } from "../../objectCard";
-import { policyVerdict, snapshotCount } from "../../policy";
+import { policyVerdict } from "../../policy";
 import { nodeMeaning } from "../../topology/drawer";
 import type { TopologyModel } from "../../topology/model";
 import { Chain, type ChainItem } from "../Chain";
 import { DrawerHead } from "../DrawerHead";
-import { DrawerSection, GateFindings } from "../DrawerSection";
+import { conditionsTab } from "../conditionsTab";
+import { GateFindings } from "../DrawerSection";
 import { GraphFindings, GraphRelationships } from "../GraphSections";
 import { graphContext } from "../graphFacts";
 import type { DrawerView } from "../views";
@@ -103,7 +102,7 @@ export function policyView(
           />
         }
         stats={[
-          { label: "Live snapshots", value: snapshotCount(row.activeSnapshotCount) },
+          { label: "Live snapshots", value: countFact(row.activeSnapshotCount) },
           {
             label: "Last success",
             value:
@@ -120,7 +119,7 @@ export function policyView(
                 : { absent: "loud", text: "never verified" },
             abs: row.lastVerified ?? undefined,
           },
-          { label: "Schedules", value: detail.schedules.length.toLocaleString() },
+          { label: "Schedules", value: humanCount(detail.schedules.length) },
         ]}
         statsLabel={`SnapshotPolicy ${row.name} at a glance`}
         findings={
@@ -159,19 +158,7 @@ export function policyView(
             },
           ]
         : []),
-      {
-        id: "conditions",
-        label: "Conditions",
-        render: () => (
-          <DrawerSection title="Conditions" icon={ScrollText}>
-            <ConditionsTable
-              conditions={detail.conditions}
-              now={now}
-              emptyNote="No conditions yet: the operator has not reconciled this policy."
-            />
-          </DrawerSection>
-        ),
-      },
+      conditionsTab(detail.conditions, now, "policy"),
     ],
     actions: <PolicyActions row={row} />,
   };

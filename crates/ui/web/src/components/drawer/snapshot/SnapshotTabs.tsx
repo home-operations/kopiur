@@ -1,4 +1,4 @@
-import { Camera, Database, FolderTree, GitBranch, ScrollText, Sigma, Timer } from "lucide-react";
+import { Camera, Database, FolderTree, GitBranch, Sigma, Timer } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useSnapshotRetention, useSnapshots } from "../../../api/hooks";
@@ -9,6 +9,7 @@ import {
   EMPTY_CELL,
   formatTimestamp,
   humanBytes,
+  humanCount,
   humanDuration,
   relativeTime,
 } from "../../../util/format";
@@ -190,20 +191,6 @@ export function LineageTab({ detail }: { detail: SnapshotDetailData }) {
   );
 }
 
-export function LogTab({ detail }: { detail: SnapshotDetailData }) {
-  return (
-    <DrawerSection title="Log tail" icon={ScrollText}>
-      <pre className="log-tail" aria-label="Last lines of the mover log">
-        {detail.logTail.join("\n")}
-      </pre>
-      <p className="page__section-note">
-        The last lines of the mover log, with credentials redacted. The full log is in the
-        Job&apos;s pod while it exists.
-      </p>
-    </DrawerSection>
-  );
-}
-
 /**
  * Why there is no verdict — narrowed to the reason that actually applies.
  *
@@ -316,18 +303,18 @@ function runFacts(detail: SnapshotDetailData, now: Date): Fact[] {
           <NotReported field="snapshotBytesNew" />
         ),
     },
-    { term: "Files new", value: count(stats?.filesNew) },
-    { term: "Files modified", value: count(stats?.filesModified) },
-    { term: "Files unchanged", value: count(stats?.filesUnchanged) },
+    { term: "Files new", value: humanCount(stats?.filesNew) },
+    { term: "Files modified", value: humanCount(stats?.filesModified) },
+    { term: "Files unchanged", value: humanCount(stats?.filesUnchanged) },
     {
       term: "Files failed",
       value:
         stats?.filesFailed !== null && stats?.filesFailed !== undefined && stats.filesFailed > 0 ? (
           <span className="snapshot-table__failed">
-            {stats.filesFailed.toLocaleString()} could not be read
+            {humanCount(stats.filesFailed)} could not be read
           </span>
         ) : (
-          count(stats?.filesFailed ?? row.filesFailed)
+          humanCount(stats?.filesFailed ?? row.filesFailed)
         ),
     },
   ];
@@ -356,11 +343,6 @@ function storageFacts(detail: SnapshotDetailData): Fact[] {
         : (detail.browseBlocker ?? "no — the operator did not say why"),
     },
   ];
-}
-
-/** A count, where zero is a measurement and absent is not one. */
-function count(value: number | null | undefined): string {
-  return value === null || value === undefined ? EMPTY_CELL : value.toLocaleString();
 }
 
 /** An identifier, or the empty cell. */

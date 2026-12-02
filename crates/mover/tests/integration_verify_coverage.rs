@@ -1,6 +1,6 @@
 //! Real-kopia pin for the quick-verify coverage environment (issue #646).
 //!
-//! Gated like `crates/kopia/tests/integration_roundtrip.rs`: `#[ignore]` unless
+//! Gated like `crates/kopia/tests/integration_roundtrip/`: `#[ignore]` unless
 //! the `integration` feature is on, so hermetic `cargo test` never invokes the
 //! real binary. Needs only a `kopia` on `PATH` (mise pins it) — no cluster.
 //!

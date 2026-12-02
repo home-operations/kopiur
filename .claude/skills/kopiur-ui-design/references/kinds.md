@@ -69,7 +69,7 @@ Icon per state: healthy `CircleCheck` · failed `OctagonX` · degraded
 
 The three stat-strip numbers are the facts that answer "is this object doing its
 job?" for that kind. Field names are the camelCase wire names in
-`crates/ui-model/src/views.rs`.
+`crates/ui-model/src/views/`.
 
 | Kind                           | Meta line                                                                          | Stat 1                               | Stat 2                                            | Stat 3                                      |
 | ------------------------------ | ---------------------------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------- | ------------------------------------------- |

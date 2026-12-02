@@ -6,7 +6,7 @@
 # and runs again once the repository is `Ready`. You do nothing.
 #
 # This file shows the two settings that change that, on `spec.policy`
-# (crates/api/src/restore.rs, `RestorePolicy`):
+# (crates/api/src/restore/policy.rs, `RestorePolicy`):
 #
 #   onRepositoryUnavailable   Retry (the default) | Fail
 #   repositoryRetry           limits and pacing for Retry; every field optional

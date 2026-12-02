@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ActionReceipt, Problem } from "../../api/types";
 import { renderWithRouter } from "../../test-utils";
+import { formatTimestamp } from "../../util/format";
 import { Toaster } from "./Toaster";
 import { readStyles } from "../../testing/css";
 import { EXIT_MS } from "./durations";
@@ -235,6 +236,30 @@ describe("Toaster", () => {
       });
     });
     expect(within(region).getByRole("link", { name: /nightly-31/ })).toBeInTheDocument();
+  });
+
+  it("says when it was requested, titled with the local instant", async () => {
+    const region = await mount();
+    const at = new Date(Date.now() - 5 * 60_000).toISOString();
+    act(() => {
+      toasts.push({
+        kind: "receipt",
+        label: "Run maintenance",
+        receipt: receipt({ requestedAt: at }),
+      });
+    });
+    const time = within(region).getByRole("status").querySelector("time");
+    expect(time).toHaveAttribute("datetime", at);
+    expect(time).toHaveAttribute("title", formatTimestamp(at));
+    expect(time).toHaveTextContent("5m ago");
+  });
+
+  it("omits the request time when the receipt carries none", async () => {
+    const region = await mount();
+    act(() => {
+      toasts.push({ kind: "receipt", label: "Run maintenance", receipt: receipt() });
+    });
+    expect(within(region).getByRole("status").querySelector("time")).toBeNull();
   });
 
   it("stacks toasts newest last", async () => {

@@ -4,10 +4,10 @@ import { createPortal } from "react-dom";
 
 import { isNotPermitted } from "../../api/problem";
 import type { ActionReceipt } from "../../api/types";
-import { relativeTime } from "../../util/format";
 import { kindOfLabel } from "../kind";
 import { ObjectRef } from "../ObjectRef";
 import { ProblemBody } from "../ProblemBanner";
+import { RelativeTime } from "../RelativeTime";
 import { EXIT_MS, RECEIPT_MS, RECEIPT_WITH_NOTE_MS } from "./durations";
 import { type Toast, toasts } from "./toasts";
 import { toastHost } from "./toastHost";
@@ -82,6 +82,9 @@ function ToastItem({ toast }: { toast: Toast }) {
     entered.add(toast.id);
   }, [toast.id]);
   const paused = hovered || focused || hidden;
+  // One clock per render of this toast, handed down rather than read inside
+  // the time formatter.
+  const now = new Date();
 
   // A tab in the background is not being read.
   useEffect(() => {
@@ -149,7 +152,7 @@ function ToastItem({ toast }: { toast: Toast }) {
         <Icon size={16} strokeWidth={2} />
       </span>
       <div className="toast__body">
-        <ToastBody toast={toast} />
+        <ToastBody toast={toast} now={now} />
       </div>
       <button
         type="button"
@@ -164,10 +167,10 @@ function ToastItem({ toast }: { toast: Toast }) {
   );
 }
 
-function ToastBody({ toast }: { toast: Toast }) {
+function ToastBody({ toast, now }: { toast: Toast; now: Date }) {
   switch (toast.kind) {
     case "receipt":
-      return <ReceiptBody label={toast.label} receipt={toast.receipt} />;
+      return <ReceiptBody label={toast.label} receipt={toast.receipt} now={now} />;
     case "problem":
       return <ProblemBody problem={toast.problem} source={toast.label} />;
     default:
@@ -188,7 +191,15 @@ function ToastBody({ toast }: { toast: Toast }) {
  * *requested*, and `requestedAt` says when, because that instant is also the
  * token the operator echoes back on the run it produced.
  */
-function ReceiptBody({ label, receipt }: { label: string; receipt: ActionReceipt }) {
+function ReceiptBody({
+  label,
+  receipt,
+  now,
+}: {
+  label: string;
+  receipt: ActionReceipt;
+  now: Date;
+}) {
   const note = receipt.note;
   return (
     <>
@@ -207,7 +218,7 @@ function ReceiptBody({ label, receipt }: { label: string; receipt: ActionReceipt
       ) : null}
       {receipt.requestedAt !== null && receipt.requestedAt !== undefined ? (
         <p className="toast__meta mono">
-          <time dateTime={receipt.requestedAt}>{relativeTime(receipt.requestedAt)}</time>
+          <RelativeTime at={receipt.requestedAt} now={now} absent={null} />
         </p>
       ) : null}
     </>

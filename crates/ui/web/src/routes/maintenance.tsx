@@ -4,10 +4,9 @@ import { useState } from "react";
 
 import { useMaintenance } from "../api/hooks";
 import { EmptyState } from "../components/EmptyState";
-import { ErrorState } from "../components/ErrorState";
-import { LoadingState } from "../components/LoadingState";
 import { MaintenanceTable } from "../components/MaintenanceTable";
 import { RunDialog } from "../components/actions/RunDialog";
+import { QueryState } from "../components/QueryState";
 import { useCurrentNamespace } from "../util/namespace";
 
 /**
@@ -53,64 +52,58 @@ function Maintenance() {
         A repository&apos;s <span className="mono">spec.maintenance</span> creates one by default.
       </p>
 
-      {maintenance.isPending ? (
-        <section className="page__section" aria-label="Maintenance">
-          <LoadingState what="maintenance" rows={6} />
-        </section>
-      ) : maintenance.isError ? (
-        <section className="page__section" aria-label="Maintenance">
-          <ErrorState
-            problem={maintenance.error.problem}
-            what="maintenance"
-            onRetry={() => void maintenance.refetch()}
-          />
-        </section>
-      ) : maintenance.data.length === 0 ? (
-        <section className="page__section" aria-label="Maintenance">
-          <EmptyState
-            title={`No maintenance in ${scope}`}
-            icon={Wrench}
-            action={
-              <Link className="button" to="/repositories" search={search}>
-                Repositories
-              </Link>
-            }
-          >
-            A repository with no Maintenance grows without bound. Each repository gets one by
-            default, so an empty page usually means there are no repositories here, or one has
-            disabled spec.maintenance.
-          </EmptyState>
-        </section>
-      ) : (
-        <section className="page__section" aria-label="Maintenance">
-          <MaintenanceTable
-            rows={maintenance.data}
-            renderAction={(row) => {
-              const id = `${row.namespace}/${row.name}`;
-              return (
-                <RunDialog
-                  target={{
-                    kind: "maintenance",
-                    namespace: row.namespace,
-                    name: row.name,
-                    repository: row.repository,
-                  }}
-                  labelSuffix={row.repository}
-                  shortLabel="Run"
-                  inLedger
-                  align="end"
-                  strategy="fixed"
-                  open={open === id}
-                  onOpenChange={(next) => {
-                    // A close from one row must not undo another row opening.
-                    setOpen((current) => (next ? id : current === id ? null : current));
-                  }}
-                />
-              );
-            }}
-          />
-        </section>
-      )}
+      <section className="page__section" aria-label="Maintenance">
+        <QueryState
+          query={maintenance}
+          what="maintenance"
+          rows={6}
+          isEmpty={(data) => data.length === 0}
+          empty={
+            <EmptyState
+              title={`No maintenance in ${scope}`}
+              icon={Wrench}
+              action={
+                <Link className="button" to="/repositories" search={search}>
+                  Repositories
+                </Link>
+              }
+            >
+              A repository with no Maintenance grows without bound. Each repository gets one by
+              default, so an empty page usually means there are no repositories here, or one has
+              disabled spec.maintenance.
+            </EmptyState>
+          }
+        >
+          {(data) => (
+            <MaintenanceTable
+              rows={data}
+              renderAction={(row) => {
+                const id = `${row.namespace}/${row.name}`;
+                return (
+                  <RunDialog
+                    target={{
+                      kind: "maintenance",
+                      namespace: row.namespace,
+                      name: row.name,
+                      repository: row.repository,
+                    }}
+                    labelSuffix={row.repository}
+                    shortLabel="Run"
+                    inLedger
+                    align="end"
+                    strategy="fixed"
+                    open={open === id}
+                    onOpenChange={(next) => {
+                      // A close from one row must not undo another row opening.
+                      setOpen((current) => (next ? id : current === id ? null : current));
+                    }}
+                  />
+                );
+              }}
+            />
+          )}
+        </QueryState>
+      </section>
     </div>
   );
 }

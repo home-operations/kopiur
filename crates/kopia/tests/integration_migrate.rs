@@ -58,7 +58,7 @@ fn config_path(config_dir: &std::path::Path) -> String {
 }
 
 /// Build a client whose env isolates kopia state inside `config_dir` (same
-/// pattern as `integration_roundtrip.rs`), with a per-client password.
+/// pattern as `integration_roundtrip/`), with a per-client password.
 fn isolated_client(config_dir: &std::path::Path, password: &str) -> KopiaClient {
     KopiaClient::builder()
         .binary("kopia")

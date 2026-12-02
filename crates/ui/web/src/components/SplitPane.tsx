@@ -1,6 +1,7 @@
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useRef, useState } from "react";
 
 import { SPLIT_DEFAULT, SPLIT_STEP, clampSplit, readSplit, saveSplit } from "./splitRatio";
+import { useDragHandle } from "./useDragHandle";
 
 /**
  * Two sides with a handle between them: drag the 8px gutter (its three
@@ -30,76 +31,49 @@ export function SplitPane({
   const [ratio, setRatio] = useState(() => readSplit(storageKey));
   const ratioRef = useRef(ratio);
 
-  // Listeners go on the handle directly, as the drawer's grip does: a drag
-  // leaves the 8px gutter at once, so it captures the pointer, and the share
-  // is saved once, when the drag ends.
-  useEffect(() => {
-    const node = handle.current;
-    const pane = grid.current;
-    if (node === null || pane === null) return;
-    // A focusable separator is a widget the a11y lint's role table does not
-    // yet know; the tab stop is set here.
-    node.tabIndex = 0;
-    const width = () => pane.getBoundingClientRect().width;
-    const move = (next: number) => {
-      const clamped = clampSplit(next, width());
-      ratioRef.current = clamped;
-      setRatio(clamped);
-      return clamped;
-    };
-    let dragging = false;
-    const onDown = (event: PointerEvent) => {
-      if (event.button !== 0) return;
-      event.preventDefault();
-      dragging = true;
-      node.setPointerCapture(event.pointerId);
-    };
-    const onMove = (event: PointerEvent) => {
-      if (!dragging) return;
-      const box = pane.getBoundingClientRect();
-      if (box.width <= 0) return;
-      move((event.clientX - box.left) / box.width);
-    };
-    const onUp = (event: PointerEvent) => {
-      if (!dragging) return;
-      dragging = false;
-      node.releasePointerCapture(event.pointerId);
-      saveSplit(storageKey, ratioRef.current);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      const current = ratioRef.current;
-      const next =
-        event.key === "ArrowRight"
-          ? current + SPLIT_STEP
-          : event.key === "ArrowLeft"
-            ? current - SPLIT_STEP
-            : event.key === "Home"
-              ? 0
-              : event.key === "End"
-                ? 1
-                : null;
-      if (next === null) return;
-      event.preventDefault();
-      saveSplit(storageKey, move(next));
-    };
-    const onDouble = () => {
-      saveSplit(storageKey, move(SPLIT_DEFAULT));
-    };
-    node.addEventListener("pointerdown", onDown);
-    node.addEventListener("pointermove", onMove);
-    node.addEventListener("pointerup", onUp);
-    node.addEventListener("pointercancel", onUp);
-    node.addEventListener("keydown", onKey);
-    node.addEventListener("dblclick", onDouble);
-    return () => {
-      node.removeEventListener("pointerdown", onDown);
-      node.removeEventListener("pointermove", onMove);
-      node.removeEventListener("pointerup", onUp);
-      node.removeEventListener("pointercancel", onUp);
-      node.removeEventListener("keydown", onKey);
-      node.removeEventListener("dblclick", onDouble);
-    };
-  }, [storageKey]);
+  const move = (next: number) => {
+    const width = grid.current?.getBoundingClientRect().width ?? 0;
+    const clamped = clampSplit(next, width);
+    ratioRef.current = clamped;
+    setRatio(clamped);
+    return clamped;
+  };
+  // A drag captures the pointer (it leaves the 8px gutter at once), and the
+  // share is saved once, when the drag ends.
+  useDragHandle(
+    handle,
+    {
+      begin: () => true,
+      drag: (event) => {
+        const box = grid.current?.getBoundingClientRect();
+        if (box === undefined || box.width <= 0) return;
+        move((event.clientX - box.left) / box.width);
+      },
+      end: () => {
+        saveSplit(storageKey, ratioRef.current);
+      },
+      onKey: (event) => {
+        const current = ratioRef.current;
+        const next =
+          event.key === "ArrowRight"
+            ? current + SPLIT_STEP
+            : event.key === "ArrowLeft"
+              ? current - SPLIT_STEP
+              : event.key === "Home"
+                ? 0
+                : event.key === "End"
+                  ? 1
+                  : null;
+        if (next === null) return;
+        event.preventDefault();
+        saveSplit(storageKey, move(next));
+      },
+      onDoubleClick: () => {
+        saveSplit(storageKey, move(SPLIT_DEFAULT));
+      },
+    },
+    [storageKey],
+  );
 
   const style = {
     "--split-start": `${String(ratio)}fr`,

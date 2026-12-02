@@ -6,6 +6,38 @@ sidebar:
 
 This page covers upgrading the operator across releases. Most upgrades are a routine `helm upgrade`, or a Flux or Argo reconcile: bump the chart version, roll the Deployments, done. The one exception so far is **0.5.x → 0.6.0**, which moves the CustomResourceDefinitions (CRDs) between two Helm mechanisms and needs one deliberate step to avoid data loss. Read that section before you cross it.
 
+## After 0.11.2: the CLI names a namespaced repository `Repository/<namespace>/<name>` (only if you parse CLI output)
+
+`kubectl kopiur status`, `kubectl kopiur snapshots -o wide` (the `COPIED-FROM` column) and `doctor` now print a namespaced repository as `Repository/<namespace>/<name>` instead of its bare name, the same form the console uses; a cluster-scoped one stays `ClusterRepository/<name>`. See [`status`](/cli/operations/#status).
+
+## After 0.11.2: doctor fails on an unknown reason on a blocking gate (only if you script on doctor's exit code)
+
+When a newer operator parks an object with a condition reason this plugin doesn't know, on a blocking gate such as `MoverPermitted=False`, `doctor` now reports it as a failure and exits `1`, as the console does. Before, it only warned and exited `0`. Upgrade `kubectl-kopiur` to clear it. See [Blocked is not the same as old](/cli/operations/#blocked-is-not-the-same-as-old).
+
+## After 0.11.2: a restore of a gone snapshot id fails instead of picking another snapshot (read if you pin snapshots)
+
+When a restore's recorded kopia snapshot id no longer exists, and the restore can't supply a valid start time plus the full identity (path, username, hostname), it now fails with an actionable not-found. Before, it could restore a different snapshot at the same path. A pin is the usual cause, because kopia gives a pinned snapshot a new id. See [Restores → `snapshotRef`](/restores/#snapshotref--restore-a-specific-snapshot-the-default).
+
+## After 0.11.2: a `streamExec` restore with an invalid `asOf` fails (only if your restores bypass the webhook)
+
+A `target.streamExec` restore whose `asOf` is not a valid RFC3339 instant now fails instead of streaming the latest snapshot, the same as the other targets. Admission already rejects an invalid `asOf`, so only a `Restore` created without the webhook is affected.
+
+## After 0.11.2: a `Maintenance` keeps its conditions when its lease owner changes (bug fix, no action needed)
+
+Updating the `LeaseOwned` condition used to erase a `Maintenance`'s `Ready`, `Reconciling` and `Stalled` conditions. They now survive. Affects anyone who reads or waits on a `Maintenance`'s conditions.
+
+## After 0.11.2: an out-of-scope `pvcSelector` in "snapshot now" is reported as invalid (only if you script on the console API or the CLI error text)
+
+Running "snapshot now" (`kubectl kopiur snapshot now` or the console) on a policy whose `pvcSelector` names a namespace other than the policy's own is refused, as the operator refuses it. The refusal is a validation error with a fix line: the console returns `400` `urn:kopiur:problem:invalid`, not `422` `urn:kopiur:problem:admission`, because no webhook was involved. See [`snapshot now`](/cli/backup-restore/#snapshot-now).
+
+## After 0.11.2: a `ClusterRepository` behaves exactly like a `Repository` (no action needed)
+
+The two repository kinds now run one shared lifecycle, so three cluster-only differences are gone:
+
+- **A bare-path filesystem `ClusterRepository` (no `volume`) self-heals its kopia maintenance owner and reports `IndexBlobHealth`.** It used to keep the controller pod's ephemeral identity as owner, so with `identityDefaults.cluster` set its managed `Maintenance` could yield forever with `MaintenanceYielding`. It now also gets `status.storageStats.indexBlobCount` and the too-many-index-blobs Warning.
+- **`ClusterRepository` `status.storageStats.snapshotCount` updates only on catalog scans**, like a `Repository`'s, so it always pairs with `totalSizeBytes` from the same scan. Between scans it keeps the last scan's value instead of the raw count from the latest bootstrap Job. The same goes for the `kopiur_repo_snapshot_count` gauge.
+- **A `Repository` bootstrap whose credential Secret is missing no longer creates the mover ServiceAccount and RoleBinding first.** It fails `MissingDependency` before minting anything, as a `ClusterRepository` always did.
+
 ## After 0.11.2: doctor reports a check you may not run as "not permitted" (only if you parse doctor output)
 
 Before this release a doctor check that RBAC refused was a warning, and its text carried the marker `(RBAC)`. It is now its own outcome. Nothing changes for a user who may run every check, and the exit code is unchanged: `1` only when a check failed.

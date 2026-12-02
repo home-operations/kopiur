@@ -5,7 +5,7 @@ import type {
   RunStatusView,
   SnapshotRow,
 } from "../api/types";
-import { EMPTY_CELL, humanBytes, humanDuration } from "../util/format";
+import { EMPTY_CELL, elapsedSeconds, humanBytes, humanDuration } from "../util/format";
 import { type Lamp, healthLamp } from "./health";
 import type { InspectTarget } from "./inspect";
 import { parseRef } from "./kind";
@@ -45,10 +45,10 @@ function refName(ref: string | null | undefined): string | null {
   return parseRef(ref)?.name ?? ref;
 }
 
+/** "took 30s", or nothing for a run without a measurable duration (running, skewed). */
 function took(start: string | null | undefined, end: string | null | undefined): string | null {
-  if (!start || !end) return null;
-  const seconds = (Date.parse(end) - Date.parse(start)) / 1000;
-  return Number.isNaN(seconds) ? null : `took ${humanDuration(seconds)}`;
+  const seconds = elapsedSeconds(start, end);
+  return seconds === null ? null : `took ${humanDuration(seconds)}`;
 }
 
 function bytes(n: number | null | undefined): string | null {

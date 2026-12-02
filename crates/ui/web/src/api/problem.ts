@@ -197,7 +197,8 @@ export function problemForNetworkFailure(input: RequestDescription & { cause: un
   };
 }
 
-function describeCause(cause: unknown): string {
+/** A thrown value as words for a `why`: its message, the string itself, or "unknown cause". */
+export function describeCause(cause: unknown): string {
   if (cause instanceof Error) {
     return cause.message;
   }
