@@ -318,9 +318,11 @@ fn no_production_mover_work_spec_drops_the_repository_throttle() {
             "repository_replication.rs",
             include_str!("../../repository_replication.rs"),
         ),
+        // `snapshot_replication.rs` is a module root; its work spec is
+        // assembled in this submodule.
         (
-            "snapshot_replication.rs",
-            include_str!("../../snapshot_replication.rs"),
+            "snapshot_replication/work_spec.rs",
+            include_str!("../../snapshot_replication/work_spec.rs"),
         ),
     ];
     // The snapshot and restore reconcilers span module trees; scan every file of

@@ -23,8 +23,6 @@ const GATED_DISPATCHERS: &[&str] = &[
     "snapshot_policy/readiness.rs",
     // `sync-to` runs (source repository).
     "repository_replication.rs",
-    // `snapshot migrate` runs (source AND destination repositories).
-    "snapshot_replication.rs",
     // Seeding a repository FROM another repository.
     "repo_seed.rs",
 ];
@@ -43,6 +41,13 @@ const GATED_VIA: &[(&str, &str)] = &[
     // `held_behind_repository` (which consults the maintainable gate) before it
     // reaches `spawn_maintenance_job`.
     ("maintenance/job.rs", "maintenance/hold.rs"),
+    // `snapshot migrate` runs (source AND destination repositories):
+    // `reconcile_inner` runs `endpoint_hold` (which consults the gate for both
+    // endpoints) before `drive_schedule`, whose driver spawns the Job.
+    (
+        "snapshot_replication/job.rs",
+        "snapshot_replication/reconcile.rs",
+    ),
 ];
 
 /// Modules that build mover Jobs but are deliberately NOT behind the
@@ -240,15 +245,22 @@ fn the_backup_launch_consults_the_gate_before_building_its_job() {
 /// backup launch: in each `(file, calls)` row the calls must appear in that
 /// order, so the repository gate (consulted via the first call, in the pair's
 /// gate file) runs before any call that reaches the pair's Job builder.
-const GATE_BEFORE_BUILD: &[(&str, &str, &[&str])] = &[(
-    "maintenance/reconcile.rs",
-    include_str!("../../../maintenance/reconcile.rs"),
-    &[
-        "held_behind_repository(ctx",
-        "handle_manual_run(",
-        "spawn_maintenance_job(ctx",
-    ],
-)];
+const GATE_BEFORE_BUILD: &[(&str, &str, &[&str])] = &[
+    (
+        "maintenance/reconcile.rs",
+        include_str!("../../../maintenance/reconcile.rs"),
+        &[
+            "held_behind_repository(ctx",
+            "handle_manual_run(",
+            "spawn_maintenance_job(ctx",
+        ],
+    ),
+    (
+        "snapshot_replication/reconcile.rs",
+        include_str!("../../../snapshot_replication/reconcile.rs"),
+        &["endpoint_hold(ctx", "drive_schedule(&pass"],
+    ),
+];
 
 #[test]
 fn split_reconcilers_consult_the_gate_before_building_their_job() {
