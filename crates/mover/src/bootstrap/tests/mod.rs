@@ -1,5 +1,13 @@
 use super::*;
 
+use std::collections::BTreeMap;
+
+use kopiur_api::recorded::{KOPIUR_META_TAG, MetaTagDecode, decode_meta_tag};
+use kopiur_kopia::{KopiaError, KopiaErrorClass, SnapshotListEntry};
+
+use super::catalog::{META_TAG_WIRE_CAP_BYTES, normalize_meta_tags, slim_catalog_entry};
+use crate::digest::{DIGEST_BUDGET_BYTES, ListedIds, SnapshotIdDigest};
+
 mod catalog_size;
 mod catalog_window;
 mod create_gate;
