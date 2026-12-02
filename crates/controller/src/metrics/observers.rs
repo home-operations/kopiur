@@ -57,26 +57,26 @@ impl Metrics {
     /// keeps discovered snapshots out of PromQL `by (policy)` groupings.
     pub fn register_resource_observers(&self, stores: ResourceStores) {
         let m = self.provider.meter();
-        register_catalog_coverage(&m, &stores);
-        register_resource_phase(&m, &stores);
-        snapshot::register_snapshot_size(&m, &stores);
-        snapshot::register_snapshot_files(&m, &stores);
-        snapshot::register_snapshot_duration(&m, &stores);
-        snapshot::register_snapshot_last_success(&m, &stores);
-        policy::register_policy_last_backup_timestamp(&m, &stores);
-        policy::register_policy_last_backup_duration(&m, &stores);
-        policy::register_policy_last_backup_size(&m, &stores);
-        policy::register_policy_last_backup_files(&m, &stores);
-        policy::register_policy_backup_health(&m, &stores);
-        snapshot::register_deletions_pending_external(&m, &stores);
-        snapshot::register_deletions_held(&m, &stores);
-        policy::register_policy_consecutive_failures(&m, &stores);
-        policy::register_policy_snapshots_live(&m, &stores);
-        snapshot::register_snapshot_gated(&m, &stores);
-        snapshot::register_snapshot_waiting_for_slot(&m, &stores);
-        repository::register_repository_consecutive_failures(&m, &stores);
-        repository::register_breaker_open_since(&m, &stores);
-        repository::register_breaker_open(&m, &stores);
+        register_catalog_coverage(m, &stores);
+        register_resource_phase(m, &stores);
+        snapshot::register_snapshot_size(m, &stores);
+        snapshot::register_snapshot_files(m, &stores);
+        snapshot::register_snapshot_duration(m, &stores);
+        snapshot::register_snapshot_last_success(m, &stores);
+        policy::register_policy_last_backup_timestamp(m, &stores);
+        policy::register_policy_last_backup_duration(m, &stores);
+        policy::register_policy_last_backup_size(m, &stores);
+        policy::register_policy_last_backup_files(m, &stores);
+        policy::register_policy_backup_health(m, &stores);
+        snapshot::register_deletions_pending_external(m, &stores);
+        snapshot::register_deletions_held(m, &stores);
+        policy::register_policy_consecutive_failures(m, &stores);
+        policy::register_policy_snapshots_live(m, &stores);
+        snapshot::register_snapshot_gated(m, &stores);
+        snapshot::register_snapshot_waiting_for_slot(m, &stores);
+        repository::register_repository_consecutive_failures(m, &stores);
+        repository::register_breaker_open_since(m, &stores);
+        repository::register_breaker_open(m, &stores);
     }
 }
 

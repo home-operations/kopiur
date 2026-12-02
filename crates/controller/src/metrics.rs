@@ -78,12 +78,12 @@ impl Metrics {
     pub fn new() -> Self {
         let provider = MetricsProvider::new("kopiur-controller");
         let m = provider.meter();
-        let reconcile = reconcile::ReconcileInstruments::new(&m);
-        register_process_gauges(&m);
-        let leader = leader::LeaderInstruments::new(&m);
-        let snapshot = snapshot::SnapshotInstruments::new(&m);
-        let credentials = credentials::CredentialInstruments::new(&m);
-        let repository = repository::RepositoryInstruments::new(&m);
+        let reconcile = reconcile::ReconcileInstruments::new(m);
+        register_process_gauges(m);
+        let leader = leader::LeaderInstruments::new(m);
+        let snapshot = snapshot::SnapshotInstruments::new(m);
+        let credentials = credentials::CredentialInstruments::new(m);
+        let repository = repository::RepositoryInstruments::new(m);
 
         Metrics {
             provider: Arc::new(provider),
