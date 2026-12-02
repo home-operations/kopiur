@@ -81,7 +81,12 @@ fn policy_identities_cross_the_resolved_identity_with_every_source() {
         },
     }))
     .expect("policy fixture");
-    let ids = policy_resolved_identities(&policy);
+    let dest_ref = RepositoryRef {
+        kind: RepositoryKind::ClusterRepository,
+        name: "offsite-shared".into(),
+        namespace: None,
+    };
+    let ids = destination_policy_identities(std::slice::from_ref(&policy), &dest_ref, "backups");
     assert_eq!(ids.len(), 2);
     assert_eq!(ids[0].username, "pg");
     assert_eq!(ids[0].source_path.as_deref(), Some("/pvc/data"));
@@ -98,14 +103,9 @@ fn policy_identities_cross_the_resolved_identity_with_every_source() {
         },
     }))
     .expect("policy fixture");
-    assert!(policy_resolved_identities(&unresolved).is_empty());
+    assert!(destination_policy_identities(&[unresolved], &dest_ref, "backups").is_empty());
 
     // The destination matcher: this policy targets the ClusterRepository dest.
-    let dest_ref = RepositoryRef {
-        kind: RepositoryKind::ClusterRepository,
-        name: "offsite-shared".into(),
-        namespace: None,
-    };
     assert!(policy_targets_destination(&policy, &dest_ref, "backups"));
     let other = RepositoryRef {
         kind: RepositoryKind::Repository,
@@ -116,6 +116,56 @@ fn policy_identities_cross_the_resolved_identity_with_every_source() {
         !policy_targets_destination(&policy, &other, "backups"),
         "a namespaced dest ref never matches a ClusterRepository policy ref"
     );
+}
+
+/// X-1: a multi-repo policy pins its identities per repository and leaves the
+/// top-level `resolved.identity` `None`. The runtime backstop used to read only
+/// the top-level one, so such a policy contributed nothing and a mirrorSource
+/// replication overlapping it never stalled (its pruning could delete the
+/// policy's direct backups). It now counts the destination's own entry.
+#[test]
+fn destination_overlap_counts_multi_repo_policy() {
+    let policy: SnapshotPolicy = serde_json::from_value(serde_json::json!({
+        "apiVersion": "kopiur.home-operations.com/v1alpha1",
+        "kind": "SnapshotPolicy",
+        "metadata": { "name": "pg", "namespace": "apps" },
+        "spec": {
+            "repositories": [
+                { "kind": "Repository", "name": "nas" },
+                { "kind": "ClusterRepository", "name": "offsite-shared" },
+            ],
+            "sources": [ { "pvc": { "name": "data" } } ],
+        },
+        "status": { "resolved": {
+            "sources": [ { "pvc": "apps/data", "sourcePath": "/pvc/data" } ],
+            "repositories": [
+                {
+                    "repository": { "kind": "Repository", "name": "nas", "namespace": "apps" },
+                    "identity": { "username": "pg", "hostname": "apps.nas" },
+                },
+                {
+                    "repository": { "kind": "ClusterRepository", "name": "offsite-shared" },
+                    "identity": { "username": "pg", "hostname": "apps" },
+                },
+            ],
+        } },
+    }))
+    .expect("multi-repo policy fixture");
+    let mut repl = srepl_with("0 5 * * *", None);
+    repl.spec.pruning = Some(Pruning::MirrorSource(MirrorSourcePruning::default()));
+    let ids = destination_policy_identities(&[policy], &repl.spec.destination_ref, "backups");
+    assert_eq!(
+        ids,
+        vec![dest_id("pg", "apps", "/pvc/data")],
+        "the destination's own entry"
+    );
+    let (include, exclude) = repl.spec.selection_matchers();
+    match overlap_verdict(include, exclude, &ids, repl.spec.mirrors_source()) {
+        OverlapVerdict::Stall { identities } => {
+            assert_eq!(identities, vec!["pg@apps:/pvc/data".to_string()]);
+        }
+        other => panic!("expected Stall under mirrorSource, got {other:?}"),
+    }
 }
 
 // --- consts -----------------------------------------------------------------

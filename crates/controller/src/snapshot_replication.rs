@@ -33,6 +33,7 @@ use kopiur_api::common::{
     CronSpec, Encryption, PhaseLabel, ReplicationManualRunStatus, RepositoryKind, RepositoryRef,
 };
 use kopiur_api::snapshot::{Origin, Snapshot};
+use kopiur_api::snapshot_policy::pinned_identities_for;
 use kopiur_api::snapshot_replication::{IdentityMatcher, PolicyCopyMode, Pruning};
 use kopiur_api::{SnapshotPolicy, SnapshotReplication, SnapshotReplicationPhase, validate};
 use kopiur_mover::workspec::{
@@ -369,31 +370,26 @@ pub fn overlap_verdict(
     }
 }
 
-/// **Pure.** The kopia identities a destination-side `SnapshotPolicy` writes
-/// directly, from its live `status.resolved`: the resolved
-/// `username@hostname` crossed with each resolved source's path (a policy with
-/// no expanded sources yet contributes its identity as-is). A policy with no
-/// resolved identity contributes nothing — it has never resolved, so there is
-/// nothing on the destination to collide with yet.
-pub fn policy_resolved_identities(
-    policy: &SnapshotPolicy,
+/// **Pure.** The kopia identities the destination-side `policies` write
+/// directly to `dest_ref` (resolved relative to `srepl_ns`): every policy that
+/// targets the destination ([`policy_targets_destination`]) contributes its
+/// pinned identities for it via the shared
+/// [`kopiur_api::snapshot_policy::pinned_identities_for`] — the per-repo entry
+/// of a multi-repo policy, else the single-repo top-level identity — crossed
+/// with its resolved source paths. Unlike admission there is NO live fallback:
+/// a policy with nothing pinned for the destination has never resolved it, so
+/// there is nothing on the destination to collide with yet.
+pub fn destination_policy_identities(
+    policies: &[SnapshotPolicy],
+    dest_ref: &RepositoryRef,
+    srepl_ns: &str,
 ) -> Vec<kopiur_api::common::ResolvedIdentity> {
-    let Some(resolved) = policy.status.as_ref().and_then(|s| s.resolved.as_ref()) else {
-        return Vec::new();
-    };
-    let Some(id) = resolved.identity.as_ref() else {
-        return Vec::new();
-    };
-    if resolved.sources.is_empty() {
-        return vec![id.clone()];
-    }
-    resolved
-        .sources
+    policies
         .iter()
-        .map(|s| kopiur_api::common::ResolvedIdentity {
-            username: id.username.clone(),
-            hostname: id.hostname.clone(),
-            source_path: s.source_path.clone().or_else(|| id.source_path.clone()),
+        .filter(|p| policy_targets_destination(p, dest_ref, srepl_ns))
+        .flat_map(|p| {
+            let policy_ns = p.namespace().unwrap_or_default();
+            pinned_identities_for(p, dest_ref, &policy_ns, srepl_ns).unwrap_or_default()
         })
         .collect()
 }
@@ -436,40 +432,15 @@ async fn destination_identity_overlap(
 ) -> Result<OverlapVerdict> {
     let api: Api<SnapshotPolicy> = crate::controllers::scoped_api(&ctx.client, &ctx.watch_scope);
     let policies = api.list(&ListParams::default()).await?;
-    let identities: Vec<kopiur_api::common::ResolvedIdentity> = policies
-        .items
-        .iter()
-        .filter(|p| policy_targets_destination(p, &repl.spec.destination_ref, namespace))
-        .flat_map(policy_resolved_identities)
-        .collect();
-    let (include, exclude) = selection_matchers(repl);
+    let identities =
+        destination_policy_identities(&policies.items, &repl.spec.destination_ref, namespace);
+    let (include, exclude) = repl.spec.selection_matchers();
     Ok(overlap_verdict(
         include,
         exclude,
         &identities,
-        mirror_source_pruning(repl),
+        repl.spec.mirrors_source(),
     ))
-}
-
-/// The replication's include/exclude matcher slices (absent selection = both empty).
-fn selection_matchers(repl: &SnapshotReplication) -> (&[IdentityMatcher], &[IdentityMatcher]) {
-    match repl
-        .spec
-        .selection
-        .as_ref()
-        .and_then(|s| s.identities.as_ref())
-    {
-        Some(ids) => (ids.include.as_slice(), ids.exclude.as_slice()),
-        None => (&[], &[]),
-    }
-}
-
-/// Whether `spec.pruning` is the `mirrorSource` mode (exhaustive over [`Pruning`]).
-fn mirror_source_pruning(repl: &SnapshotReplication) -> bool {
-    match repl.spec.pruning.as_ref() {
-        Some(Pruning::MirrorSource(_)) => true,
-        Some(Pruning::None(_) | Pruning::Retention(_)) | None => false,
-    }
 }
 
 /// A capped, deterministic identity list for condition messages.
@@ -1000,7 +971,7 @@ pub fn build_snapshot_replication_work_spec(
     cr_name: &str,
 ) -> Result<MoverWorkSpec> {
     let selection = repl.spec.selection.as_ref();
-    let (include, exclude) = selection_matchers(repl);
+    let (include, exclude) = repl.spec.selection_matchers();
     let migrate = repl.spec.migrate.clone().unwrap_or_default();
     // `snapshot migrate` has no speed flags: each side's cap must ride its own
     // kopia connection, so resolve TWO specs — the source's from the source

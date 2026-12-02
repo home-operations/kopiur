@@ -282,3 +282,33 @@ fn validate_component_glob_rejects_unsupported_syntax() {
         );
     }
 }
+
+// --- selection_matchers / mirrors_source (shared by webhook + controller) ----
+
+fn srepl_spec(extra: &str) -> SnapshotReplicationSpec {
+    from_yaml(&format!(
+        "sourceRef: {{ name: src }}\ndestinationRef: {{ kind: ClusterRepository, name: dst }}\n\
+         schedule: {{ cron: '0 5 * * *' }}\n{extra}"
+    ))
+}
+
+#[test]
+fn selection_matchers_default_to_every_identity() {
+    let spec = srepl_spec("");
+    let (include, exclude) = spec.selection_matchers();
+    assert!(include.is_empty() && exclude.is_empty());
+
+    let spec = srepl_spec(
+        "selection:\n  identities:\n    include: [ { username: 'pg-*' } ]\n    exclude: [ { hostname: cache } ]\n",
+    );
+    let (include, exclude) = spec.selection_matchers();
+    assert_eq!(include[0].username.as_deref(), Some("pg-*"));
+    assert_eq!(exclude[0].hostname.as_deref(), Some("cache"));
+}
+
+#[test]
+fn only_mirror_source_pruning_mirrors_the_source() {
+    assert!(!srepl_spec("").mirrors_source(), "no pruning");
+    assert!(srepl_spec("pruning: { mirrorSource: {} }\n").mirrors_source());
+    assert!(!srepl_spec("pruning: { none: {} }\n").mirrors_source());
+}

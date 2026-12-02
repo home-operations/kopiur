@@ -30,7 +30,7 @@ use api::repository_replication::RepositoryReplicationSpec;
 use api::restore::RestoreSpec;
 use api::snapshot::{Origin, SnapshotSpec};
 use api::snapshot_policy::SnapshotPolicySpec;
-use api::snapshot_replication::{IdentityMatcher, Pruning, SnapshotReplicationSpec};
+use api::snapshot_replication::SnapshotReplicationSpec;
 use api::snapshot_schedule::SnapshotScheduleSpec;
 
 use crate::error::{AdmissionError, AdmissionResult};
@@ -1155,17 +1155,13 @@ async fn handle_snapshot_replication(
         ns.unwrap_or_default(),
     )
     .await;
-    let (include, exclude) = selection_matchers(&spec);
+    let (include, exclude) = spec.selection_matchers();
     let overlapping = api::validate::replication_identity_overlap(include, exclude, &identities);
     if overlapping.is_empty() {
         return Ok(with_warnings(resp, warnings));
     }
-    // Exhaustive over Pruning so a new mode must decide its overlap rule here.
-    let mirror_source = match &spec.pruning {
-        Some(Pruning::MirrorSource(_)) => true,
-        Some(Pruning::None(_) | Pruning::Retention(_)) | None => false,
-    };
-    if mirror_source {
+    // `mirrors_source` is exhaustive over Pruning (a new mode decides its rule there).
+    if spec.mirrors_source() {
         return Err(AdmissionError::Invalid(vec![
             ValidationError::SnapshotReplicationOverlapMirrorSource {
                 identities: overlapping,
@@ -1179,16 +1175,6 @@ async fn handle_snapshot_replication(
         api::error::describe_overlapping_identities(&overlapping)
     ));
     Ok(with_warnings(resp, warnings))
-}
-
-/// The replication's identity matchers, or empty slices when no selection is
-/// set (absent selection = every identity, which is exactly what empty
-/// `include`/`exclude` lists mean to the shared matcher).
-fn selection_matchers(spec: &SnapshotReplicationSpec) -> (&[IdentityMatcher], &[IdentityMatcher]) {
-    match spec.selection.as_ref().and_then(|s| s.identities.as_ref()) {
-        Some(ids) => (&ids.include, &ids.exclude),
-        None => (&[], &[]),
-    }
 }
 
 /// Render a `RepositoryRef` for an error message: `Repository billing/nas` /

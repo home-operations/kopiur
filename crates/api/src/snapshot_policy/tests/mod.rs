@@ -7,6 +7,7 @@ mod crd_schema;
 mod deletion_adoption;
 mod ignore_rules;
 mod multi_repo;
+mod pinned_identities;
 mod spec_roundtrip;
 mod staging_copy;
 mod status_wire;

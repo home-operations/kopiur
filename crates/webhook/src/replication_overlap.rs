@@ -15,11 +15,12 @@
 //!    destination's consumers are not confined to any one namespace);
 //! 2. keep the policies whose `spec.repository` resolves to the replication's
 //!    DESTINATION (`repo_key` equality);
-//! 3. resolve each kept policy's kopia identity — `status.resolved.identity`
-//!    when the controller has pinned one (fine at admission), else the same
-//!    live resolution the collision guard performs — expanded per resolved
-//!    source path, so a multi-source (pvcSelector) policy contributes one
-//!    identity triple per path.
+//! 3. resolve each kept policy's kopia identity — its pinned identity for the
+//!    destination ([`api::snapshot_policy::pinned_identities_for`], shared with
+//!    the controller's runtime backstop) when there is one, else the same live
+//!    resolution the collision guard performs — expanded per resolved source
+//!    path, so a multi-source (pvcSelector) policy contributes one identity
+//!    triple per path.
 //!
 //! **Best-effort, fail-open**: a failed LIST, an unresolvable identity, or a
 //! missing repository degrades to "no identities found" — the overlap check is
@@ -30,6 +31,7 @@ use kopiur_api as api;
 
 use api::SnapshotPolicy;
 use api::common::{IdentityDefaults, RepositoryRef, ResolvedIdentity};
+use api::snapshot_policy::{expand_per_source, pinned_identities_for};
 use kube::{Api, Client, ResourceExt};
 
 use crate::identity_collision::{cluster_repo_defaults_for, repo_key, resolve_policy_identity};
@@ -39,6 +41,13 @@ use crate::identity_collision::{cluster_repo_defaults_for, repo_key, resolve_pol
 /// admitted `SnapshotReplication`'s own namespace (the ref's effective
 /// namespace when it names none). Empty on any IO failure (fail-open — see
 /// module doc).
+///
+/// A policy's pinned identities for the destination come from the shared
+/// [`api::snapshot_policy::pinned_identities_for`] (the controller's runtime
+/// backstop reads the same pins). Admission alone falls back to a LIVE
+/// resolution under the DESTINATION's own `identityDefaults` when nothing is
+/// pinned for it yet — e.g. a multi-repo policy that never resolved the
+/// destination — which is exactly the per-repo resolution the check needs.
 pub async fn dest_policy_identities(
     client: &Client,
     dest: &RepositoryRef,
@@ -62,77 +71,29 @@ pub async fn dest_policy_identities(
         if !api::repository_refs(&p.spec).any(|r| repo_key(r, &ns) == dest_key) {
             continue;
         }
-        let base = match pinned_identity(&p, &dest_key, &ns) {
-            Some(id) => Some(id),
+        if let Some(pinned) = pinned_identities_for(&p, dest, &ns, cr_namespace) {
+            out.extend(pinned);
+            continue;
+        }
+        let d = match &defaults {
+            Some(d) => d.clone(),
             None => {
-                let d = match &defaults {
-                    Some(d) => d.clone(),
-                    None => {
-                        let fetched = cluster_repo_defaults_for(client, dest, cr_namespace).await;
-                        defaults = Some(fetched.clone());
-                        fetched
-                    }
-                };
-                resolve_policy_identity(
-                    &p.name_any(),
-                    &ns,
-                    &p.spec,
-                    p.metadata.labels.as_ref(),
-                    p.metadata.annotations.as_ref(),
-                    d.as_ref(),
-                )
+                let fetched = cluster_repo_defaults_for(client, dest, cr_namespace).await;
+                defaults = Some(fetched.clone());
+                fetched
             }
         };
-        if let Some(base) = base {
+        let live = resolve_policy_identity(
+            &p.name_any(),
+            &ns,
+            &p.spec,
+            p.metadata.labels.as_ref(),
+            p.metadata.annotations.as_ref(),
+            d.as_ref(),
+        );
+        if let Some(base) = live {
             out.extend(expand_per_source(&p, base));
         }
     }
     out
 }
-
-/// The identity the controller pinned for the DESTINATION repository, if any:
-/// a multi-repo policy pins per-repo identities in
-/// `status.resolved.repositories` (its top-level `resolved.identity` is
-/// `None`), so the entry whose repository resolves to `dest_key` wins; the
-/// top-level `status.resolved.identity` is the single-repo shape. `None` for a
-/// multi-repo policy with no pinned entry for the destination — the caller
-/// then falls back to live resolution under the DESTINATION's own
-/// `identityDefaults`, which is exactly the per-repo resolution the overlap
-/// check needs (honest, not a silent skip).
-fn pinned_identity(p: &SnapshotPolicy, dest_key: &str, ns: &str) -> Option<ResolvedIdentity> {
-    let resolved = p.status.as_ref()?.resolved.as_ref()?;
-    resolved
-        .repositories
-        .iter()
-        .find(|e| repo_key(&e.repository, ns) == dest_key)
-        .and_then(|e| e.identity.clone())
-        .or_else(|| resolved.identity.clone())
-}
-
-/// Expand one policy's base identity across its resolved source paths: a
-/// multi-source (pvcSelector-expanded) policy snapshots one path per source
-/// under the same `username@hostname`, so the overlap check must see every
-/// `(username, hostname, path)` triple, not just the first. Falls back to the
-/// base identity's own path when nothing is resolved. Pure.
-fn expand_per_source(p: &SnapshotPolicy, base: ResolvedIdentity) -> Vec<ResolvedIdentity> {
-    let resolved_paths: Vec<Option<String>> = p
-        .status
-        .as_ref()
-        .and_then(|s| s.resolved.as_ref())
-        .map(|r| r.sources.iter().map(|s| s.source_path.clone()).collect())
-        .unwrap_or_default();
-    if resolved_paths.is_empty() {
-        return vec![base];
-    }
-    resolved_paths
-        .into_iter()
-        .map(|path| ResolvedIdentity {
-            username: base.username.clone(),
-            hostname: base.hostname.clone(),
-            source_path: path.or_else(|| base.source_path.clone()),
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod tests;

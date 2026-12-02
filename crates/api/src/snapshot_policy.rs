@@ -188,17 +188,16 @@ pub fn policy_repositories(
     }
 }
 
-/// The single repository a policy targets, for code paths that genuinely
-/// cannot take a multi-repository policy.
+/// The single repository a policy targets, for code paths that genuinely cannot take
+/// a multi-repository policy.
 ///
 /// The multi-repo arm returns
 /// [`ValidationError::PolicySingleRepositoryRequired`](crate::error::ValidationError::PolicySingleRepositoryRequired)
-/// so a consumer that needs "the one repository" fails LOUDLY instead of silently picking
-/// repository #1. Multi-repo policies address per-repository work through
-/// each child `Snapshot`'s `spec.repository` pin
-/// ([`crate::snapshot::effective_repository_ref`]); callers that can handle
-/// both shapes should match [`policy_repositories`] instead. Callers that
-/// treat multi as "no single answer" (e.g. the restore readiness gate's
+/// so a consumer that needs "the one repository" fails LOUDLY instead of silently
+/// picking repository #1. Multi-repo policies address per-repository work through each
+/// child `Snapshot`'s `spec.repository` pin ([`crate::snapshot::effective_repository_ref`]);
+/// callers that can handle both shapes should match [`policy_repositories`] instead.
+/// Callers that treat multi as "no single answer" (e.g. the restore readiness gate's
 /// non-fatal repository lookup) `.ok()` this deliberately.
 pub fn single_repository_ref(
     spec: &SnapshotPolicySpec,
@@ -211,10 +210,9 @@ pub fn single_repository_ref(
     }
 }
 
-/// Tolerant iterator over every repository ref a policy names — whatever
-/// exists, in `repository`-then-`repositories` order, no validity judgment.
-/// For any-of predicates (watch mappers, repo-edit guards, tenancy loops)
-/// that must not error on a malformed stored CR.
+/// Tolerant iterator over every repository ref a policy names — whatever exists, in
+/// `repository`-then-`repositories` order, no validity judgment. For any-of predicates
+/// (watch mappers, repo-edit guards, tenancy loops) that must not error on a malformed CR.
 pub fn repository_refs(spec: &SnapshotPolicySpec) -> impl Iterator<Item = &RepositoryRef> {
     spec.repository.iter().chain(spec.repositories.iter())
 }
@@ -1337,5 +1335,7 @@ pub struct AdoptionSummary {
     pub scan_requested_identity: Option<String>,
 }
 
+mod overlap_identities;
+pub use overlap_identities::{expand_per_source, pinned_identities_for};
 #[cfg(test)]
 mod tests;

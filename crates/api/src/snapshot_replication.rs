@@ -2,16 +2,14 @@
 //! they reference) from one repository to another on a schedule, wrapping
 //! `kopia snapshot migrate` (issue #368).
 //!
-//! Where [`RepositoryReplication`](crate::repository_replication) mirrors a
-//! repository's **blobs** verbatim (`kopia repository sync-to` — same format,
-//! same password, all-or-nothing), `SnapshotReplication` copies at the
-//! **snapshot** level: source and destination are BOTH real repository CRs with
-//! their own passwords/formats, and a selector chooses which kopia identities
-//! (and optionally only their latest snapshots) get copied. It is
-//! **namespaced** (it lives alongside its source, like `Maintenance` and
-//! `RepositoryReplication`) and references its repositories via
-//! [`RepositoryRef`] — a cluster-scoped `ClusterRepository` destination is the
-//! flagship consolidation use case.
+//! Where [`RepositoryReplication`](crate::repository_replication) mirrors a repository's
+//! **blobs** verbatim (`kopia repository sync-to` — same format, same password,
+//! all-or-nothing), `SnapshotReplication` copies at the **snapshot** level: source and
+//! destination are BOTH real repository CRs with their own passwords/formats, and a
+//! selector chooses which kopia identities (and optionally only their latest snapshots)
+//! get copied. It is **namespaced** (it lives alongside its source, like `Maintenance`
+//! and `RepositoryReplication`) and references its repositories via [`RepositoryRef`] —
+//! a cluster-scoped `ClusterRepository` destination is the flagship consolidation use case.
 //!
 //! Each copied snapshot is materialized as a `Snapshot` CR
 //! (`origin: replicated`) in this CR's namespace by the replication mover, with
@@ -497,6 +495,8 @@ pub struct SnapshotReplicationStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manual_run: Option<ReplicationManualRunStatus>,
 }
+
+mod selection;
 
 #[cfg(test)]
 mod tests;
