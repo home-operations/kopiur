@@ -9,6 +9,8 @@
  * blocked; the split then opens at half and forgets.
  */
 
+import { readNumber, writeNumber } from "../util/storage";
+
 /** The narrowest either side may be. */
 export const SPLIT_MIN_PANE = 440;
 /** The gutter between the sides, holding the handle. */
@@ -27,19 +29,10 @@ export function clampSplit(ratio: number, width: number): number {
 }
 
 export function readSplit(key: string): number {
-  try {
-    const raw = window.localStorage.getItem(key);
-    const parsed = raw === null || raw.trim() === "" ? Number.NaN : Number(raw);
-    return Number.isFinite(parsed) && parsed > 0 && parsed < 1 ? parsed : SPLIT_DEFAULT;
-  } catch {
-    return SPLIT_DEFAULT;
-  }
+  const stored = readNumber(key);
+  return stored !== null && stored > 0 && stored < 1 ? stored : SPLIT_DEFAULT;
 }
 
 export function saveSplit(key: string, ratio: number): void {
-  try {
-    window.localStorage.setItem(key, String(Math.round(ratio * 100) / 100));
-  } catch {
-    // Not remembered this time; the split still sits where it was put.
-  }
+  writeNumber(key, Math.round(ratio * 100) / 100);
 }

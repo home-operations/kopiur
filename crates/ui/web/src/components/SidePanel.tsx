@@ -21,6 +21,7 @@ import {
 import { KindChip, KindName } from "./KindMark";
 import { KIND_META } from "./kind";
 import { toastHost } from "./toast/toastHost";
+import { useDragHandle } from "./useDragHandle";
 
 /**
  * The side panel: a resource's details, floating over the right edge of the
@@ -206,40 +207,22 @@ export function SidePanel({
     };
   }, []);
 
-  // The resize handle. Listeners go on the element directly: a drag moves the
-  // pointer off the 8px handle at once, so it captures the pointer, and the
-  // width is saved once, when the drag ends.
-  useEffect(() => {
-    const node = grip.current;
-    if (node === null) return;
-    // A focusable separator is a widget (it takes the arrow keys), which the
-    // a11y lint's role table does not yet know; the tab stop is set here.
-    node.tabIndex = 0;
-    const resize = (next: number) => {
-      const clamped = clampDrawerWidth(next, window.innerWidth);
-      widthRef.current = clamped;
-      setWidth(clamped);
-      return clamped;
-    };
-    let drag: { x: number; width: number } | null = null;
-    const onDown = (event: PointerEvent) => {
-      if (event.button !== 0) return;
-      event.preventDefault();
-      drag = { x: event.clientX, width: widthRef.current };
-      node.setPointerCapture(event.pointerId);
-    };
-    const onMove = (event: PointerEvent) => {
-      if (drag === null) return;
-      // The panel hangs off the right edge: moving left widens it.
-      resize(drag.width + (drag.x - event.clientX));
-    };
-    const onUp = (event: PointerEvent) => {
-      if (drag === null) return;
-      drag = null;
-      node.releasePointerCapture(event.pointerId);
+  // The resize handle: the width is saved once, when a drag ends, and on
+  // each key.
+  const resize = (next: number) => {
+    const clamped = clampDrawerWidth(next, window.innerWidth);
+    widthRef.current = clamped;
+    setWidth(clamped);
+    return clamped;
+  };
+  useDragHandle(grip, {
+    begin: (event) => ({ x: event.clientX, width: widthRef.current }),
+    // The panel hangs off the right edge: moving left widens it.
+    drag: (event, start) => resize(start.width + (start.x - event.clientX)),
+    end: () => {
       saveDrawerWidth(widthRef.current);
-    };
-    const onKey = (event: KeyboardEvent) => {
+    },
+    onKey: (event) => {
       const current = widthRef.current;
       const next =
         event.key === "ArrowLeft"
@@ -254,20 +237,8 @@ export function SidePanel({
       if (next === null) return;
       event.preventDefault();
       saveDrawerWidth(resize(next));
-    };
-    node.addEventListener("pointerdown", onDown);
-    node.addEventListener("pointermove", onMove);
-    node.addEventListener("pointerup", onUp);
-    node.addEventListener("pointercancel", onUp);
-    node.addEventListener("keydown", onKey);
-    return () => {
-      node.removeEventListener("pointerdown", onDown);
-      node.removeEventListener("pointermove", onMove);
-      node.removeEventListener("pointerup", onUp);
-      node.removeEventListener("pointercancel", onUp);
-      node.removeEventListener("keydown", onKey);
-    };
-  }, []);
+    },
+  });
 
   // Content swapped under focus (another resource, a section that went away)
   // must not drop focus onto the inert page behind. Only the top panel: a

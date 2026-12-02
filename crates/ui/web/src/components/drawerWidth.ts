@@ -8,6 +8,8 @@
  * opens at the default and forgets, rather than failing to open.
  */
 
+import { readNumber, writeNumber } from "../util/storage";
+
 export const DRAWER_WIDTH_KEY = "kopiur-ui.drawer-width";
 /** Narrower than this and a facts list stops fitting its labels. */
 export const DRAWER_MIN_WIDTH = 360;
@@ -33,19 +35,10 @@ export function readDrawerWidth(viewport: number): number {
 
 /** The remembered width, or `null` when there is none worth trusting. */
 function storedWidth(): number | null {
-  try {
-    const raw = window.localStorage.getItem(DRAWER_WIDTH_KEY);
-    const parsed = raw === null || raw.trim() === "" ? Number.NaN : Number(raw);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-  } catch {
-    return null;
-  }
+  const stored = readNumber(DRAWER_WIDTH_KEY);
+  return stored !== null && stored > 0 ? stored : null;
 }
 
 export function saveDrawerWidth(width: number): void {
-  try {
-    window.localStorage.setItem(DRAWER_WIDTH_KEY, String(Math.round(width)));
-  } catch {
-    // Not remembered this time; the panel still has the width it was given.
-  }
+  writeNumber(DRAWER_WIDTH_KEY, Math.round(width));
 }
