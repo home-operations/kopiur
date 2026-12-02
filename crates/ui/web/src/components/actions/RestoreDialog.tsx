@@ -2,18 +2,26 @@ import { ArchiveRestore } from "lucide-react";
 import { useId, useState } from "react";
 
 import { useCreateRestore } from "../../api/hooks";
-import type {
-  RepositoryRefBody,
-  RestoreBody,
-  RestoreSourceBody,
-  RestoreTargetBody,
-} from "../../api/types";
-import { assertNever } from "../../util/assertNever";
+import type { RestoreBody } from "../../api/types";
 import { PickerField } from "../PickerField";
 import { NamespaceField } from "../ResourceFields";
 import { useCapabilityReason } from "../useCapabilityReason";
 import { ActionPanel } from "./ActionPanel";
-import { Field, Radio } from "./fields";
+import { Field } from "./fields";
+import {
+  blockedReason,
+  buildRepository,
+  buildSource,
+  buildTarget,
+  type OverwriteChoice,
+  type SourceInputs,
+  type SourceKind,
+  splitPaths,
+  type TargetInputs,
+  type TargetKind,
+} from "./restoreBody";
+import { RestoreSourceFields } from "./RestoreSourceFields";
+import { RestoreTargetFields } from "./RestoreTargetFields";
 
 /**
  * Create a `Restore`: every source the wire type allows, every target it
@@ -75,33 +83,32 @@ export interface RestoreDialogProps {
   onOpenChange?: ((open: boolean) => void) | undefined;
 }
 
-type SourceKind = "snapshotRef" | "fromPolicy" | "identity";
-type TargetKind = "pvcRef" | "pvc";
-/** The overwrite question's three states: unanswered, and the two answers. */
-type OverwriteChoice = "" | "yes" | "no";
-
 export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: RestoreDialogProps) {
   const fieldId = useId();
   const restore = useCreateRestore();
   const reason = useCapabilityReason(namespace, "createRestores");
 
   const [sourceKind, setSourceKind] = useState<SourceKind>("snapshotRef");
-  const [snapshotName, setSnapshotName] = useState(snapshot?.name ?? "");
-  const [snapshotNamespace, setSnapshotNamespace] = useState(snapshot?.namespace ?? "");
-  const [policyName, setPolicyName] = useState("");
-  const [policyNamespace, setPolicyNamespace] = useState("");
-  const [asOf, setAsOf] = useState("");
-  const [offset, setOffset] = useState("");
-  const [username, setUsername] = useState("");
-  const [hostname, setHostname] = useState("");
-  const [identityPath, setIdentityPath] = useState("");
-  const [snapshotId, setSnapshotId] = useState("");
+  const [sourceInputs, setSourceInputs] = useState<SourceInputs>({
+    snapshotName: snapshot?.name ?? "",
+    snapshotNamespace: snapshot?.namespace ?? "",
+    policyName: "",
+    policyNamespace: "",
+    asOf: "",
+    offset: "",
+    username: "",
+    hostname: "",
+    identityPath: "",
+    snapshotId: "",
+  });
 
   const [targetKind, setTargetKind] = useState<TargetKind>("pvcRef");
-  const [claimName, setClaimName] = useState("");
-  const [newClaimName, setNewClaimName] = useState("");
-  const [storageClass, setStorageClass] = useState("");
-  const [size, setSize] = useState("");
+  const [targetInputs, setTargetInputs] = useState<TargetInputs>({
+    claimName: "",
+    newClaimName: "",
+    storageClass: "",
+    size: "",
+  });
 
   const [overwrite, setOverwrite] = useState<OverwriteChoice>("");
   const [restoreName, setRestoreName] = useState("");
@@ -111,19 +118,8 @@ export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: Resto
   const [repositoryName, setRepositoryName] = useState("");
   const [repositoryNamespace, setRepositoryNamespace] = useState("");
 
-  const source = buildSource(sourceKind, {
-    snapshotName,
-    snapshotNamespace,
-    policyName,
-    policyNamespace,
-    asOf,
-    offset,
-    username,
-    hostname,
-    identityPath,
-    snapshotId,
-  });
-  const target = buildTarget(targetKind, { claimName, newClaimName, storageClass, size });
+  const source = buildSource(sourceKind, sourceInputs);
+  const target = buildTarget(targetKind, targetInputs);
   const repository = buildRepository(repositoryKind, repositoryName, repositoryNamespace);
   // `sourcePath` is meaningless for a snapshotRef and the handler refuses it,
   // so it is never carried into the body from a stale input.
@@ -169,192 +165,25 @@ export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: Resto
         restore&apos;s page shows the outcome.
       </p>
 
-      <fieldset className="action__choice">
-        <legend>Source</legend>
-        <Radio
-          id={`${fieldId}-src-snapshot`}
-          group={`${fieldId}-src`}
-          checked={sourceKind === "snapshotRef"}
-          onPick={() => {
-            setSourceKind("snapshotRef");
-          }}
-        >
-          A <span className="mono">Snapshot</span> resource, by name.
-        </Radio>
-        <Radio
-          id={`${fieldId}-src-policy`}
-          group={`${fieldId}-src`}
-          checked={sourceKind === "fromPolicy"}
-          onPick={() => {
-            setSourceKind("fromPolicy");
-          }}
-        >
-          The latest snapshot a <span className="mono">SnapshotPolicy</span> produced, optionally
-          stepped back in time.
-        </Radio>
-        <Radio
-          id={`${fieldId}-src-identity`}
-          group={`${fieldId}-src`}
-          checked={sourceKind === "identity"}
-          onPick={() => {
-            setSourceKind("identity");
-          }}
-        >
-          A kopia identity — <span className="mono">user@host:/path</span> — including snapshots
-          this operator did not take.
-        </Radio>
-      </fieldset>
+      <RestoreSourceFields
+        fieldId={fieldId}
+        namespace={namespace}
+        kind={sourceKind}
+        onKind={setSourceKind}
+        inputs={sourceInputs}
+        setInputs={setSourceInputs}
+      />
 
-      {sourceKind === "snapshotRef" ? (
-        <>
-          <Field
-            id={`${fieldId}-snap`}
-            label="Snapshot name"
-            value={snapshotName}
-            set={setSnapshotName}
-          />
-          <NamespaceField
-            id={`${fieldId}-snap-ns`}
-            label="Snapshot namespace"
-            value={snapshotNamespace}
-            onChange={setSnapshotNamespace}
-            emptyLabel={`${namespace} (the restore's)`}
-          />
-        </>
-      ) : null}
-
-      {sourceKind === "fromPolicy" ? (
-        <>
-          <Field id={`${fieldId}-pol`} label="Policy name" value={policyName} set={setPolicyName} />
-          <NamespaceField
-            id={`${fieldId}-pol-ns`}
-            label="Policy namespace"
-            value={policyNamespace}
-            onChange={setPolicyNamespace}
-            emptyLabel={`${namespace} (the restore's)`}
-          />
-          <Field
-            id={`${fieldId}-asof`}
-            label="As of (optional)"
-            value={asOf}
-            set={setAsOf}
-            placeholder="2026-09-08T02:00:00Z"
-          />
-          <Field
-            id={`${fieldId}-offset`}
-            label="Steps back (optional)"
-            value={offset}
-            set={setOffset}
-            placeholder="0 is the latest"
-          />
-        </>
-      ) : null}
-
-      {sourceKind === "identity" ? (
-        <>
-          <Field id={`${fieldId}-user`} label="Kopia username" value={username} set={setUsername} />
-          <Field id={`${fieldId}-host`} label="Kopia hostname" value={hostname} set={setHostname} />
-          <Field
-            id={`${fieldId}-ipath`}
-            label="Source path (optional)"
-            value={identityPath}
-            set={setIdentityPath}
-            placeholder="/data"
-          />
-          <Field
-            id={`${fieldId}-manifest`}
-            label="Kopia manifest ID (optional)"
-            value={snapshotId}
-            set={setSnapshotId}
-            placeholder="the newest match"
-          />
-        </>
-      ) : null}
-
-      <fieldset className="action__choice">
-        <legend>Target</legend>
-        <Radio
-          id={`${fieldId}-tgt-ref`}
-          group={`${fieldId}-tgt`}
-          checked={targetKind === "pvcRef"}
-          onPick={() => {
-            setTargetKind("pvcRef");
-          }}
-        >
-          An existing <span className="mono">PersistentVolumeClaim</span> in{" "}
-          <span className="mono">{namespace}</span>. The overwrite setting below decides what
-          happens to its current files.
-        </Radio>
-        <Radio
-          id={`${fieldId}-tgt-new`}
-          group={`${fieldId}-tgt`}
-          checked={targetKind === "pvc"}
-          onPick={() => {
-            setTargetKind("pvc");
-          }}
-        >
-          A new claim the operator creates for this restore, so nothing can be lost.
-        </Radio>
-      </fieldset>
-
-      {targetKind === "pvcRef" ? (
-        <Field id={`${fieldId}-claim`} label="Claim name" value={claimName} set={setClaimName} />
-      ) : (
-        <>
-          <Field
-            id={`${fieldId}-newclaim`}
-            label="New claim name"
-            value={newClaimName}
-            set={setNewClaimName}
-          />
-          <Field
-            id={`${fieldId}-size`}
-            label="Size"
-            value={size}
-            set={setSize}
-            placeholder="10Gi"
-          />
-          <Field
-            id={`${fieldId}-sc`}
-            label="Storage class (optional)"
-            value={storageClass}
-            set={setStorageClass}
-            placeholder="the cluster default"
-          />
-        </>
-      )}
-
-      <fieldset className="action__choice">
-        <legend>Overwrite existing files</legend>
-        <p className="action__note">
-          This is <span className="mono">overwrite</span>, which becomes{" "}
-          <span className="mono">spec.options.overwriteFiles</span> and then kopia&apos;s{" "}
-          <span className="mono">--[no-]overwrite-files</span>. Unset means kopia&apos;s default,
-          which overwrites, so this dialog always sends a choice.
-        </p>
-        <Radio
-          id={`${fieldId}-ow-no`}
-          group={`${fieldId}-ow`}
-          checked={overwrite === "no"}
-          onPick={() => {
-            setOverwrite("no");
-          }}
-        >
-          Leave existing files alone.
-        </Radio>
-        <Radio
-          id={`${fieldId}-ow-yes`}
-          group={`${fieldId}-ow`}
-          danger
-          checked={overwrite === "yes"}
-          onPick={() => {
-            setOverwrite("yes");
-          }}
-        >
-          Overwrite them. Files from the snapshot replace the ones at the target, and{" "}
-          <strong>what is there now is gone</strong>.
-        </Radio>
-      </fieldset>
+      <RestoreTargetFields
+        fieldId={fieldId}
+        namespace={namespace}
+        kind={targetKind}
+        onKind={setTargetKind}
+        inputs={targetInputs}
+        setInputs={setTargetInputs}
+        overwrite={overwrite}
+        onOverwrite={setOverwrite}
+      />
 
       <div className="controls__field">
         <label htmlFor={`${fieldId}-paths`}>Only these paths (optional, one per line)</label>
@@ -430,164 +259,4 @@ export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: Resto
       />
     </ActionPanel>
   );
-}
-
-/** The non-blank lines of the paths box, unchanged — `spec.selection.paths`. */
-function splitPaths(lines: string): string[] {
-  // Each non-blank line VERBATIM: a leading or trailing space is part of a
-  // filename (`docs/report ` is not `docs/report`), so trimming would select a
-  // different file. Only a pasted CRLF's `\r` is dropped, and whitespace-only
-  // lines are skipped.
-  return lines
-    .split("\n")
-    .map((line) => line.replace(/\r$/, ""))
-    .filter((line) => line.trim().length > 0);
-}
-
-/** Every free-text field the source and target variants need. */
-interface SourceInputs {
-  snapshotName: string;
-  snapshotNamespace: string;
-  policyName: string;
-  policyNamespace: string;
-  asOf: string;
-  offset: string;
-  username: string;
-  hostname: string;
-  identityPath: string;
-  snapshotId: string;
-}
-
-/**
- * The chosen source as the wire union, or `undefined` while a required field
- * of that variant is still empty.
- *
- * Exhaustive over `SourceKind`: a fourth source variant cannot be added to
- * the wire type and quietly go unbuilt here.
- */
-function buildSource(kind: SourceKind, input: SourceInputs): RestoreSourceBody | undefined {
-  switch (kind) {
-    case "snapshotRef": {
-      const name = input.snapshotName.trim();
-      const ns = input.snapshotNamespace.trim();
-      return name.length === 0
-        ? undefined
-        : { snapshotRef: { name, ...(ns.length > 0 ? { namespace: ns } : {}) } };
-    }
-    case "fromPolicy": {
-      const name = input.policyName.trim();
-      if (name.length === 0) {
-        return undefined;
-      }
-      const ns = input.policyNamespace.trim();
-      const asOf = input.asOf.trim();
-      const steps = Number.parseInt(input.offset.trim(), 10);
-      return {
-        fromPolicy: {
-          name,
-          ...(ns.length > 0 ? { namespace: ns } : {}),
-          ...(asOf.length > 0 ? { asOf } : {}),
-          ...(Number.isFinite(steps) && steps >= 0 ? { offset: steps } : {}),
-        },
-      };
-    }
-    case "identity": {
-      const username = input.username.trim();
-      const hostname = input.hostname.trim();
-      if (username.length === 0 || hostname.length === 0) {
-        return undefined;
-      }
-      const path = input.identityPath.trim();
-      const id = input.snapshotId.trim();
-      return {
-        identity: {
-          username,
-          hostname,
-          ...(path.length > 0 ? { sourcePath: path } : {}),
-          ...(id.length > 0 ? { snapshotId: id } : {}),
-        },
-      };
-    }
-    default:
-      return assertNever(kind, "SourceKind");
-  }
-}
-
-interface TargetInputs {
-  claimName: string;
-  newClaimName: string;
-  storageClass: string;
-  size: string;
-}
-
-/** The chosen target as the wire union, or `undefined` while incomplete. */
-function buildTarget(kind: TargetKind, input: TargetInputs): RestoreTargetBody | undefined {
-  switch (kind) {
-    case "pvcRef": {
-      const name = input.claimName.trim();
-      return name.length === 0 ? undefined : { pvcRef: { name } };
-    }
-    case "pvc": {
-      const name = input.newClaimName.trim();
-      const size = input.size.trim();
-      if (name.length === 0 || size.length === 0) {
-        return undefined;
-      }
-      const storageClassName = input.storageClass.trim();
-      return {
-        pvc: {
-          name,
-          size,
-          ...(storageClassName.length > 0 ? { storageClassName } : {}),
-        },
-      };
-    }
-    default:
-      return assertNever(kind, "TargetKind");
-  }
-}
-
-/**
- * An explicit repository reference, or `undefined` to let the server infer
- * one from the source. A `ClusterRepository` never carries a namespace — the
- * CRD forbids one and the handler drops it.
- */
-function buildRepository(
-  kind: string,
-  name: string,
-  namespace: string,
-): RepositoryRefBody | undefined {
-  const trimmed = name.trim();
-  if (kind.length === 0 || trimmed.length === 0) {
-    return undefined;
-  }
-  const ns = namespace.trim();
-  return {
-    kind,
-    name: trimmed,
-    ...(kind === "Repository" && ns.length > 0 ? { namespace: ns } : {}),
-  };
-}
-
-/** Which unanswered question is holding the confirm button, in one sentence. */
-function blockedReason(
-  source: RestoreSourceBody | undefined,
-  target: RestoreTargetBody | undefined,
-  overwrite: OverwriteChoice,
-  repositoryKind: string,
-  repositoryName: string,
-): string | undefined {
-  if (source === undefined) {
-    return "The source is not complete; fill in every field it needs.";
-  }
-  if (target === undefined) {
-    return "The target is not complete; name the claim, and give a new claim a size.";
-  }
-  if (overwrite === "") {
-    return "Say what happens to files already at the target. There is no neutral answer: unset means kopia overwrites them.";
-  }
-  if (repositoryKind.length > 0 && repositoryName.trim().length === 0) {
-    return "A repository kind was chosen but not named. Name it, or pick “Infer it from the source”.";
-  }
-  return undefined;
 }
