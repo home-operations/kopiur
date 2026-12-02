@@ -291,3 +291,47 @@ async fn prune_failed_history_live_verifies_before_deleting() {
         "vanished rows must produce NO stamp/delete traffic: {requests:?}"
     );
 }
+
+/// One terminal-time key for schedule pruning, policy pruning and the
+/// consecutive-failures streak (CTL-B-7): `endTime`, falling back to the
+/// creation timestamp when it is absent or unparseable, `None` when neither.
+#[test]
+fn terminal_time_prefers_end_time_then_creation() {
+    use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
+    use kopiur_api::snapshot::{SnapshotStatus, SnapshotTiming};
+
+    let with_end = |end: Option<&str>| {
+        let mut s: Snapshot = serde_json::from_value(serde_json::json!({
+            "apiVersion": "kopiur.home-operations.com/v1alpha1",
+            "kind": "Snapshot",
+            "metadata": {"name": "s", "namespace": "ns"},
+            "spec": {},
+        }))
+        .unwrap();
+        s.status = Some(SnapshotStatus {
+            timing: Some(SnapshotTiming {
+                end_time: end.map(Into::into),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        s
+    };
+    let created = "2026-01-01T00:00:00Z"
+        .parse::<k8s_openapi::jiff::Timestamp>()
+        .unwrap();
+    let ts = |v: &str| Some(v.parse::<DateTime<Utc>>().unwrap());
+
+    // endTime set (with an offset) wins over the creation timestamp.
+    let mut s = with_end(Some("2026-01-02T03:00:00+01:00"));
+    s.metadata.creation_timestamp = Some(Time(created));
+    assert_eq!(snapshot_terminal_time(&s), ts("2026-01-02T02:00:00Z"));
+
+    // A malformed endTime falls back to creation.
+    let mut s = with_end(Some("not-a-time"));
+    s.metadata.creation_timestamp = Some(Time(created));
+    assert_eq!(snapshot_terminal_time(&s), ts("2026-01-01T00:00:00Z"));
+
+    // Neither set → None.
+    assert_eq!(snapshot_terminal_time(&with_end(None)), None);
+}

@@ -1971,9 +1971,11 @@ async fn schedule_children(
     io::snapshot_children(ctx, namespace, crate::consts::SCHEDULE_LABEL, schedule).await
 }
 
-/// The terminal time used to order Failed snapshots for pruning: `status.timing.endTime`
-/// when present, else `metadata.creationTimestamp`. `None` only when neither is set.
-fn snapshot_terminal_time(s: &Snapshot) -> Option<DateTime<Utc>> {
+/// A Snapshot's terminal time — the one ordering key for Failed-history pruning,
+/// policy pruning and the consecutive-failures streak: `status.timing.endTime`
+/// when present and parseable, else `metadata.creationTimestamp`. `None` only
+/// when neither is usable.
+pub(crate) fn snapshot_terminal_time(s: &Snapshot) -> Option<DateTime<Utc>> {
     s.status
         .as_ref()
         .and_then(|st| st.timing.as_ref())

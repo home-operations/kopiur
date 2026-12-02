@@ -29,6 +29,7 @@ use crate::context::Context;
 use crate::error::{Error, Result, error_policy_for};
 use crate::io;
 use crate::metrics::PolicyCascadeMode;
+use crate::snapshot_schedule::snapshot_terminal_time;
 
 /// The retention population and its bucketing live in
 /// [`kopiur_api::retention`], where the web UI's "would retention keep this?"
@@ -111,7 +112,7 @@ pub fn unchanged_snapshots_to_prune(
         .flat_map(|mut rows| {
             // Newest first; an unknown terminal time sorts last (oldest) →
             // pruned first.
-            rows.sort_by_key(|s| std::cmp::Reverse(snapshot_end_or_creation(s)));
+            rows.sort_by_key(|s| std::cmp::Reverse(snapshot_terminal_time(s)));
             rows.into_iter()
                 .skip(limit as usize)
                 .filter_map(|s| s.metadata.name.clone())
@@ -396,21 +397,6 @@ fn member_has_success(
         }
         child_kopia_source_path(policy, b).as_deref() == Some(member_path)
     })
-}
-
-/// The terminal ordering key for a Snapshot: `status.timing.endTime`, falling
-/// back to `metadata.creationTimestamp`.
-fn snapshot_end_or_creation(b: &Snapshot) -> Option<DateTime<Utc>> {
-    b.status
-        .as_ref()
-        .and_then(|s| s.timing.as_ref())
-        .and_then(|t| t.end_time.as_deref())
-        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-        .map(|dt| dt.with_timezone(&Utc))
-        .or_else(|| {
-            b.creation_timestamp()
-                .and_then(|t| DateTime::<Utc>::from_timestamp(t.0.as_second(), 0))
-        })
 }
 
 /// **Pure.** Split the GFS-`selected` deletion set against the LIVE objects into
@@ -749,16 +735,7 @@ pub fn consecutive_failures<'a>(backups: impl IntoIterator<Item = &'a Snapshot>)
         if !counts_toward_streak {
             return None;
         }
-        let t = status
-            .timing
-            .as_ref()
-            .and_then(|t| t.end_time.as_deref())
-            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-            .map(|dt| dt.with_timezone(&Utc))
-            .or_else(|| {
-                b.creation_timestamp()
-                    .and_then(|t| DateTime::<Utc>::from_timestamp(t.0.as_second(), 0))
-            })?;
+        let t = snapshot_terminal_time(b)?;
         Some((t, phase))
     };
     let mut terminal: Vec<(DateTime<Utc>, SnapshotPhase)> =
