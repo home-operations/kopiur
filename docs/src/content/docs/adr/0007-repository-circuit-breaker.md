@@ -42,7 +42,7 @@ incident worse than one Job:
    never closed — one doomed Job per schedule tick, not one per outage.
 2. **The nudge itself was asymmetric and the schedule's slot pin could wedge**
    (fixed as this feature's M1 groundwork; see
-   `crates/controller/src/snapshot_schedule.rs::SlotDisposition` for the
+   `crates/controller/src/snapshot_schedule/disposition.rs::SlotDisposition` for the
    missed-deadline re-pin).
 
 ADR-0006 already establishes the shape of the answer: when a fault would fan
@@ -186,7 +186,7 @@ While the breaker is open, a `SnapshotSchedule` keeps ticking:
   contract — choosing `Allow` is choosing unbounded overlap.
 - `startingDeadlineSeconds` now actually works for a due-but-expired slot: it
   is **skipped and re-pinned forward** (CronJob semantics,
-  `snapshot_schedule.rs::SlotDisposition::SkipExpired`) instead of wedging the
+  `snapshot_schedule/disposition.rs::SlotDisposition::SkipExpired`) instead of wedging the
   reconciler in a 1-second requeue loop on a past slot — the M1 fix that makes
   "bounded parked work" true even for schedules that set a deadline.
 

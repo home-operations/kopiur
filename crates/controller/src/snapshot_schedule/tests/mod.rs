@@ -1,6 +1,26 @@
 use super::*;
+// The reconciler's responsibility modules (pre-split, these items all lived in
+// the module root this file globs).
+use super::fire::*;
+use super::history::*;
+use super::replace::*;
+use super::resolve::*;
+use super::status::*;
+use super::timing::*;
+use crate::consts::ORIGIN_LABEL;
 use chrono::TimeZone;
+use chrono::{DateTime, Utc};
+use chrono_tz::Tz;
 use kopiur_api::SnapshotPhase;
+use kopiur_api::common::{
+    DeletionPolicy, PolicyRef, ScheduleDefaults, ScheduleDeletePolicy, ScheduleJitterResolution,
+    resolve_schedule_jitter,
+};
+use kopiur_api::snapshot::SnapshotSpec;
+use kopiur_api::{ConcurrencyPolicy, ScheduleSpec, Snapshot, SnapshotPolicy, SnapshotSchedule};
+use kube::Api;
+use std::collections::BTreeMap;
+use std::time::Duration as StdDuration;
 
 // --- #382 M3: store-served schedule children ----------------------------
 
