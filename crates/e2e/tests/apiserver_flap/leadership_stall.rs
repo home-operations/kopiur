@@ -50,9 +50,18 @@ async fn controller_retains_leadership_across_an_apiserver_stall() {
     let transitions_before = lease_transitions(&leases)
         .await
         .expect("read baseline lease transitions");
+    // `controller_logs` includes the previous container's log too, so an
+    // abdication from an earlier scenario in this shard (the flap test rides
+    // its outage out by abdicating) would otherwise be blamed on this stall.
+    // Count abdications now and require the count not to grow.
+    let abdications_before = controller_logs(&pods, &pod)
+        .await
+        .expect("read controller logs before the stall")
+        .matches("abdicating")
+        .count();
     eprintln!(
         "[stall] baseline: pod={pod} restarts={restarts_before} \
-         lease_transitions={transitions_before}"
+         lease_transitions={transitions_before} abdications={abdications_before}"
     );
 
     kopiur_e2e::stall_apiserver(STALL_HOLD)
@@ -89,8 +98,9 @@ async fn controller_retains_leadership_across_an_apiserver_stall() {
     let logs = controller_logs(&pods, &pod)
         .await
         .expect("read controller logs after the stall");
-    assert!(
-        !logs.contains("abdicating"),
+    assert_eq!(
+        logs.matches("abdicating").count(),
+        abdications_before,
         "the controller abdicated across a survivable stall; log tail:\n{}",
         logs.lines().rev().take(40).collect::<Vec<_>>().join("\n")
     );
