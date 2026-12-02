@@ -1,13 +1,14 @@
 import type { ReactNode } from "react";
 
 import type { MaintenanceRow, RunStatusView } from "../api/types";
-import { EMPTY_CELL, humanBytes, relativeTime } from "../util/format";
+import { EMPTY_CELL, humanBytes } from "../util/format";
 import { ColumnLedger } from "./ColumnLedger";
 import { ObjectCell } from "./ObjectCell";
 import { healthLamp, loudLamp } from "./health";
 import { LampBadge } from "./HealthBadge";
 import { NotReported } from "./NotReported";
 import { WireRef } from "./ObjectRef";
+import { RelativeTime } from "./RelativeTime";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
 import {
   MAINTENANCE_COLUMNS,
@@ -140,12 +141,12 @@ function maintenanceCell(
 }
 
 function LastRun({ track, now }: { track: RunStatusView; now: Date }) {
-  return track.lastRunAt !== null && track.lastRunAt !== undefined ? (
-    <time dateTime={track.lastRunAt} title={track.lastRunAt}>
-      {relativeTime(track.lastRunAt, now)}
-    </time>
-  ) : (
-    <LampBadge lamp={loudLamp("never run")} />
+  return (
+    <RelativeTime
+      at={track.lastRunAt}
+      now={now}
+      absent={<LampBadge lamp={loudLamp("never run")} />}
+    />
   );
 }
 
@@ -158,10 +159,8 @@ function NextRun({
   now: Date;
   field: "maintenanceQuickNextRun" | "maintenanceFullNextRun";
 }) {
-  return track.nextScheduledAt !== null && track.nextScheduledAt !== undefined ? (
-    <time dateTime={track.nextScheduledAt}>{relativeTime(track.nextScheduledAt, now)}</time>
-  ) : (
-    <NotReported field={field} />
+  return (
+    <RelativeTime at={track.nextScheduledAt} now={now} absent={<NotReported field={field} />} />
   );
 }
 
@@ -196,16 +195,12 @@ function ManualRun({ row, now }: { row: MaintenanceRow; now: Date }) {
       <span className="mono">{manual.mode ?? "run"}</span> — {manual.phase ?? "requested"}
       {manual.requestedAt !== null && manual.requestedAt !== undefined ? (
         <>
-          , asked for{" "}
-          <time dateTime={manual.requestedAt} title={manual.requestedAt}>
-            {relativeTime(manual.requestedAt, now)}
-          </time>
+          , asked for <RelativeTime at={manual.requestedAt} now={now} absent={null} />
         </>
       ) : null}
       {manual.completedAt !== null && manual.completedAt !== undefined ? (
         <>
-          , finished{" "}
-          <time dateTime={manual.completedAt}>{relativeTime(manual.completedAt, now)}</time>
+          , finished <RelativeTime at={manual.completedAt} now={now} absent={null} />
         </>
       ) : null}
     </span>

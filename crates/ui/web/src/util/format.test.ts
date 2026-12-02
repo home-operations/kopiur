@@ -6,6 +6,7 @@ import {
   formatTimestamp,
   humanAge,
   humanBytes,
+  humanCount,
   humanDuration,
   relativeTime,
 } from "./format";
@@ -111,6 +112,24 @@ describe("formatTimestamp", () => {
     expect(formatTimestamp(null)).toBe(EMPTY_CELL);
     expect(formatTimestamp(undefined)).toBe(EMPTY_CELL);
     expect(formatTimestamp("yesterday")).toBe(EMPTY_CELL);
+  });
+});
+
+describe("humanCount", () => {
+  it("renders an absent count as the empty cell, never zero", () => {
+    expect(humanCount(null)).toBe(EMPTY_CELL);
+    expect(humanCount(undefined)).toBe(EMPTY_CELL);
+    expect(humanCount(Number.NaN)).toBe(EMPTY_CELL);
+  });
+
+  it("renders zero as a measurement", () => {
+    expect(humanCount(0)).toBe("0");
+  });
+
+  it("groups thousands in the fixed en-US locale", () => {
+    expect(humanCount(12345)).toBe("12,345");
+    expect(humanCount(1234567)).toBe("1,234,567");
+    expect(humanCount(999)).toBe("999");
   });
 });
 

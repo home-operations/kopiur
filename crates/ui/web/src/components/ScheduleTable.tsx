@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 
 import type { ScheduleRow } from "../api/types";
-import { relativeTime } from "../util/format";
 import { ColumnLedger } from "./ColumnLedger";
 import { ObjectCell } from "./ObjectCell";
 import { LampBadge } from "./HealthBadge";
@@ -14,6 +13,7 @@ import {
   scheduleStateLamp,
 } from "./schedule";
 import { ObjectRef } from "./ObjectRef";
+import { RelativeTime } from "./RelativeTime";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
 import { SCHEDULE_COLUMNS, SCHEDULE_COLUMNS_WITH_ACTION, type ScheduleColumn } from "./listColumns";
 
@@ -165,12 +165,11 @@ function Fires({ schedule }: { schedule: ScheduleRow }) {
  * for.
  */
 function Fire({ at, now, never }: { at: string | null | undefined; now: Date; never: string }) {
-  if (at === null || at === undefined || at.length === 0) {
-    return <span className="schedule-table__absent">{never}</span>;
-  }
   return (
-    <time dateTime={at} title={at}>
-      {relativeTime(at, now)}
-    </time>
+    <RelativeTime
+      at={at}
+      now={now}
+      absent={<span className="schedule-table__absent">{never}</span>}
+    />
   );
 }

@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
 
 import type { RestoreRow } from "../api/types";
-import { relativeTime } from "../util/format";
 import { ColumnLedger } from "./ColumnLedger";
 import { ObjectCell } from "./ObjectCell";
 import { LampBadge } from "./HealthBadge";
 import { restorePhaseLamp, restoreProgress } from "./restore";
 import { WireRef } from "./ObjectRef";
+import { RelativeTime } from "./RelativeTime";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
 import { RESTORE_COLUMNS, type RestoreColumn } from "./listColumns";
 import { healthRank } from "./health";
@@ -100,12 +100,12 @@ function restoreCell(restore: RestoreRow, id: RestoreColumn, now: Date): ReactNo
     case "restored":
       return restoreProgress(restore);
     case "started":
-      return restore.startTime !== null && restore.startTime !== undefined ? (
-        <time dateTime={restore.startTime} title={restore.startTime}>
-          {relativeTime(restore.startTime, now)}
-        </time>
-      ) : (
-        <span className="restore-table__absent">not started</span>
+      return (
+        <RelativeTime
+          at={restore.startTime}
+          now={now}
+          absent={<span className="restore-table__absent">not started</span>}
+        />
       );
     default:
       return id satisfies never;

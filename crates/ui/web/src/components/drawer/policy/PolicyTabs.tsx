@@ -2,12 +2,12 @@ import { Link } from "@tanstack/react-router";
 import { Camera, Database, FolderTree, ShieldCheck, Timer } from "lucide-react";
 
 import type { PolicyDetail, SnapshotRow } from "../../../api/types";
-import { EMPTY_CELL, humanBytes, relativeTime } from "../../../util/format";
+import { EMPTY_CELL, humanBytes, humanCount, relativeTime } from "../../../util/format";
 import { Facts } from "../../Facts";
 import { LampBadge } from "../../HealthBadge";
 import { InspectLink } from "../../InspectLink";
 import { KindChip } from "../../KindMark";
-import { snapshotCount, retentionRules } from "../../policy";
+import { retentionRules } from "../../policy";
 import { LastSuccess } from "../../PolicyTable";
 import { ROW_LINK_ROW, followRowLink } from "../../rowLink";
 import { snapshotPhaseLamp } from "../../snapshot";
@@ -79,7 +79,7 @@ export function BacksUpTab({ detail, now }: { detail: PolicyDetail; now: Date })
                 ? "yes — one Snapshot per repository per run"
                 : "no — one Snapshot per run",
             },
-            { term: "Live snapshots", value: snapshotCount(row.activeSnapshotCount) },
+            { term: "Live snapshots", value: humanCount(row.activeSnapshotCount) },
             {
               term: "Last successful snapshot",
               value: <LastSuccess at={row.lastSuccessfulSnapshot} now={now} />,

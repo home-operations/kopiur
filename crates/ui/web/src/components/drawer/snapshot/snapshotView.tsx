@@ -1,5 +1,6 @@
 import type { SnapshotDetail } from "../../../api/types";
 import { humanBytes, humanDuration, relativeTime } from "../../../util/format";
+import { countFact } from "../../countFact";
 import { parseRef } from "../../kind";
 import { durationSeconds, snapshotVerdict } from "../../snapshot";
 import { SnapshotActions } from "../../SnapshotActions";
@@ -76,10 +77,7 @@ export function snapshotView(detail: SnapshotDetail, now: Date): DrawerView {
           { label: "Size", value: humanBytes(row.sizeBytes) },
           {
             label: "Files",
-            value:
-              row.filesTotal !== null && row.filesTotal !== undefined
-                ? row.filesTotal.toLocaleString()
-                : { absent: "na" },
+            value: countFact(row.filesTotal),
           },
           { label: "Took", value: humanDuration(durationSeconds(row)) },
           {

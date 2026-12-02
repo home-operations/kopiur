@@ -143,6 +143,19 @@ describe("cardFacts — each kind carries the three facts that say whether it is
     expect(f.lamp.word).toBe("Active");
   });
 
+  it("policy: an absent live-snapshot count is the typed absence, never a hand-typed dash", () => {
+    const f = cardFacts(
+      { kind: "snapshotPolicy", row: { ...policy, activeSnapshotCount: null } },
+      NOW,
+    );
+    expect(f.stats[0].value).toEqual({ absent: "na" });
+    const big = cardFacts(
+      { kind: "snapshotPolicy", row: { ...policy, activeSnapshotCount: 12345 } },
+      NOW,
+    );
+    expect(big.stats[0].value).toBe("12,345");
+  });
+
   it("schedule: next fire, last fire, failures; a failing one wears its failure count", () => {
     const f = cardFacts(
       { kind: "snapshotSchedule", row: { ...schedule, consecutiveFailures: 3 } },

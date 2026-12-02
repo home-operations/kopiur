@@ -15,7 +15,6 @@
  */
 
 import type { PolicyRow, RetentionView } from "../api/types";
-import { EMPTY_CELL } from "../util/format";
 
 /**
  * The bare `metadata.name` inside a repository key.
@@ -106,9 +105,4 @@ export function policyVerdict(row: PolicyRow): PolicyVerdict {
     };
   }
   return { suspended: false, text: `This policy ${targets}; ${last}.` };
-}
-
-/** A count where zero is a measurement and absent is not one. */
-export function snapshotCount(value: number | null | undefined): string {
-  return value === null || value === undefined ? EMPTY_CELL : value.toString();
 }

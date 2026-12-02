@@ -2,7 +2,7 @@ import { Pin } from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { SnapshotRow } from "../api/types";
-import { EMPTY_CELL, humanAge, humanBytes, humanDuration } from "../util/format";
+import { EMPTY_CELL, humanAge, humanBytes, humanCount, humanDuration } from "../util/format";
 import { ColumnLedger } from "./ColumnLedger";
 import { ObjectCell } from "./ObjectCell";
 import { LampBadge } from "./HealthBadge";
@@ -135,7 +135,7 @@ interface FilesCellProps {
  * where it is not zero.
  */
 function FilesCell({ total, failed }: FilesCellProps) {
-  const count = total !== null && total !== undefined ? total.toLocaleString() : EMPTY_CELL;
+  const count = humanCount(total);
   if (failed === null || failed === undefined || failed === 0) {
     return <>{count}</>;
   }
@@ -143,7 +143,7 @@ function FilesCell({ total, failed }: FilesCellProps) {
     <>
       {count}{" "}
       <span className="snapshot-table__failed">
-        {failed.toLocaleString()} failed
+        {humanCount(failed)} failed
         <span className="visually-hidden"> to read</span>
       </span>
     </>

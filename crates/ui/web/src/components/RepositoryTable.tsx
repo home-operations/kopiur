@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 
 import type { RepositorySummary } from "../api/types";
-import { EMPTY_CELL, humanBytes, relativeTime } from "../util/format";
+import { EMPTY_CELL, humanBytes, humanCount } from "../util/format";
 import { ColumnLedger } from "./ColumnLedger";
 import { ObjectCell } from "./ObjectCell";
 import { HealthBadge } from "./HealthBadge";
 import { accessLabel, repositoryPhaseLabel } from "./repository";
 import { NotReported } from "./NotReported";
+import { RelativeTime } from "./RelativeTime";
 import { admitsText } from "./admits";
 import { KIND_META } from "./kind";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
@@ -38,9 +39,15 @@ export interface RepositoryTableProps {
   repositories: readonly RepositorySummary[];
   /** The table's accessible name, when the caption should say the filter. */
   caption?: string | undefined;
+  /** The one clock every time cell in this render reads. */
+  now?: Date | undefined;
 }
 
-export function RepositoryTable({ repositories, caption = "Repositories" }: RepositoryTableProps) {
+export function RepositoryTable({
+  repositories,
+  caption = "Repositories",
+  now = new Date(),
+}: RepositoryTableProps) {
   return (
     <ColumnLedger
       id="repositories"
@@ -51,7 +58,7 @@ export function RepositoryTable({ repositories, caption = "Repositories" }: Repo
       rows={repositories}
       rowKey={(r) => `${r.kindPath}/${r.namespace ?? ""}/${r.name}`}
       rowProps={(r) => ({ "data-kind": KIND_META[repoKind(r)].slug })}
-      cell={repositoryCell}
+      cell={(repository, id) => repositoryCell(repository, id, now)}
       sortValue={repositorySortValue}
     />
   );
@@ -84,7 +91,7 @@ function repositorySortValue(repository: RepositorySummary, id: RepositoryColumn
   }
 }
 
-function repositoryCell(repository: RepositorySummary, id: RepositoryColumn): ReactNode {
+function repositoryCell(repository: RepositorySummary, id: RepositoryColumn, now: Date): ReactNode {
   switch (id) {
     case "repository":
       return (
@@ -119,34 +126,28 @@ function repositoryCell(repository: RepositorySummary, id: RepositoryColumn): Re
     case "backend":
       return repository.backend ?? EMPTY_CELL;
     case "snapshots":
-      return count(repository.snapshotCount);
+      return humanCount(repository.snapshotCount);
     case "size":
       return humanBytes(repository.totalSizeBytes);
     case "indexBlobs":
-      return count(repository.indexBlobCount);
+      return humanCount(repository.indexBlobCount);
     case "lastObserved":
       // No controller writes this today (see `unwired.tsx`), so in practice
       // it is always the "not reported" cell. It is still read first: the day
       // a controller starts writing it the wiring ratchet fails on the stale
       // entry and this column shows the value with no change here.
-      return <LastObserved at={repository.lastObservedAt} />;
+      return <LastObserved at={repository.lastObservedAt} now={now} />;
     default:
       return id satisfies never;
   }
 }
 
-/** A count, where zero is a measurement and absent is not one. */
-function count(value: number | null | undefined): string {
-  return value === null || value === undefined ? EMPTY_CELL : String(value);
-}
-
 /**
  * When the storage statistics were last observed — shared by this table and
  * the detail screen so the two cannot word the same absence differently.
+ * Reads the caller's `now`, never its own clock, so it agrees with every
+ * sibling cell in the same render.
  */
-export function LastObserved({ at }: { at?: string | null | undefined }) {
-  if (at === null || at === undefined || at.length === 0) {
-    return <NotReported field="repositoryLastObserved" />;
-  }
-  return <time dateTime={at}>{relativeTime(at)}</time>;
+export function LastObserved({ at, now }: { at?: string | null | undefined; now: Date }) {
+  return <RelativeTime at={at} now={now} absent={<NotReported field="repositoryLastObserved" />} />;
 }

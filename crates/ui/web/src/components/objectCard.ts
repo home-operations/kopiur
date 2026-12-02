@@ -11,6 +11,7 @@ import type {
 } from "../api/types";
 import { elapsedSeconds, humanBytes, humanDuration, relativeTime } from "../util/format";
 import { admitsText } from "./admits";
+import { countFact } from "./countFact";
 import { type Lamp, healthLamp, loudLamp } from "./health";
 import { parseRef } from "./kind";
 import { replicationHealth, replicationStateLabel } from "./replication";
@@ -38,10 +39,6 @@ export interface CardFacts {
   lamp: Lamp;
   meta: string;
   stats: readonly [Stat, Stat, Stat];
-}
-
-function count(n: number | null | undefined): string {
-  return n === null || n === undefined ? "—" : n.toLocaleString("en-US");
 }
 
 /** A run of consecutive failures as a loud pill, or `ok` when there are none. */
@@ -73,7 +70,7 @@ export function cardFacts(card: CardRow, now: Date): CardFacts {
         lamp: healthLamp(r.health),
         meta: `${r.backend ?? "backend not reported"} · ${r.mode}${admits}`,
         stats: [
-          { label: "Snapshots", value: count(r.snapshotCount) },
+          { label: "Snapshots", value: countFact(r.snapshotCount) },
           { label: "Stored", value: humanBytes(r.totalSizeBytes) },
           {
             label: "Last observed",
@@ -96,7 +93,7 @@ export function cardFacts(card: CardRow, now: Date): CardFacts {
             ? `writes into ${p.repositories.map(refName).join(", ")}`
             : "names no repository",
         stats: [
-          { label: "Live snapshots", value: count(p.activeSnapshotCount) },
+          { label: "Live snapshots", value: countFact(p.activeSnapshotCount) },
           {
             label: "Last success",
             value: p.lastSuccessfulSnapshot
@@ -131,7 +128,7 @@ export function cardFacts(card: CardRow, now: Date): CardFacts {
               ? relativeTime(s.lastFire, now)
               : { absent: "loud", text: "never fired" },
           },
-          { label: "Failures", value: count(s.consecutiveFailures) },
+          { label: "Failures", value: countFact(s.consecutiveFailures) },
         ],
       };
     }
@@ -149,7 +146,7 @@ export function cardFacts(card: CardRow, now: Date): CardFacts {
         meta: parts.filter((p): p is string => p !== null).join(" · "),
         stats: [
           { label: "Size", value: humanBytes(s.sizeBytes) },
-          { label: "Files", value: count(s.filesTotal) },
+          { label: "Files", value: countFact(s.filesTotal) },
           { label: "Took", value: took === null ? { absent: "na" } : humanDuration(took) },
         ],
       };
@@ -171,7 +168,7 @@ export function cardFacts(card: CardRow, now: Date): CardFacts {
               : `into ${claim}`,
         stats: [
           { label: "Restored", value: humanBytes(r.bytesRestored) },
-          { label: "Files", value: count(r.filesRestored) },
+          { label: "Files", value: countFact(r.filesRestored) },
           { label: "Took", value: took === null ? { absent: "na" } : humanDuration(took) },
         ],
       };
@@ -224,7 +221,7 @@ export function cardFacts(card: CardRow, now: Date): CardFacts {
               : { absent: "loud", text: "never replicated" },
           },
           { label: "Copied", value: humanBytes(r.lastReplicatedBytes) },
-          { label: "Blobs", value: count(r.lastReplicatedBlobs) },
+          { label: "Blobs", value: countFact(r.lastReplicatedBlobs) },
         ],
       };
     }
@@ -240,9 +237,9 @@ export function cardFacts(card: CardRow, now: Date): CardFacts {
         },
         meta: `${refName(r.source)} → ${refName(r.destination)} · ${r.cron}`,
         stats: [
-          { label: "Copied", value: count(r.snapshotsCopied) },
-          { label: "Already there", value: count(r.alreadyPresent) },
-          { label: "Failed", value: count(r.failed) },
+          { label: "Copied", value: countFact(r.snapshotsCopied) },
+          { label: "Already there", value: countFact(r.alreadyPresent) },
+          { label: "Failed", value: countFact(r.failed) },
         ],
       };
     }

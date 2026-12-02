@@ -8,6 +8,7 @@ import type {
 } from "../../../api/types";
 import { unknownVariant } from "../../../util/assertNever";
 import { humanBytes, relativeTime } from "../../../util/format";
+import { countFact } from "../../countFact";
 import { cardFacts } from "../../objectCard";
 import { repositoryVerdict } from "../../repository";
 import { RepositoryActions } from "../../RepositoryActions";
@@ -123,18 +124,12 @@ export function repositoryView(
         stats={[
           {
             label: "Snapshots",
-            value:
-              summary.snapshotCount !== null && summary.snapshotCount !== undefined
-                ? summary.snapshotCount.toLocaleString()
-                : { absent: "na" },
+            value: countFact(summary.snapshotCount),
           },
           { label: "Stored", value: humanBytes(summary.totalSizeBytes) },
           {
             label: "Index blobs",
-            value:
-              summary.indexBlobCount !== null && summary.indexBlobCount !== undefined
-                ? summary.indexBlobCount.toLocaleString()
-                : { absent: "na" },
+            value: countFact(summary.indexBlobCount),
           },
           {
             label: "Last observed",

@@ -9,6 +9,7 @@ import {
   EMPTY_CELL,
   formatTimestamp,
   humanBytes,
+  humanCount,
   humanDuration,
   relativeTime,
 } from "../../../util/format";
@@ -302,18 +303,18 @@ function runFacts(detail: SnapshotDetailData, now: Date): Fact[] {
           <NotReported field="snapshotBytesNew" />
         ),
     },
-    { term: "Files new", value: count(stats?.filesNew) },
-    { term: "Files modified", value: count(stats?.filesModified) },
-    { term: "Files unchanged", value: count(stats?.filesUnchanged) },
+    { term: "Files new", value: humanCount(stats?.filesNew) },
+    { term: "Files modified", value: humanCount(stats?.filesModified) },
+    { term: "Files unchanged", value: humanCount(stats?.filesUnchanged) },
     {
       term: "Files failed",
       value:
         stats?.filesFailed !== null && stats?.filesFailed !== undefined && stats.filesFailed > 0 ? (
           <span className="snapshot-table__failed">
-            {stats.filesFailed.toLocaleString()} could not be read
+            {humanCount(stats.filesFailed)} could not be read
           </span>
         ) : (
-          count(stats?.filesFailed ?? row.filesFailed)
+          humanCount(stats?.filesFailed ?? row.filesFailed)
         ),
     },
   ];
@@ -342,11 +343,6 @@ function storageFacts(detail: SnapshotDetailData): Fact[] {
         : (detail.browseBlocker ?? "no — the operator did not say why"),
     },
   ];
-}
-
-/** A count, where zero is a measurement and absent is not one. */
-function count(value: number | null | undefined): string {
-  return value === null || value === undefined ? EMPTY_CELL : value.toLocaleString();
 }
 
 /** An identifier, or the empty cell. */

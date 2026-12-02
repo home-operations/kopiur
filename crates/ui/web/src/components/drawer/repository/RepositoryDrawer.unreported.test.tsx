@@ -66,7 +66,7 @@ describe("Repository drawer — nothing reported yet", () => {
     mountApp(FRESH);
     expect(
       within(await openTab("Catalog")).getByRole("region", { name: "Catalog" }),
-    ).toHaveTextContent("1000 (newest window only; deleted snapshots are not expired)");
+    ).toHaveTextContent("1,000 (newest window only; deleted snapshots are not expired)");
   });
 
   it("explains what an ungoverned repository loses by having no maintenance", async () => {

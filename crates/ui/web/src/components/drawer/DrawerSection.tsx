@@ -3,9 +3,10 @@ import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { GateHit } from "../../api/types";
-import { relativeTime } from "../../util/format";
+import { EMPTY_CELL } from "../../util/format";
 import { Finding } from "../Finding";
 import { gateSeverityLamp } from "../gates";
+import { RelativeTime } from "../RelativeTime";
 
 /** One named region of a drawer tab: an icon, a small heading, its content. */
 export function DrawerSection({
@@ -30,8 +31,7 @@ export function DrawerSection({
 
 /** An instant with a direction ("3h ago"), or the empty cell. */
 export function Instant({ at, now }: { at: string | null | undefined; now: Date }) {
-  if (at === null || at === undefined || at.length === 0) return <>-</>;
-  return <time dateTime={at}>{relativeTime(at, now)}</time>;
+  return <RelativeTime at={at} now={now} absent={EMPTY_CELL} />;
 }
 
 /**

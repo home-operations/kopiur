@@ -1,13 +1,13 @@
 import type { ReactNode } from "react";
 
 import type { PolicyRow } from "../api/types";
-import { relativeTime } from "../util/format";
+import { humanCount } from "../util/format";
 import { ColumnLedger } from "./ColumnLedger";
 import { ObjectCell } from "./ObjectCell";
 import { LampBadge } from "./HealthBadge";
 import { healthLamp, healthRank, loudLamp } from "./health";
-import { snapshotCount } from "./policy";
 import { WireRef } from "./ObjectRef";
+import { RelativeTime } from "./RelativeTime";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
 import { POLICY_COLUMNS, type PolicyColumn } from "./listColumns";
 
@@ -88,7 +88,7 @@ function policyCell(policy: PolicyRow, id: PolicyColumn, now: Date): ReactNode {
     case "lastVerified":
       return <Instant at={policy.lastVerified} now={now} never="never verified" />;
     case "snapshots":
-      return snapshotCount(policy.activeSnapshotCount);
+      return humanCount(policy.activeSnapshotCount);
     default:
       return id satisfies never;
   }
@@ -127,14 +127,7 @@ function Repositories({ policy }: { policy: PolicyRow }) {
  * wording and adds the icon; nothing here claims a `Health`.
  */
 function Instant({ at, now, never }: { at: string | null | undefined; now: Date; never: string }) {
-  if (at === null || at === undefined || at.length === 0) {
-    return <LampBadge lamp={loudLamp(never)} />;
-  }
-  return (
-    <time dateTime={at} title={at}>
-      {relativeTime(at, now)}
-    </time>
-  );
+  return <RelativeTime at={at} now={now} absent={<LampBadge lamp={loudLamp(never)} />} />;
 }
 
 /**

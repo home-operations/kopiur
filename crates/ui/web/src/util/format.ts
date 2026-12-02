@@ -14,6 +14,20 @@
  */
 export const EMPTY_CELL = "-";
 
+/**
+ * A count where zero is a measurement and absent is not one: `0`, `12,345`.
+ * Grouped in a fixed locale (`en-US`, comma thousands) so the same fact reads
+ * the same in every browser and beside every other card and drawer fact; an
+ * absent (or `NaN`) count is the empty cell, never `0`. Card, drawer and
+ * stat-strip sites map that {@link EMPTY_CELL} to their typed absence.
+ */
+export function humanCount(n: number | null | undefined): string {
+  if (n === null || n === undefined || Number.isNaN(n)) {
+    return EMPTY_CELL;
+  }
+  return n.toLocaleString("en-US");
+}
+
 const BYTE_UNITS = ["KiB", "MiB", "GiB", "TiB", "PiB"] as const;
 
 /**

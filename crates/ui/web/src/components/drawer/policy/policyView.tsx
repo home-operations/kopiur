@@ -1,10 +1,11 @@
 import type { PolicyDetail, RepositorySummary } from "../../../api/types";
-import { relativeTime } from "../../../util/format";
+import { humanCount, relativeTime } from "../../../util/format";
+import { countFact } from "../../countFact";
 import { gateSeverityLamp } from "../../gates";
 import { type Lamp, healthLamp } from "../../health";
 import { parseRef } from "../../kind";
 import { cardFacts } from "../../objectCard";
-import { policyVerdict, snapshotCount } from "../../policy";
+import { policyVerdict } from "../../policy";
 import { nodeMeaning } from "../../topology/drawer";
 import type { TopologyModel } from "../../topology/model";
 import { Chain, type ChainItem } from "../Chain";
@@ -101,7 +102,7 @@ export function policyView(
           />
         }
         stats={[
-          { label: "Live snapshots", value: snapshotCount(row.activeSnapshotCount) },
+          { label: "Live snapshots", value: countFact(row.activeSnapshotCount) },
           {
             label: "Last success",
             value:
@@ -118,7 +119,7 @@ export function policyView(
                 : { absent: "loud", text: "never verified" },
             abs: row.lastVerified ?? undefined,
           },
-          { label: "Schedules", value: detail.schedules.length.toLocaleString() },
+          { label: "Schedules", value: humanCount(detail.schedules.length) },
         ]}
         statsLabel={`SnapshotPolicy ${row.name} at a glance`}
         findings={

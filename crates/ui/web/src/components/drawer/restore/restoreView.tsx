@@ -1,5 +1,6 @@
 import type { RestoreDetail } from "../../../api/types";
 import { elapsedSeconds, humanBytes, humanDuration, relativeTime } from "../../../util/format";
+import { countFact } from "../../countFact";
 import { parseRef } from "../../kind";
 import { restoreVerdict } from "../../restore";
 import { Chain, type ChainItem } from "../Chain";
@@ -69,10 +70,7 @@ export function restoreView(detail: RestoreDetail, now: Date): DrawerView {
           { label: "Restored", value: humanBytes(row.bytesRestored) },
           {
             label: "Files",
-            value:
-              row.filesRestored !== null && row.filesRestored !== undefined
-                ? row.filesRestored.toLocaleString()
-                : { absent: "na" },
+            value: countFact(row.filesRestored),
           },
           { label: "Took", value: took === null ? { absent: "na" } : humanDuration(took) },
           {

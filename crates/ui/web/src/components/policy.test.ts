@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { PolicyRow } from "../api/types";
-import { policyVerdict, repositoryName, retentionRules, snapshotCount } from "./policy";
+import { policyVerdict, repositoryName, retentionRules } from "./policy";
 
 function row(overrides: Partial<PolicyRow> = {}): PolicyRow {
   return {
@@ -74,13 +74,5 @@ describe("policyVerdict", () => {
 
   it("says a policy with no repository has nowhere to write", () => {
     expect(policyVerdict(row({ repositories: [] })).text).toContain("nowhere to write");
-  });
-});
-
-describe("snapshotCount", () => {
-  it("tells a measured zero apart from an absent count", () => {
-    expect(snapshotCount(0)).toBe("0");
-    expect(snapshotCount(null)).toBe("-");
-    expect(snapshotCount(undefined)).toBe("-");
   });
 });

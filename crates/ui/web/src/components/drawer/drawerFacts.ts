@@ -1,5 +1,6 @@
 import { EMPTY_CELL } from "../../util/format";
 import { admitsText } from "../admits";
+import { countFact } from "../countFact";
 import type { InspectTarget } from "../inspect";
 import { parseRef } from "../kind";
 import type { CardRow } from "../objectCard";
@@ -36,10 +37,6 @@ function text(value: string | null | undefined): string | Absence {
   return value === null || value === undefined || value.length === 0 || value === EMPTY_CELL
     ? NA
     : value;
-}
-
-function count(n: number | null | undefined): string | Absence {
-  return n === null || n === undefined ? NA : n.toLocaleString("en-US");
 }
 
 function yesNo(value: boolean): string {
@@ -183,8 +180,8 @@ export function drawerFacts(card: CardRow): DrawerFacts {
       b.fact("Cron", r.cron, true)
         .fact("Phase", text(replicationStateLabel(r.phase, r.suspended)))
         .fact("Suspended", yesNo(r.suspended))
-        .fact("Identities selected", count(r.identitiesSelected))
-        .fact("Pruned", count(r.pruned));
+        .fact("Identities selected", countFact(r.identitiesSelected))
+        .fact("Pruned", countFact(r.pruned));
       b.ref("Source", r.source, "before");
       b.ref("Destination", r.destination);
       return b.done();

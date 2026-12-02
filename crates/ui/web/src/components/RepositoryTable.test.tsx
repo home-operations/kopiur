@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { RepositorySummary } from "../api/types";
 import { bodyRows, nth, renderWithRouter } from "../test-utils";
+import { formatTimestamp } from "../util/format";
 import { RepositoryTable } from "./RepositoryTable";
 
 const nas: RepositorySummary = {
@@ -122,5 +123,20 @@ describe("RepositoryTable — kind identity", () => {
     expect(nth(rows, 0)).toHaveAttribute("data-kind", "repository");
     expect(nth(rows, 1)).toHaveAttribute("data-kind", "cluster-repository");
     expect(nth(rows, 0).querySelector("td.has-stripe .kind-chip svg")).not.toBeNull();
+  });
+
+  it("renders last observed relative to the table's now, titled with the local instant", async () => {
+    const at = "2026-09-08T09:00:00Z";
+    renderWithRouter(
+      <RepositoryTable
+        repositories={[{ ...nas, lastObservedAt: at }]}
+        now={new Date("2026-09-08T12:00:00Z")}
+      />,
+    );
+    const row = nth(bodyRows(await table()), 0);
+    const time = within(row).getByText("3h ago");
+    expect(time.tagName).toBe("TIME");
+    expect(time).toHaveAttribute("datetime", at);
+    expect(time).toHaveAttribute("title", formatTimestamp(at));
   });
 });
