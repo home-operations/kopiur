@@ -184,6 +184,9 @@ const GATED_ROUTES: &[(&str, &[&Probe])] = &[
 /// just one added to a list a test author remembered to update — fails.
 const ROUTER_SOURCES: &[(&str, &str)] = &[
     ("api/mod.rs", include_str!("../mod.rs")),
+    ("api/extract.rs", include_str!("../extract.rs")),
+    ("api/paging.rs", include_str!("../paging.rs")),
+    ("api/views.rs", include_str!("../views.rs")),
     ("api/doctor.rs", include_str!("../doctor.rs")),
     ("api/events.rs", include_str!("../events.rs")),
     ("api/gates.rs", include_str!("../gates.rs")),

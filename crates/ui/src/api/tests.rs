@@ -1,5 +1,19 @@
 use super::*;
+use axum::Router;
+
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
+
+use kopiur_api::common::{RepositoryKind, RepositoryRef};
 use kopiur_api::gates::GateScope;
+use kopiur_api::repository_replication::RepositoryReplicationPhase;
+use kopiur_api::snapshot_replication::SnapshotReplicationPhase;
+use kopiur_api::{Origin, RepositoryPhase, RestorePhase, SnapshotPhase};
+use kopiur_ui_model::graph::GateSeverityView;
+use kopiur_ui_model::views::{
+    OriginView, ReplicationPhaseView, RepositoryPhaseView, RestorePhaseView, SnapshotPhaseView,
+};
+
+use crate::AppState;
 
 /// A condition, spelled as compactly as the fixtures need it.
 fn cond(type_: &str, status: &str, reason: &str, message: &str) -> Condition {

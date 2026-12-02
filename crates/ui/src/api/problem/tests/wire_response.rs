@@ -17,6 +17,9 @@ fn the_problem_payload_is_boxed_so_no_module_needs_a_large_err_allow() {
     );
     for source in [
         include_str!("../../mod.rs"),
+        include_str!("../../extract.rs"),
+        include_str!("../../paging.rs"),
+        include_str!("../../views.rs"),
         include_str!("../../tests.rs"),
         include_str!("../../extractor_rejection_tests.rs"),
         include_str!("../../../actions/mod.rs"),
