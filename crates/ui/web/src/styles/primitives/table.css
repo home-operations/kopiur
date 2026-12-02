@@ -59,7 +59,11 @@
   min-width: 0;
 }
 
+/* The name is the row's primary identifier, so it keeps the table cell's
+   `--text-sm` rather than `.mono`'s 0.92em (11.96px) — barely above the 11px
+   kind label and namespace around it, the name would lose its emphasis. */
 .table__identity .row-link {
+  font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
 
