@@ -110,8 +110,15 @@ fn a_ready_repository_with_no_gates_passes() {
     ));
 }
 
+/// X-15: an unregistered reason takes the tripping row's severity. The
+/// mass-deletion breaker row (`MassDeletionHeld=True`) is a Fail row, so an
+/// unknown reason on it fails — with the raw reason and the upgrade hint.
 #[test]
-fn an_unregistered_repository_gate_reason_warns() {
+fn an_unregistered_repository_gate_reason_on_a_fail_row_fails() {
+    assert_eq!(
+        kopiur_api::gates::MASS_DELETION_HELD_GATE.severity,
+        GateSeverity::Fail
+    );
     let repo = repo_with(
         "Ready",
         vec![condition(
@@ -121,10 +128,27 @@ fn an_unregistered_repository_gate_reason_warns() {
             "held for a reason from the future",
         )],
     );
+    let (what, ..) = fail_parts(&check_repos_ready(&[repo]));
+    assert!(what.contains("SomeFutureHold"), "{what}");
+    assert!(what.contains(UPGRADE_PLUGIN_FIX), "{what}");
+}
+
+/// …and an unknown reason on a Warn row (`Seeded=False`) still only warns.
+#[test]
+fn an_unregistered_repository_gate_reason_warns() {
+    let repo = repo_with(
+        "Ready",
+        vec![condition(
+            kopiur_api::consts::SEEDED_CONDITION,
+            "False",
+            "SomeFutureSeedState",
+            "seeding for a reason from the future",
+        )],
+    );
     let Outcome::Warn(msg) = check_repos_ready(&[repo]) else {
-        panic!("an unregistered repository gate must warn");
+        panic!("an unregistered reason on a Warn row must warn");
     };
-    assert!(msg.contains("SomeFutureHold"), "{msg}");
+    assert!(msg.contains("SomeFutureSeedState"), "{msg}");
     // Naming the skew without naming the remedy is half a report: this Warn
     // carries no `fix:` line of its own, so the upgrade hint has to be in it.
     assert!(msg.contains(UPGRADE_PLUGIN_FIX), "{msg}");

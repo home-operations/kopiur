@@ -19,6 +19,8 @@
 //! per the `api` ↔ `controller` split.
 
 use crate::consts;
+mod classify;
+pub use classify::{GateMatch, classify};
 
 /// Which CR kinds a structural gate's condition is written on.
 ///
@@ -216,9 +218,6 @@ impl StructuralGate {
     /// assert!(!mover.trips("MoverPermitted", "True"));
     /// assert!(!mover.trips("Ready", "False"));
     /// assert_eq!(mover.applies_to, GateScope::SnapshotOrRestore);
-    ///
-    /// // Coarse by design: an unregistered reason still flags the condition.
-    /// assert!(mover.trips("MoverPermitted", "False"));
     /// ```
     pub fn trips(&self, condition_type: &str, status: &str) -> bool {
         condition_type == self.condition && status == self.blocked_status

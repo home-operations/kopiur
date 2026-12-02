@@ -33,7 +33,7 @@ use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomRe
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
 use kopiur_api::common::{PhaseLabel, RepositoryKind};
 use kopiur_api::creds::mover_creds_secret_refs;
-use kopiur_api::gates::{GateScope, GateSeverity, STRUCTURAL_GATES, StructuralGate};
+use kopiur_api::gates::{GateMatch, GateScope, GateSeverity, StructuralGate, classify};
 use kopiur_api::repository::AnyRepository;
 use kopiur_api::{
     ClusterRepository, Repository, Restore, RestorePhase, Snapshot, SnapshotPhase, SnapshotPolicy,
@@ -1145,10 +1145,16 @@ pub fn repos_ready(repos: &[RepoSummary]) -> (Outcome, Vec<ObjectFinding>) {
             // messages). Without it the reader is told about the skew and not
             // what to do about it. The stuck-work path says the same thing in
             // `StuckKind::fix`, so it is not repeated in the shared describer.
-            Some(GateHit::Unregistered(cond)) => {
+            // The tripping row's severity (X-15): an unknown reason on a Fail
+            // row's polarity fails, exactly as the console reports it.
+            Some(GateHit::Unregistered(row, cond)) => {
                 let detail = describe_unregistered_gate(cond);
-                warns.push(format!("{}: {detail} — {UPGRADE_PLUGIN_FIX}", r.label()));
-                let mut finding = target.finding(FindingSeverity::Warn, detail);
+                let line = format!("{}: {detail} — {UPGRADE_PLUGIN_FIX}", r.label());
+                match row.severity {
+                    GateSeverity::Fail => fails.push(line),
+                    GateSeverity::Warn => warns.push(line),
+                }
+                let mut finding = target.finding(row.severity.into(), detail);
                 finding.fix = Some(UPGRADE_PLUGIN_FIX.into());
                 finding.at = transition_time(cond);
                 objects.push(finding);
@@ -1647,45 +1653,70 @@ async fn check_snapshot_replications(
 
 // --- the shared structural-gate core (pure) ---------------------------------
 
-/// A live condition weighed against the shared registry.
+/// A live condition weighed against the shared registry
+/// ([`kopiur_api::gates::classify`]), paired with the condition itself.
 #[derive(Debug)]
 enum GateHit<'c> {
     /// The condition IS a registered gate: `type`, `status` AND `reason` match
     /// a row, so its severity and meaning are known.
     Known(&'static StructuralGate, &'c Condition),
-    /// The condition's `type`+`status` is a gate polarity this build knows, but
-    /// its `reason` matches no row — a gate a NEWER operator grew. Reported
-    /// (naming the raw reason) rather than dropped: an unrecognized block is
-    /// still a block, and the silence is the bug #359 was about.
-    Unregistered(&'c Condition),
+    /// The condition's `type`+`status` trips this row's polarity, but its
+    /// `reason` matches no row — a gate a NEWER operator grew. Reported (naming
+    /// the raw reason, with the tripping row's severity) rather than dropped:
+    /// an unrecognized block is still a block, and the silence is the bug #359
+    /// was about.
+    Unregistered(&'static StructuralGate, &'c Condition),
+}
+
+impl GateHit<'_> {
+    /// Doctor's severity policy: the row's severity, for a known row and an
+    /// unregistered trip alike — the same answer the console gives (fail
+    /// closed: an unknown reason on a blocking polarity means the work is not
+    /// running).
+    fn severity(&self) -> GateSeverity {
+        match self {
+            Self::Known(row, _) | Self::Unregistered(row, _) => row.severity,
+        }
+    }
+
+    /// Precedence, lower first: registered Fail, unregistered Fail-row,
+    /// registered Warn, unregistered Warn-row. Exhaustive.
+    fn rank(&self) -> u8 {
+        match (self, self.severity()) {
+            (Self::Known(..), GateSeverity::Fail) => 0,
+            (Self::Unregistered(..), GateSeverity::Fail) => 1,
+            (Self::Known(..), GateSeverity::Warn) => 2,
+            (Self::Unregistered(..), GateSeverity::Warn) => 3,
+        }
+    }
 }
 
 /// The most severe structural gate among `conditions` that applies to a kind,
 /// per `covers` (one of the `GateScope::covers_*` classifiers).
 ///
-/// Precedence, strictly: a registered `Fail` row, then a registered `Warn` row,
-/// then an unregistered trip. Severity outranks position because
-/// `status.conditions` is an arbitrarily-ordered array: without this, a
-/// `RepositoryWritable=False` (Warn) listed before a `MoverPermitted=False`
-/// (Fail) would silently downgrade the object's verdict — the same inversion
-/// the unregistered-last ordering already guards against.
+/// Precedence, strictly, per [`GateHit::rank`]: a registered `Fail` row, then
+/// an unregistered trip of a `Fail` row, then a registered `Warn` row, then an
+/// unregistered trip of a `Warn` row; the first condition wins a tie.
+/// Severity outranks position because `status.conditions` is an
+/// arbitrarily-ordered array: without this, a `RepositoryWritable=False`
+/// (Warn) listed before a `MoverPermitted=False` (Fail) would silently
+/// downgrade the object's verdict.
 fn first_gate(conditions: &[Condition], covers: fn(GateScope) -> bool) -> Option<GateHit<'_>> {
-    let mut warned: Option<GateHit<'_>> = None;
-    let mut unregistered: Option<&Condition> = None;
+    let mut best: Option<GateHit<'_>> = None;
     for cond in conditions {
-        let scoped = || STRUCTURAL_GATES.iter().filter(|g| covers(g.applies_to));
-        if let Some(gate) = scoped().find(|g| g.matches(&cond.type_, &cond.status, &cond.reason)) {
-            match gate.severity {
-                GateSeverity::Fail => return Some(GateHit::Known(gate, cond)),
-                GateSeverity::Warn => warned.get_or_insert(GateHit::Known(gate, cond)),
-            };
+        let Some(hit) =
+            classify(&cond.type_, &cond.status, &cond.reason, covers).map(|m| match m {
+                GateMatch::Known(row) => GateHit::Known(row, cond),
+                GateMatch::Unregistered(row) => GateHit::Unregistered(row, cond),
+            })
+        else {
             continue;
-        }
-        if unregistered.is_none() && scoped().any(|g| g.trips(&cond.type_, &cond.status)) {
-            unregistered = Some(cond);
+        };
+        if best.as_ref().is_none_or(|b| hit.rank() < b.rank()) {
+            best = Some(hit);
         }
     }
-    warned.or_else(|| unregistered.map(GateHit::Unregistered))
+    best
 }
 
 /// One line about a registered gate. The operator's condition message already
@@ -1758,6 +1789,8 @@ enum StuckKind {
     },
     /// A gated condition tripped with a `reason` no registry row covers.
     UnregisteredGate {
+        /// The tripping row's severity.
+        severity: GateSeverity,
         /// The full description (condition, raw reason, message).
         detail: String,
         /// When the gate's condition tripped.
@@ -1766,14 +1799,15 @@ enum StuckKind {
 }
 
 impl StuckKind {
-    /// How loudly to report it. A registered gate defers to its row's severity;
-    /// an overdue object or an unreadable phase is a Fail; an unknown reason
-    /// warns, because this plugin cannot know that it blocks anything.
+    /// How loudly to report it. A registered gate defers to its row's severity,
+    /// and so does an unknown reason — the row it trips (X-15: a blocking
+    /// polarity fails closed); an overdue object or an unreadable phase is a
+    /// Fail.
     fn severity(&self) -> GateSeverity {
         match self {
             Self::Blocked { gate, .. } => gate.severity,
+            Self::UnregisteredGate { severity, .. } => *severity,
             Self::Overdue | Self::UnknownPhase { .. } => GateSeverity::Fail,
-            Self::UnregisteredGate { .. } => GateSeverity::Warn,
         }
     }
 
@@ -1877,7 +1911,8 @@ fn classify_stuck(
         return Some(StuckKind::Overdue);
     }
     match gate {
-        Some(GateHit::Unregistered(cond)) => Some(StuckKind::UnregisteredGate {
+        Some(GateHit::Unregistered(row, cond)) => Some(StuckKind::UnregisteredGate {
+            severity: row.severity,
             detail: describe_unregistered_gate(cond),
             since: transition_time(cond),
         }),
@@ -2453,7 +2488,7 @@ fn failure_entry(
         }
         // A Fail-severity gate adds nothing here: the object is already red and
         // the window is the right instrument for it.
-        Some(GateHit::Known(..) | GateHit::Unregistered(_)) | None => None,
+        Some(GateHit::Known(..) | GateHit::Unregistered(..)) | None => None,
     };
     FailureEntry {
         object,

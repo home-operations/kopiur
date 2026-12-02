@@ -110,6 +110,8 @@ $ kubectl kopiur doctor -n media
         fix: run the command in the condition message above (the operator's own diagnosis); the object then continues on its own
 ```
 
+A newer operator can park an object with a condition reason this plugin doesn't know yet. Doctor still reports it, naming the raw reason and telling you to upgrade the plugin, and it uses the severity of the gate whose condition and status match. So an unknown reason on a blocking gate such as `MoverPermitted=False` fails, the same as the console shows it, and an unknown reason on a warning-level gate only warns.
+
 `--stuck-threshold`, default `1h`, governs only the **age**-based verdict, meaning an in-flight Snapshot or Restore that is not blocked but is slow. A Snapshot being deleted is measured from its `deletionTimestamp` rather than its creation, so a routine retention prune of month-old snapshots is never reported as stuck. Only a finalizer that is genuinely wedged is.
 
 :::tip[Failed work is a separate check]

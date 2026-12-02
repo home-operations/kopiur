@@ -52,7 +52,7 @@ use serde::Deserialize;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
 
 use kopiur_api::common::{RepositoryKind, RepositoryRef, repo_key};
-use kopiur_api::gates::{GateScope, GateSeverity, STRUCTURAL_GATES};
+use kopiur_api::gates::{GateMatch, GateScope, GateSeverity, classify};
 use kopiur_api::maintenance::ManualRunPhase;
 use kopiur_api::repository_replication::RepositoryReplicationPhase;
 use kopiur_api::restore::RestoreClaimPhase;
@@ -561,19 +561,15 @@ pub fn gate_hits(conditions: &[Condition], covers: fn(GateScope) -> bool) -> Vec
     conditions
         .iter()
         .filter_map(|c| {
-            let exact = STRUCTURAL_GATES
-                .iter()
-                .find(|g| covers(g.applies_to) && g.matches(&c.type_, &c.status, &c.reason));
-            let row = match exact {
-                Some(row) => row,
-                None => STRUCTURAL_GATES
-                    .iter()
-                    .find(|g| covers(g.applies_to) && g.trips(&c.type_, &c.status))?,
+            // Severity policy, chosen explicitly: a known row and an
+            // unregistered trip both report the row's severity (#359).
+            let severity = match classify(&c.type_, &c.status, &c.reason, covers)? {
+                GateMatch::Known(row) | GateMatch::Unregistered(row) => row.severity,
             };
             Some(GateHit {
                 condition: c.type_.clone(),
                 reason: c.reason.clone(),
-                severity: gate_severity_view(row.severity),
+                severity: gate_severity_view(severity),
                 message: c.message.clone(),
             })
         })

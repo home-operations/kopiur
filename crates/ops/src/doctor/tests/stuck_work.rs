@@ -324,10 +324,12 @@ fn readonly_repository_gate_warns_and_does_not_fail_the_run() {
 }
 
 #[test]
-fn an_unregistered_gate_reason_warns_naming_the_raw_reason() {
-    // A gated condition tripped with a reason no row covers: a gate a newer
-    // operator grew. Surfaced (the coarse `trips` filter) rather than
-    // silently dropped, but only as a Warn — this build cannot know it.
+fn an_unregistered_fail_row_reason_fails_naming_the_raw_reason_and_upgrade_fix() {
+    // X-15: a gated condition tripped with a reason no row covers — a gate a
+    // newer operator grew — takes the tripping row's severity. MoverPermitted
+    // is a Fail row: the backups are not running, so doctor fails closed
+    // (exactly as the console reports it), naming the raw reason and the
+    // upgrade remedy.
     let s = snap_at(
         "Pending",
         1,
@@ -338,15 +340,16 @@ fn an_unregistered_gate_reason_warns_naming_the_raw_reason() {
             "refused for a reason from the future",
         )],
     );
-    let Outcome::Warn(msg) = check_stuck(
+    let outcome = check_stuck(
         &work(vec![s], vec![]),
         std::time::Duration::from_secs(3600),
         now(),
-    ) else {
-        panic!("an unregistered reason must warn");
-    };
-    assert!(msg.contains("SomeFutureRefusal"), "{msg}");
-    assert!(msg.contains("newer than the plugin"), "{msg}");
+    );
+    let (what, _why, fix) = fail_parts(&outcome);
+    assert!(what.contains("SomeFutureRefusal"), "{what}");
+    assert!(what.contains("newer than the plugin"), "{what}");
+    assert!(fix.contains(UPGRADE_PLUGIN_FIX), "{fix}");
+    assert_eq!(report(vec![outcome]).exit_code(), 1);
 }
 
 #[test]

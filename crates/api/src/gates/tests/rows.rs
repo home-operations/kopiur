@@ -235,3 +235,57 @@ fn every_seed_failure_reason_is_documented_on_both_user_facing_pages() {
         }
     }
 }
+
+/// X-15: an unregistered reason that trips a row's polarity classifies as
+/// `Unregistered(that row)` and takes its severity; an exact reason is
+/// `Known`; a non-blocking polarity or an out-of-scope kind is `None`.
+#[test]
+fn classify_unregistered_reason_returns_tripping_row() {
+    let hit = classify(
+        consts::MOVER_PERMITTED_CONDITION,
+        CONDITION_FALSE,
+        "ReasonFromANewerOperator",
+        GateScope::covers_snapshot,
+    );
+    assert_eq!(hit, Some(GateMatch::Unregistered(&PRIVILEGED_MOVER_GATE)));
+    assert_eq!(hit.map(GateMatch::severity), Some(GateSeverity::Fail));
+
+    // A Warn row's unregistered trip stays a Warn.
+    let warn = classify(
+        consts::REPOSITORY_WRITABLE_CONDITION,
+        REPOSITORY_READ_ONLY_GATE.blocked_status,
+        "ReasonFromANewerOperator",
+        |s| REPOSITORY_READ_ONLY_GATE.applies_to == s,
+    )
+    .expect("the read-only polarity is a gate");
+    assert_eq!(warn.row(), &REPOSITORY_READ_ONLY_GATE);
+    assert_eq!(warn.severity(), GateSeverity::Warn);
+
+    // Every registered row classifies as itself.
+    for row in STRUCTURAL_GATES {
+        let covers_row: fn(GateScope) -> bool = |_| true;
+        let got = classify(row.condition, row.blocked_status, row.reason, covers_row);
+        assert_eq!(got, Some(GateMatch::Known(row)), "{row:?}");
+    }
+
+    assert_eq!(
+        classify(
+            consts::MOVER_PERMITTED_CONDITION,
+            CONDITION_TRUE,
+            "Permitted",
+            GateScope::covers_snapshot
+        ),
+        None,
+        "the healthy polarity is not a gate"
+    );
+    assert_eq!(
+        classify(
+            consts::MOVER_PERMITTED_CONDITION,
+            CONDITION_FALSE,
+            consts::PRIVILEGED_MOVER_NOT_PERMITTED_REASON,
+            GateScope::covers_repository
+        ),
+        None,
+        "a Snapshot/Restore gate is out of scope for a repository"
+    );
+}

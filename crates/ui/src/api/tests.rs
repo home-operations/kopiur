@@ -217,6 +217,9 @@ fn gate_hits_still_fires_for_a_reason_this_build_never_registered() {
         hits[0].reason, "BudgetExhausted",
         "the operator's own reason is surfaced, not the registry's"
     );
+    // X-15: it takes the tripping row's severity — MassDeletionHeld is a Fail
+    // row, so the unregistered trip is an error too.
+    assert_eq!(hits[0].severity, GateSeverityView::Error);
 }
 
 #[test]

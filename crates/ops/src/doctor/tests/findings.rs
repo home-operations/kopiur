@@ -128,3 +128,44 @@ fn a_replication_names_itself_once_per_problem() {
         ]
     );
 }
+
+/// X-15: `first_gate` ranks registered Fail > unregistered Fail-row >
+/// registered Warn > unregistered Warn-row, whatever order the conditions
+/// arrive in.
+#[test]
+fn first_gate_ranks_by_severity_then_registration() {
+    use kopiur_api::consts::{
+        MASS_DELETION_HELD_CONDITION, MASS_DELETION_THRESHOLD_EXCEEDED_REASON, SEEDED_CONDITION,
+        WAITING_FOR_SEED_SOURCE_REASON,
+    };
+    let cond = |t: &str, s: &str, r: &str| -> Condition {
+        serde_json::from_value(condition(t, s, r, "m")).expect("a condition parses")
+    };
+    let unreg_warn = cond(SEEDED_CONDITION, "False", "FutureSeedState");
+    let known_warn = cond(SEEDED_CONDITION, "False", WAITING_FOR_SEED_SOURCE_REASON);
+    let unreg_fail = cond(MASS_DELETION_HELD_CONDITION, "True", "FutureHold");
+    let known_fail = cond(
+        MASS_DELETION_HELD_CONDITION,
+        "True",
+        MASS_DELETION_THRESHOLD_EXCEEDED_REASON,
+    );
+    let pick = |conds: Vec<Condition>| -> (u8, String) {
+        let hit = first_gate(&conds, GateScope::covers_repository).expect("a gate");
+        let reason = match &hit {
+            GateHit::Known(_, c) | GateHit::Unregistered(_, c) => c.reason.clone(),
+        };
+        (hit.rank(), reason)
+    };
+    let all = vec![
+        unreg_warn.clone(),
+        known_warn.clone(),
+        unreg_fail.clone(),
+        known_fail.clone(),
+    ];
+    assert_eq!(pick(all).1, MASS_DELETION_THRESHOLD_EXCEEDED_REASON);
+    let no_known_fail = vec![unreg_warn.clone(), known_warn.clone(), unreg_fail.clone()];
+    assert_eq!(pick(no_known_fail), (1, "FutureHold".to_string()));
+    let warns = vec![unreg_warn.clone(), known_warn];
+    assert_eq!(pick(warns), (2, WAITING_FOR_SEED_SOURCE_REASON.to_string()));
+    assert_eq!(pick(vec![unreg_warn]), (3, "FutureSeedState".to_string()));
+}
