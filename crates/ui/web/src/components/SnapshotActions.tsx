@@ -28,7 +28,7 @@ import { useCapabilityReason } from "./useCapabilityReason";
  *
  * **The delete is *requested*.** `DELETE …/snapshots/{ns}/{name}` answers 202.
  * The receipt's re-read races the controller and usually misses a
- * mass-deletion breaker hold (`crates/ui/src/actions/mod.rs`: "a present note
+ * mass-deletion breaker hold (`crates/ui/src/actions/handlers.rs`: "a present note
  * is trustworthy; its absence is not evidence"), so the confirmation says to
  * check the snapshot's conditions rather than promising the answer will say.
  *

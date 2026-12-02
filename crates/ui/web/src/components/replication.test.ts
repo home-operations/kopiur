@@ -62,7 +62,7 @@ describe("replicationRows", () => {
 
   it("carries the token the run action needs, from the array the row came from", () => {
     // `ReplicationRunBody.kind` takes `replication` or `snapshot-replication`
-    // (crates/ui/src/actions/mod.rs::REPLICATION_KINDS). The rows themselves
+    // (crates/ui/src/actions/targets.rs::REPLICATION_KINDS). The rows themselves
     // carry no kind field, so it is structural — which array, not a parse.
     const rows = replicationRows(view);
     expect(rows.map((r) => r.kindToken)).toEqual(["replication", "snapshot-replication"]);
@@ -125,7 +125,7 @@ describe("replicationPhaseLabel", () => {
 
 describe("replicationHealth", () => {
   it("mirrors the server's own edge colouring, suspension first", () => {
-    // crates/ui/src/api/graph.rs::replication_edge_health
+    // crates/ui/src/api/graph/health.rs::replication_edge_health
     expect(replicationHealth("succeeded", false)).toBe("healthy");
     expect(replicationHealth("replicating", false)).toBe("pending");
     expect(replicationHealth("pending", false)).toBe("pending");

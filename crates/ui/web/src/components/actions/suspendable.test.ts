@@ -10,7 +10,7 @@ import {
 
 describe("the suspendable kind table", () => {
   it("carries exactly the six tokens the handler parses", () => {
-    // `crates/ui/src/actions/mod.rs::SUSPENDABLE_KINDS`. A seventh kind added
+    // `crates/ui/src/actions/targets.rs::SUSPENDABLE_KINDS`. A seventh kind added
     // there without a row here would ship a control nothing can reach.
     expect(Object.keys(SUSPENDABLE).sort()).toEqual([
       "cluster-repository",

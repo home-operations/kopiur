@@ -190,7 +190,7 @@ export function replicationStateLabel(
  *
  * Unlike a repository, a replication row carries no `Health` — the backend
  * computes one only for the topology graph's edges. This mirrors that
- * function exactly (`crates/ui/src/api/graph.rs::replication_edge_health`), so
+ * function exactly (`crates/ui/src/api/graph/health.rs::replication_edge_health`), so
  * an edge in the topology and a row here cannot disagree about the same
  * object: suspension first, a phase this bundle cannot interpret is unknown,
  * and no absence ever reads as healthy.

@@ -115,7 +115,7 @@ state derives from a 403 problem.
 - Real wire types and their doc comments: `crates/ui/web/src/api/types/`.
 - Real problem vocabulary: `urn:kopiur:problem:<kind>` (forbidden,
   not-found, session-required, download-too-large, …) in
-  `crates/ui/src/api/problem.rs` and `crates/ui/src/browse/mod.rs`.
+  `crates/ui/src/api/problem.rs` and `crates/ui/src/browse/`.
 - Real CLI output discipline (what/why/fix) in `crates/ops`.
 - No screenshots, no customer names, no benchmarks. Do not fabricate any.
 

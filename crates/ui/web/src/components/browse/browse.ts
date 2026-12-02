@@ -13,7 +13,7 @@
  * `?path=` the server would refuse never leaves this bundle; the route says
  * which value was refused instead of rendering the handler's 400.
  *
- * **`entryAction` mirrors `crates/ui/src/browse/mod.rs::download_size`.** A
+ * **`entryAction` mirrors `crates/ui/src/browse/contents.rs::download_size`.** A
  * download is a top-level navigation, so the `413` and the `422` that
  * function raises are rendered by the *browser*, as a tab full of JSON the
  * SPA never sees (addenda item 20). The limits ride on `SessionInfo`

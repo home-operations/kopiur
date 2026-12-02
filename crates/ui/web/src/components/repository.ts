@@ -12,7 +12,7 @@
  *
  * **The lamp is the server's too.** `RepositorySummary.health` is a typed
  * `Health` the backend computed from phase, suspension and gates
- * (`crates/ui/src/api/graph.rs::repository_health`). Nothing here recomputes
+ * (`crates/ui/src/api/graph/health.rs::repository_health`). Nothing here recomputes
  * it; `filterByHealth` only files rows under the lamp `healthLamp` already
  * gives them, so a health string this bundle has never seen lands under
  * unknown rather than under healthy.
@@ -123,7 +123,7 @@ export function filterByHealth(
  *
  * Keyed on `kindPath` — the server's own canonical routing token, which both
  * action handlers parse with `RepositoryKindPath::parse`
- * (`crates/ui/src/actions/mod.rs`) — rather than on the display `kind` or on
+ * (`crates/ui/src/actions/targets.rs`) — rather than on the display `kind` or on
  * the absence of a namespace. One field decides the segment, the body, the
  * capability and the review namespace (via `suspendable`), so they cannot
  * disagree.

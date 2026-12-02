@@ -1,7 +1,7 @@
 /**
  * The six kinds `POST /actions/suspend` accepts, and what each one costs.
  *
- * The table mirrors `crates/ui/src/actions/mod.rs::SUSPENDABLE_KINDS` (the
+ * The table mirrors `crates/ui/src/actions/targets.rs::SUSPENDABLE_KINDS` (the
  * kebab-case token the handler parses) and `kopiur_ops::suspend::patch_for`
  * (the spec path the patch actually writes). Both halves are here for the
  * same reason the repository helpers keep `kindPath` in one place: the token
