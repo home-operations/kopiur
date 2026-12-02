@@ -49,10 +49,7 @@ impl Baseline {
 
     /// Read and parse the checked-in baseline.
     pub fn load() -> Result<Self> {
-        let p = workspace_root().join(BASELINE_REL);
-        let raw =
-            std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?;
-        Self::parse(&raw).with_context(|| format!("parsing {}", p.display()))
+        crate::yaml::load_checked_in(BASELINE_REL)
     }
 
     /// Render the baseline as the YAML [`Baseline::save`] writes.

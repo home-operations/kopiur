@@ -123,10 +123,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::Deserialize;
 
-use crate::paths::workspace_root;
 use crate::scan::{self, Boundary, find_bounded};
 
 /// The `crates/api` CR status-phase enums. Self-ratcheted against the real
@@ -302,10 +301,7 @@ pub struct Allowlist {
 impl Allowlist {
     /// Read and parse the checked-in allowlist.
     pub fn load() -> Result<Self> {
-        let p = workspace_root().join(ALLOWLIST_REL);
-        let raw =
-            std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?;
-        serde_saphyr::from_str(&raw).with_context(|| format!("parsing {}", p.display()))
+        crate::yaml::load_checked_in(ALLOWLIST_REL)
     }
 }
 

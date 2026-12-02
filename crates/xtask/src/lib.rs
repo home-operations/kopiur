@@ -70,18 +70,35 @@ pub fn run(cmd: &str, check: bool) -> Result<i32> {
 /// The [`Artifact`]-keyed half of [`run`]: generate in memory, then write or
 /// compare against the checked-in files.
 fn run_artifacts(cmd: &str, check: bool) -> Result<i32> {
-    let artifacts = collect(cmd)?;
+    run_artifacts_with(
+        cmd,
+        &collect(cmd)?,
+        check,
+        &format!("run `cargo xtask {cmd}` and commit"),
+    )
+}
+
+/// The one write-or-check flow over a generated artifact set: `--check`
+/// compares and reports drift (with `drift_hint` saying how to fix it), the
+/// default mode writes. `label` names the subcommand in the output — passed
+/// explicitly so `gen-all`'s inner runs still print their own name.
+pub fn run_artifacts_with(
+    label: &str,
+    artifacts: &[Artifact],
+    check: bool,
+    drift_hint: &str,
+) -> Result<i32> {
     if check {
-        if check_all(&artifacts)? {
-            println!("{cmd} --check: OK (no drift, {} files)", artifacts.len());
+        if check_all(artifacts)? {
+            println!("{label} --check: OK (no drift, {} files)", artifacts.len());
             Ok(0)
         } else {
-            eprintln!("{cmd} --check: DRIFT detected — run `cargo xtask {cmd}` and commit");
+            eprintln!("{label} --check: DRIFT detected — {drift_hint}");
             Ok(1)
         }
     } else {
-        write_all(&artifacts)?;
-        println!("{cmd}: wrote {} files", artifacts.len());
+        write_all(artifacts)?;
+        println!("{label}: wrote {} files", artifacts.len());
         Ok(0)
     }
 }

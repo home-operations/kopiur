@@ -75,6 +75,17 @@ fn usage() {
     );
 }
 
+/// Exit with a subcommand's code, or print its error chain and exit 1.
+fn exit_with(r: anyhow::Result<i32>) -> ! {
+    match r {
+        Ok(code) => std::process::exit(code),
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            std::process::exit(1);
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = match args.first() {
@@ -88,29 +99,11 @@ fn main() {
 
     match cmd {
         "gen-crds" | "gen-rbac" | "gen-docs" | "gen-ui-types" | "gen-kopia-flags" | "gen-all" => {
-            match xtask::run(cmd, check) {
-                Ok(code) => std::process::exit(code),
-                Err(e) => {
-                    eprintln!("error: {e:#}");
-                    std::process::exit(1);
-                }
-            }
+            exit_with(xtask::run(cmd, check))
         }
         // Not artifact subcommands: no output files, so no --check mode.
-        "check-wiring" => match xtask::wiring::run() {
-            Ok(code) => std::process::exit(code),
-            Err(e) => {
-                eprintln!("error: {e:#}");
-                std::process::exit(1);
-            }
-        },
-        "check-phases" => match xtask::phases::run() {
-            Ok(code) => std::process::exit(code),
-            Err(e) => {
-                eprintln!("error: {e:#}");
-                std::process::exit(1);
-            }
-        },
+        "check-wiring" => exit_with(xtask::wiring::run()),
+        "check-phases" => exit_with(xtask::phases::run()),
         "check-file-length" => {
             let mut fix = false;
             for a in args.iter().skip(1) {
@@ -123,13 +116,7 @@ fn main() {
                     }
                 }
             }
-            match xtask::file_length::run(fix) {
-                Ok(code) => std::process::exit(code),
-                Err(e) => {
-                    eprintln!("error: {e:#}");
-                    std::process::exit(1);
-                }
-            }
+            exit_with(xtask::file_length::run(fix))
         }
         "-h" | "--help" | "help" => {
             usage();

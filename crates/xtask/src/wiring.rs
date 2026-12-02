@@ -54,11 +54,10 @@
 
 use std::collections::BTreeSet;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::JSONSchemaProps;
 use serde::Deserialize;
 
-use crate::paths::workspace_root;
 use crate::scan::{self, Boundary, find_bounded};
 // The text-scanning primitives moved to [`crate::scan`] when the phase ratchet
 // grew a second consumer of them. Re-exported so `xtask::wiring::scrub` and
@@ -169,10 +168,7 @@ pub struct Allowlist {
 impl Allowlist {
     /// Read and parse the checked-in allowlist.
     pub fn load() -> Result<Self> {
-        let p = workspace_root().join(ALLOWLIST_REL);
-        let raw =
-            std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?;
-        serde_saphyr::from_str(&raw).with_context(|| format!("parsing {}", p.display()))
+        crate::yaml::load_checked_in(ALLOWLIST_REL)
     }
 
     /// Whether `path` carries a reviewed exemption.
