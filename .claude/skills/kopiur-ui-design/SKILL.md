@@ -41,11 +41,33 @@ failure is loud and specific while a healthy fleet is calm.
    the real wire fields from `crates/ui-model`.
 4. **Use tokens only** from `references/tokens.md`. Never write a raw colour,
    size or radius in a component. Changing a token means changing `tokens.md`,
-   re-running the contrast check, then copying the block into `styles.css`.
+   re-running the contrast check, then copying the block into `src/styles/tokens.css`.
 5. **Check it visually** against `references/gallery.html` (open it in a browser —
    it is the approved look in both themes; its class names are scaffolding, not
    API) and in the running console (`mise run //crates/e2e:ui-dev-stack`, then the
    backend + `mise run ui-dev`; see `crates/ui/web/README.md`).
+
+## Where the CSS lives
+
+`crates/ui/web/src/styles.css` is only the entry: it `@import`s the partials under
+`src/styles/`, which hold every rule, grouped by this skill's areas:
+
+| Partial                                                                                        | Holds                                                                                 |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `tokens.css`                                                                                   | the `references/tokens.md` block verbatim, the theme switch, the `light-dark()` floor |
+| `base.css`, `responsive.css`                                                                   | element defaults; the structural breakpoint overrides                                 |
+| `primitives/` (`kind`, `row-link`, `atoms`, `table`, `popover`, `side-panel`)                  | kind mark, status pill, buttons, stat strip, reference, table, popover, side panel    |
+| `composites/` (`overview`, `drawer`, `page`, `findings`, `facts`, `actions`, `action-dialogs`) | overview, resource drawer + tabs, page states, findings, facts, action bar + toasts   |
+| `shell/` (`sidebar`, `pickers`, `user-chip`)                                                   | skip link, sidebar + nav, namespace switcher + pickers + search, user chip            |
+| `routes/` (`doctor-gates`, `topology`, `replications`, `browse`, `snapshots`, `ledgers`)       | what only one route (or family of ledgers) styles                                     |
+
+The import list is in the stylesheet's original source order, and **that order is
+the cascade** — a later rule of equal specificity wins (the focus ring and the
+reduced-motion blocks depend on it). Add a rule to the partial for its area; never
+reorder the imports to tidy the grouping. A new partial goes into the list where
+its rules belong in the cascade. The text guards (`styles.health`, `styles.focus`,
+`styles.tokens`, …) read `styles.css` with its imports inlined in order
+(`src/testing/css.ts`), so they see every partial.
 
 ## Choosing quickly
 

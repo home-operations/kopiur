@@ -5,7 +5,7 @@ if a screen needs something this file does not have, add it here first (with the
 same sections) rather than styling one-off markup in a route.
 
 Markup is given as the HTML the component renders, CSS as the rules that belong
-in `styles.css`. Class names follow the SPA's existing `block__element` style.
+in the stylesheet (`styles.css`'s partials under `src/styles/`, see SKILL.md). Class names follow the SPA's existing `block__element` style.
 Where a test already pins markup (`.health[data-health]`, `.fix-plate`,
 `[data-state="not-permitted"]`, `.skeleton-ledger__row`, `.chart__plot`), the
 markup below keeps it.

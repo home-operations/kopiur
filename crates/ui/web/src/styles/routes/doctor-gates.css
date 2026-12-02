@@ -1,0 +1,125 @@
+/* ---- doctor --------------------------------------------------------------- */
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+
+.controls__field {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.controls__field > label {
+  color: var(--fg-muted);
+  font-weight: var(--weight-medium);
+}
+
+.controls__input {
+  min-height: 2rem;
+  width: 11rem;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.controls__input::placeholder {
+  color: var(--fg-muted);
+  opacity: 1;
+}
+
+.controls__input[aria-invalid="true"] {
+  border-color: var(--health-failed-fg);
+}
+
+.controls__hint {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
+.controls__hint[data-invalid="true"] {
+  color: var(--health-failed-fg);
+}
+
+.controls__actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.doctor-checks__check {
+  margin: 0;
+}
+
+.doctor-checks__title {
+  font-weight: var(--weight-medium);
+}
+
+.doctor-checks__id,
+.doctor-checks__sep {
+  color: var(--fg-muted);
+}
+
+.doctor-checks__scope {
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.doctor-checks__note {
+  color: var(--fg-muted);
+  white-space: normal;
+}
+
+.doctor-checks__finding {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 24ch;
+}
+
+/* Inside the ledger the outcome lamp already carries the severity; the
+   finding's first line need not shout as well. */
+.doctor-checks .finding__what {
+  font-weight: var(--weight-medium);
+}
+
+.doctor-checks__denied {
+  display: flex;
+  gap: var(--space-2);
+  align-items: start;
+  color: var(--fg-muted);
+  line-height: var(--leading-prose);
+}
+
+.doctor-checks__denied svg {
+  margin-top: 0.2em;
+  color: var(--health-unknown-fg);
+}
+
+.doctor-checks tr[data-not-permitted="true"] td {
+  background: color-mix(in srgb, var(--health-unknown-bg) 45%, transparent);
+}
+
+/* ---- gates ---------------------------------------------------------------- */
+
+.gate-list__status-eq {
+  color: var(--fg-muted);
+}
+
+.gate-list__kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  padding: 0;
+  list-style: none;
+}

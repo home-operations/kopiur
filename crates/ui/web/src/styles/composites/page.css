@@ -1,0 +1,353 @@
+/* The page: the title opens the content. */
+.main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  outline: none;
+}
+
+.page-head {
+  padding: var(--space-5) var(--space-5) 0;
+}
+
+.page-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.01em;
+}
+
+.page-title__scope {
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+}
+
+/* Full width, and down to the bottom of the window: a page that fills
+   (`.page--fill`) can hand the room to its last row. */
+.content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  padding: var(--space-4) var(--space-5) var(--space-6);
+}
+
+/* ---- problem banner: what, why, fix — fix set apart ----------------------- */
+
+.problem {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-2) var(--space-3);
+  align-items: start;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--health-failed-fg);
+  border-radius: var(--radius-lg);
+  background: var(--health-failed-bg);
+  color: var(--fg);
+  font-size: var(--text-sm);
+}
+
+.problem--banner {
+  border-radius: 0;
+  border-width: 0 0 1px;
+}
+
+.problem--forbidden {
+  border-color: var(--health-degraded-fg);
+  background: var(--health-degraded-bg);
+}
+
+.problem__icon {
+  color: var(--health-failed-fg);
+  margin-top: 0.1em;
+}
+
+.problem--forbidden .problem__icon {
+  color: var(--health-degraded-fg);
+}
+
+.problem__body {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.problem__source {
+  color: var(--fg-muted);
+}
+
+.problem__what {
+  font-weight: var(--weight-semibold);
+}
+
+.problem__why {
+  color: var(--fg-muted);
+}
+
+.problem__meta {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+
+.problem__dismiss {
+  margin: -0.25rem -0.5rem 0 0;
+}
+
+/* ---- states: compact, left-aligned, led by an icon tile ------------------------
+   Empty says what would appear and how it comes to exist; loading is a
+   skeleton, never a spinner; an error carries the server's what / why / fix;
+   not permitted names the refusal and offers no retry. */
+
+.state {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-2) var(--space-3);
+  max-width: 48rem;
+  padding: var(--space-4);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-1);
+}
+
+.state > :not(.state__icon) {
+  grid-column: 2;
+}
+
+.state__icon {
+  grid-row: 1 / span 4;
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  background: var(--health-unknown-bg);
+  color: var(--health-unknown-fg);
+}
+
+.state__icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.state[data-tone="failed"] .state__icon {
+  background: var(--health-failed-bg);
+  color: var(--health-failed-fg);
+}
+
+.state[data-tone="degraded"] .state__icon {
+  background: var(--health-degraded-bg);
+  color: var(--health-degraded-fg);
+}
+
+.state__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+}
+
+.state__body {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-prose);
+  max-width: 65ch;
+}
+
+.state__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.skeleton-ledger {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+.skeleton-ledger__row {
+  display: grid;
+  grid-template-columns: 1.4fr 2fr 1fr 1fr 0.6fr;
+  gap: var(--space-4);
+  align-items: center;
+}
+
+/* ---- page: a route's sections, divided by space, not by boxes ------------ */
+
+/* `minmax(0, 1fr)`, not the implicit `auto`: an `auto` track takes its
+   minimum from its content, so one unbreakable token — a ClusterRepository
+   name, a Job name — widens the track past the viewport and takes the page
+   with it. `min-width: 0` on the item does not help; the track is what grows. */
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+}
+
+/* A page whose last row takes whatever height is left (the overview's split). */
+.page--fill {
+  flex: 1;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.page__section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  align-content: start;
+  min-width: 0;
+}
+
+/* A ledger that would starve its columns scrolls inside its own wrapper
+   instead of pushing the section past the viewport. */
+.ledger-scroll {
+  overflow-x: auto;
+  min-width: 0;
+  /* Load-bearing, and not obvious: `.visually-hidden` is `position: absolute`
+     with no offsets, so it sits at its STATIC position — which, for a span in
+     a cell 1000px into a scrolled ledger, is 1000px from the left of whatever
+     its containing block is. Without a positioned ancestor that containing
+     block is the page, so a 1px screen-reader-only span drags the document's
+     scrollWidth out past the viewport and the WHOLE PAGE scrolls sideways.
+     Making the scroll box the containing block keeps it inside the ledger,
+     where it was always meant to be. Every `NotReported` and every disabled
+     control's reason is such a span. */
+  position: relative;
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-1);
+}
+
+.ledger-scroll > .ledger {
+  min-width: 30rem;
+}
+
+/* A scroll container can take keyboard focus (to scroll it); its card lift
+   must not hide the ring when it does. */
+.ledger-scroll:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.page__section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.page__section-head h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.page__section-note {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.page__prose {
+  color: var(--fg-muted);
+  line-height: var(--leading-prose);
+  max-width: 65ch;
+}
+
+/* ---- verdict: one sentence that answers "is my data safe?" --------------- */
+
+.verdict {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-3) 0 var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
+/* Doctor: the verdict, and under it on the left the one Run doctor button
+   whose options open in a popover. The pair shares the verdict's rule. */
+.doctor-head {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.doctor-head > .verdict {
+  justify-self: stretch;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.doctor-options {
+  width: 22rem;
+  padding: var(--space-4);
+}
+
+.doctor-options__form {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.doctor-options__actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.verdict__lamp {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2);
+  border-radius: var(--radius-md);
+  color: var(--health-unknown-fg);
+  background: var(--health-unknown-bg);
+  font-weight: var(--weight-semibold);
+  font-size: var(--text-md);
+}
+
+.verdict__lamp[data-health="healthy"] {
+  color: var(--health-healthy-fg);
+  background: var(--health-healthy-bg);
+}
+
+.verdict__lamp[data-health="degraded"] {
+  color: var(--health-degraded-fg);
+  background: var(--health-degraded-bg);
+}
+
+.verdict__lamp[data-health="failed"] {
+  color: var(--health-failed-fg);
+  background: var(--health-failed-bg);
+}
+
+.verdict__lamp[data-health="pending"] {
+  color: var(--health-pending-fg);
+  background: var(--health-pending-bg);
+}
+
+.verdict__text {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  line-height: 1.25;
+}
+
+.verdict__meta {
+  margin-left: auto;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+}

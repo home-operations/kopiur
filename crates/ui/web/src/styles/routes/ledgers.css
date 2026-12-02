@@ -1,0 +1,158 @@
+/* ---- policy ledger and detail --------------------------------------------- */
+
+.policy-table__repos {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.policy-table__object {
+  min-width: 9rem;
+}
+
+/* Not suspended is a word, not a lamp: a policy carries no operator health,
+   and a green lamp here would claim one. */
+.policy-table__active {
+  color: var(--fg-muted);
+}
+
+/* The GFS rules as a count, what it keeps, and the field it is written as —
+   three columns so the numbers line up and the manifest field stays findable. */
+.retention-rules {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.retention-rules > li {
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-3);
+}
+
+.retention-rules__count {
+  text-align: right;
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.retention-rules__field {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
+/* ---- schedule ledger ------------------------------------------------------ */
+
+.schedule-table__fires {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.schedule-table__object {
+  min-width: 9rem;
+}
+
+/* A cron is read as one token; breaking it across lines makes five fields
+   look like two. */
+.schedule-table__cron {
+  white-space: nowrap;
+}
+
+/* An absence that is merely an absence (no next slot computed) stays quiet:
+   it is usually just a suspended schedule. */
+.schedule-table__absent {
+  color: var(--fg-muted);
+}
+
+.schedule-table__action {
+  min-width: 0;
+}
+
+/* A ledger's action cell holds only a trigger. The confirmation belongs below
+   the whole table (see `ActionPanel.hideTrigger`): a cell is a column, and a
+   column turns a paragraph into a tall thin ribbon that shoves every other
+   column narrow. This keeps the cell's own stack tidy; it is not a licence to
+   put a panel back in one. */
+.ledger .action {
+  justify-items: stretch;
+  gap: var(--space-1);
+}
+
+/* ---- restore ledger and detail -------------------------------------------- */
+
+.restore-table__object {
+  min-width: 9rem;
+}
+
+/* Source, arrow and target on one wrapping line, so a route reads as a route
+   and the arrow never ends up stranded on a line of its own. */
+.restore-table__route {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.restore-table__absent {
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+/* ---- maintenance regions -------------------------------------------------- */
+
+/* The resource's own coordinate, beside the repository the region is titled
+   by — the two differ whenever a ClusterRepository's maintenance lives in the
+   operator's namespace rather than the repository's. */
+
+/* The refusal at its short length, beside a trigger the reader cannot press.
+   Needed wherever `.ledger-scroll` suppresses the floating tooltip: without
+   it a disabled control in a ledger is a dead button with no reason a sighted
+   mouse user can reach. The full sentence is still on the button's
+   aria-describedby sibling and its native title. */
+.action__short {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+/* A reference list inside a `Facts` value wraps rather than ellipsising. The
+   names here are source paths and repository keys — `pvcSelector(tier=gold,
+   app=media)` truncated to `pvcSelector(tier=gold,app=medi…` is a selector
+   the reader cannot check against their own manifest, which is the same
+   defect that made the work ledger wrap its object names. */
+.facts .ref-list .label-strip__name {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+
+.facts .ref-list {
+  row-gap: var(--space-1);
+}
+
+.action__confirm .controls__input {
+  width: 100%;
+}
+
+/* An open confirmation must not move the other triggers.
+   `ActionPanel` keeps its trigger and panel in one wrapper so a dialog
+   drops anywhere as a single element — but inside an `action-bar` that wrapper
+   is a flex item, and an open 34rem panel grew it and shoved every other
+   trigger across the row. (Task 5 hit the same thing and moved the panel below
+   the bar; this is that, without splitting the component.)
+
+   `display: contents` takes the wrapper out of the layout, so the trigger is a
+   flex item of the bar and keeps its place, while an inline panel becomes a
+   full-width row *after* every trigger. The short refusal stays beside
+   its own button in source order. */
+.action-bar > .action {
+  display: contents;
+}
+
+.action-bar > .action > .action__confirm {
+  flex: 1 0 100%;
+  order: 2;
+}

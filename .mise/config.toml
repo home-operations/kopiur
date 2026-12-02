@@ -332,7 +332,7 @@ run = [
 set -eu
 out="$(python3 .claude/skills/kopiur-ui-design/scripts/check-contrast.py)" || {
   printf '%s\n' "$out" | grep -E '^FAIL|failing' >&2
-  echo "       fix: adjust the token in .claude/skills/kopiur-ui-design/references/tokens.md, then copy it into styles.css." >&2
+  echo "       fix: adjust the token in .claude/skills/kopiur-ui-design/references/tokens.md, then copy it into crates/ui/web/src/styles/tokens.css." >&2
   exit 1
 }
 printf '%s\n' "$out" | tail -1
