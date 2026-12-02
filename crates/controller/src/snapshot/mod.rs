@@ -953,11 +953,7 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
     {
         Ok(resolved) => resolved,
         Err(Error::MissingCaBundle(msg)) => {
-            let existing = backup
-                .status
-                .as_ref()
-                .map(|s| s.conditions.clone())
-                .unwrap_or_default();
+            let existing = existing_conditions(backup);
             let conditions = io::upsert_gate(
                 &existing,
                 &kopiur_api::gates::MISSING_CA_BUNDLE_GATE,
@@ -988,11 +984,7 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
     // `kopiur_snapshot_refusals` counter rather than reconcile_errors). Restores
     // remain allowed (the Restore reconciler does not gate on mode).
     if !repo.mode.allows_writes() {
-        let conds = backup
-            .status
-            .as_ref()
-            .map(|s| s.conditions.clone())
-            .unwrap_or_default();
+        let conds = existing_conditions(backup);
         let conditions = io::upsert_gate(
             &conds,
             &kopiur_api::gates::REPOSITORY_READ_ONLY_GATE,
@@ -1307,11 +1299,7 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
         // see `io::tests::WORK_GATE_PARKS`, which records that classification and
         // the narrow residual it leaves (an opt-in annotation revoked between a
         // held pass and the next one).
-        let existing = backup
-            .status
-            .as_ref()
-            .map(|s| s.conditions.clone())
-            .unwrap_or_default();
+        let existing = existing_conditions(backup);
         let conditions = io::upsert_gate(
             &existing,
             &kopiur_api::gates::STREAM_EXEC_GATE,
@@ -1393,11 +1381,7 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
     let mover_identity = match identity_result {
         Ok(identity) => identity,
         Err(Error::MissingDependency(msg)) => {
-            let existing = backup
-                .status
-                .as_ref()
-                .map(|s| s.conditions.clone())
-                .unwrap_or_default();
+            let existing = existing_conditions(backup);
             let conditions = io::upsert_gate(
                 &existing,
                 &kopiur_api::gates::MISSING_SERVICE_ACCOUNT_GATE,
@@ -2620,11 +2604,7 @@ async fn pool_gate(
     // branches and the produced status is byte-identical to a build without this
     // feature.
     let pinned = repo.repository_ref();
-    let existing = backup
-        .status
-        .as_ref()
-        .map(|s| s.conditions.clone())
-        .unwrap_or_default();
+    let existing = existing_conditions(backup);
     match crate::pool::admit_or_park(
         ctx,
         &crate::naming::repo_label(&pinned),
@@ -2717,11 +2697,7 @@ async fn fold_slot_heal(
         return None;
     }
     let live = io::live_conditions_source(api, name, backup).await?;
-    let existing = live
-        .status
-        .as_ref()
-        .map(|s| s.conditions.clone())
-        .unwrap_or_default();
+    let existing = existing_conditions(&live);
     // Re-check against the LIVE array: another writer (or a racing replica) may
     // already have healed it, and re-writing an unchanged condition is churn.
     slot_heal_conditions(&existing, pinned, backup.meta().generation)
@@ -3128,11 +3104,7 @@ async fn patch_hook_failure(
     set_failed_phase: bool,
 ) -> Result<()> {
     let msg = failure.condition_message(phase, policy_name);
-    let existing = backup
-        .status
-        .as_ref()
-        .map(|s| s.conditions.clone())
-        .unwrap_or_default();
+    let existing = existing_conditions(backup);
     let conditions = io::upsert_condition(
         &existing,
         HOOKS_SUCCEEDED_CONDITION,
@@ -3835,11 +3807,7 @@ async fn hold_deletion(
         // 404: the CR is already gone — nothing to hold.
         return Ok(Action::await_change());
     };
-    let existing = live
-        .status
-        .as_ref()
-        .map(|s| s.conditions.clone())
-        .unwrap_or_default();
+    let existing = existing_conditions(&live);
     let message = match &hold {
         Some(h) => mass_deletion_hold_message(&h.repo_ref, h.pending, h.threshold, &h.ack_value),
         // Defensive: a Hold plan always carries context (see `gather_deletion_facts`).
@@ -3882,11 +3850,7 @@ async fn hold_deletion(
 /// patch that moves a previously-held deletion forward. `None` when it was never
 /// held, so the common (never-held) delete path adds no condition churn.
 fn cleared_held_conditions(backup: &Snapshot) -> Option<Vec<Condition>> {
-    let existing = backup
-        .status
-        .as_ref()
-        .map(|s| s.conditions.clone())
-        .unwrap_or_default();
+    let existing = existing_conditions(backup);
     let held = existing
         .iter()
         .any(|c| c.type_ == DELETION_HELD_CONDITION && c.status == "True");
@@ -5393,11 +5357,7 @@ async fn fresh_conditions(
 ) -> Vec<k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition> {
     match api.get_opt(name).await {
         Ok(Some(latest)) => latest.status.map(|s| s.conditions).unwrap_or_default(),
-        _ => backup
-            .status
-            .as_ref()
-            .map(|s| s.conditions.clone())
-            .unwrap_or_default(),
+        _ => existing_conditions(backup),
     }
 }
 
@@ -5978,11 +5938,7 @@ async fn report_inherit_outcome(
     let Some(live) = io::live_conditions_source(&api, &name, backup).await else {
         return; // deleted mid-reconcile
     };
-    let existing = live
-        .status
-        .as_ref()
-        .map(|s| s.conditions.clone())
-        .unwrap_or_default();
+    let existing = existing_conditions(&live);
     let conditions = io::upsert_condition(
         &existing,
         SECURITY_CONTEXT_INHERITED_CONDITION,
@@ -6183,11 +6139,7 @@ async fn set_security_context_compatible(
     let Some(live) = io::live_conditions_source(api, name, backup).await else {
         return; // deleted mid-reconcile
     };
-    let existing = live
-        .status
-        .as_ref()
-        .map(|s| s.conditions.clone())
-        .unwrap_or_default();
+    let existing = existing_conditions(&live);
     let conditions = io::upsert_condition(
         &existing,
         SECURITY_CONTEXT_COMPATIBLE_CONDITION,
@@ -6236,11 +6188,7 @@ async fn assess_completed_backup(
          file permissions",
         if failed == 1 { "y" } else { "ies" },
     );
-    let existing = backup
-        .status
-        .as_ref()
-        .map(|s| s.conditions.clone())
-        .unwrap_or_default();
+    let existing = existing_conditions(backup);
     let conditions = io::upsert_condition(
         &existing,
         SECURITY_CONTEXT_COMPATIBLE_CONDITION,
