@@ -100,6 +100,18 @@ fn no_log_string_ends_a_line_with_an_escaped_backslash() {
         ("cache/tests.rs", include_str!("../../cache/tests.rs")),
         ("cache/authz.rs", include_str!("../../cache/authz.rs")),
         (
+            "cache/authz/decisions.rs",
+            include_str!("../../cache/authz/decisions.rs"),
+        ),
+        (
+            "cache/authz/review.rs",
+            include_str!("../../cache/authz/review.rs"),
+        ),
+        (
+            "cache/authz/sar_key.rs",
+            include_str!("../../cache/authz/sar_key.rs"),
+        ),
+        (
             "cache/authz/tests/mod.rs",
             include_str!("../../cache/authz/tests/mod.rs"),
         ),
