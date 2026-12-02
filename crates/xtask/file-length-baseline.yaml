@@ -15,9 +15,6 @@
 
 files:
   crates/api/src/error.rs: 977
-  crates/cli/src/cli.rs: 1236
-  crates/cli/src/cmd/browse/mod.rs: 658
-  crates/cli/src/cmd/migrate/mod.rs: 1033
   crates/controller/src/cache.rs: 598
   crates/controller/src/cache_sweep.rs: 795
   crates/controller/src/cluster_repository.rs: 536
@@ -48,11 +45,6 @@ files:
   crates/mover/src/jobs.rs: 978
   crates/mover/src/replicate.rs: 782
   crates/mover/src/status.rs: 1162
-  crates/ops/src/browse/resolve.rs: 680
-  crates/ops/src/browse/session.rs: 999
-  crates/ops/src/doctor.rs: 2916
-  crates/ops/src/error.rs: 632
-  crates/ops/src/status.rs: 628
   crates/ui-model/src/views.rs: 1660
   crates/ui/src/actions/mod.rs: 959
   crates/ui/src/api/graph.rs: 656
