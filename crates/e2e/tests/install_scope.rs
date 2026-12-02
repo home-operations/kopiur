@@ -21,6 +21,7 @@ use serde::de::DeserializeOwned;
 use k8s_openapi::api::apps::v1::Deployment;
 
 use kopiur_api::{ClusterRepository, Repository, Snapshot, SnapshotPolicy};
+use kopiur_e2e::common::cr;
 use kopiur_e2e::{
     E2E_NAMESPACE, Need, World, apply_secret, default_timeout, ensure_namespace, poll_interval,
     wait_until,
@@ -30,10 +31,6 @@ use kopiur_e2e::{
 const CREDS_SECRET: &str = "kopia-creds";
 /// A namespace the (namespaced) operator must NOT touch.
 const OUTSIDE_NS: &str = "kopiur-e2e-outside";
-
-fn cr<T: DeserializeOwned>(v: serde_json::Value) -> T {
-    serde_json::from_value(v).expect("CR JSON deserializes into typed object")
-}
 
 fn repository_json(name: &str, ns: &str) -> serde_json::Value {
     serde_json::json!({

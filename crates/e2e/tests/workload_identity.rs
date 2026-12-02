@@ -29,6 +29,7 @@ use kube::api::{DeleteParams, PostParams};
 use serde::de::DeserializeOwned;
 
 use kopiur_api::{Repository, Restore, Snapshot, SnapshotPolicy};
+use kopiur_e2e::common::{cr, wait_phase};
 use kopiur_e2e::consts::WI_BUCKET;
 use kopiur_e2e::{E2E_NAMESPACE, Need, World, default_timeout, poll_interval, wait_until};
 
@@ -38,10 +39,6 @@ use kopiur_e2e::{E2E_NAMESPACE, Need, World, default_timeout, poll_interval, wai
 const WI_SA: &str = "wi-mover";
 /// The password-only Secret (workload identity has no backend keys).
 const WI_SECRET: &str = "kopia-wi-creds";
-
-fn cr<T: DeserializeOwned>(v: serde_json::Value) -> T {
-    serde_json::from_value(v).expect("CR JSON deserializes into typed object")
-}
 
 /// Delete `name` (if present) and wait until it is fully gone (finalizers ran).
 async fn delete_and_wait_gone<K>(api: &Api<K>, name: &str)
@@ -58,34 +55,6 @@ where
     )
     .await
     .unwrap_or_else(|e| panic!("leftover {name} should delete: {e}"));
-}
-
-/// Poll a namespaced CR until `status.phase == want_phase`.
-async fn wait_phase<K>(api: &Api<K>, name: &str, want_phase: &str) -> anyhow::Result<()>
-where
-    K: kube::Resource + Clone + DeserializeOwned + serde::Serialize + std::fmt::Debug,
-    <K as kube::Resource>::DynamicType: Default,
-{
-    wait_until(
-        &format!("{name} phase={want_phase}"),
-        default_timeout(),
-        poll_interval(),
-        || async {
-            match api.get_opt(name).await? {
-                Some(obj) => {
-                    let v = serde_json::to_value(&obj).unwrap_or_default();
-                    let phase = v
-                        .get("status")
-                        .and_then(|s| s.get("phase"))
-                        .and_then(|p| p.as_str())
-                        .unwrap_or("");
-                    Ok((phase == want_phase).then_some(()))
-                }
-                None => Ok(None),
-            }
-        },
-    )
-    .await
 }
 
 /// The headline workload-identity scenario:

@@ -43,6 +43,39 @@ where
     }
 }
 
+/// A typed kube object's `status` as JSON (or `null` when it has none / does not
+/// serialize). The synchronous sibling of [`status_json`] for an object already in
+/// hand (e.g. the result of a `wait_until` poll).
+pub fn status_of<K: Serialize>(obj: &K) -> serde_json::Value {
+    serde_json::to_value(obj)
+        .ok()
+        .and_then(|v| v.get("status").cloned())
+        .unwrap_or(serde_json::Value::Null)
+}
+
+/// The condition object `status.conditions[type=type_]`, if present.
+pub fn find_condition<'a>(
+    status: &'a serde_json::Value,
+    type_: &str,
+) -> Option<&'a serde_json::Value> {
+    status
+        .get("conditions")
+        .and_then(|c| c.as_array())
+        .and_then(|a| {
+            a.iter()
+                .find(|c| c.get("type").and_then(|t| t.as_str()) == Some(type_))
+        })
+}
+
+/// `status.conditions[type=type_].<field>` as a string (`status`, `reason`,
+/// `message`, …), or `None` when the condition or the field is absent.
+pub fn condition_field(status: &serde_json::Value, type_: &str, field: &str) -> Option<String> {
+    find_condition(status, type_)
+        .and_then(|c| c.get(field))
+        .and_then(|f| f.as_str())
+        .map(str::to_string)
+}
+
 /// Poll a CR until its `status.conditions[type=type_].status` equals `want`,
 /// returning the matching condition object.
 pub async fn wait_condition<K>(
@@ -61,14 +94,7 @@ where
         poll_interval(),
         || async {
             let s = status_json(api, name).await;
-            let cond = s
-                .get("conditions")
-                .and_then(|c| c.as_array())
-                .and_then(|a| {
-                    a.iter()
-                        .find(|c| c.get("type").and_then(|t| t.as_str()) == Some(type_))
-                })
-                .cloned();
+            let cond = find_condition(&s, type_).cloned();
             Ok(cond.filter(|c| c.get("status").and_then(|s| s.as_str()) == Some(want)))
         },
     )
@@ -107,3 +133,6 @@ pub async fn wait_for_job(jobs: &Api<Job>, name: &str) -> Job {
     .await
     .unwrap_or_else(|_| panic!("mover Job {name} should be created"))
 }
+
+#[cfg(test)]
+mod tests;

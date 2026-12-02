@@ -144,7 +144,7 @@ async fn s3_maintenance_runs_in_a_mover_job() {
                 .and_then(|f| f.get("lastRunAt"))
                 .and_then(|v| v.as_str())
                 .is_some();
-            let owned = condition_status(&s, "LeaseOwned").as_deref() == Some("True");
+            let owned = condition_field(&s, "LeaseOwned", "status").as_deref() == Some("True");
             Ok((ran && owned).then_some(()))
         },
     )
@@ -213,7 +213,7 @@ async fn s3_cluster_repository_maintenance_self_corrects_at_steady_state() {
         || async {
             let s = status_json(&crepos, name).await;
             Ok(
-                (condition_status(&s, "MaintenanceConfigured").as_deref() == Some("True"))
+                (condition_field(&s, "MaintenanceConfigured", "status").as_deref() == Some("True"))
                     .then_some(()),
             )
         },
@@ -272,12 +272,12 @@ async fn s3_cluster_repository_maintenance_self_corrects_at_steady_state() {
 
     let s = status_json(&crepos, name).await;
     assert_eq!(
-        condition_status(&s, "MaintenanceConfigured").as_deref(),
+        condition_field(&s, "MaintenanceConfigured", "status").as_deref(),
         Some("True"),
         "the condition must track reality, not freeze at whatever the bootstrap wrote: {s}"
     );
     assert_ne!(
-        condition_reason(&s, "MaintenanceConfigured").as_deref(),
+        condition_field(&s, "MaintenanceConfigured", "reason").as_deref(),
         Some("MaintenanceDisabled"),
         "maintenance was never disabled here — that reason is the #231 lie: {s}"
     );

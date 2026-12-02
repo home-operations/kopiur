@@ -2,11 +2,6 @@
 
 use super::*;
 
-/// A status condition's human-readable `message` by `type`, or `None`.
-fn condition_message(status: &serde_json::Value, type_: &str) -> Option<String> {
-    condition_field(status, type_, "message")
-}
-
 /// ClusterRepository parity for the bootstrap safety properties — the cluster-scoped
 /// kind is the one that broke in production (a `ClusterRepository` pointing at an
 /// uninitialized bucket with `create.enabled` off failed with a bare, unactionable
@@ -51,18 +46,18 @@ async fn clusterrepository_not_initialized_and_safe_create_guard() {
         .expect("uninitialized ClusterRepository with create disabled must end Failed");
     let ni = status_json(&crepos, not_init).await;
     assert_eq!(
-        condition_status(&ni, "Bootstrapped").as_deref(),
+        condition_field(&ni, "Bootstrapped", "status").as_deref(),
         Some("False"),
         "must carry Bootstrapped=False, got {ni}"
     );
     // The whole point of the fix: a dedicated, actionable reason — not a bare kopia
     // NotFound — on the cluster-scoped kind that actually broke in production.
     assert_eq!(
-        condition_reason(&ni, "Bootstrapped").as_deref(),
+        condition_field(&ni, "Bootstrapped", "reason").as_deref(),
         Some("RepositoryNotInitialized"),
         "uninitialized repo with create off must surface RepositoryNotInitialized, got {ni}"
     );
-    let ni_msg = condition_message(&ni, "Bootstrapped").unwrap_or_default();
+    let ni_msg = condition_field(&ni, "Bootstrapped", "message").unwrap_or_default();
     assert!(
         ni_msg.contains("spec.create.enabled: true"),
         "the condition must tell the operator how to fix it, got: {ni_msg}"
@@ -114,7 +109,7 @@ async fn clusterrepository_not_initialized_and_safe_create_guard() {
         .expect("wrong-password ClusterRepository must end Failed (existing repo not recreated)");
     let guard = status_json(&crepos, bad).await;
     assert_eq!(
-        condition_reason(&guard, "Bootstrapped").as_deref(),
+        condition_field(&guard, "Bootstrapped", "reason").as_deref(),
         Some("AuthFailure"),
         "wrong-password ClusterRepository must carry Bootstrapped reason=AuthFailure, got {guard}"
     );

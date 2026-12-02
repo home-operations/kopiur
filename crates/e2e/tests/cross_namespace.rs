@@ -34,12 +34,14 @@
 
 use kube::Api;
 use kube::api::{DeleteParams, PostParams};
-use serde::de::DeserializeOwned;
 
 use k8s_openapi::api::core::v1::ServiceAccount;
 use k8s_openapi::api::rbac::v1::RoleBinding;
 
 use kopiur_api::{ClusterRepository, Maintenance, Repository, Snapshot, SnapshotPolicy};
+use kopiur_e2e::common::{
+    cr, retain, snapshot_json_unlabelled, snapshot_policy_json, status_json, wait_phase,
+};
 use kopiur_e2e::{
     E2E_NAMESPACE, Need, World, default_timeout, ensure_namespace, poll_interval, wait_until,
 };
@@ -53,11 +55,6 @@ const MOVER_NAME: &str = "kopiur-mover";
 const S3_ENDPOINT: &str = "minio.kopiur-e2e.svc.cluster.local:9000";
 /// The single Secret holding `KOPIA_PASSWORD` + the `AWS_*` keys (homelab layout).
 const S3_CREDS: &str = "kopia-s3-creds";
-
-/// Deserialize a CR from a JSON literal into its typed kube object.
-fn cr<T: DeserializeOwned>(v: serde_json::Value) -> T {
-    serde_json::from_value(v).expect("CR JSON deserializes into typed object")
-}
 
 /// A cluster-scoped S3 `ClusterRepository`. Its Secret refs MUST carry an explicit
 /// namespace (cluster-scoped resources can't infer one), pinned to the operator
@@ -108,77 +105,6 @@ fn s3_repository_json(ns: &str, name: &str, bucket: &str) -> serde_json::Value {
             "create": { "enabled": true }
         }
     })
-}
-
-/// A `SnapshotPolicy` in `ns` referencing a repository by (`repo_kind`, `repo_name`).
-/// A `ClusterRepository` ref carries no namespace (the whole point); a `Repository`
-/// ref resolves in `ns`.
-fn backup_config_json(ns: &str, name: &str, repo_kind: &str, repo_name: &str) -> serde_json::Value {
-    serde_json::json!({
-        "apiVersion": "kopiur.home-operations.com/v1alpha1",
-        "kind": "SnapshotPolicy",
-        "metadata": { "name": name, "namespace": ns },
-        "spec": {
-            "repository": { "kind": repo_kind, "name": repo_name },
-            "sources": [ { "pvc": { "name": "e2e-src" } } ],
-            // e2e-src is a statically-provisioned (non-CSI) hostPath PVC; copyMethod
-            // now defaults to Snapshot, which would fail preflight against it.
-            "copyMethod": "Direct",
-            "retention": { "keepLatest": 5 }
-        }
-    })
-}
-
-fn backup_json(ns: &str, name: &str, config: &str) -> serde_json::Value {
-    serde_json::json!({
-        "apiVersion": "kopiur.home-operations.com/v1alpha1",
-        "kind": "Snapshot",
-        "metadata": { "name": name, "namespace": ns },
-        "spec": { "policyRef": { "name": config }, "deletionPolicy": "Retain" }
-    })
-}
-
-/// Poll a namespaced CR until `status.phase == want_phase`.
-async fn wait_phase<K>(api: &Api<K>, name: &str, want_phase: &str) -> anyhow::Result<()>
-where
-    K: kube::Resource + Clone + DeserializeOwned + serde::Serialize + std::fmt::Debug,
-    <K as kube::Resource>::DynamicType: Default,
-{
-    wait_until(
-        &format!("{name} phase={want_phase}"),
-        default_timeout(),
-        poll_interval(),
-        || async {
-            match api.get_opt(name).await? {
-                Some(obj) => {
-                    let v = serde_json::to_value(&obj).unwrap_or_default();
-                    let phase = v
-                        .get("status")
-                        .and_then(|s| s.get("phase"))
-                        .and_then(|p| p.as_str())
-                        .unwrap_or("");
-                    Ok((phase == want_phase).then_some(()))
-                }
-                None => Ok(None),
-            }
-        },
-    )
-    .await
-}
-
-/// Read a CR's `status` as JSON (or `null` if absent).
-async fn status_json<K>(api: &Api<K>, name: &str) -> serde_json::Value
-where
-    K: kube::Resource + Clone + DeserializeOwned + serde::Serialize + std::fmt::Debug,
-    <K as kube::Resource>::DynamicType: Default,
-{
-    match api.get_opt(name).await.ok().flatten() {
-        Some(obj) => serde_json::to_value(&obj)
-            .ok()
-            .and_then(|v| v.get("status").cloned())
-            .unwrap_or(serde_json::Value::Null),
-        None => serde_json::Value::Null,
-    }
 }
 
 /// Assert the controller minted the least-privilege mover `ServiceAccount` +
@@ -263,12 +189,21 @@ async fn clusterrepository_bootstrap_then_cross_namespace_backup_succeeds() {
     configs
         .create(
             &PostParams::default(),
-            &cr(backup_config_json(XNS, cfg, "ClusterRepository", crepo)),
+            &cr(snapshot_policy_json(
+                XNS,
+                cfg,
+                "ClusterRepository",
+                crepo,
+                serde_json::json!({}),
+            )),
         )
         .await
         .expect("create SnapshotPolicy in workload namespace");
     backups
-        .create(&PostParams::default(), &cr(backup_json(XNS, backup, cfg)))
+        .create(
+            &PostParams::default(),
+            &cr(snapshot_json_unlabelled(XNS, backup, cfg, retain())),
+        )
         .await
         .expect("create Snapshot in workload namespace");
 
@@ -332,12 +267,21 @@ async fn repository_bootstrap_then_backup_in_workload_namespace_succeeds() {
     configs
         .create(
             &PostParams::default(),
-            &cr(backup_config_json(XNS, cfg, "Repository", repo)),
+            &cr(snapshot_policy_json(
+                XNS,
+                cfg,
+                "Repository",
+                repo,
+                serde_json::json!({}),
+            )),
         )
         .await
         .expect("create SnapshotPolicy in workload namespace");
     backups
-        .create(&PostParams::default(), &cr(backup_json(XNS, backup, cfg)))
+        .create(
+            &PostParams::default(),
+            &cr(snapshot_json_unlabelled(XNS, backup, cfg, retain())),
+        )
         .await
         .expect("create Snapshot in workload namespace");
     wait_phase(&backups, backup, "Succeeded")

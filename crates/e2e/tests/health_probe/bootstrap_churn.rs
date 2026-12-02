@@ -138,7 +138,7 @@ async fn assert_probe_finalizes_without_churn(
 
     let s = status_now().await;
     assert_eq!(
-        condition(&s, "BackendReachable", "status").as_deref(),
+        condition_field(&s, "BackendReachable", "status").as_deref(),
         Some("True"),
         "a completed healthy probe must publish BackendReachable=True; status: {s}"
     );
@@ -184,7 +184,7 @@ async fn probe_finalizes_instead_of_recreating_the_bootstrap_job() {
         default_timeout(),
         poll_interval(),
         || async {
-            let s = status_value(&repos.get(name).await?);
+            let s = status_of(&repos.get(name).await?);
             Ok((s.get("phase").and_then(|p| p.as_str()) == Some("Ready")).then_some(()))
         },
     )
@@ -212,7 +212,7 @@ async fn probe_finalizes_instead_of_recreating_the_bootstrap_job() {
         .expect("backdate the seeded lastProbeAt to arm the probe timer");
 
     assert_probe_finalizes_without_churn(&jobs, &job_name, ready_at, async || {
-        status_value(&repos.get(name).await.expect("get Repository"))
+        status_of(&repos.get(name).await.expect("get Repository"))
     })
     .await;
 
@@ -280,7 +280,7 @@ async fn cluster_repository_probe_finalizes_instead_of_recreating_the_bootstrap_
         default_timeout(),
         poll_interval(),
         || async {
-            let s = cluster_status_value(&repos.get(name).await?);
+            let s = status_of(&repos.get(name).await?);
             Ok((s.get("phase").and_then(|p| p.as_str()) == Some("Ready")).then_some(()))
         },
     )
@@ -304,7 +304,7 @@ async fn cluster_repository_probe_finalizes_instead_of_recreating_the_bootstrap_
         .expect("backdate the seeded lastProbeAt to arm the probe timer");
 
     assert_probe_finalizes_without_churn(&jobs, &job_name, ready_at, async || {
-        cluster_status_value(&repos.get(name).await.expect("get ClusterRepository"))
+        status_of(&repos.get(name).await.expect("get ClusterRepository"))
     })
     .await;
 

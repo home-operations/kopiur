@@ -3,32 +3,6 @@
 
 use super::*;
 
-fn backup_config_json(name: &str, repo: &str, src_pvc: &str) -> serde_json::Value {
-    serde_json::json!({
-        "apiVersion": "kopiur.home-operations.com/v1alpha1",
-        "kind": "SnapshotPolicy",
-        "metadata": { "name": name, "namespace": E2E_NAMESPACE },
-        "spec": {
-            "repository": { "kind": "Repository", "name": repo },
-            "sources": [ { "pvc": { "name": src_pvc } } ],
-            // src_pvc is always a statically-provisioned (non-CSI) hostPath PVC in
-            // this suite; copyMethod now defaults to Snapshot, which would fail
-            // preflight against it.
-            "copyMethod": "Direct",
-            "retention": { "keepLatest": 5 }
-        }
-    })
-}
-
-fn backup_json(name: &str, config: &str, deletion_policy: &str) -> serde_json::Value {
-    serde_json::json!({
-        "apiVersion": "kopiur.home-operations.com/v1alpha1",
-        "kind": "Snapshot",
-        "metadata": { "name": name, "namespace": E2E_NAMESPACE },
-        "spec": { "policyRef": { "name": config }, "deletionPolicy": deletion_policy }
-    })
-}
-
 /// The headline object-store scenario, end-to-end against MinIO:
 /// 1. create an S3 Repository (`create: true`) → bootstrap Job → `Ready` + a real
 ///    `uniqueId` + `Bootstrapped=True`;
@@ -80,7 +54,7 @@ async fn s3_bootstrap_backup_restore_adopt_and_guard() {
         "S3 Repository status must carry a real kopia uniqueId, got {rstatus}"
     );
     assert_eq!(
-        condition_status(&rstatus, "Bootstrapped").as_deref(),
+        condition_field(&rstatus, "Bootstrapped", "status").as_deref(),
         Some("True"),
         "expected Bootstrapped=True, got {rstatus}"
     );
@@ -89,14 +63,25 @@ async fn s3_bootstrap_backup_restore_adopt_and_guard() {
     configs
         .create(
             &PostParams::default(),
-            &cr(backup_config_json("e2e-s3-cfg", "e2e-s3", "e2e-src")),
+            &cr(snapshot_policy_json(
+                E2E_NAMESPACE,
+                "e2e-s3-cfg",
+                "Repository",
+                "e2e-s3",
+                serde_json::json!({}),
+            )),
         )
         .await
         .expect("create SnapshotPolicy");
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json("e2e-s3-backup", "e2e-s3-cfg", "Retain")),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                "e2e-s3-backup",
+                "e2e-s3-cfg",
+                retain(),
+            )),
         )
         .await
         .expect("create Snapshot");
@@ -189,7 +174,7 @@ async fn s3_bootstrap_backup_restore_adopt_and_guard() {
         .expect("wrong-password Repository must end Failed (existing repo not recreated)");
     let guard = status_json(&repos, "e2e-s3-badpw").await;
     assert_eq!(
-        condition_status(&guard, "Bootstrapped").as_deref(),
+        condition_field(&guard, "Bootstrapped", "status").as_deref(),
         Some("False"),
         "wrong-password Repository must carry Bootstrapped=False, got {guard}"
     );
@@ -197,7 +182,7 @@ async fn s3_bootstrap_backup_restore_adopt_and_guard() {
     // password classifies as AuthFailure, surfaced machine-readably (not the old
     // opaque "Unknown"). This proves the typed-error path flows to the CR status.
     assert_eq!(
-        condition_reason(&guard, "Bootstrapped").as_deref(),
+        condition_field(&guard, "Bootstrapped", "reason").as_deref(),
         Some("AuthFailure"),
         "wrong-password Repository must carry Bootstrapped reason=AuthFailure, got {guard}"
     );
@@ -290,10 +275,12 @@ async fn s3_private_ca_bundle_backup_lifecycle() {
     configs
         .create(
             &PostParams::default(),
-            &cr(backup_config_json(
+            &cr(snapshot_policy_json(
+                E2E_NAMESPACE,
                 "e2e-s3-tlsca-cfg",
+                "Repository",
                 "e2e-s3-tlsca",
-                "e2e-src",
+                serde_json::json!({}),
             )),
         )
         .await
@@ -301,10 +288,11 @@ async fn s3_private_ca_bundle_backup_lifecycle() {
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json(
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
                 "e2e-s3-tlsca-backup",
                 "e2e-s3-tlsca-cfg",
-                "Retain",
+                retain(),
             )),
         )
         .await

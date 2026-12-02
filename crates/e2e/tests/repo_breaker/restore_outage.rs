@@ -237,7 +237,7 @@ impl RestoreOutage {
                 .unwrap_or("")
                 .to_string()
         };
-        let ready_reason = |v: &serde_json::Value| condition(v, "Ready", "reason");
+        let ready_reason = |v: &serde_json::Value| condition_field(v, "Ready", "reason");
 
         // The default: back to Pending with the failure counted and the reason
         // kept. `attempts` is asserted, not the Ready reason: once the breaker

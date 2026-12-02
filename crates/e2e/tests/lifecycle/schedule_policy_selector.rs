@@ -41,13 +41,25 @@ async fn schedule_policy_selector_timezone_ambiguity_and_referent_watch() {
         .expect("create repo b");
 
     // Two policies, one per repo, sharing a label the schedule's policySelector targets.
-    let mut cfg_a = backup_config_json("e2e-tzamb-cfg-a", "e2e-tzamb-repo-a", "e2e-src");
+    let mut cfg_a = snapshot_policy_json(
+        E2E_NAMESPACE,
+        "e2e-tzamb-cfg-a",
+        "Repository",
+        "e2e-tzamb-repo-a",
+        serde_json::json!({}),
+    );
     cfg_a["metadata"]["labels"] = serde_json::json!({ "tzband": "amb" });
     configs
         .create(&PostParams::default(), &cr(cfg_a))
         .await
         .expect("create cfg a");
-    let mut cfg_b = backup_config_json("e2e-tzamb-cfg-b", "e2e-tzamb-repo-b", "e2e-src");
+    let mut cfg_b = snapshot_policy_json(
+        E2E_NAMESPACE,
+        "e2e-tzamb-cfg-b",
+        "Repository",
+        "e2e-tzamb-repo-b",
+        serde_json::json!({}),
+    );
     cfg_b["metadata"]["labels"] = serde_json::json!({ "tzband": "amb" });
     configs
         .create(&PostParams::default(), &cr(cfg_b))
@@ -168,7 +180,13 @@ async fn schedule_policy_selector_fans_out_to_matching_policies() {
 
     // Four policies: two matching, one non-matching, one matching-but-suspended.
     let policy = |name: &str, tier: &str, suspend: bool| {
-        let mut cfg = backup_config_json(name, "e2e-repo", "e2e-src");
+        let mut cfg = snapshot_policy_json(
+            E2E_NAMESPACE,
+            name,
+            "Repository",
+            "e2e-repo",
+            serde_json::json!({}),
+        );
         cfg["metadata"]["labels"] = serde_json::json!({ "tier": tier });
         if suspend {
             cfg["spec"]["suspend"] = serde_json::json!(true);

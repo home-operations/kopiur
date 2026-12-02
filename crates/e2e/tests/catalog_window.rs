@@ -27,30 +27,16 @@
 
 use kube::api::{DeleteParams, ListParams, Patch, PatchParams, PostParams};
 use kube::{Api, Client, ResourceExt};
-use serde::de::DeserializeOwned;
 
 use kopiur_api::{ClusterRepository, Snapshot};
 use kopiur_e2e::builders::SeedStep;
+use kopiur_e2e::common::{cr, status_json};
 use kopiur_e2e::{E2E_NAMESPACE, Need, World, consts, default_timeout, poll_interval, wait_until};
 
 /// The internal window-override annotation (controller:
 /// `consts::INTERNAL_CATALOG_WINDOW_ANNOTATION`). Spelled out, not imported: the
 /// e2e crate asserts the wire contract, not a Rust constant.
 const WINDOW_ANNOTATION: &str = "kopiur.home-operations.com/internal-catalog-window";
-
-fn cr<T: DeserializeOwned>(v: serde_json::Value) -> T {
-    serde_json::from_value(v).expect("CR JSON deserializes into typed object")
-}
-
-async fn status_json(crepos: &Api<ClusterRepository>, name: &str) -> serde_json::Value {
-    match crepos.get_opt(name).await.ok().flatten() {
-        Some(obj) => serde_json::to_value(&obj)
-            .ok()
-            .and_then(|v| v.get("status").cloned())
-            .unwrap_or(serde_json::Value::Null),
-        None => serde_json::Value::Null,
-    }
-}
 
 async fn wait_ready(crepos: &Api<ClusterRepository>, name: &str) {
     wait_until(

@@ -72,7 +72,12 @@ async fn cross_namespace_backup_mints_mover_rbac_and_surfaces_missing_creds() {
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json_ns("e2e-xns-backup", "e2e-xns-cfg", APP_NS)),
+            &cr(snapshot_json_unlabelled(
+                APP_NS,
+                "e2e-xns-backup",
+                "e2e-xns-cfg",
+                retain(),
+            )),
         )
         .await
         .expect("create Snapshot in workload ns");
@@ -215,7 +220,12 @@ async fn privileged_mover_requires_namespace_optin() {
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json_ns("e2e-priv-backup", "e2e-priv-cfg", APP_NS)),
+            &cr(snapshot_json_unlabelled(
+                APP_NS,
+                "e2e-priv-backup",
+                "e2e-priv-cfg",
+                retain(),
+            )),
         )
         .await
         .expect("create Snapshot");
@@ -267,7 +277,10 @@ async fn privileged_mover_requires_namespace_optin() {
         poll_interval(),
         || async {
             let s = status_json(&backups, "e2e-priv-backup").await;
-            Ok((condition_status(&s, "MoverPermitted").as_deref() == Some("True")).then_some(()))
+            Ok(
+                (condition_field(&s, "MoverPermitted", "status").as_deref() == Some("True"))
+                    .then_some(()),
+            )
         },
     )
     .await
@@ -291,14 +304,4 @@ async fn privileged_mover_requires_namespace_optin() {
         .await;
     let nss: Api<k8s_openapi::api::core::v1::Namespace> = Api::all(client.clone());
     let _ = nss.delete(APP_NS, &DeleteParams::default()).await;
-}
-
-/// A `Snapshot` JSON in an explicit namespace (cross-namespace scenarios).
-fn backup_json_ns(name: &str, config: &str, ns: &str) -> serde_json::Value {
-    serde_json::json!({
-        "apiVersion": "kopiur.home-operations.com/v1alpha1",
-        "kind": "Snapshot",
-        "metadata": { "name": name, "namespace": ns },
-        "spec": { "policyRef": { "name": config }, "deletionPolicy": "Retain" }
-    })
 }

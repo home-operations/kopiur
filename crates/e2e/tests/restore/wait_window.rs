@@ -112,8 +112,8 @@ async fn restore_wait_window_opens_when_the_repository_becomes_ready() {
     // `RepositorySuspended`, not the not-Ready fault reason — and, like a
     // not-Ready park, it must not open the wait window.
     assert_eq!(
-        condition_reason(&parked, "Ready"),
-        "RepositorySuspended",
+        condition_field(&parked, "Ready", "reason").as_deref(),
+        Some("RepositorySuspended"),
         "the parked Restore's Ready reason must be RepositorySuspended: {parked}"
     );
     assert!(

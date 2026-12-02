@@ -58,7 +58,12 @@ async fn failing_producer_leaves_no_usable_snapshot() {
     let _ = snaps
         .create(
             &PostParams::default(),
-            &cr(snapshot_json("stream-fail-snap", "stream-fail-policy")),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                "stream-fail-snap",
+                "stream-fail-policy",
+                serde_json::json!({}),
+            )),
         )
         .await;
     wait_phase(&snaps, "stream-fail-snap", "Failed")
@@ -135,7 +140,12 @@ async fn zero_pod_matches_fails_with_an_actionable_message() {
     let _ = snaps
         .create(
             &PostParams::default(),
-            &cr(snapshot_json("stream-nopod-snap", "stream-nopod-policy")),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                "stream-nopod-snap",
+                "stream-nopod-policy",
+                serde_json::json!({}),
+            )),
         )
         .await;
     wait_phase(&snaps, "stream-nopod-snap", "Failed")
@@ -209,7 +219,12 @@ async fn two_running_pod_matches_fails_naming_the_candidates() {
     let _ = snaps
         .create(
             &PostParams::default(),
-            &cr(snapshot_json("stream-twopod-snap", "stream-twopod-policy")),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                "stream-twopod-snap",
+                "stream-twopod-policy",
+                serde_json::json!({}),
+            )),
         )
         .await;
     let verdict = wait_phase(&snaps, "stream-twopod-snap", "Failed").await;

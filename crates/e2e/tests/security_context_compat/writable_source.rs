@@ -94,7 +94,12 @@ async fn writable_source_reaches_the_job_and_direct_needs_an_acknowledgement() {
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json("e2e-scc-ro-backup", "e2e-scc-ro-policy")),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                "e2e-scc-ro-backup",
+                "e2e-scc-ro-policy",
+                retain(),
+            )),
         )
         .await
         .expect("create Snapshot");

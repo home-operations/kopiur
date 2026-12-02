@@ -28,16 +28,12 @@ use std::time::Duration;
 
 use kube::api::{Patch, PatchParams, PostParams};
 use kube::{Api, Resource};
-use serde::de::DeserializeOwned;
 
 use kopiur_api::Repository;
+use kopiur_e2e::common::{condition_field, cr, status_json, wait_phase};
 use kopiur_e2e::{E2E_NAMESPACE, Need, World, default_timeout, poll_interval, wait_until};
 
 const CREDS_SECRET: &str = "kopia-creds";
-
-fn cr<T: DeserializeOwned>(v: serde_json::Value) -> T {
-    serde_json::from_value(v).expect("CR JSON deserializes into typed object")
-}
 
 /// A Repository whose filesystem path is the harness's non-writable `/ro-repo`.
 fn unwritable_repository_json(name: &str) -> serde_json::Value {
@@ -56,45 +52,6 @@ fn unwritable_repository_json(name: &str) -> serde_json::Value {
             "create": { "enabled": true }
         }
     })
-}
-
-/// Read a CR's `.status` as JSON (empty object when absent).
-async fn status_json<K>(api: &Api<K>, name: &str) -> serde_json::Value
-where
-    K: kube::Resource + Clone + std::fmt::Debug + DeserializeOwned + serde::Serialize,
-    K::DynamicType: Default,
-{
-    let obj = api.get(name).await.expect("get CR");
-    serde_json::to_value(&obj)
-        .ok()
-        .and_then(|v| v.get("status").cloned())
-        .unwrap_or_else(|| serde_json::json!({}))
-}
-
-/// A status condition field (`status`/`reason`/`message`) by condition `type`.
-fn condition_field(status: &serde_json::Value, type_: &str, field: &str) -> Option<String> {
-    status
-        .get("conditions")
-        .and_then(|c| c.as_array())?
-        .iter()
-        .find(|c| c.get("type").and_then(|t| t.as_str()) == Some(type_))
-        .and_then(|c| c.get(field).and_then(|s| s.as_str()))
-        .map(str::to_string)
-}
-
-/// Poll until the Repository reports the wanted phase.
-async fn wait_phase(api: &Api<Repository>, name: &str, want: &str) -> anyhow::Result<()> {
-    wait_until(
-        &format!("Repository {name} phase={want}"),
-        default_timeout(),
-        poll_interval(),
-        || async {
-            let s = status_json(api, name).await;
-            let got = s.get("phase").and_then(|p| p.as_str());
-            Ok((got == Some(want)).then_some(()))
-        },
-    )
-    .await
 }
 
 fn resource_version(repo: &Repository) -> String {

@@ -44,10 +44,10 @@
 // by one uid poisons the shared kopia repo (0600 control files) for every 65532 sibling.
 // The shared e2e helpers live in the library (`kopiur_e2e::common`).
 use kopiur_e2e::common;
+use kopiur_e2e::common::{cr, retain, snapshot_json_unlabelled};
 
 use kube::api::{DeleteParams, PostParams};
 use kube::{Api, Client};
-use serde::de::DeserializeOwned;
 
 use k8s_openapi::api::batch::v1::Job;
 use k8s_openapi::api::core::v1::Pod;
@@ -61,10 +61,6 @@ mod writable_source;
 
 const CREDS_SECRET: &str = "kopia-creds";
 const SECURITY_CONTEXT_INHERITED: &str = "SecurityContextInherited";
-
-fn cr<T: DeserializeOwned>(v: serde_json::Value) -> T {
-    serde_json::from_value(v).expect("CR JSON deserializes into typed object")
-}
 
 fn repository_json(name: &str) -> serde_json::Value {
     serde_json::json!({
@@ -144,15 +140,6 @@ async fn wait_inherited_condition(backups: &Api<Snapshot>, name: &str) -> (Strin
     )
     .await
     .expect("the SecurityContextInherited condition should be stamped on the Snapshot")
-}
-
-fn backup_json(name: &str, policy: &str) -> serde_json::Value {
-    serde_json::json!({
-        "apiVersion": "kopiur.home-operations.com/v1alpha1",
-        "kind": "Snapshot",
-        "metadata": { "name": name, "namespace": E2E_NAMESPACE },
-        "spec": { "policyRef": { "name": policy }, "deletionPolicy": "Retain" }
-    })
 }
 
 async fn cleanup(client: &Client, repo: &str, policy: &str, backup: &str, pod: &str) {

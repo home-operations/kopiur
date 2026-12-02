@@ -53,14 +53,25 @@ async fn backup_restore_delete_lifecycle() {
     configs
         .create(
             &PostParams::default(),
-            &cr(backup_config_json("e2e-cfg", "e2e-repo", "e2e-src")),
+            &cr(snapshot_policy_json(
+                E2E_NAMESPACE,
+                "e2e-cfg",
+                "Repository",
+                "e2e-repo",
+                serde_json::json!({}),
+            )),
         )
         .await
         .expect("create SnapshotPolicy");
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json("e2e-backup", "e2e-cfg", "Retain")),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                "e2e-backup",
+                "e2e-cfg",
+                retain(),
+            )),
         )
         .await
         .expect("create Snapshot");
@@ -119,7 +130,12 @@ async fn backup_restore_delete_lifecycle() {
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json("e2e-backup-del", "e2e-cfg", "Delete")),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                "e2e-backup-del",
+                "e2e-cfg",
+                serde_json::json!({ "deletionPolicy": "Delete" }),
+            )),
         )
         .await
         .expect("create deletable Snapshot");
@@ -196,7 +212,12 @@ async fn cluster_repository_backup_lifecycle() {
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json("e2e-backup-crepo", "e2e-cfg-crepo", "Retain")),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                "e2e-backup-crepo",
+                "e2e-cfg-crepo",
+                retain(),
+            )),
         )
         .await
         .expect("create Snapshot");
@@ -301,10 +322,11 @@ async fn suspended_cluster_repository_holds_a_backup_until_unsuspended() {
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json(
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
                 "e2e-backup-crepo-susp",
                 "e2e-cfg-crepo-susp",
-                "Retain",
+                retain(),
             )),
         )
         .await

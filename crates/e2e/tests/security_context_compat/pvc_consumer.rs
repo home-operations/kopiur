@@ -86,7 +86,12 @@ async fn pvc_consumer_auto_derives_security_context() {
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json("e2e-scc-backup", "e2e-scc-policy")),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                "e2e-scc-backup",
+                "e2e-scc-policy",
+                retain(),
+            )),
         )
         .await
         .expect("create Snapshot");
@@ -210,7 +215,12 @@ async fn mismatched_mover_is_not_flagged_false_up_front() {
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json("e2e-scc-mm-backup", "e2e-scc-mm-policy")),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                "e2e-scc-mm-backup",
+                "e2e-scc-mm-policy",
+                retain(),
+            )),
         )
         .await
         .expect("create Snapshot");
@@ -344,7 +354,12 @@ async fn pvc_consumer_never_claims_compatible_for_a_uidless_workload() {
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json("e2e-scc-nouid-backup", "e2e-scc-nouid-policy")),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                "e2e-scc-nouid-backup",
+                "e2e-scc-nouid-policy",
+                retain(),
+            )),
         )
         .await
         .expect("create Snapshot");

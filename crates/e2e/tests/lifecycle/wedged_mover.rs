@@ -114,7 +114,12 @@ async fn root_workload_inherit_yields_valid_root_mover_not_a_wedge() {
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json("e2e-root-backup", "e2e-root-cfg", "Retain")),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                "e2e-root-backup",
+                "e2e-root-cfg",
+                retain(),
+            )),
         )
         .await
         .expect("create Snapshot");

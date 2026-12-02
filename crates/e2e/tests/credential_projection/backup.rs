@@ -57,7 +57,12 @@ async fn projection_enables_backup_in_a_namespace_without_creds() {
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json(PROJECTION_NS, backup, cfg)),
+            &cr(snapshot_json_unlabelled(
+                PROJECTION_NS,
+                backup,
+                cfg,
+                retain(),
+            )),
         )
         .await
         .expect("create Snapshot");
@@ -197,7 +202,7 @@ async fn projected_copies_do_not_accumulate_across_runs() {
         backups
             .create(
                 &PostParams::default(),
-                &cr(backup_json(PROJECTION_NS, run, cfg)),
+                &cr(snapshot_json_unlabelled(PROJECTION_NS, run, cfg, retain())),
             )
             .await
             .unwrap_or_else(|e| panic!("create Snapshot {run}: {e}"));
@@ -298,7 +303,12 @@ async fn without_projection_a_backup_blocks_on_missing_credentials() {
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json(PROJECTION_NS, backup, cfg)),
+            &cr(snapshot_json_unlabelled(
+                PROJECTION_NS,
+                backup,
+                cfg,
+                retain(),
+            )),
         )
         .await
         .expect("create Snapshot");

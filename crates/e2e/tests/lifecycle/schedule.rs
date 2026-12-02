@@ -26,7 +26,13 @@ async fn schedule_creates_backup() {
     let _ = configs
         .create(
             &PostParams::default(),
-            &cr(backup_config_json("e2e-cfg-sched", "e2e-repo", "e2e-src")),
+            &cr(snapshot_policy_json(
+                E2E_NAMESPACE,
+                "e2e-cfg-sched",
+                "Repository",
+                "e2e-repo",
+                serde_json::json!({}),
+            )),
         )
         .await;
 
@@ -94,7 +100,13 @@ async fn schedule_inherits_repository_timezone_default() {
     let _ = configs
         .create(
             &PostParams::default(),
-            &cr(backup_config_json("e2e-tz-cfg", "e2e-tz-repo", "e2e-src")),
+            &cr(snapshot_policy_json(
+                E2E_NAMESPACE,
+                "e2e-tz-cfg",
+                "Repository",
+                "e2e-tz-repo",
+                serde_json::json!({}),
+            )),
         )
         .await;
 
@@ -268,7 +280,13 @@ async fn schedule_inherits_repository_jitter_default() {
     let _ = configs
         .create(
             &PostParams::default(),
-            &cr(backup_config_json(POLICY, REPO, "e2e-src")),
+            &cr(snapshot_policy_json(
+                E2E_NAMESPACE,
+                POLICY,
+                "Repository",
+                REPO,
+                serde_json::json!({}),
+            )),
         )
         .await;
     // The referents must be READABLE before the schedules exist. A first pin

@@ -4,25 +4,9 @@ use super::*;
 
 /// A `Maintenance`'s (or any CR's) `status.conditions[type=type_].(status,reason)`.
 fn condition(status: &serde_json::Value, type_: &str) -> Option<(String, String)> {
-    status
-        .get("conditions")
-        .and_then(|c| c.as_array())
-        .and_then(|a| {
-            a.iter()
-                .find(|c| c.get("type").and_then(|t| t.as_str()) == Some(type_))
-        })
-        .map(|c| {
-            (
-                c.get("status")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default()
-                    .to_string(),
-                c.get("reason")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default()
-                    .to_string(),
-            )
-        })
+    find_condition(status, type_)?;
+    let field = |f: &str| condition_field(status, type_, f).unwrap_or_default();
+    Some((field("status"), field("reason")))
 }
 
 /// Request a manual maintenance run via the run-requested/run-mode annotations

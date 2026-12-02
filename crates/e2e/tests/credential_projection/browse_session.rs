@@ -91,7 +91,12 @@ async fn a_browse_session_reads_through_a_copy_that_goes_with_it() {
             backups
                 .create(
                     &PostParams::default(),
-                    &cr(backup_json(PROJECTION_NS, backup, cfg)),
+                    &cr(snapshot_json_unlabelled(
+                        PROJECTION_NS,
+                        backup,
+                        cfg,
+                        retain(),
+                    )),
                 )
                 .await
                 .map(Some)

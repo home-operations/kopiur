@@ -46,6 +46,7 @@ use serde::de::DeserializeOwned;
 
 use kopiur_api::{Repository, Snapshot, SnapshotPolicy, SnapshotSchedule};
 use kopiur_e2e::cli::run_cli;
+use kopiur_e2e::common::{cr, snapshot_policy_json, wait_condition, wait_phase};
 use kopiur_e2e::{E2E_NAMESPACE, Need, World, default_timeout, poll_interval, wait_until};
 
 mod browse;
@@ -56,11 +57,6 @@ mod migrate_volsync_kopia;
 mod restore;
 mod snapshot_now;
 mod suspend_and_list;
-
-/// Deserialize a CR from a JSON literal into its typed kube object.
-fn cr<T: DeserializeOwned>(v: serde_json::Value) -> T {
-    serde_json::from_value(v).expect("CR JSON deserializes into typed object")
-}
 
 const REPO: &str = "e2e-cli";
 const BUCKET: &str = "kopiur-cli";
@@ -86,50 +82,6 @@ fn repository_json() -> serde_json::Value {
             "create": { "enabled": true }
         }
     })
-}
-
-fn policy_json() -> serde_json::Value {
-    serde_json::json!({
-        "apiVersion": "kopiur.home-operations.com/v1alpha1",
-        "kind": "SnapshotPolicy",
-        "metadata": { "name": POLICY, "namespace": E2E_NAMESPACE },
-        "spec": {
-            "repository": { "kind": "Repository", "name": REPO },
-            "sources": [ { "pvc": { "name": "e2e-src" } } ],
-            // e2e-src is a statically-provisioned (non-CSI) hostPath PVC; copyMethod
-            // now defaults to Snapshot, which would fail preflight against it.
-            "copyMethod": "Direct",
-            "retention": { "keepLatest": 5 }
-        }
-    })
-}
-
-/// Poll a namespaced CR until `status.phase == want_phase`.
-async fn wait_phase<K>(api: &Api<K>, name: &str, want_phase: &str) -> anyhow::Result<()>
-where
-    K: kube::Resource + Clone + DeserializeOwned + serde::Serialize + std::fmt::Debug,
-    <K as kube::Resource>::DynamicType: Default,
-{
-    wait_until(
-        &format!("{name} phase={want_phase}"),
-        default_timeout(),
-        poll_interval(),
-        || async {
-            match api.get_opt(name).await? {
-                Some(obj) => {
-                    let v = serde_json::to_value(&obj).unwrap_or_default();
-                    let phase = v
-                        .get("status")
-                        .and_then(|s| s.get("phase"))
-                        .and_then(|p| p.as_str())
-                        .unwrap_or("");
-                    Ok((phase == want_phase).then_some(()))
-                }
-                None => Ok(None),
-            }
-        },
-    )
-    .await
 }
 
 /// Delete an object if it exists and wait until it is fully gone (finalizers
@@ -162,7 +114,16 @@ async fn ensure_cli_fixtures(client: &kube::Client) {
         .await
         .expect("repository Ready");
     let _ = policies
-        .create(&PostParams::default(), &cr(policy_json()))
+        .create(
+            &PostParams::default(),
+            &cr(snapshot_policy_json(
+                E2E_NAMESPACE,
+                POLICY,
+                "Repository",
+                REPO,
+                serde_json::json!({}),
+            )),
+        )
         .await;
 }
 

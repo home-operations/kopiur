@@ -138,17 +138,17 @@ async fn restore_parks_without_wait_anchor_until_its_repository_exists() {
         "the park is non-terminal: {parked}"
     );
     assert_eq!(
-        condition_reason(&parked, "ReferentAvailable"),
-        "RestoreReferentMissing",
+        condition_field(&parked, "ReferentAvailable", "reason").as_deref(),
+        Some("RestoreReferentMissing"),
         "the park must use its OWN reason, not RepositoryNotReady (which would claim \
          the backend was checked): {parked}"
     );
     assert_eq!(
-        condition_reason(&parked, "Ready"),
-        "RestoreReferentMissing",
+        condition_field(&parked, "Ready", "reason").as_deref(),
+        Some("RestoreReferentMissing"),
         "the Ready condition carries the same reason: {parked}"
     );
-    let message = condition_field(&parked, "ReferentAvailable", "message");
+    let message = condition_field(&parked, "ReferentAvailable", "message").unwrap_or_default();
     assert!(
         message.contains(WR_REPO),
         "the message must name the missing object: {message}"
@@ -271,11 +271,11 @@ async fn restore_parks_when_frompolicy_names_a_missing_policy() {
         "the park is non-terminal: {parked}"
     );
     assert_eq!(
-        condition_reason(&parked, "ReferentAvailable"),
-        "RestoreReferentMissing",
+        condition_field(&parked, "ReferentAvailable", "reason").as_deref(),
+        Some("RestoreReferentMissing"),
         "{parked}"
     );
-    let message = condition_field(&parked, "ReferentAvailable", "message");
+    let message = condition_field(&parked, "ReferentAvailable", "message").unwrap_or_default();
     assert!(
         message.contains("SnapshotPolicy") && message.contains(WR_CFG),
         "the message must name the missing SnapshotPolicy, not a repository: {message}"

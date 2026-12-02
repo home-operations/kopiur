@@ -114,13 +114,13 @@ async fn degrade_mode_wipe_escalates_to_reinitialize_blocked_and_ack_recreates()
         default_timeout(),
         poll_interval(),
         || async {
-            let s = cluster_status_value(&repos.get(name).await?);
+            let s = status_of(&repos.get(name).await?);
             Ok((s.get("phase").and_then(|p| p.as_str()) == Some("Ready")).then_some(()))
         },
     )
     .await
     .expect("cluster repository becomes Ready");
-    let u1 = cluster_status_value(&repos.get(name).await.unwrap())
+    let u1 = status_of(&repos.get(name).await.unwrap())
         .get("uniqueId")
         .and_then(|u| u.as_str())
         .map(str::to_string)
@@ -180,9 +180,9 @@ async fn degrade_mode_wipe_escalates_to_reinitialize_blocked_and_ack_recreates()
         default_timeout(),
         poll_interval(),
         || async {
-            let s = cluster_status_value(&repos.get(name).await?);
+            let s = status_of(&repos.get(name).await?);
             let blocked = s.get("phase").and_then(|p| p.as_str()) == Some("Failed")
-                && condition(&s, "Ready", "reason").as_deref()
+                && condition_field(&s, "Ready", "reason").as_deref()
                     == Some("RepositoryReinitializeBlocked");
             Ok(blocked.then_some(()))
         },
@@ -190,8 +190,8 @@ async fn degrade_mode_wipe_escalates_to_reinitialize_blocked_and_ack_recreates()
     .await
     .expect("a wiped once-Ready repository parks at RepositoryReinitializeBlocked");
 
-    let blocked_msg = condition(
-        &cluster_status_value(&repos.get(name).await.unwrap()),
+    let blocked_msg = condition_field(
+        &status_of(&repos.get(name).await.unwrap()),
         "Ready",
         "message",
     )
@@ -263,7 +263,7 @@ async fn degrade_mode_wipe_escalates_to_reinitialize_blocked_and_ack_recreates()
     .await
     .expect("a mismatched ack must be reported, not silently ignored");
     assert_eq!(
-        cluster_status_value(&repos.get(name).await.unwrap())
+        status_of(&repos.get(name).await.unwrap())
             .get("phase")
             .and_then(|p| p.as_str()),
         Some("Failed"),
@@ -290,14 +290,14 @@ async fn degrade_mode_wipe_escalates_to_reinitialize_blocked_and_ack_recreates()
         default_timeout(),
         poll_interval(),
         || async {
-            let s = cluster_status_value(&repos.get(name).await?);
+            let s = status_of(&repos.get(name).await?);
             Ok((s.get("phase").and_then(|p| p.as_str()) == Some("Ready")).then_some(()))
         },
     )
     .await
     .expect("an acknowledged re-initialize must bring the repository back to Ready");
 
-    let healed = cluster_status_value(&repos.get(name).await.unwrap());
+    let healed = status_of(&repos.get(name).await.unwrap());
     let u2 = healed
         .get("uniqueId")
         .and_then(|u| u.as_str())
@@ -309,7 +309,7 @@ async fn degrade_mode_wipe_escalates_to_reinitialize_blocked_and_ack_recreates()
          rotation is what makes the still-applied ack inert against a future wipe"
     );
     assert_eq!(
-        condition(&healed, "BackendReachable", "status").as_deref(),
+        condition_field(&healed, "BackendReachable", "status").as_deref(),
         Some("True"),
         "the strict success must heal the #345 breaker (no second reset path exists)"
     );

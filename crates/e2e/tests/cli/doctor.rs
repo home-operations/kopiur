@@ -2,46 +2,6 @@
 
 use super::*;
 
-/// Poll a CR until its status condition `type_` has status `want`, returning the
-/// condition as JSON so a caller can assert its `reason`/`message` too.
-///
-/// cli.rs keeps its own waiters (see [`wait_phase`]) rather than including
-/// `tests/common` — that module carries a large shared-fixture surface this
-/// binary has no other use for.
-async fn wait_condition<K>(
-    api: &Api<K>,
-    name: &str,
-    type_: &str,
-    want: &str,
-) -> anyhow::Result<serde_json::Value>
-where
-    K: kube::Resource + Clone + DeserializeOwned + serde::Serialize + std::fmt::Debug,
-    <K as kube::Resource>::DynamicType: Default,
-{
-    wait_until(
-        &format!("{name} {type_}={want}"),
-        default_timeout(),
-        poll_interval(),
-        || async {
-            let Some(obj) = api.get_opt(name).await? else {
-                return Ok(None);
-            };
-            let v = serde_json::to_value(&obj).unwrap_or_default();
-            let cond = v
-                .get("status")
-                .and_then(|s| s.get("conditions"))
-                .and_then(|c| c.as_array())
-                .and_then(|a| {
-                    a.iter()
-                        .find(|c| c.get("type").and_then(|t| t.as_str()) == Some(type_))
-                })
-                .cloned();
-            Ok(cond.filter(|c| c.get("status").and_then(|s| s.as_str()) == Some(want)))
-        },
-    )
-    .await
-}
-
 /// `ensure_namespace`, hardened against a namespace still TERMINATING from an
 /// earlier run of the same scenario.
 ///

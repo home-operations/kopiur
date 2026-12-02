@@ -48,7 +48,12 @@ async fn gate_blocks_until_namespace_opts_in() {
     let _ = snaps
         .create(
             &PostParams::default(),
-            &cr(snapshot_json("stream-gate-snap", "stream-gate-policy")),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                "stream-gate-snap",
+                "stream-gate-policy",
+                serde_json::json!({}),
+            )),
         )
         .await;
 

@@ -26,20 +26,6 @@ fn repository_json(name: &str) -> serde_json::Value {
     })
 }
 
-fn policy_json(name: &str, repo: &str) -> serde_json::Value {
-    serde_json::json!({
-        "apiVersion": "kopiur.home-operations.com/v1alpha1",
-        "kind": "SnapshotPolicy",
-        "metadata": { "name": name, "namespace": E2E_NAMESPACE },
-        "spec": {
-            "repository": { "kind": "Repository", "name": repo },
-            "sources": [ { "pvc": { "name": consts::PVC_SRC } } ],
-            "copyMethod": "Direct",
-            "retention": { "keepLatest": 5 }
-        }
-    })
-}
-
 /// A schedule that never fires during the test (yearly cron, no runOnCreate):
 /// the fleet exists to feed the watch fan-out + re-list volume, not to launch
 /// sixty backups.
@@ -52,15 +38,6 @@ fn schedule_json(name: &str, policy: &str) -> serde_json::Value {
             "policyRef": { "name": policy },
             "schedule": { "cron": "0 0 1 1 *" }
         }
-    })
-}
-
-fn snapshot_json(name: &str, policy: &str) -> serde_json::Value {
-    serde_json::json!({
-        "apiVersion": "kopiur.home-operations.com/v1alpha1",
-        "kind": "Snapshot",
-        "metadata": { "name": name, "namespace": E2E_NAMESPACE },
-        "spec": { "policyRef": { "name": policy }, "deletionPolicy": "Retain" }
     })
 }
 
@@ -97,7 +74,17 @@ async fn controller_survives_an_apiserver_flap_and_converges() {
     for i in 0..FLEET {
         let p = format!("flap-pol-{i}");
         policies
-            .create(&PostParams::default(), &cr(policy_json(&p, "flap-repo")))
+            .create(
+                &PostParams::default(),
+                &cr(common::snapshot_policy_json_for_pvc(
+                    E2E_NAMESPACE,
+                    &p,
+                    "Repository",
+                    "flap-repo",
+                    consts::PVC_SRC,
+                    serde_json::json!({}),
+                )),
+            )
             .await
             .expect("create fleet SnapshotPolicy");
         schedules
@@ -249,7 +236,12 @@ async fn controller_survives_an_apiserver_flap_and_converges() {
             match backups
                 .create(
                     &PostParams::default(),
-                    &cr(snapshot_json("flap-proof", "flap-pol-0")),
+                    &cr(common::snapshot_json_unlabelled(
+                        E2E_NAMESPACE,
+                        "flap-proof",
+                        "flap-pol-0",
+                        common::retain(),
+                    )),
                 )
                 .await
             {

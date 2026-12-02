@@ -199,14 +199,26 @@ async fn restore_completed_reports_kstatus_ready() {
         .expect("a Completed restore must heal kstatus Ready=True");
 
     let s = status_json(&restores, name).await;
-    assert_eq!(condition_status(&s, "Ready"), "True", "status: {s}");
     assert_eq!(
-        condition_reason(&s, "Ready"),
-        "RestoreSucceeded",
+        condition_field(&s, "Ready", "status").as_deref(),
+        Some("True"),
         "status: {s}"
     );
-    assert_eq!(condition_status(&s, "Reconciling"), "False", "status: {s}");
-    assert_eq!(condition_status(&s, "Stalled"), "False", "status: {s}");
+    assert_eq!(
+        condition_field(&s, "Ready", "reason").as_deref(),
+        Some("RestoreSucceeded"),
+        "status: {s}"
+    );
+    assert_eq!(
+        condition_field(&s, "Reconciling", "status").as_deref(),
+        Some("False"),
+        "status: {s}"
+    );
+    assert_eq!(
+        condition_field(&s, "Stalled", "status").as_deref(),
+        Some("False"),
+        "status: {s}"
+    );
     assert_eq!(
         s.get("observedGeneration").and_then(|g| g.as_i64()),
         Some(1),

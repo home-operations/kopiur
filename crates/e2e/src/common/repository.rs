@@ -161,6 +161,20 @@ pub fn snapshot_policy_json(
     repo: &str,
     extra_spec: serde_json::Value,
 ) -> serde_json::Value {
+    snapshot_policy_json_for_pvc(ns, name, repo_kind, repo, "e2e-src", extra_spec)
+}
+
+/// Like [`snapshot_policy_json`], but over the source PVC `src_pvc` instead of the
+/// shared `e2e-src`. `src_pvc` must be a statically-provisioned (non-CSI) PVC unless
+/// `extra_spec` overrides `copyMethod` (the base pins `Direct`).
+pub fn snapshot_policy_json_for_pvc(
+    ns: &str,
+    name: &str,
+    repo_kind: &str,
+    repo: &str,
+    src_pvc: &str,
+    extra_spec: serde_json::Value,
+) -> serde_json::Value {
     merge_spec(
         serde_json::json!({
             "apiVersion": "kopiur.home-operations.com/v1alpha1",
@@ -168,7 +182,7 @@ pub fn snapshot_policy_json(
             "metadata": { "name": name, "namespace": ns },
             "spec": {
                 "repository": { "kind": repo_kind, "name": repo },
-                "sources": [ { "pvc": { "name": "e2e-src" } } ],
+                "sources": [ { "pvc": { "name": src_pvc } } ],
                 "copyMethod": "Direct",
                 "retention": { "keepLatest": 5 }
             }
@@ -242,3 +256,37 @@ pub fn snapshot_json(
         extra_spec,
     )
 }
+
+/// A MANUAL `Snapshot` referencing `policy`, WITHOUT the
+/// `kopiur.home-operations.com/config` label — so it sits outside its policy's GFS
+/// retention population (unlike [`snapshot_json`]) and retention can never reap it.
+///
+/// No `deletionPolicy` is set: it comes only from `extra_spec` (e.g.
+/// `json!({"deletionPolicy": "Retain"})`), otherwise the produced default (`Delete`)
+/// applies — so whether deleting the CR deletes the kopia snapshot is always the
+/// caller's explicit choice.
+pub fn snapshot_json_unlabelled(
+    ns: &str,
+    name: &str,
+    policy: &str,
+    extra_spec: serde_json::Value,
+) -> serde_json::Value {
+    merge_spec(
+        serde_json::json!({
+            "apiVersion": "kopiur.home-operations.com/v1alpha1",
+            "kind": "Snapshot",
+            "metadata": { "name": name, "namespace": ns },
+            "spec": { "policyRef": { "name": policy } }
+        }),
+        extra_spec,
+    )
+}
+
+/// `{"deletionPolicy": "Retain"}` — the `extra_spec` most manual e2e Snapshots pass
+/// to [`snapshot_json_unlabelled`] so the kopia snapshot survives CR deletion.
+pub fn retain() -> serde_json::Value {
+    serde_json::json!({ "deletionPolicy": "Retain" })
+}
+
+#[cfg(test)]
+mod tests;

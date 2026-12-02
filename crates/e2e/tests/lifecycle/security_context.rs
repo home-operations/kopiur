@@ -106,10 +106,11 @@ async fn mover_inherits_security_context_from_workload_pod() {
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json(
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
                 "e2e-inherit-backup",
                 "e2e-inherit-cfg",
-                "Retain",
+                retain(),
             )),
         )
         .await
@@ -231,7 +232,12 @@ async fn backup_mover_applies_explicit_security_and_pod_context() {
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json("e2e-scctx-backup", "e2e-scctx-cfg", "Retain")),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                "e2e-scctx-backup",
+                "e2e-scctx-cfg",
+                retain(),
+            )),
         )
         .await
         .expect("create Snapshot");

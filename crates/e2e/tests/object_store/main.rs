@@ -23,19 +23,17 @@
 use k8s_openapi::api::batch::v1::Job;
 use kube::Api;
 use kube::api::{DeleteParams, ListParams, PostParams};
-use serde::de::DeserializeOwned;
 
 use kopiur_api::{ClusterRepository, Maintenance, Repository, Restore, Snapshot, SnapshotPolicy};
+use kopiur_e2e::common::{
+    condition_field, cr, retain, snapshot_json_unlabelled, snapshot_policy_json, status_json,
+    wait_phase,
+};
 use kopiur_e2e::{E2E_NAMESPACE, Need, World, consts, default_timeout, poll_interval, wait_until};
 
 mod cluster_repository;
 mod maintenance;
 mod s3_lifecycle;
-
-/// Deserialize a CR from a JSON literal into its typed kube object.
-fn cr<T: DeserializeOwned>(v: serde_json::Value) -> T {
-    serde_json::from_value(v).expect("CR JSON deserializes into typed object")
-}
 
 /// An S3 `Repository` pointing at the in-cluster MinIO over plain HTTP.
 /// `secret` holds both `KOPIA_PASSWORD` and the `AWS_*` keys (single-secret
@@ -59,70 +57,6 @@ fn s3_repository_json(name: &str, bucket: &str, secret: &str, create: bool) -> s
             "create": { "enabled": create }
         }
     })
-}
-
-/// Poll a namespaced CR until `status.phase == want_phase`.
-async fn wait_phase<K>(api: &Api<K>, name: &str, want_phase: &str) -> anyhow::Result<()>
-where
-    K: kube::Resource + Clone + DeserializeOwned + serde::Serialize + std::fmt::Debug,
-    <K as kube::Resource>::DynamicType: Default,
-{
-    wait_until(
-        &format!("{name} phase={want_phase}"),
-        default_timeout(),
-        poll_interval(),
-        || async {
-            match api.get_opt(name).await? {
-                Some(obj) => {
-                    let v = serde_json::to_value(&obj).unwrap_or_default();
-                    let phase = v
-                        .get("status")
-                        .and_then(|s| s.get("phase"))
-                        .and_then(|p| p.as_str())
-                        .unwrap_or("");
-                    Ok((phase == want_phase).then_some(()))
-                }
-                None => Ok(None),
-            }
-        },
-    )
-    .await
-}
-
-/// Read a CR's `status` as JSON (or `null` if absent).
-async fn status_json<K>(api: &Api<K>, name: &str) -> serde_json::Value
-where
-    K: kube::Resource + Clone + DeserializeOwned + serde::Serialize + std::fmt::Debug,
-    <K as kube::Resource>::DynamicType: Default,
-{
-    match api.get_opt(name).await.ok().flatten() {
-        Some(obj) => serde_json::to_value(&obj)
-            .ok()
-            .and_then(|v| v.get("status").cloned())
-            .unwrap_or(serde_json::Value::Null),
-        None => serde_json::Value::Null,
-    }
-}
-
-/// A status condition's `status` ("True"/"False"/…) by `type`, or `None`.
-fn condition_status(status: &serde_json::Value, type_: &str) -> Option<String> {
-    condition_field(status, type_, "status")
-}
-
-/// A status condition's `reason` by `type`, or `None`. The reason is the kopia
-/// error class (`AuthFailure`/`AccessDenied`/…), so it must be machine-readable.
-fn condition_reason(status: &serde_json::Value, type_: &str) -> Option<String> {
-    condition_field(status, type_, "reason")
-}
-
-fn condition_field(status: &serde_json::Value, type_: &str, field: &str) -> Option<String> {
-    status
-        .get("conditions")
-        .and_then(|c| c.as_array())?
-        .iter()
-        .find(|c| c.get("type").and_then(|t| t.as_str()) == Some(type_))
-        .and_then(|c| c.get(field).and_then(|s| s.as_str()))
-        .map(str::to_string)
 }
 
 /// A cluster-scoped S3 `ClusterRepository` pointing at the in-cluster MinIO. Being

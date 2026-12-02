@@ -75,7 +75,12 @@ async fn stream_backup_and_restore_is_byte_identical() {
     let _ = snaps
         .create(
             &PostParams::default(),
-            &cr(snapshot_json("stream-snap", "stream-policy")),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                "stream-snap",
+                "stream-policy",
+                serde_json::json!({}),
+            )),
         )
         .await;
     wait_phase(&snaps, "stream-snap", "Succeeded")

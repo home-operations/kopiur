@@ -70,6 +70,9 @@ use k8s_openapi::api::rbac::v1::RoleBinding;
 
 use kopiur_api::{ClusterRepository, Maintenance, Restore, Snapshot, SnapshotPolicy};
 use kopiur_e2e::cli::run_cli;
+use kopiur_e2e::common::{
+    cr, retain, snapshot_json_unlabelled, snapshot_policy_json, status_json, wait_phase,
+};
 use kopiur_e2e::consts::{PROJECTION_NS, SECRET_S3_CREDS};
 use kopiur_e2e::{E2E_NAMESPACE, Need, World, default_timeout, poll_interval, wait_until};
 
@@ -83,10 +86,6 @@ mod snapshot_deletion;
 const MOVER_NAME: &str = "kopiur-mover";
 /// In-cluster MinIO endpoint (plain HTTP via `tls.disableTls`).
 const S3_ENDPOINT: &str = "minio.kopiur-e2e.svc.cluster.local:9000";
-
-fn cr<T: DeserializeOwned>(v: serde_json::Value) -> T {
-    serde_json::from_value(v).expect("CR JSON deserializes into typed object")
-}
 
 /// A cluster-scoped S3 `ClusterRepository` whose creds live in the operator
 /// namespace, opened to all namespaces. Cross-namespace credential projection is
@@ -123,29 +122,13 @@ fn s3_cluster_repository_json(name: &str, bucket: &str) -> serde_json::Value {
 /// A `SnapshotPolicy` whose `credentialProjection.enabled = project` decides whether
 /// the operator copies the repo's creds into this namespace for its backup movers.
 fn backup_config_json(ns: &str, name: &str, repo_name: &str, project: bool) -> serde_json::Value {
-    serde_json::json!({
-        "apiVersion": "kopiur.home-operations.com/v1alpha1",
-        "kind": "SnapshotPolicy",
-        "metadata": { "name": name, "namespace": ns },
-        "spec": {
-            "repository": { "kind": "ClusterRepository", "name": repo_name },
-            "sources": [ { "pvc": { "name": "e2e-src" } } ],
-            // e2e-src is a statically-provisioned (non-CSI) hostPath PVC; copyMethod
-            // now defaults to Snapshot, which would fail preflight against it.
-            "copyMethod": "Direct",
-            "retention": { "keepLatest": 5 },
-            "credentialProjection": { "enabled": project }
-        }
-    })
-}
-
-fn backup_json(ns: &str, name: &str, config: &str) -> serde_json::Value {
-    serde_json::json!({
-        "apiVersion": "kopiur.home-operations.com/v1alpha1",
-        "kind": "Snapshot",
-        "metadata": { "name": name, "namespace": ns },
-        "spec": { "policyRef": { "name": config }, "deletionPolicy": "Retain" }
-    })
+    snapshot_policy_json(
+        ns,
+        name,
+        "ClusterRepository",
+        repo_name,
+        serde_json::json!({ "credentialProjection": { "enabled": project } }),
+    )
 }
 
 /// Wait for a kopiur-managed projected credential Secret in `ns` that is
@@ -193,48 +176,6 @@ async fn assert_projected_owned_by(
     .unwrap_or_else(|e| {
         panic!("{owner_kind} {owner_name} must project a credential Secret into {ns}: {e}")
     });
-}
-
-/// Poll a namespaced CR until `status.phase == want_phase`.
-async fn wait_phase<K>(api: &Api<K>, name: &str, want_phase: &str) -> anyhow::Result<()>
-where
-    K: kube::Resource + Clone + DeserializeOwned + serde::Serialize + std::fmt::Debug,
-    <K as kube::Resource>::DynamicType: Default,
-{
-    wait_until(
-        &format!("{name} phase={want_phase}"),
-        default_timeout(),
-        poll_interval(),
-        || async {
-            match api.get_opt(name).await? {
-                Some(obj) => {
-                    let v = serde_json::to_value(&obj).unwrap_or_default();
-                    let phase = v
-                        .get("status")
-                        .and_then(|s| s.get("phase"))
-                        .and_then(|p| p.as_str())
-                        .unwrap_or("");
-                    Ok((phase == want_phase).then_some(()))
-                }
-                None => Ok(None),
-            }
-        },
-    )
-    .await
-}
-
-async fn status_json<K>(api: &Api<K>, name: &str) -> serde_json::Value
-where
-    K: kube::Resource + Clone + DeserializeOwned + serde::Serialize + std::fmt::Debug,
-    <K as kube::Resource>::DynamicType: Default,
-{
-    match api.get_opt(name).await.ok().flatten() {
-        Some(obj) => serde_json::to_value(&obj)
-            .ok()
-            .and_then(|v| v.get("status").cloned())
-            .unwrap_or(serde_json::Value::Null),
-        None => serde_json::Value::Null,
-    }
 }
 
 async fn assert_mover_rbac_minted(client: &kube::Client, ns: &str) {

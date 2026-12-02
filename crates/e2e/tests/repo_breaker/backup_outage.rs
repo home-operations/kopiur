@@ -190,9 +190,9 @@ async fn breaker_pauses_backups_during_outage_and_recovers() {
             default_timeout(),
             poll_interval(),
             || async {
-                let s = status_value(&repos.get(REPO).await?);
+                let s = status_of(&repos.get(REPO).await?);
                 Ok(
-                    (condition(&s, "BackendReachable", "status").as_deref() == Some("False"))
+                    (condition_field(&s, "BackendReachable", "status").as_deref() == Some("False"))
                         .then_some(()),
                 )
             },
@@ -216,9 +216,9 @@ async fn breaker_pauses_backups_during_outage_and_recovers() {
                         counts.failed, allowed_failed_during_trip, baseline.failed
                     ))));
                 }
-                let s = status_value(&repos.get(REPO).await?);
+                let s = status_of(&repos.get(REPO).await?);
                 let open = s.get("phase").and_then(|p| p.as_str()) == Some("Degraded")
-                    && condition(&s, "Ready", "status").as_deref() == Some("False");
+                    && condition_field(&s, "Ready", "status").as_deref() == Some("False");
                 Ok(open.then_some(Ok(())))
             },
         )
@@ -245,7 +245,7 @@ async fn breaker_pauses_backups_during_outage_and_recovers() {
             default_timeout(),
             poll_interval(),
             || async {
-                let s = status_value(&repos.get(ALERT_REPO).await?);
+                let s = status_of(&repos.get(ALERT_REPO).await?);
                 let phase = s
                     .get("phase")
                     .and_then(|p| p.as_str())
@@ -258,7 +258,7 @@ async fn breaker_pauses_backups_during_outage_and_recovers() {
                     ))));
                 }
                 Ok(
-                    (condition(&s, "BackendReachable", "status").as_deref() == Some("False"))
+                    (condition_field(&s, "BackendReachable", "status").as_deref() == Some("False"))
                         .then_some(Ok(())),
                 )
             },
@@ -291,7 +291,7 @@ async fn breaker_pauses_backups_during_outage_and_recovers() {
                 at_open.failed,
                 counts.failed
             );
-            let s = status_value(&repos.get(REPO).await?);
+            let s = status_of(&repos.get(REPO).await?);
             let phase = s.get("phase").and_then(|p| p.as_str()).unwrap_or("");
             anyhow::ensure!(
                 phase == "Degraded",
@@ -330,7 +330,7 @@ async fn breaker_pauses_backups_during_outage_and_recovers() {
         RECOVERY_TIMEOUT,
         poll_interval(),
         || async {
-            let s = status_value(&repos.get(REPO).await?);
+            let s = status_of(&repos.get(REPO).await?);
             Ok((s.get("phase").and_then(|p| p.as_str()) == Some("Ready")).then_some(()))
         },
     )
@@ -377,7 +377,7 @@ async fn breaker_pauses_backups_during_outage_and_recovers() {
     restore_outage.assert_recovered().await;
 
     // The Alert-mode repository is still Ready (it never left).
-    let alert_status = status_value(&repos.get(ALERT_REPO).await.expect("get alert repo"));
+    let alert_status = status_of(&repos.get(ALERT_REPO).await.expect("get alert repo"));
     assert_eq!(
         alert_status.get("phase").and_then(|p| p.as_str()),
         Some("Ready"),

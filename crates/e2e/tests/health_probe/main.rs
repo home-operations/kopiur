@@ -34,6 +34,7 @@ use kube::{Api, ResourceExt};
 
 use kopiur_api::{ClusterRepository, Repository, Snapshot, SnapshotPolicy};
 use kopiur_e2e::builders::{self, SeedStep};
+use kopiur_e2e::common::{condition_field, status_of};
 use kopiur_e2e::{
     E2E_NAMESPACE, Need, World, consts, default_timeout, poll_interval, wait, wait_until,
 };
@@ -84,23 +85,6 @@ fn probe_repository_json(name: &str, bucket: &str) -> serde_json::Value {
     })
 }
 
-fn status_value(repo: &Repository) -> serde_json::Value {
-    serde_json::to_value(repo)
-        .ok()
-        .and_then(|v| v.get("status").cloned())
-        .unwrap_or_default()
-}
-
-fn condition(status: &serde_json::Value, type_: &str, field: &str) -> Option<String> {
-    status
-        .get("conditions")?
-        .as_array()?
-        .iter()
-        .find(|c| c.get("type").and_then(|t| t.as_str()) == Some(type_))
-        .and_then(|c| c.get(field).and_then(|s| s.as_str()))
-        .map(str::to_string)
-}
-
 /// Delete a leftover CR of the same name and wait for it to go (reused clusters).
 async fn clear_leftover<K>(api: &Api<K>, name: &str)
 where
@@ -118,11 +102,4 @@ where
         .await
         .expect("leftover CR should delete");
     }
-}
-
-fn cluster_status_value(repo: &ClusterRepository) -> serde_json::Value {
-    serde_json::to_value(repo)
-        .ok()
-        .and_then(|v| v.get("status").cloned())
-        .unwrap_or_default()
 }

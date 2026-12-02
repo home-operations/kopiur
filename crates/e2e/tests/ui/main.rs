@@ -135,7 +135,14 @@ async fn setup() -> Option<(Client, Ui)> {
     for policy in [POLICY, OTHER_POLICY] {
         common::create_idempotent(
             &policies,
-            &common::cr(policy_json(policy)),
+            &common::cr(common::snapshot_policy_json_for_pvc(
+                E2E_NAMESPACE,
+                policy,
+                "Repository",
+                REPO,
+                consts::PVC_SRC,
+                serde_json::json!({}),
+            )),
             &format!("create SnapshotPolicy {policy}"),
         )
         .await;
@@ -145,7 +152,12 @@ async fn setup() -> Option<(Client, Ui)> {
     for (name, policy) in [(SNAPSHOT, POLICY), (OTHER_SNAPSHOT, OTHER_POLICY)] {
         common::create_idempotent(
             &snapshots,
-            &common::cr(snapshot_json(name, policy)),
+            &common::cr(common::snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                name,
+                policy,
+                serde_json::json!({}),
+            )),
             &format!("create Snapshot {name}"),
         )
         .await;
@@ -171,29 +183,4 @@ async fn setup() -> Option<(Client, Ui)> {
         });
 
     Some((client.clone(), Ui::new(client)))
-}
-
-fn policy_json(name: &str) -> serde_json::Value {
-    serde_json::json!({
-        "apiVersion": "kopiur.home-operations.com/v1alpha1",
-        "kind": "SnapshotPolicy",
-        "metadata": { "name": name, "namespace": E2E_NAMESPACE },
-        "spec": {
-            "repository": { "kind": "Repository", "name": REPO },
-            "sources": [ { "pvc": { "name": consts::PVC_SRC } } ],
-            // PVC_SRC is a statically-provisioned hostPath PVC; the default
-            // copyMethod (Snapshot) would fail preflight against it.
-            "copyMethod": "Direct",
-            "retention": { "keepLatest": 5 }
-        }
-    })
-}
-
-fn snapshot_json(name: &str, policy: &str) -> serde_json::Value {
-    serde_json::json!({
-        "apiVersion": "kopiur.home-operations.com/v1alpha1",
-        "kind": "Snapshot",
-        "metadata": { "name": name, "namespace": E2E_NAMESPACE },
-        "spec": { "policyRef": { "name": policy } }
-    })
 }

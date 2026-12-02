@@ -33,6 +33,7 @@ use kube::api::{DeleteParams, Patch, PatchParams, PostParams};
 use kube::{Api, ResourceExt};
 
 use kopiur_api::{Maintenance, Repository};
+use kopiur_e2e::common::{condition_field, status_of};
 use kopiur_e2e::{
     E2E_NAMESPACE, Need, World, blackhole_tcp_port, consts, default_timeout, poll_interval,
     wait_until,
@@ -91,23 +92,6 @@ fn repository_json(name: &str, bucket: &str, deadline_secs: Option<i64>) -> serd
         "metadata": { "name": name, "namespace": E2E_NAMESPACE },
         "spec": spec
     })
-}
-
-fn status_value<K: serde::Serialize>(obj: &K) -> serde_json::Value {
-    serde_json::to_value(obj)
-        .ok()
-        .and_then(|v| v.get("status").cloned())
-        .unwrap_or_default()
-}
-
-fn condition(status: &serde_json::Value, type_: &str, field: &str) -> Option<String> {
-    status
-        .get("conditions")?
-        .as_array()?
-        .iter()
-        .find(|c| c.get("type").and_then(|t| t.as_str()) == Some(type_))
-        .and_then(|c| c.get(field).and_then(|s| s.as_str()))
-        .map(str::to_string)
 }
 
 /// Delete a leftover CR of the same name and wait for it to go (reused clusters).
@@ -230,7 +214,7 @@ async fn deadline_kills_classify_exempt_maintenance_hold_off_and_self_heal() {
         default_timeout(),
         poll_interval(),
         || async {
-            let s = status_value(&repos.get(repo_a).await?);
+            let s = status_of(&repos.get(repo_a).await?);
             let ready = s.get("phase").and_then(|p| p.as_str()) == Some("Ready")
                 && s.get("uniqueId").and_then(|u| u.as_str()).is_some();
             Ok(ready.then_some(()))
@@ -259,7 +243,7 @@ async fn deadline_kills_classify_exempt_maintenance_hold_off_and_self_heal() {
             let Some(m) = maints.get_opt(repo_a).await? else {
                 return Ok(None);
             };
-            let s = status_value(&m);
+            let s = status_of(&m);
             let anchored = |mode: &str| {
                 s.pointer(&format!("/{mode}/lastRunAt")).is_some()
                     || s.pointer(&format!("/{mode}/lastHandledAt")).is_some()
@@ -307,11 +291,11 @@ async fn deadline_kills_classify_exempt_maintenance_hold_off_and_self_heal() {
         default_timeout(),
         poll_interval(),
         || async {
-            let s = status_value(&repos.get(repo_a).await?);
+            let s = status_of(&repos.get(repo_a).await?);
             let classified = s.get("phase").and_then(|p| p.as_str()) == Some("Degraded")
-                && condition(&s, "BackendReachable", "reason").as_deref()
+                && condition_field(&s, "BackendReachable", "reason").as_deref()
                     == Some("ProbeDeadlineExceeded")
-                && condition(&s, "Bootstrapped", "reason").as_deref()
+                && condition_field(&s, "Bootstrapped", "reason").as_deref()
                     == Some("BootstrapDeadlineExceeded");
             Ok(classified.then_some(()))
         },
@@ -320,8 +304,8 @@ async fn deadline_kills_classify_exempt_maintenance_hold_off_and_self_heal() {
     .expect(
         "#414: a deadline kill must degrade with ProbeDeadlineExceeded/BootstrapDeadlineExceeded",
     );
-    let s = status_value(&repos.get(repo_a).await.unwrap());
-    let msg = condition(&s, "BackendReachable", "message").unwrap_or_default();
+    let s = status_of(&repos.get(repo_a).await.unwrap());
+    let msg = condition_field(&s, "BackendReachable", "message").unwrap_or_default();
     assert!(
         msg.contains("activeDeadlineSeconds"),
         "#414: the alert must name the deadline and its fix, got: {msg}"
@@ -363,7 +347,7 @@ async fn deadline_kills_classify_exempt_maintenance_hold_off_and_self_heal() {
         default_timeout(),
         poll_interval(),
         || async {
-            let s = status_value(&maints.get(repo_a).await?);
+            let s = status_of(&maints.get(repo_a).await?);
             Ok(
                 (s.pointer("/manualRun/requestedAt").and_then(|v| v.as_str())
                     == Some(requested.as_str()))
@@ -386,7 +370,7 @@ async fn deadline_kills_classify_exempt_maintenance_hold_off_and_self_heal() {
         default_timeout(),
         poll_interval(),
         || async {
-            let s = status_value(&repos.get(repo_b).await?);
+            let s = status_of(&repos.get(repo_b).await?);
             let armed = s.get("phase").and_then(|p| p.as_str()) == Some("Degraded")
                 && s.pointer("/health/consecutiveProbeFailures")
                     .and_then(|v| v.as_i64())
@@ -396,13 +380,13 @@ async fn deadline_kills_classify_exempt_maintenance_hold_off_and_self_heal() {
     )
     .await
     .expect("#415: the first result-less failure must stamp the failure streak");
-    let s = status_value(&repos.get(repo_b).await.unwrap());
+    let s = status_of(&repos.get(repo_b).await.unwrap());
     assert_eq!(
-        condition(&s, "Ready", "reason").as_deref(),
+        condition_field(&s, "Ready", "reason").as_deref(),
         Some("BootstrapDeadlineExceeded"),
         "#414: a first-bootstrap deadline kill carries its own reason; status: {s}"
     );
-    let msg = condition(&s, "Ready", "message").unwrap_or_default();
+    let msg = condition_field(&s, "Ready", "message").unwrap_or_default();
     assert!(
         msg.contains("activeDeadlineSeconds"),
         "#414: the message must name the deadline and its fix: {msg}"
@@ -461,7 +445,7 @@ async fn deadline_kills_classify_exempt_maintenance_hold_off_and_self_heal() {
         default_timeout(),
         poll_interval(),
         || async {
-            let s = status_value(&maints.get(repo_a).await?);
+            let s = status_of(&maints.get(repo_a).await?);
             let done = s.pointer("/manualRun/requestedAt").and_then(|v| v.as_str())
                 == Some(requested.as_str())
                 && s.pointer("/manualRun/phase").and_then(|v| v.as_str()) == Some("Succeeded");
@@ -484,7 +468,7 @@ async fn deadline_kills_classify_exempt_maintenance_hold_off_and_self_heal() {
             Duration::from_secs(900),
             poll_interval(),
             || async {
-                let s = status_value(&repos.get(repo).await?);
+                let s = status_of(&repos.get(repo).await?);
                 Ok((s.get("phase").and_then(|p| p.as_str()) == Some("Ready")).then_some(()))
             },
         )

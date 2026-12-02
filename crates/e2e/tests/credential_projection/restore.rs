@@ -70,7 +70,12 @@ async fn projection_enables_restore_in_a_namespace_without_creds() {
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json(PROJECTION_NS, backup, cfg)),
+            &cr(snapshot_json_unlabelled(
+                PROJECTION_NS,
+                backup,
+                cfg,
+                retain(),
+            )),
         )
         .await
         .expect("create Snapshot");
@@ -235,7 +240,12 @@ async fn populator_projection_is_reaped_and_reprojected_for_a_later_claim() {
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json(PROJECTION_NS, backup, cfg)),
+            &cr(snapshot_json_unlabelled(
+                PROJECTION_NS,
+                backup,
+                cfg,
+                retain(),
+            )),
         )
         .await
         .expect("create Snapshot");

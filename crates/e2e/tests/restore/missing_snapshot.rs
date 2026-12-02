@@ -36,13 +36,21 @@ async fn restore_missing_snapshot_fail_vs_continue() {
         .expect("missing snapshotRef must fail closed");
     let s = status_json(&restores, fail_name).await;
     assert_eq!(
-        condition_reason(&s, "Resolved"),
-        "SnapshotNotFound",
+        condition_field(&s, "Resolved", "reason").as_deref(),
+        Some("SnapshotNotFound"),
         "status: {s}"
     );
     // kstatus (ADR-0005 §2): a Failed Restore is terminal → Stalled, not Ready.
-    assert_eq!(condition_status(&s, "Stalled"), "True", "status: {s}");
-    assert_eq!(condition_status(&s, "Ready"), "False", "status: {s}");
+    assert_eq!(
+        condition_field(&s, "Stalled", "status").as_deref(),
+        Some("True"),
+        "status: {s}"
+    );
+    assert_eq!(
+        condition_field(&s, "Ready", "status").as_deref(),
+        Some("False"),
+        "status: {s}"
+    );
     cleanup_restore(&restores, fail_name).await;
 
     // A policy with NO snapshots: same repo/source, fresh name → fresh identity.
@@ -80,12 +88,16 @@ async fn restore_missing_snapshot_fail_vs_continue() {
         .expect("fromPolicy with no snapshots must Continue (deploy-or-restore)");
     let s = status_json(&restores, cont_name).await;
     assert_eq!(
-        condition_reason(&s, "Resolved"),
-        "NoSnapshotContinue",
+        condition_field(&s, "Resolved", "reason").as_deref(),
+        Some("NoSnapshotContinue"),
         "status: {s}"
     );
     // kstatus: deploy-or-restore completed cleanly → Ready.
-    assert_eq!(condition_status(&s, "Ready"), "True", "status: {s}");
+    assert_eq!(
+        condition_field(&s, "Ready", "status").as_deref(),
+        Some("True"),
+        "status: {s}"
+    );
     // Deploy-or-restore must actually PROVISION the empty volume, not just mark Completed:
     // the operator-created `target.pvc` must now exist (the bug: it never was created).
     let dst = format!("{cont_name}-dst");
@@ -166,7 +178,11 @@ async fn restore_wait_timeout_waits_for_late_snapshot() {
         poll_interval(),
         || async {
             let s = status_json(&restores, name).await;
-            Ok((condition_reason(&s, "Resolved") == "WaitingForSnapshot").then_some(()))
+            Ok(
+                (condition_field(&s, "Resolved", "reason").as_deref()
+                    == Some("WaitingForSnapshot"))
+                .then_some(()),
+            )
         },
     )
     .await

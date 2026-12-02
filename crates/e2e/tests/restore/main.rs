@@ -16,11 +16,10 @@
 
 // The shared e2e helpers live in the library (`kopiur_e2e::common`).
 use kopiur_e2e::common;
+use kopiur_e2e::common::{condition_field, cr, status_json, wait_condition, wait_phase};
 
 use kube::api::{DeleteParams, Patch, PatchParams, PostParams};
 use kube::{Api, Client};
-use serde::Serialize;
-use serde::de::DeserializeOwned;
 
 use k8s_openapi::api::batch::v1::Job;
 use k8s_openapi::api::core::v1::{PersistentVolumeClaim, Pod};
@@ -39,78 +38,6 @@ mod parking;
 mod partial;
 mod recorded_identity;
 mod wait_window;
-
-/// Deserialize a CR from a JSON literal into its typed kube object.
-fn cr<T: DeserializeOwned>(v: serde_json::Value) -> T {
-    serde_json::from_value(v).expect("CR JSON deserializes into typed object")
-}
-
-/// Poll a namespaced CR until `status.phase == want_phase`.
-async fn wait_phase<K>(api: &Api<K>, name: &str, want_phase: &str) -> anyhow::Result<()>
-where
-    K: kube::Resource + Clone + DeserializeOwned + Serialize + std::fmt::Debug,
-    <K as kube::Resource>::DynamicType: Default,
-{
-    wait_until(
-        &format!("{name} phase={want_phase}"),
-        default_timeout(),
-        poll_interval(),
-        || async {
-            let Some(obj) = api.get_opt(name).await? else {
-                return Ok(None);
-            };
-            let v = serde_json::to_value(&obj).unwrap_or_default();
-            let phase = v
-                .get("status")
-                .and_then(|s| s.get("phase"))
-                .and_then(|p| p.as_str())
-                .unwrap_or("");
-            Ok((phase == want_phase).then_some(()))
-        },
-    )
-    .await
-}
-
-/// Read a CR's `status` as JSON (or `null`).
-async fn status_json<K>(api: &Api<K>, name: &str) -> serde_json::Value
-where
-    K: kube::Resource + Clone + DeserializeOwned + Serialize + std::fmt::Debug,
-    <K as kube::Resource>::DynamicType: Default,
-{
-    match api.get_opt(name).await.ok().flatten() {
-        Some(obj) => serde_json::to_value(&obj)
-            .ok()
-            .and_then(|v| v.get("status").cloned())
-            .unwrap_or(serde_json::Value::Null),
-        None => serde_json::Value::Null,
-    }
-}
-
-/// Poll a CR until its `status.conditions[type=type_].status` equals `want`.
-async fn wait_condition<K>(api: &Api<K>, name: &str, type_: &str, want: &str) -> anyhow::Result<()>
-where
-    K: kube::Resource + Clone + DeserializeOwned + Serialize + std::fmt::Debug,
-    <K as kube::Resource>::DynamicType: Default,
-{
-    wait_until(
-        &format!("{name} {type_}={want}"),
-        default_timeout(),
-        poll_interval(),
-        || async {
-            let s = status_json(api, name).await;
-            let got = s
-                .get("conditions")
-                .and_then(|c| c.as_array())
-                .and_then(|a| {
-                    a.iter()
-                        .find(|c| c.get("type").and_then(|t| t.as_str()) == Some(type_))
-                })
-                .and_then(|c| c.get("status").and_then(|v| v.as_str()));
-            Ok((got == Some(want)).then_some(()))
-        },
-    )
-    .await
-}
 
 /// Wait until the restore mover `Job` named `name` exists, returning it. The Job is
 /// created with its full pod template before the mover runs, so assertions on the
@@ -198,29 +125,6 @@ async fn ensure_seed_backup(client: &Client) {
     wait_phase(&backups, SEED_BACKUP, "Succeeded")
         .await
         .expect("seed Snapshot should reach Succeeded with a snapshot");
-}
-
-/// A condition's `reason` from a status JSON (empty if absent).
-fn condition_reason(status: &serde_json::Value, type_: &str) -> String {
-    condition_field(status, type_, "reason")
-}
-
-/// A condition's `status` (`"True"`/`"False"`) from a status JSON (empty if absent).
-fn condition_status(status: &serde_json::Value, type_: &str) -> String {
-    condition_field(status, type_, "status")
-}
-
-fn condition_field(status: &serde_json::Value, type_: &str, field: &str) -> String {
-    status
-        .get("conditions")
-        .and_then(|c| c.as_array())
-        .and_then(|a| {
-            a.iter()
-                .find(|c| c.get("type").and_then(|t| t.as_str()) == Some(type_))
-        })
-        .and_then(|c| c.get(field).and_then(|r| r.as_str()))
-        .unwrap_or_default()
-        .to_string()
 }
 
 /// A Restore referencing the seed backup, writing into a fresh target PVC, with the

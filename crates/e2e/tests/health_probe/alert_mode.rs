@@ -36,13 +36,13 @@ async fn alert_mode_probe_alerts_on_wipe_but_stays_ready_and_never_recreates() {
         default_timeout(),
         poll_interval(),
         || async {
-            let s = status_value(&repos.get(repo).await?);
+            let s = status_of(&repos.get(repo).await?);
             Ok((s.get("phase").and_then(|p| p.as_str()) == Some("Ready")).then_some(()))
         },
     )
     .await
     .expect("repository becomes Ready");
-    let original_unique_id = status_value(&repos.get(repo).await.unwrap())
+    let original_unique_id = status_of(&repos.get(repo).await.unwrap())
         .get("uniqueId")
         .and_then(|u| u.as_str())
         .map(str::to_string)
@@ -54,7 +54,7 @@ async fn alert_mode_probe_alerts_on_wipe_but_stays_ready_and_never_recreates() {
     //     code `lastProbeAt` was never written at all, because the recycle branch
     //     returned before `finalize_*` — the only writer of it.
     let read_last_probe_at = || async {
-        Ok(status_value(&repos.get(repo).await?)
+        Ok(status_of(&repos.get(repo).await?)
             .pointer("/health/lastProbeAt")
             .and_then(|v| v.as_str())
             .map(str::to_string))
@@ -97,9 +97,10 @@ async fn alert_mode_probe_alerts_on_wipe_but_stays_ready_and_never_recreates() {
         default_timeout(),
         poll_interval(),
         || async {
-            let s = status_value(&repos.get(repo).await?);
-            let vanished = condition(&s, "BackendReachable", "status").as_deref() == Some("False")
-                && condition(&s, "BackendReachable", "reason").as_deref()
+            let s = status_of(&repos.get(repo).await?);
+            let vanished = condition_field(&s, "BackendReachable", "status").as_deref()
+                == Some("False")
+                && condition_field(&s, "BackendReachable", "reason").as_deref()
                     == Some("RepositoryVanished");
             Ok(vanished.then_some(()))
         },
@@ -110,7 +111,7 @@ async fn alert_mode_probe_alerts_on_wipe_but_stays_ready_and_never_recreates() {
     // 4. The load-bearing assertions: the repository stayed Ready (backups not
     //    paused) and was NEVER recreated (same uniqueId; the backend is still empty
     //    because Part A forbids auto-create over a once-Ready repo).
-    let final_status = status_value(&repos.get(repo).await.unwrap());
+    let final_status = status_of(&repos.get(repo).await.unwrap());
     assert_eq!(
         final_status.get("phase").and_then(|p| p.as_str()),
         Some("Ready"),

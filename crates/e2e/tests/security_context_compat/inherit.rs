@@ -101,7 +101,12 @@ async fn inherit_plus_explicit_merges_with_explicit_winning_and_says_so() {
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json("e2e-scc-ovr-backup", "e2e-scc-ovr-policy")),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                "e2e-scc-ovr-backup",
+                "e2e-scc-ovr-policy",
+                retain(),
+            )),
         )
         .await
         .expect("create Snapshot");
@@ -258,9 +263,11 @@ async fn moverdefaults_uid_cannot_shadow_an_inherited_pod_level_root() {
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json(
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
                 "e2e-scc-shadow-backup",
                 "e2e-scc-shadow-policy",
+                retain(),
             )),
         )
         .await
@@ -386,7 +393,12 @@ async fn inherit_falls_back_to_the_explicit_context_when_no_pod_resolves() {
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json("e2e-scc-fb-backup", "e2e-scc-fb-policy")),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                "e2e-scc-fb-backup",
+                "e2e-scc-fb-policy",
+                retain(),
+            )),
         )
         .await
         .expect("create Snapshot");

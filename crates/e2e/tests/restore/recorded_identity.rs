@@ -151,11 +151,11 @@ async fn restore_inherits_recorded_identity_and_holds_without_it() {
         .expect("SecurityContextInherited should report True");
     let s = status_json(&restores, name).await;
     assert_eq!(
-        condition_reason(&s, "SecurityContextInherited"),
-        "RecordedApplied",
+        condition_field(&s, "SecurityContextInherited", "reason").as_deref(),
+        Some("RecordedApplied"),
         "reason: {s}"
     );
-    let msg = condition_field(&s, "SecurityContextInherited", "message");
+    let msg = condition_field(&s, "SecurityContextInherited", "message").unwrap_or_default();
     assert!(
         msg.contains(REC_BACKUP) && msg.contains("3001") && msg.contains("explicit"),
         "the True message must name the Snapshot, the recorded uid, and the \
@@ -183,11 +183,11 @@ async fn restore_inherits_recorded_identity_and_holds_without_it() {
         .expect("the Restore should hold with SecurityContextInherited=False");
     let s = status_json(&restores, hold).await;
     assert_eq!(
-        condition_reason(&s, "SecurityContextInherited"),
-        "MissingRecordedIdentity",
+        condition_field(&s, "SecurityContextInherited", "reason").as_deref(),
+        Some("MissingRecordedIdentity"),
         "reason: {s}"
     );
-    let msg = condition_field(&s, "SecurityContextInherited", "message");
+    let msg = condition_field(&s, "SecurityContextInherited", "message").unwrap_or_default();
     assert!(
         msg.contains("status.recorded"),
         "the hold message must say WHAT is missing: {msg}"
@@ -227,8 +227,8 @@ async fn restore_inherits_recorded_identity_and_holds_without_it() {
         .expect("the hold must CLEAR to True once the recorded identity is back");
     let s = status_json(&restores, hold).await;
     assert_eq!(
-        condition_reason(&s, "SecurityContextInherited"),
-        "RecordedApplied",
+        condition_field(&s, "SecurityContextInherited", "reason").as_deref(),
+        Some("RecordedApplied"),
         "the stale MissingRecordedIdentity must be replaced: {s}"
     );
     cleanup_restore(&restores, hold).await;

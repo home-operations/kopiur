@@ -107,7 +107,7 @@ async fn snapshot_deletion_survives_a_policy_deleted_first() {
         .await
         .expect("create projection-on SnapshotPolicy with onPolicyDelete: Delete");
     // deletionPolicy: Delete is what arms the cleanup finalizer — the whole point.
-    let mut backup_spec = backup_json(PROJECTION_NS, backup, cfg);
+    let mut backup_spec = snapshot_json_unlabelled(PROJECTION_NS, backup, cfg, retain());
     backup_spec["spec"]["deletionPolicy"] = serde_json::json!("Delete");
     backups
         .create(&PostParams::default(), &cr(backup_spec))

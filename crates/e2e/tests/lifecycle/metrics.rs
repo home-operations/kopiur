@@ -32,14 +32,25 @@ async fn metrics_reflect_backup_lifecycle() {
     configs
         .create(
             &PostParams::default(),
-            &cr(backup_config_json("e2e-mx-cfg", "e2e-mx-repo", "e2e-src")),
+            &cr(snapshot_policy_json(
+                E2E_NAMESPACE,
+                "e2e-mx-cfg",
+                "Repository",
+                "e2e-mx-repo",
+                serde_json::json!({}),
+            )),
         )
         .await
         .expect("create SnapshotPolicy");
     backups
         .create(
             &PostParams::default(),
-            &cr(backup_json("e2e-mx-backup", "e2e-mx-cfg", "Retain")),
+            &cr(snapshot_json_unlabelled(
+                E2E_NAMESPACE,
+                "e2e-mx-backup",
+                "e2e-mx-cfg",
+                retain(),
+            )),
         )
         .await
         .expect("create Snapshot");

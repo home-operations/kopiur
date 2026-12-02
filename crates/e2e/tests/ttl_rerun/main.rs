@@ -31,6 +31,7 @@ use serde::de::DeserializeOwned;
 
 use kopiur_api::{Maintenance, Repository, Snapshot, SnapshotPolicy};
 use kopiur_e2e::builders::{self, SeedStep};
+use kopiur_e2e::common::{cr, status_json, wait_phase};
 use kopiur_e2e::{
     E2E_NAMESPACE, Need, World, consts, default_timeout, poll_interval, wait, wait_until,
 };
@@ -38,11 +39,6 @@ use kopiur_e2e::{
 mod maintenance_jobs;
 mod repository_jobs;
 mod snapshot_jobs;
-
-/// Deserialize a CR from a JSON literal into its typed kube object.
-fn cr<T: DeserializeOwned>(v: serde_json::Value) -> T {
-    serde_json::from_value(v).expect("CR JSON deserializes into typed object")
-}
 
 /// The repository password Secret the chart-installed operator reads.
 const CREDS_SECRET: &str = "kopia-creds";
@@ -56,49 +52,6 @@ const JOB_TTL_SECONDS: i64 = 5;
 /// happened within seconds of the deletion event / reconcile poke, so this
 /// window is generous.
 const QUIET_WINDOW: Duration = Duration::from_secs(45);
-
-/// Poll a CR until `status.phase == want_phase`.
-async fn wait_phase<K>(api: &Api<K>, name: &str, want_phase: &str) -> anyhow::Result<()>
-where
-    K: kube::Resource + Clone + DeserializeOwned + serde::Serialize + std::fmt::Debug,
-    <K as kube::Resource>::DynamicType: Default,
-{
-    wait_until(
-        &format!("{name} phase={want_phase}"),
-        default_timeout(),
-        poll_interval(),
-        || async {
-            match api.get_opt(name).await? {
-                Some(obj) => {
-                    let v = serde_json::to_value(&obj).unwrap_or_default();
-                    let phase = v
-                        .get("status")
-                        .and_then(|s| s.get("phase"))
-                        .and_then(|p| p.as_str())
-                        .unwrap_or("");
-                    Ok((phase == want_phase).then_some(()))
-                }
-                None => Ok(None),
-            }
-        },
-    )
-    .await
-}
-
-/// Read a CR's `status` as JSON (or `null` if absent).
-async fn status_json<K>(api: &Api<K>, name: &str) -> serde_json::Value
-where
-    K: kube::Resource + Clone + DeserializeOwned + serde::Serialize + std::fmt::Debug,
-    <K as kube::Resource>::DynamicType: Default,
-{
-    match api.get_opt(name).await.ok().flatten() {
-        Some(obj) => serde_json::to_value(&obj)
-            .ok()
-            .and_then(|v| v.get("status").cloned())
-            .unwrap_or(serde_json::Value::Null),
-        None => serde_json::Value::Null,
-    }
-}
 
 /// Wait until the Job named `name` is GONE (the kube TTL controller reaped it).
 async fn wait_job_reaped(jobs: &Api<Job>, name: &str) {

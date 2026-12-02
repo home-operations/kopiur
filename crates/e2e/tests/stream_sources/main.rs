@@ -25,7 +25,7 @@ use kopiur_e2e::common;
 
 use common::{
     cr, drop_producer, ensure_producer, ensure_producer_labeled, ensure_repo, repository_json,
-    wait_phase,
+    snapshot_json_unlabelled, wait_phase,
 };
 use kube::api::{DeleteParams, ListParams, LogParams, PostParams};
 use kube::{Api, Client, ResourceExt};
@@ -94,14 +94,5 @@ fn stream_policy_json(
                 }
             }]
         }
-    })
-}
-
-fn snapshot_json(name: &str, policy: &str) -> serde_json::Value {
-    serde_json::json!({
-        "apiVersion": "kopiur.home-operations.com/v1alpha1",
-        "kind": "Snapshot",
-        "metadata": { "name": name, "namespace": E2E_NAMESPACE },
-        "spec": { "policyRef": { "name": policy } }
     })
 }
