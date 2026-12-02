@@ -84,8 +84,8 @@ files:
   crates/kopia/src/client/mod.rs: 3284
   crates/kopia/src/error.rs: 564
   crates/kopia/src/model.rs: 1071
-  crates/migrate/src/kopia.rs: 1560
-  crates/migrate/src/translate.rs: 659
+  crates/migrate/src/kopia.rs: 1387
+  crates/migrate/src/translate.rs: 504
   crates/migrate/src/volsync_types.rs: 518
   crates/mover/src/bootstrap.rs: 1336
   crates/mover/src/error.rs: 717
@@ -116,9 +116,8 @@ files:
   crates/ui/web/src/routes/browse.tsx: 534
   crates/ui/web/src/styles.css: 5124
   crates/webhook/src/handlers.rs: 1637
-  crates/xtask/src/docs.rs: 567
-  crates/xtask/src/phases.rs: 1321
+  crates/xtask/src/docs.rs: 556
+  crates/xtask/src/phases.rs: 1303
   crates/xtask/src/rbac.rs: 1117
-  crates/xtask/src/wiring.rs: 517
 
 inline_tests: []
