@@ -1,8 +1,5 @@
-import { ScrollText } from "lucide-react";
-
 import type { PolicyDetail, RepositorySummary } from "../../../api/types";
 import { relativeTime } from "../../../util/format";
-import { ConditionsTable } from "../../ConditionsTable";
 import { gateSeverityLamp } from "../../gates";
 import { type Lamp, healthLamp } from "../../health";
 import { parseRef } from "../../kind";
@@ -12,7 +9,8 @@ import { nodeMeaning } from "../../topology/drawer";
 import type { TopologyModel } from "../../topology/model";
 import { Chain, type ChainItem } from "../Chain";
 import { DrawerHead } from "../DrawerHead";
-import { DrawerSection, GateFindings } from "../DrawerSection";
+import { conditionsTab } from "../conditionsTab";
+import { GateFindings } from "../DrawerSection";
 import { GraphFindings, GraphRelationships } from "../GraphSections";
 import { graphContext } from "../graphFacts";
 import type { DrawerView } from "../views";
@@ -159,19 +157,7 @@ export function policyView(
             },
           ]
         : []),
-      {
-        id: "conditions",
-        label: "Conditions",
-        render: () => (
-          <DrawerSection title="Conditions" icon={ScrollText}>
-            <ConditionsTable
-              conditions={detail.conditions}
-              now={now}
-              emptyNote="No conditions yet: the operator has not reconciled this policy."
-            />
-          </DrawerSection>
-        ),
-      },
+      conditionsTab(detail.conditions, now, "policy"),
     ],
     actions: <PolicyActions row={row} />,
   };

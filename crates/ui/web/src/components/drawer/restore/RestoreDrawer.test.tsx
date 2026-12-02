@@ -208,7 +208,8 @@ describe("Restore drawer", () => {
     mountApp(OPEN);
     const region = within(await openTab("Log")).getByRole("region", { name: "Log tail" });
     expect(region).toHaveTextContent("wrote 12 files");
-    expect(region).toHaveTextContent("redacted at the server");
+    expect(within(region).getByLabelText("Last lines of the mover log")).toBeInTheDocument();
+    expect(region).toHaveTextContent("redacted by the server");
   });
 
   it("says the mover wrote no lines rather than showing an empty block", async () => {

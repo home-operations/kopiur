@@ -1,4 +1,4 @@
-import { Camera, Database, FolderTree, GitBranch, ScrollText, Sigma, Timer } from "lucide-react";
+import { Camera, Database, FolderTree, GitBranch, Sigma, Timer } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useSnapshotRetention, useSnapshots } from "../../../api/hooks";
@@ -186,20 +186,6 @@ export function LineageTab({ detail }: { detail: SnapshotDetailData }) {
         name={detail.row.name}
         namespace={detail.row.namespace}
       />
-    </DrawerSection>
-  );
-}
-
-export function LogTab({ detail }: { detail: SnapshotDetailData }) {
-  return (
-    <DrawerSection title="Log tail" icon={ScrollText}>
-      <pre className="log-tail" aria-label="Last lines of the mover log">
-        {detail.logTail.join("\n")}
-      </pre>
-      <p className="page__section-note">
-        The last lines of the mover log, with credentials redacted. The full log is in the
-        Job&apos;s pod while it exists.
-      </p>
     </DrawerSection>
   );
 }

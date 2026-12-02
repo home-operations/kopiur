@@ -1,4 +1,4 @@
-import { ScrollText, Wrench } from "lucide-react";
+import { Wrench } from "lucide-react";
 
 import type {
   PolicyRow,
@@ -8,7 +8,6 @@ import type {
 } from "../../../api/types";
 import { unknownVariant } from "../../../util/assertNever";
 import { humanBytes, relativeTime } from "../../../util/format";
-import { ConditionsTable } from "../../ConditionsTable";
 import { cardFacts } from "../../objectCard";
 import { repositoryVerdict } from "../../repository";
 import { RepositoryActions } from "../../RepositoryActions";
@@ -16,6 +15,7 @@ import { nodeMeaning } from "../../topology/drawer";
 import type { TopologyModel } from "../../topology/model";
 import { Chain, type ChainItem } from "../Chain";
 import { DrawerHead } from "../DrawerHead";
+import { conditionsTab } from "../conditionsTab";
 import { DrawerSection, GateFindings } from "../DrawerSection";
 import { GraphFindings, GraphRelationships } from "../GraphSections";
 import { graphContext } from "../graphFacts";
@@ -185,19 +185,7 @@ export function repositoryView(
             },
           ]
         : []),
-      {
-        id: "conditions",
-        label: "Conditions",
-        render: () => (
-          <DrawerSection title="Conditions" icon={ScrollText}>
-            <ConditionsTable
-              conditions={detail.conditions}
-              now={now}
-              emptyNote="No conditions yet: the operator has not reconciled this repository."
-            />
-          </DrawerSection>
-        ),
-      },
+      conditionsTab(detail.conditions, now, "repository"),
     ],
     actions: (
       <div className="drawer-actions">

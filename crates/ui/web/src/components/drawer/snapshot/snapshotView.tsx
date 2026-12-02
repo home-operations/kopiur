@@ -1,19 +1,27 @@
-import { ScrollText } from "lucide-react";
-
 import type { SnapshotDetail } from "../../../api/types";
 import { humanBytes, humanDuration, relativeTime } from "../../../util/format";
-import { ConditionsTable } from "../../ConditionsTable";
-import { Finding } from "../../Finding";
-import { healthLamp } from "../../health";
 import { parseRef } from "../../kind";
 import { durationSeconds, snapshotVerdict } from "../../snapshot";
 import { SnapshotActions } from "../../SnapshotActions";
 import { Chain, type ChainItem } from "../Chain";
 import { DrawerHead } from "../DrawerHead";
-import { DrawerSection, GateFindings } from "../DrawerSection";
+import { conditionsTab } from "../conditionsTab";
+import { GateFindings } from "../DrawerSection";
+import { FailureFinding, type RetryFix } from "../FailureFinding";
+import { LogTail } from "../LogTail";
 import type { DrawerView } from "../views";
 import { BrowseFiles } from "./BrowseFiles";
-import { LineageTab, LogTab, RetentionTab, RunTab, StorageTab } from "./SnapshotTabs";
+import { LineageTab, RetentionTab, RunTab, StorageTab } from "./SnapshotTabs";
+
+/** A failed snapshot's next step, by the operator's retry classification. */
+const SNAPSHOT_RETRY: RetryFix = {
+  yes: "A retry is likely to succeed: take the snapshot again (Snapshot now, or wait for the next scheduled run).",
+  no: "A retry will not help until the cause above is fixed.",
+};
+
+/** What an empty mover log tail means for a snapshot. */
+const SNAPSHOT_NO_LOG =
+  "The mover Job wrote no log lines. If it failed before starting, see the failure above.";
 
 /** A repository key as a chain item: a reference when it reads as one, its text otherwise. */
 function repositoryItem(key: string | null | undefined): ChainItem[] {
@@ -87,32 +95,7 @@ export function snapshotView(detail: SnapshotDetail, now: Date): DrawerView {
         findings={
           <>
             {failure !== null && failure !== undefined ? (
-              <Finding
-                title={failure.kopiaErrorClass ?? "Failure"}
-                what={failure.message ?? "The operator recorded a failure with no message."}
-                why={
-                  failure.retryRecommended === true
-                    ? "The operator marked this as worth retrying; the cause looks transient."
-                    : failure.retryRecommended === false
-                      ? "The operator marked this as not worth retrying until something changes."
-                      : undefined
-                }
-                lamp={healthLamp("failed")}
-                meta={
-                  <span className="mono">
-                    {[
-                      failure.op !== null && failure.op !== undefined
-                        ? `op ${failure.op}`
-                        : undefined,
-                      failure.exitCode !== null && failure.exitCode !== undefined
-                        ? `exit ${String(failure.exitCode)}`
-                        : undefined,
-                    ]
-                      .filter((part) => part !== undefined)
-                      .join(" · ")}
-                  </span>
-                }
-              />
+              <FailureFinding failure={failure} retryFix={SNAPSHOT_RETRY} />
             ) : null}
             <GateFindings
               gates={detail.gates}
@@ -129,22 +112,12 @@ export function snapshotView(detail: SnapshotDetail, now: Date): DrawerView {
       { id: "storage", label: "Storage", render: () => <StorageTab detail={detail} /> },
       { id: "retention", label: "Retention", render: () => <RetentionTab detail={detail} /> },
       { id: "lineage", label: "Lineage", render: () => <LineageTab detail={detail} /> },
-      ...(detail.logTail.length > 0
-        ? [{ id: "log", label: "Log", render: () => <LogTab detail={detail} /> }]
-        : []),
       {
-        id: "conditions",
-        label: "Conditions",
-        render: () => (
-          <DrawerSection title="Conditions" icon={ScrollText}>
-            <ConditionsTable
-              conditions={detail.conditions}
-              now={now}
-              emptyNote="No conditions yet: the operator has not reconciled this snapshot."
-            />
-          </DrawerSection>
-        ),
+        id: "log",
+        label: "Log",
+        render: () => <LogTail lines={detail.logTail} emptyNote={SNAPSHOT_NO_LOG} />,
       },
+      conditionsTab(detail.conditions, now, "snapshot"),
     ],
     actions: (
       <div className="drawer-actions">

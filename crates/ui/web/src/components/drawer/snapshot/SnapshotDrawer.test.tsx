@@ -25,7 +25,7 @@ describe("Snapshot drawer", () => {
       within(await drawer())
         .getAllByRole("tab")
         .map((t) => t.textContent),
-    ).toEqual(["Run", "Storage", "Retention", "Lineage", "Conditions"]);
+    ).toEqual(["Run", "Storage", "Retention", "Lineage", "Log", "Conditions"]);
   });
 
   it("chains the repository and the policy it was made through", async () => {
@@ -146,7 +146,7 @@ describe("Snapshot drawer", () => {
     expect(within(await foot()).queryByRole("link", { name: /Browse files/ })).toBeNull();
   });
 
-  it("puts the failure at the top, with the operator's retry classification", async () => {
+  it("puts the failure at the top, with the operator's retry advice on the fix plate", async () => {
     mockApi({
       [PATH]: jsonResponse(
         detail({
@@ -166,8 +166,14 @@ describe("Snapshot drawer", () => {
       name: "RepositoryUnreachable",
     });
     expect(finding).toHaveTextContent("dial tcp: i/o timeout");
-    expect(finding).toHaveTextContent(/worth retrying/);
-    expect(finding).toHaveTextContent("exit 1");
+    expect(finding.querySelector(".finding__why")).toHaveTextContent(
+      "The snapshot step of the mover Job is what failed.",
+    );
+    expect(finding.querySelector(".fix-plate")).toHaveTextContent("take the snapshot again");
+    expect(finding).toHaveTextContent("mover exit code 1");
+    expect(within(await drawer()).getByRole("region", { name: "Why it failed" })).toContainElement(
+      finding,
+    );
   });
 
   it("shows the redacted log tail the server sent, verbatim, in a tab of its own", async () => {
@@ -176,6 +182,14 @@ describe("Snapshot drawer", () => {
     expect(
       within(await openTab("Log")).getByLabelText("Last lines of the mover log"),
     ).toHaveTextContent("uploading /data");
+  });
+
+  it("keeps the Log tab when the mover wrote nothing, and says so", async () => {
+    mockApi({ [PATH]: jsonResponse(detail({ logTail: [] })) });
+    mountApp(OPEN);
+    const log = await openTab("Log");
+    expect(within(log).getByText(/wrote no log lines/)).toBeInTheDocument();
+    expect(within(log).queryByLabelText("Last lines of the mover log")).toBeNull();
   });
 
   it("says the operator wrote no conditions rather than implying health", async () => {

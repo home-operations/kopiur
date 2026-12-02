@@ -1,17 +1,24 @@
-import { ScrollText } from "lucide-react";
-
 import type { RestoreDetail } from "../../../api/types";
 import { humanBytes, humanDuration, relativeTime } from "../../../util/format";
-import { ConditionsTable } from "../../ConditionsTable";
-import { Finding } from "../../Finding";
-import { healthLamp } from "../../health";
 import { parseRef } from "../../kind";
 import { restoreVerdict } from "../../restore";
 import { Chain, type ChainItem } from "../Chain";
 import { DrawerHead } from "../DrawerHead";
-import { DrawerSection } from "../DrawerSection";
+import { conditionsTab } from "../conditionsTab";
+import { FailureFinding, type RetryFix } from "../FailureFinding";
+import { LogTail } from "../LogTail";
 import type { DrawerView } from "../views";
-import { LogTab, SourceTab, TargetTab } from "./RestoreTabs";
+import { SourceTab, TargetTab } from "./RestoreTabs";
+
+/** A failed restore's next step, by the operator's retry classification. */
+const RESTORE_RETRY: RetryFix = {
+  yes: "A retry is likely to succeed: create the restore again.",
+  no: "A retry will not help until the cause above is fixed.",
+};
+
+/** What an empty mover log tail means for a restore. */
+const RESTORE_NO_LOG =
+  "The mover Job wrote no log lines. If it failed before starting, see the failure above.";
 
 /** Seconds from start to end; `null` while it runs or when either is unwritten. */
 function tookSeconds(start: string | null | undefined, end: string | null | undefined) {
@@ -86,30 +93,7 @@ export function restoreView(detail: RestoreDetail, now: Date): DrawerView {
         statsLabel={`Restore ${row.name} at a glance`}
         findings={
           failure !== null && failure !== undefined ? (
-            <section className="drawer__region" aria-label="Why it failed">
-              <Finding
-                title={failure.kopiaErrorClass ?? "Failure"}
-                what={failure.message ?? "The operator recorded a failure with no message."}
-                why={
-                  failure.op !== null && failure.op !== undefined
-                    ? `The ${failure.op} step of the mover Job is what failed.`
-                    : undefined
-                }
-                fix={
-                  failure.retryRecommended === true
-                    ? "A retry is likely to succeed: create the restore again."
-                    : failure.retryRecommended === false
-                      ? "A retry will not help until the cause above is fixed."
-                      : undefined
-                }
-                lamp={healthLamp("failed")}
-                meta={
-                  failure.exitCode !== null && failure.exitCode !== undefined ? (
-                    <span className="mono">mover exit code {failure.exitCode}</span>
-                  ) : undefined
-                }
-              />
-            </section>
+            <FailureFinding failure={failure} retryFix={RESTORE_RETRY} />
           ) : undefined
         }
       />
@@ -118,20 +102,12 @@ export function restoreView(detail: RestoreDetail, now: Date): DrawerView {
     tabs: [
       { id: "source", label: "Source", render: () => <SourceTab detail={detail} now={now} /> },
       { id: "target", label: "Target", render: () => <TargetTab detail={detail} now={now} /> },
-      { id: "log", label: "Log", render: () => <LogTab detail={detail} /> },
       {
-        id: "conditions",
-        label: "Conditions",
-        render: () => (
-          <DrawerSection title="Conditions" icon={ScrollText}>
-            <ConditionsTable
-              conditions={detail.conditions}
-              now={now}
-              emptyNote="No conditions yet: the operator has not reconciled this restore."
-            />
-          </DrawerSection>
-        ),
+        id: "log",
+        label: "Log",
+        render: () => <LogTail lines={detail.logTail} emptyNote={RESTORE_NO_LOG} />,
       },
+      conditionsTab(detail.conditions, now, "restore"),
     ],
   };
 }
