@@ -369,36 +369,32 @@ async fn fetch_tail(
     }
 }
 
-/// Is the snapshot in a phase where no further mover pods can appear?
+/// Can a per-Snapshot mover pod still appear? `false` means `logs -f` can
+/// stop following.
+///
+/// Deliberately NOT "is the work finished?" ([`SnapshotPhase::is_terminal`]):
+/// `Deleting` is in-flight work there, but its deletion runs in a batched
+/// per-repository `snapdel-*` Job, never a per-Snapshot mover pod, so following
+/// a wedged finalizer would hang forever. Every other phase — including an
+/// unrecognized one (keep following) — is the api's answer.
 fn snapshot_terminal(snap: &Snapshot) -> bool {
     use kopiur_api::SnapshotPhase;
     match snap.status.as_ref().and_then(|s| s.phase.as_ref()) {
-        Some(SnapshotPhase::Pending | SnapshotPhase::Running) | None => false,
-        Some(
-            SnapshotPhase::Succeeded
-            | SnapshotPhase::Failed
-            | SnapshotPhase::Deleting
-            | SnapshotPhase::Discovered
-            | SnapshotPhase::Unchanged,
-        ) => true,
-        // Never declare "no more pods can appear" on a phase this build cannot
-        // read: `kubectl kopiur logs -f` keeps following instead of exiting
-        // early on a run a newer operator is still driving.
-        Some(SnapshotPhase::Unknown(_)) => false,
+        None => false,
+        // No per-Snapshot mover pod: deletes are batched (ADR-0006).
+        Some(SnapshotPhase::Deleting) => true,
+        Some(p) => p.is_terminal(),
     }
 }
 
-/// Is the restore in a phase where no further mover pods can appear?
+/// Is the restore in a phase where no further mover pods can appear? The api's
+/// [`kopiur_api::RestorePhase::is_terminal`]; no status yet is not terminal.
 fn restore_terminal(restore: &Restore) -> bool {
-    use kopiur_api::RestorePhase;
-    match restore.status.as_ref().and_then(|s| s.phase.as_ref()) {
-        Some(RestorePhase::Pending | RestorePhase::Resolving | RestorePhase::Restoring) | None => {
-            false
-        }
-        Some(RestorePhase::Completed | RestorePhase::Failed) => true,
-        // Keep following rather than exiting early — see `snapshot_terminal`.
-        Some(RestorePhase::Unknown(_)) => false,
-    }
+    restore
+        .status
+        .as_ref()
+        .and_then(|s| s.phase.as_ref())
+        .is_some_and(kopiur_api::RestorePhase::is_terminal)
 }
 
 /// One polling observation of the target CR for the background streamer:

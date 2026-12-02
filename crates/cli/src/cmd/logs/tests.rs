@@ -195,3 +195,68 @@ fn restore_gone_fallback_shows_each_claims_own_tail() {
             .contains("no logTail recorded")
     );
 }
+
+/// X-6 / OPS-3: `logs -f` stops on `Deleting` (deletes run in batched
+/// `snapdel-*` Jobs, so no per-Snapshot mover pod can appear); every other
+/// phase — `Unknown` included — is the api's `is_terminal`.
+#[test]
+fn logs_treats_deleting_as_terminal_no_mover_pods() {
+    use kopiur_api::SnapshotPhase;
+    use kopiur_api::common::PhaseLabel as _;
+    let snap = |phase: Option<&SnapshotPhase>| -> Snapshot {
+        let mut v = serde_json::json!({
+            "apiVersion": "kopiur.home-operations.com/v1alpha1",
+            "kind": "Snapshot",
+            "metadata": { "name": "s", "namespace": "billing" },
+            "spec": { "policyRef": { "name": "nightly" } },
+        });
+        if let Some(p) = phase {
+            v["status"] = serde_json::json!({ "phase": p.label() });
+        }
+        serde_json::from_value(v).unwrap()
+    };
+    assert!(snapshot_terminal(&snap(Some(&SnapshotPhase::Deleting))));
+    assert!(!snapshot_terminal(&snap(Some(&SnapshotPhase::Unknown(
+        "Quiescing".into()
+    )))));
+    assert!(!snapshot_terminal(&snap(None)));
+    for p in SnapshotPhase::ALL {
+        let expected = match p {
+            SnapshotPhase::Deleting => true,
+            other => other.is_terminal(),
+        };
+        assert_eq!(snapshot_terminal(&snap(Some(p))), expected, "{p:?}");
+    }
+}
+
+/// `restore_terminal` is the api's `RestorePhase::is_terminal`; no status is
+/// not terminal.
+#[test]
+fn restore_terminal_matches_api_is_terminal() {
+    use kopiur_api::RestorePhase;
+    use kopiur_api::common::PhaseLabel as _;
+    let restore = |phase: Option<&str>| -> Restore {
+        let mut v = serde_json::json!({
+            "apiVersion": "kopiur.home-operations.com/v1alpha1",
+            "kind": "Restore",
+            "metadata": { "name": "r", "namespace": "billing" },
+            "spec": {
+                "source": { "snapshotRef": { "name": "nightly" } },
+                "target": { "pvcRef": { "name": "existing" } },
+            },
+        });
+        if let Some(p) = phase {
+            v["status"] = serde_json::json!({ "phase": p });
+        }
+        serde_json::from_value(v).unwrap()
+    };
+    assert!(!restore_terminal(&restore(None)));
+    assert!(!restore_terminal(&restore(Some("Staging"))));
+    for p in RestorePhase::ALL {
+        assert_eq!(
+            restore_terminal(&restore(Some(p.label()))),
+            p.is_terminal(),
+            "{p:?}"
+        );
+    }
+}

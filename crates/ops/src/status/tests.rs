@@ -411,3 +411,40 @@ fn in_flight_classification_is_exhaustive() {
         "Staging".into()
     ))));
 }
+
+/// X-6 / OPS-3: in-flight is exactly `!is_terminal` for every phase
+/// (including `Deleting` and `Unknown`), and `None` is in flight.
+#[test]
+fn status_in_flight_matches_api_is_terminal_for_every_phase() {
+    use kopiur_api::common::PhaseLabel as _;
+    let unknown = SnapshotPhase::Unknown("x".into());
+    for p in SnapshotPhase::ALL.iter().chain([&unknown]) {
+        assert_eq!(snapshot_in_flight(Some(p)), !p.is_terminal(), "{p:?}");
+    }
+    let unknown = RestorePhase::Unknown("x".into());
+    for p in RestorePhase::ALL.iter().chain([&unknown]) {
+        assert_eq!(restore_in_flight(Some(p)), !p.is_terminal(), "{p:?}");
+    }
+    assert!(snapshot_in_flight(None));
+    assert!(restore_in_flight(None));
+    assert!(snapshot_in_flight(Some(&SnapshotPhase::Deleting)));
+}
+
+/// OPS-3: a Snapshot wedged in `Deleting` is in-flight work in the report.
+#[test]
+fn snapshot_in_flight_counts_deleting() {
+    let snap: Snapshot = from_yaml(
+        r#"
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Snapshot
+metadata: { name: s1, namespace: default }
+spec: { policyRef: { name: nightly } }
+status: { phase: Deleting }
+"#,
+    );
+    let inputs = StatusInputs {
+        snapshots: vec![snap],
+        ..StatusInputs::default()
+    };
+    assert_eq!(build_report(&inputs, None).in_flight.snapshots, 1);
+}

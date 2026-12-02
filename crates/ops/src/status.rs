@@ -212,34 +212,18 @@ fn condition<'a>(conditions: &'a [Condition], type_: &str) -> Option<&'a Conditi
     conditions.iter().find(|c| c.type_ == type_)
 }
 
-/// Is a Snapshot non-terminal? Exhaustive.
+/// Is a Snapshot non-terminal? The api's [`SnapshotPhase::is_terminal`] is
+/// the one definition: `Deleting` is in-flight (a wedged finalizer is work, not
+/// a finished object) and so is an unrecognized phase; no status yet (`None`)
+/// is in-flight too.
 fn snapshot_in_flight(phase: Option<&SnapshotPhase>) -> bool {
-    match phase {
-        Some(SnapshotPhase::Pending | SnapshotPhase::Running) | None => true,
-        Some(
-            SnapshotPhase::Succeeded
-            | SnapshotPhase::Failed
-            | SnapshotPhase::Deleting
-            | SnapshotPhase::Discovered
-            | SnapshotPhase::Unchanged,
-        ) => false,
-        // Counted as in-flight: an unrecognized phase is never reported as
-        // finished work, so `kubectl kopiur status` surfaces it instead of
-        // quietly dropping it from every total.
-        Some(SnapshotPhase::Unknown(_)) => true,
-    }
+    phase.is_none_or(|p| !p.is_terminal())
 }
 
-/// Is a Restore non-terminal? Exhaustive.
+/// Is a Restore non-terminal? Delegates to [`RestorePhase::is_terminal`];
+/// `None` is in-flight.
 fn restore_in_flight(phase: Option<&RestorePhase>) -> bool {
-    match phase {
-        Some(RestorePhase::Pending | RestorePhase::Resolving | RestorePhase::Restoring) | None => {
-            true
-        }
-        Some(RestorePhase::Completed | RestorePhase::Failed) => false,
-        // Counted as in-flight — see `snapshot_in_flight`.
-        Some(RestorePhase::Unknown(_)) => true,
-    }
+    phase.is_none_or(|p| !p.is_terminal())
 }
 
 /// Does this repository row match the resolved `--repository` filter?
