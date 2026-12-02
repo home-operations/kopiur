@@ -606,13 +606,9 @@ fn duplicate_row(s: &Snapshot) -> DuplicateRow {
 /// possibly-stale view). Deleting a discovered row never deletes kopia data
 /// (discovered rows are forced `deletionPolicy: Retain`). Best-effort per row.
 async fn reap_cross_namespace_duplicates(ctx: &Context, name: &str, dest_uid: &str) {
-    use std::sync::atomic::Ordering;
-    let Some(store) = ctx.snapshot_store.get() else {
+    let Some(store) = ctx.synced_snapshot_store() else {
         return;
     };
-    if !ctx.snapshot_synced.load(Ordering::Acquire) {
-        return;
-    }
     let rows: Vec<DuplicateRow> = store
         .state()
         .iter()

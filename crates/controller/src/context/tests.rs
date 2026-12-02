@@ -124,3 +124,25 @@ fn default_factory_uses_the_shared_cache_base() {
             .starts_with(kopia_env::DEFAULT_CACHE_DIR)
     );
 }
+
+// --- the synced-store gate: published AND synced, or None (fail-safe) ---
+#[test]
+fn synced_store_requires_both_published_and_flag() {
+    let cell: OnceLock<Store<kopiur_api::Snapshot>> = OnceLock::new();
+    let flag = AtomicBool::new(false);
+    assert!(stores::synced(&cell, &flag).is_none(), "unset + cold");
+    flag.store(true, Ordering::Release);
+    assert!(
+        stores::synced(&cell, &flag).is_none(),
+        "unset, even if the flag says synced"
+    );
+    flag.store(false, Ordering::Release);
+    let (store, _writer) = kube::runtime::reflector::store::<kopiur_api::Snapshot>();
+    assert!(cell.set(store).is_ok());
+    assert!(stores::synced(&cell, &flag).is_none(), "published but cold");
+    flag.store(true, Ordering::Release);
+    assert!(
+        stores::synced(&cell, &flag).is_some(),
+        "the only trustworthy case"
+    );
+}

@@ -22,7 +22,6 @@
 //! fn's doc comment names the paths that must keep the live original.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use kube::api::ListParams;
 use kube::runtime::reflector::ObjectRef;
@@ -462,10 +461,7 @@ pub(crate) async fn snapshot_children(
     label_key: &str,
     label_value: &str,
 ) -> Result<Vec<Snapshot>> {
-    let store = ctx.snapshot_store.get();
-    if read_from_store(store.is_some(), ctx.snapshot_synced.load(Ordering::Acquire))
-        && let Some(store) = store
-    {
+    if let Some(store) = ctx.synced_snapshot_store() {
         return Ok(store
             .state()
             .iter()
@@ -485,10 +481,7 @@ pub(crate) async fn snapshot_children(
 /// this to find runs it did not start (#584), and an empty answer would let it
 /// fire beside them.
 pub(crate) async fn namespace_snapshots(ctx: &Context, namespace: &str) -> Result<Vec<Snapshot>> {
-    let store = ctx.snapshot_store.get();
-    if read_from_store(store.is_some(), ctx.snapshot_synced.load(Ordering::Acquire))
-        && let Some(store) = store
-    {
+    if let Some(store) = ctx.synced_snapshot_store() {
         return Ok(store
             .state()
             .iter()

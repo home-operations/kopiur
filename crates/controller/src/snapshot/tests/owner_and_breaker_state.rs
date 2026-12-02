@@ -108,16 +108,19 @@ fn clamp_ack_pulls_future_acks_back_to_now() {
     assert_eq!(clamp_ack(None, now), None);
 }
 
-// -- breaker_stores_ready / parse_mass_deletion_ack ------------------------
+// -- breaker store gate / parse_mass_deletion_ack --------------------------
 
 #[test]
-fn breaker_stores_ready_requires_present_and_synced() {
-    // The store-unset path must behave IDENTICALLY to the not-yet-synced path:
-    // both are "can't count yet", never "nothing pending".
-    assert!(!breaker_stores_ready(false, false));
-    assert!(!breaker_stores_ready(false, true)); // unset, even if a flag says synced
-    assert!(!breaker_stores_ready(true, false)); // present but cold
-    assert!(breaker_stores_ready(true, true)); // the only trustworthy case
+fn breaker_store_gate_requires_present_and_synced() {
+    // The breaker reads its pending count through `Context::synced_snapshot_store`,
+    // whose decision is `io::read_from_store`. The store-unset path must behave
+    // IDENTICALLY to the not-yet-synced path: both are "can't count yet", never
+    // "nothing pending".
+    use crate::io::read_from_store;
+    assert!(!read_from_store(false, false));
+    assert!(!read_from_store(false, true)); // unset, even if a flag says synced
+    assert!(!read_from_store(true, false)); // present but cold
+    assert!(read_from_store(true, true)); // the only trustworthy case
 }
 
 #[test]

@@ -1,5 +1,6 @@
 use super::*;
 
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use http::StatusCode;

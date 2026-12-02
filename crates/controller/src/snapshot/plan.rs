@@ -473,17 +473,6 @@ pub fn breaker_state(
     }
 }
 
-/// Whether the mass-deletion breaker's per-repo pending count can be trusted
-/// this reconcile. **Fail-safe:** a snapshot reflector store that is unset
-/// (`store_present == false`, the `OnceLock` not yet populated at startup) OR
-/// not yet synced (`synced == false`, the initial LIST still in flight) must
-/// NOT be read as "nothing pending" — the caller requeues instead of computing
-/// a count. The two paths behave IDENTICALLY: an absent store and an unsynced
-/// store are both "we can't count yet", never "the count is zero".
-pub fn breaker_stores_ready(store_present: bool, synced: bool) -> bool {
-    store_present && synced
-}
-
 /// Parse + clock-skew-clamp the repository's raw `allow-mass-deletion`
 /// annotation for the breaker. Returns `(clamped_ack, invalid)`:
 ///

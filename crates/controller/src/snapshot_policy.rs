@@ -2409,11 +2409,7 @@ async fn list_adoption_candidates(
     ctx: &Context,
     repo_uid: &str,
 ) -> Result<Vec<crate::adoption::AdoptionCandidate>> {
-    use std::sync::atomic::Ordering;
-    let store = ctx.snapshot_store.get();
-    if io::read_from_store(store.is_some(), ctx.snapshot_synced.load(Ordering::Acquire))
-        && let Some(store) = store
-    {
+    if let Some(store) = ctx.synced_snapshot_store() {
         let rows = store.state();
         return Ok(crate::adoption::adoption_candidates(
             repo_uid,

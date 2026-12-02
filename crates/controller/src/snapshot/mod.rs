@@ -3053,10 +3053,7 @@ async fn resolve_owner_state(
     let Some(owner) = schedule_owner_ref(backup) else {
         return Ok(OwnerState::NoScheduleOwner);
     };
-    use std::sync::atomic::Ordering;
-    if let Some(store) = ctx.schedule_store.get()
-        && ctx.schedule_synced.load(Ordering::Acquire)
-    {
+    if let Some(store) = ctx.synced_schedule_store() {
         let fetched = store.get(&ObjectRef::<SnapshotSchedule>::new(&owner.name).within(namespace));
         return Ok(owner_state_from(fetched.as_deref(), owner));
     }
@@ -3070,21 +3067,19 @@ async fn resolve_owner_state(
 /// a conservative OVER-count (cascade-guarded CRs that would otherwise be
 /// excluded stay counted), so the breaker trips EARLIER, the fail-safe direction.
 pub(crate) fn schedule_owner_lookup(ctx: &Context) -> impl Fn(&Snapshot) -> OwnerState {
-    use std::sync::atomic::Ordering;
-    let synced = ctx.schedule_synced.load(Ordering::Acquire);
-    let store = ctx.schedule_store.get().cloned();
+    let store = ctx.synced_schedule_store().cloned();
     move |backup: &Snapshot| {
         let Some(owner) = schedule_owner_ref(backup) else {
             return OwnerState::NoScheduleOwner;
         };
-        match (&store, synced) {
-            (Some(store), true) => {
+        match &store {
+            Some(store) => {
                 let ns = backup.namespace().unwrap_or_default();
                 let fetched =
                     store.get(&ObjectRef::<SnapshotSchedule>::new(&owner.name).within(&ns));
                 owner_state_from(fetched.as_deref(), owner)
             }
-            _ => OwnerState::Alive,
+            None => OwnerState::Alive,
         }
     }
 }
@@ -3120,14 +3115,7 @@ pub(crate) async fn repo_mass_deletion_conditions(
     existing: &[Condition],
     generation: Option<i64>,
 ) -> Vec<Condition> {
-    use std::sync::atomic::Ordering;
-    let present = ctx.snapshot_store.get().is_some();
-    let synced = ctx.snapshot_synced.load(Ordering::Acquire);
-    let Some(store) = ctx
-        .snapshot_store
-        .get()
-        .filter(|_| breaker_stores_ready(present, synced))
-    else {
+    let Some(store) = ctx.synced_snapshot_store() else {
         return existing.to_vec();
     };
     let now = chrono::Utc::now();
@@ -3202,14 +3190,7 @@ async fn resolve_breaker(
     repo_ref: &RepositoryRef,
     repo: &ResolvedRepository,
 ) -> BreakerCompute {
-    use std::sync::atomic::Ordering;
-    let present = ctx.snapshot_store.get().is_some();
-    let synced = ctx.snapshot_synced.load(Ordering::Acquire);
-    let Some(store) = ctx
-        .snapshot_store
-        .get()
-        .filter(|_| breaker_stores_ready(present, synced))
-    else {
+    let Some(store) = ctx.synced_snapshot_store() else {
         return BreakerCompute::NotSynced;
     };
     let now = chrono::Utc::now();
@@ -3868,14 +3849,7 @@ async fn drive_batch_deletion(
     // `fire_eligible` narrow just the schedule-OWNED members while the schedule
     // store is unsynced (`schedule_synced` → IMPORTANT-3a), so an unowned
     // deletion is never blocked on the schedule store's readiness.
-    use std::sync::atomic::Ordering;
-    let present = ctx.snapshot_store.get().is_some();
-    let synced = ctx.snapshot_synced.load(Ordering::Acquire);
-    let Some(store) = ctx
-        .snapshot_store
-        .get()
-        .filter(|_| breaker_stores_ready(present, synced))
-    else {
+    let Some(store) = ctx.synced_snapshot_store() else {
         tracing::info!(backup = %name, "snapshot store not synced yet; deferring batch deletion (no destructive work)");
         return Ok(Action::requeue(Duration::from_secs(15)));
     };

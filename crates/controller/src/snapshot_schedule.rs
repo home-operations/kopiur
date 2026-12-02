@@ -2099,10 +2099,7 @@ async fn propagate_cascade_stamp(
 /// (no per-fire GET); falls back to a live `get_opt` when the store is unset or
 /// not yet synced (a cold cache must never be read as "no twin").
 async fn slot_twin(ctx: &Context, namespace: &str, name: &str) -> Result<Option<Arc<Snapshot>>> {
-    use std::sync::atomic::Ordering;
-    if let Some(store) = ctx.snapshot_store.get()
-        && ctx.snapshot_synced.load(Ordering::Acquire)
-    {
+    if let Some(store) = ctx.synced_snapshot_store() {
         return Ok(store.get(&ObjectRef::<Snapshot>::new(name).within(namespace)));
     }
     let api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), namespace);
@@ -2134,12 +2131,7 @@ async fn target_policy_refs(
     // so serving it in-process removes two LISTs. A cold store falls back to the
     // live LIST: an unset/unsynced store read as "no targets" would silently
     // skip firing (design rule R2 — live fallback, never deferral-as-empty).
-    if let Some(store) = ctx.config_store.get()
-        && io::read_from_store(
-            true,
-            ctx.config_synced.load(std::sync::atomic::Ordering::Acquire),
-        )
-    {
+    if let Some(store) = ctx.synced_config_store() {
         let state = store.state();
         return Ok(select_policy_targets(
             state.iter().map(Arc::as_ref),

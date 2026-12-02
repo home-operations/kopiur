@@ -22,6 +22,8 @@ use kube::runtime::reflector::Store;
 
 use crate::metrics::Metrics;
 
+mod stores;
+
 /// Monotonic counter giving every built client a distinct kopia config file.
 /// kopia persists the repository binding to `KOPIA_CONFIG_PATH`; concurrent
 /// reconciles connecting to *different* repositories must not share one file or
