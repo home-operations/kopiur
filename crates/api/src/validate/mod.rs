@@ -9,7 +9,7 @@
 //!
 //! ## Fail-fast vs. accumulate (see [`crate::error`])
 //!
-//! Single-rule helpers return [`ValidationResult`] (fail-fast — first problem).
+//! Single-rule helpers return [`ValidationResult`](crate::error::ValidationResult) (fail-fast — first problem).
 //! The per-CRD aggregate validators (`validate_backup_config`, …) return
 //! `Vec<ValidationError>` so a user sees every independent problem in one apply.
 //! An empty vec means valid.

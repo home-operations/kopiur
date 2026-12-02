@@ -13,7 +13,7 @@
 //! ships — so a Renovate bump moves both and this test fails loudly on semantic drift.
 //! That is the whole point: the epoch floors behind
 //! `kopiur_api::validate::validate_repository_parameters` (the private `epoch_floor_errors`
-//! in `crates/api/src/validate/repository.rs`) QUOTE kopia's error strings back to the user,
+//! in `crates/api/src/validate/repository/parameters.rs`) QUOTE kopia's error strings back to the user,
 //! and a quote nobody checks is a lie waiting to happen.
 //!
 //! What it pins against kopia 0.23.1:

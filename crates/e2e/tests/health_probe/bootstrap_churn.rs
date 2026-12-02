@@ -24,7 +24,7 @@ use super::*;
 /// Deliberately far longer than [`CHURN_WINDOW`]: a CORRECT operator legitimately
 /// creates and destroys one mover Job *per interval*, so the assertion has to
 /// separate "one Job per interval" from "a Job every few seconds". At the 30s
-/// webhook floor (`crates/api/src/validate/repository.rs`) the correct rate
+/// webhook floor (`crates/api/src/validate/repository/health.rs`) the correct rate
 /// (1/30s) and the buggy rate (~1/20s) differ by under 2x and the guard would be a
 /// coin flip. At 10m they differ by ~30x.
 const CHURN_PROBE_INTERVAL: &str = "10m";

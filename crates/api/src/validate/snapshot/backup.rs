@@ -138,6 +138,35 @@ pub fn validate_snapshot_tags(
     errs
 }
 
+/// A `Snapshot`'s `deletionPolicy` is legal for its origin (ADR §4.5).
+///
+/// `origin: discovered` forces `Retain`: `None` (defaults to `Retain`) and an
+/// explicit `Retain` pass; `Delete`/`Orphan` are rejected. `discovered`'s
+/// underlying kopia snapshot was never created by the operator, so it must
+/// never be the thing that deletes it. `adopted` is the one exception: an
+/// adopted row was deliberately re-attached to a `SnapshotPolicy` precisely so
+/// GFS retention (and any `deletionPolicy`) governs it like a produced backup —
+/// any policy is allowed. `replicated` copies are likewise operator-managed
+/// (the replication run minted the dest-side manifest AND the CR, stamping
+/// `deletionPolicy: Delete` at create), so any policy is allowed there too.
+/// `scheduled`/`manual` are unchanged (any policy).
+pub fn validate_backup_deletion_policy(
+    origin: crate::snapshot::Origin,
+    policy: Option<crate::common::DeletionPolicy>,
+) -> ValidationResult {
+    use crate::common::DeletionPolicy;
+    use crate::snapshot::Origin;
+    match origin {
+        Origin::Discovered => match policy {
+            None | Some(DeletionPolicy::Retain) => Ok(()),
+            Some(other) => Err(ValidationError::DiscoveredMustRetain {
+                got: format!("{other:?}"),
+            }),
+        },
+        Origin::Adopted | Origin::Scheduled | Origin::Manual | Origin::Replicated => Ok(()),
+    }
+}
+
 /// `origin: discovered` Snapshots carry an empty spec; a stamped cascade
 /// policy on one is meaningless (their owner is a repository, not a schedule)
 /// and forbidden, like a non-Retain deletionPolicy. `origin: adopted` is

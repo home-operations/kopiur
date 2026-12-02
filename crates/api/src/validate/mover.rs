@@ -40,7 +40,7 @@ pub fn validate_mover(mover: &MoverSpec, context: &str) -> ValidationResult {
 /// [`validate_mover`]. Shape-only for legacy `*CacheSizeMb` values (see
 /// [`crate::common::validate_cache_shape`]), so a stored repository keeps
 /// reconciling; the capacity bound on those lives in
-/// [`validate_cache_legacy_budgets`].
+/// [`validate_cache_legacy_budgets`](crate::validate::validate_cache_legacy_budgets).
 pub fn validate_repository_caches(
     mover_defaults: Option<&crate::common::MoverDefaults>,
     maintenance_mover: Option<&MoverSpec>,

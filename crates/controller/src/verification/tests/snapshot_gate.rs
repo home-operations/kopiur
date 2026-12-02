@@ -47,7 +47,7 @@ fn namespaced_repo_same_namespace_as_policy_probes_that_namespace() {
 
 #[test]
 fn namespaced_repo_cross_namespace_ref_probes_the_repos_own_namespace() {
-    // Cross-namespace RepositoryRef (crates/api/src/validate/repository.rs:11-13):
+    // Cross-namespace RepositoryRef (crates/api/src/validate/repository/refs.rs, `validate_repository_ref`):
     // a SnapshotPolicy can live in one namespace while referencing an adopted
     // Repository that lives in another. Discovered Snapshot CRs materialize in
     // the REPOSITORY's own namespace (Placement::Namespace, repository.rs:1299),
