@@ -50,7 +50,7 @@ use crate::error::{Error, Result, error_policy_for};
 use crate::io::{self, ResolvedRepository};
 use crate::jobs::{self, JobLimits, MoverJobInputs, VolumeMountSpec};
 use crate::metrics::{ReplicationKind, ReplicationRunTrigger};
-use crate::naming::short_hash;
+use crate::naming::suffixed_job_name;
 use crate::pool::slot_gate_is_false;
 use crate::replication_run::{
     ReplicationPoolGate, RunObservation, RunRequest, RunStall, heal_replication_slot_condition,
@@ -1749,17 +1749,7 @@ fn cap(d: Duration) -> Duration {
 /// Deterministic, ≤52-char, DNS-1123-safe per-slot Job name:
 /// `<cr>-srepl-<unix_slot>` (truncate+hash long names, like maintenance).
 fn snapshot_replication_job_name(cr: &str, slot: DateTime<Utc>) -> String {
-    const MAX: usize = 52;
-    let suffix = format!("-srepl-{}", slot.timestamp());
-    let budget = MAX.saturating_sub(suffix.len());
-    if cr.len() <= budget {
-        format!("{cr}{suffix}")
-    } else {
-        let hash = short_hash(cr);
-        let keep = budget.saturating_sub(hash.len() + 1);
-        let trunc: String = cr.chars().take(keep).collect();
-        format!("{trunc}-{hash}{suffix}")
-    }
+    suffixed_job_name(cr, &format!("-srepl-{}", slot.timestamp()))
 }
 
 // --- status writer ------------------------------------------------------------

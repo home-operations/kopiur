@@ -52,7 +52,7 @@ use crate::consts::{
 use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::metrics::{ReplicationKind, ReplicationRunOutcome, ReplicationRunTrigger};
-use crate::naming::short_hash;
+use crate::naming::suffixed_job_name;
 use crate::pool::slot_gate_is_false;
 use crate::snapshot::job_terminal_state;
 
@@ -182,17 +182,8 @@ pub fn manual_replication_job_name(
     cr: &str,
     requested: DateTime<Utc>,
 ) -> String {
-    const MAX: usize = 52;
     let suffix = format!("-{}-{}", strings(kind).manual_token, requested.timestamp());
-    let budget = MAX.saturating_sub(suffix.len());
-    if cr.len() <= budget {
-        format!("{cr}{suffix}")
-    } else {
-        let hash = short_hash(cr); // 8 hex chars
-        let keep = budget.saturating_sub(hash.len() + 1); // room for "-<hash>"
-        let head: String = cr.chars().take(keep).collect();
-        format!("{head}-{hash}{suffix}")
-    }
+    suffixed_job_name(cr, &suffix)
 }
 
 /// `status.manualRun` for a request in one phase. Terminal phases stamp

@@ -45,6 +45,27 @@ pub fn capped_job_name(full: &str) -> String {
     )
 }
 
+/// Deterministic, ≤52-byte, DNS-1123-safe slot/run Job name: `<stem><suffix>`,
+/// or — when that would overflow — the stem truncated with `-<short_hash(stem)>`
+/// before the WHOLE `suffix` (so truncation never merges two slots or modes).
+///
+/// The cap is **52, not 63**: the other 11 bytes of the 63-byte `job-name` label
+/// budget are reserved for the `-<5-char>` pod-name suffix the Job controller
+/// appends. The one home for the replication (`-repl-`/`-srepl-`/manual),
+/// maintenance (`-q-`/`-f-`/`-mq-`/`-mf-`) and verify (`-vfy-…`) names — these
+/// are LOOKUP KEYS for in-flight Jobs, so the output must never change.
+pub fn suffixed_job_name(stem: &str, suffix: &str) -> String {
+    const SLOT_JOB_NAME_MAX: usize = 52;
+    let budget = SLOT_JOB_NAME_MAX.saturating_sub(suffix.len());
+    if stem.len() <= budget {
+        return format!("{stem}{suffix}");
+    }
+    let hash = short_hash(stem); // 8 hex chars
+    let keep = budget.saturating_sub(hash.len() + 1); // room for "-<hash>"
+    let head: String = stem.chars().take(keep).collect();
+    format!("{head}-{hash}{suffix}")
+}
+
 /// The name a Job that is looked up by name had under the previous scheme, when
 /// it differs from the `current` one: `Some(legacy)` means "check for an
 /// in-flight Job called `legacy` before creating `current`" (#547 upgrade path).

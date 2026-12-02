@@ -43,7 +43,7 @@ use crate::context::Context;
 use crate::error::{Error, Result, error_policy_for};
 use crate::io;
 use crate::jobs::{self, JobLimits, MoverJobInputs, VolumeMountSpec};
-use crate::naming::short_hash;
+use crate::naming::suffixed_job_name;
 use crate::snapshot::{backend_to_repository_connect, job_terminal_state};
 use crate::snapshot_schedule::{next_fire, parse_go_duration};
 
@@ -735,21 +735,11 @@ async fn handle_manual_run(
 /// with distinct `mq`/`mf` tokens, so a manual run at second X can never
 /// collide with a cron slot at second X.
 fn manual_job_name(cr: &str, mode: kopiur_api::ManualRunMode, requested: DateTime<Utc>) -> String {
-    const MAX: usize = 52;
     let m = match mode {
         kopiur_api::ManualRunMode::Quick => "mq",
         kopiur_api::ManualRunMode::Full => "mf",
     };
-    let suffix = format!("-{m}-{}", requested.timestamp());
-    let budget = MAX.saturating_sub(suffix.len());
-    if cr.len() <= budget {
-        format!("{cr}{suffix}")
-    } else {
-        let hash = short_hash(cr); // 8 hex chars
-        let keep = budget.saturating_sub(hash.len() + 1); // room for "-<hash>"
-        let head: String = cr.chars().take(keep).collect();
-        format!("{head}-{hash}{suffix}")
-    }
+    suffixed_job_name(cr, &format!("-{m}-{}", requested.timestamp()))
 }
 
 /// The mover `MaintenanceOp` for one run of `maint`: the lease parameters the
@@ -1238,21 +1228,11 @@ fn cap(d: Duration) -> Duration {
 /// hash when the full name would overflow (the Job name is copied into the
 /// 63-char `job-name` label and the Job controller suffixes pod names).
 fn maintenance_job_name(cr: &str, mode: MaintenanceMode, slot: DateTime<Utc>) -> String {
-    const MAX: usize = 52;
     let m = match mode {
         MaintenanceMode::Quick => "q",
         MaintenanceMode::Full => "f",
     };
-    let suffix = format!("-{m}-{}", slot.timestamp());
-    let budget = MAX.saturating_sub(suffix.len());
-    if cr.len() <= budget {
-        format!("{cr}{suffix}")
-    } else {
-        let hash = short_hash(cr); // 8 hex chars
-        let keep = budget.saturating_sub(hash.len() + 1); // room for "-<hash>"
-        let trunc: String = cr.chars().take(keep).collect();
-        format!("{trunc}-{hash}{suffix}")
-    }
+    suffixed_job_name(cr, &format!("-{m}-{}", slot.timestamp()))
 }
 
 /// Whether any non-terminal maintenance Job is owned by this `Maintenance` CR

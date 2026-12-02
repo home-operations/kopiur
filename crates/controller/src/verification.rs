@@ -41,7 +41,7 @@ use crate::io::{self, ResolvedRepository};
 use crate::jobs::{
     self, CacheVolume, DEEP_SCRATCH_PATH, JobLimits, MoverJobInputs, VolumeMountSpec,
 };
-use crate::naming::short_hash;
+use crate::naming::{short_hash, suffixed_job_name};
 use crate::snapshot::{backend_to_repository_connect, job_terminal_state};
 use crate::snapshot_schedule::{next_fire, parse_go_duration};
 
@@ -615,7 +615,7 @@ fn idle_requeue(
 /// found by name across an upgrade (slot continuity — a renamed slot would
 /// double-spawn).
 ///
-/// `MAX` is **52, not 63**: the remaining 11 bytes of the 63-byte label budget
+/// The cap is **52, not 63**: the remaining 11 bytes of the 63-byte label budget
 /// are reserved for the `-<5-char>` pod-name suffix Kubernetes appends.
 ///
 /// Worst case (both tags present) the suffix is 38 bytes —
@@ -634,7 +634,6 @@ fn verify_job_name(
     repo6: Option<&str>,
     member_tag: Option<&str>,
 ) -> String {
-    const MAX: usize = 52;
     let repo_seg = repo6.map(|r6| format!("-{r6}")).unwrap_or_default();
     let member_seg = member_tag.map(|m6| format!("-m{m6}")).unwrap_or_default();
     let suffix = format!(
@@ -642,15 +641,7 @@ fn verify_job_name(
         tier.tag(),
         slot.timestamp()
     );
-    let budget = MAX.saturating_sub(suffix.len());
-    if policy.len() <= budget {
-        format!("{policy}{suffix}")
-    } else {
-        let hash = short_hash(policy);
-        let keep = budget.saturating_sub(hash.len() + 1);
-        let trunc: String = policy.chars().take(keep).collect();
-        format!("{trunc}-{hash}{suffix}")
-    }
+    suffixed_job_name(policy, &suffix)
 }
 
 /// One repository's verify-scheduling inputs, prepared by the `SnapshotPolicy`

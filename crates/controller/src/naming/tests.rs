@@ -190,3 +190,36 @@ fn repo_tag6_is_pinned_stable_and_label_safe() {
         "distinct repos stay distinct"
     );
 }
+
+// --- suffixed_job_name (the one ≤52 slot/run Job-name scheme) ------------
+
+#[test]
+fn suffixed_job_name_golden() {
+    // Short stem: passthrough.
+    assert_eq!(
+        suffixed_job_name("offsite", "-repl-1767225600"),
+        "offsite-repl-1767225600"
+    );
+    // Stem exactly at budget (52 - 16-byte suffix = 36): still passthrough.
+    let at_budget = "a".repeat(36);
+    let n = suffixed_job_name(&at_budget, "-repl-1767225600");
+    assert_eq!(n, format!("{at_budget}-repl-1767225600"));
+    assert_eq!(n.len(), 52);
+    // One byte over budget: truncated + hashed, total still ≤ 52.
+    let over = "a".repeat(37);
+    let n = suffixed_job_name(&over, "-repl-1767225600");
+    assert_eq!(
+        n,
+        format!("{}-{}-repl-1767225600", "a".repeat(27), short_hash(&over))
+    );
+    assert_eq!(n.len(), 52);
+    // A 60-char stem: the literal pins the FNV-1a hash + truncation (these names
+    // are lookup keys for in-flight Jobs — any change double-spawns a slot).
+    let long = "x".repeat(60);
+    let n = suffixed_job_name(&long, "-srepl-1767225600");
+    assert_eq!(n, "xxxxxxxxxxxxxxxxxxxxxxxxxx-2cf0af95-srepl-1767225600");
+    assert!(n.len() <= 52, "{} chars", n.len());
+    // The suffix is appended WHOLE even when the budget is exhausted.
+    let n = suffixed_job_name("pg", &format!("-{}", "9".repeat(60)));
+    assert!(n.ends_with(&"9".repeat(60)));
+}
