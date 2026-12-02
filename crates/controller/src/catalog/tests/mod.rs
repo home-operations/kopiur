@@ -1,5 +1,26 @@
 use super::*;
 
+// The parent module's dependencies (and its now submodule-private helpers),
+// which `use super::*` reached before the split into per-responsibility
+// submodules.
+use std::collections::{BTreeMap, BTreeSet};
+
+use chrono::{DateTime, Utc};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
+
+use kopiur_api::cluster_repository::AllowedNamespaces;
+use kopiur_api::common::{CatalogBounds, CatalogRetain, ForeignSnapshots};
+use kopiur_api::{HostClass, Snapshot, classify_hostname};
+use kopiur_kopia::{SnapshotListEntry, SnapshotSource};
+use kopiur_mover::bootstrap::BootstrapResult;
+
+use crate::consts::{ORIGIN_LABEL, REPOSITORY_UID_LABEL, SNAPSHOT_ID_LABEL};
+use crate::error::Error;
+
+use super::coverage::partial_remedy;
+use super::expiry::{ExpiryDelete, ExpiryTally, classify_expiry_delete};
+use super::materialize::{discovered_snapshot, entry_description};
+
 use kopiur_kopia::SnapshotStats;
 
 fn entry(id: &str, identity: (&str, &str, &str), end: DateTime<Utc>) -> SnapshotListEntry {

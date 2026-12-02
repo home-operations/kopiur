@@ -8,7 +8,7 @@ use crate::repository::catalog_scan::unplaced_warning_message;
 
 // Placement decision tests (`allowed_namespace_is_used_directly`,
 // `disallowed_namespace_falls_back`, `disallowed_and_no_fallback_yields_none`)
-// migrated to `catalog.rs`'s decision-table tests over
+// migrated to the `catalog` module's decision-table tests over
 // `catalog::decide_cluster_placement` (M4: the pre-M4 `placement_namespace` this
 // module defined is now folded into that shared, identity-aware decision fn).
 

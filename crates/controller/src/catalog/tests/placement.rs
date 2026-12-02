@@ -109,7 +109,7 @@ fn namespace_placement_ignores_out_of_window_foreign_suffixed_rows_and_skips_hos
 }
 
 // --- decide_cluster_placement / decide_namespace_placement: decision table ---
-// Row numbers refer to the table in the M4 design doc / catalog.rs module doc.
+// Row numbers refer to the table in the M4 design doc / catalog module doc.
 
 #[test]
 fn row1_bare_ns_allowed_places_into_the_candidate_namespace() {

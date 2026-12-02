@@ -125,11 +125,11 @@ allow:
   - path: "*.catalog.periodicRefresh"
     reason: >-
       Consumed by CatalogBounds::periodic_refresh_enabled
-      (api/src/common/cache.rs), called from controller/src/catalog.rs.
+      (api/src/common/cache.rs), called from controller/src/catalog/cadence.rs.
   - path: "*.catalog.refreshInterval"
     reason: >-
       Consumed by CatalogBounds::effective_refresh_interval
-      (api/src/common/cache.rs), called from controller/src/catalog.rs.
+      (api/src/common/cache.rs), called from controller/src/catalog/cadence.rs.
   - path: SnapshotPolicy.spec.deletion.onPolicyDelete
     reason: >-
       Consumed by kopiur_api::snapshot_policy::effective_on_policy_delete,
