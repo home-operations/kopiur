@@ -268,6 +268,14 @@ pub fn spawn_sweep(
 /// Meter and log one successful pass: the per-kind delete counters, the
 /// leak-backstop log lines, and the two live-population gauges.
 fn record_sweep_outcome(metrics: &Metrics, outcome: &SweepOutcome) {
+    record_orphan_deletes(metrics, outcome);
+    record_creds_reaps(metrics, outcome);
+    log_leak_backstops(outcome);
+    set_live_gauges(metrics, outcome);
+}
+
+/// The swept work-spec ConfigMaps and legacy per-run credential copies.
+fn record_orphan_deletes(metrics: &Metrics, outcome: &SweepOutcome) {
     if outcome.work_spec_cms > 0 {
         metrics.inc_work_spec_cms_swept(outcome.work_spec_cms as u64);
         tracing::info!(
@@ -282,6 +290,10 @@ fn record_sweep_outcome(metrics: &Metrics, outcome: &SweepOutcome) {
             "swept legacy per-run projected credential Secrets"
         );
     }
+}
+
+/// The reaped stable credential copies of finished Snapshots and idle Restores.
+fn record_creds_reaps(metrics: &Metrics, outcome: &SweepOutcome) {
     if outcome.terminal_creds_secrets > 0 {
         metrics.inc_creds_secrets_reaped("sweep", outcome.terminal_creds_secrets as u64);
         tracing::info!(
@@ -296,6 +308,10 @@ fn record_sweep_outcome(metrics: &Metrics, outcome: &SweepOutcome) {
             "deleted projected credential Secrets of idle Restores"
         );
     }
+}
+
+/// The log-only leak backstops (batch delete Jobs, shared group snapshots).
+fn log_leak_backstops(outcome: &SweepOutcome) {
     // Leak backstop only — NOT metered (the dispatcher owns the
     // batch-Job outcome counter; a second increment here would
     // double-count). Log so a persistent leak is still visible.
@@ -314,6 +330,10 @@ fn record_sweep_outcome(metrics: &Metrics, outcome: &SweepOutcome) {
             "swept leaked shared VolumeGroupSnapshots (no live Snapshot referenced them)"
         );
     }
+}
+
+/// The live-population gauges, net of this pass's deletes.
+fn set_live_gauges(metrics: &Metrics, outcome: &SweepOutcome) {
     metrics.set_group_snapshots_live(
         outcome
             .group_snapshots_live

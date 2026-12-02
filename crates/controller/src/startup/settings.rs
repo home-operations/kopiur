@@ -11,6 +11,12 @@ use crate::context::KopiaClientFactory;
 /// see no change.
 pub(super) fn log_resolved_config(config: &config::ControllerConfig) {
     tracing::info!(watch_scope = ?config.watch_scope, "install scope configured");
+    log_mover_config(config);
+    tracing::info!(operator_namespace = ?config.operator_namespace, "operator namespace configured");
+}
+
+/// The mover half of [`log_resolved_config`]: image, ServiceAccount, and role.
+fn log_mover_config(config: &config::ControllerConfig) {
     tracing::info!(mover_image = %config.mover_image, "mover image configured");
     tracing::info!(mover_service_account = ?config.mover_service_account, "mover SA configured");
     tracing::info!(
@@ -18,7 +24,6 @@ pub(super) fn log_resolved_config(config: &config::ControllerConfig) {
         mover_role_kind = %config.mover_role_kind.as_str(),
         "mover role configured"
     );
-    tracing::info!(operator_namespace = ?config.operator_namespace, "operator namespace configured");
 }
 
 /// The writable base for the controller's in-process kopia cache/logs/config

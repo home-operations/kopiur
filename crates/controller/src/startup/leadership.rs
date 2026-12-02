@@ -71,13 +71,22 @@ pub(super) async fn supervise(
             supervise_leading(controllers, http_srv, held, election_client, metrics).await
         }
         None => {
-            tokio::select! {
-                _ = controllers => tracing::warn!("all controllers exited"),
-                r = http_srv => tracing::warn!(?r, "http server exited"),
-                _ = shutdown_signal() => tracing::info!("shutdown signal received"),
-            }
+            supervise_unelected(controllers, http_srv).await;
             Ok(())
         }
+    }
+}
+
+/// Without election (disabled or degraded): run until the controllers or the
+/// HTTP server exit, or shutdown is signalled. Nothing to release.
+async fn supervise_unelected(
+    controllers: impl Future<Output = ()>,
+    http_srv: JoinHandle<anyhow::Result<()>>,
+) {
+    tokio::select! {
+        _ = controllers => log_controllers_exited(),
+        r = http_srv => log_http_server_exited(&r),
+        _ = shutdown_signal() => log_shutdown_signal(),
     }
 }
 
@@ -101,16 +110,11 @@ async fn supervise_leading(
 
     loop {
         let joined = tokio::select! {
-            _ = &mut controllers => { tracing::warn!("all controllers exited"); break; }
-            r = &mut http_srv => { tracing::warn!(?r, "http server exited"); break; }
+            _ = &mut controllers => { log_controllers_exited(); break; }
+            r = &mut http_srv => { log_http_server_exited(&r); break; }
             joined = &mut renewal => joined,
             _ = shutdown_signal() => {
-                // Graceful shutdown while leading: release the Lease so
-                // the successor claims it immediately, instead of every
-                // rolling upgrade stalling reconciliation for the full
-                // lease duration while the dead holder's Lease ages out.
-                tracing::info!("shutdown signal received; releasing leader lease");
-                leader::release(election_client, &le, &id).await;
+                release_on_shutdown(election_client, &le, &id).await;
                 break;
             }
         };
@@ -118,6 +122,29 @@ async fn supervise_leading(
         renewal = recover_or_exit(lost, election_client, &le, &id, metrics).await?;
     }
     Ok(())
+}
+
+/// One of the two terminal exits: every controller stream ended.
+fn log_controllers_exited() {
+    tracing::warn!("all controllers exited");
+}
+
+/// One of the two terminal exits: the probes/metrics HTTP server ended.
+fn log_http_server_exited(r: &Result<anyhow::Result<()>, tokio::task::JoinError>) {
+    tracing::warn!(?r, "http server exited");
+}
+
+/// Shutdown without a Lease to release.
+fn log_shutdown_signal() {
+    tracing::info!("shutdown signal received");
+}
+
+/// Graceful shutdown while leading: release the Lease so the successor claims
+/// it immediately, instead of every rolling upgrade stalling reconciliation for
+/// the full lease duration while the dead holder's Lease ages out.
+async fn release_on_shutdown(election_client: &Client, le: &config::LeaderElection, id: &str) {
+    tracing::info!("shutdown signal received; releasing leader lease");
+    leader::release(election_client, le, id).await;
 }
 
 /// Decide what a lost Lease means: `Err` (exit to re-elect) unless the loss
