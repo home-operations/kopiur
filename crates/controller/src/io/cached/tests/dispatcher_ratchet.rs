@@ -21,7 +21,10 @@ const GATED_DISPATCHERS: &[&str] = &[
     // Retention prunes + verification (`verification::verify_step` is only
     // ever driven over this module's ready subset, which `readiness` computes).
     "snapshot_policy/readiness.rs",
-    // Seeding a repository FROM another repository.
+    // Seeding a repository FROM another repository. `arm_seed` (the seed's
+    // dispatch decision) and its gate call are in the same file; the seeding
+    // Job itself is the bootstrap Job (`repository/bootstrap/launch_job.rs`),
+    // so there is no separate builder to pair here in `GATED_VIA`.
     "repo_seed/arm.rs",
 ];
 
