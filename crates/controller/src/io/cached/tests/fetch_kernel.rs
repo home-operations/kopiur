@@ -120,3 +120,48 @@ async fn fetch_cluster_repository_unset_store_falls_through_live() {
     assert!(got.is_none());
     assert_eq!(log.lock().unwrap().len(), 1, "unset store must read live");
 }
+
+#[tokio::test]
+async fn fetch_cached_generic_kernel_hits_synced_store_and_live_confirms_otherwise() {
+    use std::sync::atomic::AtomicBool;
+    let (store, mut writer) = kube::runtime::reflector::store::<Repository>();
+    writer.apply_watcher_event(&watcher::Event::Apply(repository("team-a", "nas", None)));
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let client = logging_client(log.clone(), StatusCode::NOT_FOUND, not_found_body());
+    let api = || Api::<Repository>::namespaced(client.clone(), "team-a");
+    let oref = || ObjectRef::new("nas").within("team-a");
+
+    // Published + synced: a hit, no HTTP.
+    let synced = AtomicBool::new(true);
+    let got = fetch_cached(Some(&store), &synced, oref(), api())
+        .await
+        .unwrap();
+    assert_eq!(got.expect("hit").name_any(), "nas");
+    assert!(log.lock().unwrap().is_empty());
+
+    // Published but not synced: live, even though the row is there.
+    let cold = AtomicBool::new(false);
+    assert!(
+        fetch_cached(Some(&store), &cold, oref(), api())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    // Unpublished store: live.
+    assert!(
+        fetch_cached(None, &synced, oref(), api())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    // Synced miss: live-confirmed.
+    let miss = ObjectRef::new("gone").within("team-a");
+    assert!(
+        fetch_cached(Some(&store), &synced, miss, api())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(log.lock().unwrap().len(), 3, "every non-hit reads live");
+    drop(writer);
+}

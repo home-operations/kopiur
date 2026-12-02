@@ -32,21 +32,16 @@ use kopiur_api::common::RepositoryRef;
 use kopiur_api::{ClusterRepository, Repository, Snapshot, SnapshotPolicy};
 
 use crate::context::Context;
+
+mod kernel;
 use crate::error::{Error, Result};
+pub(crate) use kernel::fetch_cached;
+pub use kernel::read_from_store;
 
 use super::repo::{
     RepoLookup, ResolvedRepository, repo_lookup, resolve_backend_ca, resolved_from_cluster,
     resolved_from_namespaced,
 };
-
-/// **Pure.** Whether a point read may consult the reflector store at all:
-/// only when the store handle is `present` (published by `spawn_all`) AND its
-/// reconcile-driven `synced` flag has flipped. Everything else — and every
-/// store MISS even when this returns `true` — goes to the live API (R1: a
-/// stale negative must be impossible).
-pub fn read_from_store(present: bool, synced: bool) -> bool {
-    present && synced
-}
 
 /// Point-read a namespaced [`Repository`]: reflector-store hit when the store
 /// is published+synced, live `get_opt` on miss/cold (R1 — never a stale
@@ -56,14 +51,9 @@ pub async fn fetch_repository(
     namespace: &str,
     name: &str,
 ) -> Result<Option<Arc<Repository>>> {
-    let store = ctx.repo_store.get();
-    if read_from_store(store.is_some(), ctx.repo_synced.load(Ordering::Acquire))
-        && let Some(hit) = store.and_then(|s| s.get(&ObjectRef::new(name).within(namespace)))
-    {
-        return Ok(Some(hit));
-    }
-    let api: Api<Repository> = Api::namespaced(ctx.client.clone(), namespace);
-    Ok(api.get_opt(name).await?.map(Arc::new))
+    let api = Api::namespaced(ctx.client.clone(), namespace);
+    let oref = ObjectRef::new(name).within(namespace);
+    fetch_cached(ctx.repo_store.get(), &ctx.repo_synced, oref, api).await
 }
 
 /// Point-read a cluster-scoped [`ClusterRepository`] — same R1 contract as
@@ -74,14 +64,14 @@ pub async fn fetch_cluster_repository(
     ctx: &Context,
     name: &str,
 ) -> Result<Option<Arc<ClusterRepository>>> {
-    let store = ctx.crepo_store.get();
-    if read_from_store(store.is_some(), ctx.crepo_synced.load(Ordering::Acquire))
-        && let Some(hit) = store.and_then(|s| s.get(&ObjectRef::new(name)))
-    {
-        return Ok(Some(hit));
-    }
-    let api: Api<ClusterRepository> = Api::all(ctx.client.clone());
-    Ok(api.get_opt(name).await?.map(Arc::new))
+    let api = Api::all(ctx.client.clone());
+    fetch_cached(
+        ctx.crepo_store.get(),
+        &ctx.crepo_synced,
+        ObjectRef::new(name),
+        api,
+    )
+    .await
 }
 
 /// Point-read a [`SnapshotPolicy`] — same R1 contract as [`fetch_repository`].
@@ -90,14 +80,9 @@ pub async fn fetch_policy(
     namespace: &str,
     name: &str,
 ) -> Result<Option<Arc<SnapshotPolicy>>> {
-    let store = ctx.config_store.get();
-    if read_from_store(store.is_some(), ctx.config_synced.load(Ordering::Acquire))
-        && let Some(hit) = store.and_then(|s| s.get(&ObjectRef::new(name).within(namespace)))
-    {
-        return Ok(Some(hit));
-    }
-    let api: Api<SnapshotPolicy> = Api::namespaced(ctx.client.clone(), namespace);
-    Ok(api.get_opt(name).await?.map(Arc::new))
+    let api = Api::namespaced(ctx.client.clone(), namespace);
+    let oref = ObjectRef::new(name).within(namespace);
+    fetch_cached(ctx.config_store.get(), &ctx.config_synced, oref, api).await
 }
 
 /// Store-backed variant of [`super::resolve_repository_ref`] for the
