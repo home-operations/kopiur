@@ -52,6 +52,8 @@ $ kubectl get snapshots -n billing \
     --sort-by=.status.timing.startTime
 ```
 
+Pinning a snapshot makes kopia give it a new manifest id. When the recorded id is gone, the mover finds the current id from the snapshot's source path and start time. It does this **only** when the Snapshot recorded a valid `status.timing.startTime`. Without one, the only other match at that path could be a newer backup, so the restore fails with not-found and does not switch to a different snapshot.
+
 ### `fromPolicy` — resolve via a SnapshotPolicy's identity
 
 Restore the latest snapshot for a `SnapshotPolicy`'s identity, or one at an offset or a point in time. This works **even when no `Snapshot` CR exists yet**. It is what powers deploy-or-restore (see below) and point-in-time rollback. See [example 14](/examples/#example-14--point-in-time--offset-restore) and [scenario 07](/scenarios/point-in-time-rollback/). The default is `onMissingSnapshot: Continue`.

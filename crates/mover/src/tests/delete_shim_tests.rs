@@ -268,3 +268,101 @@ async fn delete_batch_non_retryable_bulk_failure_falls_back_per_id() {
         ]
     );
 }
+
+// --- MOV-1: the one gated heal step, `live_id_for_heal` ----------------------
+
+use super::restore_selection::{HEAL_START, heal_shim};
+
+/// Whether the shim saw a `snapshot list` (the heal's re-resolution call).
+fn listed(log: &std::path::Path) -> bool {
+    invocations(log)
+        .iter()
+        .any(|l| l.starts_with("snapshot list"))
+}
+
+#[tokio::test]
+async fn live_id_for_heal_require_start_time_refuses_path_only_match() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("argv.log");
+    let s = heal_shim(&log);
+    // The listing holds exactly ONE other snapshot at the path, so the
+    // matcher's path-only fallback WOULD pick it — the gate must not let it.
+    let healed = live_id_for_heal(
+        &s.client(),
+        &anchor_without_start_time("/pvc/db"),
+        "stale-id",
+        "test",
+    )
+    .await;
+    assert_eq!(healed, None);
+    assert!(!listed(&log), "a closed gate never re-lists");
+}
+
+#[tokio::test]
+async fn live_id_for_heal_unparseable_start_time_is_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("argv.log");
+    let s = heal_shim(&log);
+    let healed = live_id_for_heal(
+        &s.client(),
+        &anchor_with_start_time("/pvc/db", "not-a-timestamp"),
+        "stale-id",
+        "test",
+    )
+    .await;
+    assert_eq!(healed, None, "an unparseable start_time fails closed");
+    assert!(!listed(&log));
+}
+
+#[tokio::test]
+async fn live_id_for_heal_matching_start_time_heals_to_a_different_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("argv.log");
+    let s = heal_shim(&log);
+    let anchor = anchor_with_start_time("/pvc/db", HEAL_START);
+    assert_eq!(
+        live_id_for_heal(&s.client(), &anchor, "stale-id", "test")
+            .await
+            .as_deref(),
+        Some("other")
+    );
+    // Resolving to the SAME id is not a heal: the original outcome stands.
+    assert_eq!(
+        live_id_for_heal(&s.client(), &anchor, "other", "test").await,
+        None
+    );
+}
+
+#[test]
+fn anchor_self_heal_allowed_requires_parseable_start_time() {
+    assert!(!anchor_self_heal_allowed(&anchor_without_start_time("/p")));
+    assert!(!anchor_self_heal_allowed(&anchor_with_start_time(
+        "/p",
+        "not-a-timestamp"
+    )));
+    assert!(!anchor_self_heal_allowed(&anchor_with_start_time("/p", "")));
+    assert!(anchor_self_heal_allowed(&anchor_with_start_time(
+        "/p", HEAL_START
+    )));
+    assert!(anchor_self_heal_allowed(&anchor_with_start_time(
+        "/p",
+        "2026-06-19T07:54:19+02:00"
+    )));
+}
+
+#[tokio::test]
+async fn delete_one_unparseable_start_time_skips_self_heal() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("argv.log");
+    let s = heal_shim(&log);
+    // `snapshot delete stale-id` reports NotFound in this shim; use a present
+    // id so only the heal decision is under test.
+    delete_one(
+        &s.client(),
+        "other",
+        &anchor_with_start_time("/pvc/db", "garbage"),
+    )
+    .await
+    .expect("the recorded id deletes");
+    assert!(!listed(&log), "an unparseable start_time never heals");
+}

@@ -122,3 +122,138 @@ fn restore_paths_missing_message_is_actionable_and_terminal() {
     // A missing path never appears by retrying the same Job.
     assert!(!err.retry_recommended());
 }
+
+// --- MOV-1: the stale-id self-heal's start-time gate on the restore paths ---
+//
+// kopia reports the recorded id NotFound, and the listing holds exactly one
+// OTHER snapshot at the anchor's path. Without a parseable start_time that
+// path-only match could be the identity's NEXT backup, so the restore must
+// fail with the not-found error and never touch the other id; with a
+// start_time matching that entry it is the pinned rewrite, so it heals.
+
+/// The other snapshot's start time; an anchor carrying it heals to `other`.
+pub(super) const HEAL_START: &str = "2026-06-19T05:54:19Z";
+
+/// A kopia shim: `stale-id` is NotFound everywhere, the listing holds one
+/// `other` snapshot at `/pvc/db` (started [`HEAL_START`]), and every
+/// operation on `other` succeeds. Every argv is appended to `log`.
+#[cfg(unix)]
+pub(super) fn heal_shim(log: &std::path::Path) -> Shim {
+    shim(&format!(
+        r#"#!/bin/sh
+echo "$*" >> "{log}"
+case "$*" in
+  "snapshot list"*)
+    echo '[{{"id":"other","source":{{"host":"prod","userName":"mydb","path":"/pvc/db"}},"startTime":"{HEAL_START}","endTime":"{HEAL_START}","rootEntry":{{"name":"db","obj":"kroot","type":"d"}}}}]'
+    exit 0 ;;
+  *stale-id*) echo "unable to find snapshot stale-id" 1>&2; exit 1 ;;
+  *other*) exit 0 ;;
+  *) echo "unexpected argv: $*" 1>&2; exit 9 ;;
+esac
+"#,
+        log = log.display(),
+    ))
+}
+
+/// A restore op of `stale-id` into `target`, anchored at `/pvc/db`.
+pub(super) fn heal_restore_op(target: &str, start: Option<&str>, paths: &[&str]) -> RestoreOp {
+    let mut op: RestoreOp = serde_json::from_value(serde_json::json!({
+        "source": { "snapshot": "stale-id" },
+        "targetPath": target,
+        "paths": paths,
+    }))
+    .unwrap();
+    op.anchor = match start {
+        Some(s) => anchor_with_start_time("/pvc/db", s),
+        None => anchor_without_start_time("/pvc/db"),
+    };
+    op
+}
+
+/// Whether any logged kopia invocation acted on the `other` snapshot.
+pub(super) fn touched_other(log: &std::path::Path) -> bool {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .any(|l| !l.starts_with("snapshot list") && l.contains("other"))
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn restore_with_heal_without_start_time_refuses_the_path_only_match() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("argv.log");
+    let s = heal_shim(&log);
+    let op = heal_restore_op("/data", None, &[]);
+    let err = restore_with_heal(&s.client(), &op, "stale-id")
+        .await
+        .expect_err("no start_time: the original not-found must surface");
+    assert_eq!(err.class(), KopiaErrorClass::NotFound, "{err:?}");
+    assert!(
+        !touched_other(&log),
+        "the other snapshot must never be restored"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn restore_with_heal_with_matching_start_time_heals() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("argv.log");
+    let s = heal_shim(&log);
+    let op = heal_restore_op("/data", Some(HEAL_START), &[]);
+    let restored = restore_with_heal(&s.client(), &op, "stale-id")
+        .await
+        .expect("a start-time anchor heals to the pinned rewrite");
+    assert_eq!(restored, "other");
+    assert!(touched_other(&log));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn restore_selected_paths_without_start_time_refuses_the_path_only_match() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("argv.log");
+    let target = tempfile::tempdir().unwrap();
+    let s = heal_shim(&log);
+    let target_path = target.path().to_str().unwrap();
+    let op = heal_restore_op(target_path, None, &["docs"]);
+    let err = restore_selected_paths(&s.client(), &op, "stale-id", &["docs".to_string()])
+        .await
+        .expect_err("no start_time: the original not-found must surface");
+    assert!(
+        matches!(
+            err,
+            MoverError::Kopia {
+                op: KopiaOp::RestorePathProbe,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    assert!(
+        !touched_other(&log),
+        "the other snapshot must never be probed or restored"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn restore_selected_paths_with_matching_start_time_heals() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("argv.log");
+    let target = tempfile::tempdir().unwrap();
+    let s = heal_shim(&log);
+    let target_path = target.path().to_str().unwrap();
+    let op = heal_restore_op(target_path, Some(HEAL_START), &["docs"]);
+    let restored = restore_selected_paths(&s.client(), &op, "stale-id", &["docs".to_string()])
+        .await
+        .expect("a start-time anchor heals to the pinned rewrite");
+    assert_eq!(restored, "other");
+    let log = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        log.lines()
+            .any(|l| l.starts_with("snapshot restore other/docs")),
+        "{log}"
+    );
+}

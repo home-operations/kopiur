@@ -68,3 +68,38 @@ fn the_root_object_is_read_off_the_matching_entry_only() {
     rootless.root_entry = None;
     assert_eq!(root_object_of(&[rootless], "kccc"), None);
 }
+
+// --- MOV-1: the stream heal goes through the same start-time gate ---------
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stream_root_object_without_start_time_refuses_the_path_only_match() {
+    use super::restore_selection::{heal_restore_op, heal_shim, touched_other};
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("argv.log");
+    let s = heal_shim(&log);
+    let op = heal_restore_op("/data", None, &[]);
+    let err = stream_root_object(&s.client(), &op, "stale-id", "postgres.sql")
+        .await
+        .expect_err("no start_time: the not-found error must surface");
+    assert!(
+        matches!(err, MoverError::StreamExecFailed { .. }),
+        "{err:?}"
+    );
+    assert!(err.to_string().contains("stale-id"), "{err}");
+    assert!(!touched_other(&log));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stream_root_object_with_matching_start_time_heals() {
+    use super::restore_selection::{HEAL_START, heal_restore_op, heal_shim};
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("argv.log");
+    let s = heal_shim(&log);
+    let op = heal_restore_op("/data", Some(HEAL_START), &[]);
+    let (id, root) = stream_root_object(&s.client(), &op, "stale-id", "postgres.sql")
+        .await
+        .expect("a start-time anchor heals to the pinned rewrite");
+    assert_eq!((id.as_str(), root.as_str()), ("other", "kroot"));
+}

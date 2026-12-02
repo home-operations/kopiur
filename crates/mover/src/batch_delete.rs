@@ -30,13 +30,17 @@ use crate::resolve::match_current_manifest;
 use crate::workspec::{SnapshotAnchor, SnapshotDeleteItem};
 
 /// Whether the stale-id self-heal may re-resolve a live manifest for this
-/// anchor. Gated on `start_time` alone. Without that disambiguator,
-/// [`match_current_manifest`]'s path(+identity)-only fallback can uniquely match
-/// a NEWER, unrelated snapshot at the same source path (e.g. the same identity's
-/// very next backup), and deleting it would destroy data that was never
-/// targeted (data-loss fix, adversarial review).
+/// anchor — the ONE gate every heal site uses (batch plan, single delete, and
+/// all three restore paths). Gated on a PARSEABLE `start_time` alone. Without
+/// that disambiguator, [`match_current_manifest`]'s path(+identity)-only
+/// fallback can uniquely match a NEWER, unrelated snapshot at the same source
+/// path (e.g. the same identity's very next backup): deleting it would destroy
+/// data that was never targeted, and restoring it would silently write
+/// different data (data-loss fix, adversarial review). An unparseable
+/// `start_time` is a CLOSED gate (fail closed): the matcher would ignore it and
+/// fall back to path-only matching.
 pub fn anchor_self_heal_allowed(anchor: &SnapshotAnchor) -> bool {
-    anchor.start_time.is_some()
+    anchor.start_instant().is_some()
 }
 
 /// A stale recorded id the plan healed to its live, re-resolved manifest.

@@ -1043,10 +1043,9 @@ async fn restore_stream(
 ///    [`RestoreOp::anchor`] (`restore_with_heal`, `delete_one`); the stream path
 ///    did not, so a `streamExec` restore of a pinned snapshot failed with "could
 ///    not be resolved to a root object" and no hint that pinning was the cause.
-///    The heal reuses [`resolve_live_id`], so it inherits the same
-///    path(+identity)(+start-time) safety: without a `start_time` disambiguator a
-///    path-only match must be UNIQUE, which is what stops it silently selecting
-///    the identity's next backup.
+///    The heal goes through [`live_id_for_heal`], so it inherits the same
+///    data-safety gate as every other heal: no PARSEABLE `start_time`, no heal
+///    (a path-only match could be the identity's next backup).
 /// 2. **The listing is scoped.** This used `snapshot_list_all()` — every snapshot
 ///    in the repository, for every source, only to find one id. On a shared
 ///    repository holding thousands of manifests that is a large listing decoded
@@ -1079,15 +1078,9 @@ async fn stream_root_object(
     }
 
     // Stale id: re-resolve the live manifest from the stable anchor.
-    if let Some(live) = resolve_live_id(client, &op.anchor).await
-        && live != snapshot_id
+    if let Some(live) = live_id_for_heal(client, &op.anchor, snapshot_id, "stream-restore").await
         && let Some(obj) = root_object_of(&listed, &live)
     {
-        warn!(
-            stale = %snapshot_id,
-            live = %live,
-            "stream restore snapshot id not found (changed by a pin); using the current id",
-        );
         return Ok((live, obj));
     }
 
@@ -1181,19 +1174,14 @@ async fn restore_selected_paths(
     let (snapshot_id, kinds) = match probe_selection(client, snapshot_id, paths).await {
         Ok(kinds) => (snapshot_id.to_string(), kinds),
         Err(e) if e.class() == KopiaErrorClass::NotFound => {
-            match resolve_live_id(client, &op.anchor).await {
-                Some(live) if live != snapshot_id => {
-                    warn!(
-                        stale = %snapshot_id,
-                        live = %live,
-                        "restore snapshot id not found (changed by a pin); using the current id",
-                    );
+            match live_id_for_heal(client, &op.anchor, snapshot_id, "partial-restore").await {
+                Some(live) => {
                     let kinds = probe_selection(client, &live, paths)
                         .await
                         .map_err(probe_err)?;
                     (live, kinds)
                 }
-                _ => return Err(probe_err(e)),
+                None => return Err(probe_err(e)),
             }
         }
         Err(e) => return Err(probe_err(e)),
@@ -1361,16 +1349,9 @@ async fn restore_with_heal(
     {
         Ok(()) => Ok(snapshot_id.to_string()),
         Err(e) if e.class() == KopiaErrorClass::NotFound => {
-            // Only heal when we have anchors AND they resolve to a DIFFERENT live
-            // id; otherwise the original not-found is the truthful error.
-            if let Some(live) = resolve_live_id(client, &op.anchor).await
-                && live != snapshot_id
-            {
-                warn!(
-                    stale = %snapshot_id,
-                    live = %live,
-                    "restore snapshot id not found (changed by a pin); using the current id",
-                );
+            // Only heal when the gated anchor resolves to a DIFFERENT live id;
+            // otherwise the original not-found is the truthful error.
+            if let Some(live) = live_id_for_heal(client, &op.anchor, snapshot_id, "restore").await {
                 client
                     .snapshot_restore_with(&live, &op.target_path, &op.restore_options())
                     .await?;
@@ -1541,22 +1522,52 @@ async fn resolve_and_restore(
     }
 }
 
-/// Re-resolve the CURRENT live manifest id for a snapshot from its stable
-/// anchors (source path + start time), via a fresh `snapshot list`. Returns
-/// `None` when there are no usable anchors, the list fails, or the match is
-/// ambiguous (so callers never act on the wrong snapshot).
-async fn resolve_live_id(client: &KopiaClient, anchor: &SnapshotAnchor) -> Option<String> {
-    if anchor.source_path.is_empty() {
+/// The ONE stale-id self-heal step every id-consuming path shares (the three
+/// restore paths and [`delete_one`]): kopia rewrites a snapshot's manifest id on
+/// pin, so a recorded id can name a manifest that no longer exists.
+///
+/// Re-resolves the CURRENT live manifest id from the anchor (source path +
+/// identity + start time) via a fresh `snapshot list`, and returns it only when
+/// it differs from `stale`. `None` when the list fails, the match is missing or
+/// ambiguous, or — the data-safety gate — the anchor has no PARSEABLE
+/// `start_time` ([`anchor_self_heal_allowed`]). Without that disambiguator a
+/// path-only match can be the identity's NEXT backup: a restore would silently
+/// write different data and a delete would destroy an untargeted snapshot, so
+/// the gate fails closed and the caller keeps its original not-found outcome.
+/// `op` names the calling path in the one structured log line.
+async fn live_id_for_heal(
+    client: &KopiaClient,
+    anchor: &SnapshotAnchor,
+    stale: &str,
+    op: &'static str,
+) -> Option<String> {
+    if !anchor_self_heal_allowed(anchor) {
+        if !anchor.source_path.is_empty() {
+            info!(
+                stale = %stale,
+                op,
+                "anchor has no parseable start_time; not looking up a changed snapshot id, to \
+                 avoid acting on an unrelated snapshot",
+            );
+        }
         return None;
     }
     let list = client.snapshot_list(None).await.ok()?;
-    match_current_manifest(
+    let live = match_current_manifest(
         &list,
         &anchor.source_path,
         anchor.start_instant(),
         anchor.identity_filter(),
     )
     .map(|e| e.id.clone())
+    .filter(|live| live != stale)?;
+    warn!(
+        stale = %stale,
+        live = %live,
+        op,
+        "recorded snapshot id not found (changed by a pin); using the current id",
+    );
+    Some(live)
 }
 
 /// Delete one snapshot by id, self-healing a stale recorded id via its stable
@@ -1573,37 +1584,16 @@ async fn resolve_live_id(client: &KopiaClient, anchor: &SnapshotAnchor) -> Optio
 /// stable source path (+ identity, + start time) and deleted too.
 ///
 /// **Anchor-safety gate (data-loss fix, adversarial review):** the self-heal
-/// is attempted ONLY when [`anchor_self_heal_allowed`] — i.e. the anchor
-/// carries a `start_time`. Without that disambiguator,
-/// [`crate::resolve::match_current_manifest`]'s path(+identity)-only fallback
-/// can uniquely match a NEWER, unrelated snapshot at the same source
-/// path/identity (e.g. the same identity's very next backup) — deleting data
-/// that was never targeted. When the gate is closed, only the recorded id is
-/// deleted; the self-heal is skipped and logged.
+/// runs through [`live_id_for_heal`], so it is attempted ONLY when the anchor
+/// carries a PARSEABLE `start_time`. When the gate is closed, only the recorded
+/// id is deleted; the self-heal is skipped and logged.
 async fn delete_one(
     client: &KopiaClient,
     snapshot_id: &str,
     anchor: &SnapshotAnchor,
 ) -> std::result::Result<(), KopiaError> {
     client.snapshot_delete(snapshot_id).await?;
-    if !anchor_self_heal_allowed(anchor) {
-        if !anchor.source_path.is_empty() {
-            info!(
-                snapshot_id = %snapshot_id,
-                "anchor has no start_time; not looking up a changed snapshot id, to avoid \
-                 deleting an unrelated snapshot",
-            );
-        }
-        return Ok(());
-    }
-    if let Some(live) = resolve_live_id(client, anchor).await
-        && live != snapshot_id
-    {
-        warn!(
-            recorded = %snapshot_id,
-            live = %live,
-            "recorded snapshot id was stale (changed by a pin); deleting the current id",
-        );
+    if let Some(live) = live_id_for_heal(client, anchor, snapshot_id, "delete").await {
         client.snapshot_delete(&live).await?;
     }
     Ok(())
@@ -1723,8 +1713,8 @@ fn log_batch_plan(op: &SnapshotDeleteBatchOp, plan: &BatchDeletePlan) {
         if !anchor_self_heal_allowed(&item.anchor) && !item.anchor.source_path.is_empty() {
             info!(
                 snapshot_id = %item.snapshot_id,
-                "anchor has no start_time; not looking up a changed snapshot id, to avoid \
-                 deleting an unrelated snapshot",
+                "anchor has no parseable start_time; not looking up a changed snapshot id, \
+                 to avoid deleting an unrelated snapshot",
             );
         }
     }
