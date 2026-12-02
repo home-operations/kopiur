@@ -12,7 +12,7 @@ use kopiur_api::Snapshot;
 use kopiur_api::consts::PRUNED_BY_ANNOTATION;
 use kopiur_api::snapshot::PrunedBy;
 
-use super::FIELD_MANAGER;
+use super::{FIELD_MANAGER, delete_if_present};
 use crate::error::{Error, Result};
 
 /// Stamp `kopiur.home-operations.com/pruned-by: <value>` on `name`. 404-tolerant
@@ -51,11 +51,7 @@ pub async fn annotate_then_delete_snapshot(
     pruned_by: PrunedBy,
 ) -> Result<()> {
     stamp_pruned_by(api, name, pruned_by).await?;
-    match api.delete(name, &DeleteParams::default()).await {
-        Ok(_) => Ok(()),
-        Err(kube::Error::Api(ae)) if ae.code == 404 => Ok(()),
-        Err(e) => Err(Error::Kube(e)),
-    }
+    delete_if_present(api, name, &DeleteParams::default()).await
 }
 
 /// Bare UNSTAMPED delete of `name` — no `pruned-by` annotation. Used for the
@@ -67,9 +63,5 @@ pub async fn annotate_then_delete_snapshot(
 /// 404-tolerant and idempotent, mirroring [`annotate_then_delete_snapshot`]'s
 /// delete half.
 pub async fn delete_snapshot(api: &Api<Snapshot>, name: &str) -> Result<()> {
-    match api.delete(name, &DeleteParams::default()).await {
-        Ok(_) => Ok(()),
-        Err(kube::Error::Api(ae)) if ae.code == 404 => Ok(()),
-        Err(e) => Err(Error::Kube(e)),
-    }
+    delete_if_present(api, name, &DeleteParams::default()).await
 }

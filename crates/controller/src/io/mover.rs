@@ -53,12 +53,7 @@ pub async fn delete_work_spec_cm(
     job_name: &str,
 ) -> Result<()> {
     let cm_api: Api<ConfigMap> = Api::namespaced(client.clone(), namespace);
-    match cm_api.delete(job_name, &DeleteParams::default()).await {
-        Ok(_) => {}
-        Err(kube::Error::Api(ae)) if ae.code == 404 => {}
-        Err(e) => return Err(Error::Kube(e)),
-    }
-    Ok(())
+    super::delete_if_present(&cm_api, job_name, &DeleteParams::default()).await
 }
 
 /// Delete a mover run being consumed: the Job (background propagation, so its
@@ -104,11 +99,7 @@ async fn delete_mover_run_with(
     dp: &DeleteParams,
 ) -> Result<()> {
     let job_api: Api<Job> = Api::namespaced(client.clone(), namespace);
-    match job_api.delete(job_name, dp).await {
-        Ok(_) => {}
-        Err(kube::Error::Api(ae)) if ae.code == 404 => {}
-        Err(e) => return Err(Error::Kube(e)),
-    }
+    super::delete_if_present(&job_api, job_name, dp).await?;
     delete_work_spec_cm(client, namespace, job_name).await
 }
 
@@ -1833,14 +1824,7 @@ pub async fn ensure_cache_pvc(
         }
     };
     if !owner.deletes_its_claims(client).await? {
-        match api
-            .delete(name, &super::delete_exactly(&claim.metadata))
-            .await
-        {
-            Ok(_) => {}
-            Err(kube::Error::Api(e)) if e.code == 404 || e.code == 409 => {}
-            Err(e) => return Err(Error::Kube(e)),
-        }
+        super::delete_exact(&api, &claim.metadata).await?;
         return Ok(CachePvcClaim::Orphaned);
     }
     Ok(CachePvcClaim::Ensured(EnsuredCachePvc {

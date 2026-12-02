@@ -2563,14 +2563,7 @@ async fn adopt_one(
 
     // Delete the discovered row in ITS OWN namespace, 404-tolerant.
     let disc_api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), &candidate.namespace);
-    match disc_api
-        .delete(&candidate.name, &DeleteParams::default())
-        .await
-    {
-        Ok(_) => {}
-        Err(kube::Error::Api(ae)) if ae.code == 404 => {}
-        Err(e) => return Err(Error::Kube(e)),
-    }
+    io::delete_if_present(&disc_api, &candidate.name, &DeleteParams::default()).await?;
     tracing::info!(
         policy = %config.name_any(),
         adopted = %cr_name,

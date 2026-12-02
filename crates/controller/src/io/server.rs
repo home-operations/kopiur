@@ -5,11 +5,10 @@
 
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::{ConfigMap, Secret, Service};
+use kube::Api;
 use kube::api::{DeleteParams, PostParams};
-use kube::{Api, Resource};
-use serde::de::DeserializeOwned;
 
-use super::apply;
+use super::{apply, delete_if_present};
 use crate::error::{Error, Result};
 
 /// Generate a random alphanumeric UI password (used by `Generate` auth, written
@@ -157,18 +156,6 @@ pub async fn apply_server_objects(
     Ok(())
 }
 
-/// Delete a named object, treating `404 NotFound` as success (idempotent cleanup).
-async fn delete_if_present<K>(api: &Api<K>, name: &str) -> Result<()>
-where
-    K: Resource + DeserializeOwned + Clone + std::fmt::Debug,
-{
-    match api.delete(name, &DeleteParams::default()).await {
-        Ok(_) => Ok(()),
-        Err(kube::Error::Api(ae)) if ae.code == 404 => Ok(()),
-        Err(e) => Err(e.into()),
-    }
-}
-
 /// Delete the server's `Deployment`, `Service`, `ConfigMap`, and (optionally) the
 /// generated-auth `Secret` by name in `namespace`. Idempotent. Used for toggle-off,
 /// namespace migration, and `ClusterRepository` finalizer cleanup (where owner-ref
@@ -180,14 +167,14 @@ pub async fn delete_server_objects(
     generated_secret: Option<&str>,
 ) -> Result<()> {
     let dep_api: Api<Deployment> = Api::namespaced(client.clone(), namespace);
-    delete_if_present(&dep_api, name).await?;
+    delete_if_present(&dep_api, name, &DeleteParams::default()).await?;
     let svc_api: Api<Service> = Api::namespaced(client.clone(), namespace);
-    delete_if_present(&svc_api, name).await?;
+    delete_if_present(&svc_api, name, &DeleteParams::default()).await?;
     let cm_api: Api<ConfigMap> = Api::namespaced(client.clone(), namespace);
-    delete_if_present(&cm_api, name).await?;
+    delete_if_present(&cm_api, name, &DeleteParams::default()).await?;
     if let Some(secret) = generated_secret {
         let secret_api: Api<Secret> = Api::namespaced(client.clone(), namespace);
-        delete_if_present(&secret_api, secret).await?;
+        delete_if_present(&secret_api, secret, &DeleteParams::default()).await?;
     }
     Ok(())
 }
@@ -199,5 +186,5 @@ pub async fn delete_secret_if_present(
     name: &str,
 ) -> Result<()> {
     let api: Api<Secret> = Api::namespaced(client.clone(), namespace);
-    delete_if_present(&api, name).await
+    delete_if_present(&api, name, &DeleteParams::default()).await
 }

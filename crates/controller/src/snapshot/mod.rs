@@ -4946,15 +4946,8 @@ impl FoundPinJob {
             }
             io::RepoJobSite::Central { namespace } => {
                 let jobs: Api<Job> = Api::namespaced(client.clone(), namespace);
-                match jobs
-                    .delete(&self.name, &io::delete_exactly(&self.job.metadata))
-                    .await
-                {
-                    Ok(_) => Ok(()),
-                    // Gone already, or replaced by another object of that name.
-                    Err(kube::Error::Api(e)) if e.code == 404 || e.code == 409 => Ok(()),
-                    Err(e) => Err(Error::Kube(e)),
-                }
+                // Gone already, or replaced by another object of that name: done.
+                io::delete_exact(&jobs, &self.job.metadata).await
             }
         }
     }

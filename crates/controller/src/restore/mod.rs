@@ -1965,7 +1965,7 @@ async fn reap_failed_populate_job(
             .await?
             .filter(|job| scope.owns(&job.metadata))
         {
-            let _ = delete_exact(&job_api, &job.metadata).await;
+            let _ = io::delete_exact(&job_api, &job.metadata).await;
         }
         return Ok(());
     }
@@ -2505,7 +2505,7 @@ async fn fail_populate_hijacked(
         // `job` is this restore's (the caller checked its label). Delete exactly
         // that object, and nothing else by name: the operator namespace holds
         // other tenants' objects, and a central Job has no work-spec ConfigMap.
-        delete_exact(
+        io::delete_exact(
             &Api::<k8s_openapi::api::batch::v1::Job>::namespaced(
                 ctx.client.clone(),
                 scope.namespace(),
@@ -3046,7 +3046,7 @@ async fn old_prime_still_present(
         return Ok(false);
     }
     if prime.metadata.deletion_timestamp.is_none() {
-        delete_exact(&pvc_api, &prime.metadata).await?;
+        io::delete_exact(&pvc_api, &prime.metadata).await?;
     }
     Ok(true)
 }
@@ -3712,25 +3712,6 @@ async fn ensure_prime_pvc(
     }
 }
 
-/// Delete exactly the object `meta` describes: by name, with its UID as a
-/// precondition and background propagation, so an object that replaced it under
-/// the same name is left alone. For deletes in the operator namespace, where a
-/// name alone does not say whose object it is. A 404, and a failed precondition
-/// (409), both mean that object is no longer there, which is the goal.
-async fn delete_exact<K>(api: &Api<K>, meta: &kube::core::ObjectMeta) -> Result<()>
-where
-    K: kube::Resource + Clone + serde::de::DeserializeOwned + std::fmt::Debug,
-{
-    let Some(name) = meta.name.as_deref() else {
-        return Ok(());
-    };
-    match api.delete(name, &io::delete_exactly(meta)).await {
-        Ok(_) => Ok(()),
-        Err(kube::Error::Api(e)) if e.code == 404 || e.code == 409 => Ok(()),
-        Err(e) => Err(e.into()),
-    }
-}
-
 /// Hand the prime PV to the claiming PVC: set it `Retain` (stashing the original
 /// policy in an annotation), repoint `claimRef` at the consumer (clearing
 /// `resourceVersion`), then delete the prime PVC. Returns `false` while the prime PV
@@ -3819,7 +3800,7 @@ async fn rebind_prime_to_consumer(
     // Safe now: the PV is Retain + claimRef→consumer, so deleting the prime PVC frees
     // the name without reaping the volume; the PV controller binds it to the consumer.
     if scope.is_central() {
-        let _ = delete_exact(&pvc_api, &prime.metadata).await;
+        let _ = io::delete_exact(&pvc_api, &prime.metadata).await;
     } else {
         let _ = pvc_api
             .delete(prime_name, &kube::api::DeleteParams::default())
@@ -3896,14 +3877,14 @@ async fn finalize_populator(
             .await?
             .filter(|job| scope.owns(&job.metadata))
         {
-            let _ = delete_exact(&job_api, &job.metadata).await;
+            let _ = io::delete_exact(&job_api, &job.metadata).await;
         }
         if let Some(prime) = pvc_api
             .get_opt(prime_name)
             .await?
             .filter(|prime| scope.owns(&prime.metadata))
         {
-            let _ = delete_exact(&pvc_api, &prime.metadata).await;
+            let _ = io::delete_exact(&pvc_api, &prime.metadata).await;
         }
         return Ok(());
     }

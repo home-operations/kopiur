@@ -41,7 +41,7 @@ use kube::{Api, ResourceExt};
 use kopiur_api::common::quantity_to_bytes;
 use kopiur_api::{CopyMethod, SnapshotPolicy, StagingSpec};
 
-use super::apply::{FIELD_MANAGER, apply};
+use super::apply::{FIELD_MANAGER, apply, delete_if_present};
 use super::central::{CentralSite, MoverSite, StageCleanup};
 use super::child_labels;
 use super::detach::{DetachGate, DetachWait};
@@ -2018,7 +2018,7 @@ pub async fn cleanup_staged_source(
             return Ok(StageCleanup::Retry);
         }
         reclaim_bound_pv(client, &pvc).await?;
-        delete_ignore_404(&pvc_api, &staged_pvc).await?;
+        delete_if_present(&pvc_api, &staged_pvc, &DeleteParams::background()).await?;
     }
 
     // Under `groupBy: VolumeGroupSnapshot` the capture is SHARED, so this
@@ -2037,9 +2037,10 @@ pub async fn cleanup_staged_source(
         return match site {
             MoverSite::InNamespace => Ok(StageCleanup::Complete),
             MoverSite::Central(_) => {
-                delete_ignore_404(
+                delete_if_present(
                     &super::central::reference_grant_api(client, ns),
                     &super::central::reference_grant_name(snapshot_cr),
+                    &DeleteParams::background(),
                 )
                 .await?;
                 Ok(super::group_staging::release_group_source_protection(
@@ -2055,15 +2056,16 @@ pub async fn cleanup_staged_source(
 
     let vs_api = volume_snapshot_api(client, ns);
     if vs_api.get_opt(&vs_name).await?.is_some() {
-        delete_ignore_404(&vs_api, &vs_name).await?;
+        delete_if_present(&vs_api, &vs_name, &DeleteParams::background()).await?;
     }
     match site {
         MoverSite::InNamespace => Ok(StageCleanup::Complete),
         MoverSite::Central(_) => {
             // 404-tolerant on both counts: already gone, or the kind is not served.
-            delete_ignore_404(
+            delete_if_present(
                 &super::central::reference_grant_api(client, ns),
                 &super::central::reference_grant_name(snapshot_cr),
+                &DeleteParams::background(),
             )
             .await?;
             Ok(super::central::release_source_protection(client, ns, &vs_name).await)
@@ -2082,7 +2084,7 @@ async fn delete_mover_pods(client: &kube::Client, namespace: &str, job_label: &s
         .items;
     for pod in mover_pods {
         if let Some(pod_name) = pod.metadata.name {
-            delete_ignore_404(&pod_api, &pod_name).await?;
+            delete_if_present(&pod_api, &pod_name, &DeleteParams::background()).await?;
         }
     }
     Ok(())
@@ -2127,17 +2129,6 @@ async fn reclaim_bound_pv(client: &kube::Client, pvc: &PersistentVolumeClaim) ->
         )
         .await
     {
-        Ok(_) => Ok(()),
-        Err(kube::Error::Api(e)) if e.code == 404 => Ok(()),
-        Err(e) => Err(Error::Kube(e)),
-    }
-}
-
-async fn delete_ignore_404<K>(api: &Api<K>, name: &str) -> Result<()>
-where
-    K: kube::Resource + Clone + serde::de::DeserializeOwned + std::fmt::Debug,
-{
-    match api.delete(name, &DeleteParams::background()).await {
         Ok(_) => Ok(()),
         Err(kube::Error::Api(e)) if e.code == 404 => Ok(()),
         Err(e) => Err(Error::Kube(e)),

@@ -368,14 +368,7 @@ async fn release_claim(
             .labels(&format!("batch.kubernetes.io/job-name={}", job.name_any()));
         let listed = pods.list(&of_job).await?.items;
         for pod in listed.iter().filter(|pod| pod_is_of_job(pod, &job_uid)) {
-            match pods
-                .delete(&pod.name_any(), &io::delete_exactly(&pod.metadata))
-                .await
-            {
-                Ok(_) => {}
-                Err(kube::Error::Api(e)) if e.code == 404 || e.code == 409 => {}
-                Err(e) => return Err(Error::Kube(e)),
-            }
+            io::delete_exact(&pods, &pod.metadata).await?;
         }
     }
     Ok(())

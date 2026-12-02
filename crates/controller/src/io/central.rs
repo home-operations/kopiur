@@ -33,7 +33,7 @@ use kube::core::{ApiResource, DynamicObject, GroupVersionKind};
 use kopiur_api::snapshot::JobStatus;
 use kopiur_api::{CopyMethod, ExecutionMode};
 
-use super::apply::apply;
+use super::apply::{apply, delete_if_present};
 use super::child_labels;
 use super::mover::{
     MoverRunIdentity, build_mover_rolebinding, build_mover_service_account, derived_mover_name,
@@ -372,19 +372,7 @@ pub async fn reap_central_policy_jobs(
     let selector = format!("{CENTRAL_POLICY_UID_LABEL}={policy_uid}");
     let params = kube::api::ListParams::default().labels(&selector);
     let jobs: Api<k8s_openapi::api::batch::v1::Job> = Api::namespaced(client.clone(), central_ns);
-    for job in jobs.list(&params).await?.items {
-        match jobs
-            .delete(
-                &kube::ResourceExt::name_any(&job),
-                &delete_exactly(&job.metadata),
-            )
-            .await
-        {
-            Ok(_) => {}
-            Err(kube::Error::Api(e)) if e.code == 404 || e.code == 409 => {}
-            Err(e) => return Err(Error::Kube(e)),
-        }
-    }
+    delete_all_exact(&jobs, &params).await?;
     Ok(())
 }
 
@@ -417,19 +405,7 @@ pub async fn reap_central_policy_cache_pvcs(
     let selector = format!("{CENTRAL_POLICY_UID_LABEL}={policy_uid}");
     let params = kube::api::ListParams::default().labels(&selector);
     let pvcs: Api<PersistentVolumeClaim> = Api::namespaced(client.clone(), central_ns);
-    for pvc in pvcs.list(&params).await?.items {
-        match pvcs
-            .delete(
-                &kube::ResourceExt::name_any(&pvc),
-                &delete_exactly(&pvc.metadata),
-            )
-            .await
-        {
-            Ok(_) => {}
-            Err(kube::Error::Api(e)) if e.code == 404 || e.code == 409 => {}
-            Err(e) => return Err(Error::Kube(e)),
-        }
-    }
+    delete_all_exact(&pvcs, &params).await?;
     Ok(())
 }
 
@@ -879,14 +855,8 @@ pub async fn delete_central_job(
     if !is_ours(&job.metadata, uid) {
         return Ok(());
     }
-    match jobs
-        .delete(&site.job_name, &kube::api::DeleteParams::background())
-        .await
-    {
-        Ok(_) => Ok(()),
-        Err(kube::Error::Api(e)) if e.code == 404 => Ok(()),
-        Err(e) => Err(Error::Kube(e)),
-    }
+    let dp = kube::api::DeleteParams::background();
+    delete_if_present(&jobs, &site.job_name, &dp).await
 }
 
 /// Where a populator restore's prime PVCs and mover Jobs live.
@@ -1051,34 +1021,9 @@ pub async fn reap_central_restore(
     let selector = format!("{CENTRAL_RESTORE_UID_LABEL}={restore_uid}");
     let params = kube::api::ListParams::default().labels(&selector);
     let jobs: Api<k8s_openapi::api::batch::v1::Job> = Api::namespaced(client.clone(), central_ns);
-    for job in jobs.list(&params).await?.items {
-        match jobs
-            .delete(
-                &kube::ResourceExt::name_any(&job),
-                &delete_exactly(&job.metadata),
-            )
-            .await
-        {
-            Ok(_) => {}
-            // Gone already, or replaced by another object of the same name.
-            Err(kube::Error::Api(e)) if e.code == 404 || e.code == 409 => {}
-            Err(e) => return Err(Error::Kube(e)),
-        }
-    }
+    delete_all_exact(&jobs, &params).await?;
     let claims: Api<PersistentVolumeClaim> = Api::namespaced(client.clone(), central_ns);
-    for claim in claims.list(&params).await?.items {
-        match claims
-            .delete(
-                &kube::ResourceExt::name_any(&claim),
-                &delete_exactly(&claim.metadata),
-            )
-            .await
-        {
-            Ok(_) => {}
-            Err(kube::Error::Api(e)) if e.code == 404 || e.code == 409 => {}
-            Err(e) => return Err(Error::Kube(e)),
-        }
-    }
+    delete_all_exact(&claims, &params).await?;
     Ok(())
 }
 
@@ -1094,6 +1039,37 @@ pub fn delete_exactly(meta: &kube::core::ObjectMeta) -> kube::api::DeleteParams 
         }),
         ..Default::default()
     }
+}
+
+/// Delete exactly the object `meta` describes ([`delete_exactly`]: by name, its
+/// UID a precondition, background propagation), so an object that replaced it
+/// under the same name is left alone. For deletes in the operator namespace,
+/// where a name alone does not say whose object it is. A 404, and a failed
+/// precondition (409), both mean that object is no longer there — the goal.
+pub async fn delete_exact<K>(api: &Api<K>, meta: &kube::core::ObjectMeta) -> Result<()>
+where
+    K: kube::Resource + Clone + serde::de::DeserializeOwned + std::fmt::Debug,
+{
+    let Some(name) = meta.name.as_deref() else {
+        return Ok(());
+    };
+    match api.delete(name, &delete_exactly(meta)).await {
+        Ok(_) => Ok(()),
+        Err(kube::Error::Api(e)) if e.code == 404 || e.code == 409 => Ok(()),
+        Err(e) => Err(Error::Kube(e)),
+    }
+}
+
+/// [`delete_exact`] every object `params` lists through `api`. Idempotent and
+/// 404/409-tolerant; the first other error stops the sweep and propagates.
+pub async fn delete_all_exact<K>(api: &Api<K>, params: &kube::api::ListParams) -> Result<()>
+where
+    K: kube::Resource + Clone + serde::de::DeserializeOwned + std::fmt::Debug,
+{
+    for obj in api.list(params).await?.items {
+        delete_exact(api, kube::Resource::meta(&obj)).await?;
+    }
+    Ok(())
 }
 
 /// The finalizer the CSI external-provisioner (v6.3 and later) puts on a
