@@ -262,7 +262,7 @@ keeping Kopiur's own retention pruning unaffected:
   live PVC, no CSI required) remains available and is the right choice for non-CSI/static
   sources — set it explicitly. If the CSI stack is missing under the `Snapshot` default,
   the operator fails loud with a pointer to install the stack or set `copyMethod:
-  Direct` (see `crates/controller/src/io/staging.rs`). (Earlier releases defaulted to
+  Direct` (see `crates/controller/src/io/staging/messages.rs`). (Earlier releases defaulted to
   `Direct` for backward-compat with the field's pre-wiring behavior; the reasoning for
   the flip is preserved in full in the `default_copy_method` fn doc.)
 - **`groupBy`** — must be set explicitly; a silent per-PVC fallback would produce

@@ -1,5 +1,15 @@
 use super::*;
 
+use std::collections::BTreeMap;
+
+use k8s_openapi::api::core::v1::{
+    PersistentVolume, PersistentVolumeClaim, PersistentVolumeClaimSpec, VolumeResourceRequirements,
+};
+use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
+use kube::core::ObjectMeta;
+
+use kopiur_api::{CopyMethod, StagingSpec};
+
 fn class(name: &str, driver: &str, default: bool) -> ClassInfo {
     ClassInfo {
         name: name.into(),

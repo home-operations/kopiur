@@ -620,7 +620,7 @@ pub struct NamespaceSelector {
 /// snapshot stack isn't installed — set `copyMethod: Direct` explicitly to opt in. If
 /// the CSI stack is missing under the `Snapshot` default, the operator fails loud: the
 /// `Snapshot`/`SnapshotPolicy` status condition and Warning Event spell out exactly
-/// what to install or which field to set (see `crates/controller/src/io/staging.rs`).
+/// what to install or which field to set (see `crates/controller/src/io/staging/messages.rs`).
 ///
 /// A named fn so it backs BOTH `#[serde(default = ...)]` and `#[schemars(default = ...)]`,
 /// which is what makes schemars 1 emit a real OpenAPI `default:` in the generated CRD.
