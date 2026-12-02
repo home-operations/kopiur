@@ -1,13 +1,7 @@
 use super::*;
 
 fn list_entry(id: &str, end_time: &str) -> SnapshotListEntry {
-    serde_json::from_value(serde_json::json!({
-        "id": id,
-        "source": { "host": "h", "userName": "u", "path": "/data" },
-        "startTime": end_time,
-        "endTime": end_time,
-    }))
-    .expect("valid SnapshotListEntry")
+    crate::testutil::entry(id).at(end_time).build()
 }
 
 /// Three snapshots, newest-first (the order the list is sorted into).

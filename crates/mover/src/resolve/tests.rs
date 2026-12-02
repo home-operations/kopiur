@@ -1,5 +1,5 @@
 use super::*;
-use kopiur_kopia::{SnapshotListEntry, SnapshotSource};
+use kopiur_kopia::SnapshotListEntry;
 
 fn entry(id: &str, path: &str, start: &str) -> SnapshotListEntry {
     entry_identity(id, path, start, "home-wyoming-whisper", "home")
@@ -15,26 +15,10 @@ fn entry_identity(
     user_name: &str,
     host: &str,
 ) -> SnapshotListEntry {
-    SnapshotListEntry {
-        id: id.to_string(),
-        source: SnapshotSource {
-            host: host.into(),
-            user_name: user_name.into(),
-            path: path.to_string(),
-        },
-        description: String::new(),
-        start_time: DateTime::parse_from_rfc3339(start)
-            .unwrap()
-            .with_timezone(&Utc),
-        end_time: DateTime::parse_from_rfc3339(start)
-            .unwrap()
-            .with_timezone(&Utc),
-        stats: Default::default(),
-        root_entry: None,
-        retention_reason: vec![],
-        tags: Default::default(),
-        incomplete: None,
-    }
+    kopiur_kopia::testutil::entry(id)
+        .source(user_name, host, path)
+        .at(start)
+        .build()
 }
 
 fn anchor(s: &str) -> Option<DateTime<Utc>> {

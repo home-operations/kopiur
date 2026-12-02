@@ -45,14 +45,12 @@ fn an_incomplete_anchor_falls_back_to_the_unscoped_listing() {
 }
 
 fn listed_entry(id: &str, obj: &str) -> kopiur_kopia::SnapshotListEntry {
-    serde_json::from_value(serde_json::json!({
-        "id": id,
-        "source": { "userName": "pg", "host": "db", "path": "/stream/postgres.sql" },
-        "startTime": "2024-01-01T00:00:00Z",
-        "endTime": "2024-01-01T00:01:00Z",
-        "rootEntry": { "name": "postgres.sql", "obj": obj, "type": "d" },
-    }))
-    .expect("a valid SnapshotListEntry")
+    kopiur_kopia::testutil::entry(id)
+        .source("pg", "db", "/stream/postgres.sql")
+        .start("2024-01-01T00:00:00Z")
+        .end("2024-01-01T00:01:00Z")
+        .root("postgres.sql", obj)
+        .build()
 }
 
 /// The sub-path form (`<root>/<name>`) needs the ROOT ENTRY object id; a

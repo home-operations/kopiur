@@ -17,14 +17,13 @@ fn entry(
     start: &str,
     end: &str,
 ) -> SnapshotListEntry {
-    serde_json::from_value(serde_json::json!({
-        "id": id,
-        "source": { "host": host, "userName": user, "path": path },
-        "startTime": start,
-        "endTime": end,
-        "stats": { "totalSize": 4096, "fileCount": 3 },
-    }))
-    .expect("entry fixture")
+    kopiur_kopia::testutil::entry(id)
+        .source(user, host, path)
+        .start(start)
+        .end(end)
+        .size(4096)
+        .files(3)
+        .build()
 }
 
 fn t(user: &str, host: &str, path: &str) -> IdentityTriple {

@@ -6,16 +6,13 @@ const DEFAULT_SUCCESS_EXPR: &str = "stats.files > 0 && stats.errors == 0";
 
 /// A manifest entry with the given counts, for [`quick_coverage`].
 fn manifest(id: &str, files: u64, bytes: u64) -> kopiur_kopia::SnapshotListEntry {
-    let mut e: kopiur_kopia::SnapshotListEntry = serde_json::from_value(serde_json::json!({
-        "id": id,
-        "source": { "host": "h", "userName": "u", "path": "/pvc/data" },
-        "startTime": "2026-08-01T00:00:00Z",
-        "endTime": "2026-08-01T00:01:00Z",
-    }))
-    .expect("typed manifest entry");
-    e.stats.file_count = files;
-    e.stats.total_size = bytes;
-    e
+    kopiur_kopia::testutil::entry(id)
+        .source("u", "h", "/pvc/data")
+        .start("2026-08-01T00:00:00Z")
+        .end("2026-08-01T00:01:00Z")
+        .files(files)
+        .size(bytes)
+        .build()
 }
 
 /// The exact manifest shape kopia 0.23 writes for a snapshot of an

@@ -3,13 +3,10 @@ use super::*;
 const START: &str = "2026-06-19T05:54:19Z";
 
 fn entry(id: &str, path: &str, start: &str) -> SnapshotListEntry {
-    serde_json::from_value(serde_json::json!({
-        "id": id,
-        "source": { "host": "prod", "userName": "mydb", "path": path },
-        "startTime": start,
-        "endTime": start,
-    }))
-    .expect("entry fixture")
+    kopiur_kopia::testutil::entry(id)
+        .source("mydb", "prod", path)
+        .at(start)
+        .build()
 }
 
 fn item(id: &str, anchor: SnapshotAnchor) -> SnapshotDeleteItem {

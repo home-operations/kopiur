@@ -104,9 +104,13 @@ fn exclude_alone_subtracts_from_the_implicit_all() {
 /// `entry` marked with kopia's `IncompleteReason`, as `snapshot list --json`
 /// emits an interrupted upload's checkpoint even without `--incomplete`.
 fn checkpoint(id: &str, user: &str, host: &str, path: &str, start: &str) -> SnapshotListEntry {
-    let mut e = entry(id, user, host, path, start, start);
-    e.incomplete = Some("checkpoint".into());
-    e
+    kopiur_kopia::testutil::entry(id)
+        .source(user, host, path)
+        .at(start)
+        .size(4096)
+        .files(3)
+        .incomplete("checkpoint")
+        .build()
 }
 
 /// Issue #477 verbatim: a stray source checkpoint can never be migrated, so if

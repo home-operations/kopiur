@@ -7,22 +7,10 @@ use super::*;
 
 fn entry(id: &str, host: &str) -> SnapshotListEntry {
     let now = chrono::Utc::now();
-    SnapshotListEntry {
-        id: id.into(),
-        source: kopiur_kopia::SnapshotSource {
-            user_name: "u".into(),
-            host: host.into(),
-            path: "/p".into(),
-        },
-        description: String::new(),
-        start_time: now - chrono::Duration::seconds(60),
-        end_time: now,
-        stats: kopiur_kopia::SnapshotStats::default(),
-        root_entry: None,
-        retention_reason: vec![],
-        tags: Default::default(),
-        incomplete: None,
-    }
+    kopiur_kopia::testutil::entry(id)
+        .source("u", host, "/p")
+        .times(now - chrono::Duration::seconds(60), now)
+        .build()
 }
 
 #[test]

@@ -21,7 +21,7 @@ echo " Not saving snapshot because no files have been changed since previous sna
 exit 0
 "#,
     );
-    let client = client_for(&s);
+    let client = s.client();
     let outcome = client
         .snapshot_create_outcome_with(
             "/data",
@@ -46,7 +46,7 @@ echo "something entirely unexpected happened" 1>&2
 exit 0
 "#,
     );
-    let client = client_for(&s);
+    let client = s.client();
     let err = client
         .snapshot_create_outcome_with(
             "/data",
@@ -79,7 +79,7 @@ echo '{"id":"deadbeef","source":{"host":"h","userName":"u","path":"/data"},"desc
 exit 0
 "#,
     );
-    let client = client_for(&s);
+    let client = s.client();
     let outcome = client
         .snapshot_create_outcome_with(
             "/data",
@@ -106,7 +106,7 @@ echo '{"id":"deadbeef","source":{"host":"h","userName":"u","path":"/data"},"desc
 exit 0
 "#,
     );
-    let client = client_for(&s);
+    let client = s.client();
     let res = client
         .snapshot_create("/data", &BTreeMap::new(), None)
         .await
@@ -129,7 +129,7 @@ echo '{"id":"t1","source":{"host":"h","userName":"u","path":"/d"},"startTime":"2
 exit 0
 "#,
     );
-    let client = client_for(&s);
+    let client = s.client();
     let mut tags = BTreeMap::new();
     tags.insert("app".to_string(), "db".to_string());
     let res = client.snapshot_create("/d", &tags, None).await.unwrap();
@@ -151,7 +151,7 @@ case "$*" in
 esac
 "#,
     );
-    let client = client_for(&s);
+    let client = s.client();
     let res = client
         .snapshot_create("/d", &BTreeMap::new(), Some("u@h:/d"))
         .await

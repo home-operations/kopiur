@@ -15,7 +15,7 @@ printf 'head\0\377\376body\nline2-no-trailing-newline'
 exit 0
 "#,
     );
-    let client = client_for(&s);
+    let client = s.client();
     let mut sink: Vec<u8> = Vec::new();
     let args = kopiur_kopia::SessionCmd::ShowObject {
         oid: kopiur_kopia::ObjectId::parse("kfile").expect("valid oid"),
@@ -74,7 +74,7 @@ printf 'some object bytes'
 exit 0
 "#,
     );
-    let client = client_for(&s);
+    let client = s.client();
     let args = kopiur_kopia::SessionCmd::ShowObject {
         oid: kopiur_kopia::ObjectId::parse("kfile").expect("valid oid"),
     }
@@ -117,7 +117,7 @@ echo 'object not found' 1>&2
 exit 1
 "#,
     );
-    let client = client_for(&s);
+    let client = s.client();
     let mut sink: Vec<u8> = Vec::new();
     let err = client
         .run_raw_streaming(&["show".to_string(), "kmissing".to_string()], &mut sink)

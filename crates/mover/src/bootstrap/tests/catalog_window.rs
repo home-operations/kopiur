@@ -8,25 +8,14 @@ use super::*;
 /// fixed epoch, with a logical size.
 fn at(id: &str, user: &str, host: &str, secs: i64, size: u64) -> SnapshotListEntry {
     let t0 = chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap();
-    SnapshotListEntry {
-        id: id.into(),
-        source: kopiur_kopia::SnapshotSource {
-            user_name: user.into(),
-            host: host.into(),
-            path: format!("/pvc/{user}"),
-        },
-        description: String::new(),
-        start_time: t0 + chrono::Duration::seconds(secs - 30),
-        end_time: t0 + chrono::Duration::seconds(secs),
-        stats: kopiur_kopia::SnapshotStats {
-            total_size: size,
-            ..Default::default()
-        },
-        root_entry: None,
-        retention_reason: vec![],
-        tags: Default::default(),
-        incomplete: None,
-    }
+    kopiur_kopia::testutil::entry(id)
+        .source(user, host, &format!("/pvc/{user}"))
+        .times(
+            t0 + chrono::Duration::seconds(secs - 30),
+            t0 + chrono::Duration::seconds(secs),
+        )
+        .size(size)
+        .build()
 }
 
 /// kopia's real `snapshot list --json` order: grouped by source (sorted),

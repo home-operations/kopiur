@@ -20,25 +20,9 @@ mod snapshot_create;
 mod snapshot_delete_and_list;
 mod verb_argv;
 
-/// Write an executable shell script to a tempdir and return its path. The
-/// tempdir is leaked into the returned guard so the file outlives the test
-/// body. Written via [`kopiur_kopia::testutil::write_executable`] so a sibling
-/// test's fork can never hold a writer to it (the ETXTBSY flake).
-struct Shim {
-    _dir: tempfile::TempDir,
-    path: PathBuf,
-}
-
-fn shim(script: &str) -> Shim {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("kopia-shim.sh");
-    kopiur_kopia::testutil::write_executable(&path, script);
-    Shim { _dir: dir, path }
-}
-
-fn client_for(shim: &Shim) -> KopiaClient {
-    KopiaClient::builder().binary(shim.path.clone()).build()
-}
+// The fake kopia binary (`Shim`/`shim`) is the shared one in
+// `kopiur_kopia::testutil`; `Shim::client()` points a client at it.
+use kopiur_kopia::testutil::{Shim, shim, shim_in};
 
 /// A shim that exits 0 iff its argv contains `$NEEDLE`, else 9 with a diagnostic.
 fn argv_gate_shim(needle: &str) -> Shim {

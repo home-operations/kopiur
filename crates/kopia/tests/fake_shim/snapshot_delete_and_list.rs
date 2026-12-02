@@ -15,7 +15,7 @@ echo "error deleting snapshots by root ID abc: no snapshots matched abc" 1>&2
 exit 1
 "#,
     );
-    let client = client_for(&s);
+    let client = s.client();
     client.snapshot_delete("abc").await.unwrap();
 
     // Any OTHER delete failure still surfaces (the idempotency match is exact).
@@ -25,7 +25,7 @@ echo "error deleting snapshots: access denied" 1>&2
 exit 1
 "#,
     );
-    let client = client_for(&s);
+    let client = s.client();
     let err = client.snapshot_delete("abc").await.unwrap_err();
     assert!(matches!(err, KopiaError::NonZeroExit { .. }));
 }
@@ -48,7 +48,7 @@ fn list_shim() -> Shim {
 #[tokio::test]
 async fn snapshot_lists_are_complete_only_by_default() {
     let s = list_shim();
-    let client = client_for(&s);
+    let client = s.client();
     let ids =
         |v: Vec<kopiur_kopia::SnapshotListEntry>| v.into_iter().map(|e| e.id).collect::<Vec<_>>();
     assert_eq!(ids(client.snapshot_list(None).await.unwrap()), ["done"]);
@@ -63,7 +63,7 @@ async fn snapshot_lists_are_complete_only_by_default() {
 #[tokio::test]
 async fn snapshot_delete_many_is_one_invocation_with_every_id() {
     let s = argv_gate_shim("snapshot delete a b c --delete");
-    let client = client_for(&s);
+    let client = s.client();
     client
         .snapshot_delete_many(&["a".into(), "b".into(), "c".into()])
         .await
@@ -84,7 +84,7 @@ echo "error deleting snapshots by root ID b: no snapshots matched b" 1>&2
 exit 1
 "#,
     );
-    let client = client_for(&s);
+    let client = s.client();
     let err = client
         .snapshot_delete_many(&["a".into(), "b".into()])
         .await

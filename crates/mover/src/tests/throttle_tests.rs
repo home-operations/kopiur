@@ -20,7 +20,7 @@ async fn empty_throttle_never_invokes_kopia() {
         "#!/bin/sh\ntouch \"{}\"\nexit 0\n",
         marker.display()
     ));
-    apply_repository_throttle(&client_for(&s), &ThrottleSpec::default())
+    apply_repository_throttle(&s.client(), &ThrottleSpec::default())
         .await
         .expect("an empty throttle is a no-op");
     assert!(
@@ -40,7 +40,7 @@ async fn every_limit_reaches_kopia_argv() {
         "#!/bin/sh\necho \"$*\" > \"{}\"\nexit 0\n",
         argv.display()
     ));
-    apply_repository_throttle(&client_for(&s), &full_throttle())
+    apply_repository_throttle(&s.client(), &full_throttle())
         .await
         .expect("throttle set succeeds");
     let recorded = std::fs::read_to_string(&argv).expect("the shim recorded its argv");
@@ -65,7 +65,7 @@ async fn every_limit_reaches_kopia_argv() {
 #[tokio::test]
 async fn a_refused_throttle_is_terminal_and_labeled() {
     let s = shim("#!/bin/sh\necho 'nope' >&2\nexit 1\n");
-    let err = apply_repository_throttle(&client_for(&s), &full_throttle())
+    let err = apply_repository_throttle(&s.client(), &full_throttle())
         .await
         .expect_err("a failing throttle set must surface");
     assert!(
@@ -92,7 +92,7 @@ async fn connect_argv(access: RepositoryAccess) -> String {
         path: "/repo".into(),
     };
     if connect_and_throttle(
-        &client_for(&s),
+        &s.client(),
         &connect,
         kopiur_kopia::CacheTuning::default(),
         &ThrottleSpec::default(),

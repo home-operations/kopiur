@@ -23,7 +23,7 @@ esac
 "#,
         marker = marker.display()
     ));
-    let client = client_for(&s);
+    let client = s.client();
     let anchor = anchor_without_start_time("/pvc/db");
     delete_one(&client, "stale-id", &anchor)
         .await
@@ -51,7 +51,7 @@ case "$*" in
 esac
 "#,
     );
-    let client = client_for(&s);
+    let client = s.client();
     let anchor = anchor_with_start_time("/pvc/db", "2026-06-19T05:54:19Z");
     delete_one(&client, "stale-id", &anchor)
         .await
@@ -124,7 +124,7 @@ async fn delete_batch_opens_the_repository_once_for_the_whole_batch() {
         &["a", "b", "c"],
         r#"  "snapshot delete a b c --delete"*) exit 0 ;;"#,
     );
-    let update = delete_batch(&client_for(&s), &batch(&["a", "gone", "b", "c"]))
+    let update = delete_batch(&s.client(), &batch(&["a", "gone", "b", "c"]))
         .await
         .expect("every present member deleted; the absent one was already done");
     assert_eq!(update.phase.as_deref(), Some("Succeeded"));
@@ -142,7 +142,7 @@ async fn delete_batch_with_nothing_present_deletes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("argv.log");
     let s = logging_shim(&log, &[], "");
-    delete_batch(&client_for(&s), &batch(&["gone"]))
+    delete_batch(&s.client(), &batch(&["gone"]))
         .await
         .expect("an already-absent member is success");
     assert_eq!(invocations(&log), ["snapshot list --json --all"]);
@@ -161,7 +161,7 @@ async fn delete_batch_self_heals_a_stale_id_in_the_same_bulk_call() {
     op.items[1].anchor = anchor_with_start_time("/pvc/live", "2026-06-19T05:54:19Z");
     op.items[1].anchor.username = Some("mydb".into());
     op.items[1].anchor.hostname = Some("prod".into());
-    delete_batch(&client_for(&s), &op).await.expect("healed");
+    delete_batch(&s.client(), &op).await.expect("healed");
     assert_eq!(
         invocations(&log),
         [
@@ -181,7 +181,7 @@ async fn delete_batch_list_failure_deletes_nothing() {
         "#!/bin/sh\necho \"$*\" >> \"{}\"\necho 'failed to open repository: unexpected EOF' 1>&2\nexit 1\n",
         log.display()
     ));
-    let err = delete_batch(&client_for(&s), &batch(&["a", "b"]))
+    let err = delete_batch(&s.client(), &batch(&["a", "b"]))
         .await
         .expect_err("the list failed");
     assert!(
@@ -209,7 +209,7 @@ async fn delete_batch_retryable_bulk_failure_does_not_fan_out() {
         &["a", "b"],
         r#"  "snapshot delete"*) echo "failed to open repository: error loading indexes: unexpected EOF" 1>&2; exit 1 ;;"#,
     );
-    let err = delete_batch(&client_for(&s), &batch(&["a", "b"]))
+    let err = delete_batch(&s.client(), &batch(&["a", "b"]))
         .await
         .expect_err("the bulk delete failed");
     assert!(
@@ -244,7 +244,7 @@ async fn delete_batch_non_retryable_bulk_failure_falls_back_per_id() {
   "snapshot delete vanished --delete"*) echo "no snapshots matched vanished" 1>&2; exit 1 ;;
   "snapshot delete good --delete"*) exit 0 ;;"#,
     );
-    let err = delete_batch(&client_for(&s), &batch(&["bad", "vanished", "good"]))
+    let err = delete_batch(&s.client(), &batch(&["bad", "vanished", "good"]))
         .await
         .expect_err("one member really failed");
     assert!(

@@ -20,27 +20,11 @@ mod delete_shim_tests;
 
 // --- a fake kopia binary, shared by the shim-driven test modules below ---
 //
-// Mirrors `crates/kopia/tests/fake_shim/`: a tiny shell script stands in
-// for kopia so a code path is exercised through the real `KopiaClient`
-// subprocess path with no real kopia binary.
+// The shared `kopiur_kopia::testutil` shim: a tiny shell script stands in for
+// kopia so a code path is exercised through the real `KopiaClient` subprocess
+// path with no real kopia binary. `Shim::client()` points a client at it.
 #[cfg(unix)]
-struct Shim {
-    _dir: tempfile::TempDir,
-    path: PathBuf,
-}
-
-#[cfg(unix)]
-fn shim(script: &str) -> Shim {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("kopia-shim.sh");
-    kopiur_kopia::testutil::write_executable(&path, script);
-    Shim { _dir: dir, path }
-}
-
-#[cfg(unix)]
-fn client_for(shim: &Shim) -> KopiaClient {
-    KopiaClient::builder().binary(shim.path.clone()).build()
-}
+use kopiur_kopia::testutil::{Shim, shim};
 
 fn anchor_without_start_time(source_path: &str) -> SnapshotAnchor {
     SnapshotAnchor {

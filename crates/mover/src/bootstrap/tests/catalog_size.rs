@@ -17,48 +17,39 @@ fn fat_entry(id: &str) -> SnapshotListEntry {
             error: format!("error reading {i}: permission denied (os error 13)"),
         })
         .collect();
-    SnapshotListEntry {
-        id: id.into(),
-        source: kopiur_kopia::SnapshotSource {
-            user_name: "app-config".into(),
-            host: "some-namespace".into(),
-            path: "/pvc/app-config".into(),
-        },
-        description: "a fairly wordy free-form snapshot description that nobody reads".into(),
-        start_time: now - chrono::Duration::seconds(60),
-        end_time: now,
-        stats: kopiur_kopia::SnapshotStats {
-            total_size: 4096,
-            ..Default::default()
-        },
-        root_entry: Some(kopiur_kopia::RootEntry {
-            name: "app-config".into(),
-            entry_type: "d".into(),
-            obj: "kdeadbeefdeadbeefdeadbeef".into(),
-            summary: Some(kopiur_kopia::DirSummary {
-                size: 4096,
-                files: 12,
-                symlinks: 0,
-                dirs: 3,
-                max_time: None,
-                num_failed: 20,
-                errors,
-                incomplete: None,
-            }),
+    let mut e = kopiur_kopia::testutil::entry(id)
+        .source("app-config", "some-namespace", "/pvc/app-config")
+        .times(now - chrono::Duration::seconds(60), now)
+        .size(4096)
+        .build();
+    e.description = "a fairly wordy free-form snapshot description that nobody reads".into();
+    e.root_entry = Some(kopiur_kopia::RootEntry {
+        name: "app-config".into(),
+        entry_type: "d".into(),
+        obj: "kdeadbeefdeadbeefdeadbeef".into(),
+        summary: Some(kopiur_kopia::DirSummary {
+            size: 4096,
+            files: 12,
+            symlinks: 0,
+            dirs: 3,
+            max_time: None,
+            num_failed: 20,
+            errors,
+            incomplete: None,
         }),
-        retention_reason: vec!["latest-1".into(), "daily-1".into(), "weekly-1".into()],
-        // Raw manifest tags: the reserved config tag, the kopiur-meta
-        // payload, and an unbounded user tag — only the meta may survive.
-        tags: BTreeMap::from([
-            ("tag:kopiur".to_string(), "config:nightly".to_string()),
-            (
-                "tag:kopiur-meta".to_string(),
-                r#"{"schema":1,"src":"explicit","uid":3001,"extra":true}"#.to_string(),
-            ),
-            ("tag:team".to_string(), "x".repeat(4096)),
-        ]),
-        incomplete: None,
-    }
+    });
+    e.retention_reason = vec!["latest-1".into(), "daily-1".into(), "weekly-1".into()];
+    // Raw manifest tags: the reserved config tag, the kopiur-meta
+    // payload, and an unbounded user tag — only the meta may survive.
+    e.tags = BTreeMap::from([
+        ("tag:kopiur".to_string(), "config:nightly".to_string()),
+        (
+            "tag:kopiur-meta".to_string(),
+            r#"{"schema":1,"src":"explicit","uid":3001,"extra":true}"#.to_string(),
+        ),
+        ("tag:team".to_string(), "x".repeat(4096)),
+    ]);
+    e
 }
 
 #[test]

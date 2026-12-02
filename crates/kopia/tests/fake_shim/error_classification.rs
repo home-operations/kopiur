@@ -13,7 +13,7 @@ echo "failed to prepare source: lstat /nonexistent: no such file or directory" 1
 exit 1
 "#,
     );
-    let client = client_for(&s);
+    let client = s.client();
     let err = client
         .snapshot_create("/nonexistent", &BTreeMap::new(), None)
         .await
@@ -50,7 +50,7 @@ printf "final line without newline" 1>&2
 exit 3
 "#,
     );
-    let client = client_for(&s);
+    let client = s.client();
     let err = client
         .repository_status()
         .await
@@ -82,7 +82,7 @@ echo "ERROR error connecting to repository: invalid repository password" 1>&2
 exit 1
 "#,
     );
-    let client = client_for(&s);
+    let client = s.client();
     let err = client
         .repository_connect(
             &ConnectSpec::Filesystem {
@@ -105,7 +105,7 @@ echo "Finished quick maintenance." 1>&2
 exit 0
 "#,
     );
-    let client = client_for(&s);
+    let client = s.client();
     let err = client.repository_status().await.expect_err("no json");
     assert!(matches!(err, KopiaError::EmptyOutput { .. }));
 }
@@ -118,7 +118,7 @@ echo '{not valid json'
 exit 0
 "#,
     );
-    let client = client_for(&s);
+    let client = s.client();
     let err = client.repository_status().await.expect_err("bad json");
     assert!(matches!(err, KopiaError::Json { .. }));
 }
@@ -142,7 +142,7 @@ echo "Restored 2 files, 2 directories and 0 symbolic links (12 B)." 1>&2
 exit 0
 "#,
     );
-    let client = client_for(&s);
+    let client = s.client();
     client.snapshot_restore("abc", "/target").await.unwrap();
     client.snapshot_delete("abc").await.unwrap();
 }

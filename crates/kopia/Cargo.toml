@@ -16,6 +16,8 @@ thiserror = { workspace = true }
 chrono = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
+# Only for the `testutil` feature's fake-kopia `Shim` (its tempdir).
+tempfile = { version = "3", optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
@@ -28,4 +30,4 @@ kopiur-kopia = { path = ".", features = ["testutil"] }
 integration = []
 # Exposes `kopiur_kopia::testutil` (race-free fake-kopia shim writing) to
 # downstream crates' tests. Test-support only — never enable it in a shipped binary.
-testutil = []
+testutil = ["dep:tempfile"]

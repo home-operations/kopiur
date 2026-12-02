@@ -9,7 +9,7 @@ use super::*;
 #[tokio::test]
 async fn connect_azure_backend_argv() {
     let s = argv_gate_shim("repository connect azure --container backups --prefix k/");
-    let client = client_for(&s);
+    let client = s.client();
     client
         .repository_connect(
             &ConnectSpec::Azure {
@@ -27,7 +27,7 @@ async fn connect_azure_backend_argv() {
 async fn connect_sftp_backend_argv() {
     let s =
         argv_gate_shim("repository connect sftp --host h --path /repo --port 2222 --username u");
-    let client = client_for(&s);
+    let client = s.client();
     client
         .repository_connect(
             &ConnectSpec::Sftp {
@@ -49,7 +49,7 @@ async fn restore_with_options_passes_flags() {
     let s = argv_gate_shim(
         "snapshot restore snap1 /target --no-ignore-permission-errors --write-files-atomically",
     );
-    let client = client_for(&s);
+    let client = s.client();
     client
         .snapshot_restore_with(
             "snap1",
@@ -67,7 +67,7 @@ async fn restore_with_options_passes_flags() {
 #[tokio::test]
 async fn snapshot_verify_passes_flags() {
     let s = argv_gate_shim("snapshot verify --verify-files-percent 5 --max-errors 0");
-    let client = client_for(&s);
+    let client = s.client();
     client
         .snapshot_verify(&VerifyOptions {
             sources: vec![],
@@ -91,7 +91,7 @@ async fn snapshot_verify_passes_parallelism_flags() {
     let s = argv_gate_shim(
         "snapshot verify --max-errors 1 --parallel 2 --file-parallelism 4 --file-queue-length 100",
     );
-    let client = client_for(&s);
+    let client = s.client();
     client
         .snapshot_verify(&VerifyOptions {
             sources: vec![],
@@ -113,7 +113,7 @@ async fn snapshot_verify_scopes_to_sources() {
     let s = argv_gate_shim(
         "snapshot verify --sources app-config@app:/pvc/app-config --verify-files-percent 100",
     );
-    let client = client_for(&s);
+    let client = s.client();
     client
         .snapshot_verify(&VerifyOptions {
             sources: vec!["app-config@app:/pvc/app-config".into()],
@@ -131,28 +131,24 @@ async fn snapshot_verify_scopes_to_sources() {
 async fn snapshot_pin_unpin_expire_estimate_validate() {
     // Each gates on its own argv; run them against fresh shims.
     let pin = argv_gate_shim("snapshot pin s1 --add protected");
-    client_for(&pin)
-        .snapshot_pin("s1", "protected")
-        .await
-        .unwrap();
+    pin.client().snapshot_pin("s1", "protected").await.unwrap();
 
     let unpin = argv_gate_shim("snapshot pin s1 --remove protected");
-    client_for(&unpin)
+    unpin
+        .client()
         .snapshot_unpin("s1", "protected")
         .await
         .unwrap();
 
     let expire = argv_gate_shim("snapshot expire --all --delete");
-    client_for(&expire).snapshot_expire(true).await.unwrap();
+    expire.client().snapshot_expire(true).await.unwrap();
 
     let estimate = argv_gate_shim("snapshot estimate /data");
-    client_for(&estimate)
-        .snapshot_estimate("/data")
-        .await
-        .unwrap();
+    estimate.client().snapshot_estimate("/data").await.unwrap();
 
     let validate = argv_gate_shim("repository validate-provider");
-    client_for(&validate)
+    validate
+        .client()
         .repository_validate_provider()
         .await
         .unwrap();
@@ -161,7 +157,7 @@ async fn snapshot_pin_unpin_expire_estimate_validate() {
 #[tokio::test]
 async fn policy_set_passes_flags() {
     let s = argv_gate_shim("policy set user@host:/d --compression zstd --add-ignore *.tmp");
-    let client = client_for(&s);
+    let client = s.client();
     client
         .policy_set(
             "user@host:/d",
@@ -182,9 +178,8 @@ async fn policy_set_passes_flags() {
 fn recording_shim(fail_prefix: &str) -> (Shim, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("calls.log");
-    let path = dir.path().join("kopia-shim.sh");
-    kopiur_kopia::testutil::write_executable(
-        &path,
+    let shim = shim_in(
+        dir,
         &format!(
             r#"#!/bin/sh
 echo "$*" >> '{log}'
@@ -196,7 +191,7 @@ exit 0
             log = log.display(),
         ),
     );
-    (Shim { _dir: dir, path }, log)
+    (shim, log)
 }
 
 fn recorded_calls(log: &std::path::Path) -> Vec<String> {
@@ -212,7 +207,7 @@ fn recorded_calls(log: &std::path::Path) -> Vec<String> {
 #[tokio::test]
 async fn policy_replace_deletes_then_sets() {
     let (s, log) = recording_shim("never-matches");
-    client_for(&s)
+    s.client()
         .policy_replace(
             "u@h:/pvc/d",
             &PolicyArgs {
@@ -236,7 +231,7 @@ async fn policy_replace_deletes_then_sets() {
 #[tokio::test]
 async fn policy_replace_with_an_empty_spec_only_deletes() {
     let (s, log) = recording_shim("never-matches");
-    client_for(&s)
+    s.client()
         .policy_replace("u@h:/pvc/d", &PolicyArgs::default())
         .await
         .expect("policy replace");
@@ -251,7 +246,8 @@ async fn policy_replace_with_an_empty_spec_only_deletes() {
 #[tokio::test]
 async fn policy_replace_stops_when_the_delete_fails() {
     let (s, log) = recording_shim("policy delete");
-    let err = client_for(&s)
+    let err = s
+        .client()
         .policy_replace(
             "u@h:/pvc/d",
             &PolicyArgs {
@@ -279,7 +275,7 @@ echo '{"compression":{"compressorName":"zstd"},"splitter":{"algorithm":"DYNAMIC-
 exit 0
 "#,
     );
-    let client = client_for(&s);
+    let client = s.client();
     let v = client.policy_show("user@host:/d").await.unwrap();
     assert_eq!(v["compression"]["compressorName"], "zstd");
 }
