@@ -39,11 +39,16 @@ export interface PageWindow {
  * An offset past the end is an empty page, which is a state and not an error:
  * it reads `0–0`, offers no next page, and its previous page steps back by
  * `limit` from the end of the listing, so Previous lands on the last rows that
- * exist rather than on another empty page.
+ * exist rather than on another empty page. When the server carries no limit
+ * either, the empty page has no step size at all (nothing was shown), so the
+ * step falls back to one row: Previous lands on the last row that exists
+ * (`total - 1`) instead of linking back to the same empty page.
  */
 export function pageWindow({ offset, limit, shown, total }: PageRequest): PageWindow {
   const start = Math.max(0, offset);
-  const step = limit > 0 ? limit : shown;
+  // Never 0: a zero step past the end would make Previous point at `total`,
+  // which is the same empty page again.
+  const step = limit > 0 ? limit : Math.max(1, shown);
   return {
     first: shown === 0 ? 0 : start + 1,
     last: shown === 0 ? 0 : start + shown,

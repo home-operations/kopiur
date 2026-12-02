@@ -75,6 +75,18 @@ describe("pageWindow", () => {
     expect(pageWindow({ offset: 30, limit: 0, shown: 10, total: 100 }).previousOffset).toBe(20);
   });
 
+  it("never links Previous back to the same empty page when the server carries no limit", () => {
+    // Past the end with limit <= 0 and nothing shown: a step of `shown` (0)
+    // would make Previous point at `total`, another empty page.
+    for (const limit of [0, -1]) {
+      const window = pageWindow({ offset: 60, limit, shown: 0, total: 50 });
+      expect(window.previousOffset).toBe(49);
+      expect(window.first).toBe(0);
+      expect(window.nextOffset).toBeNull();
+    }
+    expect(pageWindow({ offset: 5, limit: 0, shown: 0, total: 0 }).previousOffset).toBe(0);
+  });
+
   it("ignores a negative offset", () => {
     expect(pageWindow({ offset: -5, limit: 20, shown: 20, total: 50 }).first).toBe(1);
   });
