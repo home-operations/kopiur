@@ -11,6 +11,7 @@ mod create;
 mod deletion;
 mod failure;
 mod identity;
+mod inherit;
 mod manual_run;
 mod mover;
 mod mover_spec;
@@ -21,6 +22,7 @@ mod repository_kind;
 mod repository_mode;
 mod schedule;
 mod secctx;
+mod throttle;
 mod time;
 
 pub use access_mode::*;
@@ -31,6 +33,7 @@ pub use create::*;
 pub use deletion::*;
 pub use failure::*;
 pub use identity::*;
+pub use inherit::*;
 pub use manual_run::*;
 pub use mover::*;
 pub use mover_spec::*;
@@ -41,6 +44,7 @@ pub use repository_kind::*;
 pub use repository_mode::*;
 pub use schedule::*;
 pub use secctx::*;
+pub use throttle::*;
 pub use time::*;
 
 /// serde `default` for a `bool` field whose absent value is `true`. Used by
