@@ -31,7 +31,7 @@ files:
   crates/api/src/snapshot_replication.rs: 502
   crates/api/src/validate/identity.rs: 588
   crates/api/src/validate/mod.rs: 987
-  crates/api/src/validate/repository.rs: 2092
+  crates/api/src/validate/repository.rs: 2059
   crates/api/src/validate/snapshot.rs: 888
   crates/cli/src/cli.rs: 1236
   crates/cli/src/cmd/browse/mod.rs: 682
@@ -115,7 +115,7 @@ files:
   crates/ui/web/src/components/actions/RestoreDialog.tsx: 593
   crates/ui/web/src/routes/browse.tsx: 534
   crates/ui/web/src/styles.css: 4936
-  crates/webhook/src/handlers.rs: 1637
+  crates/webhook/src/handlers.rs: 1541
   crates/xtask/src/docs.rs: 556
   crates/xtask/src/phases.rs: 1303
   crates/xtask/src/rbac.rs: 1117
