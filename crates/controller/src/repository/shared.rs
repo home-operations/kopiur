@@ -39,7 +39,8 @@ use crate::error::Result;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CredsStep {
     /// A namespaced `Repository`: `io::resolve_mover_creds` under the
-    /// `bootstrap-<name>` prefix. Beyond the presence check it REAPS stale
+    /// `<name>-bootstrap` prefix (`io::CredsPrefix::bootstrap`). Beyond the
+    /// presence check it REAPS stale
     /// projected `<name>-bootstrap-creds-N` copies left in the repository's own
     /// namespace by earlier operator versions — copies that can only exist there.
     ResolveAndReapPrefix,

@@ -302,10 +302,15 @@ fn no_production_mover_work_spec_drops_the_repository_throttle() {
             include_str!("../../maintenance/mod.rs"),
         ),
         ("verification.rs", include_str!("../../verification.rs")),
-        ("repository.rs", include_str!("../../repository.rs")),
+        // Both repository kinds' bootstrap work spec: built once (the struct
+        // literal's `throttle,` field) from the launch's resolved throttle.
         (
-            "cluster_repository.rs",
-            include_str!("../../cluster_repository.rs"),
+            "repository/bootstrap/work_spec.rs",
+            include_str!("../../repository/bootstrap/work_spec.rs"),
+        ),
+        (
+            "repository/bootstrap/launch_job.rs",
+            include_str!("../../repository/bootstrap/launch_job.rs"),
         ),
         (
             "repository_replication.rs",

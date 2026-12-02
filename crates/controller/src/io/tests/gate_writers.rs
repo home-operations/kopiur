@@ -158,18 +158,17 @@ const GATE_WRITERS: &[(&str, bool, &str, &str)] = &[
         crate::consts::RESTORE_REFERENT_MISSING_REASON,
         "restore::park_on_missing_referent",
     ),
-    // `repository::park_on_seed_source` +
-    // `cluster_repository::park_cluster_on_seed_source`, both via
+    // `repository::status::park_on_seed_source` (one generic writer for
+    // Repository and ClusterRepository), via
     // io::upsert_gate(&SEED_SOURCE_NOT_READY_GATE, ...); cleared by
     // finalize_bootstrap's `Seeded=True` fold once the seed runs.
     (
         kopiur_api::consts::SEEDED_CONDITION,
         false,
         kopiur_api::consts::WAITING_FOR_SEED_SOURCE_REASON,
-        "repository::park_on_seed_source + cluster_repository::park_cluster_on_seed_source \
-         (upsert_gate)",
+        "repository::status::park_on_seed_source, both repository kinds (upsert_gate)",
     ),
-    // The SAME two park writers, reached with the OTHER park gate: a
+    // The SAME park writer, reached with the OTHER park gate: a
     // migrate-mode seed whose local and source backends disagree on workload
     // identity (`repo_seed::arm_migrate_seed`'s `validate_replication_auth`
     // arm). The gate row rides `SeedArming::Park`, so the reason is chosen
@@ -178,23 +177,22 @@ const GATE_WRITERS: &[(&str, bool, &str, &str)] = &[
         kopiur_api::consts::SEEDED_CONDITION,
         false,
         kopiur_api::consts::SEED_SOURCE_AUTH_CONFLICT_REASON,
-        "repository::park_on_seed_source + cluster_repository::park_cluster_on_seed_source, \
-         armed by repo_seed::arm_migrate_seed (upsert_gate)",
+        "repository::status::park_on_seed_source, both repository kinds, armed by \
+         repo_seed::arm_migrate_seed (upsert_gate)",
     ),
-    // `repository::write_seeding_condition` +
-    // `cluster_repository::write_cluster_seeding_condition`, both via
+    // `repository::status::write_seeding_condition` (one generic writer for
+    // both repository kinds), via
     // io::upsert_gate(&SEEDING_GATE, ...) while the seeding Job is in flight;
     // cleared by the same `Seeded=True` fold.
     (
         kopiur_api::consts::SEEDED_CONDITION,
         false,
         kopiur_api::consts::SEEDING_REASON,
-        "repository::write_seeding_condition + \
-         cluster_repository::write_cluster_seeding_condition (upsert_gate)",
+        "repository::status::write_seeding_condition, both repository kinds (upsert_gate)",
     ),
     // The five `Seeded=False` FAILURE reasons, all folded by
-    // `repository::finalize_bootstrap_failure` +
-    // `cluster_repository::finalize_cluster_bootstrap_failure` from
+    // `repository::bootstrap::failure::finalize_bootstrap_failure` (both
+    // repository kinds) from
     // `BootstrapFailure::seed_reason()`. One writer, five rows: the reason is
     // computed from the typed failure, so the fold keeps its own
     // `upsert_condition` rather than naming a row.
@@ -202,31 +200,31 @@ const GATE_WRITERS: &[(&str, bool, &str, &str)] = &[
         kopiur_api::consts::SEEDED_CONDITION,
         false,
         kopiur_api::consts::SEED_SOURCE_NOT_FOUND_REASON,
-        "repository::finalize_bootstrap_failure seed fold (computed reason)",
+        "repository::bootstrap::failure::finalize_bootstrap_failure seed fold (computed reason)",
     ),
     (
         kopiur_api::consts::SEEDED_CONDITION,
         false,
         kopiur_api::consts::SEED_SOURCE_EMPTY_REASON,
-        "repository::finalize_bootstrap_failure seed fold (computed reason)",
+        "repository::bootstrap::failure::finalize_bootstrap_failure seed fold (computed reason)",
     ),
     (
         kopiur_api::consts::SEEDED_CONDITION,
         false,
         kopiur_api::consts::SEED_INCOMPLETE_REASON,
-        "repository::finalize_bootstrap_failure seed fold (computed reason)",
+        "repository::bootstrap::failure::finalize_bootstrap_failure seed fold (computed reason)",
     ),
     (
         kopiur_api::consts::SEEDED_CONDITION,
         false,
         kopiur_api::consts::SEED_LEFT_EMPTY_REASON,
-        "repository::finalize_bootstrap_failure seed fold (computed reason)",
+        "repository::bootstrap::failure::finalize_bootstrap_failure seed fold (computed reason)",
     ),
     (
         kopiur_api::consts::SEEDED_CONDITION,
         false,
         kopiur_api::consts::SEED_MOVER_TOO_OLD_REASON,
-        "repository::finalize_bootstrap_failure seed fold, mover-skew guard \
+        "repository::bootstrap::failure::finalize_bootstrap_failure seed fold, mover-skew guard \
          (computed reason)",
     ),
 ];

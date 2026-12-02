@@ -224,7 +224,7 @@ fn upsert_condition_is_order_stable() {
 #[test]
 fn repeated_bootstrap_then_maintenance_upserts_converge() {
     // Regression for the ClusterRepository reconcile hot-loop: simulate the real
-    // per-reconcile sequence — upsert `Bootstrapped` (finalize_cluster_bootstrap)
+    // per-reconcile sequence — upsert `Bootstrapped` (repository::bootstrap::finalize, shared by both kinds)
     // then `MaintenanceConfigured` (ensure_maintenance) — twice over. Pass 2 must
     // produce exactly pass 1's array, i.e. the status merge-patch is a no-op and
     // the reconciler does not re-trigger itself.
