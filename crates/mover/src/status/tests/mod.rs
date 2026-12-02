@@ -1,6 +1,17 @@
 use super::*;
 use kopiur_kopia::KopiaErrorClass;
 
+use chrono::{DateTime, Utc};
+use kopiur_api::PhaseLabel;
+use kopiur_api::common::ResolvedIdentity;
+use kopiur_api::restore::{ResolvedRestore, RestorePhase};
+use kopiur_api::snapshot::SnapshotInfo;
+use kopiur_kopia::{KopiaError, SnapshotCreateResult};
+
+use super::reporter::{pin_resolved_body, resolved_at};
+use super::update::{stats_from_result, timing_from_result};
+use crate::workspec;
+
 mod failure_block;
 mod maintenance_bodies;
 mod replication_bodies;
