@@ -8,22 +8,22 @@ use super::*;
 /// carry the real class, so the controller's retry hint is identical whichever
 /// step failed.
 #[test]
-fn both_maintenance_failure_bodies_share_one_condition_shape() {
+fn maintenance_failure_bodies_share_one_condition_shape_across_steps() {
     let locked = |args: &str| KopiaError::NonZeroExit {
         args: args.into(),
         code: Some(1),
         class: KopiaErrorClass::Locked,
         stderr_tail: "repository is locked".into(),
     };
-    let from_kopia = maintenance_failed_body(
+    let run_failed = maintenance_failed_body(
         crate::error::KopiaOp::MaintenanceRun,
         &locked("maintenance run"),
     );
-    let from_mover = maintenance_failed_body(
+    let throttle_failed = maintenance_failed_body(
         crate::error::KopiaOp::ThrottleSet,
         &locked("repository throttle set"),
     );
-    for body in [&from_kopia, &from_mover] {
+    for body in [&run_failed, &throttle_failed] {
         let cond = &body["status"]["conditions"][0];
         assert_eq!(cond["type"], kopiur_api::maintenance::LEASE_OWNED_CONDITION);
         assert_eq!(cond["status"], "False");
@@ -46,13 +46,13 @@ fn both_maintenance_failure_bodies_share_one_condition_shape() {
     }
     // The two steps are still distinguishable in `kubectl describe`.
     assert!(
-        from_kopia["status"]["conditions"][0]["message"]
+        run_failed["status"]["conditions"][0]["message"]
             .as_str()
             .is_some_and(|m| m.contains("maintenance run failed")),
         "the run step must be named"
     );
     assert!(
-        from_mover["status"]["conditions"][0]["message"]
+        throttle_failed["status"]["conditions"][0]["message"]
             .as_str()
             .is_some_and(|m| m.contains("maintenance throttle failed")),
         "the throttle step must be named"

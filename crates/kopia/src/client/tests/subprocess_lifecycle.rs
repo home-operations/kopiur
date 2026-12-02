@@ -241,3 +241,96 @@ async fn a_stdin_writer_shutdown_cannot_close_the_pipe() {
     );
     let _ = child.wait().await;
 }
+
+// --- a non-UTF-8 stderr byte must never close kopia's stderr pipe ------------
+//
+// A UTF-8 line read errors on the first invalid byte; stopping the drain there
+// drops the pipe's read end while kopia still runs, and its next stderr write
+// hits EPIPE/SIGPIPE. Each shim writes `\xff\n`, then ~200 KiB more stderr (well
+// past a 64 KiB pipe buffer, so a closed reader is guaranteed to bite), then
+// succeeds. A killed shim exits by signal (`code == None`), which every runner
+// reports as `NonZeroExit` — so success proves the process was not killed.
+
+/// The shim body shared by the three runner tests below: bad byte, a flood of
+/// stderr, then `tail` (the runner-specific success behaviour), exit 0.
+#[cfg(unix)]
+fn non_utf8_stderr_shim(tail: &str) -> crate::testutil::Shim {
+    crate::testutil::shim(&format!(
+        "#!/bin/sh\n\
+         printf '\\377\\n' >&2\n\
+         i=0\n\
+         while [ $i -lt 2000 ]; do\n\
+           echo \"progress line $i ................................................................\" >&2\n\
+           i=$((i+1))\n\
+         done\n\
+         {tail}\n\
+         exit 0\n"
+    ))
+}
+
+#[cfg(unix)]
+const CREATE_JSON: &str = r#"{"id":"k1","source":{"host":"h","userName":"u","path":"/stream/dump.sql"},"startTime":"2026-01-01T00:00:00Z","endTime":"2026-01-01T00:00:01Z"}"#;
+
+/// The stdin-fed snapshot path (`StdioDrains`).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_non_utf8_stderr_byte_does_not_kill_a_stdin_snapshot() {
+    use tokio::io::AsyncWriteExt;
+    let s = non_utf8_stderr_shim(&format!("cat > /dev/null\necho '{CREATE_JSON}'"));
+    let outcome = s
+        .client()
+        .snapshot_create_stdin_outcome_with(
+            StdinSnapshot {
+                source_path: "/stream/dump.sql",
+                stdin_file: "dump.sql",
+                tags: &BTreeMap::new(),
+                override_source: None,
+                opts: &SnapshotCreateOptions::default(),
+                finalize_timeout: Some(std::time::Duration::from_secs(60)),
+            },
+            async |stdin: &mut StdinWriter<'_>| {
+                stdin.write_all(b"payload").await.expect("write payload");
+                Ok(StdinOutcome::Commit { bytes: 7 })
+            },
+        )
+        .await
+        .expect("the snapshot must succeed: kopia was not killed by a closed stderr");
+    match outcome {
+        SnapshotCreateOutcome::Created(r) => assert_eq!(r.id, "k1"),
+        SnapshotCreateOutcome::Unchanged => panic!("expected Created"),
+    }
+}
+
+/// The ordinary runner (`run_with_env`), through a PVC-style snapshot create.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_non_utf8_stderr_byte_does_not_kill_an_ordinary_run() {
+    let s = non_utf8_stderr_shim(&format!("echo '{CREATE_JSON}'"));
+    let outcome = s
+        .client()
+        .snapshot_create_outcome_with(
+            "/data",
+            &BTreeMap::new(),
+            None,
+            &SnapshotCreateOptions::default(),
+        )
+        .await
+        .expect("the run must succeed despite a non-UTF-8 stderr byte");
+    assert!(matches!(outcome, SnapshotCreateOutcome::Created(_)));
+}
+
+/// The raw streaming runner (`run_raw_streaming_within`: streamExec restore,
+/// browse): stdout bytes arrive intact and the run succeeds.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_non_utf8_stderr_byte_does_not_kill_a_streaming_run() {
+    let s = non_utf8_stderr_shim("printf 'object-bytes'");
+    let mut sink: Vec<u8> = Vec::new();
+    let n = s
+        .client()
+        .run_raw_streaming(&["show".to_string(), "k1".to_string()], &mut sink)
+        .await
+        .expect("the stream must succeed despite a non-UTF-8 stderr byte");
+    assert_eq!(n, 12);
+    assert_eq!(sink, b"object-bytes");
+}

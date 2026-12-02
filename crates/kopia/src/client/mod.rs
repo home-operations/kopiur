@@ -19,15 +19,18 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::task::JoinHandle;
 
-use crate::error::{KopiaError, KopiaErrorClass, tail_lines};
+use crate::error::{KopiaError, tail_lines};
 use crate::model::{
     IndexBlobEntry, MaintenanceInfo, RepositoryStatus, SnapshotCreateOutcome, SnapshotCreateResult,
     SnapshotListEntry, SnapshotSource,
 };
+
+mod output;
+use output::{decode_create_outcome, drain_stderr_logged, non_zero_exit};
 
 /// Which maintenance pass to run.
 ///
@@ -2712,64 +2715,6 @@ impl KopiaClient {
             binary: self.binary.display().to_string(),
             source,
         }
-    }
-}
-
-/// The structured error for a kopia run that exited non-zero: `args` is the
-/// display argv, the class is classified from `stderr`, and the stderr tail is
-/// carried so the user sees kopia's own reason. Every runner builds its
-/// non-zero-exit error here, so they cannot drift.
-fn non_zero_exit(args: String, code: Option<i32>, stderr: &str) -> KopiaError {
-    KopiaError::NonZeroExit {
-        args,
-        code,
-        class: KopiaErrorClass::classify(stderr),
-        stderr_tail: tail_lines(stderr),
-    }
-}
-
-/// Decode a SUCCESSFUL `snapshot create` run into its outcome: the trailing JSON
-/// result, or [`SnapshotCreateOutcome::Unchanged`] when kopia deliberately wrote
-/// no manifest (`ignoreIdenticalSnapshots`, said only on stderr), or an
-/// [`KopiaError::EmptyOutput`] carrying the stderr tail for any other silence.
-fn decode_create_outcome(out: &RawOutput) -> Result<SnapshotCreateOutcome, KopiaError> {
-    match extract_json(&out.stdout) {
-        Some(json) => serde_json::from_str::<SnapshotCreateResult>(json)
-            .map(|r| SnapshotCreateOutcome::Created(Box::new(r)))
-            .map_err(|source| KopiaError::Json {
-                context: "snapshot create result".to_string(),
-                source,
-            }),
-        None if crate::error::snapshot_skipped_unchanged(&out.stderr) => {
-            Ok(SnapshotCreateOutcome::Unchanged)
-        }
-        None => Err(KopiaError::EmptyOutput {
-            context: "snapshot create result".to_string(),
-            stderr_tail: tail_lines(&out.stderr),
-        }),
-    }
-}
-
-/// Drain a kopia stderr pipe to EOF, emitting each non-empty line at
-/// `debug!(target: "kopia")` so kopia's real progress and log output is visible
-/// in `kubectl logs` with `RUST_LOG=kopia=debug` — for every runner — while
-/// returning the full text byte-for-byte (line endings included) for the
-/// failure tail carried by [`KopiaError::NonZeroExit`]. The io error is returned;
-/// each runner decides whether to propagate or swallow it.
-async fn drain_stderr_logged(pipe: impl tokio::io::AsyncRead + Unpin) -> std::io::Result<String> {
-    let mut reader = BufReader::new(pipe);
-    let mut buf = String::new();
-    let mut line = String::new();
-    loop {
-        line.clear();
-        if reader.read_line(&mut line).await? == 0 {
-            return Ok(buf);
-        }
-        let trimmed = line.trim_end_matches(['\n', '\r']);
-        if !trimmed.is_empty() {
-            tracing::debug!(target: "kopia", "{trimmed}");
-        }
-        buf.push_str(&line);
     }
 }
 

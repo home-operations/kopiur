@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::KopiaErrorClass;
 
 mod backend_args;
 mod builder;

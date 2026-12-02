@@ -11,8 +11,15 @@ use kube::client::Body;
 use super::super::KubeStatusReporter;
 use crate::workspec::TargetRef;
 
-/// One recorded request: method, path, and the raw body.
-type Seen = (String, String, String);
+/// One recorded request.
+#[derive(Debug, Clone)]
+struct Seen {
+    method: String,
+    path: String,
+    query: String,
+    content_type: String,
+    body: String,
+}
 
 fn target(kind: &str, name: &str) -> TargetRef {
     TargetRef {
@@ -32,10 +39,21 @@ fn recording_client(log: Arc<Mutex<Vec<Seen>>>, status: StatusCode) -> kube::Cli
         async move {
             let method = req.method().to_string();
             let path = req.uri().path().to_string();
+            let query = req.uri().query().unwrap_or_default().to_string();
+            let content_type = req
+                .headers()
+                .get(http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_string();
             let bytes = req.into_body().collect_bytes().await.unwrap_or_default();
-            log.lock()
-                .unwrap()
-                .push((method, path, String::from_utf8_lossy(&bytes).into_owned()));
+            log.lock().unwrap().push(Seen {
+                method,
+                path,
+                query,
+                content_type,
+                body: String::from_utf8_lossy(&bytes).into_owned(),
+            });
             let body = if status.is_success() {
                 serde_json::json!({
                     "apiVersion": kopiur_api::consts::API_VERSION,
@@ -72,14 +90,22 @@ async fn patch_raw_targets_status_subresource_path() {
 
     let seen = log.lock().unwrap().clone();
     assert_eq!(seen.len(), 1, "exactly one request: {seen:?}");
-    let (method, path, sent) = &seen[0];
-    assert_eq!(method, "PATCH");
+    let req = &seen[0];
+    assert_eq!(req.method, "PATCH");
     assert_eq!(
-        path,
+        req.path,
         "/apis/kopiur.home-operations.com/v1alpha1/namespaces/test-ns/maintenances/nightly/status"
     );
+    // A JSON MERGE patch (not apply/strategic), with no field manager: the
+    // same request shape `patch_maintenance_status` sent before the merge.
+    assert_eq!(req.content_type, "application/merge-patch+json");
+    assert!(
+        !req.query.contains("fieldManager"),
+        "no fieldManager query param: {:?}",
+        req.query
+    );
     // The raw body goes out verbatim: no claim-key nesting, no re-shaping.
-    let sent: serde_json::Value = serde_json::from_str(sent).unwrap();
+    let sent: serde_json::Value = serde_json::from_str(&req.body).unwrap();
     assert_eq!(sent, body);
 }
 
@@ -96,9 +122,10 @@ async fn patch_raw_cluster_target_uses_cluster_path() {
         .expect("patch succeeds");
     let seen = log.lock().unwrap().clone();
     assert_eq!(
-        seen[0].1,
+        seen[0].path,
         "/apis/kopiur.home-operations.com/v1alpha1/clusterrepositories/shared/status"
     );
+    assert_eq!(seen[0].content_type, "application/merge-patch+json");
 }
 
 /// A rejected PATCH is a typed `StatusPatch` naming the target — the same

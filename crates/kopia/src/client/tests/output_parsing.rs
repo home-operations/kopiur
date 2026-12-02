@@ -185,3 +185,12 @@ async fn drain_stderr_logged_returns_full_text_byte_for_byte() {
         assert_eq!(got, input);
     }
 }
+
+/// Invalid UTF-8 never stops the drain: the bad line decodes lossily and every
+/// line after it is still read and returned.
+#[tokio::test]
+async fn drain_stderr_logged_reads_past_invalid_utf8_to_eof() {
+    let input: &[u8] = b"before\n\xff bad \xfe\nafter 1\nafter 2";
+    let got = drain_stderr_logged(input).await.unwrap();
+    assert_eq!(got, "before\n\u{fffd} bad \u{fffd}\nafter 1\nafter 2");
+}
