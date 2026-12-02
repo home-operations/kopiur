@@ -140,3 +140,25 @@ fn fanout_tags_use_the_shared_pinned_short_hash() {
         "restore-pg-populate-215ee3d3"
     );
 }
+
+#[test]
+fn multibyte_name_at_the_cut_boundary_clips_on_a_char_boundary() {
+    // group_name: room = 63 - "-grp" - 8 hex - '-' = 50 bytes of base. Put a
+    // 2-byte 'é' at bytes 49..51 so the 50-byte cut lands mid-codepoint; the
+    // clip must back off to byte 49 rather than split (or panic on) the char.
+    let base = format!("{}é-tail", "x".repeat(49));
+    let tag = short_hash("ns#0");
+    assert_eq!(
+        group_name(&base, "ns", 0, None),
+        format!("{}-{tag}-grp", "x".repeat(49))
+    );
+
+    // populate_job_name: keep = 63 - "-populate-" - 8 hex = 45. 'é' at 44..46.
+    let restore = format!("{}é-more", "r".repeat(44));
+    let n = populate_job_name(&restore, "uid-1");
+    assert_eq!(
+        n,
+        format!("{}-populate-{}", "r".repeat(44), short_hash("uid-1"))
+    );
+    assert!(n.len() <= MAX_CHILD_NAME);
+}

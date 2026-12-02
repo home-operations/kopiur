@@ -4,6 +4,7 @@ use kube::Resource;
 use kube::runtime::events::{Event, EventType, Recorder};
 
 use kopiur_api::Diagnostic;
+use kopiur_api::recorded::truncate_utf8;
 use kopiur_kopia::KopiaErrorClass;
 
 use crate::consts::{
@@ -403,11 +404,8 @@ pub(crate) fn truncate_for_note(s: &str, max: usize) -> String {
     if s.len() <= max {
         return s.to_string();
     }
-    let mut end = max.saturating_sub(TRUNCATION_MARKER.len());
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}{TRUNCATION_MARKER}", &s[..end])
+    let kept = truncate_utf8(s, max.saturating_sub(TRUNCATION_MARKER.len()));
+    format!("{kept}{TRUNCATION_MARKER}")
 }
 
 /// Map a kopia failure class to the `(action, note)` of the Warning Event we

@@ -162,3 +162,15 @@ fn truncate_utf8_is_char_boundary_safe() {
     assert_eq!(truncate_utf8("日本語", 4), "日"); // 3-byte chars
     assert_eq!(truncate_utf8("", 0), "");
 }
+
+#[test]
+fn truncate_utf8_backs_off_a_mid_codepoint_cut_for_every_width() {
+    // 4-byte char: every cut inside it backs off to the char's start.
+    let s = "ab🦀cd"; // a=0, b=1, 🦀=2..6, c=6
+    for cut in 3..=5 {
+        assert_eq!(truncate_utf8(s, cut), "ab", "cut at {cut} splits 🦀");
+    }
+    assert_eq!(truncate_utf8(s, 6), "ab🦀");
+    // A cut inside the very first char yields the empty string, never a panic.
+    assert_eq!(truncate_utf8("🦀", 3), "");
+}

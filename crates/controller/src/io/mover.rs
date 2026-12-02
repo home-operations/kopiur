@@ -492,11 +492,7 @@ pub const MOVER_BASE_NAME_MAX: usize =
 /// a code point, because a Rust panic here would take down the reconcile and
 /// Kubernetes rejects non-ASCII names anyway.
 fn trunc_trim(name: &str, limit: usize) -> &str {
-    let mut end = name.len().min(limit);
-    while end > 0 && !name.is_char_boundary(end) {
-        end -= 1;
-    }
-    let cut = &name[..end];
+    let cut = kopiur_api::recorded::truncate_utf8(name, limit);
     cut.strip_suffix('-').unwrap_or(cut)
 }
 

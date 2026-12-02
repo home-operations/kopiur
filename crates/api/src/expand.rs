@@ -46,6 +46,7 @@ use std::collections::BTreeMap;
 
 use crate::error::ValidationError;
 use crate::naming::short_hash;
+use crate::recorded::truncate_utf8;
 use crate::snapshot::{PvcTargetRef, SnapshotSourceGroup, SnapshotSourceRef, SnapshotSourceTarget};
 use crate::snapshot_policy::SnapshotPolicy;
 use crate::snapshot_policy::{self, Source, SourcePathStrategy};
@@ -754,9 +755,12 @@ pub fn populate_job_name(restore: &str, consumer_uid: &str) -> String {
     const MARKER: &str = "-populate-";
     let tag = short_hash(consumer_uid);
     let keep = MAX_CHILD_NAME.saturating_sub(MARKER.len() + tag.len());
-    format!("{}{MARKER}{tag}", clip(restore, keep).trim_end_matches('-'))
-        .trim_matches('-')
-        .to_string()
+    format!(
+        "{}{MARKER}{tag}",
+        truncate_utf8(restore, keep).trim_end_matches('-')
+    )
+    .trim_matches('-')
+    .to_string()
 }
 
 /// Render a `LabelSelector` as the API server's selector string.
@@ -940,7 +944,9 @@ pub fn fanout_child_name_for(
     match (member, repo) {
         // Legacy single child: the name IS the base (already ≤63 for every
         // caller-produced base; clipped defensively, identical when in budget).
-        (None, None) => clip(base, MAX_CHILD_NAME).trim_matches('-').to_string(),
+        (None, None) => truncate_utf8(base, MAX_CHILD_NAME)
+            .trim_matches('-')
+            .to_string(),
         (Some((pvc_ns, pvc_name)), repo) => {
             member_child_name(base, policy_ns, pvc_ns, pvc_name, repo.as_ref())
         }
@@ -959,8 +965,8 @@ pub fn fanout_child_name_for(
             }
             format!(
                 "{}{REPO_MARKER}{}-{tag}",
-                clip(base, base_keep),
-                clip(&rslug, rslug_keep)
+                truncate_utf8(base, base_keep),
+                truncate_utf8(&rslug, rslug_keep)
             )
             .trim_matches('-')
             .to_string()
@@ -1016,8 +1022,8 @@ fn member_child_name(
             }
             let name = format!(
                 "{}{FANOUT_MARKER}{}-{tag}",
-                clip(base, base_keep),
-                clip(&slug, slug_keep)
+                truncate_utf8(base, base_keep),
+                truncate_utf8(&slug, slug_keep)
             );
             // A clip can leave a trailing '-', which is not a legal DNS-1123 name.
             name.trim_matches('-').to_string()
@@ -1038,9 +1044,9 @@ fn member_child_name(
             }
             format!(
                 "{}{FANOUT_MARKER}{}{REPO_MARKER}{}-{tag}",
-                clip(base, base_keep),
-                clip(&slug, pslug_keep),
-                clip(&rslug, rslug_keep)
+                truncate_utf8(base, base_keep),
+                truncate_utf8(&slug, pslug_keep),
+                truncate_utf8(&rslug, rslug_keep)
             )
             .trim_matches('-')
             .to_string()
@@ -1095,23 +1101,11 @@ pub fn cache_pvc_name(
     // never-clipped tag carries injectivity regardless).
     format!(
         "{PREFIX}{}-{}-{tag}",
-        clip(&pslug, pslug_keep).trim_end_matches('-'),
-        clip(&rslug, rslug_keep).trim_end_matches('-')
+        truncate_utf8(&pslug, pslug_keep).trim_end_matches('-'),
+        truncate_utf8(&rslug, rslug_keep).trim_end_matches('-')
     )
     .trim_matches('-')
     .to_string()
-}
-
-/// Truncate on a char boundary.
-fn clip(s: &str, keep: usize) -> &str {
-    if keep >= s.len() {
-        return s;
-    }
-    let mut end = keep;
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
 }
 
 /// Lowercase, replacing anything outside `[a-z0-9-]` with `-`.
@@ -1171,7 +1165,7 @@ pub fn group_name(
         Some(k) => short_hash(&format!("{namespace}#{source_index}#{k}")),
     };
     let room = MAX_CHILD_NAME - suffix.len() - tag.len() - 1;
-    format!("{}-{tag}{suffix}", clip(base, room))
+    format!("{}-{tag}{suffix}", truncate_utf8(base, room))
         .trim_matches('-')
         .to_string()
 }
