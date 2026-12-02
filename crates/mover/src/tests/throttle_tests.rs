@@ -155,12 +155,71 @@ async fn writer_operations_connect_read_write_through_the_generic_arm() {
     }
 }
 
-/// The mover's `main.rs`, for the source-level ratchet below.
-/// `include_str!` is relative to this file, so `../main.rs` is exactly the
-/// module whose flows are being policed.
-const MAIN_RS: &str = include_str!("../main.rs");
+/// Every source file of the mover BINARY — `main.rs` plus the `flow` modules
+/// its operation handlers live in — for the source-level ratchet below.
+/// `include_str!` is relative to this file, so `../<path>` is exactly the
+/// module whose flows are being policed. `binary_sources_lists_every_flow_file`
+/// fails when a new flow file is added without being listed here, so the
+/// ratchet cannot be dodged by putting a connect in a new module.
+const BINARY_SOURCES: &[(&str, &str)] = &[
+    ("flow.rs", include_str!("../flow.rs")),
+    ("flow/bootstrap.rs", include_str!("../flow/bootstrap.rs")),
+    (
+        "flow/bootstrap/init.rs",
+        include_str!("../flow/bootstrap/init.rs"),
+    ),
+    (
+        "flow/bootstrap/result.rs",
+        include_str!("../flow/bootstrap/result.rs"),
+    ),
+    (
+        "flow/bootstrap/seed.rs",
+        include_str!("../flow/bootstrap/seed.rs"),
+    ),
+    (
+        "flow/bootstrap/seed/local.rs",
+        include_str!("../flow/bootstrap/seed/local.rs"),
+    ),
+    (
+        "flow/bootstrap/seed/source.rs",
+        include_str!("../flow/bootstrap/seed/source.rs"),
+    ),
+    ("flow/browse.rs", include_str!("../flow/browse.rs")),
+    ("flow/cache.rs", include_str!("../flow/cache.rs")),
+    ("flow/connect.rs", include_str!("../flow/connect.rs")),
+    ("flow/delete.rs", include_str!("../flow/delete.rs")),
+    ("flow/generic.rs", include_str!("../flow/generic.rs")),
+    ("flow/heal.rs", include_str!("../flow/heal.rs")),
+    (
+        "flow/maintenance.rs",
+        include_str!("../flow/maintenance.rs"),
+    ),
+    ("flow/pin.rs", include_str!("../flow/pin.rs")),
+    ("flow/replicate.rs", include_str!("../flow/replicate.rs")),
+    ("flow/restore.rs", include_str!("../flow/restore.rs")),
+    (
+        "flow/restore/partial.rs",
+        include_str!("../flow/restore/partial.rs"),
+    ),
+    (
+        "flow/restore/resolve.rs",
+        include_str!("../flow/restore/resolve.rs"),
+    ),
+    ("flow/serve.rs", include_str!("../flow/serve.rs")),
+    ("flow/snapshot.rs", include_str!("../flow/snapshot.rs")),
+    (
+        "flow/snapshot_replicate.rs",
+        include_str!("../flow/snapshot_replicate.rs"),
+    ),
+    (
+        "flow/snapshot_replicate/migrate.rs",
+        include_str!("../flow/snapshot_replicate/migrate.rs"),
+    ),
+    ("flow/verify.rs", include_str!("../flow/verify.rs")),
+    ("main.rs", include_str!("../main.rs")),
+];
 
-/// Every DIRECT `repository_connect*` call `main.rs` is allowed to
+/// Every DIRECT `repository_connect*` call the mover binary is allowed to
 /// contain. One is the funnel itself; the rest are the connects
 /// that legitimately do not carry a `MoverWorkSpec.throttle` — keep in
 /// step with the exception list on `apply_repository_throttle`.
@@ -216,14 +275,15 @@ fn connect_funnel_is_the_only_way_flows_connect() {
         format!("{base}_readonly("),
         format!("{base}_with("),
     ];
-    let direct = MAIN_RS
-        .lines()
+    let direct = BINARY_SOURCES
+        .iter()
+        .flat_map(|(_, src)| src.lines())
         .filter(|l| !l.trim_start().starts_with("//"))
         .filter(|l| patterns.iter().any(|p| l.contains(p.as_str())))
         .count();
     assert_eq!(
         direct, SANCTIONED_DIRECT_CONNECT_CALLS,
-        "direct `repository_connect*` calls in main.rs changed ({direct} found, \
+        "direct `repository_connect*` calls in the mover binary changed ({direct} found, \
                  {SANCTIONED_DIRECT_CONNECT_CALLS} sanctioned). A flow that connects a \
                  repository must go through `connect_and_throttle` \
                  so it cannot get a connection without its throttle — that separation is \
@@ -231,6 +291,37 @@ fn connect_funnel_is_the_only_way_flows_connect() {
                  `MoverWorkSpec.throttle`, add it here AND to the exception list on \
                  `apply_repository_throttle`, with the reason. Sanctioned today: \
                  {SANCTIONED_DIRECT_CONNECTS:?}"
+    );
+}
+
+/// [`BINARY_SOURCES`] must list every `.rs` file under `src/flow/`, so the
+/// connect ratchet above scans every module a flow can live in.
+#[test]
+fn binary_sources_lists_every_flow_file() {
+    fn walk(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).expect("read src/flow") {
+            let path = entry.expect("dir entry").path();
+            if path.is_dir() {
+                walk(&path, root, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let rel = path.strip_prefix(root).expect("under src/");
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut on_disk = Vec::new();
+    walk(&src.join("flow"), &src, &mut on_disk);
+    on_disk.sort();
+    let mut listed: Vec<String> = BINARY_SOURCES
+        .iter()
+        .map(|(path, _)| path.to_string())
+        .filter(|path| path.starts_with("flow/"))
+        .collect();
+    listed.sort();
+    assert_eq!(
+        listed, on_disk,
+        "BINARY_SOURCES must list every file under src/flow/ so the connect ratchet scans it"
     );
 }
 
