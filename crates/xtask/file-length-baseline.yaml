@@ -49,7 +49,6 @@ files:
   crates/controller/src/replication_run.rs: 783
   crates/controller/src/repo_seed.rs: 1138
   crates/controller/src/repository_replication.rs: 610
-  crates/controller/src/restore/mod.rs: 7110
   crates/controller/src/server/mod.rs: 1194
   crates/controller/src/snapshot/mod.rs: 6325
   crates/controller/src/snapshot_policy.rs: 2837
