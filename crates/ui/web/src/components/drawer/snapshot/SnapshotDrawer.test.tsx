@@ -247,4 +247,16 @@ describe("Snapshot drawer", () => {
     expect(verdict).toHaveTextContent("Weird");
     expect(verdict.querySelector(".verdict__lamp")).toHaveAttribute("data-health", "unknown");
   });
+
+  it("says Took is not available when the end precedes the start (clock skew)", async () => {
+    // The fixture starts at 01:00:00; an end a minute earlier is clock skew.
+    mockApi({ [PATH]: jsonResponse(detail({ row: row({ endTime: "2026-09-09T00:59:00Z" }) })) });
+    mountApp(OPEN);
+    await screen.findByRole("status", { name: "Snapshot verdict" });
+    const took = [...(await drawer()).querySelectorAll<HTMLElement>(".stats__item")].find((item) =>
+      item.textContent.startsWith("Took"),
+    );
+    expect(took?.querySelector(".absent")).toHaveTextContent("—");
+    expect(took).not.toHaveTextContent("Took-");
+  });
 });

@@ -42,6 +42,7 @@ export function snapshotView(detail: SnapshotDetail, now: Date): DrawerView {
   const { row } = detail;
   const verdict = snapshotVerdict(row);
   const failure = detail.failure;
+  const took = durationSeconds(row);
   return {
     lamp: verdict.lamp,
     head: (
@@ -79,7 +80,13 @@ export function snapshotView(detail: SnapshotDetail, now: Date): DrawerView {
             label: "Files",
             value: countFact(row.filesTotal),
           },
-          { label: "Took", value: humanDuration(durationSeconds(row)) },
+          {
+            // A run still going, or one whose end precedes its start (clock
+            // skew), has no duration: the worded absence, as on the restore
+            // drawer and both cards — never the table's bare `-`.
+            label: "Took",
+            value: took === null ? { absent: "na" } : humanDuration(took),
+          },
           {
             label: "Started",
             value:
