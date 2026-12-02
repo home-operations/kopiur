@@ -258,7 +258,7 @@ async fn setting_cluster_on_repo_with_history_requires_acknowledgment() {
     // returns the persisted object, not the HTTP response's `Warning:` headers,
     // so that half of the behavior has no client-observable surface here; it is
     // asserted at the unit tier instead (`identity_repo_edit.rs`'s tests and
-    // `handlers.rs`'s warning-attachment call site).
+    // `handlers/repository.rs`'s warning-attachment call site).
 
     let _ = policies.delete(policy, &DeleteParams::default()).await;
     let _ = crepos.delete(crepo, &DeleteParams::default()).await;

@@ -109,6 +109,33 @@ fn the_ratchet_detector_finds_point_reads_and_ignores_map_gets() {
     assert_eq!(hits, vec![".get(repo_name)", ".get_opt(&repo.name)"]);
 }
 
+/// Every production `.rs` file under `dir`, recursively — so a module split into
+/// `foo.rs` + `foo/*.rs` (e.g. `handlers/`) stays covered. Skips this module
+/// itself (`referent.rs` + `referent/`) and test-only files: `tests/`
+/// directories and `tests.rs` / `*_tests.rs` modules.
+fn production_sources(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).expect("read crates/webhook/src") {
+        let path = entry.expect("dir entry").path();
+        let name = path
+            .file_name()
+            .and_then(|f| f.to_str())
+            .unwrap_or_default();
+        if path.is_dir() {
+            if name != "tests" && name != "referent" {
+                out.extend(production_sources(&path));
+            }
+            continue;
+        }
+        let is_rs = path.extension().and_then(|e| e.to_str()) == Some("rs");
+        if !is_rs || name == "referent.rs" || name.ends_with("tests.rs") {
+            continue;
+        }
+        out.push(path);
+    }
+    out
+}
+
 /// THE RATCHET (issue #677): no webhook code may await a kube point-read except
 /// through [`fetch`], which forces the caller to handle [`Referent::Missing`]
 /// explicitly. Before this, the tenancy gate's bare `crepos.get(..)` turned a
@@ -119,14 +146,7 @@ fn no_referent_point_read_bypasses_this_module() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut offenders = Vec::new();
     let mut scanned = 0;
-    for entry in std::fs::read_dir(&dir).expect("read crates/webhook/src") {
-        let path = entry.expect("dir entry").path();
-        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
-            continue;
-        }
-        if path.file_name().and_then(|f| f.to_str()) == Some("referent.rs") {
-            continue;
-        }
+    for path in production_sources(&dir) {
         let src = std::fs::read_to_string(&path).expect("read source");
         scanned += 1;
         for hit in awaited_point_reads(production_part(&src)) {

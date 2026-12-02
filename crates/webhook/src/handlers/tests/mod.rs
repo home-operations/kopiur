@@ -1,6 +1,19 @@
+use super::replication::{
+    REPOSITORY_REPLICATION_RUN_COMMAND, SNAPSHOT_REPLICATION_RUN_COMMAND,
+    refuse_malformed_run_annotation,
+};
+use super::snapshot::{assessable_sources, backup_origin, config_label_op, config_label_stamp};
 use super::*;
+use crate::error::AdmissionError;
 use crate::test_support::Review;
+use api::common::PolicyRef;
+use api::error::ValidationError;
+use api::snapshot::{Origin, SnapshotSpec};
+use json_patch::{AddOperation, PatchOperation};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
+use serde_json::Value;
 use serde_json::json;
+use std::collections::BTreeMap;
 
 mod admission_extras;
 mod assessable_sources;

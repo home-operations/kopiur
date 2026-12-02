@@ -52,7 +52,7 @@ fn replication_mover_rejects_inherit_instead_of_silently_dropping_it() {
 }
 
 /// The same rejection, through the REAL entry point users hit. `validate_repository_replication`
-/// is called by both the webhook (`handlers.rs`) and the controller
+/// is called by both the webhook (`handlers/replication.rs`) and the controller
 /// (`repository_replication.rs`), so this covers webhook-disabled installs too.
 #[test]
 fn replication_validator_surfaces_the_inherit_rejection() {
