@@ -51,6 +51,19 @@ fn no_log_string_ends_a_line_with_an_escaped_backslash() {
             include_str!("../../ops_listener/tests.rs"),
         ),
         ("config.rs", include_str!("../../config.rs")),
+        ("config/args.rs", include_str!("../../config/args.rs")),
+        ("config/env.rs", include_str!("../../config/env.rs")),
+        ("config/error.rs", include_str!("../../config/error.rs")),
+        (
+            "config/http_policy.rs",
+            include_str!("../../config/http_policy.rs"),
+        ),
+        ("config/parse.rs", include_str!("../../config/parse.rs")),
+        ("config/resolve.rs", include_str!("../../config/resolve.rs")),
+        (
+            "config/resolved.rs",
+            include_str!("../../config/resolved.rs"),
+        ),
         (
             "config/tests/mod.rs",
             include_str!("../../config/tests/mod.rs"),
