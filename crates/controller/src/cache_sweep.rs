@@ -318,14 +318,7 @@ fn job_mounts(job: &k8s_openapi::api::batch::v1::Job, claim: &str) -> bool {
     job.spec
         .as_ref()
         .and_then(|s| s.template.spec.as_ref())
-        .and_then(|s| s.volumes.as_ref())
-        .is_some_and(|volumes| {
-            volumes.iter().any(|v| {
-                v.persistent_volume_claim
-                    .as_ref()
-                    .is_some_and(|c| c.claim_name == claim)
-            })
-        })
+        .is_some_and(|s| kopiur_api::secctx_compat::pod_spec_mounts_claim(s, claim))
 }
 
 /// The FINISHED Jobs among `jobs` whose pod template mounts the claim named

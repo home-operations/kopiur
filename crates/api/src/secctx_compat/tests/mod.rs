@@ -109,3 +109,45 @@ fn sort_running_first_orders_by_phase_then_namespace_and_name() {
         .collect();
     assert_eq!(names, ["b", "c", "a"]);
 }
+
+#[test]
+fn pod_spec_mounts_claim_matches_pvc_volume_only() {
+    let pvc_volume = |claim: &str| Volume {
+        name: "data".into(),
+        persistent_volume_claim: Some(PersistentVolumeClaimVolumeSource {
+            claim_name: claim.into(),
+            read_only: None,
+        }),
+        ..Default::default()
+    };
+    let spec = |volumes: Option<Vec<Volume>>| PodSpec {
+        volumes,
+        ..Default::default()
+    };
+    assert!(pod_spec_mounts_claim(
+        &spec(Some(vec![pvc_volume("other"), pvc_volume("data-pvc")])),
+        "data-pvc"
+    ));
+    assert!(!pod_spec_mounts_claim(
+        &spec(Some(vec![pvc_volume("other")])),
+        "data-pvc"
+    ));
+    // A non-PVC volume NAMED like the claim is not a claim mount.
+    let empty_dir = Volume {
+        name: "data-pvc".into(),
+        empty_dir: Some(Default::default()),
+        ..Default::default()
+    };
+    assert!(!pod_spec_mounts_claim(
+        &spec(Some(vec![empty_dir])),
+        "data-pvc"
+    ));
+    assert!(!pod_spec_mounts_claim(&spec(None), "data-pvc"));
+    // The pod-level scanner delegates.
+    let pod = Pod {
+        spec: Some(spec(Some(vec![pvc_volume("data-pvc")]))),
+        ..Default::default()
+    };
+    assert!(pod_mounts_claim(&pod, "data-pvc"));
+    assert!(!pod_mounts_claim(&Pod::default(), "data-pvc"));
+}

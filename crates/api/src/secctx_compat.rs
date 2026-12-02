@@ -46,7 +46,10 @@ use k8s_openapi::api::core::v1::{Pod, PodSecurityContext, SecurityContext};
 use crate::common::effective_run_as_user;
 
 mod pods;
-pub use pods::{is_managed_by_kopiur, pod_is_running, pod_mounts_claim, sort_running_first};
+pub use pods::{
+    is_managed_by_kopiur, pod_is_running, pod_mounts_claim, pod_spec_mounts_claim,
+    sort_running_first,
+};
 
 /// The mover's effective identity for **read** reasoning (backup source), built from the
 /// resolved, post-invariant container + pod security contexts.

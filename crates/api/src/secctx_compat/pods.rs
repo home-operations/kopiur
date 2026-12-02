@@ -4,7 +4,7 @@
 //! source — so they can never drift on what "running", "mounts this claim" or
 //! "kopiur's own pod" means.
 
-use k8s_openapi::api::core::v1::Pod;
+use k8s_openapi::api::core::v1::{Pod, PodSpec};
 
 /// Whether a pod's `status.phase` is `Running` (no status ⇒ `false`).
 pub fn pod_is_running(pod: &Pod) -> bool {
@@ -33,15 +33,18 @@ pub fn sort_running_first(pods: &mut [&Pod]) {
 pub fn pod_mounts_claim(pod: &Pod, claim_name: &str) -> bool {
     pod.spec
         .as_ref()
-        .and_then(|s| s.volumes.as_deref())
-        .unwrap_or_default()
-        .iter()
-        .any(|v| {
-            v.persistent_volume_claim
-                .as_ref()
-                .map(|pvc| pvc.claim_name == claim_name)
-                .unwrap_or(false)
-        })
+        .is_some_and(|s| pod_spec_mounts_claim(s, claim_name))
+}
+
+/// Does this pod spec (a pod's, or a Job's pod template's) declare a
+/// `persistentVolumeClaim` volume for `claim_name`? The one claim-mount scanner
+/// behind [`pod_mounts_claim`] and the controller's Job-level checks.
+pub fn pod_spec_mounts_claim(spec: &PodSpec, claim_name: &str) -> bool {
+    spec.volumes.as_deref().unwrap_or_default().iter().any(|v| {
+        v.persistent_volume_claim
+            .as_ref()
+            .is_some_and(|pvc| pvc.claim_name == claim_name)
+    })
 }
 
 /// Whether a pod is a kopiur-managed object (carries `app.kubernetes.io/managed-by=kopiur`).
