@@ -26,18 +26,45 @@ pub async fn read_secret_value(
     secret_name: &str,
     key: &str,
 ) -> Result<String> {
+    Ok(read_secret_key(client, namespace, secret_name, key)
+        .await?
+        .0)
+}
+
+/// Read one key of a Secret as a UTF-8 string, together with the Secret's
+/// `resourceVersion` (always populated on a fetched object; `""` otherwise) — the
+/// one Secret-key reader behind [`read_secret_value`] and the repository
+/// credential read.
+///
+/// A failed GET is [`Error::MissingDependency`] (transient: the Secret may be
+/// created later), as is a missing key; non-UTF-8 data is [`Error::Invariant`].
+pub async fn read_secret_key(
+    client: &kube::Client,
+    namespace: &str,
+    secret_name: &str,
+    key: &str,
+) -> Result<(String, String)> {
+    use kube::ResourceExt;
     let api: Api<Secret> = Api::namespaced(client.clone(), namespace);
     let secret = api.get(secret_name).await.map_err(|e| {
-        Error::MissingDependency(format!("secret {namespace}/{secret_name} not found: {e}"))
-    })?;
-    let data = secret.data.unwrap_or_default();
-    let raw = data.get(key).ok_or_else(|| {
         Error::MissingDependency(format!(
-            "secret {namespace}/{secret_name} missing key {key}"
+            "secret {namespace}/{secret_name} could not be read: {e}. Fix: create it, or grant \
+             the operator `get` on it"
         ))
     })?;
-    String::from_utf8(raw.0.clone())
-        .map_err(|e| Error::Invariant(format!("secret value not valid utf-8: {e}")))
+    let version = secret.resource_version().unwrap_or_default();
+    let raw = secret.data.unwrap_or_default().remove(key).ok_or_else(|| {
+        Error::MissingDependency(format!(
+            "secret {namespace}/{secret_name} missing key {key}. Fix: add key `{key}` to it"
+        ))
+    })?;
+    let value = String::from_utf8(raw.0).map_err(|e| {
+        Error::Invariant(format!(
+            "key {key} of secret {namespace}/{secret_name} is not valid UTF-8: {e}. Fix: store \
+             the value as UTF-8 text"
+        ))
+    })?;
+    Ok((value, version))
 }
 
 /// Create a Secret **once**, never overwriting existing data. Returns `Ok` whether

@@ -932,27 +932,8 @@ pub async fn read_repo_credential(
     namespace: &str,
     creds: &RepoCredentials,
 ) -> Result<(String, String)> {
-    use k8s_openapi::api::core::v1::Secret;
-    use kube::ResourceExt;
     let ns = creds.namespace.as_deref().unwrap_or(namespace);
-    let api: Api<Secret> = Api::namespaced(client.clone(), ns);
-    let secret = api.get(&creds.secret_name).await.map_err(|e| {
-        Error::MissingDependency(format!(
-            "credentials secret {ns}/{} not found: {e}",
-            creds.secret_name
-        ))
-    })?;
-    let version = secret.resource_version().unwrap_or_default();
-    let data = secret.data.unwrap_or_default();
-    let raw = data.get(&creds.password_key).ok_or_else(|| {
-        Error::MissingDependency(format!(
-            "secret {ns}/{} missing key {}",
-            creds.secret_name, creds.password_key
-        ))
-    })?;
-    let password = String::from_utf8(raw.0.clone())
-        .map_err(|e| Error::Invariant(format!("password not valid utf-8: {e}")))?;
-    Ok((password, version))
+    super::server::read_secret_key(client, ns, &creds.secret_name, &creds.password_key).await
 }
 
 pub use kopiur_api::creds::backend_auth_secret_ref;

@@ -279,3 +279,110 @@ fn mover_creds_secrets_is_names_only_projection() {
         vec!["repo-pw"]
     );
 }
+
+// --- read_repo_credential → the shared io::server::read_secret_key ----------
+
+/// A client answering every GET with `(status, body)` and recording the paths.
+fn secret_client(
+    paths: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    status: u16,
+    body: serde_json::Value,
+) -> kube::Client {
+    let svc = tower::service_fn(move |req: http::Request<kube::client::Body>| {
+        let (paths, body) = (paths.clone(), body.clone());
+        async move {
+            paths.lock().unwrap().push(req.uri().path().to_string());
+            Ok::<_, std::convert::Infallible>(
+                http::Response::builder()
+                    .status(status)
+                    .header("content-type", "application/json")
+                    .body(kube::client::Body::from(serde_json::to_vec(&body).unwrap()))
+                    .unwrap(),
+            )
+        }
+    });
+    kube::Client::new(svc, "default")
+}
+
+fn creds(ns: Option<&str>) -> RepoCredentials {
+    RepoCredentials {
+        secret_name: "repo-pw".into(),
+        password_key: "KOPIA_PASSWORD".into(),
+        namespace: ns.map(str::to_string),
+    }
+}
+
+fn secret_body(data: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "apiVersion": "v1", "kind": "Secret",
+        "metadata": { "name": "repo-pw", "namespace": "vault", "resourceVersion": "42" },
+        "data": data,
+    })
+}
+
+#[tokio::test]
+async fn read_repo_credential_returns_value_and_version_from_the_creds_namespace() {
+    let paths = std::sync::Arc::default();
+    // "aHVudGVyMg==" is base64("hunter2").
+    let client = secret_client(
+        std::sync::Arc::clone(&paths),
+        200,
+        secret_body(serde_json::json!({ "KOPIA_PASSWORD": "aHVudGVyMg==" })),
+    );
+    let got = read_repo_credential(&client, "app", &creds(Some("vault")))
+        .await
+        .unwrap();
+    assert_eq!(got, ("hunter2".to_string(), "42".to_string()));
+    assert_eq!(
+        paths.lock().unwrap().as_slice(),
+        ["/api/v1/namespaces/vault/secrets/repo-pw"],
+        "an explicit creds namespace wins over the consumer's"
+    );
+}
+
+#[tokio::test]
+async fn read_repo_credential_errors_are_typed_and_name_the_secret() {
+    let paths = std::sync::Arc::default();
+    let client = secret_client(
+        paths,
+        200,
+        secret_body(serde_json::json!({ "other": "eA==" })),
+    );
+    let err = read_repo_credential(&client, "app", &creds(None))
+        .await
+        .unwrap_err();
+    let Error::MissingDependency(msg) = &err else {
+        panic!("a missing key is a MissingDependency, got {err:?}");
+    };
+    assert!(
+        msg.contains("app/repo-pw missing key KOPIA_PASSWORD"),
+        "{msg}"
+    );
+
+    // "/w==" is base64 of the lone byte 0xFF — not UTF-8.
+    let client = secret_client(
+        std::sync::Arc::default(),
+        200,
+        secret_body(serde_json::json!({ "KOPIA_PASSWORD": "/w==" })),
+    );
+    let err = read_repo_credential(&client, "app", &creds(None))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, Error::Invariant(ref m) if m.contains("not valid UTF-8")),
+        "{err:?}"
+    );
+
+    let not_found = serde_json::json!({
+        "kind": "Status", "apiVersion": "v1", "status": "Failure",
+        "reason": "NotFound", "code": 404,
+    });
+    let client = secret_client(std::sync::Arc::default(), 404, not_found);
+    let err = read_repo_credential(&client, "app", &creds(None))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, Error::MissingDependency(ref m) if m.contains("secret app/repo-pw could not be read")),
+        "{err:?}"
+    );
+}
