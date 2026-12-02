@@ -1,6 +1,11 @@
 use super::*;
 
-use kube::core::Status;
+use std::collections::BTreeMap;
+
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
+use kube::core::{ObjectMeta, Status};
+
+use crate::consts::PROJECTED_FROM_ANNOTATION;
 
 fn owner(name: &str) -> OwnerReference {
     OwnerReference {
