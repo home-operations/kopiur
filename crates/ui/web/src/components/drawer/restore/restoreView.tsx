@@ -1,5 +1,5 @@
 import type { RestoreDetail } from "../../../api/types";
-import { humanBytes, humanDuration, relativeTime } from "../../../util/format";
+import { elapsedSeconds, humanBytes, humanDuration, relativeTime } from "../../../util/format";
 import { parseRef } from "../../kind";
 import { restoreVerdict } from "../../restore";
 import { Chain, type ChainItem } from "../Chain";
@@ -20,13 +20,6 @@ const RESTORE_RETRY: RetryFix = {
 const RESTORE_NO_LOG =
   "The mover Job wrote no log lines. If it failed before starting, see the failure above.";
 
-/** Seconds from start to end; `null` while it runs or when either is unwritten. */
-function tookSeconds(start: string | null | undefined, end: string | null | undefined) {
-  if (start === null || start === undefined || end === null || end === undefined) return null;
-  const ms = Date.parse(end) - Date.parse(start);
-  return Number.isNaN(ms) ? null : ms / 1000;
-}
-
 /**
  * One restore, in the order someone recovering data needs it: its phase and
  * how far it got, the repository and snapshot it reads and the claims it
@@ -40,6 +33,7 @@ export function restoreView(detail: RestoreDetail, now: Date): DrawerView {
   const repo = row.repository ? parseRef(row.repository) : null;
   const snapshot = detail.source?.snapshot;
   const failure = detail.failure;
+  const took = elapsedSeconds(row.startTime, row.endTime);
   const readFrom: ChainItem[] = [];
   if (repo !== null) readFrom.push({ ref: repo });
   else if (row.repository) readFrom.push({ text: row.repository });
@@ -80,7 +74,7 @@ export function restoreView(detail: RestoreDetail, now: Date): DrawerView {
                 ? row.filesRestored.toLocaleString()
                 : { absent: "na" },
           },
-          { label: "Took", value: humanDuration(tookSeconds(row.startTime, row.endTime)) },
+          { label: "Took", value: took === null ? { absent: "na" } : humanDuration(took) },
           {
             label: "Started",
             value:

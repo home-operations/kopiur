@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   EMPTY_CELL,
+  elapsedSeconds,
   formatTimestamp,
   humanAge,
   humanBytes,
@@ -116,5 +117,30 @@ describe("formatTimestamp", () => {
 describe("EMPTY_CELL", () => {
   it("is the CLI's single placeholder", () => {
     expect(EMPTY_CELL).toBe("-");
+  });
+});
+
+describe("elapsedSeconds", () => {
+  const start = "2026-09-09T01:00:00Z";
+
+  it("is null when either instant is absent", () => {
+    expect(elapsedSeconds(null, start)).toBeNull();
+    expect(elapsedSeconds(start, undefined)).toBeNull();
+    expect(elapsedSeconds(undefined, null)).toBeNull();
+  });
+
+  it("is null when either instant is unparseable", () => {
+    expect(elapsedSeconds("yesterday", start)).toBeNull();
+    expect(elapsedSeconds(start, "soon")).toBeNull();
+  });
+
+  it("is null when the end is before the start (clock skew)", () => {
+    expect(elapsedSeconds(start, "2026-09-09T00:59:59Z")).toBeNull();
+  });
+
+  it("rounds to the nearest whole second", () => {
+    expect(elapsedSeconds(start, "2026-09-09T01:00:59.600Z")).toBe(60);
+    expect(elapsedSeconds(start, "2026-09-09T01:00:10Z")).toBe(10);
+    expect(elapsedSeconds(start, start)).toBe(0);
   });
 });

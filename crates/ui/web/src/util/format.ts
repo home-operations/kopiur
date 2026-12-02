@@ -100,6 +100,31 @@ export function relativeTime(at: string | Date | null | undefined, now: Date = n
 }
 
 /**
+ * Whole seconds from `start` to `end` (RFC3339), rounded to the nearest
+ * second — the one rule every "took" in the console uses, so a card and a
+ * drawer never disagree about the same run.
+ *
+ * `null` while a run is still going and when either instant is absent or
+ * unparseable — never a `0`, which would read as a run that finished
+ * instantly. An end before its start (clock skew across two nodes) is `null`
+ * too, so it renders as a worded absence rather than a negative duration.
+ */
+export function elapsedSeconds(
+  start: string | null | undefined,
+  end: string | null | undefined,
+): number | null {
+  if (start === null || start === undefined || end === null || end === undefined) {
+    return null;
+  }
+  const from = Date.parse(start);
+  const to = Date.parse(end);
+  if (Number.isNaN(from) || Number.isNaN(to) || to < from) {
+    return null;
+  }
+  return Math.round((to - from) / 1000);
+}
+
+/**
  * A duration in at most two units, largest first: `45s`, `1m 30s`, `1h 12m`,
  * `3d 4h`. Fractions of a second are dropped; a negative or absent value is
  * the empty cell.

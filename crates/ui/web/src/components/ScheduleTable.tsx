@@ -5,8 +5,14 @@ import { relativeTime } from "../util/format";
 import { ColumnLedger } from "./ColumnLedger";
 import { ObjectCell } from "./ObjectCell";
 import { LampBadge } from "./HealthBadge";
-import { healthLamp, healthRank, loudLamp } from "./health";
-import { firesBySelector, scheduleCron, scheduleFires } from "./schedule";
+import { healthRank } from "./health";
+import {
+  firesBySelector,
+  scheduleCron,
+  scheduleFires,
+  scheduleState,
+  scheduleStateLamp,
+} from "./schedule";
 import { ObjectRef } from "./ObjectRef";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
 import { SCHEDULE_COLUMNS, SCHEDULE_COLUMNS_WITH_ACTION, type ScheduleColumn } from "./listColumns";
@@ -16,9 +22,8 @@ import { SCHEDULE_COLUMNS, SCHEDULE_COLUMNS_WITH_ACTION, type ScheduleColumn } f
  * fired and when it fires next.
  *
  * As on the policies ledger there is no health column, because a schedule
- * publishes none. What it does publish is a run of failures, and that number
- * is rendered loudly rather than turned into a lamp — the count is the fact,
- * and a lamp would be this bundle inventing a verdict.
+ * publishes none. Its State column is the same pill as its card
+ * (`scheduleStateLamp`): Suspended, a loud "N failed runs", or Active.
  *
  * Presentation only: the suspend control is built by the route, which owns
  * the hooks, so this table renders with no query client.
@@ -52,10 +57,7 @@ function scheduleSortValue(schedule: ScheduleRow, id: ScheduleColumn): SortValue
     case "schedule":
       return nameValue(schedule.name, schedule.namespace);
     case "state":
-      // The State cell's own reading: suspended, failing, or active.
-      return healthRank(
-        schedule.suspended ? "suspended" : schedule.consecutiveFailures > 0 ? "failed" : "healthy",
-      );
+      return stateSortValue(schedule);
     case "lastFire":
       return timeValue(schedule.lastFire);
     case "nextFire":
@@ -66,6 +68,21 @@ function scheduleSortValue(schedule: ScheduleRow, id: ScheduleColumn): SortValue
       return null;
     default:
       return id satisfies never;
+  }
+}
+
+/** The State cell's own reading, ranked the way its pill is lit. */
+function stateSortValue(schedule: ScheduleRow): SortValue {
+  const { kind } = scheduleState(schedule);
+  switch (kind) {
+    case "suspended":
+      return healthRank("suspended");
+    case "failing":
+      return healthRank("failed");
+    case "active":
+      return healthRank("healthy");
+    default:
+      return kind satisfies never;
   }
 }
 
@@ -90,7 +107,7 @@ function scheduleCell(
     case "fires":
       return <Fires schedule={schedule} />;
     case "state":
-      return <State schedule={schedule} />;
+      return <LampBadge lamp={scheduleStateLamp(scheduleState(schedule))} />;
     case "lastFire":
       return <Fire at={schedule.lastFire} now={now} never="never fired" />;
     case "nextFire":
@@ -137,27 +154,6 @@ function Fires({ schedule }: { schedule: ScheduleRow }) {
       />
     </div>
   );
-}
-
-/**
- * Suspended lamp, a loud failure run, or the quiet word for "it is firing".
- *
- * All three are one column, so all three are read the same way: two lamps and
- * one deliberately quiet word. The failure run used to be the failed ink on
- * bare text while the row beside it carried a suspended *lamp* — one column,
- * two encodings, and the louder of the two was the one a colour-blind reader
- * could not pick out. It keeps its own count-and-noun (`loudLamp`), because a
- * schedule publishes no health for this bundle to name.
- */
-function State({ schedule }: { schedule: ScheduleRow }) {
-  if (schedule.suspended) {
-    return <LampBadge lamp={healthLamp("suspended")} />;
-  }
-  if (schedule.consecutiveFailures > 0) {
-    const runs = schedule.consecutiveFailures === 1 ? "run" : "runs";
-    return <LampBadge lamp={loudLamp(`${schedule.consecutiveFailures} failed ${runs}`)} />;
-  }
-  return <span className="schedule-table__active">Active</span>;
 }
 
 /**

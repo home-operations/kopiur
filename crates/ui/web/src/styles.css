@@ -4833,10 +4833,6 @@ a.topo-node {
   white-space: nowrap;
 }
 
-.schedule-table__active {
-  color: var(--fg-muted);
-}
-
 /* An absence that is merely an absence (no next slot computed) stays quiet:
    it is usually just a suspended schedule. */
 .schedule-table__absent {

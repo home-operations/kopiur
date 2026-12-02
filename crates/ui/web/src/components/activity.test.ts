@@ -97,6 +97,17 @@ describe("activity", () => {
     expect(item?.what).toBe("photos → nas · 2.0 KiB · took 30s");
   });
 
+  it("omits 'took' for a run whose end precedes its start, and rounds a fractional one", () => {
+    const [skewed] = activity({
+      snapshots: [snapshot("photos-2", { endTime: "2026-10-08T09:59:59Z" })],
+    });
+    expect(skewed?.what).toBe("photos → nas · 2.0 KiB");
+    const [fractional] = activity({
+      snapshots: [snapshot("photos-3", { endTime: "2026-10-08T10:00:59.600Z" })],
+    });
+    expect(fractional?.what).toBe("photos → nas · 2.0 KiB · took 1m");
+  });
+
   it("leaves out what has never run", () => {
     const items = activity({
       snapshots: [snapshot("never", { startTime: null, endTime: null })],

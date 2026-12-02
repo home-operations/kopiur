@@ -2,14 +2,51 @@
  * Reading a `ScheduleRow`: what it fires, and what it has been doing.
  *
  * As with policies, a schedule has no operator health: no phase, no
- * condition the server folds into a lamp. The only lamp these screens light
- * is the suspended one, which is `spec.schedule.suspend` rendered rather than
- * a verdict derived. A run of failures is loud as a *count*, in the failed
- * lamp's ink, because the number is the fact and turning it into a lamp would
- * be this bundle inventing a health the operator never published.
+ * condition the server folds into a lamp. Its state is read from two facts it
+ * does publish — `spec.schedule.suspend` and the run of consecutive failures —
+ * in the kind's own words: Active · Suspended · N failed runs. A run of
+ * failures is loud as a *count* (`loudLamp`), because the number is the fact.
  */
 
 import type { ScheduleRow } from "../api/types";
+import { type Lamp, healthLamp, loudLamp } from "./health";
+
+/**
+ * A schedule's state: suspended first (nothing else is happening while it
+ * holds), then a failure run, else active. Every screen that shows or sorts
+ * by it switches over `kind`, so a new state cannot slip past one of them.
+ */
+export interface ScheduleState {
+  kind: "suspended" | "failing" | "active";
+  /** The consecutive failed runs the operator counted (0 when active). */
+  failures: number;
+}
+
+export function scheduleState(row: ScheduleRow): ScheduleState {
+  const failures = row.consecutiveFailures;
+  if (row.suspended) return { kind: "suspended", failures };
+  if (failures > 0) return { kind: "failing", failures };
+  return { kind: "active", failures };
+}
+
+/**
+ * The pill for a schedule's state, the same in the table and on the card: the
+ * suspended lamp, a loud "N failed runs", or the healthy pill reading "Active".
+ */
+export function scheduleStateLamp(state: ScheduleState): Lamp {
+  switch (state.kind) {
+    case "suspended":
+      return healthLamp("suspended");
+    case "failing": {
+      const n = state.failures;
+      return loudLamp(`${String(n)} failed run${n === 1 ? "" : "s"}`);
+    }
+    case "active":
+      return { ...healthLamp("healthy"), word: "Active" };
+    default:
+      return state.kind satisfies never;
+  }
+}
 
 /**
  * What this schedule fires, in the terms it was written in.
