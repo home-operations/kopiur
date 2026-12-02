@@ -1,162 +1,28 @@
-//! The mover's typed error surface (ADR §5.5, [[actionable-error-messages]]): the
-//! structured [`kopiur_kopia::KopiaError`] survives to the status PATCH, stringified only
-//! at the [`FailureBlock`](crate::status::FailureBlock) / log surface, and every kopia call
-//! site names its invocation via [`KopiaOp`], so a message says *what* failed.
+//! The mover's typed error surface (ADR §5.5, [[actionable-error-messages]]).
+//!
+//! One `thiserror` enum per failure domain instead of stringly `anyhow` wrapping: the
+//! structured [`kopiur_kopia::KopiaError`] (class, stderr tail, exit code) survives **all the
+//! way to the status PATCH** — stringification happens only at the
+//! [`FailureBlock`](crate::status::FailureBlock) / log-line surface, never before. Every kopia
+//! call site names which invocation failed via [`KopiaOp`], so a `kubectl logs` line or a
+//! `status.failure.message` always says *what* failed, not just *that* kopia exited non-zero.
 
 use std::path::PathBuf;
 
 use kopiur_kopia::{KopiaError, KopiaErrorClass};
 
-/// Which kopia invocation a [`MoverError::Kopia`] failure came from. Stable,
-/// human-greppable labels for messages and logs; exhaustive — a new mover flow
-/// must name its operations here before it can fail (ADR §5.5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KopiaOp {
-    /// `repository connect` on the generic backup/restore/delete/pin path.
-    RepositoryConnect,
-    /// `repository throttle set` (moverDefaults.throttle).
-    ThrottleSet,
-    /// `policy set` against the snapshot's identity scope (`username@hostname`).
-    PolicySet,
-    /// `kopia policy delete` + `policy set` on the source's path scope (#681).
-    PolicyReplace,
-    /// `snapshot create`.
-    SnapshotCreate,
-    /// `snapshot restore`.
-    SnapshotRestore,
-    /// `snapshot delete` (the Snapshot finalizer path).
-    SnapshotDelete,
-    /// `snapshot pin`/`unpin` reconciliation.
-    SnapshotPin,
-    /// The one `snapshot list --all` a `SnapshotDeleteBatch` Job partitions its
-    /// members against before its bulk delete.
-    BatchDeleteSnapshotList,
-    /// `repository connect` for a maintenance run.
-    MaintenanceConnect,
-    /// `repository set-client` assuming the stable lease identity for maintenance.
-    MaintenanceSetClient,
-    /// `maintenance info` (lease holder read).
-    MaintenanceInfo,
-    /// `maintenance set-owner` (kopia's per-connection owner guard).
-    MaintenanceSetOwner,
-    /// `maintenance run`.
-    MaintenanceRun,
-    /// `repository connect` for a verification run.
-    VerifyConnect,
-    /// `snapshot verify` (quick tier).
-    SnapshotVerify,
-    /// `snapshot list` while resolving an object-store restore source (the in-Job
-    /// `fromPolicy`/`identity` listing path).
-    RestoreSnapshotList,
-    /// `ls <id>/<path>` probing a partial restore's selected paths (#689).
-    RestorePathProbe,
-    /// `snapshot list` while resolving the deep-verify restore candidate.
-    DeepVerifySnapshotList,
-    /// The deep-verify scratch restore.
-    DeepVerifyRestore,
-    /// `repository connect` to the replication *source*.
-    ReplicateConnect,
-    /// `repository sync-to` the replication destination.
-    RepositorySyncTo,
-    /// `repository connect --readonly` for a browse session.
-    BrowseConnect,
-    /// `repository connect --readonly --persist-credentials` to the snapshot
-    /// replication SOURCE (under the dedicated `srepl-source` config).
-    SnapshotReplicateSourceConnect,
-    /// `repository connect` to the snapshot replication DESTINATION (under the
-    /// dedicated `srepl-dest` config, read-write).
-    SnapshotReplicateDestConnect,
-    /// The persisted-password probe: `repository status` on the source config
-    /// with `KOPIA_PASSWORD` REMOVED. Must succeed — it proves the persisted
-    /// password alone opens the source, which is what `snapshot migrate`'s
-    /// source open reads FIRST (env wins only for normal opens).
-    SourcePasswordProbe,
-    /// `snapshot migrate --source-config` into the destination.
-    SnapshotMigrate,
-    /// `snapshot list --all` on the replication SOURCE.
-    SourceSnapshotList,
-    /// `snapshot list --all` on the replication DESTINATION.
-    DestSnapshotList,
-    /// `repository connect --readonly --persist-credentials` to a `spec.seed`
-    /// SOURCE (under the dedicated `seed-source` config), issue #380.
-    SeedSourceConnect,
-    /// `repository connect` to the repository a migrate-mode seed writes into
-    /// (under the dedicated `seed-local` config, read-write).
-    SeedLocalConnect,
-    /// The persisted-password probe on a migrate-mode seed SOURCE: `repository
-    /// status` with `KOPIA_PASSWORD` REMOVED. Must succeed — it proves the
-    /// persisted password alone opens the source, which is what `snapshot
-    /// migrate`'s source open reads FIRST.
-    SeedSourcePasswordProbe,
-    /// `snapshot list --all` on a `spec.seed` source (the empty-source gate and
-    /// the migrate post-verify baseline).
-    SeedSourceSnapshotList,
-    /// `snapshot list --all` on this repository after a migrate-mode seed (the
-    /// mandatory post-verify — migrate exits 0 on a per-source failure).
-    SeedLocalSnapshotList,
-    /// `repository sync-to` copying a blob-mode seed source into this
-    /// repository's backend.
-    SeedSyncTo,
-    /// `snapshot migrate --source-config` from a migrate-mode seed source.
-    SeedMigrate,
-    /// `repository create` initializing the local repository a migrate-mode
-    /// seed migrates into.
-    SeedLocalCreate,
-}
+pub use op::KopiaOp;
 
-impl KopiaOp {
-    /// The stable label used in messages/logs (matches the historical
-    /// `"<op> failed (class …)"` strings, so logs stay greppable).
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            KopiaOp::RepositoryConnect => "repository connect",
-            KopiaOp::ThrottleSet => "repository throttle set",
-            KopiaOp::PolicySet => "policy set",
-            KopiaOp::PolicyReplace => "policy replace",
-            KopiaOp::SnapshotCreate => "snapshot create",
-            KopiaOp::SnapshotRestore => "snapshot restore",
-            KopiaOp::SnapshotDelete => "snapshot delete",
-            KopiaOp::SnapshotPin => "snapshot pin",
-            KopiaOp::BatchDeleteSnapshotList => "batch delete snapshot list",
-            KopiaOp::MaintenanceConnect => "maintenance connect",
-            KopiaOp::MaintenanceSetClient => "maintenance set-client identity",
-            KopiaOp::MaintenanceInfo => "maintenance info",
-            KopiaOp::MaintenanceSetOwner => "maintenance set-owner",
-            KopiaOp::MaintenanceRun => "maintenance run",
-            KopiaOp::VerifyConnect => "verify connect",
-            KopiaOp::SnapshotVerify => "snapshot verify",
-            KopiaOp::RestoreSnapshotList => "restore snapshot list",
-            KopiaOp::RestorePathProbe => "restore path probe",
-            KopiaOp::DeepVerifySnapshotList => "deep verify snapshot list",
-            KopiaOp::DeepVerifyRestore => "deep verify restore",
-            KopiaOp::ReplicateConnect => "replication connect",
-            KopiaOp::RepositorySyncTo => "repository sync-to",
-            KopiaOp::BrowseConnect => "browse session connect",
-            KopiaOp::SnapshotReplicateSourceConnect => "snapshot replication source connect",
-            KopiaOp::SnapshotReplicateDestConnect => "snapshot replication destination connect",
-            KopiaOp::SourcePasswordProbe => "source password probe",
-            KopiaOp::SnapshotMigrate => "snapshot migrate",
-            KopiaOp::SourceSnapshotList => "source snapshot list",
-            KopiaOp::DestSnapshotList => "destination snapshot list",
-            KopiaOp::SeedSourceConnect => "seed source connect",
-            KopiaOp::SeedLocalConnect => "seed local repository connect",
-            KopiaOp::SeedSourcePasswordProbe => "seed source password probe",
-            KopiaOp::SeedSourceSnapshotList => "seed source snapshot list",
-            KopiaOp::SeedLocalSnapshotList => "seed local repository snapshot list",
-            KopiaOp::SeedSyncTo => "seed repository sync-to",
-            KopiaOp::SeedMigrate => "seed snapshot migrate",
-            KopiaOp::SeedLocalCreate => "seed local repository create",
-        }
-    }
-}
+mod op;
 
 /// How many missing `(identity, startTime)` pairs a [`MoverError::MigrateIncomplete`] message
 /// lists before truncating — the status message must stay readable (and under the apiserver's
 /// limits) even when a whole first-full-history run failed.
 pub const MISSING_SAMPLE_CAP: usize = 10;
 
-/// Everything the mover binary can fail on, with the typed cause (and kopia class)
-/// preserved until the status PATCH / process exit.
+/// Everything the mover binary can fail on. Replaces the old `anyhow` paths so
+/// the typed cause (and the kopia class behind it) is preserved until the
+/// status PATCH / process exit.
 #[derive(Debug, thiserror::Error)]
 pub enum MoverError {
     /// A kopia subprocess call failed. Names the invocation and keeps the full
@@ -170,7 +36,9 @@ pub enum MoverError {
         source: KopiaError,
     },
 
-    /// A restore's snapshot id is gone (class from `source`) and the self-heal refused.
+    /// A restore named a snapshot id kopia no longer has, and the stale-id
+    /// self-heal refused (or found no match). The class (`NotFound`, so
+    /// terminal) is read from `source`, exactly as for [`MoverError::Kopia`].
     #[error(
         "{} failed (class {}): snapshot `{snapshot_id}` no longer exists in the repository. \
          {why}", .op.as_str(), .source.class()
@@ -333,7 +201,9 @@ pub enum MoverError {
     },
 
     /// An object-store restore selector matched NO snapshot once the wait window
-    /// closed under `onMissingSnapshot: Fail`. Terminal (a Failed Restore never retries).
+    /// closed and `onMissingSnapshot: Fail` was in effect. Terminal (a Failed
+    /// Restore never retries); the fix is to create the snapshot, widen
+    /// `source.asOf`/`offset`, or choose `Continue` to come up empty.
     #[error(
         "no snapshot matched the restore source ({identity}) within the wait window. Fix: \
          create the snapshot, widen source.asOf/offset, or set onMissingSnapshot: Continue"
@@ -343,8 +213,9 @@ pub enum MoverError {
         identity: String,
     },
 
-    /// A partial restore (#689) selected path(s) absent from the snapshot. Raised by
-    /// the pre-restore probe, so NOTHING was written. Terminal.
+    /// A partial restore (#689) selected path(s) that do not exist in the
+    /// snapshot. Raised by the pre-restore probe, so NOTHING was written to the
+    /// target. Terminal: the same snapshot will never grow the path.
     #[error(
         "partial restore: {} selected path(s) not found in snapshot {snapshot_id}: {}. Nothing \
          was restored. Fix: correct spec.selection.paths (relative to the snapshot root — \
@@ -360,16 +231,18 @@ pub enum MoverError {
         missing: Vec<String>,
     },
 
-    /// A `partialRestore` work spec is malformed (no paths, or a stream target);
-    /// refused before anything is written, never degrading to a whole-root restore.
+    /// A `partialRestore` work spec is malformed (no paths, or a stream
+    /// target). Raised before anything is written so it can never degrade into
+    /// a whole-root restore of a live volume.
     #[error("partial restore refused: {reason}")]
     PartialRestoreInvalid {
         /// What is wrong with the work spec.
         reason: &'static str,
     },
 
-    /// A partial restore could not create a selected FILE's parent directory in the
-    /// target (kopia restores a file only into an existing directory).
+    /// A partial restore could not create the parent directory of a selected
+    /// FILE inside the target (kopia restores a file only into an existing
+    /// directory).
     #[error(
         "partial restore: could not create directory {} in the restore target: {source}. Fix: \
          make the target PVC writable by the mover (mover.securityContext / \
@@ -384,8 +257,10 @@ pub enum MoverError {
         source: std::io::Error,
     },
 
-    /// A partial restore (#689) found a symbolic link on the way to a selected path in
-    /// the live target; writing through it could land outside the target volume.
+    /// A partial restore (#689) found a symbolic link on the way to a selected
+    /// path in the live target. Writing through it could land outside the
+    /// target volume (into another mount of the mover pod), so the run is
+    /// refused before anything is written.
     #[error(
         "partial restore refused: {} in the restore target is a symbolic link, so restoring \
          the selected path through it could write outside the target volume. Nothing was \
@@ -408,8 +283,10 @@ pub enum MoverError {
         message: String,
     },
 
-    /// The deep-verify scratch path is not writable by the (non-root) mover; caught by
-    /// a preflight probe instead of a cryptic kopia `mkdir` error.
+    /// The deep-verify scratch path is not writable by the mover, so the
+    /// scratch-restore would fail with a cryptic kopia `mkdir` error. Caught by a
+    /// preflight probe before kopia runs (the non-root mover cannot create a dir
+    /// under root-owned `/` unless a writable volume is mounted at the path).
     #[error(
         "deep verify scratch path {} is not writable (uid {uid}): {source}. Fix: set \
          verification.deep.capacity (or moverDefaults.scratch.capacity) for a sized volume, or \
@@ -441,9 +318,12 @@ pub enum MoverError {
         source: kopiur_api::ValidationError,
     },
 
-    /// The single workload pod a stream source must exec into could not be resolved
-    /// (none, several, or none running). Its own variant: the fix is always in the
-    /// user's selector or workload, and "which pod" is the first question asked.
+    /// The single workload pod a stream source must exec into could not be
+    /// resolved: nothing matched, several matched, or none was running.
+    ///
+    /// Its own variant rather than a generic kube error because the fix is always
+    /// in the user's selector or workload, never in the operator — and because
+    /// "which pod" is exactly the question an operator asks first.
     #[error("{detail}")]
     StreamPodResolve {
         /// What the selector matched and what to do about it.
@@ -651,8 +531,10 @@ pub enum MoverError {
 }
 
 impl MoverError {
-    /// The kopia class this maps to: what [`FailureBlock`](crate::status::FailureBlock)
-    /// persists and the controller keys retries on. Exhaustive `match`, no `_ =>` (ADR §5.5).
+    /// The kopia error class this failure maps to — what
+    /// [`FailureBlock`](crate::status::FailureBlock) persists and the
+    /// controller keys retry decisions on. Exhaustive `match`, no `_ =>`
+    /// (ADR §5.5): a new variant cannot compile until it is classified.
     ///
     /// Kopia/bootstrap failures delegate to the real class. Everything else is
     /// environmental/config — re-running the same pod will not help — so it
