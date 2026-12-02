@@ -6,6 +6,8 @@
 use kopiur_api::SnapshotPolicy;
 use kopiur_api::common::RepositoryRef;
 
+#[cfg(doc)]
+use super::status::final_status_body;
 use crate::context::Context;
 
 /// What this reconcile is entitled to SAY about verification status.

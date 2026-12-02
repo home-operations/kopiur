@@ -12,7 +12,7 @@
 //! CRs to delete, both of which are pure and unit-tested here.
 //!
 //! Layout, by responsibility:
-//! - [`reconcile`] (here) — the entry point; `reconcile::reconcile_inner` is the
+//! - [`reconcile()`] (here) — the entry point; `reconcile::reconcile_inner` is the
 //!   live-policy pass, a flat sequence of the steps below.
 //! - `retention` — pure retention / history-bound / pin-backfill selections.
 //! - `prune` — executing those selections against the apiserver.

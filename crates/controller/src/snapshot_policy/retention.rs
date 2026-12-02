@@ -15,6 +15,8 @@ use kopiur_api::retention::select_kept;
 
 use super::{retention_group_key, retention_view};
 use crate::snapshot_schedule::snapshot_terminal_time;
+#[cfg(doc)]
+use kopiur_api::Origin;
 
 /// Decide which `Snapshot` CR names to delete under a GFS `policy`. Wraps
 /// `api::retention::select_kept`; returns the `delete` set. Snapshots that are not
