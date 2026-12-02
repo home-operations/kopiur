@@ -354,8 +354,9 @@ fn an_unregistered_fail_row_reason_fails_naming_the_raw_reason_and_upgrade_fix()
 
 #[test]
 fn an_unregistered_gate_never_downgrades_an_overdue_object() {
-    // Ordering guard: the Warn-level skew signal must not mask the Fail an
-    // old object earns on its own.
+    // Ordering guard: an overdue object is reported as Overdue even when an
+    // unregistered reason trips a Fail row (MoverPermitted) — the age verdict
+    // is checked before the version-skew signal, which never masks it.
     let s = snap_at(
         "Pending",
         180,

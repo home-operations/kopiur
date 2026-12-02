@@ -31,7 +31,7 @@ use k8s_openapi::api::core::v1::Secret;
 use k8s_openapi::api::events::v1::Event;
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
-use kopiur_api::common::{PhaseLabel, RepositoryKind};
+use kopiur_api::common::{PhaseLabel, RepositoryKind, repo_key};
 use kopiur_api::creds::mover_creds_secret_refs;
 use kopiur_api::gates::{GateMatch, GateScope, GateSeverity, StructuralGate, classify};
 use kopiur_api::repository::AnyRepository;
@@ -1021,19 +1021,17 @@ pub fn secret_evidence(
 
 impl RepoSummary {
     /// `Repository/<ns>/<name>` or `ClusterRepository/<name>` — the identity
-    /// used in every message about this repo. The same shape as the api's
-    /// [`repo_key`](kopiur_api::common::repo_key), so a finding names the
+    /// used in every message about this repo, rendered by the api's
+    /// [`repo_key`] itself, so a finding names the
     /// repository unambiguously (and the same way the console does) even when
     /// two namespaces each have a `nas`.
     fn label(&self) -> String {
-        match self.kind {
-            RepositoryKind::Repository => format!(
-                "Repository/{}/{}",
-                self.namespace.as_deref().unwrap_or_default(),
-                self.name
-            ),
-            RepositoryKind::ClusterRepository => format!("ClusterRepository/{}", self.name),
-        }
+        let rref = kopiur_api::common::RepositoryRef {
+            kind: self.kind,
+            name: self.name.clone(),
+            namespace: None,
+        };
+        repo_key(&rref, self.namespace.as_deref().unwrap_or_default())
     }
 
     fn target(&self) -> FindingTarget {
@@ -1138,15 +1136,14 @@ pub fn repos_ready(repos: &[RepoSummary]) -> (Outcome, Vec<ObjectFinding>) {
                     GateSeverity::Warn => warns.push(line),
                 }
             }
-            // The hint is inlined rather than left to a `fix:` line: this is the
-            // only unregistered-gate report whose finding carries no per-class
-            // fix (the Warn outcome is just these lines, and when a Fail is also
-            // present they are folded into ITS fix, which is about condition
-            // messages). Without it the reader is told about the skew and not
-            // what to do about it. The stuck-work path says the same thing in
-            // `StuckKind::fix`, so it is not repeated in the shared describer.
-            // The tripping row's severity (X-15): an unknown reason on a Fail
-            // row's polarity fails, exactly as the console reports it.
+            // The line takes the tripping row's severity (X-15): an unknown
+            // reason on a Fail row's polarity lands in `fails`, exactly as the
+            // console reports it; on a Warn row, in `warns`. Either way the
+            // upgrade hint is inlined rather than left to a `fix:` line: the
+            // outcome's own fix (a Warn has none; a Fail's is about condition
+            // messages) does not say what to do about version skew. The
+            // stuck-work path says the same thing in `StuckKind::fix`, so it is
+            // not repeated in the shared describer.
             Some(GateHit::Unregistered(row, cond)) => {
                 let detail = describe_unregistered_gate(cond);
                 let line = format!("{}: {detail} — {UPGRADE_PLUGIN_FIX}", r.label());

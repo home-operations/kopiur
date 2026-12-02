@@ -14,7 +14,7 @@ use kube::ResourceExt;
 use super::{CatalogStatus, Repository, RepositoryHealthStatus, RepositoryPhase, StorageStats};
 use crate::ClusterRepository;
 use crate::backend::Backend;
-use crate::common::{Encryption, RepositoryKind, RepositoryMode};
+use crate::common::{Encryption, RepositoryKind, RepositoryMode, RepositoryRef, repo_key};
 use crate::seed::{SeedSpec, SeedStatus};
 use crate::server::ServerStatus;
 
@@ -105,14 +105,15 @@ impl<'a> AnyRepository<'a> {
     /// [`repo_key`](crate::common::repo_key): `Repository/<ns>/<name>` or
     /// `ClusterRepository/<name>`.
     pub fn key(self) -> String {
-        match self {
-            Self::Namespaced(r) => format!(
-                "Repository/{}/{}",
-                r.metadata.namespace.as_deref().unwrap_or_default(),
-                self.name()
-            ),
-            Self::Cluster(_) => format!("ClusterRepository/{}", self.name()),
-        }
+        let rref = RepositoryRef {
+            kind: self.kind(),
+            name: self.name().to_string(),
+            namespace: None,
+        };
+        // The one formatter: an absent ref namespace resolves to the owner's,
+        // which for a repository is its own namespace ("" for a cluster one,
+        // which `repo_key` ignores).
+        repo_key(&rref, self.namespace().unwrap_or_default())
     }
 
     // --- spec ---------------------------------------------------------------

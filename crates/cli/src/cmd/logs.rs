@@ -369,8 +369,8 @@ async fn fetch_tail(
     }
 }
 
-/// Can a per-Snapshot mover pod still appear? `false` means `logs -f` can
-/// stop following.
+/// Is it certain no further per-Snapshot mover pod can appear? `true` means
+/// `logs -f` can stop following.
 ///
 /// Deliberately NOT "is the work finished?" ([`SnapshotPhase::is_terminal`]):
 /// `Deleting` is in-flight work there, but its deletion runs in a batched
