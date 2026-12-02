@@ -292,3 +292,85 @@ fn scheduled_backup_spec_repository_pin_wire_golden() {
         serde_json::json!({ "kind": "Repository", "name": "nas", "namespace": "apps" })
     );
 }
+
+// --- cron_spec_slot / sleep_until_slot (shared per-CronSpec slot math) ----
+
+fn cron(cron: &str, timezone: Option<&str>, jitter: Option<&str>) -> kopiur_api::common::CronSpec {
+    kopiur_api::common::CronSpec {
+        cron: cron.into(),
+        timezone: timezone.map(Into::into),
+        jitter: jitter.map(Into::into),
+    }
+}
+
+#[test]
+fn cron_spec_slot_tz_cascade() {
+    let after = Utc.with_ymd_and_hms(2026, 6, 8, 12, 0, 0).unwrap();
+    let repo_ny = ScheduleDefaults {
+        timezone: Some("America/New_York".into()),
+        jitter: None,
+    };
+    let slot = |spec: &kopiur_api::common::CronSpec, shared: Option<&str>, d| {
+        cron_spec_slot("uid", spec, shared, after, d)
+            .unwrap()
+            .to_rfc3339()
+    };
+    // Own tz beats the shared tz and the repo default (02:00 Tokyo = 17:00Z).
+    let own = cron("0 2 * * *", Some("Asia/Tokyo"), None);
+    assert_eq!(
+        slot(&own, Some("Europe/Berlin"), Some(&repo_ny)),
+        "2026-06-08T17:00:00+00:00"
+    );
+    // Shared tz beats the repo default — the old maintenance 3-level cascade,
+    // byte-for-byte (02:00 CEST = 00:00Z).
+    let bare = cron("0 2 * * *", None, None);
+    assert_eq!(
+        slot(&bare, Some("Europe/Berlin"), Some(&repo_ny)),
+        "2026-06-09T00:00:00+00:00"
+    );
+    // Repo default beats UTC (02:00 EDT = 06:00Z) ...
+    assert_eq!(
+        slot(&bare, None, Some(&repo_ny)),
+        "2026-06-09T06:00:00+00:00"
+    );
+    // ... and UTC is the last resort.
+    assert_eq!(slot(&bare, None, None), "2026-06-09T02:00:00+00:00");
+    // Own jitter beats the repo jitter (identical to setting it with no default).
+    let own_jitter = cron("0 2 * * *", None, Some("1h"));
+    assert_eq!(
+        cron_spec_slot(
+            "uid",
+            &own_jitter,
+            None,
+            after,
+            Some(&jitter_defaults("10m"))
+        )
+        .unwrap(),
+        cron_spec_slot("uid", &own_jitter, None, after, None).unwrap(),
+    );
+    // A repo jitter fills a genuinely absent own jitter.
+    assert_eq!(
+        cron_spec_slot("uid", &bare, None, after, Some(&jitter_defaults("1h"))).unwrap(),
+        cron_spec_slot("uid", &own_jitter, None, after, None).unwrap(),
+    );
+}
+
+#[test]
+fn sleep_until_slot_clamps_to_floor_and_cap() {
+    let now = Utc.with_ymd_and_hms(2026, 6, 8, 12, 0, 0).unwrap();
+    let (floor, cap) = (StdDuration::from_secs(30), StdDuration::from_secs(1800));
+    let at = |secs: i64| Some(now + chrono::Duration::seconds(secs));
+    assert_eq!(
+        sleep_until_slot(at(600), now, floor, cap),
+        StdDuration::from_secs(600)
+    );
+    assert_eq!(sleep_until_slot(at(5), now, floor, cap), floor, "floored");
+    assert_eq!(sleep_until_slot(at(7200), now, floor, cap), cap, "capped");
+    assert_eq!(sleep_until_slot(at(0), now, floor, cap), floor, "due now");
+    assert_eq!(
+        sleep_until_slot(at(-60), now, floor, cap),
+        floor,
+        "past due"
+    );
+    assert_eq!(sleep_until_slot(None, now, floor, cap), floor, "no slot");
+}

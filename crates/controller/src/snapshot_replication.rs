@@ -4,7 +4,7 @@
 //! Mirrors the `RepositoryReplication` scheduler (`crate::repository_replication`):
 //! the controller is the *scheduler*. Each reconcile it decides whether a
 //! replication is due (croner + deterministic jitter via
-//! [`crate::snapshot_schedule::next_fire`], seeded by the CR UID), gates on BOTH
+//! [`crate::snapshot_schedule::cron_spec_slot`], seeded by the CR UID), gates on BOTH
 //! repositories being Ready (source and destination are real repository CRs
 //! here, unlike blob replication's inline destination backend), on the
 //! destination being writable, and on the runtime identity-overlap check, then
@@ -59,18 +59,17 @@ use crate::replication_run::{
     resumed_phase, run_job_annotations, suspended_manual_run, suspended_report,
 };
 use crate::snapshot::{backend_to_repository_connect, job_terminal_state};
-use crate::snapshot_schedule::{next_fire, parse_go_duration};
+use crate::snapshot_schedule::{
+    SLOT_REQUEUE_CAP as REQUEUE_CAP, SLOT_REQUEUE_RUNNING as REQUEUE_RUNNING, cron_spec_slot,
+    sleep_until_slot,
+};
 
 /// How long a finished snapshot-replication Job lingers before TTL-reaping.
 const SNAPSHOT_REPLICATION_JOB_TTL_SECS: i64 = 3600;
-/// Requeue while a replication Job is in flight.
-const REQUEUE_RUNNING: Duration = Duration::from_secs(30);
 /// Requeue while waiting for a repository to become Ready (or a gate to clear).
 const REQUEUE_NOT_READY: Duration = Duration::from_secs(60);
 /// Requeue after a failed replication Job (re-check / bounded retry once TTL-reaped).
 const REQUEUE_FAILED: Duration = Duration::from_secs(300);
-/// Upper bound on any requeue so the schedule/readiness is re-evaluated.
-const REQUEUE_CAP: Duration = Duration::from_secs(1800);
 /// This reconciler's discriminant for the plumbing shared with
 /// `RepositoryReplication` (Job labels, manual Job names, metric labels).
 const KIND: ReplicationKind = ReplicationKind::Snapshot;
@@ -1700,17 +1699,7 @@ fn slot_for(
     repo_defaults: Option<&ScheduleDefaults>,
 ) -> Result<DateTime<Utc>> {
     let seed = repl.uid().unwrap_or_else(|| repl.name_any());
-    let jitter = kopiur_api::common::effective_jitter(
-        repl.spec.schedule.jitter.as_deref(),
-        repo_defaults.and_then(|d| d.jitter.as_deref()),
-    )
-    .as_deref()
-    .and_then(parse_go_duration);
-    let tz = kopiur_api::common::resolve_tz_with_default(
-        repl.spec.schedule.timezone.as_deref(),
-        repo_defaults.and_then(|d| d.timezone.as_deref()),
-    );
-    next_fire(&repl.spec.schedule.cron, jitter, &seed, after, tz)
+    cron_spec_slot(&seed, &repl.spec.schedule, None, after, repo_defaults)
 }
 
 /// Parse `status.lastReplicated` (RFC3339) into a `DateTime<Utc>`.
@@ -1732,13 +1721,8 @@ fn next_wakeup(
     repo_defaults: Option<&ScheduleDefaults>,
 ) -> Duration {
     let after = handled.unwrap_or_else(|| last_run_at(repl).unwrap_or(now));
-    match slot_for(repl, after, repo_defaults) {
-        Ok(slot) if slot > now => (slot - now)
-            .to_std()
-            .unwrap_or(REQUEUE_CAP)
-            .max(REQUEUE_RUNNING),
-        _ => REQUEUE_RUNNING,
-    }
+    let slot = slot_for(repl, after, repo_defaults).ok();
+    sleep_until_slot(slot, now, REQUEUE_RUNNING, REQUEUE_CAP)
 }
 
 /// Cap a requeue so the schedule/readiness is re-evaluated within the heartbeat.

@@ -24,7 +24,7 @@ use k8s_openapi::api::batch::v1::Job;
 use kube::api::ListParams;
 use kube::{Api, ResourceExt};
 
-use kopiur_api::common::{CronSpec, ScheduleDefaults, ScratchDefaults};
+use kopiur_api::common::{ScheduleDefaults, ScratchDefaults};
 use kopiur_api::{Origin, Snapshot, SnapshotPolicy, Verification};
 use kopiur_mover::workspec::{
     DeepVerify, MoverOptions, MoverWorkSpec, Operation, QuickVerify, ResolvedIdentity, TargetRef,
@@ -43,12 +43,13 @@ use crate::jobs::{
 };
 use crate::naming::{short_hash, suffixed_job_name};
 use crate::snapshot::{backend_to_repository_connect, job_terminal_state};
-use crate::snapshot_schedule::{next_fire, parse_go_duration};
+use crate::snapshot_schedule::{
+    SLOT_REQUEUE_CAP as REQUEUE_CAP, SLOT_REQUEUE_RUNNING as REQUEUE_RUNNING, cron_spec_slot,
+    sleep_until_slot,
+};
 
 /// How long a finished verify Job lingers before TTL-reaping.
 const VERIFY_JOB_TTL_SECS: i64 = 3600;
-/// Requeue while a verify Job is in flight.
-const REQUEUE_RUNNING: Duration = Duration::from_secs(30);
 /// Requeue after a failed verify Job (re-check / bounded retry once TTL-reaped).
 const REQUEUE_FAILED: Duration = Duration::from_secs(300);
 /// Requeue while verification is gated (no verifiable snapshot yet, #168). The
@@ -57,8 +58,6 @@ const REQUEUE_FAILED: Duration = Duration::from_secs(300);
 /// slot. The first successful backup re-reconciles the policy promptly via its
 /// child-Snapshot watch, so this never delays the first real verify.
 const REQUEUE_GATED: Duration = Duration::from_secs(300);
-/// Upper bound on any requeue so the schedule is re-evaluated within the heartbeat.
-const REQUEUE_CAP: Duration = Duration::from_secs(1800);
 
 /// Which verification tier to run, mirroring `MaintenanceMode`. Deep subsumes quick
 /// (a deep restore-test is the stronger proof), so when both are due, deep wins.
@@ -87,31 +86,6 @@ impl VerifyTierKind {
 /// re-evaluated on the next reconcile.
 fn tier_after(last_verified: Option<DateTime<Utc>>) -> DateTime<Utc> {
     last_verified.unwrap_or_else(|| Utc::now() - chrono::Duration::days(365))
-}
-
-/// The next cron slot for a verification `CronSpec` strictly after `after`, seeded by
-/// the policy UID for a stable per-replica spread and evaluated in the cron's own
-/// `timezone` (absent ⇒ the repository's `scheduleDefaults.timezone`, else UTC),
-/// spread by the cron's own `jitter` (absent ⇒ the repository's
-/// `scheduleDefaults.jitter`, else no jitter). Both tiers (quick and deep) run
-/// through here, so both inherit.
-fn slot_for(
-    seed: &str,
-    spec: &CronSpec,
-    after: DateTime<Utc>,
-    repo_defaults: Option<&ScheduleDefaults>,
-) -> Result<DateTime<Utc>> {
-    let jitter = kopiur_api::common::effective_jitter(
-        spec.jitter.as_deref(),
-        repo_defaults.and_then(|d| d.jitter.as_deref()),
-    )
-    .as_deref()
-    .and_then(parse_go_duration);
-    let tz = kopiur_api::common::resolve_tz_with_default(
-        spec.timezone.as_deref(),
-        repo_defaults.and_then(|d| d.timezone.as_deref()),
-    );
-    next_fire(&spec.cron, jitter, seed, after, tz)
 }
 
 /// Whether verification is *unlocked*: a snapshot actually exists to verify. Pure.
@@ -520,7 +494,7 @@ pub fn due_tier(
     }
     let after = tier_after(last_verified);
     if let Some(d) = &verification.deep
-        && let Ok(slot) = slot_for(seed, &d.schedule, after, repo_defaults)
+        && let Ok(slot) = cron_spec_slot(seed, &d.schedule, None, after, repo_defaults)
         && now >= slot
     {
         return Some((VerifyTierKind::Deep, slot));
@@ -531,7 +505,7 @@ pub fn due_tier(
     // new writes with the old shape are rejected at admission.
     if let Some(q) = &verification.quick
         && let Some(schedule) = &q.schedule
-        && let Ok(slot) = slot_for(seed, schedule, after, repo_defaults)
+        && let Ok(slot) = cron_spec_slot(seed, schedule, None, after, repo_defaults)
         && now >= slot
     {
         return Some((VerifyTierKind::Quick, slot));
@@ -560,20 +534,14 @@ pub fn next_verify_wakeup(
     .into_iter()
     .flatten()
     {
-        if let Ok(slot) = slot_for(seed, spec, after, repo_defaults) {
+        if let Ok(slot) = cron_spec_slot(seed, spec, None, after, repo_defaults) {
             earliest = Some(earliest.map_or(slot, |e| e.min(slot)));
         }
     }
     match earliest {
-        // A future slot: sleep until it (floored/capped).
-        Some(slot) if slot > now => (slot - now)
-            .to_std()
-            .unwrap_or(REQUEUE_CAP)
-            .min(REQUEUE_CAP)
-            .max(REQUEUE_RUNNING),
-        // A past-due slot: the prompt 30s cadence, since the caller then spawns and
-        // tracks the Job.
-        Some(_) => REQUEUE_RUNNING,
+        // A future slot: sleep until it (floored/capped). A past-due slot: the
+        // prompt 30s cadence, since the caller then spawns and tracks the Job.
+        Some(_) => sleep_until_slot(earliest, now, REQUEUE_RUNNING, REQUEUE_CAP),
         // No live schedule at all (e.g. an old-shape quick-only policy whose
         // `quick.schedule` decoded to `None`, with no deep): nothing will ever come
         // due, so floor at the steady cadence rather than the 30s hot loop.

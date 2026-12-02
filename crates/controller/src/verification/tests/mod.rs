@@ -13,6 +13,17 @@ mod snapshot_gate;
 mod stamp_keys;
 mod work_spec;
 
+/// A verification tier's slot: the shared [`cron_spec_slot`] with no shared zone
+/// (verification crons carry their own `timezone`, else the repository default).
+fn slot_for(
+    seed: &str,
+    spec: &CronSpec,
+    after: DateTime<Utc>,
+    repo_defaults: Option<&ScheduleDefaults>,
+) -> Result<DateTime<Utc>> {
+    cron_spec_slot(seed, spec, None, after, repo_defaults)
+}
+
 fn verification(quick: Option<&str>, deep: Option<&str>) -> Verification {
     Verification {
         quick: quick.map(|c| QuickVerification {

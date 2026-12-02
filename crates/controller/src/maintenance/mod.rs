@@ -45,23 +45,21 @@ use crate::io;
 use crate::jobs::{self, JobLimits, MoverJobInputs, VolumeMountSpec};
 use crate::naming::suffixed_job_name;
 use crate::snapshot::{backend_to_repository_connect, job_terminal_state};
-use crate::snapshot_schedule::{next_fire, parse_go_duration};
+use crate::snapshot_schedule::{
+    SLOT_REQUEUE_CAP as REQUEUE_CAP, SLOT_REQUEUE_RUNNING as REQUEUE_RUNNING, cron_spec_slot,
+    sleep_until_slot,
+};
 
 /// How long a finished maintenance Job lingers before the TTL controller reaps
 /// it (G2). Long enough that the controller reliably observes the terminal state
 /// on its requeue cadence; short enough that per-slot Jobs do not pile up.
 const MAINTENANCE_JOB_TTL_SECS: i64 = 3600;
 
-/// Requeue while a maintenance Job is in flight (poll for terminal state).
-const REQUEUE_RUNNING: Duration = Duration::from_secs(30);
 /// Requeue while waiting for the repository to become `Ready` (G7).
 const REQUEUE_NOT_READY: Duration = Duration::from_secs(60);
 /// Requeue after a failed maintenance Job: re-check (and, once the failed Job is
 /// TTL-reaped, re-spawn as a bounded retry).
 const REQUEUE_FAILED: Duration = Duration::from_secs(300);
-/// Upper bound on any requeue, so the lease/health/readiness is re-evaluated even
-/// when the next slot is hours away (G8; aligned with the operator heartbeat).
-const REQUEUE_CAP: Duration = Duration::from_secs(1800);
 
 /// Reconcile a `Maintenance`.
 #[tracing::instrument(skip(maint, ctx), fields(kind = "Maintenance", namespace = %maint.namespace().unwrap_or_default(), name = %maint.name_any()))]
@@ -1101,26 +1099,10 @@ fn slot_for(
         MaintenanceMode::Quick => &maint.spec.schedule.quick,
         MaintenanceMode::Full => &maint.spec.schedule.full,
     };
-    // Two-level cascade: this cron's own `jitter` wins; else the target
-    // repository's `scheduleDefaults.jitter`; else no jitter.
-    let jitter = kopiur_api::common::effective_jitter(
-        spec.jitter.as_deref(),
-        repo_defaults.and_then(|d| d.jitter.as_deref()),
-    )
-    .as_deref()
-    .and_then(parse_go_duration);
-    // Three-level cascade: per-cron `timezone` wins; else the schedule-level
-    // shared timezone; else the target repository's `scheduleDefaults.timezone`;
-    // else UTC.
-    let own = spec
-        .timezone
-        .as_deref()
-        .or(maint.spec.schedule.timezone.as_deref());
-    let tz = kopiur_api::common::resolve_tz_with_default(
-        own,
-        repo_defaults.and_then(|d| d.timezone.as_deref()),
-    );
-    next_fire(&spec.cron, jitter, &seed, after, tz)
+    // Per-cron `timezone` wins; else the schedule-level shared timezone; else the
+    // target repository's `scheduleDefaults`; else UTC (jitter: own, else repo).
+    let shared_tz = maint.spec.schedule.timezone.as_deref();
+    cron_spec_slot(&seed, spec, shared_tz, after, repo_defaults)
 }
 
 /// Parse `status.<mode>.lastRunAt` (RFC3339) into a `DateTime<Utc>`.
@@ -1207,14 +1189,8 @@ fn next_wakeup(
             earliest = Some(earliest.map_or(slot, |e| e.min(slot)));
         }
     }
-    match earliest {
-        Some(slot) if slot > now => (slot - now)
-            .to_std()
-            .unwrap_or(REQUEUE_CAP)
-            .max(REQUEUE_RUNNING),
-        // A slot is already due (or schedules failed to parse): re-check soon.
-        _ => REQUEUE_RUNNING,
-    }
+    // A slot already due (or schedules failed to parse): re-check soon.
+    sleep_until_slot(earliest, now, REQUEUE_RUNNING, REQUEUE_CAP)
 }
 
 /// Cap a requeue so the lease/health/readiness is re-evaluated even when the next

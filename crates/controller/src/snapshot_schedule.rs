@@ -34,7 +34,7 @@ use kopiur_api::common::{
 };
 use kopiur_api::snapshot::{PrunedBy, SnapshotSpec};
 use kopiur_api::{
-    ConcurrencyPolicy, ScheduleSpec, Snapshot, SnapshotPolicy, SnapshotSchedule, jitter, validate,
+    ConcurrencyPolicy, ScheduleSpec, Snapshot, SnapshotPolicy, SnapshotSchedule, validate,
 };
 use std::collections::BTreeMap;
 
@@ -65,45 +65,9 @@ const OTHER_RUN_HOLD_REQUEUE: StdDuration = StdDuration::from_secs(15);
 /// parse the exact same grammar.
 pub use kopiur_api::parse_go_duration;
 
-/// Compute the next fire time at or after `after`, applying deterministic
-/// jitter (ADR §4.1). `H` tokens are resolved first via `jitter::substitute_h`,
-/// then the cron's next slot is found, then a per-`(seed, slot)` offset within
-/// the `jitter` window is added.
-///
-/// `seed` should be the schedule's UID (stable across replicas/restarts).
-/// Returns an [`Error::InvalidSchedule`] if the (post-substitution) cron fails
-/// to parse — defensive, since the webhook validates shape at admission.
-pub fn next_fire(
-    cron_expr: &str,
-    jitter_window: Option<StdDuration>,
-    seed: &str,
-    after: DateTime<Utc>,
-    tz: Tz,
-) -> Result<DateTime<Utc>> {
-    let resolved = jitter::substitute_h(cron_expr, seed);
-    let cron = jitter::cron_parser()
-        .parse(&resolved)
-        .map_err(|e| Error::InvalidSchedule(format!("{resolved}: {e}")))?;
-    // Evaluate the cron in the target zone so a wall-clock field like `0 2 * * *`
-    // means 02:00 *there* (DST-correct), then convert the chosen instant back to UTC
-    // for storage/requeue. Jitter is a tz-independent offset on the resolved instant.
-    let after_local = after.with_timezone(&tz);
-    let slot = cron
-        .find_next_occurrence(&after_local, false)
-        .map_err(|e| Error::InvalidSchedule(format!("no next occurrence for {resolved}: {e}")))?;
-    let offset = match jitter_window {
-        Some(w) => jitter::offset(seed, slot.timestamp(), w),
-        None => StdDuration::ZERO,
-    };
-    let slot =
-        slot + chrono::Duration::from_std(offset).unwrap_or_else(|_| chrono::Duration::zero());
-    Ok(slot.with_timezone(&Utc))
-}
-
-/// Whether a slot is due to fire at `now` (i.e. the scheduled time has arrived).
-pub fn should_fire_now(slot: DateTime<Utc>, now: DateTime<Utc>) -> bool {
-    now >= slot
-}
+mod cron_slot;
+pub(crate) use cron_slot::{SLOT_REQUEUE_CAP, SLOT_REQUEUE_RUNNING};
+pub use cron_slot::{cron_spec_slot, next_fire, should_fire_now, sleep_until_slot};
 
 /// What a pinned `nextSchedule` recorded about *how* its wall-clock slot was
 /// computed — the inputs to [`next_fire`] that can change underneath a pin: the
