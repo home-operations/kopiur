@@ -5,9 +5,9 @@ pure data library that defines its contract with the controller.
 
 ## Role in the workspace
 
-The mover is primarily a **binary** (`main.rs`): a statically-linked
-musl/distroless Rust executable (~8 MB) that ships in an image alongside the
-`kopia` binary (ADR §4.10). At runtime it:
+The mover is primarily a **binary** (`main.rs`, with one module per operation
+under `src/flow/`): a statically-linked musl/distroless Rust executable (~8 MB)
+that ships in an image alongside the `kopia` binary (ADR §4.10). At runtime it:
 
 1. reads its [`workspec::MoverWorkSpec`] from a mounted JSON file written by the
    controller as a `ConfigMap`;
