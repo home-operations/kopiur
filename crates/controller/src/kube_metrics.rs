@@ -2,7 +2,7 @@
 //!
 //! A tower [`Layer`] wrapped around **every** kube [`kube::Client`] the
 //! controller builds (`main`/`exec`/`election`, via
-//! `ClientBuilder::with_layer` in `startup.rs`), counting each outgoing HTTP
+//! `ClientBuilder::with_layer` in `startup/clients.rs`), counting each outgoing HTTP
 //! request as `kopiur_kube_client_requests_total{verb, group, kind, client}`.
 //!
 //! Why client-side: kube-rs `Controller`s drive their own internal trigger

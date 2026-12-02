@@ -1,4 +1,4 @@
-use super::watchlist_supported;
+use super::streaming::watchlist_supported;
 
 // --- RLIMIT_NOFILE raise (apiserver-outage EMFILE fix, defense in depth):
 // the container inherits the runtime's soft limit (commonly 1024) while
@@ -7,12 +7,12 @@ use super::watchlist_supported;
 #[cfg(unix)]
 #[test]
 fn raise_nofile_soft_limit_raises_soft_to_hard_and_is_idempotent() {
-    let (_, new_soft) =
-        super::raise_nofile_soft_limit().expect("getrlimit/setrlimit must succeed unprivileged");
+    let (_, new_soft) = super::rlimit::raise_nofile_soft_limit()
+        .expect("getrlimit/setrlimit must succeed unprivileged");
     // Raising soft→hard is monotonic and safe under parallel tests: a
     // second call must observe the pinned value and no-op.
     let (again_old, again_new) =
-        super::raise_nofile_soft_limit().expect("second call must succeed");
+        super::rlimit::raise_nofile_soft_limit().expect("second call must succeed");
     assert_eq!(again_old, new_soft, "the raised soft limit must persist");
     assert_eq!(again_old, again_new, "already at the hard limit → no-op");
 }
@@ -79,11 +79,11 @@ async fn effective_streaming_lists_fails_closed_when_the_probe_fails() {
     // nothing about the server's VERSION, which is the only thing being
     // decided here.
     assert!(
-        super::effective_streaming_lists(&client, true).await,
+        super::streaming::effective_streaming_lists(&client, true).await,
         "a probe that fails to ANSWER must keep the configured value (fail open)"
     );
     assert!(
-        !super::effective_streaming_lists(&client, false).await,
+        !super::streaming::effective_streaming_lists(&client, false).await,
         "an explicit streamingLists: false is still honored"
     );
 }

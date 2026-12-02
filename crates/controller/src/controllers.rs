@@ -32,7 +32,7 @@ use crate::{
 };
 
 /// The watcher config EVERY informer in the process shares — the controller
-/// fan-out here and the standalone Maintenance reflector in `startup.rs`.
+/// fan-out here and the standalone Maintenance reflector in `startup/informer.rs`.
 ///
 /// One function so a watch-tuning decision cannot apply to only some of the
 /// watchers: the Maintenance informer used to build its own
