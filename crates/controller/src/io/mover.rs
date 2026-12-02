@@ -374,44 +374,100 @@ pub async fn ensure_snapshot_replication_mover_identity(
     mover_role_base: &str,
     role_kind: &str,
 ) -> Result<MoverRunIdentity> {
+    ensure_dedicated_mover_identity(
+        client,
+        ns,
+        backends,
+        snapshot_replication_mover_name(mover_role_base),
+        "kopiur-srepl-mover-wi-",
+        role_kind,
+    )
+    .await
+}
+
+/// The workload-identity choice for ONE pod that touches `backends`: the first
+/// workload-identity backend names the ServiceAccount (admission guarantees a
+/// both-workload-identity pair agrees) and its cloud picks the missing-SA hint,
+/// while the Azure label is OR'd across all of them (an S3-WI → Azure-WI
+/// replication still needs it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WiChoice {
+    /// The user's ServiceAccount the pod must run as.
+    pub sa: String,
+    /// The first workload-identity backend's cloud (the annotation hint).
+    pub first_cloud: kopiur_api::creds::WorkloadIdentityCloud,
+    /// Whether any workload-identity backend federates with Azure.
+    pub azure: bool,
+}
+
+/// Select the [`WiChoice`] for a pod touching `backends`; `None` when no backend
+/// uses workload identity. Pure.
+pub fn select_workload_identity(backends: &[&kopiur_api::backend::Backend]) -> Option<WiChoice> {
     use kopiur_api::creds::{WorkloadIdentityCloud, backend_workload_identity};
-    let dedicated = snapshot_replication_mover_name(mover_role_base);
     let wi: Vec<_> = backends
         .iter()
         .filter_map(|b| backend_workload_identity(b))
         .collect();
-    let Some((first, first_cloud)) = wi.first() else {
+    let (first, first_cloud) = wi.first()?;
+    Some(WiChoice {
+        sa: first.service_account_name.clone(),
+        first_cloud: *first_cloud,
+        azure: wi
+            .iter()
+            .any(|(_, cloud)| *cloud == WorkloadIdentityCloud::Azure),
+    })
+}
+
+/// Preflight a workload-identity ServiceAccount in `sa_ns`, where the pod runs:
+/// it must already exist (user-created, cloud-annotated — kopiur never applies
+/// it, SSA would contend with the user-owned annotations). A pod naming a
+/// missing SA `FailedCreate`s with no pod and hangs, so absence is
+/// [`Error::MissingDependency`] with the what/why/fix message naming `consumer`.
+pub(crate) async fn preflight_wi_sa(
+    client: &kube::Client,
+    sa_ns: &str,
+    choice: &WiChoice,
+    consumer: &str,
+) -> Result<()> {
+    let sa_api: Api<ServiceAccount> = Api::namespaced(client.clone(), sa_ns);
+    match sa_api.get_opt(&choice.sa).await.map_err(Error::Kube)? {
+        Some(_) => Ok(()),
+        None => Err(Error::MissingDependency(
+            missing_workload_identity_sa_message(&choice.sa, sa_ns, choice.first_cloud, consumer),
+        )),
+    }
+}
+
+/// The shared body of the DEDICATED-identity movers (stream,
+/// snapshot-replication): with no workload identity, mint the `dedicated`
+/// SA + RoleBinding; otherwise preflight the user's SA and bind the dedicated
+/// role to it under `<wi_rb_prefix><sa>` — a distinct binding name per mover
+/// kind, because RoleBinding `roleRef` is immutable and two movers sharing one
+/// WI ServiceAccount would otherwise fight over one binding.
+async fn ensure_dedicated_mover_identity(
+    client: &kube::Client,
+    ns: &str,
+    backends: &[&kopiur_api::backend::Backend],
+    dedicated: String,
+    wi_rb_prefix: &'static str,
+    role_kind: &str,
+) -> Result<MoverRunIdentity> {
+    let Some(choice) = select_workload_identity(backends) else {
         ensure_mover_rbac(client, ns, &dedicated, role_kind, &dedicated).await?;
         return Ok(MoverRunIdentity {
             service_account: Some(dedicated),
             azure_workload_identity: false,
         });
     };
-    let sa_name = first.service_account_name.clone();
-    let azure = wi
-        .iter()
-        .any(|(_, cloud)| *cloud == WorkloadIdentityCloud::Azure);
-    // Preflight: the SA must already exist (user-created, cloud-annotated) —
-    // same contract as `ensure_mover_identity`.
-    let sa_api: Api<ServiceAccount> = Api::namespaced(client.clone(), ns);
-    if sa_api
-        .get_opt(&sa_name)
-        .await
-        .map_err(Error::Kube)?
-        .is_none()
-    {
-        return Err(Error::MissingDependency(
-            missing_workload_identity_sa_message(&sa_name, ns, *first_cloud, WI_CONSUMER_MOVER),
-        ));
-    }
-    let mut rb = build_mover_rolebinding(ns, &sa_name, role_kind, &dedicated);
-    rb.metadata.name = Some(wi_rolebinding_named("kopiur-srepl-mover-wi-", &sa_name));
+    preflight_wi_sa(client, ns, &choice, WI_CONSUMER_MOVER).await?;
+    let mut rb = build_mover_rolebinding(ns, &choice.sa, role_kind, &dedicated);
+    rb.metadata.name = Some(wi_rolebinding_named(wi_rb_prefix, &choice.sa));
     let rb_name = rb.metadata.name.clone().unwrap_or_default();
     let rb_api: Api<RoleBinding> = Api::namespaced(client.clone(), ns);
     apply(&rb_api, &rb_name, &rb).await?;
     Ok(MoverRunIdentity {
-        service_account: Some(sa_name),
-        azure_workload_identity: azure,
+        service_account: Some(choice.sa),
+        azure_workload_identity: choice.azure,
     })
 }
 
@@ -528,43 +584,15 @@ pub async fn ensure_stream_mover_identity(
     mover_role_base: &str,
     role_kind: &str,
 ) -> Result<MoverRunIdentity> {
-    use kopiur_api::creds::{WorkloadIdentityCloud, backend_workload_identity};
-    let dedicated = stream_mover_name(mover_role_base);
-    let wi: Vec<_> = backends
-        .iter()
-        .filter_map(|b| backend_workload_identity(b))
-        .collect();
-    let Some((first, first_cloud)) = wi.first() else {
-        ensure_mover_rbac(client, ns, &dedicated, role_kind, &dedicated).await?;
-        return Ok(MoverRunIdentity {
-            service_account: Some(dedicated),
-            azure_workload_identity: false,
-        });
-    };
-    let sa_name = first.service_account_name.clone();
-    let azure = wi
-        .iter()
-        .any(|(_, cloud)| *cloud == WorkloadIdentityCloud::Azure);
-    let sa_api: Api<ServiceAccount> = Api::namespaced(client.clone(), ns);
-    if sa_api
-        .get_opt(&sa_name)
-        .await
-        .map_err(Error::Kube)?
-        .is_none()
-    {
-        return Err(Error::MissingDependency(
-            missing_workload_identity_sa_message(&sa_name, ns, *first_cloud, WI_CONSUMER_MOVER),
-        ));
-    }
-    let mut rb = build_mover_rolebinding(ns, &sa_name, role_kind, &dedicated);
-    rb.metadata.name = Some(wi_rolebinding_named("kopiur-stream-mover-wi-", &sa_name));
-    let rb_name = rb.metadata.name.clone().unwrap_or_default();
-    let rb_api: Api<RoleBinding> = Api::namespaced(client.clone(), ns);
-    apply(&rb_api, &rb_name, &rb).await?;
-    Ok(MoverRunIdentity {
-        service_account: Some(sa_name),
-        azure_workload_identity: azure,
-    })
+    ensure_dedicated_mover_identity(
+        client,
+        ns,
+        backends,
+        stream_mover_name(mover_role_base),
+        "kopiur-stream-mover-wi-",
+        role_kind,
+    )
+    .await
 }
 
 /// The stream-exec opt-in state of a namespace — and, when it cannot be
@@ -802,12 +830,7 @@ pub async fn ensure_mover_identity(
     role_kind: &str,
     role_name: &str,
 ) -> Result<MoverRunIdentity> {
-    use kopiur_api::creds::{WorkloadIdentityCloud, backend_workload_identity};
-    let wi: Vec<_> = backends
-        .iter()
-        .filter_map(|b| backend_workload_identity(b))
-        .collect();
-    let Some((first, _)) = wi.first() else {
+    let Some(choice) = select_workload_identity(backends) else {
         if let Some(sa) = ctx_sa {
             ensure_mover_rbac(client, ns, sa, role_kind, role_name).await?;
         }
@@ -816,30 +839,14 @@ pub async fn ensure_mover_identity(
             azure_workload_identity: false,
         });
     };
-    let sa_name = first.service_account_name.clone();
-    let azure = wi
-        .iter()
-        .any(|(_, cloud)| *cloud == WorkloadIdentityCloud::Azure);
-    // Preflight: the SA must already exist (user-created, cloud-annotated).
-    let sa_api: Api<ServiceAccount> = Api::namespaced(client.clone(), ns);
-    if sa_api
-        .get_opt(&sa_name)
-        .await
-        .map_err(Error::Kube)?
-        .is_none()
-    {
-        let cloud = wi[0].1;
-        return Err(Error::MissingDependency(
-            missing_workload_identity_sa_message(&sa_name, ns, cloud, WI_CONSUMER_MOVER),
-        ));
-    }
-    let rb = build_wi_rolebinding(ns, &sa_name, role_kind, role_name);
+    preflight_wi_sa(client, ns, &choice, WI_CONSUMER_MOVER).await?;
+    let rb = build_wi_rolebinding(ns, &choice.sa, role_kind, role_name);
     let rb_name = rb.metadata.name.clone().unwrap_or_default();
     let rb_api: Api<RoleBinding> = Api::namespaced(client.clone(), ns);
     apply(&rb_api, &rb_name, &rb).await?;
     Ok(MoverRunIdentity {
-        service_account: Some(sa_name),
-        azure_workload_identity: azure,
+        service_account: Some(choice.sa),
+        azure_workload_identity: choice.azure,
     })
 }
 
@@ -867,8 +874,7 @@ pub async fn ensure_server_identity(
     backend: &kopiur_api::backend::Backend,
     ctx_sa: Option<&str>,
 ) -> Result<MoverRunIdentity> {
-    use kopiur_api::creds::{WorkloadIdentityCloud, backend_workload_identity};
-    let Some((wi, cloud)) = backend_workload_identity(backend) else {
+    let Some(choice) = select_workload_identity(&[backend]) else {
         if let Some(sa_name) = ctx_sa {
             let sa = build_mover_service_account(ns, sa_name);
             let sa_api: Api<ServiceAccount> = Api::namespaced(client.clone(), ns);
@@ -879,22 +885,10 @@ pub async fn ensure_server_identity(
             azure_workload_identity: false,
         });
     };
-    let sa_name = wi.service_account_name.clone();
-    // Preflight: the SA must already exist (user-created, cloud-annotated).
-    let sa_api: Api<ServiceAccount> = Api::namespaced(client.clone(), ns);
-    if sa_api
-        .get_opt(&sa_name)
-        .await
-        .map_err(Error::Kube)?
-        .is_none()
-    {
-        return Err(Error::MissingDependency(
-            missing_workload_identity_sa_message(&sa_name, ns, cloud, WI_CONSUMER_SERVER),
-        ));
-    }
+    preflight_wi_sa(client, ns, &choice, WI_CONSUMER_SERVER).await?;
     Ok(MoverRunIdentity {
-        service_account: Some(sa_name),
-        azure_workload_identity: cloud == WorkloadIdentityCloud::Azure,
+        service_account: Some(choice.sa),
+        azure_workload_identity: choice.azure,
     })
 }
 

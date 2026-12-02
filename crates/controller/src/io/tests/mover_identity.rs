@@ -419,3 +419,49 @@ fn mover_run_identity_decorates_the_azure_label_only_when_azure() {
     plain.decorate_labels(&mut labels);
     assert!(labels.is_empty());
 }
+
+// --- select_workload_identity: the one WI choice every launch site shares ---
+
+fn wi_backend(json: serde_json::Value) -> kopiur_api::backend::Backend {
+    serde_json::from_value(json).expect("backend")
+}
+
+#[test]
+fn select_workload_identity_first_sa_and_azure_or() {
+    use kopiur_api::creds::WorkloadIdentityCloud;
+    let s3_wi = wi_backend(serde_json::json!({
+        "s3": { "bucket": "b", "auth": { "workloadIdentity": { "serviceAccountName": "s3-sa" } } }
+    }));
+    let azure_wi = wi_backend(serde_json::json!({
+        "azure": { "container": "c", "storageAccount": "acct",
+                   "auth": { "workloadIdentity": { "serviceAccountName": "az-sa" } } }
+    }));
+    let s3_static = wi_backend(serde_json::json!({
+        "s3": { "bucket": "b", "auth": { "secretRef": { "name": "keys" } } }
+    }));
+
+    // The first WI backend names the SA and the hint cloud; Azure is OR'd.
+    assert_eq!(
+        select_workload_identity(&[&s3_static, &s3_wi, &azure_wi]),
+        Some(WiChoice {
+            sa: "s3-sa".into(),
+            first_cloud: WorkloadIdentityCloud::S3,
+            azure: true,
+        })
+    );
+    assert_eq!(
+        select_workload_identity(&[&s3_wi]),
+        Some(WiChoice {
+            sa: "s3-sa".into(),
+            first_cloud: WorkloadIdentityCloud::S3,
+            azure: false,
+        })
+    );
+    assert_eq!(
+        select_workload_identity(&[&azure_wi]).map(|c| (c.first_cloud, c.azure)),
+        Some((WorkloadIdentityCloud::Azure, true))
+    );
+    // No WI backend → no choice (the caller mints the operator's own SA).
+    assert_eq!(select_workload_identity(&[&s3_static]), None);
+    assert_eq!(select_workload_identity(&[]), None);
+}

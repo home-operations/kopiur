@@ -37,7 +37,7 @@ use super::apply::apply;
 use super::child_labels;
 use super::mover::{
     MoverRunIdentity, build_mover_rolebinding, build_mover_service_account, derived_mover_name,
-    missing_workload_identity_sa_message, wi_rolebinding_named,
+    wi_rolebinding_named,
 };
 use super::staging::{SNAPSHOT_GROUP, staged_child_name};
 use crate::error::{Error, Result};
@@ -831,15 +831,10 @@ pub async fn ensure_central_mover_identity(
     backends: &[&kopiur_api::backend::Backend],
     mover_role_base: &str,
 ) -> Result<MoverRunIdentity> {
-    use kopiur_api::creds::{WorkloadIdentityCloud, backend_workload_identity};
     let dedicated = central_mover_name(mover_role_base);
     let rb_api: Api<RoleBinding> = Api::namespaced(client.clone(), workload_ns);
-    let sa_api: Api<ServiceAccount> = Api::namespaced(client.clone(), central_ns);
-    let wi: Vec<_> = backends
-        .iter()
-        .filter_map(|b| backend_workload_identity(b))
-        .collect();
-    let Some((first, first_cloud)) = wi.first() else {
+    let Some(choice) = super::mover::select_workload_identity(backends) else {
+        let sa_api: Api<ServiceAccount> = Api::namespaced(client.clone(), central_ns);
         let sa = build_mover_service_account(central_ns, &dedicated);
         apply(&sa_api, &dedicated, &sa).await?;
         let rb = build_central_status_binding(
@@ -855,31 +850,16 @@ pub async fn ensure_central_mover_identity(
             azure_workload_identity: false,
         });
     };
-    let sa_name = first.service_account_name.clone();
-    let azure = wi
-        .iter()
-        .any(|(_, cloud)| *cloud == WorkloadIdentityCloud::Azure);
-    if sa_api
-        .get_opt(&sa_name)
-        .await
-        .map_err(Error::Kube)?
-        .is_none()
-    {
-        return Err(Error::MissingDependency(
-            missing_workload_identity_sa_message(
-                &sa_name,
-                central_ns,
-                *first_cloud,
-                super::mover::WI_CONSUMER_MOVER,
-            ),
-        ));
-    }
-    let rb_name = wi_rolebinding_named("kopiur-central-mover-wi-", &sa_name);
-    let rb = build_central_status_binding(workload_ns, &rb_name, &sa_name, central_ns, &dedicated);
+    // The pod runs in `central_ns`, so that is where the user's SA must exist.
+    super::mover::preflight_wi_sa(client, central_ns, &choice, super::mover::WI_CONSUMER_MOVER)
+        .await?;
+    let rb_name = wi_rolebinding_named("kopiur-central-mover-wi-", &choice.sa);
+    let rb =
+        build_central_status_binding(workload_ns, &rb_name, &choice.sa, central_ns, &dedicated);
     apply(&rb_api, &rb_name, &rb).await?;
     Ok(MoverRunIdentity {
-        service_account: Some(sa_name),
-        azure_workload_identity: azure,
+        service_account: Some(choice.sa),
+        azure_workload_identity: choice.azure,
     })
 }
 
