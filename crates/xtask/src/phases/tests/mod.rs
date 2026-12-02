@@ -10,6 +10,7 @@
 //! * a **false hit** would make the check unusable and push people to blanket
 //!   exemptions — so the scrub-immunity and boundary cases are pinned too.
 
+use super::text::char_lit_end;
 use super::*;
 
 mod enum_discovery;
