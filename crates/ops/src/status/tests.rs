@@ -448,3 +448,32 @@ status: { phase: Deleting }
     };
     assert_eq!(build_report(&inputs, None).in_flight.snapshots, 1);
 }
+
+/// OPS-4: one builder for every kind's stalled row — `Stalled=True` only.
+#[test]
+fn stalled_row_only_for_true_stalled_condition() {
+    let snap = |status: &str| -> Snapshot {
+        from_yaml(&format!(
+            r#"
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Snapshot
+metadata: {{ name: s1, namespace: media }}
+spec: {{ policyRef: {{ name: nightly }} }}
+status:
+  conditions:
+    - {{ type: Stalled, status: "{status}", reason: R, message: stuck, lastTransitionTime: "2026-06-11T12:00:00Z" }}
+"#
+        ))
+    };
+    let conds = |s: &Snapshot| s.status.as_ref().unwrap().conditions.clone();
+    let stalled = snap("True");
+    let row = stalled_row("Snapshot", &stalled, &conds(&stalled)).expect("Stalled=True");
+    assert_eq!(
+        (row.kind.as_str(), row.object.as_str(), row.message.as_str()),
+        ("Snapshot", "media/s1", "stuck")
+    );
+    assert_eq!(row.since.as_deref(), Some("2026-06-11T12:00:00+00:00"));
+    let calm = snap("False");
+    assert!(stalled_row("Snapshot", &calm, &conds(&calm)).is_none());
+    assert!(stalled_row("Snapshot", &calm, &[]).is_none());
+}

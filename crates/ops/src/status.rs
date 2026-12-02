@@ -212,6 +212,25 @@ fn condition<'a>(conditions: &'a [Condition], type_: &str) -> Option<&'a Conditi
     conditions.iter().find(|c| c.type_ == type_)
 }
 
+/// The `stalled` row for an object whose conditions carry `Stalled=True`, or
+/// `None`. **Pure.** Dated by the condition's own transition: when it went
+/// wrong, not when the object was made.
+fn stalled_row<K: ResourceExt>(
+    kind: &str,
+    obj: &K,
+    conditions: &[Condition],
+) -> Option<StalledRow> {
+    let c = conditions
+        .iter()
+        .find(|c| c.type_ == STALLED_CONDITION && c.status == "True")?;
+    Some(StalledRow {
+        kind: kind.to_string(),
+        object: format!("{}/{}", obj.namespace().unwrap_or_default(), obj.name_any()),
+        message: c.message.clone(),
+        since: crate::snapshots::meta_time(&c.last_transition_time).map(|t| t.to_rfc3339()),
+    })
+}
+
 /// Is a Snapshot non-terminal? The api's [`SnapshotPhase::is_terminal`] is
 /// the one definition: `Deleting` is in-flight (a wedged finalizer is work, not
 /// a finished object) and so is an unrecognized phase; no status yet (`None`)
@@ -583,23 +602,12 @@ pub fn build_report(inputs: &StatusInputs, repo_filter: Option<&RepoFilter>) -> 
             last_snapshot: status.and_then(|s| s.last_successful_snapshot.clone()),
             last_verified: status.and_then(|s| s.last_verified.clone()),
         });
-        if let Some(c) = status
-            .map(|s| s.conditions.as_slice())
-            .unwrap_or_default()
-            .iter()
-            .find(|c| c.type_ == STALLED_CONDITION && c.status == "True")
-        {
-            report.stalled.push(StalledRow {
-                kind: "SnapshotPolicy".to_string(),
-                object: format!(
-                    "{}/{}",
-                    policy.metadata.namespace.clone().unwrap_or_default(),
-                    policy.name_any()
-                ),
-                message: c.message.clone(),
-                since: crate::snapshots::meta_time(&c.last_transition_time).map(|t| t.to_rfc3339()),
-            });
-        }
+        let conditions = status.map(|s| s.conditions.as_slice());
+        report.stalled.extend(stalled_row(
+            "SnapshotPolicy",
+            *policy,
+            conditions.unwrap_or_default(),
+        ));
     }
     for schedule in &inputs.schedules {
         let policy = schedule
@@ -644,25 +652,12 @@ pub fn build_report(inputs: &StatusInputs, repo_filter: Option<&RepoFilter>) -> 
         if !replication_matches(repo_filter, r) {
             continue;
         }
-        if let Some(c) = r
-            .status
-            .as_ref()
-            .map(|s| s.conditions.as_slice())
-            .unwrap_or_default()
-            .iter()
-            .find(|c| c.type_ == STALLED_CONDITION && c.status == "True")
-        {
-            report.stalled.push(StalledRow {
-                kind: "SnapshotReplication".to_string(),
-                object: format!(
-                    "{}/{}",
-                    r.metadata.namespace.clone().unwrap_or_default(),
-                    r.name_any()
-                ),
-                message: c.message.clone(),
-                since: crate::snapshots::meta_time(&c.last_transition_time).map(|t| t.to_rfc3339()),
-            });
-        }
+        let conditions = r.status.as_ref().map(|s| s.conditions.as_slice());
+        report.stalled.extend(stalled_row(
+            "SnapshotReplication",
+            r,
+            conditions.unwrap_or_default(),
+        ));
         report
             .snapshot_replications
             .push(snapshot_replication_row(r));
@@ -681,23 +676,12 @@ pub fn build_report(inputs: &StatusInputs, repo_filter: Option<&RepoFilter>) -> 
         if snapshot_in_flight(status.and_then(|s| s.phase.as_ref())) {
             report.in_flight.snapshots += 1;
         }
-        if let Some(c) = status
-            .map(|s| s.conditions.as_slice())
-            .unwrap_or_default()
-            .iter()
-            .find(|c| c.type_ == STALLED_CONDITION && c.status == "True")
-        {
-            report.stalled.push(StalledRow {
-                kind: "Snapshot".to_string(),
-                object: format!(
-                    "{}/{}",
-                    snap.metadata.namespace.clone().unwrap_or_default(),
-                    snap.name_any()
-                ),
-                message: c.message.clone(),
-                since: crate::snapshots::meta_time(&c.last_transition_time).map(|t| t.to_rfc3339()),
-            });
-        }
+        let conditions = status.map(|s| s.conditions.as_slice());
+        report.stalled.extend(stalled_row(
+            "Snapshot",
+            snap,
+            conditions.unwrap_or_default(),
+        ));
     }
     for restore in &inputs.restores {
         if !restore_matches(repo_filter, &kept_keys, restore) {
@@ -707,23 +691,12 @@ pub fn build_report(inputs: &StatusInputs, repo_filter: Option<&RepoFilter>) -> 
         if restore_in_flight(status.and_then(|s| s.phase.as_ref())) {
             report.in_flight.restores += 1;
         }
-        if let Some(c) = status
-            .map(|s| s.conditions.as_slice())
-            .unwrap_or_default()
-            .iter()
-            .find(|c| c.type_ == STALLED_CONDITION && c.status == "True")
-        {
-            report.stalled.push(StalledRow {
-                kind: "Restore".to_string(),
-                object: format!(
-                    "{}/{}",
-                    restore.metadata.namespace.clone().unwrap_or_default(),
-                    restore.name_any()
-                ),
-                message: c.message.clone(),
-                since: crate::snapshots::meta_time(&c.last_transition_time).map(|t| t.to_rfc3339()),
-            });
-        }
+        let conditions = status.map(|s| s.conditions.as_slice());
+        report.stalled.extend(stalled_row(
+            "Restore",
+            restore,
+            conditions.unwrap_or_default(),
+        ));
     }
 
     report
