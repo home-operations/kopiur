@@ -1210,33 +1210,50 @@ async fn patch_condition_if_changed(
     reason: &str,
     message: &str,
 ) -> Result<()> {
-    let unchanged = maint
+    let Some(conditions) = lease_owned_conditions(maint, status, reason, message) else {
+        return Ok(());
+    };
+    let observed_gen = maint.metadata.generation.unwrap_or(0);
+    let body = serde_json::json!({ "observedGeneration": observed_gen, "conditions": conditions });
+    io::patch_status(api, name, body).await
+}
+
+/// **Pure.** The FULL `conditions` array with `LeaseOwned` upserted to
+/// `(status, reason, message)`, or `None` when its status and reason are already
+/// current (G6). The whole array, not a one-element one: [`io::patch_status`] is a
+/// JSON merge patch, which replaces an array wholesale, so a lone `LeaseOwned`
+/// entry used to erase the `Ready`/`Reconciling`/`Stalled` conditions
+/// [`set_ready_if_changed`] writes. The upsert keeps `lastTransitionTime` while
+/// the status is unchanged (kstatus semantics).
+fn lease_owned_conditions(
+    maint: &Maintenance,
+    status: &str,
+    reason: &str,
+    message: &str,
+) -> Option<Vec<k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition>> {
+    use kopiur_api::maintenance::LEASE_OWNED_CONDITION;
+    let existing = maint
         .status
         .as_ref()
-        .map(|s| &s.conditions)
-        .and_then(|cs| cs.iter().find(|c| c.type_ == "LeaseOwned"))
+        .map(|s| s.conditions.clone())
+        .unwrap_or_default();
+    let unchanged = existing
+        .iter()
+        .find(|c| c.type_ == LEASE_OWNED_CONDITION)
         .is_some_and(|c| c.status == status && c.reason == reason);
     if unchanged {
-        return Ok(());
+        return None;
     }
-    let observed_gen = maint.metadata.generation.unwrap_or(0);
-    io::patch_status(
-        api,
-        name,
-        serde_json::json!({
-            "observedGeneration": observed_gen,
-            "conditions": [{
-                "type": "LeaseOwned",
-                "status": status,
-                "reason": reason,
-                "message": message,
-                "lastTransitionTime": Utc::now().to_rfc3339(),
-                "observedGeneration": observed_gen,
-            }],
-        }),
-    )
-    .await?;
-    Ok(())
+    let observed_gen = Some(maint.metadata.generation.unwrap_or(0));
+    let conditions = io::upsert_condition_status(
+        &existing,
+        LEASE_OWNED_CONDITION,
+        status,
+        reason,
+        message,
+        observed_gen,
+    );
+    Some(conditions)
 }
 
 /// Upsert the kstatus `Ready` conditions (ADR-0005 §2) for a `Maintenance` that has

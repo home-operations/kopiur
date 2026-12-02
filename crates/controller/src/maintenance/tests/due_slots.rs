@@ -178,3 +178,65 @@ fn requeue_is_capped() {
     let m = maint_with("0 */6 * * *", "0 3 * * *", Some(status));
     assert!(cap(next_wakeup(&m, now, None, None)) <= REQUEUE_CAP);
 }
+
+// --- LeaseOwned writer preserves its sibling conditions -------------------
+// Lives beside the scheduling tests because the lease condition is written by
+// the same slot-driving reconcile arms.
+
+/// Regression: `patch_condition_if_changed` used to merge-patch a ONE-element
+/// `conditions` array. A JSON merge patch replaces arrays wholesale, so every
+/// `LeaseOwned` write erased `Ready`/`Reconciling`/`Stalled` (and flapped
+/// `kubectl wait --for=condition=Ready`). The array written must be the full,
+/// upserted one.
+#[test]
+fn lease_owned_write_preserves_the_ready_conditions() {
+    use kopiur_api::maintenance::LEASE_OWNED_CONDITION;
+    let ready = crate::io::set_ready(
+        &[],
+        Some(1),
+        crate::io::ReadyOutcome::Ready,
+        "Reconciled",
+        "ok",
+    );
+    let status = MaintenanceStatus {
+        conditions: ready.clone(),
+        ..Default::default()
+    };
+    let m = maint_with("*/5 * * * *", "0 3 * * *", Some(status));
+    let written = lease_owned_conditions(&m, "False", "WaitingForRepository", "repo not Ready")
+        .expect("a new LeaseOwned condition is a change");
+    for sibling in &ready {
+        assert!(
+            written.contains(sibling),
+            "{} must survive a LeaseOwned write: {written:?}",
+            sibling.type_
+        );
+    }
+    let lease = written
+        .iter()
+        .find(|c| c.type_ == LEASE_OWNED_CONDITION)
+        .expect("LeaseOwned upserted");
+    assert_eq!(
+        (lease.status.as_str(), lease.reason.as_str()),
+        ("False", "WaitingForRepository")
+    );
+    assert_eq!(written.len(), ready.len() + 1);
+
+    // Same status + reason again: no write at all (G6).
+    let m = maint_with(
+        "*/5 * * * *",
+        "0 3 * * *",
+        Some(MaintenanceStatus {
+            conditions: written.clone(),
+            ..Default::default()
+        }),
+    );
+    assert_eq!(
+        lease_owned_conditions(&m, "False", "WaitingForRepository", "other msg"),
+        None
+    );
+    // A reason change rewrites LeaseOwned in place, still keeping the siblings.
+    let again = lease_owned_conditions(&m, "False", "MaintenanceFailed", "boom").expect("changed");
+    assert_eq!(again.len(), written.len());
+    assert!(ready.iter().all(|c| again.contains(c)));
+}
