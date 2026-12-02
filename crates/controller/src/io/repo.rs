@@ -704,55 +704,55 @@ pub async fn request_repository_reverify(
     default_ns: &str,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<()> {
+    match repo_lookup(repo_ref, default_ns) {
+        RepoLookup::Namespaced { namespace, name } => {
+            let api: Api<Repository> = Api::namespaced(client.clone(), &namespace);
+            stamp_reverify_if_due(&api, &name, now).await
+        }
+        RepoLookup::Cluster { name } => {
+            stamp_reverify_if_due(&Api::<ClusterRepository>::all(client.clone()), &name, now).await
+        }
+    }
+}
+
+/// The kind-agnostic body of [`request_repository_reverify`]: GET, skip a
+/// missing or not-`Ready` repository, and stamp only outside the rate limit.
+async fn stamp_reverify_if_due<K>(api: &Api<K>, name: &str, now: DateTime<Utc>) -> Result<()>
+where
+    K: kube::Resource + Clone + serde::de::DeserializeOwned + std::fmt::Debug,
+    for<'a> &'a K: Into<kopiur_api::repository::AnyRepository<'a>>,
+{
     /// At most one forced re-probe per repository per this window.
     const MIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
     let ready = Some(&kopiur_api::RepositoryPhase::Ready);
     let key = crate::consts::REVERIFY_REQUESTED_ANNOTATION;
-    let body = |ts: &str| {
-        Patch::Merge(serde_json::json!({
-            "metadata": { "annotations": { key: ts } }
-        }))
+    let Some(repo) = api.get_opt(name).await? else {
+        return Ok(());
     };
-    let pp = PatchParams::apply(super::apply::FIELD_MANAGER);
-    let stamp = now.to_rfc3339();
-
-    match repo_lookup(repo_ref, default_ns) {
-        RepoLookup::Namespaced { namespace, name } => {
-            let api: Api<Repository> = Api::namespaced(client.clone(), &namespace);
-            let Some(repo) = api.get_opt(&name).await? else {
-                return Ok(());
-            };
-            if repo.status.as_ref().and_then(|s| s.phase.as_ref()) != ready {
-                return Ok(());
-            }
-            let existing = repo.metadata.annotations.as_ref().and_then(|a| a.get(key));
-            if crate::catalog::should_request_reverify(
-                existing.map(String::as_str),
-                now,
-                MIN_INTERVAL,
-            ) {
-                api.patch(&name, &pp, &body(&stamp)).await?;
-            }
-        }
-        RepoLookup::Cluster { name } => {
-            let api: Api<ClusterRepository> = Api::all(client.clone());
-            let Some(repo) = api.get_opt(&name).await? else {
-                return Ok(());
-            };
-            if repo.status.as_ref().and_then(|s| s.phase.as_ref()) != ready {
-                return Ok(());
-            }
-            let existing = repo.metadata.annotations.as_ref().and_then(|a| a.get(key));
-            if crate::catalog::should_request_reverify(
-                existing.map(String::as_str),
-                now,
-                MIN_INTERVAL,
-            ) {
-                api.patch(&name, &pp, &body(&stamp)).await?;
-            }
-        }
+    let existing = repo.meta().annotations.as_ref().and_then(|a| a.get(key));
+    if (&repo).into().phase() == ready
+        && crate::catalog::should_request_reverify(existing.map(String::as_str), now, MIN_INTERVAL)
+    {
+        let body = serde_json::json!({ "metadata": { "annotations": { key: now.to_rfc3339() } } });
+        let pp = PatchParams::apply(super::apply::FIELD_MANAGER);
+        api.patch(name, &pp, &Patch::Merge(body)).await?;
     }
     Ok(())
+}
+
+/// Best-effort [`request_repository_reverify`] for the schedule-driven reconcilers'
+/// Job-failed arms (#345): an error is logged under `subject` and swallowed — a
+/// nudge failure must never mask the failure that triggered it.
+pub async fn nudge_repository_reverify(
+    ctx: &crate::context::Context,
+    repo_ref: &RepositoryRef,
+    namespace: &str,
+    subject: &str,
+) {
+    if let Err(e) = request_repository_reverify(&ctx.client, repo_ref, namespace, Utc::now()).await
+    {
+        tracing::debug!(subject = %subject, error = %e, "repository reverify nudge failed (ignored)");
+    }
 }
 
 /// Stamp the on-demand catalog-scan-request annotation

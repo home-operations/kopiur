@@ -56,6 +56,12 @@ use crate::naming::suffixed_job_name;
 use crate::pool::slot_gate_is_false;
 use crate::snapshot::job_terminal_state;
 
+mod cr;
+mod drive;
+pub use cr::*;
+pub use drive::suspended;
+pub(crate) use drive::{Pass, ReplicationDriver, drive_schedule};
+
 /// Every kind-specific string the shared plumbing needs, resolved by an
 /// exhaustive `match` on [`ReplicationKind`] so a third replication kind cannot
 /// compile until it states its own Job labels, name token, and CLI command.

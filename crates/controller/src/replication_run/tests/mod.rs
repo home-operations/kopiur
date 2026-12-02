@@ -1,6 +1,7 @@
 use super::*;
 use k8s_openapi::api::batch::v1::{JobCondition, JobStatus};
 use kube::api::ObjectMeta;
+mod generic_cr;
 mod request_parsing;
 mod run_phase;
 mod suspension_heal;

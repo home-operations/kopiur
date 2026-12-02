@@ -1,4 +1,7 @@
 use super::*;
+use crate::replication_run::{
+    manual_run_request, recorded_running, suspended_manual_run, suspended_report,
+};
 
 // --- #380: suspend landing mid-requested-run --------------------------------
 

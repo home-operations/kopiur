@@ -1,4 +1,6 @@
 use super::*;
+use crate::replication_run::{cap, due_slot, next_wakeup, slot_for};
+use crate::snapshot_schedule::SLOT_REQUEUE_CAP as REQUEUE_CAP;
 
 /// The skew seam: only a phase this build cannot decode is named, and the
 /// ordinary states (no status, no phase, a known phase) stay quiet — a

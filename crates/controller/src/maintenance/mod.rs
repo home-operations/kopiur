@@ -363,7 +363,7 @@ async fn reconcile_inner(maint: &Maintenance, ctx: &Context) -> Result<Action> {
                     "maintenance Job failed; see the Job/pod logs",
                 )
                 .await?;
-                nudge_repository_reverify(ctx, maint, &name, &namespace).await;
+                io::nudge_repository_reverify(ctx, &maint.spec.repository, &namespace, &name).await;
                 Ok(Action::requeue(REQUEUE_FAILED))
             }
             // Still running — but a mover that can't START (impossible securityContext, bad
@@ -487,28 +487,6 @@ async fn observe_settled_runs(
         },
     )
     .await
-}
-
-/// Best-effort nudge asking this Maintenance's repository to re-verify its
-/// backend now (rather than on the next catalog refresh). Called from the
-/// Job-failed arms (cron slot + manual run) unconditionally: the maintenance
-/// mover writes no `status.failure` block (condition-message-only), so there is
-/// no op/class to gate on — and the nudge is cheap, rate-limited (60s per
-/// repo), and Ready-gated inside `request_repository_reverify` (#345).
-/// Best-effort by contract: an error here is logged and swallowed — a nudge
-/// failure must never mask the maintenance failure that triggered it.
-async fn nudge_repository_reverify(
-    ctx: &Context,
-    maint: &Maintenance,
-    name: &str,
-    namespace: &str,
-) {
-    if let Err(e) =
-        io::request_repository_reverify(&ctx.client, &maint.spec.repository, namespace, Utc::now())
-            .await
-    {
-        tracing::debug!(maint = %name, error = %e, "repository reverify nudge failed (ignored)");
-    }
 }
 
 /// What the run-now annotations ask for, when there is an UNHANDLED request:
@@ -665,7 +643,7 @@ async fn handle_manual_run(
                     "manual maintenance Job failed; see the Job/pod logs",
                 )
                 .await?;
-                nudge_repository_reverify(ctx, maint, name, namespace).await;
+                io::nudge_repository_reverify(ctx, &maint.spec.repository, namespace, name).await;
                 Ok(None)
             }
             None => Ok(Some(Action::requeue(REQUEUE_RUNNING))),
@@ -1310,15 +1288,7 @@ async fn set_ready_if_changed(
     };
     // Transition guard (G6): only write when Ready does not already reflect
     // this outcome + reason.
-    let desired_ready = match outcome {
-        io::ReadyOutcome::Ready => "True",
-        io::ReadyOutcome::Reconciling | io::ReadyOutcome::Stalled => "False",
-    };
-    let unchanged = existing
-        .iter()
-        .find(|c| c.type_ == "Ready")
-        .is_some_and(|c| c.status == desired_ready && c.reason == reason);
-    if unchanged {
+    if io::ready_unchanged(&existing, outcome, reason) {
         return Ok(());
     }
     let observed_gen = maint.metadata.generation.unwrap_or(0);

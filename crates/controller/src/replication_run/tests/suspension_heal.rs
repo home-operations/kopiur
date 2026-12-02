@@ -73,7 +73,7 @@ fn a_resumed_replication_replaces_its_stale_suspended_phase() {
 
 /// A mock apiserver that records every request (method, content-type,
 /// body) and answers a status PATCH with `patch_code`.
-fn heal_client(
+pub(super) fn heal_client(
     log: std::sync::Arc<std::sync::Mutex<Vec<(String, String, serde_json::Value)>>>,
     patch_code: u16,
 ) -> kube::Client {

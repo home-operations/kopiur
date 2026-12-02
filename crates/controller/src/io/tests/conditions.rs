@@ -367,3 +367,41 @@ fn upsert_from_stale_conditions_drops_a_concurrent_write() {
             .any(|c| c.type_ == "SecurityContextInherited" && c.status == "False")
     );
 }
+
+// --- ready_unchanged (the shared Ready transition guard) -----------------
+
+#[test]
+fn ready_unchanged_per_outcome() {
+    let ready = set_ready(&[], Some(1), ReadyOutcome::Ready, "Replicated", "ok");
+    assert!(ready_unchanged(&ready, ReadyOutcome::Ready, "Replicated"));
+    assert!(
+        !ready_unchanged(&ready, ReadyOutcome::Ready, "Other"),
+        "reason change"
+    );
+    assert!(
+        !ready_unchanged(&ready, ReadyOutcome::Reconciling, "Replicated"),
+        "status change"
+    );
+
+    let reconciling = set_ready(&[], Some(1), ReadyOutcome::Reconciling, "Waiting", "m");
+    assert!(ready_unchanged(
+        &reconciling,
+        ReadyOutcome::Reconciling,
+        "Waiting"
+    ));
+    // Reconciling and Stalled both write Ready=False: same reason ⇒ unchanged
+    // (the guard compares the Ready condition only, as every caller did).
+    assert!(ready_unchanged(
+        &reconciling,
+        ReadyOutcome::Stalled,
+        "Waiting"
+    ));
+    let stalled = set_ready(&[], Some(1), ReadyOutcome::Stalled, "Broken", "m");
+    assert!(ready_unchanged(&stalled, ReadyOutcome::Stalled, "Broken"));
+    assert!(!ready_unchanged(&stalled, ReadyOutcome::Ready, "Broken"));
+
+    assert!(
+        !ready_unchanged(&[], ReadyOutcome::Reconciling, "Waiting"),
+        "no Ready yet"
+    );
+}
