@@ -54,7 +54,7 @@ pub enum LeadershipLost {
 }
 
 /// Outcome of one [`renew_round`].
-enum RoundOutcome {
+pub(super) enum RoundOutcome {
     /// `renewTime` was re-stamped; leadership continues.
     Renewed,
     Lost(LeadershipLost),
