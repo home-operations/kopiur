@@ -74,12 +74,10 @@ files:
   crates/migrate/src/translate.rs: 504
   crates/migrate/src/volsync_types.rs: 518
   crates/mover/src/bootstrap.rs: 1333
-  crates/mover/src/error.rs: 599
+  crates/mover/src/error.rs: 538
   crates/mover/src/jobs.rs: 978
-  crates/mover/src/main.rs: 4657
   crates/mover/src/replicate.rs: 782
   crates/mover/src/status.rs: 1162
-  crates/mover/src/stream.rs: 756
   crates/ops/src/browse/resolve.rs: 680
   crates/ops/src/browse/session.rs: 999
   crates/ops/src/doctor.rs: 2916
