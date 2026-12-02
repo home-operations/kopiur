@@ -1,11 +1,7 @@
-//! The mover's typed error surface (ADR §5.5, [[actionable-error-messages]]).
-//!
-//! One `thiserror` enum per failure domain instead of stringly `anyhow` wrapping: the
-//! structured [`kopiur_kopia::KopiaError`] (class, stderr tail, exit code) survives **all the
-//! way to the status PATCH** — stringification happens only at the
-//! [`FailureBlock`](crate::status::FailureBlock) / log-line surface, never before. Every kopia
-//! call site names which invocation failed via [`KopiaOp`], so a `kubectl logs` line or a
-//! `status.failure.message` always says *what* failed, not just *that* kopia exited non-zero.
+//! The mover's typed error surface (ADR §5.5, [[actionable-error-messages]]): the
+//! structured [`kopiur_kopia::KopiaError`] survives to the status PATCH, stringified only
+//! at the [`FailureBlock`](crate::status::FailureBlock) / log surface, and every kopia call
+//! site names its invocation via [`KopiaOp`], so a message says *what* failed.
 
 use std::path::PathBuf;
 
@@ -159,9 +155,8 @@ impl KopiaOp {
 /// limits) even when a whole first-full-history run failed.
 pub const MISSING_SAMPLE_CAP: usize = 10;
 
-/// Everything the mover binary can fail on. Replaces the old `anyhow` paths so
-/// the typed cause (and the kopia class behind it) is preserved until the
-/// status PATCH / process exit.
+/// Everything the mover binary can fail on, with the typed cause (and kopia class)
+/// preserved until the status PATCH / process exit.
 #[derive(Debug, thiserror::Error)]
 pub enum MoverError {
     /// A kopia subprocess call failed. Names the invocation and keeps the full
@@ -170,6 +165,23 @@ pub enum MoverError {
     Kopia {
         /// Which kopia invocation failed.
         op: KopiaOp,
+        /// The structured kopia failure.
+        #[source]
+        source: KopiaError,
+    },
+
+    /// A restore's snapshot id is gone (class from `source`) and the self-heal refused.
+    #[error(
+        "{} failed (class {}): snapshot `{snapshot_id}` no longer exists in the repository. \
+         {why}", .op.as_str(), .source.class()
+    )]
+    SnapshotIdGone {
+        /// Which kopia invocation reported the id missing.
+        op: KopiaOp,
+        /// The recorded id that is gone.
+        snapshot_id: String,
+        /// Why the self-heal did not re-resolve it (the why + fix text).
+        why: crate::batch_delete::HealRefusal,
         /// The structured kopia failure.
         #[source]
         source: KopiaError,
@@ -321,9 +333,7 @@ pub enum MoverError {
     },
 
     /// An object-store restore selector matched NO snapshot once the wait window
-    /// closed and `onMissingSnapshot: Fail` was in effect. Terminal (a Failed
-    /// Restore never retries); the fix is to create the snapshot, widen
-    /// `source.asOf`/`offset`, or choose `Continue` to come up empty.
+    /// closed under `onMissingSnapshot: Fail`. Terminal (a Failed Restore never retries).
     #[error(
         "no snapshot matched the restore source ({identity}) within the wait window. Fix: \
          create the snapshot, widen source.asOf/offset, or set onMissingSnapshot: Continue"
@@ -333,9 +343,8 @@ pub enum MoverError {
         identity: String,
     },
 
-    /// A partial restore (#689) selected path(s) that do not exist in the
-    /// snapshot. Raised by the pre-restore probe, so NOTHING was written to the
-    /// target. Terminal: the same snapshot will never grow the path.
+    /// A partial restore (#689) selected path(s) absent from the snapshot. Raised by
+    /// the pre-restore probe, so NOTHING was written. Terminal.
     #[error(
         "partial restore: {} selected path(s) not found in snapshot {snapshot_id}: {}. Nothing \
          was restored. Fix: correct spec.selection.paths (relative to the snapshot root — \
@@ -351,18 +360,16 @@ pub enum MoverError {
         missing: Vec<String>,
     },
 
-    /// A `partialRestore` work spec is malformed (no paths, or a stream
-    /// target). Raised before anything is written so it can never degrade into
-    /// a whole-root restore of a live volume.
+    /// A `partialRestore` work spec is malformed (no paths, or a stream target);
+    /// refused before anything is written, never degrading to a whole-root restore.
     #[error("partial restore refused: {reason}")]
     PartialRestoreInvalid {
         /// What is wrong with the work spec.
         reason: &'static str,
     },
 
-    /// A partial restore could not create the parent directory of a selected
-    /// FILE inside the target (kopia restores a file only into an existing
-    /// directory).
+    /// A partial restore could not create a selected FILE's parent directory in the
+    /// target (kopia restores a file only into an existing directory).
     #[error(
         "partial restore: could not create directory {} in the restore target: {source}. Fix: \
          make the target PVC writable by the mover (mover.securityContext / \
@@ -377,10 +384,8 @@ pub enum MoverError {
         source: std::io::Error,
     },
 
-    /// A partial restore (#689) found a symbolic link on the way to a selected
-    /// path in the live target. Writing through it could land outside the
-    /// target volume (into another mount of the mover pod), so the run is
-    /// refused before anything is written.
+    /// A partial restore (#689) found a symbolic link on the way to a selected path in
+    /// the live target; writing through it could land outside the target volume.
     #[error(
         "partial restore refused: {} in the restore target is a symbolic link, so restoring \
          the selected path through it could write outside the target volume. Nothing was \
@@ -403,10 +408,8 @@ pub enum MoverError {
         message: String,
     },
 
-    /// The deep-verify scratch path is not writable by the mover, so the
-    /// scratch-restore would fail with a cryptic kopia `mkdir` error. Caught by a
-    /// preflight probe before kopia runs (the non-root mover cannot create a dir
-    /// under root-owned `/` unless a writable volume is mounted at the path).
+    /// The deep-verify scratch path is not writable by the (non-root) mover; caught by
+    /// a preflight probe instead of a cryptic kopia `mkdir` error.
     #[error(
         "deep verify scratch path {} is not writable (uid {uid}): {source}. Fix: set \
          verification.deep.capacity (or moverDefaults.scratch.capacity) for a sized volume, or \
@@ -438,12 +441,9 @@ pub enum MoverError {
         source: kopiur_api::ValidationError,
     },
 
-    /// The single workload pod a stream source must exec into could not be
-    /// resolved: nothing matched, several matched, or none was running.
-    ///
-    /// Its own variant rather than a generic kube error because the fix is always
-    /// in the user's selector or workload, never in the operator — and because
-    /// "which pod" is exactly the question an operator asks first.
+    /// The single workload pod a stream source must exec into could not be resolved
+    /// (none, several, or none running). Its own variant: the fix is always in the
+    /// user's selector or workload, and "which pod" is the first question asked.
     #[error("{detail}")]
     StreamPodResolve {
         /// What the selector matched and what to do about it.
@@ -651,10 +651,8 @@ pub enum MoverError {
 }
 
 impl MoverError {
-    /// The kopia error class this failure maps to — what
-    /// [`FailureBlock`](crate::status::FailureBlock) persists and the
-    /// controller keys retry decisions on. Exhaustive `match`, no `_ =>`
-    /// (ADR §5.5): a new variant cannot compile until it is classified.
+    /// The kopia class this maps to: what [`FailureBlock`](crate::status::FailureBlock)
+    /// persists and the controller keys retries on. Exhaustive `match`, no `_ =>` (ADR §5.5).
     ///
     /// Kopia/bootstrap failures delegate to the real class. Everything else is
     /// environmental/config — re-running the same pod will not help — so it
@@ -662,7 +660,9 @@ impl MoverError {
     /// [`KopiaError::Spawn`] is treated.
     pub fn kopia_class(&self) -> KopiaErrorClass {
         match self {
-            MoverError::Kopia { source, .. } => source.class(),
+            MoverError::Kopia { source, .. } | MoverError::SnapshotIdGone { source, .. } => {
+                source.class()
+            }
             MoverError::BootstrapFailed { class, .. } => *class,
             MoverError::WorkSpecPathMissing
             | MoverError::WorkSpecRead { .. }

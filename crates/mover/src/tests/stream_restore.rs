@@ -86,7 +86,17 @@ async fn stream_root_object_without_start_time_refuses_the_path_only_match() {
         matches!(err, MoverError::StreamExecFailed { .. }),
         "{err:?}"
     );
-    assert!(err.to_string().contains("stale-id"), "{err}");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("snapshot `stale-id` no longer exists"),
+        "{msg}"
+    );
+    assert!(msg.contains("nothing was sent to the command"), "{msg}");
+    assert!(
+        msg.contains("Fix: restore by the snapshot's current id"),
+        "{msg}"
+    );
+    super::restore_selection::assert_why(&msg, HealRefusal::NoStartTime);
     assert!(!touched_other(&log));
 }
 
@@ -102,6 +112,20 @@ async fn stream_root_object_with_matching_start_time_heals() {
         .await
         .expect("a start-time anchor heals to the pinned rewrite");
     assert_eq!((id.as_str(), root.as_str()), ("other", "kroot"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stream_root_object_with_no_matching_snapshot_reports_it_gone() {
+    use super::restore_selection::{heal_restore_op, heal_shim};
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("argv.log");
+    let s = heal_shim(&log);
+    let op = heal_restore_op("/data", Some("2020-01-01T00:00:00Z"), &[]);
+    let err = stream_root_object(&s.client(), &op, "stale-id", "postgres.sql")
+        .await
+        .expect_err("no snapshot started at the anchor's time");
+    super::restore_selection::assert_why(&err.to_string(), HealRefusal::NoMatch);
 }
 
 // --- MOV-2: both restore arms share selector resolution and strict asOf ---

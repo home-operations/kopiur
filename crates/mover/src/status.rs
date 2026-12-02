@@ -139,7 +139,7 @@ impl From<&crate::error::MoverError> for FailureBlock {
         // ([`KopiaOp::as_str`](crate::error::KopiaOp::as_str)); everything
         // else failed outside a kopia invocation, so there is no op to record.
         let (stderr_tail, exit_code, op) = match err {
-            MoverError::Kopia { op, source } => (
+            MoverError::Kopia { op, source } | MoverError::SnapshotIdGone { op, source, .. } => (
                 source.stderr_tail().map(str::to_string),
                 match source {
                     KopiaError::NonZeroExit { code, .. } => *code,

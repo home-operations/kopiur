@@ -43,6 +43,40 @@ pub fn anchor_self_heal_allowed(anchor: &SnapshotAnchor) -> bool {
     anchor.start_instant().is_some()
 }
 
+/// Why the stale-id self-heal did NOT re-resolve a recorded id that kopia no
+/// longer has. Its `Display` is the why + fix half of the user-facing message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HealRefusal {
+    /// The data-safety gate is closed: the anchor has no parseable start time
+    /// ([`anchor_self_heal_allowed`]), so a path match could be another snapshot.
+    NoStartTime,
+    /// The gate was open, but no single live snapshot matched the anchor (or the
+    /// re-resolving listing failed), so the snapshot is genuinely gone.
+    NoMatch,
+}
+
+impl std::fmt::Display for HealRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let why = match self {
+            HealRefusal::NoStartTime => {
+                "Its id may have changed (kopia rewrites it on pin, maintenance or migration), \
+                 but Kopiur re-resolves a changed id only when the Snapshot recorded a valid \
+                 status.timing.startTime, and this one did not, so it will not risk restoring \
+                 a different snapshot from the same path"
+            }
+            HealRefusal::NoMatch => {
+                "It was deleted or expired, or its id changed and no single snapshot with the \
+                 recorded source path and start time could be found"
+            }
+        };
+        write!(
+            f,
+            "{why}. Fix: restore by the snapshot's current id (re-discover it with `kubectl \
+             kopiur snapshots`), or restore via fromPolicy/identity with asOf"
+        )
+    }
+}
+
 /// A stale recorded id the plan healed to its live, re-resolved manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HealedId {

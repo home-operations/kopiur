@@ -188,7 +188,7 @@ async fn restore_with_heal_without_start_time_refuses_the_path_only_match() {
     let err = restore_with_heal(&s.client(), &op, "stale-id")
         .await
         .expect_err("no start_time: the original not-found must surface");
-    assert_eq!(err.class(), KopiaErrorClass::NotFound, "{err:?}");
+    assert_gone(&err, KopiaOp::SnapshotRestore, HealRefusal::NoStartTime);
     assert!(
         !touched_other(&log),
         "the other snapshot must never be restored"
@@ -221,16 +221,7 @@ async fn restore_selected_paths_without_start_time_refuses_the_path_only_match()
     let err = restore_selected_paths(&s.client(), &op, "stale-id", &["docs".to_string()])
         .await
         .expect_err("no start_time: the original not-found must surface");
-    assert!(
-        matches!(
-            err,
-            MoverError::Kopia {
-                op: KopiaOp::RestorePathProbe,
-                ..
-            }
-        ),
-        "{err:?}"
-    );
+    assert_gone(&err, KopiaOp::RestorePathProbe, HealRefusal::NoStartTime);
     assert!(
         !touched_other(&log),
         "the other snapshot must never be probed or restored"
@@ -256,4 +247,52 @@ async fn restore_selected_paths_with_matching_start_time_heals() {
             .any(|l| l.starts_with("snapshot restore other/docs")),
         "{log}"
     );
+}
+
+/// A refused heal is the actionable `SnapshotIdGone`: still class `NotFound`
+/// (terminal), naming the id, why it was not re-resolved, and the fix.
+pub(super) fn assert_gone(err: &MoverError, want_op: KopiaOp, want: HealRefusal) {
+    match err {
+        MoverError::SnapshotIdGone { op, why, .. } => assert_eq!((*op, *why), (want_op, want)),
+        other => panic!("expected SnapshotIdGone, got {other:?}"),
+    }
+    assert_eq!(err.kopia_class(), KopiaErrorClass::NotFound);
+    assert!(!err.retry_recommended());
+    let msg = err.to_string();
+    assert!(
+        msg.contains("snapshot `stale-id` no longer exists in the repository"),
+        "{msg}"
+    );
+    assert!(
+        msg.contains("Fix: restore by the snapshot's current id"),
+        "{msg}"
+    );
+    assert!(msg.contains("fromPolicy/identity with asOf"), "{msg}");
+    assert_why(&msg, want);
+}
+
+/// The why half: the gate names the missing start time; a genuine miss does not.
+pub(super) fn assert_why(msg: &str, want: HealRefusal) {
+    let gate = msg.contains("only when the Snapshot recorded a valid status.timing.startTime");
+    let gone = msg.contains("It was deleted or expired");
+    match want {
+        HealRefusal::NoStartTime => assert!(gate && !gone, "{msg}"),
+        HealRefusal::NoMatch => assert!(gone && !gate, "{msg}"),
+    }
+}
+
+/// The gate was OPEN (a start time) but no snapshot matches it: genuinely gone,
+/// and the message must not blame the missing start time.
+#[cfg(unix)]
+#[tokio::test]
+async fn restore_with_heal_with_no_matching_snapshot_reports_it_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("argv.log");
+    let s = heal_shim(&log);
+    let op = heal_restore_op("/data", Some("2020-01-01T00:00:00Z"), &[]);
+    let err = restore_with_heal(&s.client(), &op, "stale-id")
+        .await
+        .expect_err("no snapshot started at the anchor's time");
+    assert_gone(&err, KopiaOp::SnapshotRestore, HealRefusal::NoMatch);
+    assert!(!touched_other(&log));
 }

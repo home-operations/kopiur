@@ -28,7 +28,9 @@ use kopiur_kopia::{
 };
 use tracing::{error, info, warn};
 
-use kopiur_mover::batch_delete::{BatchDeletePlan, anchor_self_heal_allowed, plan_batch_delete};
+use kopiur_mover::batch_delete::{
+    BatchDeletePlan, HealRefusal, anchor_self_heal_allowed, plan_batch_delete,
+};
 use kopiur_mover::bootstrap::{
     BootstrapInitAction, BootstrapResult, CreateGrant, RESULT_CONFIGMAP_KEY, SeedOutcome,
     bootstrap_init_action,
@@ -1081,17 +1083,17 @@ async fn stream_root_object(
     }
 
     // Stale id: re-resolve the live manifest from the stable anchor.
-    if let Some(live) = live_id_for_heal(client, &op.anchor, snapshot_id, "stream-restore").await
-        && let Some(obj) = root_object_of(&listed, &live)
-    {
-        return Ok((live, obj));
-    }
-
+    let why = match live_id_for_heal(client, &op.anchor, snapshot_id, "stream-restore").await {
+        Ok(live) => match root_object_of(&listed, &live) {
+            Some(obj) => return Ok((live, obj)),
+            None => HealRefusal::NoMatch,
+        },
+        Err(why) => why,
+    };
     Err(MoverError::StreamExecFailed {
         detail: format!(
-            "snapshot `{snapshot_id}` was not found in the repository (deleted or expired), so \
-             `{file_name}` could not be read; nothing was sent to the command. Fix: restore \
-             from a snapshot that still exists"
+            "snapshot `{snapshot_id}` no longer exists in the repository, so `{file_name}` \
+             could not be read; nothing was sent to the command. {why}"
         ),
     })
 }
@@ -1134,14 +1136,7 @@ async fn restore_snapshot(
     snapshot_id: &str,
 ) -> Result<String> {
     match restore_scope(op) {
-        RestoreScope::WholeRoot => {
-            restore_with_heal(client, op, snapshot_id)
-                .await
-                .map_err(|source| MoverError::Kopia {
-                    op: KopiaOp::SnapshotRestore,
-                    source,
-                })
-        }
+        RestoreScope::WholeRoot => restore_with_heal(client, op, snapshot_id).await,
         RestoreScope::Paths(paths) => restore_selected_paths(client, op, snapshot_id, paths).await,
     }
 }
@@ -1178,13 +1173,20 @@ async fn restore_selected_paths(
         Ok(kinds) => (snapshot_id.to_string(), kinds),
         Err(e) if e.class() == KopiaErrorClass::NotFound => {
             match live_id_for_heal(client, &op.anchor, snapshot_id, "partial-restore").await {
-                Some(live) => {
+                Ok(live) => {
                     let kinds = probe_selection(client, &live, paths)
                         .await
                         .map_err(probe_err)?;
                     (live, kinds)
                 }
-                None => return Err(probe_err(e)),
+                Err(why) => {
+                    return Err(MoverError::SnapshotIdGone {
+                        op: KopiaOp::RestorePathProbe,
+                        snapshot_id: snapshot_id.to_string(),
+                        why,
+                        source: e,
+                    });
+                }
             }
         }
         Err(e) => return Err(probe_err(e)),
@@ -1341,28 +1343,36 @@ fn missing_selection_paths(kinds: &[(String, SnapshotPathKind)]) -> Vec<String> 
         .collect()
 }
 
+/// Whole-root restore of `snapshot_id`, healing a stale id once on `NotFound`.
+/// A refused heal is the actionable, still-`NotFound` [`MoverError::SnapshotIdGone`].
 async fn restore_with_heal(
     client: &KopiaClient,
     op: &RestoreOp,
     snapshot_id: &str,
-) -> std::result::Result<String, KopiaError> {
-    match client
-        .snapshot_restore_with(snapshot_id, &op.target_path, &op.restore_options())
-        .await
-    {
-        Ok(()) => Ok(snapshot_id.to_string()),
+) -> Result<String> {
+    let opts = op.restore_options();
+    let restore = |id: String| async {
+        let r = client.snapshot_restore_with(&id, &op.target_path, &opts);
+        r.await.map(|()| id)
+    };
+    let kopia = |source| MoverError::Kopia {
+        op: KopiaOp::SnapshotRestore,
+        source,
+    };
+    match restore(snapshot_id.to_string()).await {
+        Ok(id) => Ok(id),
         Err(e) if e.class() == KopiaErrorClass::NotFound => {
-            // Only heal when the gated anchor resolves to a DIFFERENT live id;
-            // otherwise the original not-found is the truthful error.
-            if let Some(live) = live_id_for_heal(client, &op.anchor, snapshot_id, "restore").await {
-                client
-                    .snapshot_restore_with(&live, &op.target_path, &op.restore_options())
-                    .await?;
-                return Ok(live);
+            match live_id_for_heal(client, &op.anchor, snapshot_id, "restore").await {
+                Ok(live) => restore(live).await.map_err(kopia),
+                Err(why) => Err(MoverError::SnapshotIdGone {
+                    op: KopiaOp::SnapshotRestore,
+                    snapshot_id: snapshot_id.to_string(),
+                    why,
+                    source: e,
+                }),
             }
-            Err(e)
         }
-        Err(e) => Err(e),
+        Err(e) => Err(kopia(e)),
     }
 }
 
@@ -1562,31 +1572,35 @@ async fn list_selected(
 ///
 /// Re-resolves the CURRENT live manifest id from the anchor (source path +
 /// identity + start time) via a fresh `snapshot list`, and returns it only when
-/// it differs from `stale`. `None` when the list fails, the match is missing or
-/// ambiguous, or — the data-safety gate — the anchor has no PARSEABLE
-/// `start_time` ([`anchor_self_heal_allowed`]). Without that disambiguator a
-/// path-only match can be the identity's NEXT backup: a restore would silently
-/// write different data and a delete would destroy an untargeted snapshot, so
-/// the gate fails closed and the caller keeps its original not-found outcome.
-/// `op` names the calling path in the one structured log line.
+/// it differs from `stale`. Otherwise the [`HealRefusal`] says why:
+/// [`HealRefusal::NoStartTime`] is the data-safety gate — the anchor has no
+/// PARSEABLE `start_time` ([`anchor_self_heal_allowed`]), and a path-only match
+/// could be the identity's NEXT backup (a restore would silently write different
+/// data, a delete destroy an untargeted snapshot), so it fails closed;
+/// [`HealRefusal::NoMatch`] covers a failed list and a missing, ambiguous or
+/// unchanged match. `op` names the calling path in the structured log line.
 async fn live_id_for_heal(
     client: &KopiaClient,
     anchor: &SnapshotAnchor,
     stale: &str,
     op: &'static str,
-) -> Option<String> {
+) -> std::result::Result<String, HealRefusal> {
     if !anchor_self_heal_allowed(anchor) {
         if !anchor.source_path.is_empty() {
             info!(
                 stale = %stale,
                 op,
-                "anchor has no parseable start_time; not looking up a changed snapshot id, to \
-                 avoid acting on an unrelated snapshot",
+                "recorded snapshot has no valid status.timing.startTime, so a changed id is not \
+                 re-resolved: a restore of a gone id fails with not-found, and a delete leaves \
+                 any current snapshot in place (delete it by its current id)",
             );
         }
-        return None;
+        return Err(HealRefusal::NoStartTime);
     }
-    let list = client.snapshot_list(None).await.ok()?;
+    let list = client
+        .snapshot_list(None)
+        .await
+        .map_err(|_| HealRefusal::NoMatch)?;
     let live = match_current_manifest(
         &list,
         &anchor.source_path,
@@ -1594,14 +1608,15 @@ async fn live_id_for_heal(
         anchor.identity_filter(),
     )
     .map(|e| e.id.clone())
-    .filter(|live| live != stale)?;
+    .filter(|live| live != stale)
+    .ok_or(HealRefusal::NoMatch)?;
     warn!(
         stale = %stale,
         live = %live,
         op,
         "recorded snapshot id not found (changed by a pin); using the current id",
     );
-    Some(live)
+    Ok(live)
 }
 
 /// Delete one snapshot by id, self-healing a stale recorded id via its stable
@@ -1627,7 +1642,7 @@ async fn delete_one(
     anchor: &SnapshotAnchor,
 ) -> std::result::Result<(), KopiaError> {
     client.snapshot_delete(snapshot_id).await?;
-    if let Some(live) = live_id_for_heal(client, anchor, snapshot_id, "delete").await {
+    if let Ok(live) = live_id_for_heal(client, anchor, snapshot_id, "delete").await {
         client.snapshot_delete(&live).await?;
     }
     Ok(())

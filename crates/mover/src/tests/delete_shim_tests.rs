@@ -294,7 +294,7 @@ async fn live_id_for_heal_require_start_time_refuses_path_only_match() {
         "test",
     )
     .await;
-    assert_eq!(healed, None);
+    assert_eq!(healed, Err(HealRefusal::NoStartTime));
     assert!(!listed(&log), "a closed gate never re-lists");
 }
 
@@ -310,7 +310,11 @@ async fn live_id_for_heal_unparseable_start_time_is_closed() {
         "test",
     )
     .await;
-    assert_eq!(healed, None, "an unparseable start_time fails closed");
+    assert_eq!(
+        healed,
+        Err(HealRefusal::NoStartTime),
+        "an unparseable start_time fails closed"
+    );
     assert!(!listed(&log));
 }
 
@@ -324,12 +328,12 @@ async fn live_id_for_heal_matching_start_time_heals_to_a_different_id() {
         live_id_for_heal(&s.client(), &anchor, "stale-id", "test")
             .await
             .as_deref(),
-        Some("other")
+        Ok("other")
     );
     // Resolving to the SAME id is not a heal: the original outcome stands.
     assert_eq!(
         live_id_for_heal(&s.client(), &anchor, "other", "test").await,
-        None
+        Err(HealRefusal::NoMatch)
     );
 }
 
