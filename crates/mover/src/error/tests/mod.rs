@@ -21,6 +21,7 @@ fn kopia_op_labels_are_stable_for_every_variant() {
         KopiaOp::MaintenanceRun,
         KopiaOp::VerifyConnect,
         KopiaOp::SnapshotVerify,
+        KopiaOp::QuickVerifySnapshotList,
         KopiaOp::RestoreSnapshotList,
         KopiaOp::RestorePathProbe,
         KopiaOp::DeepVerifySnapshotList,

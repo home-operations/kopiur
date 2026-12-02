@@ -79,8 +79,8 @@ impl ConnectFailure {
 /// separate steps, so a flow could — and did — do the first and forget the
 /// second, and every test still passed because the run succeeded uncapped.
 /// Fusing them means a future flow cannot obtain a connection without also
-/// obtaining its cap. `connect_funnel_is_the_only_way_flows_connect` (below)
-/// makes an attempt to bypass it loud.
+/// obtaining its cap. `connect_funnel_is_the_only_way_flows_connect` (in
+/// `src/tests/throttle_tests.rs`) makes an attempt to bypass it loud.
 ///
 /// `access` is the connection mode, passed by every caller rather than
 /// defaulted: a read-only volume under a read-write connect fails reads once

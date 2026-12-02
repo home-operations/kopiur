@@ -138,6 +138,7 @@ pub fn maintenance_step(op: KopiaOp) -> &'static str {
         | KopiaOp::BatchDeleteSnapshotList
         | KopiaOp::VerifyConnect
         | KopiaOp::SnapshotVerify
+        | KopiaOp::QuickVerifySnapshotList
         | KopiaOp::RestoreSnapshotList
         | KopiaOp::RestorePathProbe
         | KopiaOp::DeepVerifySnapshotList

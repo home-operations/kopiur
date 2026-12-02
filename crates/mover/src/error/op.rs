@@ -39,6 +39,9 @@ pub enum KopiaOp {
     VerifyConnect,
     /// `snapshot verify` (quick tier).
     SnapshotVerify,
+    /// `snapshot list` resolving the quick tier's coverage proof (the newest
+    /// manifest the passing verify covered).
+    QuickVerifySnapshotList,
     /// `snapshot list` while resolving an object-store restore source (the in-Job
     /// `fromPolicy`/`identity` listing path).
     RestoreSnapshotList,
@@ -119,6 +122,7 @@ impl KopiaOp {
             KopiaOp::MaintenanceRun => "maintenance run",
             KopiaOp::VerifyConnect => "verify connect",
             KopiaOp::SnapshotVerify => "snapshot verify",
+            KopiaOp::QuickVerifySnapshotList => "quick verify snapshot list",
             KopiaOp::RestoreSnapshotList => "restore snapshot list",
             KopiaOp::RestorePathProbe => "restore path probe",
             KopiaOp::DeepVerifySnapshotList => "deep verify snapshot list",

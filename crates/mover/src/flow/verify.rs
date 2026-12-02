@@ -66,10 +66,8 @@ pub(crate) async fn run_verify_flow(
         VerifyTier::Deep(d) => run_deep_tier(client, spec, d).await,
     };
     if let Err(failure) = tier.and_then(|tier| check_success_expr(op, tier)) {
-        return match failure.message {
-            Some(message) => verify_terminal_with(spec, op, *failure.err, &message).await,
-            None => verify_terminal(spec, op, *failure.err).await,
-        };
+        let message = failure.condition_message();
+        return verify_terminal_with(spec, op, *failure.err, &message).await;
     }
 
     patch_target_status(
@@ -86,7 +84,7 @@ pub(crate) async fn run_verify_flow(
 }
 
 /// What a clean tier run hands the optional `successExpr`.
-struct TierOutcome {
+pub(crate) struct TierOutcome {
     stats: kopiur_api::VerifyStats,
     restored: Option<kopiur_api::RestoredStats>,
     snapshot_id: Option<String>,
@@ -95,11 +93,19 @@ struct TierOutcome {
 /// A terminal verify failure, reported by [`run_verify_flow`] through
 /// [`verify_terminal`] — or [`verify_terminal_with`] when `message` carries a
 /// more specific condition message than the error's own `Display`.
-struct VerifyFailure {
+pub(crate) struct VerifyFailure {
     /// Boxed: a [`MoverError`] is large, and this rides every tier step's
     /// `Result` (`clippy::result_large_err`).
     err: Box<MoverError>,
     message: Option<String>,
+}
+
+impl VerifyFailure {
+    /// The condition message the failure reports: the specific `message` when
+    /// the tier supplied one, else the error's own op-labelled `Display`.
+    pub(crate) fn condition_message(&self) -> String {
+        self.message.clone().unwrap_or_else(|| self.err.to_string())
+    }
 }
 
 impl From<VerifyError> for VerifyFailure {
@@ -119,7 +125,7 @@ impl From<MoverError> for VerifyFailure {
 
 /// The quick tier: `kopia snapshot verify` scoped to this policy's identity,
 /// then the coverage proof from the newest matching manifest.
-async fn run_quick_tier(
+pub(crate) async fn run_quick_tier(
     client: &KopiaClient,
     spec: &MoverWorkSpec,
     q: &QuickVerify,
@@ -187,8 +193,9 @@ async fn run_quick_tier(
         // A LISTING failure is a different verdict from "no snapshot":
         // the integrity verdict above may well be sound, but we cannot
         // PROVE what was covered, so we must not claim success.
+        // Labelled as the LISTING that failed, not the verify that passed.
         Err(source) => Err(MoverError::Kopia {
-            op: KopiaOp::SnapshotVerify,
+            op: KopiaOp::QuickVerifySnapshotList,
             source,
         }
         .into()),
