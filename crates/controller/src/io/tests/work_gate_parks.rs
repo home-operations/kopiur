@@ -210,6 +210,53 @@ fn the_restore_launch_steps_run_the_heal_before_every_later_gate() {
     );
 }
 
+/// The CALL-ORDER half of the guard below for the split snapshot reconciler —
+/// the mirror of `the_restore_launch_steps_run_the_heal_before_every_later_gate`.
+/// First occurrences in `crate::snapshot::PRODUCTION_SOURCES` order only reflect
+/// execution order while `launch_admitted` CALLS its steps in that order: the
+/// securityContext step (resolve + #464 heal), then the privileged gate, then the
+/// credentials gate, then staging and the Job (whose co-location parks on a
+/// missing source PVC). Inside `launch_mover.rs` the resolve runs before the heal,
+/// and the privileged refusal before the `MoverPermitted` clear.
+#[test]
+fn the_snapshot_launch_steps_run_the_heal_before_every_later_gate() {
+    fn assert_in_order(file: &str, src: &str, calls: &[&str]) {
+        let mut last = 0;
+        for call in calls {
+            let at = src
+                .find(call)
+                .unwrap_or_else(|| panic!("{file}: `{call}` is GONE — re-pin the launch order"));
+            assert!(
+                at >= last,
+                "{file}: `{call}` now runs before an earlier step of {calls:?}. The #464 heal \
+                 must precede every gate it could shadow; restore the call order."
+            );
+            last = at;
+        }
+    }
+    assert_in_order(
+        "snapshot/launch.rs",
+        include_str!("../../snapshot/launch.rs"),
+        &[
+            "resolve_launch_mover(pass",
+            "gate_privileged_mover(pass",
+            "resolve_launch_creds(pass",
+            "stage_source(pass",
+            "create_mover_job(pass",
+        ],
+    );
+    assert_in_order(
+        "snapshot/launch_mover.rs",
+        include_str!("../../snapshot/launch_mover.rs"),
+        &[
+            "io::resolve_mover_security_contexts(",
+            "io::heal_inherit_source_missing(",
+            "refuse_privileged_mover(pass",
+            "io::clear_work_condition_if_stale(",
+        ],
+    );
+}
+
 /// THE ratchet: in both work reconcilers, the inherit heal is ordered after the
 /// resolve that proves the hold stale, is the FIRST conditions writer past it, and
 /// precedes every gate that parks the object non-terminally from there on.
@@ -220,7 +267,10 @@ fn the_restore_launch_steps_run_the_heal_before_every_later_gate() {
 /// markers are deliberately the exact strings a reader would grep for.
 #[test]
 fn the_inherit_heal_precedes_every_non_terminal_gate_it_could_shadow() {
-    const SNAPSHOT_SRC: &str = include_str!("../../snapshot/mod.rs");
+    // The snapshot reconciler spans a module tree too; scan all of it, launch
+    // pipeline first and in pass order (see `crate::snapshot::PRODUCTION_SOURCES`
+    // and `the_snapshot_launch_steps_run_the_heal_before_every_later_gate`).
+    let snapshot_src = snapshot_production_src();
     // The restore reconciler spans a module tree; scan all of it, pre-launch
     // gate chain first (see `crate::restore::PRODUCTION_SOURCES`).
     let restore_src = restore_production_src();
@@ -228,7 +278,7 @@ fn the_inherit_heal_precedes_every_non_terminal_gate_it_could_shadow() {
     const RESOLVE: &str = "io::resolve_mover_security_contexts(";
 
     for (kind, src) in [
-        ("snapshot", SNAPSHOT_SRC),
+        ("snapshot", snapshot_src.as_str()),
         ("restore", restore_src.as_str()),
     ] {
         let resolve = src

@@ -88,21 +88,33 @@ fn an_in_deadline_staging_wait_polls_on_the_transient_cadence() {
 
 /// Ratchet for #695: the `StagingOutcome::Waiting` arm of the reconciler must
 /// not return an `Err` — every `Err` goes through `error_policy`, which
-/// publishes a `Warning` Event, and an in-deadline wait is not a failure.
+/// publishes a `Warning` Event, and an in-deadline wait is not a failure. The
+/// arm dispatches to `stage_waiting`, whose whole body is checked.
 #[test]
 fn the_staging_wait_arm_never_takes_the_error_path() {
-    let src = include_str!("../mod.rs");
-    let start = src
+    let src = include_str!("../launch_staging.rs");
+    let arm_start = src
         .find("io::StagingOutcome::Waiting {")
         .expect("the reconciler matches StagingOutcome::Waiting");
-    let end = start
-        + src[start..]
+    let arm_end = arm_start
+        + src[arm_start..]
             .find("io::StagingOutcome::Failed {")
             .expect("the Failed arm follows the Waiting arm");
-    let arm = &src[start..end];
+    let arm = &src[arm_start..arm_end];
     assert!(
-        !arm.contains("Err(Error") && !arm.contains("Error::"),
-        "the in-deadline staging wait must requeue with Ok(..), not an Err that \
-         error_policy turns into a Warning Event:\n{arm}"
+        arm.contains("stage_waiting("),
+        "the Waiting arm dispatches to `stage_waiting`:\n{arm}"
     );
+    let start = src
+        .find("async fn stage_waiting(")
+        .expect("the Waiting arm's handler");
+    let end = start + src[start..].find("\n}\n").expect("the handler ends");
+    let body = &src[start..end];
+    for text in [arm, body] {
+        assert!(
+            !text.contains("Err(Error") && !text.contains("Error::"),
+            "the in-deadline staging wait must requeue with Ok(..), not an Err that \
+             error_policy turns into a Warning Event:\n{text}"
+        );
+    }
 }

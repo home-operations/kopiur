@@ -1,8 +1,34 @@
 use super::*;
 
-use crate::consts::SKIP_SNAPSHOT_CLEANUP_ANNOTATION;
+// The imports the reconciler's root module used to carry for these tests
+// (they reached them through `use super::*`) before it was split.
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use k8s_openapi::api::batch::v1::Job;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
+use kube::runtime::controller::Action;
+use kube::runtime::events::EventType;
+use kube::{Api, Resource, ResourceExt};
+
+use kopiur_api::backend::Backend;
+use kopiur_api::common::{FailureBlock, NamespaceDeletePolicy, RepositoryKind, RepositoryRef};
+use kopiur_api::snapshot::SnapshotPhase;
+use kopiur_api::{DeletionPolicy, Origin, Snapshot, SnapshotPolicy};
+
+use kopiur_mover::workspec::{MoverWorkSpec, Operation};
+
+use crate::consts::{
+    INHERIT_APPLIED_REASON, INHERIT_FALLBACK_REASON, INHERIT_OVERRIDDEN_REASON,
+    INHERIT_PINNED_NO_UID_REASON, SKIP_SNAPSHOT_CLEANUP_ANNOTATION, SOURCE_STAGED_CONDITION,
+    SOURCE_STAGED_REASON,
+};
+use crate::context::Context;
+use crate::error::Error;
+use crate::io;
+
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
-use kopiur_api::common::NamespaceDeletePolicy;
 
 use kopiur_api::common::ScheduleDeletePolicy;
 use kopiur_api::consts::PRUNED_BY_ANNOTATION;
@@ -29,6 +55,7 @@ mod plan_deletion_intents;
 mod plan_deletion_table;
 mod plan_prune;
 mod pool_gate;
+mod production_sources;
 mod recorded_meta_tests;
 mod repository_shaped_failure_gate;
 mod run_decisions;

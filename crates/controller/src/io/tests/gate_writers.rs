@@ -15,13 +15,13 @@
 /// registry const and are re-derived below; the two dynamic writers upsert both
 /// polarities from computed state, so they name the test that pins them.
 const GATE_WRITERS: &[(&str, bool, &str, &str)] = &[
-    // `snapshot::reconcile_inner` + `restore::run_restore_mover`, both via
+    // `snapshot::refuse_privileged_mover` + `restore::run_restore_mover`, both via
     // io::upsert_gate(&PRIVILEGED_MOVER_GATE, …).
     (
         crate::consts::MOVER_PERMITTED_CONDITION,
         false,
         crate::consts::PRIVILEGED_MOVER_NOT_PERMITTED_REASON,
-        "snapshot::reconcile_inner + restore::run_restore_mover (upsert_gate)",
+        "snapshot::refuse_privileged_mover + restore::run_restore_mover (upsert_gate)",
     ),
     // Same condition, different capability: a `stream` source needs `pods/exec` in
     // the workload namespace, which requires its own namespace opt-in annotation.
@@ -34,16 +34,16 @@ const GATE_WRITERS: &[(&str, bool, &str, &str)] = &[
         crate::consts::MOVER_PERMITTED_CONDITION,
         false,
         crate::consts::STREAM_EXEC_NOT_PERMITTED_REASON,
-        "snapshot::reconcile_inner + restore::run_restore_mover stream-exec gate (upsert_gate)",
+        "snapshot::refuse_stream_exec + restore::run_restore_mover stream-exec gate (upsert_gate)",
     ),
-    // The `Error::MissingDependency` credential arm in `snapshot::reconcile_inner`
+    // The `Error::MissingDependency` credential arm in `snapshot::resolve_launch_creds`
     // and `restore::run_restore_mover`, via
     // io::upsert_gate(&MISSING_CREDENTIALS_GATE, …).
     (
         crate::consts::CREDENTIALS_AVAILABLE_CONDITION,
         false,
         crate::consts::MISSING_CREDENTIALS_REASON,
-        "snapshot::reconcile_inner + restore::run_restore_mover creds arm (upsert_gate)",
+        "snapshot::resolve_launch_creds + restore::run_restore_mover creds arm (upsert_gate)",
     ),
     // The `Error::MissingDependency` arm around `io::ensure_mover_identity` in
     // both reconcilers, via io::upsert_gate(&MISSING_SERVICE_ACCOUNT_GATE, …).
@@ -51,17 +51,17 @@ const GATE_WRITERS: &[(&str, bool, &str, &str)] = &[
         crate::consts::CREDENTIALS_AVAILABLE_CONDITION,
         false,
         crate::consts::MISSING_SERVICE_ACCOUNT_REASON,
-        "snapshot::reconcile_inner + restore::run_restore_mover SA arm (upsert_gate)",
+        "snapshot::ensure_launch_identity + restore::run_restore_mover SA arm (upsert_gate)",
     ),
     // The `Error::MissingCaBundle` arm around repo resolution in both
-    // reconcilers (snapshot::reconcile_inner's resolve_recipe +
+    // reconcilers (snapshot::resolve_launch_recipe +
     // restore::run_restore_mover's resolve_restore_repository), via
     // io::upsert_gate(&MISSING_CA_BUNDLE_GATE, …).
     (
         crate::consts::CREDENTIALS_AVAILABLE_CONDITION,
         false,
         crate::consts::MISSING_CA_BUNDLE_REASON,
-        "snapshot::reconcile_inner + restore::run_restore_mover CA-bundle arm (upsert_gate)",
+        "snapshot::resolve_launch_recipe + restore::run_restore_mover CA-bundle arm (upsert_gate)",
     ),
     // `snapshot::hold_deletion`, via io::upsert_gate(&DELETION_HELD_GATE, …).
     (
@@ -80,13 +80,13 @@ const GATE_WRITERS: &[(&str, bool, &str, &str)] = &[
         crate::consts::MASS_DELETION_THRESHOLD_EXCEEDED_REASON,
         "snapshot::plan::repo_mass_deletion_condition (computed polarity)",
     ),
-    // `snapshot::reconcile_inner`'s ReadOnly refusal, via
+    // `snapshot::refuse_read_only_repository`, via
     // io::upsert_gate(&REPOSITORY_READ_ONLY_GATE, …).
     (
         crate::consts::REPOSITORY_WRITABLE_CONDITION,
         false,
         crate::consts::REPOSITORY_READ_ONLY_REASON,
-        "snapshot::reconcile_inner ReadOnly refusal (upsert_gate)",
+        "snapshot::refuse_read_only_repository (upsert_gate)",
     ),
     // `snapshot_schedule::schedule_ready_status`, which upserts the runnable
     // gate either way so it CLEARS; pinned by
@@ -129,7 +129,7 @@ const GATE_WRITERS: &[(&str, bool, &str, &str)] = &[
     // The #464 live-pod inherit hold, written by ONE generic helper
     // (`io::park_on_inherit_source_missing`, via
     // io::upsert_gate(&INHERIT_SOURCE_MISSING_GATE, ...)) from two call sites:
-    // `snapshot::reconcile_inner`'s and `restore::run_restore_mover`'s
+    // `snapshot::resolve_launch_mover`'s and `restore::run_restore_mover`'s
     // `Error::InheritSourceMissing` arms around `resolve_mover_security_contexts`.
     // A BOTH-polarity writer: the same two reconcilers clear it to `True`
     // (`io::heal_inherit_source_missing`, reason `InheritSourceResolved`) once
@@ -144,7 +144,7 @@ const GATE_WRITERS: &[(&str, bool, &str, &str)] = &[
         kopiur_api::consts::SECURITY_CONTEXT_RESOLVED_CONDITION,
         false,
         kopiur_api::consts::INHERIT_SOURCE_MISSING_REASON,
-        "snapshot::reconcile_inner + restore::run_restore_mover inherit-source arm, via \
+        "snapshot::resolve_launch_mover + restore::run_restore_mover inherit-source arm, via \
          io::park_on_inherit_source_missing (upsert_gate)",
     ),
     // `restore::park_on_missing_referent` via

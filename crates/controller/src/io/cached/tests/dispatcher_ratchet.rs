@@ -13,8 +13,8 @@ fn production(src: &str) -> &str {
 /// reconciler split across files builds its Job in one and consults the gate
 /// in another, so the module — not one file — is what is gated.
 const GATED_DISPATCHERS: &[&str] = &[
-    // Backups (first launch) and pin/unpin.
-    "snapshot/mod.rs",
+    // Snapshot pin/unpin (the pin mover Job is built and gated in this file).
+    "snapshot/pin.rs",
     // Restores (first launch): the Job is built in `restore/mover/spec.rs`, the
     // gate is consulted in `restore/readiness_gate.rs`.
     "restore/",
@@ -31,6 +31,18 @@ const GATED_DISPATCHERS: &[&str] = &[
     "repo_seed.rs",
 ];
 
+/// Job builders of a reconciler split across files whose availability gate is
+/// consulted in a SIBLING step of the same pass: `(builder, gate file)`. The
+/// gate file must consult the gate, and the builder must stay reachable only
+/// past it (pinned for the backup launch by `snapshot::launch::launch_run`
+/// calling `pre_launch_holds` before `launch_admitted`, see
+/// `the_backup_launch_consults_the_gate_before_building_its_job`).
+const GATED_VIA: &[(&str, &str)] = &[
+    // Backups (first launch): `launch_run` runs `pre_launch_holds`, whose
+    // repository hold consults the gate, before `create_mover_job` builds the Job.
+    ("snapshot/launch_job.rs", "snapshot/launch_gates.rs"),
+];
+
 /// Modules that build mover Jobs but are deliberately NOT behind the
 /// availability gate, each with the reason. Adding a file here is a design
 /// decision that must be defended in review.
@@ -43,6 +55,16 @@ const EXEMPT_JOB_BUILDERS: &[(&str, &str)] = &[
     (
         "verification.rs",
         "verify Jobs are spawned only from snapshot_policy's ready (non-suspended) subset",
+    ),
+    (
+        "snapshot/snapdel_fire.rs",
+        "batched snapshot deletes (`snapdel-*`) are finalizer work: they run while a \
+         Snapshot CR — or the namespace containing it — is being deleted, and holding them \
+         behind repository suspend would strand those finalizers. They are bounded by the \
+         per-repository mass-deletion breaker and the batch throttle instead. (Before the \
+         snapshot reconciler was split this builder sat in `snapshot/mod.rs` and was \
+         credited to the backup launch's gate without ever consulting it; this records \
+         that existing, ungated behaviour explicitly.)",
     ),
 ];
 
@@ -58,6 +80,7 @@ fn is_gated(rel: &str) -> bool {
     GATED_DISPATCHERS
         .iter()
         .any(|g| *g == rel || (g.ends_with('/') && rel.starts_with(g)))
+        || GATED_VIA.iter().any(|(builder, _)| *builder == rel)
 }
 
 /// The production source of a `GATED_DISPATCHERS` entry: the file, or every
@@ -100,7 +123,11 @@ fn rel_rust_files(dir: &std::path::Path, base: &std::path::Path, out: &mut Vec<S
 
 #[test]
 fn every_gated_dispatcher_consults_the_repository_availability_gate() {
-    for rel in GATED_DISPATCHERS {
+    let entries = GATED_DISPATCHERS
+        .iter()
+        .copied()
+        .chain(GATED_VIA.iter().map(|(_, gate)| *gate));
+    for rel in entries {
         let prod = gated_production_source(rel);
         assert!(
             prod.contains("repository_availability_cached(")
@@ -159,6 +186,7 @@ fn every_mover_job_builder_is_classified_gated_or_exempt() {
     for rel in GATED_DISPATCHERS
         .iter()
         .copied()
+        .chain(GATED_VIA.iter().flat_map(|(b, g)| [*b, *g]))
         .chain(EXEMPT_JOB_BUILDERS.iter().map(|(f, _)| *f))
     {
         assert!(
@@ -168,4 +196,40 @@ fn every_mover_job_builder_is_classified_gated_or_exempt() {
             "stale ratchet entry: {rel}"
         );
     }
+}
+
+/// The call-order half of [`GATED_VIA`] for the backup launch: the Job is built
+/// in `launch_job.rs` but the availability gate is consulted in
+/// `launch_gates.rs`, so pin that `launch_run` runs the pre-launch holds before
+/// it hands the run to `launch_admitted` (which ends in `create_mover_job`), and
+/// that the holds include the repository-availability hold.
+#[test]
+fn the_backup_launch_consults_the_gate_before_building_its_job() {
+    let launch = include_str!("../../../snapshot/launch.rs");
+    let order = [
+        "pre_launch_holds(pass",
+        "launch_admitted(pass",
+        "create_mover_job(pass",
+    ];
+    let mut last = 0;
+    for call in order {
+        let at = launch
+            .find(call)
+            .unwrap_or_else(|| panic!("snapshot/launch.rs: `{call}` is GONE"));
+        assert!(
+            at >= last,
+            "snapshot/launch.rs: `{call}` runs before an earlier step of {order:?}; the \
+             backup Job must only be built past the repository availability gate (#689)"
+        );
+        last = at;
+    }
+    let gates = include_str!("../../../snapshot/launch_gates.rs");
+    let holds = gates
+        .find("async fn pre_launch_holds(")
+        .expect("snapshot/launch_gates.rs: pre_launch_holds");
+    let body = &gates[holds..holds + gates[holds..].find("\n}\n").expect("fn end")];
+    assert!(
+        body.contains("hold_unavailable_repository(pass"),
+        "pre_launch_holds no longer runs the repository availability hold (#689)"
+    );
 }

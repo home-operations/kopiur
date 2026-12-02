@@ -82,7 +82,7 @@ allow:
     snippet: SOURCE_STAGED_CONDITION
     reason: >-
       Bounded, not structural. `StagingOutcome::Waiting` parks at `Pending` for
-      a DEADLINED wait on the CSI stack (`snapshot/mod.rs`); when the deadline
+      a DEADLINED wait on the CSI stack (`snapshot/launch_staging.rs`); when the deadline
       passes, `StagingOutcome::Failed` writes `phase: Failed` + `Stalled=True`
       and the run is terminal. So the state doctor would need this condition for
       is either a legitimate short wait (covered by the stuck-age threshold) or
@@ -111,7 +111,8 @@ allow:
       `patch_hook_failure` writes `HooksSucceeded=False` with `phase: Failed` in
       the same patch on the pre-hook and post-hook-after-success paths
       (`set_failed_phase: true`). The two `set_failed_phase: false` call sites
-      (`snapshot/mod.rs` `RunDecision::TerminalFailed` and the mover-failed arm)
+      (`snapshot/terminal.rs` `RunDecision::TerminalFailed` and the
+      `snapshot/observe.rs` mover-failed arm)
       are resume hooks running on a run that is ALREADY `Failed`; they omit the
       phase write precisely so they cannot mask the primary mover failure. Every
       path therefore ends on a terminal `Failed` phase the CLI already reads —
@@ -261,24 +262,24 @@ allow:
       only chooses between the success and the failure message.
 
   # --- Snapshot write-dedupe and `Unchanged` branch picks --------------------
-  - file: crates/controller/src/snapshot/mod.rs
+  - file: crates/controller/src/snapshot/terminal.rs
     snippet: "backup.status.as_ref().and_then(|s| s.phase.as_ref()) == Some(&SnapshotPhase::Unchanged)"
     reason: >-
       Inside the `RunDecision::SucceededSteadyState` arm, which `run_decision`
       reached by an exhaustive classification. Picks which of the two success
       variants this is, to decide whether there is a kopia manifest to pin — an
       `Unchanged` run owns none (#351).
-  - file: crates/controller/src/snapshot/mod.rs
+  - file: crates/controller/src/snapshot/observe.rs
     snippet: "mover_phase == Some(&SnapshotPhase::Unchanged)"
     reason: >-
-      The same two-way success pick, immediately beside the exhaustive
-      `already_recorded` match that decides whether the phase the mover wrote is
-      already a recorded success.
-  - file: crates/controller/src/snapshot/mod.rs
+      The same two-way success pick, in `job_succeeded` immediately before the
+      exhaustive `mover_already_recorded` match that decides whether the phase
+      the mover wrote is already a recorded success.
+  - file: crates/controller/src/snapshot/observe.rs
     snippet: "backup.status.as_ref().and_then(|s| s.phase.as_ref()) != Some(&SnapshotPhase::Failed)"
     reason: >-
       Write-dedupe before PATCHing `Failed` after an observed mover-Job failure.
-  - file: crates/controller/src/snapshot/mod.rs
+  - file: crates/controller/src/snapshot/observe.rs
     snippet: "backup.status.as_ref().and_then(|s| s.phase.as_ref()) != Some(&SnapshotPhase::Running)"
     reason: >-
       Write-dedupe before PATCHing `Running` while the mover Job is in flight.
@@ -355,7 +356,7 @@ allow:
       The `Maintenance` manual-run mirror: a recorded `status.manualRun.phase`
       this build cannot read will be re-driven and overwritten, so it is named
       first. Binds `p` for `PhaseLabel::label()`.
-  - file: crates/controller/src/snapshot/mod.rs
+  - file: crates/controller/src/snapshot/terminal.rs
     snippet: "if let Some(SnapshotPhase::Unknown(raw)) ="
     reason: >-
       The Snapshot HOLD path — unlike the drivers above this one does not

@@ -85,7 +85,7 @@ pub const MASS_DELETION_HELD_GATE: StructuralGate = StructuralGate {
 /// A backup refused because its repository is `mode: ReadOnly`.
 ///
 /// Unlike the other rows this is NOT an invisible park: the writer
-/// (`snapshot/mod.rs`) sets `phase: Failed` in the same status patch, so a
+/// (`snapshot/launch_gates.rs`) sets `phase: Failed` in the same status patch, so a
 /// phase-based check already sees the object. It is registered for EXPLANATORY
 /// value — it turns "this backup failed" into "this backup was refused because
 /// the repository is read-only" without a second lookup. Hence WARN, not Fail:

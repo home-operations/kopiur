@@ -187,12 +187,13 @@ async fn live_check_writes_nothing_when_nothing_is_blocked() {
 /// once the mover Job exists).
 #[test]
 fn pre_launch_gate_clears_read_live() {
-    const SNAPSHOT_SRC: &str = include_str!("../../snapshot/mod.rs");
+    // Both reconcilers span a module tree; scan all of each.
+    let snapshot_src = snapshot_production_src();
     // The restore reconciler spans a module tree; scan all of it.
     let restore_src = restore_production_src();
     const CALL: &str = "io::clear_work_condition_if_stale(";
     for (kind, src) in [
-        ("snapshot", SNAPSHOT_SRC),
+        ("snapshot", snapshot_src.as_str()),
         ("restore", restore_src.as_str()),
     ] {
         let sites: Vec<usize> = src.match_indices(CALL).map(|(i, _)| i).collect();

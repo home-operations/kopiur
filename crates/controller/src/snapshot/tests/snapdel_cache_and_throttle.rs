@@ -294,16 +294,6 @@ async fn a_snapdel_batch_job_honors_the_repository_throttle() {
 #[test]
 fn no_production_mover_work_spec_drops_the_repository_throttle() {
     let sources = [
-        ("snapshot/mod.rs", include_str!("../mod.rs")),
-        ("snapshot/build.rs", include_str!("../build.rs")),
-        // `build.rs` is a module root; the work spec builders live in its submodules.
-        ("snapshot/build/run.rs", include_str!("../build/run.rs")),
-        (
-            "snapshot/build/identity.rs",
-            include_str!("../build/identity.rs"),
-        ),
-        ("snapshot/build/holds.rs", include_str!("../build/holds.rs")),
-        ("snapshot/build/meta.rs", include_str!("../build/meta.rs")),
         (
             "maintenance/mod.rs",
             include_str!("../../maintenance/mod.rs"),
@@ -328,9 +318,11 @@ fn no_production_mover_work_spec_drops_the_repository_throttle() {
             include_str!("../../snapshot_replication.rs"),
         ),
     ];
-    // The restore reconciler spans a module tree; scan every file of it.
+    // The snapshot and restore reconcilers span module trees; scan every file of
+    // each (`PRODUCTION_SOURCES` is kept complete by its own test).
+    let snapshot = crate::snapshot::PRODUCTION_SOURCES.iter().copied();
     let restore = crate::restore::PRODUCTION_SOURCES.iter().copied();
-    for (file, src) in sources.into_iter().chain(restore) {
+    for (file, src) in sources.into_iter().chain(snapshot).chain(restore) {
         let production = src.split("#[cfg(test)]\nmod tests {").next().unwrap_or(src);
         for (i, line) in production.lines().enumerate() {
             assert!(

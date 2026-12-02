@@ -13,10 +13,7 @@ use kube::ResourceExt;
 use kube::api::{Api, DeleteParams};
 use kube::runtime::controller::Action;
 
-use super::{
-    STAGE_CLEANUP_RETRY, backup_policy, capture_job, has_stage, snapshot_ready_status,
-    staged_teardown_ready, with_stage_retry,
-};
+use super::{backup_policy, capture_job, job_terminal_state, snapshot_ready_status};
 use crate::context::Context;
 use crate::error::Result;
 use crate::io;
@@ -145,4 +142,112 @@ pub(super) async fn abort_job_and_reap_stage(
         Action::requeue(ABORTED_RUN_REQUEUE),
         stage,
     ))
+}
+
+/// How soon to look again while the staged-source cleanup is waiting: for the
+/// staged volume to detach ([`io::claim_detach_gate`]), or for a central run's
+/// deleted `VolumeSnapshot` to be released by the CSI provisioner's finalizer
+/// ([`io::release_source_protection`]). Both waits are bounded where they are
+/// decided, so this cadence cannot turn into a standing poll.
+pub(super) const STAGE_CLEANUP_RETRY: Duration = Duration::from_secs(5);
+
+/// The `action` an arm was about to return, or a prompt requeue when the
+/// staged-source cleanup has to come back ([`io::StageCleanup::Retry`]). The
+/// Snapshot is terminal by then, so the next pass re-enters the cleanup through
+/// its terminal arm. Pure.
+pub(super) fn with_stage_retry(action: Action, stage: io::StageCleanup) -> Action {
+    match stage {
+        io::StageCleanup::Complete => action,
+        io::StageCleanup::Retry => Action::requeue(STAGE_CLEANUP_RETRY),
+    }
+}
+
+/// What the deletion of a staged Snapshot does about its in-namespace mover Job
+/// before the staged objects are reaped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StagedJobStep {
+    /// No Job, or a finished one: nothing starts another pod.
+    Settled,
+    /// A live Job of this Snapshot: delete it.
+    Delete,
+    /// A live Job that this Snapshot does not own: leave it alone.
+    Leave,
+}
+
+/// Decide [`StagedJobStep`] for the Job found under this Snapshot's name. Pure.
+pub(super) fn staged_job_step(job: Option<&Job>, snapshot_uid: &str) -> StagedJobStep {
+    let Some(job) = job else {
+        return StagedJobStep::Settled;
+    };
+    match job_terminal_state(job) {
+        Some(true | false) => StagedJobStep::Settled,
+        None => {
+            if job.owner_references().iter().any(|o| o.uid == snapshot_uid) {
+                StagedJobStep::Delete
+            } else {
+                StagedJobStep::Leave
+            }
+        }
+    }
+}
+
+/// Make sure no mover Job of a Snapshot that is being deleted can start another
+/// pod, and say whether the staged-source cleanup may wait for the volume to
+/// detach. A central Job was already deleted by [`delete_central_jobs`]. Any
+/// doubt (an unreadable or undeletable Job) answers [`io::DetachGate::Skip`],
+/// which is the cleanup as it was before the wait existed.
+pub(super) async fn settle_job_before_stage_cleanup(
+    ctx: &Context,
+    site: &io::MoverSite,
+    namespace: &str,
+    name: &str,
+    uid: &str,
+) -> io::DetachGate {
+    match site {
+        io::MoverSite::Central(_) => io::DetachGate::Enforce,
+        io::MoverSite::InNamespace => {
+            let job_api: Api<Job> = Api::namespaced(ctx.client.clone(), namespace);
+            let Ok(job) = capture_job(&job_api, site, name, uid).await else {
+                return io::DetachGate::Skip;
+            };
+            match (staged_job_step(job.as_ref(), uid), job) {
+                (StagedJobStep::Settled, _) => io::DetachGate::Enforce,
+                (StagedJobStep::Delete, Some(job)) => io::detach_gate_after_job_delete(
+                    &job_api
+                        .delete(&job.name_any(), &io::delete_exactly(&job.metadata))
+                        .await,
+                ),
+                (StagedJobStep::Delete, None) | (StagedJobStep::Leave, _) => io::DetachGate::Skip,
+            }
+        }
+    }
+}
+
+/// Whether this run may have staged objects to reap (see
+/// [`io::MoverSite::may_have_stage`]).
+pub(super) fn has_stage(backup: &Snapshot, site: &io::MoverSite) -> bool {
+    site.may_have_stage(
+        backup
+            .status
+            .as_ref()
+            .and_then(|s| s.staged.as_ref())
+            .is_some(),
+    )
+}
+
+/// Whether the staged-source teardown may proceed for a `Succeeded` Snapshot.
+///
+/// The mover stamps `phase: Succeeded` on the CR itself *before* its pod has
+/// exited and *before* the Job controller marks the Job terminal. Reaping the
+/// staged `-src` PVC + mover pod while the Job is still Active makes the Job
+/// controller treat the vanished pod as a failure and spawn a replacement pod
+/// that can never schedule (the `-src` PVC is already gone) — the Job then
+/// lingers `Active` forever and trips `KubeJobNotCompleted` (#103). Only reap
+/// once the Job is terminal (Complete/Failed) or already gone (TTL-reaped, or a
+/// discovered Snapshot that never owned a Job).
+pub(super) fn staged_teardown_ready(job: Option<&Job>) -> bool {
+    match job {
+        None => true,
+        Some(j) => job_terminal_state(j).is_some(),
+    }
 }

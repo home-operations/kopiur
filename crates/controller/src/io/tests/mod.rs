@@ -100,7 +100,18 @@ fn pod_with(
 /// concatenated in [`crate::restore::PRODUCTION_SOURCES`] order (pre-launch gate
 /// chain first), for the source-text guards that scan it.
 fn restore_production_src() -> String {
-    crate::restore::PRODUCTION_SOURCES
+    production_src(crate::restore::PRODUCTION_SOURCES)
+}
+
+/// The snapshot reconciler's production source, every file of its module tree
+/// concatenated in [`crate::snapshot::PRODUCTION_SOURCES`] order (launch
+/// pipeline first, in pass order), for the source-text guards that scan it.
+fn snapshot_production_src() -> String {
+    production_src(crate::snapshot::PRODUCTION_SOURCES)
+}
+
+fn production_src(sources: &[(&str, &str)]) -> String {
+    sources
         .iter()
         .map(|(_, src)| *src)
         .collect::<Vec<_>>()
