@@ -43,7 +43,13 @@ pub async fn run(
             command: "maintenance run",
         });
     }
-    let maint = kopiur_ops::maintenance::resolve(ctx, &target_of(args)).await?;
+    let resolved = kopiur_ops::maintenance::resolve(ctx, &target_of(args)).await?;
+    // Say so BEFORE stamping the request: a namespace-only search cannot rule
+    // out a second Maintenance elsewhere covering the same repository.
+    if let Some(warning) = resolved.search.incomplete_warning() {
+        eprintln!("{warning}");
+    }
+    let maint = resolved.maintenance;
     let name = maint.name_any();
     // Wait where the resolved Maintenance LIVES — the same namespace
     // `request_run` patches in (a ClusterRepository's managed Maintenance is

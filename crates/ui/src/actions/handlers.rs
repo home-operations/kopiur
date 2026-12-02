@@ -247,12 +247,19 @@ pub(super) async fn maintenance_run(
     let namespace = require_namespace("Maintenance", &body.namespace)?;
     let ctx = ops_ctx_in(&app, &id, namespace)?;
 
-    let maint = maintenance::resolve(&ctx, &target).await?;
-    let requested_at = maintenance::request_run(&ctx, &maint, mode, Utc::now()).await?;
+    let resolved = maintenance::resolve(&ctx, &target).await?;
+    let requested_at =
+        maintenance::request_run(&ctx, &resolved.maintenance, mode, Utc::now()).await?;
 
+    // A namespace-only search may have missed another covering Maintenance;
+    // the receipt note is how the console tells the caller.
     Ok((
         StatusCode::ACCEPTED,
-        axum::Json(requested("Maintenance", requested_at, None)),
+        axum::Json(requested(
+            "Maintenance",
+            requested_at,
+            resolved.search.incomplete_warning(),
+        )),
     ))
 }
 

@@ -133,15 +133,66 @@ pub enum MaintenanceTarget {
     },
 }
 
+/// How far the lookup behind a resolved Maintenance reached. Closed enum so
+/// a front end cannot forget the incomplete case: a namespace-only search can
+/// return ONE match while a second, cross-namespace Maintenance also covers the
+/// repository — an ambiguity the search was not allowed to see.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CandidateSearch {
+    /// No search: the Maintenance was named directly.
+    Named,
+    /// Every namespace was listed, so the match is the only one.
+    AllNamespaces,
+    /// Listing all namespaces was Forbidden; only `namespace` was searched.
+    NamespaceOnly {
+        /// The namespace that was searched.
+        namespace: String,
+        /// The repository being looked up, as `Kind/name`.
+        covering: String,
+    },
+}
+
+impl CandidateSearch {
+    /// The warning a front end must show BEFORE requesting the run when the
+    /// search could not rule out another covering Maintenance. `None` when
+    /// the target is certain. Exhaustive over [`CandidateSearch`].
+    pub fn incomplete_warning(&self) -> Option<String> {
+        match self {
+            CandidateSearch::Named | CandidateSearch::AllNamespaces => None,
+            CandidateSearch::NamespaceOnly {
+                namespace,
+                covering,
+            } => Some(format!(
+                "warning: listing Maintenances in all namespaces was forbidden, so only \
+                 namespace {namespace} was searched for one covering {covering}; a Maintenance \
+                 in another namespace may also cover it, and this run may not be the only one \
+                 targeting that repository. Fix: name the Maintenance explicitly, or grant \
+                 list on maintenances cluster-wide."
+            )),
+        }
+    }
+}
+
+/// A resolved run target and how complete the search that found it was.
+#[derive(Debug, Clone)]
+pub struct Resolved {
+    /// The Maintenance the run will be requested on.
+    pub maintenance: Maintenance,
+    /// How far the lookup reached; see [`CandidateSearch::incomplete_warning`].
+    pub search: CandidateSearch,
+}
+
 /// Resolve the target Maintenance by name, or by the repository it covers.
 /// Covering nothing is a not-found; covering more than once is ambiguous and
-/// names the candidates rather than firing a run at a guess.
-pub async fn resolve(ctx: &OpsCtx, target: &MaintenanceTarget) -> Result<Maintenance, OpsError> {
+/// names the candidates rather than firing a run at a guess. A single match
+/// from a namespace-only fallback is returned with
+/// [`CandidateSearch::NamespaceOnly`], so the caller warns before acting.
+pub async fn resolve(ctx: &OpsCtx, target: &MaintenanceTarget) -> Result<Resolved, OpsError> {
     let ns = ctx.namespace.as_str();
     let api: Api<Maintenance> = Api::namespaced(ctx.client.clone(), ns);
     let (kind, repo) = match target {
         MaintenanceTarget::Named(name) => {
-            return api.get(name).await.map_err(|e| {
+            let maintenance = api.get(name).await.map_err(|e| {
                 classify_kube(
                     "get",
                     "Maintenance",
@@ -150,6 +201,10 @@ pub async fn resolve(ctx: &OpsCtx, target: &MaintenanceTarget) -> Result<Mainten
                     Some(name),
                     e,
                 )
+            })?;
+            return Ok(Resolved {
+                maintenance,
+                search: CandidateSearch::Named,
             });
         }
         MaintenanceTarget::ByRepository { kind, name } => (*kind, name.as_str()),
@@ -159,8 +214,9 @@ pub async fn resolve(ctx: &OpsCtx, target: &MaintenanceTarget) -> Result<Mainten
     // covered by a Maintenance elsewhere that names `spec.repository.namespace`
     // (the controller honours both). So list cluster-wide; for a Repository a
     // namespace-scoped user whose cluster-wide list is refused falls back to
-    // `-n` (a cross-namespace Maintenance may then be missed, and NotFound says
-    // so).
+    // `-n` (a cross-namespace Maintenance may then be missed: NotFound says so,
+    // and a single match carries `CandidateSearch::NamespaceOnly` so the
+    // caller warns before requesting the run).
     let repo_ns = match kind {
         RepositoryKind::Repository => Some(ns),
         RepositoryKind::ClusterRepository => None,
@@ -171,18 +227,30 @@ pub async fn resolve(ctx: &OpsCtx, target: &MaintenanceTarget) -> Result<Mainten
         .filter(|m| covers_repository(m, kind, repo, repo_ns))
         .collect();
     let kind_label = kind.kind_str();
+    let search = if fell_back {
+        CandidateSearch::NamespaceOnly {
+            namespace: ns.to_string(),
+            covering: format!("{kind_label}/{repo}"),
+        }
+    } else {
+        CandidateSearch::AllNamespaces
+    };
     match covering.len() {
-        1 => Ok(covering.remove(0)),
+        1 => Ok(Resolved {
+            maintenance: covering.remove(0),
+            search,
+        }),
         0 => Err(OpsError::NotFound {
             kind: "Maintenance",
             plural: "maintenances",
-            name: if fell_back {
-                format!(
+            name: match search {
+                CandidateSearch::NamespaceOnly { .. } => format!(
                     "(covering {kind_label}/{repo}; listing Maintenances in all namespaces \
                      was forbidden, so one in another namespace may cover it)"
-                )
-            } else {
-                format!("(covering {kind_label}/{repo})")
+                ),
+                CandidateSearch::Named | CandidateSearch::AllNamespaces => {
+                    format!("(covering {kind_label}/{repo})")
+                }
             },
             scope: scope_suffix(Some(ns)),
             scope_flag: format!(" -n {ns}"),
