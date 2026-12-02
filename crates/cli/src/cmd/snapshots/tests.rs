@@ -229,3 +229,32 @@ fn json_output_is_a_v1_list_of_verbatim_objects() {
         "a1b2c3d4e5f6"
     );
 }
+
+#[test]
+fn row_uses_shared_total_files_and_identity_string() {
+    // Partial counters sum with absent-as-zero (SnapshotStats::total_files);
+    // an identity without a sourcePath renders `user@host` (identity_string).
+    let snap: Snapshot = from_yaml(
+        r#"
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Snapshot
+metadata:
+  name: cfg-1
+  namespace: media
+spec: {}
+status:
+  phase: Succeeded
+  snapshot:
+    kopiaSnapshotID: k1
+    identity:
+      username: cfg
+      hostname: media
+  stats:
+    filesModified: 7
+"#,
+    );
+    let now = Utc.with_ymd_and_hms(2026, 6, 11, 12, 0, 0).unwrap();
+    let cells = row(&snap, now, false, true);
+    assert_eq!(cells[6], "7", "files cell: {cells:?}");
+    assert_eq!(cells[9], "cfg@media", "identity cell: {cells:?}");
+}

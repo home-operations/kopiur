@@ -105,13 +105,6 @@ fn gather_with(m: &Metrics, stores: ResourceStores) -> String {
 
 // ---- pure-function tests ----------------------------------------------
 
-fn stats(new: Option<i64>, modified: Option<i64>, unchanged: Option<i64>) -> SnapshotStats {
-    serde_json::from_value(serde_json::json!({
-        "filesNew": new, "filesModified": modified, "filesUnchanged": unchanged,
-    }))
-    .unwrap()
-}
-
 // --- M6 (#345): migrated per-policy gauges + breaker observability ---
 
 /// Extract the value of the first series of `metric` whose labels contain

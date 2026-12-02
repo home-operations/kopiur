@@ -936,7 +936,7 @@ impl Metrics {
                             .status
                             .as_ref()
                             .and_then(|st| st.stats.as_ref())
-                            .and_then(snapshot_file_count)
+                            .and_then(SnapshotStats::total_files)
                         {
                             o.observe(files, &snapshot_stat_attrs(&s));
                         }
@@ -1885,16 +1885,6 @@ fn policy_attrs(p: &PolicyLatest) -> Vec<KeyValue> {
     attrs
 }
 
-/// File count for a Snapshot's stats, preserving the "unknown != 0" rule: `Some`
-/// only when at least one of new/modified/unchanged is recorded, so an unmeasured
-/// count is an absent series rather than a bogus `0`. Pure — unit-tested off-OTel.
-fn snapshot_file_count(stats: &SnapshotStats) -> Option<i64> {
-    match (stats.files_new, stats.files_modified, stats.files_unchanged) {
-        (None, None, None) => None,
-        (a, b, c) => Some(a.unwrap_or(0) + b.unwrap_or(0) + c.unwrap_or(0)),
-    }
-}
-
 /// The mover-recorded success timestamp of a Snapshot: `status.timing.endTime` as
 /// unix seconds, but only when `phase == Succeeded`. `None` otherwise.
 fn snapshot_success_unix(s: &Snapshot) -> Option<i64> {
@@ -2000,7 +1990,7 @@ fn latest_per_policy(snapshots: &[Arc<Snapshot>]) -> Vec<PolicyLatest> {
             end_unix,
             duration_seconds: status.timing.as_ref().and_then(|t| t.duration_seconds),
             size_bytes: status.stats.as_ref().and_then(|st| st.size_bytes),
-            files: status.stats.as_ref().and_then(snapshot_file_count),
+            files: status.stats.as_ref().and_then(SnapshotStats::total_files),
         };
         best.entry((namespace, policy, repository))
             .and_modify(|cur| {

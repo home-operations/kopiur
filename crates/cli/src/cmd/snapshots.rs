@@ -7,7 +7,7 @@
 
 use chrono::{DateTime, Utc};
 use kopiur_api::common::{PhaseLabel, repo_key};
-use kopiur_api::{Origin, Snapshot, SnapshotPhase};
+use kopiur_api::{Origin, Snapshot, SnapshotPhase, SnapshotStats};
 use kopiur_ops::snapshots::{
     RepoFilter, SnapshotListFilter, label_selector, list_snapshots, matches_repository, meta_time,
     resolve_repo_filter_for,
@@ -127,11 +127,10 @@ pub fn row(snap: &Snapshot, now: DateTime<Utc>, all_namespaces: bool, wide: bool
     let size = stats
         .and_then(|s| s.size_bytes)
         .map_or_else(|| EMPTY_CELL.into(), human_bytes);
+    // Shared with the web UI and the file-count metric (unknown != 0).
     let files = stats
-        .map(|s| [s.files_new, s.files_modified, s.files_unchanged])
-        .filter(|counts| counts.iter().any(Option::is_some))
-        .map(|counts| counts.into_iter().flatten().sum::<i64>().to_string())
-        .unwrap_or_else(|| EMPTY_CELL.into());
+        .and_then(SnapshotStats::total_files)
+        .map_or_else(|| EMPTY_CELL.into(), |n| n.to_string());
     let start = status
         .and_then(|s| s.timing.as_ref())
         .and_then(|t| t.start_time.clone())
@@ -168,10 +167,7 @@ pub fn row(snap: &Snapshot, now: DateTime<Utc>, all_namespaces: bool, wide: bool
     if wide {
         let identity = status
             .and_then(|s| s.snapshot.as_ref())
-            .map(|i| match &i.identity.source_path {
-                Some(path) => format!("{}@{}:{}", i.identity.username, i.identity.hostname, path),
-                None => format!("{}@{}", i.identity.username, i.identity.hostname),
-            })
+            .map(|i| kopiur_api::identity::identity_string(&i.identity))
             .unwrap_or_else(|| EMPTY_CELL.into());
         let deletion = snap
             .spec

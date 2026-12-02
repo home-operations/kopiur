@@ -980,5 +980,7 @@ pub fn effective_repository_ref(
     }
 }
 
+mod stats;
+
 #[cfg(test)]
 mod tests;

@@ -343,7 +343,7 @@ pub fn view_row(snap: &Snapshot) -> SnapshotRow {
         end_time: timing.and_then(|t| t.end_time.clone()),
         size_bytes: stats.and_then(|s| s.size_bytes),
         bytes_new: stats.and_then(|s| s.bytes_new),
-        files_total: stats.and_then(files_total),
+        files_total: stats.and_then(kopiur_api::snapshot::SnapshotStats::total_files),
         files_failed: stats.and_then(|s| s.files_failed),
         // The observed kopia-side pin wins over the request: `spec.pin` is what
         // was asked for, `status.pinned` is what the repository actually holds.
@@ -354,17 +354,6 @@ pub fn view_row(snap: &Snapshot) -> SnapshotRow {
             .map(|c| repo_ref_display(&c.repository, Some(&namespace))),
         namespace,
     }
-}
-
-/// **Pure.** How many files the run considered, summed from kopia's per-class
-/// counters. `None` when the run recorded none of them, so an unreported count
-/// never renders as a confident zero.
-fn files_total(stats: &kopiur_api::snapshot::SnapshotStats) -> Option<i64> {
-    let counters = [stats.files_new, stats.files_modified, stats.files_unchanged];
-    if counters.iter().all(Option::is_none) {
-        return None;
-    }
-    Some(counters.iter().map(|c| c.unwrap_or(0)).sum())
 }
 
 /// **Pure.** kopia's upload counters for one run.

@@ -1,23 +1,6 @@
 use super::*;
 
 #[test]
-fn file_count_rule_unknown_is_absent() {
-    // Nothing recorded ⇒ None (not a bogus 0).
-    assert_eq!(snapshot_file_count(&stats(None, None, None)), None);
-    // Any category present ⇒ Some, missing categories treated as 0.
-    assert_eq!(snapshot_file_count(&stats(Some(3), None, None)), Some(3));
-    assert_eq!(
-        snapshot_file_count(&stats(Some(3), Some(1), Some(6))),
-        Some(10)
-    );
-    // All-zero-but-present is a measured 0, not unknown.
-    assert_eq!(
-        snapshot_file_count(&stats(Some(0), Some(0), Some(0))),
-        Some(0)
-    );
-}
-
-#[test]
 fn latest_per_policy_edge_cases() {
     // Empty.
     assert!(latest_per_policy(&[]).is_empty());

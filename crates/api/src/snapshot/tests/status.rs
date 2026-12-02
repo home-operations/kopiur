@@ -139,3 +139,23 @@ fn stored_recorded_with_future_src_decodes_gracefully() {
     assert_eq!(rec.src, RecordedSrc::Unknown);
     assert_eq!(rec.uid, Some(7));
 }
+
+fn stats(new: Option<i64>, modified: Option<i64>, unchanged: Option<i64>) -> SnapshotStats {
+    crate::testutil::from_yaml(&format!(
+        "{{filesNew: {}, filesModified: {}, filesUnchanged: {}}}",
+        new.map_or("null".into(), |v| v.to_string()),
+        modified.map_or("null".into(), |v| v.to_string()),
+        unchanged.map_or("null".into(), |v| v.to_string()),
+    ))
+}
+
+#[test]
+fn total_files_unknown_is_absent() {
+    // Nothing recorded ⇒ None (not a bogus 0).
+    assert_eq!(stats(None, None, None).total_files(), None);
+    // Any category present ⇒ Some, missing categories treated as 0.
+    assert_eq!(stats(Some(3), None, None).total_files(), Some(3));
+    assert_eq!(stats(Some(3), Some(1), Some(6)).total_files(), Some(10));
+    // All-zero-but-present is a measured 0, not unknown.
+    assert_eq!(stats(Some(0), Some(0), Some(0)).total_files(), Some(0));
+}
