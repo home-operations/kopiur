@@ -12,7 +12,7 @@
 #   kubectl apply -f deploy/examples/tryit/backups.yaml
 # then create the generateName Snapshot (see docs/src/content/docs/backups.mdx "Try it end-to-end").
 #
-# Field shapes verified against crates/api (snapshot.rs SnapshotStats:
+# Field shapes verified against crates/api (snapshot/status.rs SnapshotStats:
 # filesNew/bytesNew/sizeBytes; SnapshotInfo.kopiaSnapshotID, capital ID;
 # snapshot_policy.rs spec.{repository,sources,retention}; externally-tagged
 # backend.filesystem with a PVC-backed volume).
