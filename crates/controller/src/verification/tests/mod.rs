@@ -1,4 +1,23 @@
 use super::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+use chrono::{DateTime, Utc};
+use k8s_openapi::api::batch::v1::Job;
+
+use kopiur_api::common::{ScheduleDefaults, ScratchDefaults};
+use kopiur_api::{SnapshotPolicy, Verification};
+use kopiur_mover::workspec::{Operation, VerifyTier};
+
+use crate::consts::{
+    COMPONENT_LABEL, VERIFY_COMPONENT, VERIFY_INSTANCE_LABEL, VERIFY_MEMBER_LABEL,
+    VERIFY_REPO_LABEL,
+};
+use crate::error::Result;
+use crate::io::{self, ResolvedRepository};
+use crate::jobs::{CacheVolume, DEEP_SCRATCH_PATH};
+use crate::snapshot_schedule::{
+    SLOT_REQUEUE_CAP as REQUEUE_CAP, SLOT_REQUEUE_RUNNING as REQUEUE_RUNNING, cron_spec_slot,
+};
 use crate::snapshot_schedule::{jitter_defaults, tz_defaults};
 use kopiur_api::common::CronSpec;
 use kopiur_api::snapshot_policy::{DeepVerification, QuickVerification};

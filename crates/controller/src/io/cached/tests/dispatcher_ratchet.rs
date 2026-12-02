@@ -53,7 +53,7 @@ const EXEMPT_JOB_BUILDERS: &[(&str, &str)] = &[
          branch (repository.rs, cluster_repository.rs) returns before bootstrap",
     ),
     (
-        "verification.rs",
+        "verification/spawn.rs",
         "verify Jobs are spawned only from snapshot_policy's ready (non-suspended) subset",
     ),
     (
