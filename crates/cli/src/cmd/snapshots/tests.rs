@@ -141,7 +141,8 @@ status:
     );
     let now = Utc.with_ymd_and_hms(2026, 6, 11, 12, 0, 0).unwrap();
     let cells = row(&snap, now, false, true);
-    assert_eq!(cells.last().unwrap(), "Repository/nas-src:src999");
+    // Namespace-qualified (OPS-14): an absent ref namespace is the Snapshot's.
+    assert_eq!(cells.last().unwrap(), "Repository/media/nas-src:src999");
     // Narrow (non-wide) rows still render the origin column as replicated.
     let narrow = row(&snap, now, false, false);
     assert!(narrow.contains(&"replicated".to_string()), "{narrow:?}");

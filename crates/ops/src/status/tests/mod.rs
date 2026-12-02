@@ -1,6 +1,8 @@
 use super::*;
 use kopiur_api::testutil::from_yaml;
 
+mod repository_display;
+
 #[test]
 fn build_report_counts_in_flight_and_stalled() {
     let repo: Repository = from_yaml(

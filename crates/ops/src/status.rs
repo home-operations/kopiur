@@ -7,7 +7,7 @@
 //! caller's.
 
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
-use kopiur_api::common::{PhaseLabel, RepositoryKind};
+use kopiur_api::common::{PhaseLabel, RepositoryKind, repo_key};
 use kopiur_api::consts::{MAINTENANCE_CONFIGURED_CONDITION, READY_CONDITION, STALLED_CONDITION};
 use kopiur_api::repository::CatalogCoverage;
 use kopiur_api::{
@@ -272,10 +272,14 @@ fn repo_matches(
 /// instead of a silent repository #1 — the per-repository detail for a
 /// multi-repo policy lives in `kubectl get snapshotpolicy` (the
 /// `Repositories` print column renders `status.repositorySummary`).
-fn policy_repository_display(spec: &kopiur_api::SnapshotPolicySpec) -> String {
+///
+/// The single repository is named by [`repo_key`] — `Repository/<ns>/<name>`,
+/// an absent ref namespace being the policy's — so same-named repositories in
+/// different namespaces stay distinguishable under `-A`, as in the console.
+fn policy_repository_display(spec: &kopiur_api::SnapshotPolicySpec, policy_ns: &str) -> String {
     use kopiur_api::PolicyRepositories;
     match kopiur_api::policy_repositories(spec) {
-        Ok(PolicyRepositories::Single(r)) => format!("{:?}/{}", r.kind, r.name),
+        Ok(PolicyRepositories::Single(r)) => repo_key(r, policy_ns),
         Ok(PolicyRepositories::Multi(refs)) => format!("(multiple: {})", refs.len()),
         Err(_) => "(invalid)".to_string(),
     }
@@ -304,14 +308,13 @@ fn replication_matches(filter: Option<&RepoFilter>, r: &SnapshotReplication) -> 
 fn snapshot_replication_row(r: &SnapshotReplication) -> SnapshotReplicationRow {
     let status = r.status.as_ref();
     let conditions = status.map(|s| s.conditions.as_slice()).unwrap_or_default();
+    let ns = r.metadata.namespace.as_deref().unwrap_or_default();
     SnapshotReplicationRow {
         name: r.name_any(),
         namespace: r.metadata.namespace.clone().unwrap_or_default(),
-        source: format!("{:?}/{}", r.spec.source_ref.kind, r.spec.source_ref.name),
-        destination: format!(
-            "{:?}/{}",
-            r.spec.destination_ref.kind, r.spec.destination_ref.name
-        ),
+        // Namespace-qualified via `repo_key`, the console's rendering.
+        source: repo_key(&r.spec.source_ref, ns),
+        destination: repo_key(&r.spec.destination_ref, ns),
         phase: status
             .and_then(|s| s.phase.as_ref())
             .map(|p| p.label().to_string())
@@ -585,7 +588,10 @@ pub fn build_report(inputs: &StatusInputs, repo_filter: Option<&RepoFilter>) -> 
         report.policies.push(PolicyRow {
             name: policy.name_any(),
             namespace: policy.metadata.namespace.clone().unwrap_or_default(),
-            repository: policy_repository_display(&policy.spec),
+            repository: policy_repository_display(
+                &policy.spec,
+                policy.metadata.namespace.as_deref().unwrap_or_default(),
+            ),
             suspended: policy.spec.suspend,
             last_snapshot: status.and_then(|s| s.last_successful_snapshot.clone()),
             last_verified: status.and_then(|s| s.last_verified.clone()),

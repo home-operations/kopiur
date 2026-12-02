@@ -94,7 +94,7 @@ fn a_held_mass_deletion_breaker_fails_the_repository_check() {
         )],
     );
     let (what, ..) = fail_parts(&check_repos_ready(&[repo]));
-    assert!(what.contains("Repository/nas"), "{what}");
+    assert!(what.contains("Repository/media/nas"), "{what}");
     assert!(what.contains("MassDeletionHeld=True"), "{what}");
     assert!(what.contains("kubectl annotate"), "{what}");
 }
@@ -142,7 +142,7 @@ fn an_unready_repository_still_fails_with_its_ready_message() {
         )],
     );
     let (what, ..) = fail_parts(&check_repos_ready(&[repo]));
-    assert!(what.contains("Repository/nas (Degraded"), "{what}");
+    assert!(what.contains("Repository/media/nas (Degraded"), "{what}");
     assert!(what.contains("credentials rejected"), "{what}");
 }
 

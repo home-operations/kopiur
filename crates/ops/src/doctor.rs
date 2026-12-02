@@ -1019,9 +1019,20 @@ pub fn secret_evidence(
 }
 
 impl RepoSummary {
-    /// `Repository/nas` — the identity used in every message about this repo.
+    /// `Repository/<ns>/<name>` or `ClusterRepository/<name>` — the identity
+    /// used in every message about this repo. The same shape as the api's
+    /// [`repo_key`](kopiur_api::common::repo_key), so a finding names the
+    /// repository unambiguously (and the same way the console does) even when
+    /// two namespaces each have a `nas`.
     fn label(&self) -> String {
-        format!("{:?}/{}", self.kind, self.name)
+        match self.kind {
+            RepositoryKind::Repository => format!(
+                "Repository/{}/{}",
+                self.namespace.as_deref().unwrap_or_default(),
+                self.name
+            ),
+            RepositoryKind::ClusterRepository => format!("ClusterRepository/{}", self.name),
+        }
     }
 
     fn target(&self) -> FindingTarget {

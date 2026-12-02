@@ -6,7 +6,7 @@
 //! `kopiur_ops::snapshots`; what stays here is the table this command draws.
 
 use chrono::{DateTime, Utc};
-use kopiur_api::common::PhaseLabel;
+use kopiur_api::common::{PhaseLabel, repo_key};
 use kopiur_api::{Origin, Snapshot, SnapshotPhase};
 use kopiur_ops::OpsError;
 use kopiur_ops::snapshots::{
@@ -80,18 +80,22 @@ fn description_cell(status: Option<&kopiur_api::SnapshotStatus>) -> String {
     }
 }
 
-/// `status.copiedFrom` as a compact `<Kind>/<name>:<sourceManifestId>` cell —
-/// the replication lineage of an `origin: replicated` row (which SOURCE
-/// repository it was migrated from and which manifest it corresponds to
-/// there). The named CLI consumer of `Snapshot.status.copiedFrom`; empty on
-/// every other origin. Full detail (including the preserved `startTime`) stays
+/// `status.copiedFrom` as a `<repo_key>:<sourceManifestId>` cell — the
+/// replication lineage of an `origin: replicated` row (which SOURCE repository
+/// it was migrated from and which manifest it corresponds to there). The
+/// repository is named by [`repo_key`] (`Repository/<ns>/<name>`, an absent ref
+/// namespace being the Snapshot's own), the console's rendering, so two
+/// same-named repositories in different namespaces stay distinguishable under
+/// `-A`. The named CLI consumer of `Snapshot.status.copiedFrom`; empty on every
+/// other origin. Full detail (including the preserved `startTime`) stays
 /// available via `-o yaml`.
-fn copied_from_cell(status: Option<&kopiur_api::SnapshotStatus>) -> String {
+fn copied_from_cell(status: Option<&kopiur_api::SnapshotStatus>, snapshot_ns: &str) -> String {
     match status.and_then(|s| s.copied_from.as_ref()) {
         None => EMPTY_CELL.into(),
         Some(cf) => format!(
-            "{:?}/{}:{}",
-            cf.repository.kind, cf.repository.name, cf.source_manifest_id
+            "{}:{}",
+            repo_key(&cf.repository, snapshot_ns),
+            cf.source_manifest_id
         ),
     }
 }
@@ -189,7 +193,10 @@ pub fn row(snap: &Snapshot, now: DateTime<Utc>, all_namespaces: bool, wide: bool
             pinned,
             recorded_cell(status),
             description_cell(status),
-            copied_from_cell(status),
+            copied_from_cell(
+                status,
+                snap.metadata.namespace.as_deref().unwrap_or_default(),
+            ),
         ]);
     }
     cells
