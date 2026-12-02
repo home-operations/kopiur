@@ -40,12 +40,12 @@ files:
   crates/controller/src/adoption.rs: 521
   crates/controller/src/cache.rs: 598
   crates/controller/src/cache_sweep.rs: 809
-  crates/controller/src/catalog.rs: 2090
+  crates/controller/src/catalog.rs: 2089
   crates/controller/src/cluster_repository.rs: 2944
   crates/controller/src/config.rs: 1133
   crates/controller/src/consts.rs: 951
   crates/controller/src/controllers.rs: 944
-  crates/controller/src/health.rs: 1786
+  crates/controller/src/health.rs: 1780
   crates/controller/src/io/cached.rs: 552
   crates/controller/src/io/central.rs: 1480
   crates/controller/src/io/creds.rs: 958
@@ -57,20 +57,20 @@ files:
   crates/controller/src/io/staging.rs: 2236
   crates/controller/src/leader.rs: 821
   crates/controller/src/maintenance/mod.rs: 1392
-  crates/controller/src/metrics.rs: 2400
+  crates/controller/src/metrics.rs: 2393
   crates/controller/src/pool.rs: 927
   crates/controller/src/replication_run.rs: 786
   crates/controller/src/repo_seed.rs: 1153
-  crates/controller/src/repository.rs: 3308
+  crates/controller/src/repository.rs: 3291
   crates/controller/src/repository_replication.rs: 1187
   crates/controller/src/restore/mod.rs: 7189
   crates/controller/src/restore/plan.rs: 3112
   crates/controller/src/server/mod.rs: 1201
   crates/controller/src/snapshot/batch.rs: 837
-  crates/controller/src/snapshot/build.rs: 678
-  crates/controller/src/snapshot/mod.rs: 6562
+  crates/controller/src/snapshot/build.rs: 668
+  crates/controller/src/snapshot/mod.rs: 6371
   crates/controller/src/snapshot/plan.rs: 1373
-  crates/controller/src/snapshot_policy.rs: 2889
+  crates/controller/src/snapshot_policy.rs: 2848
   crates/controller/src/snapshot_replication.rs: 1876
   crates/controller/src/snapshot_schedule.rs: 2798
   crates/controller/src/startup.rs: 659
@@ -87,7 +87,7 @@ files:
   crates/migrate/src/kopia.rs: 1387
   crates/migrate/src/translate.rs: 504
   crates/migrate/src/volsync_types.rs: 518
-  crates/mover/src/bootstrap.rs: 1336
+  crates/mover/src/bootstrap.rs: 1333
   crates/mover/src/error.rs: 717
   crates/mover/src/jobs.rs: 986
   crates/mover/src/main.rs: 4758
