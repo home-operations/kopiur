@@ -32,12 +32,9 @@ const GATED_DISPATCHERS: &[&str] = &[
 /// decision that must be defended in review.
 const EXEMPT_JOB_BUILDERS: &[(&str, &str)] = &[
     (
-        "repository.rs",
-        "the Repository itself: its own `spec.suspend` branch returns before bootstrap",
-    ),
-    (
-        "cluster_repository.rs",
-        "the ClusterRepository itself: its own `spec.suspend` branch returns before bootstrap",
+        "repository/bootstrap/launch_job.rs",
+        "the Repository / ClusterRepository bootstrap itself: each kind's own `spec.suspend` \
+         branch (repository.rs, cluster_repository.rs) returns before bootstrap",
     ),
     (
         "verification.rs",

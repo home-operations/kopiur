@@ -1,4 +1,9 @@
+use kopiur_api::common::ForeignSnapshots;
+use kopiur_mover::workspec::Operation;
+
 use super::*;
+use crate::repository::bootstrap::work_spec::{BootstrapWorkSpecInputs, bootstrap_work_spec};
+use crate::repository::catalog_scan::unplaced_warning_message;
 
 // Placement decision tests (`allowed_namespace_is_used_directly`,
 // `disallowed_namespace_falls_back`, `disallowed_and_no_fallback_yields_none`)
@@ -63,25 +68,28 @@ fn the_cluster_bootstrap_work_spec_carries_the_seed_payload_only_when_armed() {
         volume: None,
     });
     let build = |read_only: bool, seed: Option<SeedOpSpec>| {
-        let spec = cluster_bootstrap_work_spec(
+        let spec = bootstrap_work_spec(
             &backend,
-            "shared",
-            "kopia-system",
-            true,
-            None,
-            None,
-            false,
-            false,
-            None,
-            Default::default(),
-            None,
-            ForeignSnapshots::Fallback,
-            read_only,
-            true,
-            false,
-            None,
-            None,
-            seed,
+            BootstrapWorkSpecInputs {
+                kind: RepositoryKind::ClusterRepository,
+                name: "shared",
+                job_ns: "kopia-system",
+                auto_create: true,
+                create_block: None,
+                pinned_unique_id: None,
+                create_via_reinit_ack: false,
+                probe_only: false,
+                create: None,
+                throttle: Default::default(),
+                cluster: None,
+                foreign: ForeignSnapshots::Fallback,
+                read_only,
+                maintenance_enabled: true,
+                foreign_maintenance: false,
+                parameters: None,
+                ca_bundle_pem: None,
+                seed,
+            },
         );
         match spec.operation {
             Operation::BootstrapRepository(op) => op,
@@ -137,25 +145,28 @@ fn cluster_bootstrap_work_spec_maintenance_owner_gating() {
         volume: None,
     });
     let build = |read_only: bool, enabled: bool, foreign_m: bool, cluster: Option<&str>| {
-        let spec = cluster_bootstrap_work_spec(
+        let spec = bootstrap_work_spec(
             &backend,
-            "shared",
-            "kopia-system",
-            true,
-            None,
-            None,
-            false,
-            false,
-            None,
-            Default::default(),
-            cluster,
-            ForeignSnapshots::Fallback,
-            read_only,
-            enabled,
-            foreign_m,
-            None,
-            None,
-            None,
+            BootstrapWorkSpecInputs {
+                kind: RepositoryKind::ClusterRepository,
+                name: "shared",
+                job_ns: "kopia-system",
+                auto_create: true,
+                create_block: None,
+                pinned_unique_id: None,
+                create_via_reinit_ack: false,
+                probe_only: false,
+                create: None,
+                throttle: Default::default(),
+                cluster,
+                foreign: ForeignSnapshots::Fallback,
+                read_only,
+                maintenance_enabled: enabled,
+                foreign_maintenance: foreign_m,
+                parameters: None,
+                ca_bundle_pem: None,
+                seed: None,
+            },
         );
         match spec.operation {
             Operation::BootstrapRepository(op) => op,

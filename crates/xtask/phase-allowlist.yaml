@@ -170,25 +170,31 @@ allow:
   - file: crates/controller/src/repository.rs
     snippet: "repo.status.as_ref().and_then(|s| s.phase.as_ref()) == Some(&RepositoryPhase::Ready)"
     reason: >-
-      The `bootstrap_create_due` gate, at both call sites in
-      `bootstrap_via_mover`. `Ready` is the only phase in which the backend is
-      known-connected; every other phase, `Unknown` included, correctly means
-      "not yet", so the compare fails CLOSED uniformly. One bit, not a
-      multi-category classification.
-  - file: crates/controller/src/repository.rs
-    snippet: "prior_phase == Some(&RepositoryPhase::Ready)"
-    reason: >-
-      `already_ready` health-probe gate: only a repository that WAS `Ready` may
-      flip to `Degraded`. The negation is uniformly "not yet connected".
+      `phase_is_ready` for `io::publish_reinitialize_ack_diagnostics` in
+      `reconcile_inner`: a valid `allow-reinitialize` ack on a `Ready`
+      repository is a deliberate no-op worth naming. `Ready` is the only phase
+      in which the backend is known-connected; every other phase, `Unknown`
+      included, correctly means "not yet". One bit.
   - file: crates/controller/src/cluster_repository.rs
     snippet: "repo.status.as_ref().and_then(|s| s.phase.as_ref()) == Some(&RepositoryPhase::Ready)"
     reason: >-
-      `ClusterRepository` mirror of the `bootstrap_create_due` gate in
-      `repository.rs`, at both call sites in `bootstrap_cluster_via_mover`.
-  - file: crates/controller/src/cluster_repository.rs
+      `ClusterRepository` mirror of the reinitialize-ack diagnostics gate in
+      `repository.rs`.
+  - file: crates/controller/src/repository/bootstrap/launch.rs
     snippet: "prior_phase == Some(&RepositoryPhase::Ready)"
     reason: >-
-      `ClusterRepository` mirror of the `already_ready` health-probe gate.
+      `already_ready` in the shared (both-kinds) bootstrap launch: the
+      health-probe gate (only a repository that WAS `Ready` may flip to
+      `Degraded`), the reverify gate and the `bootstrap_create_due` gate.
+      `Ready` is the only phase in which the backend is known-connected; every
+      other phase, `Unknown` included, correctly means "not yet connected", so
+      the compare fails CLOSED uniformly.
+  - file: crates/controller/src/repository/inprocess.rs
+    snippet: "repo.any().phase() == Some(&RepositoryPhase::Ready)"
+    reason: >-
+      `phase_is_ready` for `health::reinit_requested` in the shared in-process
+      bare-path arm: a standing ack on a `Ready` repository must be a complete
+      no-op. Any other phase means "not currently healthy". One bit.
   - file: crates/controller/src/io/repo.rs
     snippet: "phase == Some(&RepositoryPhase::Ready)"
     reason: >-
@@ -198,40 +204,27 @@ allow:
       is not the only way to ask.
 
   # --- Breaker state: "did we already record the open breaker" ---------------
-  - file: crates/controller/src/repository.rs
+  - file: crates/controller/src/repository/bootstrap/launch.rs
     snippet: "prior_phase == Some(&RepositoryPhase::Degraded)"
     reason: >-
-      `strict_retry_holdoff`: the exponential bootstrap hold-off applies only
-      while the breaker is open. Any other phase means there is no backoff
-      window to honor.
-  - file: crates/controller/src/repository.rs
-    snippet: "repo.status.as_ref().and_then(|s| s.phase.as_ref()) != Some(&RepositoryPhase::Degraded)"
+      `strict_retry_holdoff` (both kinds): the exponential bootstrap hold-off
+      applies only while the breaker is open. Any other phase means there is
+      no backoff window to honor.
+  - file: crates/controller/src/repository/bootstrap/outage.rs
+    snippet: "repo.any().phase() != Some(&RepositoryPhase::Degraded)"
     reason: >-
       Transition-only guard in `recycle_bootstrap_outage` and
-      `finalize_probe_failure`: fire the breaker-trip Event and metric on the
-      TRANSITION into `Degraded`, not on every reconcile that re-confirms it.
-  - file: crates/controller/src/repository.rs
-    snippet: "repo.status.as_ref().and_then(|s| s.phase.as_ref()) == Some(&RepositoryPhase::Degraded)"
+      `finalize_probe_failure` (both kinds): fire the breaker-trip Event and
+      metric on the TRANSITION into `Degraded`, not on every reconcile that
+      re-confirms it.
+  - file: crates/controller/src/repository/bootstrap/failure.rs
+    snippet: "repo.any().phase() == Some(&RepositoryPhase::Degraded)"
     reason: >-
       Transition-only guard in the result-less Recycle arm of
-      `finalize_bootstrap_failure` (#415): the failure-streak stamp makes every
-      cycle a real status write, so the Event/metric/warn re-gate on "was it
-      already Degraded with this same reason". Any other phase — `Unknown`
-      included — correctly reads as a fresh transition and publishes.
-  - file: crates/controller/src/cluster_repository.rs
-    snippet: "prior_phase == Some(&RepositoryPhase::Degraded)"
-    reason: >-
-      `ClusterRepository` mirror of the `strict_retry_holdoff` gate.
-  - file: crates/controller/src/cluster_repository.rs
-    snippet: "repo.status.as_ref().and_then(|s| s.phase.as_ref()) != Some(&RepositoryPhase::Degraded)"
-    reason: >-
-      `ClusterRepository` mirror of the transition-only breaker-trip guard, in
-      `recycle_cluster_bootstrap_outage` and `finalize_cluster_probe_failure`.
-  - file: crates/controller/src/cluster_repository.rs
-    snippet: "repo.status.as_ref().and_then(|s| s.phase.as_ref()) == Some(&RepositoryPhase::Degraded)"
-    reason: >-
-      `ClusterRepository` mirror of the #415 Recycle-arm transition guard in
-      `finalize_cluster_bootstrap_failure`.
+      `finalize_bootstrap_failure` (#415; both kinds): the failure-streak stamp
+      makes every cycle a real status write, so the Event/metric/warn re-gate
+      on "was it already Degraded with this same reason". Any other phase —
+      `Unknown` included — correctly reads as a fresh transition and publishes.
   - file: crates/controller/src/metrics.rs
     snippet: "phase != Some(&kopiur_api::RepositoryPhase::Degraded)"
     reason: >-

@@ -6,6 +6,14 @@ sidebar:
 
 This page covers upgrading the operator across releases. Most upgrades are a routine `helm upgrade`, or a Flux or Argo reconcile: bump the chart version, roll the Deployments, done. The one exception so far is **0.5.x → 0.6.0**, which moves the CustomResourceDefinitions (CRDs) between two Helm mechanisms and needs one deliberate step to avoid data loss. Read that section before you cross it.
 
+## After 0.11.2: a `ClusterRepository` behaves exactly like a `Repository` (no action needed)
+
+The two repository kinds now run one shared lifecycle, so three cluster-only differences are gone:
+
+- **A bare-path filesystem `ClusterRepository` (no `volume`) self-heals its kopia maintenance owner and reports `IndexBlobHealth`.** It used to keep the controller pod's ephemeral identity as owner, so with `identityDefaults.cluster` set its managed `Maintenance` could yield forever with `MaintenanceYielding`. It now also gets `status.storageStats.indexBlobCount` and the too-many-index-blobs Warning.
+- **`ClusterRepository` `status.storageStats.snapshotCount` updates only on catalog scans**, like a `Repository`'s, so it always pairs with `totalSizeBytes` from the same scan. Between scans it keeps the last scan's value instead of the raw count from the latest bootstrap Job. The same goes for the `kopiur_repo_snapshot_count` gauge.
+- **A `Repository` bootstrap whose credential Secret is missing no longer creates the mover ServiceAccount and RoleBinding first.** It fails `MissingDependency` before minting anything, as a `ClusterRepository` always did.
+
 ## After 0.11.2: doctor reports a check you may not run as "not permitted" (only if you parse doctor output)
 
 Before this release a doctor check that RBAC refused was a warning, and its text carried the marker `(RBAC)`. It is now its own outcome. Nothing changes for a user who may run every check, and the exit code is unchanged: `1` only when a check failed.

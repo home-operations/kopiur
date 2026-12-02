@@ -102,7 +102,8 @@ allow:
   - path: "*.health.indexBlobWarnThreshold"
     reason: >-
       Consumed by kopiur_api::repository::resolve_index_blob_warn_threshold,
-      called from controller/src/{repository,cluster_repository}.rs.
+      called from controller/src/repository/ (bootstrap finalize + steady state,
+      inprocess), shared by both repository kinds.
   - path: "*.cache.contentCacheSize"
     reason: >-
       Consumed by kopiur_api::common::resolve_cache_budgets
