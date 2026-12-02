@@ -304,7 +304,6 @@ fn no_production_mover_work_spec_drops_the_repository_throttle() {
         ),
         ("snapshot/build/holds.rs", include_str!("../build/holds.rs")),
         ("snapshot/build/meta.rs", include_str!("../build/meta.rs")),
-        ("restore/mod.rs", include_str!("../../restore/mod.rs")),
         (
             "maintenance/mod.rs",
             include_str!("../../maintenance/mod.rs"),
@@ -329,7 +328,9 @@ fn no_production_mover_work_spec_drops_the_repository_throttle() {
             include_str!("../../snapshot_replication.rs"),
         ),
     ];
-    for (file, src) in sources {
+    // The restore reconciler spans a module tree; scan every file of it.
+    let restore = crate::restore::PRODUCTION_SOURCES.iter().copied();
+    for (file, src) in sources.into_iter().chain(restore) {
         let production = src.split("#[cfg(test)]\nmod tests {").next().unwrap_or(src);
         for (i, line) in production.lines().enumerate() {
             assert!(

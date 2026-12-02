@@ -96,6 +96,17 @@ fn pod_with(
     }
 }
 
+/// The restore reconciler's production source, every file of its module tree
+/// concatenated in [`crate::restore::PRODUCTION_SOURCES`] order (pre-launch gate
+/// chain first), for the source-text guards that scan it.
+fn restore_production_src() -> String {
+    crate::restore::PRODUCTION_SOURCES
+        .iter()
+        .map(|(_, src)| *src)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 // --- bootstrap_outcome: the (result, job state) pair classifies into an
 // exhaustive outcome whose success arm OWNS the result — the old code asserted
 // the "non-failure implies readable result" invariant with `.expect()`, which a

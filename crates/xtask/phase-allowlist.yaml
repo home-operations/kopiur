@@ -233,7 +233,7 @@ allow:
       correctly yields no series rather than a wrong one.
 
   # --- Restore write-dedupe and branch picks ---------------------------------
-  - file: crates/controller/src/restore/mod.rs
+  - file: crates/controller/src/restore/direct_restore.rs
     snippet: "phase != Some(&RestorePhase::Restoring)"
     reason: >-
       Write-dedupe before PATCHing `Restoring`: skip the write when `Restoring`
@@ -242,18 +242,18 @@ allow:
       the direct-target running arm, which pair it with `created ||` so a NEW Job
       always writes, and the populator deploy-or-restore arm, which spawns no
       mover and so needs no such pairing.
-  - file: crates/controller/src/restore/mod.rs
+  - file: crates/controller/src/restore/direct_restore.rs
     snippet: "phase != Some(&RestorePhase::Failed)"
     reason: >-
       Write-dedupe before PATCHing `Failed`, on the `MoverOutcome::Failed` and
       `MoverOutcome::Wedged` arms of both `drive_populator_restore` and
       `drive_direct_restore`.
-  - file: crates/controller/src/restore/mod.rs
+  - file: crates/controller/src/restore/direct_restore.rs
     snippet: "phase != Some(&RestorePhase::Completed)"
     reason: >-
       Write-dedupe before PATCHing `Completed` in `drive_direct_restore` — the
       no-selection deploy-or-restore arm and the `MoverOutcome::Succeeded` arm.
-  - file: crates/controller/src/restore/mod.rs
+  - file: crates/controller/src/restore/direct_restore.rs
     snippet: "phase == &RestorePhase::Completed"
     reason: >-
       `steady_terminal_restore` wording pick. The caller already classified this

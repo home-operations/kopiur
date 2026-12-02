@@ -102,7 +102,7 @@ strict-retry failures, so the streak is also the outage-duration signal.
   the **transition only**. Every consumer gate closes: `Snapshot`,
   `SnapshotPolicy`, `Maintenance`, `RepositoryReplication` already gated on
   `Ready`; **`Restore` now does too**
-  (`crates/controller/src/restore/mod.rs`), closing the one write path that
+  (`crates/controller/src/restore/readiness_gate.rs`), closing the one write path that
   previously launched movers against a dead backend. Gated work parks
   (`Pending`, `Ready` reason `RepositoryNotReady`) — deferred, never refused —
   and repository→pending-consumer watch mappers

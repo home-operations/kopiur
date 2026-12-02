@@ -172,11 +172,16 @@ fn work_gate_parks_cover_every_work_scoped_row() {
 #[test]
 fn the_inherit_heal_precedes_every_non_terminal_gate_it_could_shadow() {
     const SNAPSHOT_SRC: &str = include_str!("../../snapshot/mod.rs");
-    const RESTORE_SRC: &str = include_str!("../../restore/mod.rs");
+    // The restore reconciler spans a module tree; scan all of it, pre-launch
+    // gate chain first (see `crate::restore::PRODUCTION_SOURCES`).
+    let restore_src = restore_production_src();
     const HEAL: &str = "io::heal_inherit_source_missing(";
     const RESOLVE: &str = "io::resolve_mover_security_contexts(";
 
-    for (kind, src) in [("snapshot", SNAPSHOT_SRC), ("restore", RESTORE_SRC)] {
+    for (kind, src) in [
+        ("snapshot", SNAPSHOT_SRC),
+        ("restore", restore_src.as_str()),
+    ] {
         let resolve = src
             .find(RESOLVE)
             .unwrap_or_else(|| panic!("{kind}: no securityContext resolve"));

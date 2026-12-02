@@ -48,8 +48,8 @@ fn an_entry_for_the_right_snippet_in_the_wrong_file_does_not_cover_it() {
 
 #[test]
 fn one_entry_covers_every_identical_construct_in_the_same_file() {
-    // Deliberate: `phase != Some(&RestorePhase::Failed)` appears four times in
-    // `restore/mod.rs` for the same reason. One reviewed entry covers them all,
+    // Deliberate: `phase != Some(&RestorePhase::Failed)` appears more than once
+    // in `restore/direct_restore.rs` for the same reason. One reviewed entry covers them all,
     // and it still goes stale the moment the last one is rewritten.
     let findings = scan(
         "fn a() { if phase != Some(&RestorePhase::Failed) { } }\n\

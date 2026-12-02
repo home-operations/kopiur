@@ -8,12 +8,16 @@ fn production(src: &str) -> &str {
 
 /// Modules that launch mover work against a repository and MUST consult the
 /// shared availability gate (so a suspended `Repository` OR
-/// `ClusterRepository` holds them). Paths are relative to `src/`.
+/// `ClusterRepository` holds them). Paths are relative to `src/`. An entry
+/// ending in `/` names a whole module directory (its production files): a
+/// reconciler split across files builds its Job in one and consults the gate
+/// in another, so the module — not one file — is what is gated.
 const GATED_DISPATCHERS: &[&str] = &[
     // Backups (first launch) and pin/unpin.
     "snapshot/mod.rs",
-    // Restores (first launch).
-    "restore/mod.rs",
+    // Restores (first launch): the Job is built in `restore/mover/spec.rs`, the
+    // gate is consulted in `restore/readiness_gate.rs`.
+    "restore/",
     // Maintenance, owned and externally authored alike.
     "maintenance/mod.rs",
     // Retention prunes + verification (`verification::verify_step` is only
@@ -42,6 +46,42 @@ const EXEMPT_JOB_BUILDERS: &[(&str, &str)] = &[
     ),
 ];
 
+/// A test module (`tests.rs`, or a file in the `tests/` / `*_tests/`
+/// directories a split test module lives in) — never a dispatcher.
+fn is_test_source(rel: &str) -> bool {
+    rel.ends_with("tests.rs") || rel.contains("tests/")
+}
+
+/// Whether `rel` is covered by a `GATED_DISPATCHERS` entry (the file itself,
+/// or a module directory containing it).
+fn is_gated(rel: &str) -> bool {
+    GATED_DISPATCHERS
+        .iter()
+        .any(|g| *g == rel || (g.ends_with('/') && rel.starts_with(g)))
+}
+
+/// The production source of a `GATED_DISPATCHERS` entry: the file, or every
+/// production file of a module directory, concatenated.
+fn gated_production_source(entry: &str) -> String {
+    let base = src_dir();
+    let rels = if entry.ends_with('/') {
+        let mut files = Vec::new();
+        rel_rust_files(&base.join(entry), &base, &mut files);
+        files.sort();
+        files.retain(|f| !is_test_source(f));
+        files
+    } else {
+        vec![entry.to_string()]
+    };
+    rels.iter()
+        .map(|rel| {
+            let src = std::fs::read_to_string(base.join(rel)).expect("read dispatcher");
+            production(&src).to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn src_dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
 }
@@ -61,8 +101,7 @@ fn rel_rust_files(dir: &std::path::Path, base: &std::path::Path, out: &mut Vec<S
 #[test]
 fn every_gated_dispatcher_consults_the_repository_availability_gate() {
     for rel in GATED_DISPATCHERS {
-        let src = std::fs::read_to_string(src_dir().join(rel)).expect("read dispatcher");
-        let prod = production(&src);
+        let prod = gated_production_source(rel);
         assert!(
             prod.contains("repository_availability_cached(")
                 || prod.contains("repository_maintainable_cached("),
@@ -96,14 +135,14 @@ fn every_mover_job_builder_is_classified_gated_or_exempt() {
     for rel in &files {
         // Test modules (`tests.rs`, and the `tests/` / `*_tests/` directories
         // a split test module lives in) are not dispatchers.
-        if rel.ends_with("tests.rs") || rel.contains("tests/") || rel == "jobs.rs" {
+        if is_test_source(rel) || rel == "jobs.rs" {
             continue;
         }
         let src = std::fs::read_to_string(base.join(rel)).expect("read source");
         if !production(&src).contains("jobs::build_job(") {
             continue;
         }
-        let gated = GATED_DISPATCHERS.contains(&rel.as_str());
+        let gated = is_gated(rel);
         let exempt = EXEMPT_JOB_BUILDERS.iter().any(|(f, _)| f == rel);
         if !gated && !exempt {
             unclassified.push(rel.clone());
@@ -122,6 +161,11 @@ fn every_mover_job_builder_is_classified_gated_or_exempt() {
         .copied()
         .chain(EXEMPT_JOB_BUILDERS.iter().map(|(f, _)| *f))
     {
-        assert!(files.iter().any(|f| f == rel), "stale ratchet entry: {rel}");
+        assert!(
+            files
+                .iter()
+                .any(|f| f == rel || (rel.ends_with('/') && f.starts_with(rel))),
+            "stale ratchet entry: {rel}"
+        );
     }
 }
