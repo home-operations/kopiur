@@ -26,6 +26,7 @@ mod no_snapshot_and_wait_anchor;
 mod outage_retry;
 mod pinned_decision;
 mod pool_reservation;
+mod production_sources;
 mod readiness_gate;
 mod ready_conditions;
 mod recorded_source;

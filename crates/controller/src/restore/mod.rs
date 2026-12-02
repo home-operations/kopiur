@@ -107,7 +107,11 @@ use target_pvc::*;
 /// source-text guards elsewhere in the crate that scan it
 /// (`io::tests::work_gate_parks`, `io::tests::stale_work_condition_clear`,
 /// `snapshot::tests::snapdel_cache_and_throttle`). A new file in this module
-/// belongs here.
+/// belongs here — `tests::production_sources` fails until it is listed.
+///
+/// Out of scope, deliberately: test modules, and the pure decision layer
+/// `plan.rs` + `plan/**` (no `ctx`, no kube IO, no work-spec assembly — none of
+/// the guards' properties can occur there, and it was never scanned).
 ///
 /// The pre-launch gate chain comes FIRST and in launch order
 /// (`mover/security.rs`, then `mover/creds.rs`): the ordering guard compares
@@ -158,6 +162,7 @@ pub(crate) const PRODUCTION_SOURCES: &[(&str, &str)] = &[
     ("restore/claim_source.rs", include_str!("claim_source.rs")),
     ("restore/retry.rs", include_str!("retry.rs")),
     ("restore/prime.rs", include_str!("prime.rs")),
+    ("restore/anchor.rs", include_str!("anchor.rs")),
 ];
 
 #[cfg(test)]

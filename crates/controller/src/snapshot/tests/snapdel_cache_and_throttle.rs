@@ -327,8 +327,11 @@ fn no_production_mover_work_spec_drops_the_repository_throttle() {
             include_str!("../../snapshot_replication/work_spec.rs"),
         ),
     ];
-    // The snapshot and restore reconcilers span module trees; scan every file of
-    // each (`PRODUCTION_SOURCES` is kept complete by its own test).
+    // The snapshot and restore reconcilers span module trees; scan every
+    // production file of each. Each `PRODUCTION_SOURCES` is kept complete by its
+    // own test (`snapshot::tests::production_sources`,
+    // `restore::tests::production_sources`); restore's excludes the pure
+    // `plan` layer, which assembles no work spec.
     let snapshot = crate::snapshot::PRODUCTION_SOURCES.iter().copied();
     let restore = crate::restore::PRODUCTION_SOURCES.iter().copied();
     for (file, src) in sources.into_iter().chain(snapshot).chain(restore) {
