@@ -4,7 +4,7 @@
 use kopiur_kopia::{ConnectSpec, KopiaClient, KopiaError};
 use tracing::{error, info};
 
-use kopiur_mover::error::{KopiaOp, MoverError, Result};
+use kopiur_mover::error::{KopiaOp, MoverError, Result, VerifyError};
 use kopiur_mover::resolve::matches_source;
 use kopiur_mover::status::{patch_target_status, verify_failed_body, verify_ok_body};
 use kopiur_mover::verify::quick_coverage;
@@ -17,7 +17,7 @@ use crate::flow::connect::connect_and_throttle;
 /// Probe that the deep-verify scratch path is a writable mount: create the dir
 /// tree (kopia's restore would otherwise `mkdir` it), then write and remove a
 /// sentinel file. Surfaces a missing or read-only scratch volume as an explicit
-/// [`MoverError::ScratchNotWritable`] before kopia turns it into an opaque
+/// [`VerifyError::ScratchNotWritable`] before kopia turns it into an opaque
 /// `mkdir … permission denied`. The probe file is cleaned up on success; on
 /// failure the IO error carries the cause (NotFound / PermissionDenied / …).
 fn probe_scratch_writable(path: &str) -> std::io::Result<()> {
@@ -102,6 +102,12 @@ struct VerifyFailure {
     message: Option<String>,
 }
 
+impl From<VerifyError> for VerifyFailure {
+    fn from(err: VerifyError) -> Self {
+        MoverError::from(err).into()
+    }
+}
+
 impl From<MoverError> for VerifyFailure {
     fn from(err: MoverError) -> Self {
         VerifyFailure {
@@ -164,9 +170,9 @@ async fn run_quick_tier(
         // change or an external deletion invalidates. Failing here
         // demotes that gate to an optimisation.
         Ok(None) => {
-            let err = MoverError::VerifyNoSnapshot {
+            let err = MoverError::from(VerifyError::VerifyNoSnapshot {
                 source_path: spec.identity.source_path.clone(),
-            };
+            });
             let msg = format!(
                 "quick verification found no snapshot for {}. Fix: run a backup \
                  first; if you changed sourcePathStrategy or sourcePathOverride, \
@@ -203,7 +209,7 @@ async fn run_deep_tier(
         None => match resolve_latest_snapshot(client, spec).await {
             Ok(Some(entry)) => entry.id,
             Ok(None) => {
-                return Err(MoverError::VerifyNoSnapshot {
+                return Err(VerifyError::VerifyNoSnapshot {
                     source_path: spec.identity.source_path.clone(),
                 }
                 .into());
@@ -223,7 +229,7 @@ async fn run_deep_tier(
     // a missing/read-only scratch mount is a clear, classified, actionable
     // failure naming the fix, not an opaque kopia error.
     if let Err(source) = probe_scratch_writable(&d.scratch_path) {
-        return Err(MoverError::ScratchNotWritable {
+        return Err(VerifyError::ScratchNotWritable {
             path: std::path::PathBuf::from(&d.scratch_path),
             uid: kopiur_api::common::MOVER_NONROOT_ID,
             source,
@@ -284,8 +290,8 @@ fn check_success_expr(op: &VerifyOp, tier: TierOutcome) -> std::result::Result<(
     };
     match kopiur_api::eval_success_expr(expr, &inputs) {
         Ok(true) => Ok(()),
-        Ok(false) => Err(MoverError::SuccessExprFalse { expr: expr.clone() }.into()),
-        Err(e) => Err(MoverError::SuccessExprEval { source: e }.into()),
+        Ok(false) => Err(VerifyError::SuccessExprFalse { expr: expr.clone() }.into()),
+        Err(e) => Err(VerifyError::SuccessExprEval { source: e }.into()),
     }
 }
 

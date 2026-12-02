@@ -19,7 +19,7 @@ use kopiur_mover::batch_delete::{HealRefusal, anchor_self_heal_allowed};
 use kopiur_mover::bootstrap::{
     BootstrapInitAction, BootstrapResult, CreateGrant, bootstrap_init_action,
 };
-use kopiur_mover::error::KopiaOp;
+use kopiur_mover::error::{KopiaOp, MoverError, RestoreError, VerifyError};
 use kopiur_mover::status::{StatusReporter, snapshot_replicate_failed_body};
 use kopiur_mover::two_repo::{probe_persisted_password, seed_probe_failure};
 use kopiur_mover::workspec::{

@@ -142,7 +142,9 @@ fn selector(as_of: Option<&str>, offset: i64) -> RestoreSelector {
 fn parse_as_of_rejects_invalid_timestamp() {
     let err = parse_as_of(&selector(Some("yesterday"), 0)).unwrap_err();
     match &err {
-        MoverError::RestoreAsOfInvalid { as_of, .. } => assert_eq!(as_of, "yesterday"),
+        MoverError::Restore(RestoreError::RestoreAsOfInvalid { as_of, .. }) => {
+            assert_eq!(as_of, "yesterday")
+        }
         other => panic!("expected RestoreAsOfInvalid, got {other:?}"),
     }
     assert!(!err.retry_recommended(), "a bad asOf never fixes itself");
@@ -219,7 +221,10 @@ async fn stream_restore_with_invalid_as_of_fails_before_listing() {
         .await
         .expect_err("an invalid asOf is terminal");
     assert!(
-        matches!(err, MoverError::RestoreAsOfInvalid { .. }),
+        matches!(
+            err,
+            MoverError::Restore(RestoreError::RestoreAsOfInvalid { .. })
+        ),
         "{err:?}"
     );
     assert!(!log.exists(), "no kopia call may run before the asOf check");

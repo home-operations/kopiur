@@ -83,10 +83,10 @@ fn kopia_class_delegates_to_the_source_class() {
 #[test]
 fn environmental_failures_classify_unknown_and_non_retryable() {
     // Config/environment problems don't fix themselves on a blind re-run.
-    let parse = MoverError::WorkSpecParse {
+    let parse = MoverError::from(SpecError::WorkSpecParse {
         path: PathBuf::from("/spec/work.json"),
         source: serde_json::from_str::<serde_json::Value>("{").unwrap_err(),
-    };
+    });
     assert_eq!(parse.kopia_class(), KopiaErrorClass::Unknown);
     assert!(!parse.retry_recommended());
 
@@ -136,14 +136,14 @@ fn bootstrap_failed_message_is_byte_identical_to_the_historical_string() {
 #[test]
 fn work_spec_messages_name_the_env_var_and_path() {
     assert!(
-        MoverError::WorkSpecPathMissing
+        MoverError::from(SpecError::WorkSpecPathMissing)
             .to_string()
             .contains("KOPIUR_WORK_SPEC_PATH")
     );
-    let read = MoverError::WorkSpecRead {
+    let read = MoverError::from(SpecError::WorkSpecRead {
         path: PathBuf::from("/spec/work.json"),
         source: std::io::Error::from(std::io::ErrorKind::NotFound),
-    };
+    });
     let msg = read.to_string();
     assert!(msg.contains("/spec/work.json"), "{msg}");
     // The fix points at the inline-env contract (the controller no longer
@@ -181,11 +181,11 @@ fn ready_marker_write_names_the_path_and_the_fix() {
 
 #[test]
 fn scratch_not_writable_names_the_path_uid_and_fix_and_is_non_retryable() {
-    let err = MoverError::ScratchNotWritable {
+    let err = MoverError::from(VerifyError::ScratchNotWritable {
         path: PathBuf::from("/scratch"),
         uid: 65532,
         source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
-    };
+    });
     let msg = err.to_string();
     // what: the path and the running uid
     assert!(msg.contains("/scratch"), "{msg}");
@@ -200,9 +200,9 @@ fn scratch_not_writable_names_the_path_uid_and_fix_and_is_non_retryable() {
 
 #[test]
 fn verify_no_snapshot_message_is_what_why_fix_without_the_nonexistent_field() {
-    let err = MoverError::VerifyNoSnapshot {
+    let err = MoverError::from(VerifyError::VerifyNoSnapshot {
         source_path: "/pvc/agregarr".into(),
-    };
+    });
     let msg = err.to_string();
     // what: no snapshot found for the source path
     assert!(msg.contains("/pvc/agregarr"), "{msg}");
@@ -220,9 +220,9 @@ fn verify_no_snapshot_message_is_what_why_fix_without_the_nonexistent_field() {
 
 #[test]
 fn success_expr_messages_match_the_historical_patch_bodies() {
-    let f = MoverError::SuccessExprFalse {
+    let f = MoverError::from(VerifyError::SuccessExprFalse {
         expr: "stats.files > 0".into(),
-    };
+    });
     assert_eq!(
         f.to_string(),
         "verification successExpr evaluated false: \"stats.files > 0\""
@@ -269,9 +269,9 @@ fn seed_password_missing_names_the_env_var_and_the_projection_prerequisite() {
 
 #[test]
 fn dest_password_missing_names_the_env_var_and_the_fix() {
-    let err = MoverError::DestPasswordMissing {
+    let err = MoverError::from(ReplicationError::DestPasswordMissing {
         env_key: crate::env::DEST_KOPIA_PASSWORD,
-    };
+    });
     let msg = err.to_string();
     // what: the exact env var
     assert!(msg.contains("$KOPIUR_DEST_KOPIA_PASSWORD"), "{msg}");
@@ -283,11 +283,11 @@ fn dest_password_missing_names_the_env_var_and_the_fix() {
 
 #[test]
 fn migrate_incomplete_names_counts_sample_and_the_exit_zero_caveat() {
-    let err = MoverError::MigrateIncomplete {
+    let err = MoverError::from(ReplicationError::MigrateIncomplete {
         missing: 3,
         expected: 12,
         sample: "a@h:/p@2026-08-01T00:00:00Z, b@h:/q@2026-08-02T00:00:00Z".into(),
-    };
+    });
     let msg = err.to_string();
     assert!(msg.contains("3 of 12"), "{msg}");
     // why: the per-source errors live in the mover pod logs.
@@ -300,18 +300,18 @@ fn migrate_incomplete_names_counts_sample_and_the_exit_zero_caveat() {
 
 #[test]
 fn copy_cr_and_prune_incompletes_name_counts_and_convergence() {
-    let sync = MoverError::CopyCrSyncIncomplete {
+    let sync = MoverError::from(ReplicationError::CopyCrSyncIncomplete {
         failed: 2,
         total: 40,
-    };
+    });
     let msg = sync.to_string();
     assert!(msg.contains("2 of 40"), "{msg}");
     assert!(msg.contains("next run retries"), "{msg}");
 
-    let prune = MoverError::PruneIncomplete {
+    let prune = MoverError::from(ReplicationError::PruneIncomplete {
         failed: 1,
         total: 5,
-    };
+    });
     let msg = prune.to_string();
     assert!(msg.contains("1 of 5"), "{msg}");
     assert!(msg.contains("next run retries"), "{msg}");
@@ -366,3 +366,5 @@ fn stdin_producer_failures_are_terminal() {
         );
     }
 }
+
+mod classification_table;

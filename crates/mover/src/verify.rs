@@ -16,7 +16,7 @@
 ///
 /// Deliberately takes the manifest that WAS found. "No manifest for this
 /// identity" is not an environment to report, it is a terminal verdict
-/// (`MoverError::VerifyNoSnapshot`): `kopia snapshot verify --sources` exits 0
+/// (`VerifyError::VerifyNoSnapshot`): `kopia snapshot verify --sources` exits 0
 /// when its filter matches ZERO manifests, so reporting success there stamps
 /// `status.lastVerified` for a source path the repository holds no snapshot for
 /// — the #456 false pass.

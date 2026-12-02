@@ -101,7 +101,7 @@ pub fn with_derived_source_path_hint(
 }
 
 /// How the mover's in-Job `onMissingSnapshot: Fail` outcome
-/// (`kopiur_mover::error::MoverError::RestoreNoSnapshot`) begins on the wire —
+/// (`kopiur_mover::error::RestoreError::RestoreNoSnapshot`) begins on the wire —
 /// its failure block classifies as the environmental `Unknown`, so the message
 /// is the only signal. Pinned here and tripwired against the mover's `Display`
 /// in the unit tests, so the two cannot drift silently.

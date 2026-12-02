@@ -7,7 +7,7 @@ use std::time::Duration;
 use kopiur_kopia::{ConnectSpec, KopiaClient};
 use tracing::{error, info};
 
-use kopiur_mover::error::{KopiaOp, MoverError, Result};
+use kopiur_mover::error::{KopiaOp, MoverError, RestoreError, Result};
 use kopiur_mover::status::{StatusReporter, StatusUpdate};
 use kopiur_mover::workspec::{MoverWorkSpec, Operation, RepositoryAccess};
 
@@ -122,7 +122,7 @@ pub(crate) async fn run_operation(
         // whole-root restore of a live volume.
         Operation::PartialRestore(op) => {
             match kopiur_mover::workspec::partial_restore_problem(op) {
-                Some(reason) => Err(MoverError::PartialRestoreInvalid { reason }),
+                Some(reason) => Err(RestoreError::PartialRestoreInvalid { reason }.into()),
                 None => run_restore(client, op, reporter).await,
             }
         }

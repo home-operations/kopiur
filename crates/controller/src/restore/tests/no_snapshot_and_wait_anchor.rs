@@ -76,9 +76,11 @@ fn a_no_snapshot_outcome_names_the_derived_path_and_the_source_path_override() {
 
     // The mover's in-Job `Fail` outcome reaches the controller only as a failure
     // block; the prefix the controller keys on must be the mover's actual text.
-    let mover_text = kopiur_mover::error::MoverError::RestoreNoSnapshot {
-        identity: "u@h:/pvc/scratch".into(),
-    }
+    let mover_text = kopiur_mover::error::MoverError::from(
+        kopiur_mover::error::RestoreError::RestoreNoSnapshot {
+            identity: "u@h:/pvc/scratch".into(),
+        },
+    )
     .to_string();
     assert!(
         mover_text.starts_with(RESTORE_NO_SNAPSHOT_MESSAGE_PREFIX),

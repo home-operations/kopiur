@@ -131,7 +131,7 @@ impl From<&crate::error::MoverError> for FailureBlock {
     /// (`crate::error::MoverError::kopia_class`) so they cannot drift from the
     /// message.
     fn from(err: &crate::error::MoverError) -> Self {
-        use crate::error::MoverError;
+        use crate::error::{MoverError, ReplicationError, RestoreError, SpecError, VerifyError};
         // `op` is the stable label of the kopia invocation that failed
         // ([`KopiaOp::as_str`](crate::error::KopiaOp::as_str)); everything
         // else failed outside a kopia invocation, so there is no op to record.
@@ -158,29 +158,35 @@ impl From<&crate::error::MoverError> for FailureBlock {
                 Some(op.as_str().to_string()),
             ),
             MoverError::BootstrapFailed { .. }
-            | MoverError::WorkSpecPathMissing
-            | MoverError::WorkSpecRead { .. }
-            | MoverError::WorkSpecParse { .. }
-            | MoverError::ServerSpecPathMissing
-            | MoverError::ServerSpecRead { .. }
-            | MoverError::ServerSpecParse { .. }
+            | MoverError::Spec(
+                SpecError::WorkSpecPathMissing
+                | SpecError::WorkSpecRead { .. }
+                | SpecError::WorkSpecParse { .. }
+                | SpecError::ServerSpecPathMissing
+                | SpecError::ServerSpecRead { .. }
+                | SpecError::ServerSpecParse { .. },
+            )
             | MoverError::CredentialStagingDir { .. }
             | MoverError::CredentialWrite { .. }
             | MoverError::ReadyMarkerWrite { .. }
-            | MoverError::VerifyNoSnapshot { .. }
-            | MoverError::RestoreNoSnapshot { .. }
-            | MoverError::RestoreAsOfInvalid { .. }
-            | MoverError::RestorePathsMissing { .. }
-            | MoverError::PartialRestoreInvalid { .. }
-            | MoverError::RestoreTargetDir { .. }
-            | MoverError::RestoreTargetSymlink { .. }
-            | MoverError::ScratchNotWritable { .. }
+            | MoverError::Verify(
+                VerifyError::VerifyNoSnapshot { .. }
+                | VerifyError::ScratchNotWritable { .. }
+                | VerifyError::SuccessExprFalse { .. }
+                | VerifyError::SuccessExprEval { .. },
+            )
+            | MoverError::Restore(
+                RestoreError::RestoreNoSnapshot { .. }
+                | RestoreError::RestoreAsOfInvalid { .. }
+                | RestoreError::RestorePathsMissing { .. }
+                | RestoreError::PartialRestoreInvalid { .. }
+                | RestoreError::RestoreTargetDir { .. }
+                | RestoreError::RestoreTargetSymlink { .. },
+            )
             // A failed dump command / unresolvable pod is the user's config, not a
             // transient fault: re-running the same Job re-runs the same command.
             | MoverError::StreamPodResolve { .. }
             | MoverError::StreamExecFailed { .. }
-            | MoverError::SuccessExprFalse { .. }
-            | MoverError::SuccessExprEval { .. }
             | MoverError::KubeClient { .. }
             | MoverError::StatusPatch { .. }
             | MoverError::StatusRead { .. }
@@ -188,12 +194,14 @@ impl From<&crate::error::MoverError> for FailureBlock {
             | MoverError::ResultConfigMapPatch { .. }
             | MoverError::Telemetry(_)
             | MoverError::BatchDeleteIncomplete { .. }
-            | MoverError::DestPasswordMissing { .. }
             | MoverError::SeedPasswordMissing { .. }
-            | MoverError::MigrateIncomplete { .. }
-            | MoverError::CopyCrSyncIncomplete { .. }
-            | MoverError::ReplicationCrList { .. }
-            | MoverError::PruneIncomplete { .. } => (None, None, None),
+            | MoverError::Replication(
+                ReplicationError::DestPasswordMissing { .. }
+                | ReplicationError::MigrateIncomplete { .. }
+                | ReplicationError::CopyCrSyncIncomplete { .. }
+                | ReplicationError::ReplicationCrList { .. }
+                | ReplicationError::PruneIncomplete { .. },
+            ) => (None, None, None),
         };
         FailureBlock {
             kopia_error_class: err.kopia_class().as_str().to_string(),

@@ -227,7 +227,7 @@ pub fn missing_after_migrate(
 }
 
 /// A capped, human-readable `identity@startTime` sample list for the
-/// [`crate::error::MoverError::MigrateIncomplete`] message.
+/// [`crate::error::ReplicationError::MigrateIncomplete`] message.
 pub fn missing_sample(missing: &[SnapKey], cap: usize) -> String {
     missing
         .iter()

@@ -30,7 +30,7 @@ use tracing::{error, info};
 
 use kopiur_mover::cli::{MoverCli, MoverCommand};
 use kopiur_mover::env::WORK_SPEC_PATH;
-use kopiur_mover::error::{MoverError, Result};
+use kopiur_mover::error::{Result, SpecError};
 use kopiur_mover::workspec::{MoverWorkSpec, Operation};
 
 use flow::bootstrap::run_bootstrap_flow;
@@ -282,24 +282,27 @@ fn resolve_work_spec(arg: Option<PathBuf>) -> Result<MoverWorkSpec> {
         return load_work_spec(&arg);
     }
     if let Ok(inline) = std::env::var(kopiur_mover::env::WORK_SPEC) {
-        return serde_json::from_str(&inline).map_err(|source| MoverError::WorkSpecParse {
-            path: PathBuf::from(format!("${}", kopiur_mover::env::WORK_SPEC)),
-            source,
+        return serde_json::from_str(&inline).map_err(|source| {
+            SpecError::WorkSpecParse {
+                path: PathBuf::from(format!("${}", kopiur_mover::env::WORK_SPEC)),
+                source,
+            }
+            .into()
         });
     }
     if let Ok(env) = std::env::var(WORK_SPEC_PATH) {
         return load_work_spec(&PathBuf::from(env));
     }
-    Err(MoverError::WorkSpecPathMissing)
+    Err(SpecError::WorkSpecPathMissing.into())
 }
 
 fn load_work_spec(path: &PathBuf) -> Result<MoverWorkSpec> {
-    let raw = std::fs::read_to_string(path).map_err(|source| MoverError::WorkSpecRead {
+    let raw = std::fs::read_to_string(path).map_err(|source| SpecError::WorkSpecRead {
         path: path.clone(),
         source,
     })?;
     let spec: MoverWorkSpec =
-        serde_json::from_str(&raw).map_err(|source| MoverError::WorkSpecParse {
+        serde_json::from_str(&raw).map_err(|source| SpecError::WorkSpecParse {
             path: path.clone(),
             source,
         })?;

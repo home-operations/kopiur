@@ -4,7 +4,7 @@
 use kopiur_kopia::{KopiaClient, MigrateSources, SnapshotMigrateOptions};
 use tracing::{info, warn};
 
-use kopiur_mover::error::{MoverError, Result};
+use kopiur_mover::error::{MoverError, ReplicationError, Result};
 use kopiur_mover::replicate as srepl;
 use kopiur_mover::status::{
     SnapshotReplicationRunStats, kube_client, patch_target_status,
@@ -204,10 +204,10 @@ pub(crate) async fn srepl_sync_and_prune(
     {
         Ok(o) => o,
         Err(e) => {
-            let err = MoverError::ReplicationCrList {
+            let err = MoverError::from(ReplicationError::ReplicationCrList {
                 context: "copy-CR reconciliation",
                 source: Box::new(e),
-            };
+            });
             srepl_terminal(&spec.target_ref, err, Some(stats)).await?;
             unreachable!("srepl_terminal always errors");
         }
@@ -222,19 +222,19 @@ pub(crate) async fn srepl_sync_and_prune(
     // Post-verify misses are the more fundamental failure; copy-CR failures
     // surface only when the data itself all arrived.
     if !missing.is_empty() {
-        let err = MoverError::MigrateIncomplete {
+        let err = MoverError::from(ReplicationError::MigrateIncomplete {
             missing: missing.len(),
             expected: expected_len,
             sample: srepl::missing_sample(missing, kopiur_mover::error::MISSING_SAMPLE_CAP),
-        };
+        });
         srepl_terminal(&spec.target_ref, err, Some(stats)).await?;
         unreachable!("srepl_terminal always errors");
     }
     if sync.failed > 0 {
-        let err = MoverError::CopyCrSyncIncomplete {
+        let err = MoverError::from(ReplicationError::CopyCrSyncIncomplete {
             failed: sync.failed,
             total: sync.total,
-        };
+        });
         srepl_terminal(&spec.target_ref, err, Some(stats)).await?;
         unreachable!("srepl_terminal always errors");
     }
@@ -255,17 +255,17 @@ pub(crate) async fn srepl_sync_and_prune(
         }
         Ok((pruned, failed)) => {
             stats.pruned = pruned;
-            let err = MoverError::PruneIncomplete {
+            let err = MoverError::from(ReplicationError::PruneIncomplete {
                 failed,
                 total: pruned + failed,
-            };
+            });
             srepl_terminal(&spec.target_ref, err, Some(stats)).await
         }
         Err(e) => {
-            let err = MoverError::ReplicationCrList {
+            let err = MoverError::from(ReplicationError::ReplicationCrList {
                 context: "pruning",
                 source: Box::new(e),
-            };
+            });
             srepl_terminal(&spec.target_ref, err, Some(stats)).await
         }
     }

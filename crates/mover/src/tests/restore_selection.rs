@@ -40,7 +40,10 @@ fn check_selected_target_refuses_symlinks_and_creates_real_parents() {
         for prep in [TargetPrep::CheckOnly, TargetPrep::CreateParents] {
             let err = check_selected_target(r, rel, prep).unwrap_err();
             assert!(
-                matches!(err, MoverError::RestoreTargetSymlink { .. }),
+                matches!(
+                    err,
+                    MoverError::Restore(RestoreError::RestoreTargetSymlink { .. })
+                ),
                 "{rel} {prep:?}: {err:?}"
             );
         }
@@ -53,11 +56,11 @@ fn check_selected_target_refuses_symlinks_and_creates_real_parents() {
     // A file where a directory is needed is refused, not followed.
     assert!(matches!(
         check_selected_target(r, "afile/x", TargetPrep::CreateParents),
-        Err(MoverError::RestoreTargetDir { .. })
+        Err(MoverError::Restore(RestoreError::RestoreTargetDir { .. }))
     ));
-    let msg = MoverError::RestoreTargetSymlink {
+    let msg = MoverError::from(RestoreError::RestoreTargetSymlink {
         path: r.join("linked"),
-    }
+    })
     .to_string();
     assert!(
         msg.contains("symbolic link") && msg.contains("Fix:"),
@@ -80,7 +83,9 @@ fn check_selected_target_refuses_a_relative_symlinked_parent_without_mkdir_throu
     for prep in [TargetPrep::CheckOnly, TargetPrep::CreateParents] {
         let err = check_selected_target(r, "docs/sub/report.odt", prep).unwrap_err();
         match err {
-            MoverError::RestoreTargetSymlink { path } => assert_eq!(path, r.join("docs")),
+            MoverError::Restore(RestoreError::RestoreTargetSymlink { path }) => {
+                assert_eq!(path, r.join("docs"))
+            }
             other => panic!("{prep:?}: expected RestoreTargetSymlink, got {other:?}"),
         }
     }
@@ -110,10 +115,10 @@ fn missing_selection_paths_keeps_only_absent_paths_in_order() {
 
 #[test]
 fn restore_paths_missing_message_is_actionable_and_terminal() {
-    let err = MoverError::RestorePathsMissing {
+    let err = MoverError::from(RestoreError::RestorePathsMissing {
         snapshot_id: "k123".into(),
         missing: vec!["docs/typo.odt".into()],
-    };
+    });
     let msg = err.to_string();
     assert!(msg.contains("\"docs/typo.odt\""), "{msg}");
     assert!(msg.contains("k123"), "{msg}");

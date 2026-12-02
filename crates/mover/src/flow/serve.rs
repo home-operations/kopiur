@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use kopiur_kopia::KopiaClient;
 use tracing::{error, info};
 
-use kopiur_mover::error::{MoverError, Result};
+use kopiur_mover::error::{Result, SpecError};
 use kopiur_mover::serve::ServerWorkSpec;
 
 use crate::base_client_builder;
@@ -107,16 +107,16 @@ fn server_spec_path(arg: Option<PathBuf>) -> Result<PathBuf> {
     if let Ok(env) = std::env::var(kopiur_mover::env::SERVER_SPEC_PATH) {
         return Ok(PathBuf::from(env));
     }
-    Err(MoverError::ServerSpecPathMissing)
+    Err(SpecError::ServerSpecPathMissing.into())
 }
 
 fn load_server_spec(path: &PathBuf) -> Result<ServerWorkSpec> {
-    let raw = std::fs::read_to_string(path).map_err(|source| MoverError::ServerSpecRead {
+    let raw = std::fs::read_to_string(path).map_err(|source| SpecError::ServerSpecRead {
         path: path.clone(),
         source,
     })?;
     let spec: ServerWorkSpec =
-        serde_json::from_str(&raw).map_err(|source| MoverError::ServerSpecParse {
+        serde_json::from_str(&raw).map_err(|source| SpecError::ServerSpecParse {
             path: path.clone(),
             source,
         })?;

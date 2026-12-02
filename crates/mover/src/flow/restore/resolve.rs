@@ -7,7 +7,7 @@ use kopiur_api::common::ResolvedIdentity;
 use kopiur_kopia::{KopiaClient, SnapshotSource, filter_as_of, pick_offset};
 use tracing::info;
 
-use kopiur_mover::error::{KopiaOp, MoverError, Result};
+use kopiur_mover::error::{KopiaOp, MoverError, RestoreError, Result};
 use kopiur_mover::resolve::resolved_identity_of;
 use kopiur_mover::status::{StatusReporter, StatusUpdate};
 use kopiur_mover::workspec::{RestoreOp, RestoreSelector};
@@ -189,9 +189,10 @@ async fn honor_on_missing(
                 .await;
             Ok(StatusUpdate::completed_empty(chrono::Utc::now()))
         }
-        kopiur_api::restore::OnMissingSnapshot::Fail => Err(MoverError::RestoreNoSnapshot {
+        kopiur_api::restore::OnMissingSnapshot::Fail => Err(RestoreError::RestoreNoSnapshot {
             identity: filter.identity(),
-        }),
+        }
+        .into()),
     }
 }
 
@@ -207,7 +208,7 @@ pub(crate) fn selector_filter(sel: &RestoreSelector) -> SnapshotSource {
 
 /// The selector's `asOf` cutoff. The webhook validates it at admission; this
 /// re-parses defensively and STRICTLY: an invalid `asOf` is the terminal
-/// [`MoverError::RestoreAsOfInvalid`], never "no cutoff" (which would restore
+/// [`RestoreError::RestoreAsOfInvalid`], never "no cutoff" (which would restore
 /// the latest snapshot instead of the requested point in time).
 pub(crate) fn parse_as_of(sel: &RestoreSelector) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
     sel.as_of
@@ -215,9 +216,12 @@ pub(crate) fn parse_as_of(sel: &RestoreSelector) -> Result<Option<chrono::DateTi
         .map(|s| {
             chrono::DateTime::parse_from_rfc3339(s)
                 .map(|t| t.with_timezone(&chrono::Utc))
-                .map_err(|e| MoverError::RestoreAsOfInvalid {
-                    as_of: s.to_string(),
-                    message: e.to_string(),
+                .map_err(|e| {
+                    RestoreError::RestoreAsOfInvalid {
+                        as_of: s.to_string(),
+                        message: e.to_string(),
+                    }
+                    .into()
                 })
         })
         .transpose()

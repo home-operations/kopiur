@@ -6,20 +6,29 @@
 //! [`FailureBlock`](crate::status::FailureBlock) / log-line surface, never before. Every kopia
 //! call site names which invocation failed via [`KopiaOp`], so a `kubectl logs` line or a
 //! `status.failure.message` always says *what* failed, not just *that* kopia exited non-zero.
+//!
+//! Failures that belong to one flow are grouped into nested domain enums — [`SpecError`],
+//! [`RestoreError`], [`VerifyError`], [`ReplicationError`] — each wrapped by a
+//! `#[error(transparent)]` + `#[from]` variant of [`MoverError`], so the message and `source()`
+//! chain are the inner variant's own, and a flow builds its error with `.into()` / `?`.
+//! Classification ([`MoverError::kopia_class`]) is exhaustive at both levels.
 
 use std::path::PathBuf;
 
 use kopiur_kopia::{KopiaError, KopiaErrorClass};
 
 pub use op::KopiaOp;
+pub use replication::{MISSING_SAMPLE_CAP, ReplicationError};
+pub use restore::RestoreError;
+pub use spec::SpecError;
+pub use verify::VerifyError;
 
 mod classify;
 mod op;
-
-/// How many missing `(identity, startTime)` pairs a [`MoverError::MigrateIncomplete`] message
-/// lists before truncating — the status message must stay readable (and under the apiserver's
-/// limits) even when a whole first-full-history run failed.
-pub const MISSING_SAMPLE_CAP: usize = 10;
+mod replication;
+mod restore;
+mod spec;
+mod verify;
 
 /// Everything the mover binary can fail on. Replaces the old `anyhow` paths so
 /// the typed cause (and the kopia class behind it) is preserved until the
@@ -67,79 +76,10 @@ pub enum MoverError {
         message: String,
     },
 
-    /// No work spec was provided at all.
-    #[error(
-        "no work spec. Fix: set {} (inline JSON) or {} (a file path), or pass a path as the \
-         first arg",
-        crate::env::WORK_SPEC,
-        crate::env::WORK_SPEC_PATH
-    )]
-    WorkSpecPathMissing,
-
-    /// The work-spec file could not be read.
-    #[error(
-        "could not read the work spec at {}: {source}. Fix: check the path, or set {} to \
-         pass it inline",
-        .path.display(),
-        crate::env::WORK_SPEC
-    )]
-    WorkSpecRead {
-        /// The path that could not be read.
-        path: PathBuf,
-        /// The underlying IO error.
-        #[source]
-        source: std::io::Error,
-    },
-
-    /// The work-spec file is not valid `MoverWorkSpec` JSON.
-    #[error(
-        "could not parse the work spec at {}: {source}. The controller and mover versions \
-         likely differ. Fix: run the same kopiur version for both",
-        .path.display()
-    )]
-    WorkSpecParse {
-        /// The path holding the malformed spec.
-        path: PathBuf,
-        /// The underlying JSON error.
-        #[source]
-        source: serde_json::Error,
-    },
-
-    /// No server work-spec path was provided to the `serve` entrypoint.
-    #[error(
-        "no server spec path: pass it after `serve` or set {}",
-        crate::env::SERVER_SPEC_PATH
-    )]
-    ServerSpecPathMissing,
-
-    /// The server work-spec file could not be read.
-    #[error(
-        "could not read the server spec at {}: {source}. Fix: check the Deployment's \
-         ConfigMap volume mount and {}",
-        .path.display(),
-        crate::env::SERVER_SPEC_PATH
-    )]
-    ServerSpecRead {
-        /// The path that could not be read.
-        path: PathBuf,
-        /// The underlying IO error.
-        #[source]
-        source: std::io::Error,
-    },
-
-    /// The server work-spec file is not valid `ServerWorkSpec` JSON.
-    #[error(
-        "could not parse the server spec at {}: {source}. The controller and mover versions \
-         likely differ. Fix: run the same kopiur version for both",
-        .path.display()
-    )]
-    ServerSpecParse {
-        /// The path holding the malformed spec.
-        path: PathBuf,
-        /// The underlying JSON error.
-        #[source]
-        source: serde_json::Error,
-    },
+    /// The work spec / server spec could not be found, read, or parsed (see
+    /// [`SpecError`]). Transparent: the message is the inner variant's.
+    #[error(transparent)]
+    Spec(#[from] SpecError),
 
     /// The credential staging directory could not be created.
     #[error(
@@ -187,137 +127,15 @@ pub enum MoverError {
         source: std::io::Error,
     },
 
-    /// Verification found no snapshot for this source path's identity — raised
-    /// by both tiers: the quick tier when `kopia snapshot verify --sources`
-    /// matches zero manifests (kopia exits 0 for that, so this is what turns
-    /// it into a failure rather than a false pass), and the deep tier when
-    /// there is no snapshot to scratch-restore.
-    #[error(
-        "verification found no snapshot for source path {source_path:?}: the repository has \
-         no snapshot for this identity yet. Run a backup first"
-    )]
-    VerifyNoSnapshot {
-        /// The identity source path the lookup keyed on.
-        source_path: String,
-    },
+    /// A verification run failed outside a kopia invocation (see
+    /// [`VerifyError`]). Transparent: the message is the inner variant's.
+    #[error(transparent)]
+    Verify(#[from] VerifyError),
 
-    /// An object-store restore selector matched NO snapshot once the wait window
-    /// closed and `onMissingSnapshot: Fail` was in effect. Terminal (a Failed
-    /// Restore never retries); the fix is to create the snapshot, widen
-    /// `source.asOf`/`offset`, or choose `Continue` to come up empty.
-    #[error(
-        "no snapshot matched the restore source ({identity}) within the wait window. Fix: \
-         create the snapshot, widen source.asOf/offset, or set onMissingSnapshot: Continue"
-    )]
-    RestoreNoSnapshot {
-        /// The kopia identity the listing keyed on (`user@host:path`).
-        identity: String,
-    },
-
-    /// A partial restore (#689) selected path(s) that do not exist in the
-    /// snapshot. Raised by the pre-restore probe, so NOTHING was written to the
-    /// target. Terminal: the same snapshot will never grow the path.
-    #[error(
-        "partial restore: {} selected path(s) not found in snapshot {snapshot_id}: {}. Nothing \
-         was restored. Fix: correct spec.selection.paths (relative to the snapshot root — \
-         browse the snapshot to check the exact names), or restore from a snapshot taken \
-         while the path existed",
-        missing.len(),
-        missing.iter().map(|p| format!("{p:?}")).collect::<Vec<_>>().join(", ")
-    )]
-    RestorePathsMissing {
-        /// The snapshot that was probed.
-        snapshot_id: String,
-        /// The selected paths absent from it, in selection order.
-        missing: Vec<String>,
-    },
-
-    /// A `partialRestore` work spec is malformed (no paths, or a stream
-    /// target). Raised before anything is written so it can never degrade into
-    /// a whole-root restore of a live volume.
-    #[error("partial restore refused: {reason}")]
-    PartialRestoreInvalid {
-        /// What is wrong with the work spec.
-        reason: &'static str,
-    },
-
-    /// A partial restore could not create the parent directory of a selected
-    /// FILE inside the target (kopia restores a file only into an existing
-    /// directory).
-    #[error(
-        "partial restore: could not create directory {} in the restore target: {source}. Fix: \
-         make the target PVC writable by the mover (mover.securityContext / \
-         inheritSecurityContextFrom), or restore the parent directory instead of the file",
-        path.display()
-    )]
-    RestoreTargetDir {
-        /// The directory that could not be created.
-        path: std::path::PathBuf,
-        /// The underlying IO error.
-        #[source]
-        source: std::io::Error,
-    },
-
-    /// A partial restore (#689) found a symbolic link on the way to a selected
-    /// path in the live target. Writing through it could land outside the
-    /// target volume (into another mount of the mover pod), so the run is
-    /// refused before anything is written.
-    #[error(
-        "partial restore refused: {} in the restore target is a symbolic link, so restoring \
-         the selected path through it could write outside the target volume. Nothing was \
-         restored. Fix: replace the link with a real directory in the PVC, or restore into a \
-         new PVC (target.pvc) and copy the files across",
-        path.display()
-    )]
-    RestoreTargetSymlink {
-        /// The symlinked path inside the target.
-        path: std::path::PathBuf,
-    },
-
-    /// A restore selector's `asOf` was not a valid RFC3339 timestamp. The webhook
-    /// validates this at admission, so this is the defensive in-Job path.
-    #[error("restore source asOf {as_of:?} is not an RFC3339 timestamp: {message}")]
-    RestoreAsOfInvalid {
-        /// The offending value.
-        as_of: String,
-        /// The parse error text.
-        message: String,
-    },
-
-    /// The deep-verify scratch path is not writable by the mover, so the
-    /// scratch-restore would fail with a cryptic kopia `mkdir` error. Caught by a
-    /// preflight probe before kopia runs (the non-root mover cannot create a dir
-    /// under root-owned `/` unless a writable volume is mounted at the path).
-    #[error(
-        "deep verify scratch path {} is not writable (uid {uid}): {source}. Fix: set \
-         verification.deep.capacity (or moverDefaults.scratch.capacity) for a sized volume, or \
-         leave both unset to use an emptyDir",
-        .path.display()
-    )]
-    ScratchNotWritable {
-        /// The scratch path that could not be written ([`crate::jobs::DEEP_SCRATCH_PATH`]).
-        path: PathBuf,
-        /// The mover's UID (for the message; the hardened non-root default unless overridden).
-        uid: i64,
-        /// The underlying IO error from the writability probe.
-        #[source]
-        source: std::io::Error,
-    },
-
-    /// The user's verification `successExpr` evaluated to `false`.
-    #[error("verification successExpr evaluated false: {expr:?}")]
-    SuccessExprFalse {
-        /// The CEL expression that rejected the run.
-        expr: String,
-    },
-
-    /// The verification `successExpr` could not be evaluated at all.
-    #[error("verification successExpr failed to evaluate: {source}")]
-    SuccessExprEval {
-        /// The evaluation error (bad expression / non-bool result).
-        #[source]
-        source: kopiur_api::ValidationError,
-    },
+    /// A restore was refused or could not be resolved by the mover itself (see
+    /// [`RestoreError`]). Transparent: the message is the inner variant's.
+    #[error(transparent)]
+    Restore(#[from] RestoreError),
 
     /// The single workload pod a stream source must exec into could not be
     /// resolved: nothing matched, several matched, or none was running.
@@ -410,19 +228,10 @@ pub enum MoverError {
         source: Box<kube::Error>,
     },
 
-    /// The replication destination's kopia password env var is unset. The
-    /// controller injects it via a `secretKeyRef` under the dedicated name so
-    /// it can never collide with the source's `KOPIA_PASSWORD`.
-    #[error(
-        "the replication destination's kopia password is missing (${env_key} is unset). Fix: \
-         check that the destination repository's encryption Secret (or its projected copy) \
-         exists"
-    )]
-    DestPasswordMissing {
-        /// The env var that should carry the destination password
-        /// ([`crate::env::DEST_KOPIA_PASSWORD`]).
-        env_key: &'static str,
-    },
+    /// A replication run failed outside a kopia invocation (see
+    /// [`ReplicationError`]). Transparent: the message is the inner variant's.
+    #[error(transparent)]
+    Replication(#[from] ReplicationError),
 
     /// A migrate-mode `spec.seed`'s SOURCE kopia password env var is unset
     /// (issue #380). The controller injects it via a `secretKeyRef` under a
@@ -440,70 +249,6 @@ pub enum MoverError {
         /// The env var that should carry the seed source's password
         /// ([`crate::env::SEED_KOPIA_PASSWORD`]).
         env_key: &'static str,
-    },
-
-    /// `kopia snapshot migrate` exited 0 but the post-verify listing found
-    /// expected `(identity, startTime)` pairs missing on the destination.
-    /// kopia's per-source migration goroutines only LOG their errors, so exit
-    /// code 0 does not mean every selected snapshot arrived — the post-verify
-    /// is the real success gate.
-    #[error(
-        "snapshot replication is incomplete: {missing} of {expected} snapshot(s) did not \
-         arrive on the destination (kopia's per-source errors are in the mover pod logs). \
-         Missing (up to {sample_cap} shown): {sample}. Retried automatically; only missing \
-         snapshots are copied",
-        sample_cap = MISSING_SAMPLE_CAP
-    )]
-    MigrateIncomplete {
-        /// How many expected snapshots are missing on the destination.
-        missing: usize,
-        /// How many snapshots were expected in total.
-        expected: usize,
-        /// A capped, human-readable `identity@startTime` sample list.
-        sample: String,
-    },
-
-    /// Some dest-side copy `Snapshot` CRs could not be created/stamped/deduped
-    /// this run. The reconciliation is SSA-idempotent and re-runs over the full
-    /// correspondence set every run, so a retry converges.
-    #[error(
-        "snapshot replication copied data but {failed} of {total} destination Snapshot CR(s) \
-         could not be created or updated (errors are in the mover pod logs). The next run \
-         retries them"
-    )]
-    CopyCrSyncIncomplete {
-        /// How many copy-CR reconciliations failed.
-        failed: usize,
-        /// The correspondence set's size.
-        total: usize,
-    },
-
-    /// A copy-CR LIST (the reconciliation's or pruning's candidate read)
-    /// failed, so the whole wave could not even start.
-    #[error(
-        "snapshot replication could not list Snapshot CRs for {context}: {source}. Fix: check \
-         the snapshot-replication mover Role grants get/list/create/patch/delete on snapshots \
-         and patch on snapshots/status. The run will be retried"
-    )]
-    ReplicationCrList {
-        /// Which wave needed the LIST ("copy-CR reconciliation" / "pruning").
-        context: &'static str,
-        /// The underlying kube error (boxed, see [`MoverError::KubeClient`]).
-        #[source]
-        source: Box<kube::Error>,
-    },
-
-    /// Some prune deletes (retention/mirrorSource) failed this run. Pruning
-    /// re-selects from live state every run, so a retry converges.
-    #[error(
-        "snapshot replication pruning: {failed} of {total} Snapshot CR delete(s) failed \
-         (errors are in the mover pod logs). The next run retries them"
-    )]
-    PruneIncomplete {
-        /// How many prune deletes failed.
-        failed: usize,
-        /// How many prune deletes were attempted.
-        total: usize,
     },
 
     /// Telemetry init failed under `KOPIUR_OTEL_STRICT` (without strict mode it

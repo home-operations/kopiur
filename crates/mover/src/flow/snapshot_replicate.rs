@@ -8,7 +8,7 @@ use kopiur_kopia::{ConnectOptions, ConnectSpec, KopiaClient, KopiaError};
 use tracing::{error, info};
 
 use kopiur_mover::credentials;
-use kopiur_mover::error::{MoverError, Result};
+use kopiur_mover::error::{MoverError, ReplicationError, Result};
 use kopiur_mover::status::{
     SnapshotReplicationRunStats, patch_target_status, snapshot_replicate_failed_body,
     snapshot_replicate_ok_body, snapshot_replicate_success_message,
@@ -203,7 +203,7 @@ pub(crate) async fn srepl_connect_dest(
     }
     let dest_password =
         match required_env_password(kopiur_mover::env::DEST_KOPIA_PASSWORD, |env_key| {
-            MoverError::DestPasswordMissing { env_key }
+            ReplicationError::DestPasswordMissing { env_key }.into()
         }) {
             Ok(v) => v,
             Err(err) => {

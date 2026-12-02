@@ -8,7 +8,7 @@ pub(crate) mod resolve;
 use kopiur_kopia::{KopiaClient, KopiaErrorClass, SnapshotSource};
 
 use kopiur_mover::batch_delete::HealRefusal;
-use kopiur_mover::error::{KopiaOp, MoverError, Result};
+use kopiur_mover::error::{KopiaOp, MoverError, RestoreError, Result};
 use kopiur_mover::status::{StatusReporter, StatusUpdate};
 use kopiur_mover::workspec::{
     RestoreOp, RestoreScope, RestoreSelection, SnapshotAnchor, restore_scope,
@@ -88,7 +88,7 @@ pub(crate) async fn restore_stream(
             let cutoff = parse_as_of(sel)?;
             list_selected(client, &filter, cutoff, sel.offset)
                 .await?
-                .ok_or_else(|| MoverError::RestoreNoSnapshot {
+                .ok_or_else(|| RestoreError::RestoreNoSnapshot {
                     identity: filter.identity(),
                 })?
                 .id

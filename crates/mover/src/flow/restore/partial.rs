@@ -4,7 +4,7 @@
 use kopiur_kopia::{KopiaClient, KopiaError, KopiaErrorClass, SnapshotPathKind};
 use tracing::info;
 
-use kopiur_mover::error::{KopiaOp, MoverError, Result};
+use kopiur_mover::error::{KopiaOp, MoverError, RestoreError, Result};
 use kopiur_mover::workspec::RestoreOp;
 
 use crate::flow::heal::live_id_for_heal;
@@ -61,10 +61,11 @@ pub(crate) async fn restore_selected_paths(
     };
     let missing = missing_selection_paths(&kinds);
     if !missing.is_empty() {
-        return Err(MoverError::RestorePathsMissing {
+        return Err(RestoreError::RestorePathsMissing {
             snapshot_id,
             missing,
-        });
+        }
+        .into());
     }
 
     // Refuse a symlinked target for ANY path before restoring the first one, so
@@ -124,18 +125,19 @@ pub(crate) fn check_selected_target(
         let is_last = i + 1 == segments.len();
         match std::fs::symlink_metadata(&cur) {
             Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(MoverError::RestoreTargetSymlink { path: cur });
+                return Err(RestoreError::RestoreTargetSymlink { path: cur }.into());
             }
             Ok(_) if is_last => {}
             Ok(meta) if meta.is_dir() => {}
             Ok(_) => {
-                return Err(MoverError::RestoreTargetDir {
+                return Err(RestoreError::RestoreTargetDir {
                     source: std::io::Error::new(
                         std::io::ErrorKind::NotADirectory,
                         "exists in the target but is not a directory",
                     ),
                     path: cur,
-                });
+                }
+                .into());
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 // The selected path itself may be absent (it is what the restore
@@ -148,7 +150,7 @@ pub(crate) fn check_selected_target(
                     TargetPrep::CreateParents => create_one_dir(&cur)?,
                 }
             }
-            Err(source) => return Err(MoverError::RestoreTargetDir { path: cur, source }),
+            Err(source) => return Err(RestoreError::RestoreTargetDir { path: cur, source }.into()),
         }
     }
     Ok(())
@@ -161,28 +163,32 @@ fn create_one_dir(path: &std::path::Path) -> Result<()> {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(source) => {
-            return Err(MoverError::RestoreTargetDir {
+            return Err(RestoreError::RestoreTargetDir {
                 path: path.to_path_buf(),
                 source,
-            });
+            }
+            .into());
         }
     }
     match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_symlink() => Err(MoverError::RestoreTargetSymlink {
+        Ok(meta) if meta.file_type().is_symlink() => Err(RestoreError::RestoreTargetSymlink {
             path: path.to_path_buf(),
-        }),
+        }
+        .into()),
         Ok(meta) if meta.is_dir() => Ok(()),
-        Ok(_) => Err(MoverError::RestoreTargetDir {
+        Ok(_) => Err(RestoreError::RestoreTargetDir {
             path: path.to_path_buf(),
             source: std::io::Error::new(
                 std::io::ErrorKind::NotADirectory,
                 "exists in the target but is not a directory",
             ),
-        }),
-        Err(source) => Err(MoverError::RestoreTargetDir {
+        }
+        .into()),
+        Err(source) => Err(RestoreError::RestoreTargetDir {
             path: path.to_path_buf(),
             source,
-        }),
+        }
+        .into()),
     }
 }
 

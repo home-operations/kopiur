@@ -13,9 +13,9 @@ fn a_quick_verify_that_covered_no_snapshot_is_a_terminal_failure_not_a_pass() {
     // guarantees it must keep are that it is TERMINAL (a retry cannot make
     // a missing snapshot appear) and that it NAMES the path, since "which
     // path?" is the whole diagnosis.
-    let err = MoverError::VerifyNoSnapshot {
+    let err = MoverError::from(VerifyError::VerifyNoSnapshot {
         source_path: "/pvc/data-b".into(),
-    };
+    });
     assert!(
         err.to_string().contains("/pvc/data-b"),
         "the message must name the derived path: {err}"

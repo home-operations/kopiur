@@ -200,10 +200,11 @@ fn failure_block_op_is_the_stable_kopia_op_label() {
 fn failure_block_from_non_kopia_mover_error_carries_no_op() {
     // Failures outside a kopia invocation have no op to record — the field
     // must stay absent (None serializes to nothing), never a bogus label.
-    use crate::error::MoverError;
-    let fb = FailureBlock::from(&MoverError::WorkSpecPathMissing);
+    use crate::error::{MoverError, SpecError};
+    let fb = FailureBlock::from(&MoverError::from(SpecError::WorkSpecPathMissing));
     assert_eq!(fb.op, None);
-    let body = StatusUpdate::failed_mover(&MoverError::WorkSpecPathMissing, ts()).as_patch_body();
+    let body = StatusUpdate::failed_mover(&MoverError::from(SpecError::WorkSpecPathMissing), ts())
+        .as_patch_body();
     assert!(body["status"]["failure"].get("op").is_none());
 }
 
@@ -221,8 +222,8 @@ fn failure_block_from_bootstrap_failed_keeps_class_and_retry_hint() {
 
 #[test]
 fn failure_block_from_environmental_mover_error_is_unknown_non_retryable() {
-    use crate::error::MoverError;
-    let fb = FailureBlock::from(&MoverError::WorkSpecPathMissing);
+    use crate::error::{MoverError, SpecError};
+    let fb = FailureBlock::from(&MoverError::from(SpecError::WorkSpecPathMissing));
     assert_eq!(fb.kopia_error_class, "Unknown");
     assert!(!fb.retry_recommended);
     assert!(fb.exit_code.is_none());
