@@ -4,7 +4,7 @@
 
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use super::{RawOutput, extract_json};
+use super::RawOutput;
 use crate::error::{KopiaError, KopiaErrorClass, tail_lines};
 use crate::model::{SnapshotCreateOutcome, SnapshotCreateResult};
 
@@ -92,4 +92,14 @@ pub(super) async fn drain_stderr_logged(
             }
         }
     }
+}
+
+/// Extract the JSON result from kopia stdout. kopia prints a single JSON object
+/// or array; progress goes to stderr. We find the first `{` or `[` and return
+/// the trimmed remainder, which is the JSON value. Returns `None` if stdout
+/// contains no `{`/`[`.
+pub(super) fn extract_json(stdout: &str) -> Option<&str> {
+    let trimmed = stdout.trim();
+    let start = trimmed.find(['{', '['])?;
+    Some(trimmed[start..].trim())
 }

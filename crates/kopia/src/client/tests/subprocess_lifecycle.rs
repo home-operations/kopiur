@@ -118,7 +118,7 @@ fn the_stdin_finalize_budget_is_never_unbounded() {
 /// `b`'s status.
 #[test]
 fn a_zero_byte_commit_is_classified_as_an_abort() {
-    use crate::client::{AbortReason, FedVerdict, classify_fed};
+    use crate::client::stdin::{AbortReason, FedVerdict, classify_fed};
 
     // Zero bytes reported as SUCCESS ⇒ abort, with its own named reason.
     match classify_fed(Ok(StdinOutcome::Commit { bytes: 0 })) {
@@ -165,7 +165,7 @@ fn a_zero_byte_commit_is_classified_as_an_abort() {
 /// deleted, the way the wedged-pod path does.
 #[test]
 fn both_stdin_abort_reasons_are_non_retryable() {
-    use crate::client::{FedVerdict, classify_fed};
+    use crate::client::stdin::{FedVerdict, classify_fed};
     for fed in [
         Ok(StdinOutcome::Commit { bytes: 0 }),
         Ok(StdinOutcome::Abort),

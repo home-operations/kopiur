@@ -1,5 +1,11 @@
 use super::*;
-use crate::error::KopiaErrorClass;
+#[allow(unused_imports)]
+use super::{
+    backend::*, connect::*, output::*, policy::*, process::*, replicate::*, restore::*, server::*,
+    snapshot::*, stdin::*,
+};
+use crate::error::{KopiaError, KopiaErrorClass};
+use crate::model::SnapshotCreateOutcome;
 
 mod backend_args;
 mod builder;
