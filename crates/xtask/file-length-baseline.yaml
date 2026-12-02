@@ -34,8 +34,7 @@ files:
   crates/api/src/validate/repository.rs: 2059
   crates/api/src/validate/snapshot.rs: 888
   crates/cli/src/cli.rs: 1236
-  crates/cli/src/cmd/browse/mod.rs: 682
-  crates/cli/src/cmd/logs.rs: 530
+  crates/cli/src/cmd/browse/mod.rs: 661
   crates/cli/src/cmd/migrate/mod.rs: 1033
   crates/controller/src/adoption.rs: 521
   crates/controller/src/cache.rs: 598
@@ -83,7 +82,7 @@ files:
   crates/e2e/src/world.rs: 691
   crates/kopia/src/client/mod.rs: 3228
   crates/kopia/src/error.rs: 564
-  crates/kopia/src/model.rs: 1071
+  crates/kopia/src/model.rs: 1012
   crates/migrate/src/kopia.rs: 1387
   crates/migrate/src/translate.rs: 504
   crates/migrate/src/volsync_types.rs: 518
@@ -98,17 +97,16 @@ files:
   crates/ops/src/browse/resolve.rs: 680
   crates/ops/src/browse/session.rs: 1014
   crates/ops/src/doctor.rs: 2934
-  crates/ops/src/error.rs: 672
+  crates/ops/src/error.rs: 632
   crates/ops/src/status.rs: 628
   crates/ui-model/src/views.rs: 1660
-  crates/ui/src/actions/mod.rs: 985
+  crates/ui/src/actions/mod.rs: 959
   crates/ui/src/api/graph.rs: 656
-  crates/ui/src/api/mod.rs: 622
-  crates/ui/src/api/problem.rs: 599
-  crates/ui/src/api/repositories.rs: 542
-  crates/ui/src/api/snapshots.rs: 1352
+  crates/ui/src/api/mod.rs: 537
+  crates/ui/src/api/repositories.rs: 533
+  crates/ui/src/api/snapshots.rs: 1339
   crates/ui/src/auth/identity.rs: 614
-  crates/ui/src/browse/mod.rs: 1318
+  crates/ui/src/browse/mod.rs: 1253
   crates/ui/src/cache/authz.rs: 579
   crates/ui/src/config.rs: 1263
   crates/ui/web/src/api/hooks.ts: 738
