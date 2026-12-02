@@ -55,12 +55,12 @@ files:
   crates/controller/src/io/repo.rs: 952
   crates/controller/src/io/staging.rs: 2139
   crates/controller/src/leader.rs: 821
-  crates/controller/src/maintenance/mod.rs: 1392
+  crates/controller/src/maintenance/mod.rs: 1343
   crates/controller/src/metrics.rs: 2393
   crates/controller/src/pool.rs: 927
-  crates/controller/src/replication_run.rs: 786
+  crates/controller/src/replication_run.rs: 783
   crates/controller/src/repo_seed.rs: 1153
-  crates/controller/src/repository_replication.rs: 1187
+  crates/controller/src/repository_replication.rs: 627
   crates/controller/src/restore/mod.rs: 7172
   crates/controller/src/restore/plan.rs: 3112
   crates/controller/src/server/mod.rs: 1201
@@ -69,11 +69,11 @@ files:
   crates/controller/src/snapshot/mod.rs: 6335
   crates/controller/src/snapshot/plan.rs: 1373
   crates/controller/src/snapshot_policy.rs: 2841
-  crates/controller/src/snapshot_replication.rs: 1876
-  crates/controller/src/snapshot_schedule.rs: 2798
+  crates/controller/src/snapshot_replication.rs: 1251
+  crates/controller/src/snapshot_schedule.rs: 2762
   crates/controller/src/startup.rs: 659
   crates/controller/src/sweep.rs: 1160
-  crates/controller/src/verification.rs: 1740
+  crates/controller/src/verification.rs: 1699
   crates/controller/src/watch.rs: 870
   crates/e2e/src/builders.rs: 1082
   crates/e2e/src/consts.rs: 864
@@ -112,7 +112,7 @@ files:
   crates/ui/web/src/components/actions/RestoreDialog.tsx: 593
   crates/ui/web/src/routes/browse.tsx: 501
   crates/ui/web/src/styles.css: 4922
-  crates/webhook/src/handlers.rs: 1541
+  crates/webhook/src/handlers.rs: 1527
   crates/xtask/src/docs.rs: 556
   crates/xtask/src/phases.rs: 1303
   crates/xtask/src/rbac.rs: 1117
