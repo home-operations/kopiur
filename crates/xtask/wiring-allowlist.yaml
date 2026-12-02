@@ -167,7 +167,7 @@ allow:
       choice. There is nothing for a reconciler to do with it.
   - path: SnapshotPolicy.spec.sources.acknowledgeLiveMutation
     reason: >-
-      Acknowledgment gate read only by validate/snapshot.rs, for backing up a
+      Acknowledgment gate read only by validate/snapshot/policy.rs, for backing up a
       writable live volume. Admission-time consent, no runtime behavior.
 
   # ==========================================================================
