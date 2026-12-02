@@ -338,3 +338,25 @@ async fn multi_repo_without_client_degrades_to_allow() {
     .await;
     assert_eq!(outcome.error, None, "no client must degrade to allow");
 }
+
+/// The ONE acknowledgement rule both identity guards share: the annotation's
+/// presence with any non-blank value acknowledges; blank or absent does not.
+#[test]
+fn acknowledged_is_presence_only() {
+    let with = |v: &str| -> BTreeMap<String, String> {
+        [
+            ("unrelated".to_string(), "true".to_string()),
+            (ALLOW_IDENTITY_CHANGE_ANNOTATION.to_string(), v.to_string()),
+        ]
+        .into()
+    };
+    for v in ["true", "yes", "false", "intentional"] {
+        assert!(acknowledged(Some(&with(v))), "{v:?} acknowledges");
+    }
+    for v in ["", "  "] {
+        assert!(!acknowledged(Some(&with(v))), "{v:?} does not acknowledge");
+    }
+    let absent: BTreeMap<String, String> = [("unrelated".to_string(), "true".to_string())].into();
+    assert!(!acknowledged(Some(&absent)));
+    assert!(!acknowledged(None));
+}

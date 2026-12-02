@@ -58,7 +58,11 @@ use crate::identity_collision::{RepoDefaults, repo_key};
 
 /// Whether the incoming object acknowledges an intentional re-identification via the
 /// [`ALLOW_IDENTITY_CHANGE_ANNOTATION`] (any non-empty value; presence-only).
-fn acknowledged(annotations: Option<&BTreeMap<String, String>>) -> bool {
+///
+/// The single definition of the acknowledgement semantics: the repository
+/// `identityDefaults` guard ([`crate::identity_repo_edit`]) calls this too, so
+/// neither guard can accept an ack the other rejects.
+pub(crate) fn acknowledged(annotations: Option<&BTreeMap<String, String>>) -> bool {
     annotations
         .and_then(|a| a.get(ALLOW_IDENTITY_CHANGE_ANNOTATION))
         .is_some_and(|v| !v.trim().is_empty())

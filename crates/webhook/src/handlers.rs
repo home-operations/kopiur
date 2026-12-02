@@ -115,6 +115,33 @@ fn raw_object(req: &AdmissionRequest<DynamicObject>) -> AdmissionResult<&Dynamic
     }
 }
 
+/// Decode `obj`'s typed spec `T` (see [`decode_spec`]), mapping a failure to
+/// [`AdmissionError::SpecDecode`] labelled with the admitted `kind`.
+fn decode_object_spec<T: serde::de::DeserializeOwned>(
+    obj: &DynamicObject,
+    kind: &'static str,
+) -> AdmissionResult<T> {
+    decode_spec(&obj.data).map_err(|source| AdmissionError::SpecDecode { kind, source })
+}
+
+/// The admitted object's name: `metadata.name`, else the request's `name`.
+fn object_name<'a>(req: &'a AdmissionRequest<DynamicObject>, obj: &'a DynamicObject) -> &'a str {
+    obj.metadata.name.as_deref().unwrap_or(req.name.as_str())
+}
+
+/// The admitted object's effective namespace: `metadata.namespace`, else the
+/// request's `namespace`, else `""` (cluster-scoped).
+fn object_namespace<'a>(
+    req: &'a AdmissionRequest<DynamicObject>,
+    obj: &'a DynamicObject,
+) -> &'a str {
+    obj.metadata
+        .namespace
+        .as_deref()
+        .or(req.namespace.as_deref())
+        .unwrap_or_default()
+}
+
 /// Deserialize `object.data["spec"]` into a typed spec `T`. A missing `spec`
 /// deserializes from `null`/`{}` so specs that are entirely optional (e.g. a
 /// discovered `Snapshot`) still decode.
@@ -227,11 +254,7 @@ async fn handle_snapshot_policy(
     client: Option<&Client>,
 ) -> AdmissionResult {
     let obj = raw_object(req)?;
-    let spec: SnapshotPolicySpec =
-        decode_spec(&obj.data).map_err(|source| AdmissionError::SpecDecode {
-            kind: "SnapshotPolicy",
-            source,
-        })?;
+    let spec: SnapshotPolicySpec = decode_object_spec(obj, "SnapshotPolicy")?;
 
     let mut errs = api::validate::validate_backup_config(&spec);
     // Admission-ONLY extras (see `api::validate::admission`): rules that tighten a
@@ -282,7 +305,7 @@ async fn handle_snapshot_policy(
     // snapshots into one kopia identity. The IO is best-effort (fails open), so a
     // transient list/get error never wedges an apply.
     if let Some(ns) = req.namespace.as_deref() {
-        let name = obj.metadata.name.as_deref().unwrap_or(req.name.as_str());
+        let name = object_name(req, obj);
         if let Some(collision) = crate::identity_collision::check_identity_collision(
             client,
             name,
@@ -311,11 +334,11 @@ async fn handle_snapshot_policy(
     // policy with history) ride the allowed response.
     if req.operation == Operation::Update
         && let (Some(old_spec), Some(old_status)) = (
-            decode_old_spec::<SnapshotPolicySpec>(req),
+            old_spec.as_ref(),
             decode_old_status::<api::snapshot_policy::SnapshotPolicyStatus>(req),
         )
     {
-        let name = obj.metadata.name.as_deref().unwrap_or(req.name.as_str());
+        let name = object_name(req, obj);
         let ns = req.namespace.as_deref().unwrap_or_default();
         let old_meta = req.old_object.as_ref().map(|o| &o.metadata);
         let outcome = crate::identity_fork::check_identity_fork(
@@ -325,7 +348,7 @@ async fn handle_snapshot_policy(
             &spec,
             obj.metadata.labels.as_ref(),
             obj.metadata.annotations.as_ref(),
-            &old_spec,
+            old_spec,
             &old_status,
             old_meta.and_then(|m| m.labels.as_ref()),
             old_meta.and_then(|m| m.annotations.as_ref()),
@@ -363,11 +386,7 @@ async fn handle_snapshot(
     client: Option<&Client>,
 ) -> AdmissionResult {
     let obj = raw_object(req)?;
-    let spec: SnapshotSpec =
-        decode_spec(&obj.data).map_err(|source| AdmissionError::SpecDecode {
-            kind: "Snapshot",
-            source,
-        })?;
+    let spec: SnapshotSpec = decode_object_spec(obj, "Snapshot")?;
 
     let origin = backup_origin(&obj.metadata, &obj.data);
 
@@ -432,9 +451,7 @@ async fn handle_snapshot(
         let ns = policy_ref
             .namespace
             .as_deref()
-            .or(obj.metadata.namespace.as_deref())
-            .or(req.namespace.as_deref())
-            .unwrap_or_default();
+            .unwrap_or(object_namespace(req, obj));
         let api: Api<kopiur_api::SnapshotPolicy> = Api::namespaced(client.clone(), ns);
         let policy = referent::fetch(&api, &policy_ref.name).await;
         if policy.is_missing() {
@@ -550,11 +567,7 @@ async fn handle_snapshot(
         && let Some(value) = config_label_stamp(
             origin,
             spec.policy_ref.as_ref(),
-            obj.metadata
-                .namespace
-                .as_deref()
-                .or(req.namespace.as_deref())
-                .unwrap_or_default(),
+            object_namespace(req, obj),
             obj.metadata.labels.as_ref(),
         )
     {
@@ -713,12 +726,7 @@ fn handle_snapshot_schedule(
     resp: AdmissionResponse,
 ) -> AdmissionResult {
     let obj = raw_object(req)?;
-    let data = &obj.data;
-    let spec: SnapshotScheduleSpec =
-        decode_spec(data).map_err(|source| AdmissionError::SpecDecode {
-            kind: "SnapshotSchedule",
-            source,
-        })?;
+    let spec: SnapshotScheduleSpec = decode_object_spec(obj, "SnapshotSchedule")?;
 
     let mut errs = api::validate::validate_backup_schedule(&spec);
     // Admission-only: the jitter 24h cap and the non-negative
@@ -760,11 +768,7 @@ async fn handle_restore(
     client: Option<&Client>,
 ) -> AdmissionResult {
     let obj = raw_object(req)?;
-    let spec: RestoreSpec =
-        decode_spec(&obj.data).map_err(|source| AdmissionError::SpecDecode {
-            kind: "Restore",
-            source,
-        })?;
+    let spec: RestoreSpec = decode_object_spec(obj, "Restore")?;
 
     let mut errs = api::validate::validate_restore_spec(&spec);
     errs.extend(api::validate::validate_cache_legacy_budgets_for(
@@ -801,12 +805,7 @@ async fn handle_restore(
         && let api::restore::RestoreSource::FromPolicy(fp) = &spec.source
         && let Some(client) = client
     {
-        let restore_ns = obj
-            .metadata
-            .namespace
-            .as_deref()
-            .or(req.namespace.as_deref())
-            .unwrap_or_default();
+        let restore_ns = object_namespace(req, obj);
         let policy_ns = fp.namespace.as_deref().unwrap_or(restore_ns);
         let policies: Api<kopiur_api::SnapshotPolicy> = Api::namespaced(client.clone(), policy_ns);
         let policy = referent::fetch(&policies, &fp.name).await;
@@ -869,11 +868,7 @@ async fn handle_maintenance(
     client: Option<&Client>,
 ) -> AdmissionResult {
     let obj = raw_object(req)?;
-    let spec: MaintenanceSpec =
-        decode_spec(&obj.data).map_err(|source| AdmissionError::SpecDecode {
-            kind: "Maintenance",
-            source,
-        })?;
+    let spec: MaintenanceSpec = decode_object_spec(obj, "Maintenance")?;
 
     let mut errs = api::validate::validate_maintenance(&spec);
     // Admission-only: the quick/full jitter windows, which the shared aggregate has
@@ -996,11 +991,7 @@ async fn handle_repository_replication(
     client: Option<&Client>,
 ) -> AdmissionResult {
     let obj = raw_object(req)?;
-    let spec: RepositoryReplicationSpec =
-        decode_spec(&obj.data).map_err(|source| AdmissionError::SpecDecode {
-            kind: "RepositoryReplication",
-            source,
-        })?;
+    let spec: RepositoryReplicationSpec = decode_object_spec(obj, "RepositoryReplication")?;
 
     let mut errs = api::validate::validate_repository_replication(&spec);
     // Admission-only: the schedule jitter, never validated by the shared aggregate.
@@ -1088,11 +1079,7 @@ async fn handle_snapshot_replication(
     client: Option<&Client>,
 ) -> AdmissionResult {
     let obj = raw_object(req)?;
-    let spec: SnapshotReplicationSpec =
-        decode_spec(&obj.data).map_err(|source| AdmissionError::SpecDecode {
-            kind: "SnapshotReplication",
-            source,
-        })?;
+    let spec: SnapshotReplicationSpec = decode_object_spec(obj, "SnapshotReplication")?;
 
     let mut errs = api::validate::validate_snapshot_replication(&spec);
     // Admission-only: the jitter 24h cap (the parse half is already shared).
@@ -1365,11 +1352,7 @@ async fn handle_cluster_repository(
     client: Option<&Client>,
 ) -> AdmissionResult {
     let obj = raw_object(req)?;
-    let spec: ClusterRepositorySpec =
-        decode_spec(&obj.data).map_err(|source| AdmissionError::SpecDecode {
-            kind: "ClusterRepository",
-            source,
-        })?;
+    let spec: ClusterRepositorySpec = decode_object_spec(obj, "ClusterRepository")?;
 
     // Decode the old spec once (UPDATE only) — reused by both the create-time
     // immutability check and the identityDefaults edit guard below.
@@ -1403,7 +1386,7 @@ async fn handle_cluster_repository(
     if let Err(e) = api::validate::validate_seed_not_self(
         spec.seed.as_ref(),
         RepositoryKind::ClusterRepository,
-        obj.metadata.name.as_deref().unwrap_or(req.name.as_str()),
+        object_name(req, obj),
         "",
     ) {
         errs.push(e);
@@ -1425,35 +1408,18 @@ async fn handle_cluster_repository(
     // design). Degrades to allow when there is no client or the consumer LIST
     // fails (fail-open, same posture as the fork/collision guards).
     if let Some(old) = &old_spec {
-        let name = obj.metadata.name.as_deref().unwrap_or(req.name.as_str());
-        let self_key = crate::identity_collision::repo_key(
-            &RepositoryRef {
-                kind: RepositoryKind::ClusterRepository,
-                name: name.to_string(),
-                namespace: None,
-            },
-            "",
+        warnings.extend(
+            crate::identity_repo_edit::guard_repository_identity_edit(
+                client,
+                RepositoryKind::ClusterRepository,
+                object_name(req, obj),
+                "",
+                old.identity_defaults.as_ref(),
+                spec.identity_defaults.as_ref(),
+                obj.metadata.annotations.as_ref(),
+            )
+            .await?,
         );
-        let outcome = crate::identity_repo_edit::check_repository_identity_change(
-            client,
-            &self_key,
-            old.identity_defaults.as_ref(),
-            spec.identity_defaults.as_ref(),
-            obj.metadata.annotations.as_ref(),
-        )
-        .await;
-        if let Some(err) = outcome.error {
-            return Err(AdmissionError::Invalid(vec![err]));
-        }
-        if !outcome.consumers.is_empty() {
-            // Allowed only because it was acknowledged (see
-            // `check_repository_identity_change`): non-empty consumers with no
-            // error implies the ack annotation was present.
-            warnings.push(format!(
-                "identityDefaults change acknowledged: this re-identifies {}",
-                api::error::describe_identity_change_consumers(&outcome.consumers)
-            ));
-        }
     }
 
     Ok(with_warnings(resp, warnings))
@@ -1467,11 +1433,7 @@ async fn handle_repository(
     client: Option<&Client>,
 ) -> AdmissionResult {
     let obj = raw_object(req)?;
-    let spec: RepositorySpec =
-        decode_spec(&obj.data).map_err(|source| AdmissionError::SpecDecode {
-            kind: "Repository",
-            source,
-        })?;
+    let spec: RepositorySpec = decode_object_spec(obj, "Repository")?;
 
     // Decode the old spec once (UPDATE only) — reused by both the create-time
     // immutability check and the identityDefaults edit guard below.
@@ -1494,12 +1456,7 @@ async fn handle_repository(
     // via namespace-local `envFrom`, and a migrate seed must not name this very
     // Repository. Everything else about `spec.seed` is already covered by
     // `validate_repository` above.
-    let repo_namespace = obj
-        .metadata
-        .namespace
-        .as_deref()
-        .or(req.namespace.as_deref())
-        .unwrap_or_default();
+    let repo_namespace = object_namespace(req, obj);
     if let Err(e) =
         api::validate::validate_seed_secret_namespace(spec.seed.as_ref(), repo_namespace)
     {
@@ -1508,7 +1465,7 @@ async fn handle_repository(
     if let Err(e) = api::validate::validate_seed_not_self(
         spec.seed.as_ref(),
         RepositoryKind::Repository,
-        obj.metadata.name.as_deref().unwrap_or(req.name.as_str()),
+        object_name(req, obj),
         repo_namespace,
     ) {
         errs.push(e);
@@ -1550,38 +1507,18 @@ async fn handle_repository(
     // same posture as the fork/collision guards (see
     // `identity_repo_edit::affected_consumers`'s doc).
     if let Some(old) = &old_spec {
-        let name = obj.metadata.name.as_deref().unwrap_or(req.name.as_str());
-        let namespace = obj
-            .metadata
-            .namespace
-            .as_deref()
-            .or(req.namespace.as_deref())
-            .unwrap_or_default();
-        let self_key = crate::identity_collision::repo_key(
-            &RepositoryRef {
-                kind: RepositoryKind::Repository,
-                name: name.to_string(),
-                namespace: None,
-            },
-            namespace,
+        warnings.extend(
+            crate::identity_repo_edit::guard_repository_identity_edit(
+                client,
+                RepositoryKind::Repository,
+                object_name(req, obj),
+                repo_namespace,
+                old.identity_defaults.as_ref(),
+                spec.identity_defaults.as_ref(),
+                obj.metadata.annotations.as_ref(),
+            )
+            .await?,
         );
-        let outcome = crate::identity_repo_edit::check_repository_identity_change(
-            client,
-            &self_key,
-            old.identity_defaults.as_ref(),
-            spec.identity_defaults.as_ref(),
-            obj.metadata.annotations.as_ref(),
-        )
-        .await;
-        if let Some(err) = outcome.error {
-            return Err(AdmissionError::Invalid(vec![err]));
-        }
-        if !outcome.consumers.is_empty() {
-            warnings.push(format!(
-                "identityDefaults change acknowledged: this re-identifies {}",
-                api::error::describe_identity_change_consumers(&outcome.consumers)
-            ));
-        }
     }
 
     Ok(with_warnings(resp, warnings))

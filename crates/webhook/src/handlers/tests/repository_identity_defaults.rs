@@ -307,3 +307,26 @@ async fn repository_identity_defaults_change_without_client_degrades_to_allow() 
         resp.result.message
     );
 }
+
+/// The shared `decode_object_spec` prologue keeps the admitted kind in the
+/// `SpecDecode` denial, so the user learns WHICH kind failed to decode.
+#[tokio::test]
+async fn spec_decode_error_names_kind() {
+    let cases = [
+        ("Repository", json!({ "backend": "not-an-object" })),
+        ("ClusterRepository", json!({ "backend": "not-an-object" })),
+        ("SnapshotPolicy", json!({ "sources": "not-a-list" })),
+    ];
+    for (kind, spec) in cases {
+        let req = admission_request(kind, spec);
+        let resp = dispatch(&req, None).await;
+        assert!(!resp.allowed, "{kind}: an undecodable spec must be denied");
+        assert!(
+            resp.result
+                .message
+                .contains(&format!("failed to decode {kind} spec")),
+            "{kind}: {}",
+            resp.result.message
+        );
+    }
+}

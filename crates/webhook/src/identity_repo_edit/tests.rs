@@ -1,4 +1,5 @@
 use super::*;
+use api::consts::ALLOW_IDENTITY_CHANGE_ANNOTATION;
 
 #[test]
 fn acknowledged_requires_non_empty_value() {
@@ -157,4 +158,94 @@ async fn affected_consumers_lists_cluster_wide() {
         !path.contains("/namespaces/"),
         "expected a cluster-wide LIST for a ClusterRepository, got {path:?}"
     );
+}
+
+/// A LIST body with one consumer `billing/pg` (with history) of `repository`.
+fn one_consumer_list(repository: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({ "items": [{
+        "metadata": { "name": "pg", "namespace": "billing" },
+        "spec": { "repository": repository, "sources": [ { "pvc": { "name": "data" } } ] },
+        "status": { "lastSuccessfulSnapshot": "2026-06-19T00:00:00Z" }
+    }] })
+}
+
+#[tokio::test]
+async fn guard_repository_identity_edit_warns_on_ack_and_denies_without() {
+    let old = IdentityDefaults {
+        cluster: Some("east".into()),
+        ..Default::default()
+    };
+    let new = IdentityDefaults {
+        cluster: Some("west".into()),
+        ..Default::default()
+    };
+    let ack: BTreeMap<String, String> = [(
+        ALLOW_IDENTITY_CHANGE_ANNOTATION.to_string(),
+        "true".to_string(),
+    )]
+    .into();
+    // (kind, name, own namespace, how the consumer names it)
+    let cases = [
+        (
+            RepositoryKind::ClusterRepository,
+            "shared",
+            "",
+            serde_json::json!({ "kind": "ClusterRepository", "name": "shared" }),
+        ),
+        (
+            RepositoryKind::Repository,
+            "nas",
+            "billing",
+            serde_json::json!({ "kind": "Repository", "name": "nas" }),
+        ),
+    ];
+    for (kind, name, namespace, repository) in cases {
+        let client = kopiur_testkit::json_client(one_consumer_list(repository), "test-ns");
+        let warning = guard_repository_identity_edit(
+            Some(&client),
+            kind,
+            name,
+            namespace,
+            Some(&old),
+            Some(&new),
+            Some(&ack),
+        )
+        .await
+        .expect("an acknowledged edit is admitted")
+        .expect("an acknowledged edit with consumers warns");
+        assert!(
+            warning.starts_with("identityDefaults change acknowledged: this re-identifies "),
+            "{warning}"
+        );
+        assert!(warning.contains("billing/pg"), "{warning}");
+
+        let denied = guard_repository_identity_edit(
+            Some(&client),
+            kind,
+            name,
+            namespace,
+            Some(&old),
+            Some(&new),
+            None,
+        )
+        .await;
+        match denied {
+            Err(AdmissionError::Invalid(errs)) => assert_eq!(errs.len(), 1, "{errs:?}"),
+            other => panic!("{kind:?}: expected an Invalid denial, got {other:?}"),
+        }
+
+        // An unchanged identityDefaults is silent either way.
+        let silent = guard_repository_identity_edit(
+            Some(&client),
+            kind,
+            name,
+            namespace,
+            Some(&old),
+            Some(&old),
+            None,
+        )
+        .await
+        .expect("no change is admitted");
+        assert_eq!(silent, None);
+    }
 }
