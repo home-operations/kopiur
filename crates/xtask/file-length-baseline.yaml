@@ -36,7 +36,6 @@ files:
   crates/cli/src/cli.rs: 1236
   crates/cli/src/cmd/browse/mod.rs: 658
   crates/cli/src/cmd/migrate/mod.rs: 1033
-  crates/controller/src/adoption.rs: 521
   crates/controller/src/cache.rs: 598
   crates/controller/src/cache_sweep.rs: 795
   crates/controller/src/cluster_repository.rs: 536
@@ -51,9 +50,7 @@ files:
   crates/controller/src/repository_replication.rs: 610
   crates/controller/src/server/mod.rs: 1194
   crates/controller/src/snapshot/mod.rs: 6325
-  crates/controller/src/snapshot_policy.rs: 2837
   crates/controller/src/snapshot_replication.rs: 1213
-  crates/controller/src/snapshot_schedule.rs: 2754
   crates/controller/src/startup.rs: 638
   crates/controller/src/sweep.rs: 1160
   crates/controller/src/verification.rs: 1675
