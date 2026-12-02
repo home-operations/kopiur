@@ -23,7 +23,7 @@ use crate::io;
 
 /// Requeue after a controller-stamped terminal failure whose Job was deleted
 /// and whose stage was reaped (or is being retried via [`with_stage_retry`]).
-const ABORTED_RUN_REQUEUE: Duration = Duration::from_secs(120);
+pub(super) const ABORTED_RUN_REQUEUE: Duration = Duration::from_secs(120);
 
 /// Requeue while a terminal run's Job is still Active: the owned-Job watch
 /// re-triggers on Complete, this is the backstop for a missed event.

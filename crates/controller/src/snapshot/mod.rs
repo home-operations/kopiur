@@ -724,7 +724,7 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
                 // staging objects. No-op for Direct.
                 let stage = cleanup_stage_if_any(&pinned_stage, io::DetachGate::Enforce).await?;
                 return Ok(with_stage_retry(
-                    Action::requeue(Duration::from_secs(120)),
+                    Action::requeue(stage_cleanup::ABORTED_RUN_REQUEUE),
                     stage,
                 ));
             }
@@ -1807,10 +1807,24 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
             // on the same cadence the error path used, and leave `Warning` to the
             // deadline: `StagingOutcome::Failed` below.
             if changed {
-                let event = staging_wait_event(reason, &msg);
-                if let Err(e) = ctx.recorder.publish(&event, &io::event_ref(backup)).await {
-                    tracing::warn!(error = %e, reason, "failed to publish staging-wait event");
-                }
+                // The pure `staging_wait_event` pins the shape; the shared
+                // best-effort primitive publishes it.
+                let Event {
+                    type_,
+                    reason,
+                    action,
+                    note,
+                    ..
+                } = staging_wait_event(reason, &msg);
+                io::publish_event(
+                    &ctx.recorder,
+                    &io::event_ref(backup),
+                    type_,
+                    &reason,
+                    &action,
+                    note.unwrap_or_default(),
+                )
+                .await;
             }
             return Ok(Action::requeue(staging_wait_requeue(&namespace, &name)));
         }

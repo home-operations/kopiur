@@ -220,7 +220,7 @@ fn resolve_origin_unrecognized_label_is_none_never_manual() {
 // --- needs_terminal_pin: shared idempotence gate for the Discovered/Adopted
 // steady-state pin arms (M5) -------------------------------------------------
 //
-// `reconcile_inner`'s `pin_discovered_row`/`pin_adopted_row` are thin async IO
+// `reconcile_inner`'s `pin_discovered_row`/`pin_catalog_row` are thin async IO
 // wrappers around a `snapshot_ready_status` patch; the one piece of actual
 // decision logic they contain — whether a patch is needed at all this pass —
 // is this pure predicate, extracted so the "only pin when unset/divergent,
@@ -254,7 +254,7 @@ fn needs_terminal_pin_true_when_phase_diverges_from_target() {
 
 #[test]
 fn needs_terminal_pin_false_once_converged() {
-    // The idempotence both `pin_discovered_row` and `pin_adopted_row` rely on:
+    // The idempotence both `pin_discovered_row` and `pin_catalog_row` rely on:
     // once the observed phase matches the arm's own target, no further patch.
     assert!(!super::plan::needs_terminal_pin(
         Some(&SnapshotPhase::Discovered),
@@ -272,7 +272,7 @@ fn adopted_row_has_provenance_gates_the_succeeded_pin() {
     use kopiur_api::snapshot::{SnapshotInfo, SnapshotStatus};
     // I1: a user-applied BARE `origin: adopted` label with NO `status.snapshot`
     // resolves `Adopted` (label fallback) but carries NO controller-written
-    // provenance — `pin_adopted_row` must NOT pin it `Succeeded`. A phantom
+    // provenance — `pin_catalog_row` must NOT pin it `Succeeded`. A phantom
     // Succeeded row would enter GFS retention (displacing a real snapshot) and set
     // `has_history` (suppressing a recreated policy's scan). On HEAD
     // `pin_adopted_row` pinned ANY Adopted-resolving row.

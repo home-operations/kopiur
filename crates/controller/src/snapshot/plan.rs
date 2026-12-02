@@ -1045,7 +1045,7 @@ pub(super) fn should_run_pool_gate(phase: Option<&SnapshotPhase>) -> bool {
 }
 
 /// Whether a terminal steady-state pin arm (`pin_discovered_row`/
-/// `pin_adopted_row` in [`super`]) needs to patch status this reconcile: the
+/// `pin_catalog_row` in [`super`]) needs to patch status this reconcile: the
 /// observed phase hasn't already converged to the arm's `target` (`Discovered`
 /// for a discovered row, `Succeeded` for an adopted one). Pure + shared, so the
 /// "only pin when unset/divergent" idempotence both arms rely on — never
@@ -1057,7 +1057,7 @@ pub(super) fn needs_terminal_pin(observed: Option<&SnapshotPhase>, target: &Snap
 
 /// Whether an `Adopted`-resolving row carries CONTROLLER-WRITTEN provenance —
 /// `status.snapshot`, the kopia id `adopt_one`'s create→status-patch flow records.
-/// [`super::pin_adopted_row`] pins `phase: Succeeded` ONLY when this holds: a
+/// [`super::pin_catalog_row`] pins `phase: Succeeded` ONLY when this holds: a
 /// user-applied BARE `origin: adopted` label (which `resolve_origin` still resolves
 /// to `Adopted` via its label fallback) has no `status.snapshot`, and pinning it
 /// would mint a phantom `Succeeded` row that enters GFS retention and sets
