@@ -1,5 +1,8 @@
 use super::*;
-use kopiur_api::maintenance::{MaintenanceStatus, ObservedIndexBlobs};
+use kopiur_api::common::RepositoryRef;
+use kopiur_api::maintenance::{
+    MaintenanceSpec, MaintenanceStatus, ObservedIndexBlobs, Ownership, default_maintenance_schedule,
+};
 
 /// A `Maintenance` referencing `(kind, name[, namespace])`, optionally
 /// carrying a post-run index-blob recount.
