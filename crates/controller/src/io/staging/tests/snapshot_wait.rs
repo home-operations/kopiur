@@ -131,12 +131,15 @@ fn missing_creation_timestamp_is_not_expired() {
 }
 
 #[test]
-fn fmt_go_duration_echoes_crd_grammar() {
+fn staging_waited_duration_echoes_crd_grammar() {
+    // Staging messages render through the shared `kopiur_api::render_go_duration`
+    // (formerly a private `fmt_go_duration` copy).
     let d = std::time::Duration::from_secs;
-    assert_eq!(fmt_go_duration(d(600)), "10m");
-    assert_eq!(fmt_go_duration(d(3600)), "1h");
-    assert_eq!(fmt_go_duration(d(90)), "90s");
-    assert_eq!(fmt_go_duration(d(0)), "0s");
+    let fmt = kopiur_api::render_go_duration;
+    assert_eq!(fmt(d(600)), "10m");
+    assert_eq!(fmt(d(3600)), "1h");
+    assert_eq!(fmt(d(90)), "90s");
+    assert_eq!(fmt(d(0)), "0s");
 }
 
 // --- build_volume_snapshot wire shape ---
@@ -151,4 +154,70 @@ fn volume_snapshot_has_source_and_class() {
     let owner = k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference::default();
     let vs2 = build_volume_snapshot("db-snap", "ns", "db", None, owner);
     assert!(vs2.data["spec"].get("volumeSnapshotClassName").is_none());
+}
+
+// --- shared staging scaffold: deadline + suffix + CSI status reader ---------
+
+#[test]
+fn deadline_suffix_formats_rfc3339_and_indefinite() {
+    let d = chrono::DateTime::parse_from_rfc3339("2026-08-05T02:10:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    assert_eq!(
+        deadline_suffix(Some(d), "if still not ready"),
+        "; staging fails at 2026-08-05T02:10:00Z if still not ready"
+    );
+    assert_eq!(
+        deadline_suffix(None, "if still unbound"),
+        "; waiting indefinitely (spec.staging.timeout: 0)"
+    );
+}
+
+#[test]
+fn staging_deadline_missing_created_at_never_expires() {
+    let created = chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+    let ten_min = std::time::Duration::from_secs(600);
+    assert_eq!(
+        staging_deadline(Some(ten_min), Some(created)),
+        Some(created + chrono::Duration::seconds(600))
+    );
+    assert_eq!(staging_deadline(Some(ten_min), None), None);
+    assert_eq!(staging_deadline(None, Some(created)), None);
+    // A timeout too large for chrono degrades to indefinite, never a panic.
+    assert_eq!(
+        staging_deadline(Some(std::time::Duration::MAX), Some(created)),
+        None
+    );
+}
+
+#[test]
+fn csi_snapshot_status_reads_ready_error_and_creation() {
+    let obj: DynamicObject = serde_json::from_value(serde_json::json!({
+        "apiVersion": "snapshot.storage.k8s.io/v1",
+        "kind": "VolumeSnapshot",
+        "metadata": { "name": "s", "creationTimestamp": "2026-08-05T02:00:00Z" },
+        "status": { "readyToUse": true, "error": { "message": "boom" } },
+    }))
+    .unwrap();
+    let st = csi_snapshot_status(&obj);
+    assert!(st.ready);
+    assert_eq!(st.error.as_deref(), Some("boom"));
+    assert_eq!(
+        st.created_at,
+        chrono::DateTime::from_timestamp(1_785_895_200, 0)
+    );
+    let bare: DynamicObject = serde_json::from_value(serde_json::json!({
+        "apiVersion": "snapshot.storage.k8s.io/v1",
+        "kind": "VolumeSnapshot",
+        "metadata": { "name": "s" },
+    }))
+    .unwrap();
+    assert_eq!(
+        csi_snapshot_status(&bare),
+        CsiSnapshotStatus {
+            ready: false,
+            error: None,
+            created_at: None
+        }
+    );
 }

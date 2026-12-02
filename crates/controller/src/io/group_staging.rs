@@ -54,6 +54,9 @@ use kopiur_api::{Snapshot, SnapshotPhase};
 
 use super::apply::apply;
 use super::child_labels;
+use super::staging::{
+    CsiSnapshotStatus, csi_snapshot_status, deadline_suffix, list_csi_classes, staging_deadline,
+};
 use crate::error::Result;
 
 /// The `groupsnapshot.storage.k8s.io` API group.
@@ -100,15 +103,6 @@ fn vgs_api(client: &kube::Client, ns: &str) -> Api<DynamicObject> {
 // ---------------------------------------------------------------------------
 // Pure builders
 // ---------------------------------------------------------------------------
-
-/// The shared `VolumeGroupSnapshot` name for one expansion.
-///
-/// Derived from the per-invocation base name (the slot stamp), NOT from any one
-/// member: every member must compute the identical name without talking to its
-/// siblings, which is what makes the racing creates converge.
-pub fn group_name(base: &str) -> String {
-    super::staging::staged_child_name(base, "grp")
-}
 
 /// Build the shared `VolumeGroupSnapshot`.
 ///
@@ -209,25 +203,16 @@ pub fn vgs_wait_outcome(
     if obs.ready {
         return VgsWait::Ready;
     }
-    let deadline = match (timeout, obs.created_at) {
-        (Some(t), Some(created)) => chrono::Duration::from_std(t).ok().map(|d| created + d),
-        _ => None,
-    };
+    let deadline = staging_deadline(timeout, obs.created_at);
     if !deadline.is_some_and(|d| now >= d) {
         let mut msg = format!("waiting for VolumeGroupSnapshot `{ns}/{name}` to become readyToUse");
         if let Some(err) = &obs.error {
             msg.push_str(&format!("; last error (retried automatically): {err}"));
         }
-        match deadline {
-            Some(d) => msg.push_str(&format!(
-                "; staging fails at {} if still not ready",
-                d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-            )),
-            None => msg.push_str("; waiting indefinitely (spec.staging.timeout: 0)"),
-        }
+        msg.push_str(&deadline_suffix(deadline, "if still not ready"));
         return VgsWait::Waiting(msg);
     }
-    let waited = super::staging::fmt_go_duration_pub(timeout.expect("expired implies a timeout"));
+    let waited = kopiur_api::render_go_duration(timeout.expect("expired implies a timeout"));
     match &obs.error {
         Some(err) => VgsWait::Failed {
             reason: crate::consts::REASON_VGS_FAILED,
@@ -279,23 +264,14 @@ pub fn member_wait_outcome(
     timeout: Option<std::time::Duration>,
     now: chrono::DateTime<chrono::Utc>,
 ) -> GroupStage {
-    let deadline = match (timeout, obs.created_at) {
-        (Some(t), Some(created)) => chrono::Duration::from_std(t).ok().map(|d| created + d),
-        _ => None,
-    };
+    let deadline = staging_deadline(timeout, obs.created_at);
     if !deadline.is_some_and(|d| now >= d) {
         let mut msg = format!(
             "VolumeGroupSnapshot `{ns}/{name}` is readyToUse, but the member snapshot for PVC \
              `{pvc_namespace}/{pvc_name}` is not visible yet (members appear asynchronously); \
              waiting"
         );
-        match deadline {
-            Some(d) => msg.push_str(&format!(
-                "; staging fails at {} if it never appears",
-                d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-            )),
-            None => msg.push_str("; waiting indefinitely (spec.staging.timeout: 0)"),
-        }
+        msg.push_str(&deadline_suffix(deadline, "if it never appears"));
         return GroupStage::Waiting {
             reason: crate::consts::GROUP_STAGING_WAITING_REASON,
             message: msg,
@@ -323,22 +299,15 @@ pub async fn read_group(
     let Some(obj) = vgs_api(client, ns).get_opt(name).await? else {
         return Ok(None);
     };
-    let status = obj.data.get("status");
+    let CsiSnapshotStatus {
+        ready,
+        error,
+        created_at,
+    } = csi_snapshot_status(&obj);
     Ok(Some(VgsObservation {
-        ready: status
-            .and_then(|s| s.get("readyToUse"))
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false),
-        error: status
-            .and_then(|s| s.get("error"))
-            .and_then(|e| e.get("message"))
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_string),
-        created_at: obj
-            .metadata
-            .creation_timestamp
-            .as_ref()
-            .and_then(|t| chrono::DateTime::from_timestamp(t.0.as_second(), 0)),
+        ready,
+        error,
+        created_at,
     }))
 }
 
@@ -813,30 +782,12 @@ pub const DEFAULT_GROUP_CLASS_ANNOTATION: &str =
 pub async fn list_group_classes(
     client: &kube::Client,
 ) -> Result<Option<Vec<super::staging::ClassInfo>>> {
-    let api: Api<DynamicObject> = Api::all_with(client.clone(), &volume_group_snapshot_class_ar());
-    match api.list(&ListParams::default()).await {
-        Ok(list) => Ok(Some(
-            list.items
-                .into_iter()
-                .map(|o| super::staging::ClassInfo {
-                    driver: o
-                        .data
-                        .get("driver")
-                        .and_then(|d| d.as_str())
-                        .unwrap_or_default()
-                        .to_string(),
-                    is_default: o
-                        .annotations()
-                        .get(DEFAULT_GROUP_CLASS_ANNOTATION)
-                        .map(|v| v == "true")
-                        .unwrap_or(false),
-                    name: o.name_any(),
-                })
-                .collect(),
-        )),
-        Err(kube::Error::Api(e)) if e.code == 404 => Ok(None),
-        Err(e) => Err(e.into()),
-    }
+    list_csi_classes(
+        client,
+        &volume_group_snapshot_class_ar(),
+        DEFAULT_GROUP_CLASS_ANNOTATION,
+    )
+    .await
 }
 
 /// Drive the shared capture for one member: resolve the class, converge the

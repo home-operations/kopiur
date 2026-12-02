@@ -82,21 +82,10 @@ where
         Ok(result) => result,
         Err(_) => Err(OpsError::WaitTimeout {
             what,
-            after: humanize(timeout),
+            // `90s` / `30m` / `2h`: the grammar the CRD duration fields use.
+            after: kopiur_api::render_go_duration(timeout),
             hint,
         }),
-    }
-}
-
-/// Render a timeout duration for the error message (`90s`, `30m`, `2h`).
-fn humanize(d: Duration) -> String {
-    let secs = d.as_secs();
-    if secs.is_multiple_of(3600) && secs >= 3600 {
-        format!("{}h", secs / 3600)
-    } else if secs.is_multiple_of(60) && secs >= 60 {
-        format!("{}m", secs / 60)
-    } else {
-        format!("{secs}s")
     }
 }
 

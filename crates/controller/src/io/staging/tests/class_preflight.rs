@@ -119,3 +119,34 @@ fn no_class_for_driver_message_has_default_pointer() {
     assert!(msg.contains(DEFAULT_CLASS_ANNOTATION));
     assert!(msg.contains("copyMethod defaulted to Snapshot as of this release"));
 }
+
+// --- class_info_from: the one CSI class reader (VS + VGS classes) ----------
+
+#[test]
+fn class_info_from_reads_driver_and_strict_default_annotation() {
+    let class = |annotation: Option<&str>| -> DynamicObject {
+        let mut meta = serde_json::json!({ "name": "c" });
+        if let Some(v) = annotation {
+            meta["annotations"] = serde_json::json!({ DEFAULT_CLASS_ANNOTATION: v });
+        }
+        serde_json::from_value(serde_json::json!({
+            "apiVersion": "snapshot.storage.k8s.io/v1",
+            "kind": "VolumeSnapshotClass",
+            "metadata": meta,
+            "driver": "rbd.csi.ceph.com",
+        }))
+        .unwrap()
+    };
+    let info = class_info_from(&class(Some("true")), DEFAULT_CLASS_ANNOTATION);
+    assert_eq!(info.name, "c");
+    assert_eq!(info.driver, "rbd.csi.ceph.com");
+    assert!(info.is_default);
+    for other in [Some("True"), Some("yes"), Some(""), None] {
+        assert!(
+            !class_info_from(&class(other), DEFAULT_CLASS_ANNOTATION).is_default,
+            "{other:?}"
+        );
+    }
+    // The annotation key is the caller's: a group class reads its own key.
+    assert!(!class_info_from(&class(Some("true")), "other/is-default-class").is_default);
+}

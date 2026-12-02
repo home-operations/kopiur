@@ -43,6 +43,13 @@ use super::child_labels;
 use super::detach::{DetachGate, DetachWait};
 use crate::error::{Error, Result};
 
+mod csi;
+#[cfg(test)]
+use csi::class_info_from;
+pub(crate) use csi::{
+    CsiSnapshotStatus, csi_snapshot_status, deadline_suffix, list_csi_classes, staging_deadline,
+};
+
 /// The `snapshot.storage.k8s.io` API group.
 pub const SNAPSHOT_GROUP: &str = "snapshot.storage.k8s.io";
 /// The well-known annotation marking the default `VolumeSnapshotClass` for a driver.
@@ -99,12 +106,6 @@ pub(crate) fn volume_snapshot_ar_pub() -> ApiResource {
 /// [`volume_snapshot_content_ar`] for the group-staging module.
 pub(crate) fn volume_snapshot_content_ar_pub() -> ApiResource {
     volume_snapshot_content_ar()
-}
-
-/// [`fmt_go_duration`] for the group-staging module, which renders the same
-/// deadline grammar.
-pub(crate) fn fmt_go_duration_pub(d: std::time::Duration) -> String {
-    fmt_go_duration(d)
 }
 
 pub(super) fn volume_snapshot_api(client: &kube::Client, ns: &str) -> Api<DynamicObject> {
@@ -862,31 +863,12 @@ fn with_staged_class(staging: Option<&StagingSpec>, class: String) -> StagingSpe
 /// resource"). Distinguishing absence from a transient error lets the caller emit the
 /// precise `SnapshotStackMissing` guidance.
 pub async fn list_snapshot_classes(client: &kube::Client) -> Result<Option<Vec<ClassInfo>>> {
-    let api: Api<DynamicObject> = Api::all_with(client.clone(), &volume_snapshot_class_ar());
-    match api.list(&ListParams::default()).await {
-        Ok(list) => Ok(Some(
-            list.items
-                .into_iter()
-                .map(|o| ClassInfo {
-                    driver: o
-                        .data
-                        .get("driver")
-                        .and_then(|d| d.as_str())
-                        .unwrap_or_default()
-                        .to_string(),
-                    is_default: o
-                        .annotations()
-                        .get(DEFAULT_CLASS_ANNOTATION)
-                        .map(|v| v == "true")
-                        .unwrap_or(false),
-                    name: o.name_any(),
-                })
-                .collect(),
-        )),
-        // The CRD/API group isn't served → the stack isn't installed.
-        Err(kube::Error::Api(e)) if e.code == 404 => Ok(None),
-        Err(e) => Err(Error::Kube(e)),
-    }
+    list_csi_classes(
+        client,
+        &volume_snapshot_class_ar(),
+        DEFAULT_CLASS_ANNOTATION,
+    )
+    .await
 }
 
 /// Read what [`source_storage`] needs: the source's StorageClass provisioner (when it
@@ -1044,28 +1026,20 @@ async fn read_volume_snapshot(
     let Some(vs) = api.get_opt(name).await? else {
         return Ok(None);
     };
-    let status = vs.data.get("status");
-    let ready = status
-        .and_then(|s| s.get("readyToUse"))
-        .and_then(|r| r.as_bool())
-        .unwrap_or(false);
-    let restore_size = status.and_then(|s| s.get("restoreSize")).and_then(|r| {
-        r.as_str()
-            .map(str::to_string)
-            .or_else(|| r.as_i64().map(|n| n.to_string()))
-    });
-    let error = status
-        .and_then(|s| s.get("error"))
-        .and_then(|e| e.get("message"))
-        .and_then(|m| m.as_str())
-        .map(str::to_string);
-    // metadata.creationTimestamp is a k8s-openapi `Time` wrapping a jiff
-    // `Timestamp`; convert via unix seconds to chrono (matches snapshot_policy).
-    let created_at = vs
-        .metadata
-        .creation_timestamp
-        .as_ref()
-        .and_then(|t| chrono::DateTime::<chrono::Utc>::from_timestamp(t.0.as_second(), 0));
+    let restore_size = vs
+        .data
+        .get("status")
+        .and_then(|s| s.get("restoreSize"))
+        .and_then(|r| {
+            r.as_str()
+                .map(str::to_string)
+                .or_else(|| r.as_i64().map(|n| n.to_string()))
+        });
+    let CsiSnapshotStatus {
+        ready,
+        error,
+        created_at,
+    } = csi_snapshot_status(&vs);
     Ok(Some(VsObservation {
         ready,
         restore_size,
@@ -1089,19 +1063,6 @@ pub(crate) enum VsWait {
     },
 }
 
-/// Render a duration the way the CRD field is written (`1h`/`10m`/`90s`), so the
-/// terminal message echoes a value the user can paste into `spec.staging.timeout`.
-fn fmt_go_duration(d: std::time::Duration) -> String {
-    let secs = d.as_secs();
-    if secs > 0 && secs.is_multiple_of(3600) {
-        format!("{}h", secs / 3600)
-    } else if secs > 0 && secs.is_multiple_of(60) {
-        format!("{}m", secs / 60)
-    } else {
-        format!("{secs}s")
-    }
-}
-
 /// Decide the wait outcome for one VolumeSnapshot observation. Pure / clock-injected
 /// (issue #198): a `status.error` NEVER fails staging on sight — external-snapshotter
 /// sets it transiently during benign retry loops (e.g. a 409 finalizer-add conflict)
@@ -1121,12 +1082,7 @@ pub(crate) fn vs_wait_outcome(
             restore_size: obs.restore_size.clone(),
         };
     }
-    // `created_at` missing is a just-created / not-yet-persisted read: not expired.
-    // A timeout too large for chrono (absurd but admissible) degrades to indefinite.
-    let deadline = match (timeout, obs.created_at) {
-        (Some(t), Some(created)) => chrono::Duration::from_std(t).ok().map(|d| created + d),
-        _ => None,
-    };
+    let deadline = staging_deadline(timeout, obs.created_at);
     let expired = deadline.is_some_and(|d| now >= d);
     if !expired {
         let mut msg = format!("waiting for VolumeSnapshot `{ns}/{vs_name}` to become readyToUse");
@@ -1135,18 +1091,12 @@ pub(crate) fn vs_wait_outcome(
             // possibly-transient condition the snapshot-controller retries itself.
             msg.push_str(&format!("; last error (retried automatically): {err}"));
         }
-        match deadline {
-            // Deterministic per-VS (creationTimestamp + timeout are fixed), so the
-            // condition message doesn't churn status on every reconcile.
-            Some(d) => msg.push_str(&format!(
-                "; staging fails at {} if still not ready",
-                d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-            )),
-            None => msg.push_str("; waiting indefinitely (spec.staging.timeout: 0)"),
-        }
+        msg.push_str(&deadline_suffix(deadline, "if still not ready"));
         return VsWait::Waiting(msg);
     }
-    let waited = fmt_go_duration(timeout.expect("expired implies a timeout"));
+    // Rendered the way the CRD field is written (`1h`/`10m`/`90s`), so the
+    // terminal message echoes a value the user can paste into spec.staging.timeout.
+    let waited = kopiur_api::render_go_duration(timeout.expect("expired implies a timeout"));
     match &obs.error {
         Some(err) => VsWait::Failed {
             reason: REASON_VS_FAILED,
@@ -1270,28 +1220,19 @@ pub(crate) fn pvc_bind_outcome(
         }
         _ => {}
     }
-    let deadline = match (timeout, obs.created_at) {
-        (Some(t), Some(created)) => chrono::Duration::from_std(t).ok().map(|d| created + d),
-        _ => None,
-    };
+    let deadline = staging_deadline(timeout, obs.created_at);
     let expired = deadline.is_some_and(|d| now >= d);
     if !expired {
         let mut msg = format!(
             "waiting for staged PVC `{ns}/{pvc_name}` ({}) to bind",
             bind_class_phrase(class)
         );
-        match deadline {
-            // Deterministic per-PVC (creationTimestamp + timeout are fixed), so the
-            // condition message doesn't churn status on every reconcile.
-            Some(d) => msg.push_str(&format!(
-                "; staging fails at {} if still unbound",
-                d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-            )),
-            None => msg.push_str("; waiting indefinitely (spec.staging.timeout: 0)"),
-        }
+        msg.push_str(&deadline_suffix(deadline, "if still unbound"));
         return PvcBindWait::Waiting(msg);
     }
-    let waited = fmt_go_duration(timeout.expect("expired implies a timeout"));
+    // Rendered the way the CRD field is written (`1h`/`10m`/`90s`), so the
+    // terminal message echoes a value the user can paste into spec.staging.timeout.
+    let waited = kopiur_api::render_go_duration(timeout.expect("expired implies a timeout"));
     // An inferred class matched the driver but may still be wrong for this volume
     // (e.g. another storage pool) — only the user can name the right one.
     let inferred_note = if obs.class_inferred {
