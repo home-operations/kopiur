@@ -439,3 +439,23 @@ fn union_tolerations_dedups() {
     // empty extra → base unchanged (even None).
     assert_eq!(union_tolerations(None, vec![]), None);
 }
+
+#[test]
+fn pick_holder_pod_keeps_kopiur_mover_and_is_order_independent() {
+    // A live prior mover genuinely holds the RWO attach node: it stays eligible.
+    let mut mover = pod_with_claim("a-mover", Some("data-pvc"), "Running", Some("node-m"));
+    mover.metadata.labels = Some(std::collections::BTreeMap::from([(
+        "app.kubernetes.io/managed-by".to_string(),
+        "kopiur".to_string(),
+    )]));
+    let app = pod_with_claim("b-app", Some("data-pvc"), "Running", Some("node-a"));
+    let pending = pod_with_claim("0-pending", Some("data-pvc"), "Pending", None);
+    for pods in [
+        vec![app.clone(), pending.clone(), mover.clone()],
+        vec![mover.clone(), app.clone(), pending.clone()],
+        vec![pending, mover, app],
+    ] {
+        let holder = pick_holder_pod(&pods, "data-pvc").expect("a holder");
+        assert_eq!(holder.name_any(), "a-mover", "Running first, then by name");
+    }
+}

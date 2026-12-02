@@ -348,3 +348,62 @@ fn pvc_consumer_error_names_the_claim_and_the_fallback() {
         "fix — the fallback that avoids the hold entirely: {msg}"
     );
 }
+
+// --- workloadSelector pick (CTL-A-16): deterministic and self-excluding -----
+
+fn named(mut pod: k8s_openapi::api::core::v1::Pod, name: &str) -> k8s_openapi::api::core::v1::Pod {
+    pod.metadata.name = Some(name.into());
+    pod.metadata.namespace = Some("ns".into());
+    pod
+}
+
+#[test]
+fn inherited_security_context_prefers_sorted_running_pod() {
+    // Two Running replicas with different UIDs: the pick must not depend on the
+    // apiserver's list order, or the mover's UID flips between reconciles.
+    let a = named(
+        pod_with(Some("Running"), &[("app", Some(1000))], None),
+        "app-a",
+    );
+    let b = named(
+        pod_with(Some("Running"), &[("app", Some(2000))], None),
+        "app-b",
+    );
+    for pods in [[a.clone(), b.clone()], [b, a]] {
+        let src = inherited_security_context_from_pods(&pods, Some("app"), "ns", "app=x").unwrap();
+        assert_eq!(src.pod, "app-a", "lexicographically first Running pod");
+        assert_eq!(src.contexts.0.unwrap().run_as_user, Some(1000));
+    }
+}
+
+#[test]
+fn inherited_security_context_skips_kopiur_managed_pod() {
+    let mut mover = named(
+        pod_with(Some("Running"), &[("app", Some(0))], None),
+        "a-mover",
+    );
+    mover.metadata.labels = Some(std::collections::BTreeMap::from([(
+        "app.kubernetes.io/managed-by".to_string(),
+        "kopiur".to_string(),
+    )]));
+    let workload = named(
+        pod_with(Some("Running"), &[("app", Some(1000))], None),
+        "z-app",
+    );
+    let src = inherited_security_context_from_pods(
+        &[mover.clone(), workload],
+        Some("app"),
+        "ns",
+        "app=x",
+    )
+    .unwrap();
+    assert_eq!(src.pod, "z-app", "a kopiur pod is never inherited from");
+    // A selector matching ONLY kopiur pods reports the no-match dependency.
+    let err = inherited_security_context_from_pods(&[mover], Some("app"), "ns", "app=x")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("no pod matches mover.inheritSecurityContextFrom"),
+        "{err}"
+    );
+}

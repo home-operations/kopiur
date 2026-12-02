@@ -174,19 +174,20 @@ pub fn pod_mounts_claim(pod: &Pod, claim_name: &str) -> bool {
 }
 
 /// Pick the pod that best represents the volume's current holder: a `Running` mounter
-/// preferred (its `nodeName` is the live attach node), otherwise the first mounter
-/// (e.g. a `Pending` pod that has already reserved the volume).
+/// preferred (its `nodeName` is the live attach node), otherwise a non-running one
+/// (e.g. a `Pending` pod that has already reserved the volume); ties broken by
+/// `(namespace, name)` so the pick is independent of apiserver list order.
+///
+/// Kopiur's own pods stay eligible, unlike the security-context inheritance pick: a
+/// live prior mover genuinely holds the RWO volume's attach node, which is exactly
+/// the question asked here.
 pub fn pick_holder_pod<'a>(pods: &'a [Pod], claim_name: &str) -> Option<&'a Pod> {
-    let mounters = || pods.iter().filter(|p| pod_mounts_claim(p, claim_name));
-    mounters()
-        .find(|p| {
-            p.status
-                .as_ref()
-                .and_then(|s| s.phase.as_deref())
-                .map(|ph| ph == "Running")
-                .unwrap_or(false)
-        })
-        .or_else(|| mounters().next())
+    let mut mounters: Vec<&Pod> = pods
+        .iter()
+        .filter(|p| pod_mounts_claim(p, claim_name))
+        .collect();
+    kopiur_api::secctx_compat::sort_running_first(&mut mounters);
+    mounters.first().copied()
 }
 
 /// Extract the `kubernetes.io/hostname` value from a PV's `spec.nodeAffinity.required`

@@ -15,7 +15,7 @@ use kube::core::ObjectMeta;
 use kube::{Api, ResourceExt};
 
 use kopiur_api::common::{InheritSecurityContextFrom, MoverSpec, PodSelector};
-use kopiur_api::secctx_compat::{is_managed_by_kopiur, pod_mounts_claim};
+use kopiur_api::secctx_compat::{is_managed_by_kopiur, pod_mounts_claim, sort_running_first};
 
 use crate::consts::{PRIVILEGED_MOVERS_ANNOTATION, STREAM_EXEC_ANNOTATION};
 use crate::error::{Error, Result};
@@ -1223,40 +1223,37 @@ pub async fn resolve_inherited_security_context(
 }
 
 /// Pure core of [`resolve_inherited_security_context`]: from the pods matching the
-/// selector, pick a workload pod (a `Running` one preferred, else the first), then
-/// return its chosen container's `securityContext` and the pod-level
-/// `spec.securityContext`. Returns an actionable `Err(MissingDependency)` when no pod
-/// matches, the named container is absent, or the pod sets **neither** a container nor
-/// a pod securityContext to inherit. Pure (the `list` IO is the caller's) so the
-/// pick/extract logic is unit-tested directly.
+/// selector, pick a workload pod, then return its chosen container's
+/// `securityContext` and the pod-level `spec.securityContext`.
+///
+/// The pick is the same rule as [`pvc_consumer_security_context_from_pods`]:
+/// **kopiur-managed pods are excluded** (a selector that also matches a mover must
+/// never inherit from it) and the rest are ordered `Running` first, then by
+/// `(namespace, name)`, so the same pod — and therefore the same UID/GID — is
+/// chosen across reconciles, HA leaders and restarts. Returns an actionable
+/// `Err(MissingDependency)` when no non-kopiur pod matches, the named container is
+/// absent, or the pod sets **neither** a container nor a pod securityContext to
+/// inherit. Pure (the `list` IO is the caller's) so the pick/extract logic is
+/// unit-tested directly.
 pub fn inherited_security_context_from_pods(
     pods: &[Pod],
     container: Option<&str>,
     ns: &str,
     query: &str,
 ) -> Result<InheritSource> {
-    if pods.is_empty() {
+    let mut candidates: Vec<&Pod> = pods.iter().filter(|p| !is_managed_by_kopiur(p)).collect();
+    sort_running_first(&mut candidates);
+    let Some(pod) = candidates.first() else {
         return Err(Error::MissingDependency(format!(
             "no pod matches mover.inheritSecurityContextFrom (`{query}`) in namespace `{ns}`; \
              the workload must be running to inherit its UID/GID. Scale it up, or fix \
              podSelector.matchLabels. To keep backups running while it is down, set \
              mover.securityContext.runAsUser as a fallback."
         )));
-    }
-    // Prefer a Running pod; otherwise take the first match.
-    let pod = pods.iter().find(|p| pod_is_running(p)).unwrap_or(&pods[0]);
+    };
     // `None` claim: a label selector names a workload, not a volume, so there is no claim to
     // identify the app container by — an unnamed container falls back to the pod's first.
     extract_inherited_contexts(pod, container, None, ns)
-}
-
-/// Whether a pod's `status.phase` is `Running`.
-fn pod_is_running(p: &Pod) -> bool {
-    p.status
-        .as_ref()
-        .and_then(|s| s.phase.as_deref())
-        .map(|ph| ph == "Running")
-        .unwrap_or(false)
 }
 
 /// Extract the inherited `(container, pod)` security contexts from one chosen workload
@@ -1353,11 +1350,7 @@ pub fn pvc_consumer_security_context_from_pods(
         .filter(|p| !is_managed_by_kopiur(p))
         .collect();
     // Deterministic order: Running first, then lexicographic (namespace, name).
-    consumers.sort_by(|a, b| {
-        pod_is_running(b)
-            .cmp(&pod_is_running(a))
-            .then_with(|| pod_key(a).cmp(&pod_key(b)))
-    });
+    sort_running_first(&mut consumers);
     let pod = consumers.first().ok_or_else(|| {
         Error::MissingDependency(format!(
             "no running workload pod mounts the backup source PVC `{claim}` in namespace \
@@ -1369,14 +1362,6 @@ pub fn pvc_consumer_security_context_from_pods(
     // Pass the claim: with no explicit `container`, prefer the one that actually MOUNTS the
     // source PVC over the pod's first, which on a sidecar-injected pod is the injected proxy.
     extract_inherited_contexts(pod, container, Some(claim), ns)
-}
-
-/// `(namespace, name)` key for deterministic pod ordering.
-fn pod_key(p: &Pod) -> (String, String) {
-    (
-        p.metadata.namespace.clone().unwrap_or_default(),
-        p.metadata.name.clone().unwrap_or_default(),
-    )
 }
 
 /// What [`ensure_cache_pvc`] did about an existing cache PVC's size (#613).

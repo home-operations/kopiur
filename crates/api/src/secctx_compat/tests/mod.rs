@@ -68,3 +68,44 @@ fn root_with(caps: &[&str]) -> SecurityContext {
         ..sc(Some(0), None, Some(false))
     }
 }
+
+// --- pod predicates (pods.rs) -------------------------------------------------
+
+fn phased(name: &str, phase: Option<&str>) -> Pod {
+    Pod {
+        metadata: ObjectMeta {
+            name: Some(name.into()),
+            namespace: Some("ns".into()),
+            ..Default::default()
+        },
+        status: phase.map(|p| k8s_openapi::api::core::v1::PodStatus {
+            phase: Some(p.into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn pod_is_running_table() {
+    assert!(pod_is_running(&phased("a", Some("Running"))));
+    assert!(!pod_is_running(&phased("a", Some("Pending"))));
+    assert!(!pod_is_running(&phased("a", Some("Succeeded"))));
+    assert!(!pod_is_running(&phased("a", None)));
+}
+
+#[test]
+fn sort_running_first_orders_by_phase_then_namespace_and_name() {
+    let (b_run, a_pend, c_run) = (
+        phased("b", Some("Running")),
+        phased("a", Some("Pending")),
+        phased("c", Some("Running")),
+    );
+    let mut pods = vec![&c_run, &a_pend, &b_run];
+    sort_running_first(&mut pods);
+    let names: Vec<_> = pods
+        .iter()
+        .map(|p| p.metadata.name.as_deref().unwrap())
+        .collect();
+    assert_eq!(names, ["b", "c", "a"]);
+}

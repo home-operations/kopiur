@@ -207,9 +207,9 @@ app-7c9d8f5b6-h2k4p
 $ kubectl get pod app-7c9d8f5b6-h2k4p -n app --show-labels
 ```
 
-How it resolves: the controller lists pods matching the selector, prefers a **Running** one, picks the named container or the pod's first, and copies **that container's `securityContext` and the pod's pod-level `securityContext`** onto the mover. The matched workload must be **running** so its identity can be read.
+How it resolves: the controller lists pods matching the selector, skips Kopiur's own pods (a mover is never inherited from), prefers a **Running** one and breaks ties by namespace and name (so the same pod, and the same UID, is picked every run), picks the named container or the pod's first, and copies **that container's `securityContext` and the pod's pod-level `securityContext`** onto the mover. The matched workload must be **running** so its identity can be read.
 
-The Backup or Restore is held with [`SecurityContextResolved=False` / `InheritSourceMissing`](#the-securitycontextresolved-condition) if no pod matches, if the selector is empty, if the named container is absent, or if the pod sets _neither_ a container nor a pod-level `securityContext`. The condition message **names the selector that matched nothing** and lists the three ways out. The exception is when the recipe also sets a `mover.securityContext` pinning a `runAsUser`. That is then used as the fallback, reported as `InheritFallback`, and the run proceeds.
+The Backup or Restore is held with [`SecurityContextResolved=False` / `InheritSourceMissing`](#the-securitycontextresolved-condition) if no pod matches (or only Kopiur's own pods match), if the selector is empty, if the named container is absent, or if the pod sets _neither_ a container nor a pod-level `securityContext`. The condition message **names the selector that matched nothing** and lists the three ways out. The exception is when the recipe also sets a `mover.securityContext` pinning a `runAsUser`. That is then used as the fallback, reported as `InheritFallback`, and the run proceeds.
 
 Things to remember:
 

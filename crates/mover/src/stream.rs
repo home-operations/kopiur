@@ -31,6 +31,7 @@
 use std::time::Duration;
 
 use k8s_openapi::api::core::v1::Pod;
+use kopiur_api::secctx_compat::pod_is_running;
 use kube::api::{AttachParams, ListParams};
 use kube::{Api, ResourceExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -119,14 +120,6 @@ pub fn pick_stream_pod<'a>(
                 .join(", ")
         )),
     }
-}
-
-/// Whether a pod is in the `Running` phase.
-fn pod_is_running(p: &Pod) -> bool {
-    p.status
-        .as_ref()
-        .and_then(|s| s.phase.as_deref())
-        .is_some_and(|ph| ph == "Running")
 }
 
 /// The verdict an exec ended with, derived from the websocket status channel.

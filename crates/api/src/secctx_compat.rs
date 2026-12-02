@@ -45,6 +45,9 @@ use k8s_openapi::api::core::v1::{Pod, PodSecurityContext, SecurityContext};
 
 use crate::common::effective_run_as_user;
 
+mod pods;
+pub use pods::{is_managed_by_kopiur, pod_is_running, pod_mounts_claim, sort_running_first};
+
 /// The mover's effective identity for **read** reasoning (backup source), built from the
 /// resolved, post-invariant container + pod security contexts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -297,22 +300,6 @@ pub fn workload_identity(pod: &Pod) -> WorkloadIdentity {
     }
 }
 
-/// Does this pod mount `claim_name` via a `persistentVolumeClaim` volume? The canonical
-/// scanner — the controller's colocation logic reuses this so the two never drift.
-pub fn pod_mounts_claim(pod: &Pod, claim_name: &str) -> bool {
-    pod.spec
-        .as_ref()
-        .and_then(|s| s.volumes.as_deref())
-        .unwrap_or_default()
-        .iter()
-        .any(|v| {
-            v.persistent_volume_claim
-                .as_ref()
-                .map(|pvc| pvc.claim_name == claim_name)
-                .unwrap_or(false)
-        })
-}
-
 /// Pods (in stable input order) that mount `claim_name`.
 pub fn pods_mounting_pvc<'a>(pods: &'a [Pod], claim_name: &str) -> Vec<&'a Pod> {
     pods.iter()
@@ -367,19 +354,6 @@ pub fn container_mounting_claim<'a>(
         return None;
     }
     Some(first)
-}
-
-/// Whether a pod is a kopiur-managed object (carries `app.kubernetes.io/managed-by=kopiur`).
-/// A mover Job's pod mounts the source PVC too, so consumer-discovery and compatibility
-/// reasoning must exclude these — otherwise the mover would be compared against (or inherit
-/// from) itself. The single definition, shared by the controller and webhook.
-pub fn is_managed_by_kopiur(pod: &Pod) -> bool {
-    pod.metadata
-        .labels
-        .as_ref()
-        .and_then(|l| l.get(crate::consts::MANAGED_BY_LABEL))
-        .map(|v| v == crate::consts::MANAGED_BY_VALUE)
-        .unwrap_or(false)
 }
 
 /// Build [`WorkloadIdentity`] for every **workload** pod mounting `claim_name` — i.e. those
