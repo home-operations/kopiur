@@ -353,3 +353,66 @@ fn repository_concurrency_rejects_a_zero_delete_job_cap() {
     };
     assert!(validate_repository_concurrency(Some(&pool_zero), "Repository").is_empty());
 }
+
+/// WI-40: both repository aggregates run ONE shared body over the fields the
+/// kinds share, so the same bad shared field yields the same error variant for
+/// each kind — and any context string names the kind it came from.
+#[test]
+fn repository_and_cluster_aggregates_agree_on_shared_fields() {
+    // (case, extra YAML, the kind-labelled context suffix the error names, if any)
+    let bad_fields = [
+        (
+            "bad hostnameExpr",
+            "identityDefaults:\n  hostnameExpr: 'nope +'\n",
+            None,
+        ),
+        (
+            "dotted cluster",
+            "identityDefaults:\n  cluster: east.prod\n",
+            None,
+        ),
+        ("bad jitter", "scheduleDefaults:\n  jitter: 48h\n", None),
+        (
+            "bad timezone",
+            "scheduleDefaults:\n  timezone: Mars/Olympus\n",
+            None,
+        ),
+        (
+            "bad bootstrap failurePolicy",
+            "bootstrap:\n  failurePolicy:\n    activeDeadlineSeconds: 0\n",
+            Some("spec.bootstrap failurePolicy"),
+        ),
+        (
+            "bad moverDefaults resources",
+            "moverDefaults:\n  resources:\n    requests:\n      cpu: '2'\n    limits:\n      cpu: '1'\n",
+            Some("moverDefaults resources"),
+        ),
+    ];
+    let base = "backend:\n  filesystem:\n    path: /repo\nencryption:\n  passwordSecretRef:\n    name: s\n";
+    for (case, extra, context) in bad_fields {
+        let repo: RepositorySpec = crate::testutil::from_yaml(&format!("{base}{extra}"));
+        let crepo: ClusterRepositorySpec = crate::testutil::from_yaml(&format!(
+            "{base}    namespace: kopiur-system\nallowedNamespaces:\n  all: true\n{extra}"
+        ));
+        let r = validate_repository(&repo);
+        let c = validate_cluster_repository(&crepo);
+        assert!(
+            !r.is_empty(),
+            "{case}: Repository admitted a bad shared field"
+        );
+        let variants =
+            |errs: &[ValidationError]| errs.iter().map(std::mem::discriminant).collect::<Vec<_>>();
+        assert_eq!(variants(&r), variants(&c), "{case}: {r:?} vs {c:?}");
+        for e in &r {
+            assert!(!e.to_string().contains("ClusterRepository"), "{case}: {e}");
+        }
+        if let Some(suffix) = context {
+            let names = |errs: &[ValidationError], label: &str| {
+                errs.iter()
+                    .any(|e| e.to_string().contains(&format!("{label} {suffix}")))
+            };
+            assert!(names(&r, "Repository"), "{case}: {r:?}");
+            assert!(names(&c, "ClusterRepository"), "{case}: {c:?}");
+        }
+    }
+}
