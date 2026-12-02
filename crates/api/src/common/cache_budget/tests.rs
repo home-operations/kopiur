@@ -53,6 +53,22 @@ fn quantity_to_mib_rounds_down_across_suffixes() {
     assert_eq!(quantity_to_mib("garbage"), None);
 }
 
+#[test]
+fn quantity_to_bytes_parses_every_valid_quantity() {
+    assert_eq!(quantity_to_bytes("1Gi"), Some(1 << 30));
+    assert_eq!(quantity_to_bytes("1.5Gi"), Some(1_610_612_736));
+    assert_eq!(quantity_to_bytes("1e9"), Some(1_000_000_000));
+    assert_eq!(quantity_to_bytes(" 10Gi "), Some(10 << 30));
+    // Milli rounds up to a whole byte, as Kubernetes' Quantity.Value() does.
+    assert_eq!(quantity_to_bytes("500m"), Some(1));
+    // From 2^53 (8 PiB) up, the exact integer path is used.
+    assert_eq!(quantity_to_bytes("8Pi"), Some(1 << 53));
+    assert_eq!(quantity_to_bytes("9P"), Some(9_000_000_000_000_000));
+    // A decimal mantissa scales exactly instead of truncating first.
+    assert_eq!(quantity_to_mib("1.5Gi"), Some(1536));
+    assert_eq!(quantity_to_bytes("bogus"), None);
+}
+
 // --- defaults ---------------------------------------------------------------
 
 #[test]

@@ -506,33 +506,10 @@ pub fn data_source_for(
     }
 }
 
-/// Parse a `Quantity` like `"10Gi"` to bytes (best-effort; binary + decimal SI). Returns
-/// `None` when unparseable, so sizing falls back conservatively.
-fn quantity_to_bytes(q: &str) -> Option<i128> {
-    let q = q.trim();
-    let (num, mult): (&str, i128) = if let Some(p) = q.strip_suffix("Ki") {
-        (p, 1 << 10)
-    } else if let Some(p) = q.strip_suffix("Mi") {
-        (p, 1 << 20)
-    } else if let Some(p) = q.strip_suffix("Gi") {
-        (p, 1 << 30)
-    } else if let Some(p) = q.strip_suffix("Ti") {
-        (p, 1i128 << 40)
-    } else if let Some(p) = q.strip_suffix("Pi") {
-        (p, 1i128 << 50)
-    } else if let Some(p) = q.strip_suffix('k') {
-        (p, 1_000)
-    } else if let Some(p) = q.strip_suffix('M') {
-        (p, 1_000_000)
-    } else if let Some(p) = q.strip_suffix('G') {
-        (p, 1_000_000_000)
-    } else if let Some(p) = q.strip_suffix('T') {
-        (p, 1_000_000_000_000)
-    } else {
-        (q, 1)
-    };
-    num.trim().parse::<i128>().ok().map(|n| n * mult)
-}
+/// Every valid `Quantity` (decimal `1.5Gi`, exponent, `E`/`P`, milli) parses —
+/// a hand parser that read `1.5Gi` as 0 undersized the staged PVC below
+/// `restoreSize`, wedging staging until its timeout.
+use kopiur_api::common::quantity_to_bytes;
 
 /// The storage request for the staged PVC: the larger of the snapshot's `restoreSize`
 /// (often `0`/absent) and the source PVC's request — the external-provisioner rejects a

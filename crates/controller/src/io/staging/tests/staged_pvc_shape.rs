@@ -36,6 +36,20 @@ fn staged_size_takes_the_larger() {
     assert_eq!(staged_pvc_size(None, None), None);
 }
 
+#[test]
+fn staged_pvc_size_prefers_larger_decimal_restore_size() {
+    // The old hand parser read `1.5Gi` as 0 and picked the smaller source
+    // request, undersizing the staged PVC below restoreSize (CTL-A-8).
+    assert_eq!(
+        staged_pvc_size(Some("1.5Gi"), Some("1Gi")).as_deref(),
+        Some("1.5Gi")
+    );
+    assert_eq!(
+        staged_pvc_size(Some("2e10"), Some("10Gi")).as_deref(),
+        Some("2e10")
+    );
+}
+
 // --- build_staged_pvc copies source shape + dataSource ---
 
 #[test]

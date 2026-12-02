@@ -16,6 +16,9 @@ use crate::consts::{
 };
 use crate::error::ValidationError;
 
+mod quantity;
+pub use quantity::{quantity_to_bytes, quantity_to_mib};
+
 /// The kopia cache budgets a mover actually runs with, pinned into status
 /// (`Snapshot.status.resolved.cache`) so the effective values are visible on the
 /// object rather than only inside the mover Job (#613).
@@ -85,19 +88,6 @@ impl Budget {
     fn bounded(self) -> bool {
         self.origin == Origin::Bounded
     }
-}
-
-const MIB: i128 = 1024 * 1024;
-
-/// Parse a Kubernetes quantity into whole MiB, rounding down. `None` when it does
-/// not parse or is negative.
-pub fn quantity_to_mib(q: &str) -> Option<i64> {
-    let parsed = kube_quantity::ParsedQuantity::try_from(q.trim()).ok()?;
-    let bytes = parsed.to_bytes_i128()?;
-    if bytes < 0 {
-        return None;
-    }
-    i64::try_from(bytes / MIB).ok()
 }
 
 /// Everything the per-budget helpers need, so each stays small.
