@@ -105,7 +105,7 @@ pub fn validate_repository_parameters(
 /// disagreed with `spec`.
 ///
 /// Pure, and takes the spec sub-object rather than the whole spec, so every rule is unit
-/// testable on its own (`validate/tests.rs`, `#458` section).
+/// testable on its own (`validate/tests/epoch_floors.rs`, the `#458` section).
 ///
 /// **What a pure validator cannot know.** Three of these rules involve the repository's LIVE
 /// parameters, which admission cannot read, so each one substitutes kopia's default. That is

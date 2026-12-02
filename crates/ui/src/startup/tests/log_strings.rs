@@ -135,6 +135,10 @@ fn no_log_string_ends_a_line_with_an_escaped_backslash() {
         ("auth/tests.rs", include_str!("../../auth/tests.rs")),
         ("api/problem.rs", include_str!("../../api/problem.rs")),
         (
+            "api/problem/auth.rs",
+            include_str!("../../api/problem/auth.rs"),
+        ),
+        (
             "api/problem/tests/mod.rs",
             include_str!("../../api/problem/tests/mod.rs"),
         ),
