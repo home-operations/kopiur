@@ -31,7 +31,6 @@ files:
   crates/controller/src/repo_seed.rs: 1138
   crates/controller/src/repository_replication.rs: 610
   crates/controller/src/server/mod.rs: 1194
-  crates/controller/src/snapshot/mod.rs: 6325
   crates/controller/src/snapshot_replication.rs: 1213
   crates/controller/src/startup.rs: 638
   crates/controller/src/sweep.rs: 1160
