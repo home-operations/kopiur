@@ -1,4 +1,9 @@
 use super::*;
+// Imports the module root carried before the builder moved to `build`.
+use crate::consts::{CONFIG_LABEL, SNAPSHOT_ID_LABEL};
+use kopiur_api::snapshot::{SnapshotInfo, SnapshotSpec, SnapshotStatus};
+use kopiur_api::{SnapshotPhase, SnapshotPolicy};
+use std::collections::BTreeMap;
 
 use kopiur_api::common::RepositoryKind;
 
