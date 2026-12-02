@@ -188,6 +188,9 @@ const ROUTER_SOURCES: &[(&str, &str)] = &[
     ("api/events.rs", include_str!("../events.rs")),
     ("api/gates.rs", include_str!("../gates.rs")),
     ("api/graph.rs", include_str!("../graph.rs")),
+    ("api/graph/edges.rs", include_str!("../graph/edges.rs")),
+    ("api/graph/health.rs", include_str!("../graph/health.rs")),
+    ("api/graph/nodes.rs", include_str!("../graph/nodes.rs")),
     ("api/maintenance.rs", include_str!("../maintenance.rs")),
     ("api/me.rs", include_str!("../me.rs")),
     ("api/namespaces.rs", include_str!("../namespaces.rs")),
@@ -198,6 +201,26 @@ const ROUTER_SOURCES: &[(&str, &str)] = &[
     ("api/restores.rs", include_str!("../restores.rs")),
     ("api/schedules.rs", include_str!("../schedules.rs")),
     ("api/snapshots.rs", include_str!("../snapshots.rs")),
+    (
+        "api/snapshots/handlers.rs",
+        include_str!("../snapshots/handlers.rs"),
+    ),
+    (
+        "api/snapshots/plan.rs",
+        include_str!("../snapshots/plan.rs"),
+    ),
+    (
+        "api/snapshots/preview.rs",
+        include_str!("../snapshots/preview.rs"),
+    ),
+    (
+        "api/snapshots/query.rs",
+        include_str!("../snapshots/query.rs"),
+    ),
+    (
+        "api/snapshots/view.rs",
+        include_str!("../snapshots/view.rs"),
+    ),
     ("api/status.rs", include_str!("../status.rs")),
     ("actions/mod.rs", include_str!("../../actions/mod.rs")),
     (
