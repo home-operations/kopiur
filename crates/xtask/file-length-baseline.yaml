@@ -18,14 +18,14 @@ files:
   crates/api/src/common/mover.rs: 516
   crates/api/src/consts.rs: 884
   crates/api/src/error.rs: 1043
-  crates/api/src/expand.rs: 1469
+  crates/api/src/expand.rs: 1461
   crates/api/src/gates.rs: 642
   crates/api/src/identity.rs: 573
   crates/api/src/kopia_flags/table.rs: 1516
   crates/api/src/maintenance.rs: 707
   crates/api/src/repository.rs: 962
   crates/api/src/restore.rs: 1041
-  crates/api/src/secctx_compat.rs: 578
+  crates/api/src/secctx_compat.rs: 555
   crates/api/src/snapshot.rs: 988
   crates/api/src/snapshot_policy.rs: 1341
   crates/api/src/snapshot_replication.rs: 502
@@ -39,22 +39,22 @@ files:
   crates/cli/src/cmd/migrate/mod.rs: 1033
   crates/controller/src/adoption.rs: 521
   crates/controller/src/cache.rs: 598
-  crates/controller/src/cache_sweep.rs: 809
+  crates/controller/src/cache_sweep.rs: 802
   crates/controller/src/catalog.rs: 2089
   crates/controller/src/cluster_repository.rs: 2944
-  crates/controller/src/config.rs: 1133
+  crates/controller/src/config.rs: 1123
   crates/controller/src/consts.rs: 951
   crates/controller/src/controllers.rs: 944
   crates/controller/src/health.rs: 1780
-  crates/controller/src/io/cached.rs: 552
-  crates/controller/src/io/central.rs: 1480
-  crates/controller/src/io/creds.rs: 958
+  crates/controller/src/io/cached.rs: 537
+  crates/controller/src/io/central.rs: 1460
+  crates/controller/src/io/creds.rs: 954
   crates/controller/src/io/events.rs: 1632
-  crates/controller/src/io/group_staging.rs: 969
+  crates/controller/src/io/group_staging.rs: 920
   crates/controller/src/io/maintenance.rs: 697
-  crates/controller/src/io/mover.rs: 2755
-  crates/controller/src/io/repo.rs: 971
-  crates/controller/src/io/staging.rs: 2236
+  crates/controller/src/io/mover.rs: 2725
+  crates/controller/src/io/repo.rs: 952
+  crates/controller/src/io/staging.rs: 2148
   crates/controller/src/leader.rs: 821
   crates/controller/src/maintenance/mod.rs: 1392
   crates/controller/src/metrics.rs: 2393
@@ -91,12 +91,12 @@ files:
   crates/mover/src/error.rs: 717
   crates/mover/src/jobs.rs: 986
   crates/mover/src/main.rs: 4691
-  crates/mover/src/replicate.rs: 820
+  crates/mover/src/replicate.rs: 793
   crates/mover/src/status.rs: 1165
-  crates/mover/src/stream.rs: 763
+  crates/mover/src/stream.rs: 756
   crates/mover/src/workspec/mod.rs: 2906
   crates/ops/src/browse/resolve.rs: 680
-  crates/ops/src/browse/session.rs: 1024
+  crates/ops/src/browse/session.rs: 1014
   crates/ops/src/doctor.rs: 2934
   crates/ops/src/error.rs: 672
   crates/ops/src/status.rs: 628
@@ -110,7 +110,7 @@ files:
   crates/ui/src/auth/identity.rs: 614
   crates/ui/src/browse/mod.rs: 1318
   crates/ui/src/cache/authz.rs: 579
-  crates/ui/src/config.rs: 1284
+  crates/ui/src/config.rs: 1263
   crates/ui/web/src/api/hooks.ts: 738
   crates/ui/web/src/components/actions/RestoreDialog.tsx: 593
   crates/ui/web/src/routes/browse.tsx: 534
