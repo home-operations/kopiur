@@ -82,13 +82,6 @@ pub trait ReplicationCr:
     fn extend_ready_status(&self, status: &mut serde_json::Value);
 }
 
-/// The stored `status.phase` label when it is one this build cannot read — the
-/// pure seam behind the entry-time version-skew warning. `None` with no status
-/// or no phase (ordinary first-reconcile state, not skew).
-pub fn unreadable_phase<R: ReplicationCr>(repl: &R) -> Option<&str> {
-    repl.unreadable_phase()
-}
-
 /// The replication slot due now (cron + jitter strictly after the last run), or
 /// `None` if not yet due. Pure given the CR, `now`, and the SOURCE repository's
 /// `scheduleDefaults` (`repo_defaults`, GitHub #174 item 3 — timezone and

@@ -9,10 +9,10 @@ use crate::snapshot_schedule::SLOT_REQUEUE_CAP as REQUEUE_CAP;
 #[test]
 fn only_an_undecodable_phase_is_named_as_skew() {
     let none_at_all = srepl_with("0 6 * * *", None);
-    assert_eq!(unreadable_phase(&none_at_all), None, "no status yet");
+    assert_eq!(none_at_all.unreadable_phase(), None, "no status yet");
 
     let no_phase = srepl_with("0 6 * * *", Some(SnapshotReplicationStatus::default()));
-    assert_eq!(unreadable_phase(&no_phase), None, "status without a phase");
+    assert_eq!(no_phase.unreadable_phase(), None, "status without a phase");
 
     for known in [
         SnapshotReplicationPhase::Pending,
@@ -28,7 +28,7 @@ fn only_an_undecodable_phase_is_named_as_skew() {
                 ..Default::default()
             }),
         );
-        assert_eq!(unreadable_phase(&r), None, "{known:?} is readable");
+        assert_eq!(r.unreadable_phase(), None, "{known:?} is readable");
     }
 
     // What a NEWER operator wrote: decoded verbatim into `Unknown`, and
@@ -40,7 +40,7 @@ fn only_an_undecodable_phase_is_named_as_skew() {
             ..Default::default()
         }),
     );
-    assert_eq!(unreadable_phase(&skewed), Some("Verifying"));
+    assert_eq!(skewed.unreadable_phase(), Some("Verifying"));
 }
 
 // --- scheduling kernel -----------------------------------------------

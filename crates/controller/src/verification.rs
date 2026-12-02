@@ -84,8 +84,8 @@ impl VerifyTierKind {
 /// reconcile fires. Both tiers share `lastVerified` (a single surfaced timestamp),
 /// which is conservative: a just-run quick verify briefly defers a due deep one,
 /// re-evaluated on the next reconcile.
-fn tier_after(last_verified: Option<DateTime<Utc>>) -> DateTime<Utc> {
-    last_verified.unwrap_or_else(|| Utc::now() - chrono::Duration::days(365))
+fn tier_after(last_verified: Option<DateTime<Utc>>, now: DateTime<Utc>) -> DateTime<Utc> {
+    last_verified.unwrap_or_else(|| now - chrono::Duration::days(365))
 }
 
 /// Whether verification is *unlocked*: a snapshot actually exists to verify. Pure.
@@ -492,7 +492,7 @@ pub fn due_tier(
     if !unlocked {
         return None;
     }
-    let after = tier_after(last_verified);
+    let after = tier_after(last_verified, now);
     if let Some(d) = &verification.deep
         && let Ok(slot) = cron_spec_slot(seed, &d.schedule, None, after, repo_defaults)
         && now >= slot
@@ -522,7 +522,7 @@ pub fn next_verify_wakeup(
     now: DateTime<Utc>,
     repo_defaults: Option<&ScheduleDefaults>,
 ) -> Duration {
-    let after = tier_after(last_verified);
+    let after = tier_after(last_verified, now);
     let mut earliest: Option<DateTime<Utc>> = None;
     for spec in [
         verification

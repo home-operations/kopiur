@@ -37,7 +37,7 @@ use crate::naming::suffixed_job_name;
 use crate::replication_run::{
     ExtraCondition, Pass, REQUEUE_NOT_READY, ReplicationCr, ReplicationDriver, drive_schedule,
     heal_resumed_phase, observe_and_count_runs, observe_held_manual_run, patch_ready_if_changed,
-    replication_repository_hold, run_job_annotations, suspended, unreadable_phase,
+    replication_repository_hold, run_job_annotations, suspended,
 };
 use crate::snapshot::backend_to_repository_connect;
 
@@ -94,7 +94,7 @@ async fn reconcile_inner(repl: &RepositoryReplication, ctx: &Context) -> Result<
     // (every 30s while a Job is in flight, otherwise up to the requeue cap): the
     // log is the only place this skew surfaces, so it has to keep surfacing
     // until the operator upgrade finishes.
-    if let Some(label) = unreadable_phase(repl) {
+    if let Some(label) = repl.unreadable_phase() {
         io::warn_unreadable_phase("RepositoryReplication", &namespace, &name, label);
     }
 
