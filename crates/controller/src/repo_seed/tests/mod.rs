@@ -1,4 +1,22 @@
 use super::*;
+
+// Formerly in scope via the flat `repo_seed.rs`.
+
+use kopiur_api::backend::Backend;
+use kopiur_api::common::RepositoryKind;
+use kopiur_api::seed::{SeedMode, SeedSpec, SeedStatus};
+use kopiur_mover::bootstrap::SeedOutcome;
+use kopiur_mover::workspec::SeedConnectSource;
+
+use super::context::SeedSourceRepository;
+use super::messages::{
+    bare_path_seed_source_message, migrate_source_backend_park, seed_mount_path_collision_message,
+    seed_source_auth_conflict_message, seed_source_same_storage_message,
+    waiting_for_seed_source_message,
+};
+use super::plan::seed_op_for;
+use crate::io::{self, ResolvedRepository};
+use crate::jobs::JobLimits;
 use kopiur_api::common::Encryption;
 use kopiur_mover::workspec::{PolicyCopyModeSpec, RepositoryConnect, SeedModeSpec};
 mod conditions;

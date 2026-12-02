@@ -22,7 +22,7 @@ const GATED_DISPATCHERS: &[&str] = &[
     // ever driven over this module's ready subset, which `readiness` computes).
     "snapshot_policy/readiness.rs",
     // Seeding a repository FROM another repository.
-    "repo_seed.rs",
+    "repo_seed/arm.rs",
 ];
 
 /// Job builders of a reconciler split across files whose availability gate is
