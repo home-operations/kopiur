@@ -1,4 +1,6 @@
+use super::deployment::{delay_knob_patch, rollout_complete, tolerate_api_error};
 use super::*;
+use k8s_openapi::api::apps::v1::Deployment;
 
 /// Every [`MoverOp`] must map to a distinct, lowerCamelCase key — the shape
 /// the fixture entrypoint matches (`"operation":{"<key>":`).
