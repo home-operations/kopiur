@@ -15,7 +15,12 @@
 
 use std::collections::BTreeMap;
 
-use super::translate::{Disposition, FieldNote, Translation};
+use super::translate::{
+    CUSTOM_CA_REASON, Disposition, FieldNote, SharedKnobs, TargetKnobs, Translation,
+    emit_policy_and_schedule, map_copy_method, map_from_policy, map_mover_pod, map_restore_target,
+    map_retention, map_volume_snapshot_class, note_mover_service_account, note_shared_unmappables,
+    split_bucket_path,
+};
 use super::volsync_types::{MoverVolume, ReplicationDestinationSpec, ReplicationSourceSpec};
 
 /// The fork's fallback identity when sanitization leaves nothing
@@ -367,24 +372,6 @@ fn map_mover_cache(
 
 fn truthy(v: &str) -> bool {
     matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "yes")
-}
-
-/// kopia prefixes are literal strings; a missing trailing slash concatenates
-/// the prefix with object names. The fork's `entry.sh` appends one for S3
-/// ("Added trailing slash to S3 prefix for proper directory separation") —
-/// this MUST match it, or adoption points at the wrong blobs.
-fn prefixify(p: &str) -> Option<String> {
-    let trimmed = p.trim_matches('/');
-    (!trimmed.is_empty()).then(|| format!("{trimmed}/"))
-}
-
-/// Split `bucket[/path…]` into (bucket, prefix). Only S3 USES the prefix —
-/// see [`split_bucket_only`] for the backends whose URL path the fork ignores.
-fn split_bucket_path(rest: &str) -> (String, Option<String>) {
-    match rest.split_once('/') {
-        Some((b, p)) => (b.to_string(), prefixify(p)),
-        None => (rest.trim_end_matches('/').to_string(), None),
-    }
 }
 
 /// gcs/azure/b2 bucket extraction. PARITY: the fork's `entry.sh` passes NO
@@ -1031,75 +1018,32 @@ pub fn translate_source(
         "sources": [ { "pvc": { "name": source_pvc }, "sourcePathOverride": source_path } ],
     });
 
-    // copyMethod: ALWAYS emit an explicit value in the translated output — never leave
-    // it absent, which would instead pick up kopiur's OWN copyMethod default (which can
-    // change independently of what this fork source actually needs; it defaults to
-    // `Snapshot` as of this release). VolSync `Snapshot`/`Clone` map 1:1; VolSync
-    // `Direct`, `None`, and an absent field all mean "read the live PVC" in VolSync, so
-    // they all translate to an explicit kopiur `Direct` — preserving the exact
-    // fork-era behavior regardless of kopiur's current default.
-    let raw_copy_method = kopia.copy_method.as_deref();
-    let kopiur_method = match raw_copy_method {
-        Some("Snapshot") => "Snapshot",
-        Some("Clone") => "Clone",
-        Some("Direct") | Some("None") | None => "Direct",
-        Some(other) => {
-            t.unmappable(
-                "spec.kopia.copyMethod",
-                &format!(
-                    "unknown VolSync copyMethod {other:?}; set to an explicit copyMethod: Direct. \
-                     Change it to Snapshot or Clone if this source needs CSI staging"
-                ),
-            );
-            "Direct"
-        }
-    };
-    policy_spec["copyMethod"] = serde_json::json!(kopiur_method);
-    match raw_copy_method {
-        // Recognized explicit value — a plain field mapping.
-        Some("Snapshot") | Some("Clone") | Some("Direct") | Some("None") => {
-            t.mapped("spec.kopia.copyMethod", "SnapshotPolicy.spec.copyMethod");
-        }
-        // Absent — VolSync's implicit live-read default, pinned explicitly so the
-        // translated manifest is immune to kopiur's own copyMethod default changing.
-        None => {
-            t.mapped(
-                "spec.kopia.copyMethod (absent; VolSync default is a live read)",
-                "SnapshotPolicy.spec.copyMethod: Direct (set explicitly)",
-            );
-        }
-        // Unknown value — already recorded as Unmappable above.
-        Some(_) => {}
-    }
-    if let Some(class) = &kopia.volume_snapshot_class_name {
-        policy_spec["volumeSnapshotClassName"] = serde_json::json!(class);
-        t.mapped(
-            "spec.kopia.volumeSnapshotClassName",
-            "SnapshotPolicy.spec.volumeSnapshotClassName",
-        );
-    }
+    const P: &str = "spec.kopia";
+    let method = map_copy_method(&mut t, P, kopia.copy_method.as_deref());
+    policy_spec["copyMethod"] = serde_json::json!(method);
+    map_volume_snapshot_class(
+        &mut t,
+        P,
+        kopia.volume_snapshot_class_name.as_deref(),
+        &mut policy_spec,
+    );
 
     // Retention: the fork's counts are already kopia GFS semantics.
-    if let Some(retain) = &kopia.retain {
-        let mut retention = serde_json::Map::new();
-        let mut map = |t: &mut Translation, vs: &str, val: Option<u32>, kopiur: &str| {
-            if let Some(v) = val {
-                retention.insert(kopiur.to_string(), serde_json::json!(v));
-                t.mapped(
-                    &format!("spec.kopia.retain.{vs}"),
-                    &format!("SnapshotPolicy.spec.retention.{kopiur}"),
-                );
-            }
-        };
-        map(&mut t, "latest", retain.latest, "keepLatest");
-        map(&mut t, "hourly", retain.hourly, "keepHourly");
-        map(&mut t, "daily", retain.daily, "keepDaily");
-        map(&mut t, "weekly", retain.weekly, "keepWeekly");
-        map(&mut t, "monthly", retain.monthly, "keepMonthly");
-        map(&mut t, "yearly", retain.yearly, "keepAnnual");
-        if !retention.is_empty() {
-            policy_spec["retention"] = serde_json::Value::Object(retention);
-        }
+    if let Some(retain) = &kopia.retain
+        && let Some(retention) = map_retention(
+            &mut t,
+            P,
+            &[
+                ("latest", retain.latest, "keepLatest"),
+                ("hourly", retain.hourly, "keepHourly"),
+                ("daily", retain.daily, "keepDaily"),
+                ("weekly", retain.weekly, "keepWeekly"),
+                ("monthly", retain.monthly, "keepMonthly"),
+                ("yearly", retain.yearly, "keepAnnual"),
+            ],
+        )
+    {
+        policy_spec["retention"] = retention;
     }
 
     if let Some(compression) = &kopia.compression {
@@ -1160,20 +1104,13 @@ pub fn translate_source(
     if !cache.is_empty() {
         mover.insert("cache".into(), serde_json::Value::Object(cache));
     }
-    if let Some(resources) = &kopia.mover_resources {
-        mover.insert("resources".into(), resources.clone());
-        t.mapped(
-            "spec.kopia.moverResources",
-            "SnapshotPolicy.spec.mover.resources",
-        );
-    }
-    if let Some(sc) = &kopia.mover_security_context {
-        mover.insert("podSecurityContext".into(), sc.clone());
-        t.mapped(
-            "spec.kopia.moverSecurityContext",
-            "SnapshotPolicy.spec.mover.podSecurityContext",
-        );
-    }
+    map_mover_pod(
+        &mut t,
+        P,
+        kopia.mover_resources.as_ref(),
+        kopia.mover_security_context.as_ref(),
+        &mut mover,
+    );
     if !mover.is_empty() {
         policy_spec["mover"] = serde_json::Value::Object(mover);
     }
@@ -1200,12 +1137,7 @@ pub fn translate_source(
              SnapshotPolicy fields (retention, compression, files, upload, extraArgs)",
         );
     }
-    if kopia.mover_service_account.is_some() {
-        t.unmappable(
-            "spec.kopia.moverServiceAccount",
-            "kopiur creates its own least-privilege mover ServiceAccount per namespace",
-        );
-    }
+    note_mover_service_account(&mut t, P, kopia.mover_service_account.is_some());
     if kopia.mover_pod_labels.is_some() {
         t.unmappable(
             "spec.kopia.moverPodLabels",
@@ -1226,33 +1158,16 @@ pub fn translate_source(
              repository PVC is carried into Repository.spec.backend.filesystem.volume",
         );
     }
-    if kopia.custom_ca.is_some() {
-        t.unmappable(
-            "spec.kopia.customCA",
-            "set the kopiur Repository's backend tls.caBundleRef (S3; a ConfigMap) instead",
-        );
-    }
-    if let Some(class) = &kopia.storage_class_name {
-        t.unmappable(
-            "spec.kopia.storageClassName",
-            &format!(
-                "kopiur stages Snapshot/Clone copies with the source PVC's StorageClass; \
-                 there is no per-policy override (was {class:?})"
-            ),
-        );
-    }
-    if kopia.access_modes.is_some() {
-        t.unmappable(
-            "spec.kopia.accessModes",
-            "kopiur derives staging access modes from the source PVC",
-        );
-    }
-    if kopia.cache_access_modes.is_some() {
-        t.unmappable(
-            "spec.kopia.cacheAccessModes",
-            "the kopiur mover cache has no access-mode setting",
-        );
-    }
+    note_shared_unmappables(
+        &mut t,
+        P,
+        SharedKnobs {
+            custom_ca: kopia.custom_ca.is_some(),
+            storage_class_name: kopia.storage_class_name.as_deref(),
+            access_modes: kopia.access_modes.is_some(),
+            cache_access_modes: kopia.cache_access_modes.is_some(),
+        },
+    );
     if kopia.cleanup_cache_pvc.is_some() {
         t.ignored(
             "spec.kopia.cleanupCachePVC",
@@ -1261,45 +1176,7 @@ pub fn translate_source(
         );
     }
 
-    t.objects.push(serde_json::json!({
-        "apiVersion": kopiur_api::consts::API_VERSION,
-        "kind": "SnapshotPolicy",
-        "metadata": { "name": name, "namespace": namespace },
-        "spec": policy_spec,
-    }));
-
-    // --- SnapshotSchedule (cron trigger only) ---
-    match spec.trigger.as_ref() {
-        Some(trigger) if trigger.schedule.is_some() => {
-            let cron = trigger.schedule.clone().expect("checked");
-            t.mapped(
-                "spec.trigger.schedule",
-                "SnapshotSchedule.spec.schedule.cron",
-            );
-            t.objects.push(serde_json::json!({
-                "apiVersion": kopiur_api::consts::API_VERSION,
-                "kind": "SnapshotSchedule",
-                "metadata": { "name": name, "namespace": namespace },
-                "spec": {
-                    "policyRef": { "name": name },
-                    "schedule": { "cron": cron }
-                }
-            }));
-        }
-        Some(trigger) if trigger.manual.is_some() => {
-            t.ignored(
-                "spec.trigger.manual",
-                "manual triggers map to `kubectl kopiur snapshot now --policy <name>`; \
-                 no SnapshotSchedule emitted",
-            );
-        }
-        _ => {
-            t.ignored(
-                "spec.trigger",
-                "no trigger: no SnapshotSchedule emitted (run manually or add one later)",
-            );
-        }
-    }
+    emit_policy_and_schedule(&mut t, name, namespace, spec.trigger.as_ref(), policy_spec);
 
     Ok(t)
 }
@@ -1414,78 +1291,31 @@ pub fn translate_destination(
             // restore should not silently no-op.
         }
         SourceForm::FromPolicy => {
-            let mut from_policy = serde_json::json!({ "name": policy_name });
-            if let Some(as_of) = &kopia.restore_as_of {
-                from_policy["asOf"] = serde_json::json!(as_of);
-                t.mapped(
-                    "spec.kopia.restoreAsOf",
-                    "Restore.spec.source.fromPolicy.asOf",
-                );
-            }
-            if let Some(previous) = kopia.previous {
-                from_policy["offset"] = serde_json::json!(previous);
-                t.mapped(
-                    "spec.kopia.previous",
-                    "Restore.spec.source.fromPolicy.offset",
-                );
-            }
+            let from_policy = map_from_policy(
+                &mut t,
+                "spec.kopia",
+                policy_name,
+                kopia.restore_as_of.as_deref(),
+                kopia.previous,
+            );
             restore_spec["source"] = serde_json::json!({ "fromPolicy": from_policy });
             restore_spec["policy"] = serde_json::json!({ "onMissingSnapshot": "Continue" });
         }
     }
 
     // --- target (same shape as the restic path) ---
-    let target = match (&kopia.destination_pvc, &kopia.capacity) {
-        (Some(existing), _) => {
-            t.mapped(
-                "spec.kopia.destinationPVC",
-                "Restore.spec.target.pvcRef.name",
-            );
-            // Provisioning knobs are moot when restoring into an existing PVC.
-            for (field, present) in [
-                ("capacity", kopia.capacity.is_some()),
-                ("accessModes", kopia.access_modes.is_some()),
-                ("storageClassName", kopia.storage_class_name.is_some()),
-            ] {
-                if present {
-                    t.ignored(
-                        &format!("spec.kopia.{field}"),
-                        "destinationPVC wins; the restore writes into that existing PVC",
-                    );
-                }
-            }
-            serde_json::json!({ "pvcRef": { "name": existing } })
-        }
-        (None, Some(capacity)) => {
-            let mut pvc = serde_json::json!({
-                "name": format!("{name}-restored"),
-                "capacity": capacity,
-            });
-            t.mapped("spec.kopia.capacity", "Restore.spec.target.pvc.capacity");
-            if let Some(modes) = &kopia.access_modes {
-                crate::translate::map_access_modes(
-                    &mut t,
-                    &mut pvc,
-                    "spec.kopia.accessModes",
-                    modes,
-                );
-            }
-            if let Some(class) = &kopia.storage_class_name {
-                pvc["storageClassName"] = serde_json::json!(class);
-                t.mapped(
-                    "spec.kopia.storageClassName",
-                    "Restore.spec.target.pvc.storageClassName",
-                );
-            }
-            serde_json::json!({ "pvc": pvc })
-        }
-        (None, None) => {
-            return Err(format!(
-                "ReplicationDestination {namespace}/{name} has neither destinationPVC nor \
-                 capacity; set one so kopiur knows where to restore"
-            ));
-        }
-    };
+    let target = map_restore_target(
+        &mut t,
+        "spec.kopia",
+        name,
+        namespace,
+        TargetKnobs {
+            destination_pvc: kopia.destination_pvc.as_deref(),
+            capacity: kopia.capacity.as_deref(),
+            access_modes: kopia.access_modes.as_deref(),
+            storage_class_name: kopia.storage_class_name.as_deref(),
+        },
+    )?;
     restore_spec["target"] = target;
 
     if let Some(enabled) = kopia.enable_file_deletion {
@@ -1535,10 +1365,7 @@ pub fn translate_destination(
         );
     }
     if kopia.custom_ca.is_some() {
-        t.unmappable(
-            "spec.kopia.customCA",
-            "set the kopiur Repository's backend tls.caBundleRef (S3; a ConfigMap) instead",
-        );
+        t.unmappable("spec.kopia.customCA", CUSTOM_CA_REASON);
     }
     if spec.trigger.is_some() {
         t.ignored(

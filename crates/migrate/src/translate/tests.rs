@@ -280,3 +280,180 @@ fn map_access_modes_refuses_non_canonical_values() {
     assert_eq!(pvc["accessModes"], serde_json::json!(["ReadOnlyMany"]));
     assert!(!t.has_unmappable);
 }
+
+// --- mover-shared mapping (WI-48): restic and fork-kopia agree -------------
+
+/// The notes as `(field, disposition)` pairs, with the mover prefix
+/// normalized to `spec.X.` so the two movers compare directly.
+fn normalized_notes(t: &Translation, prefix: &str) -> Vec<(String, Disposition)> {
+    t.notes
+        .iter()
+        .map(|n| (n.field.replace(prefix, "spec.X."), n.disposition.clone()))
+        .collect()
+}
+
+/// A SnapshotPolicy spec minus the fields only one mover sets (identity and
+/// the source list carry the fork's identity pin).
+fn shared_policy_spec(t: &Translation) -> serde_json::Value {
+    let mut spec = t.objects[0]["spec"].clone();
+    let m = spec.as_object_mut().unwrap();
+    m.remove("identity");
+    m.remove("sources");
+    spec
+}
+
+#[test]
+fn translate_source_shared_mappings_match_across_movers() {
+    let triggers = [
+        serde_json::json!({ "schedule": "0 3 * * *" }),
+        serde_json::json!({ "manual": "once" }),
+        serde_json::Value::Null,
+    ];
+    for copy_method in [None, Some("Clone"), Some("bogus")] {
+        for trigger in &triggers {
+            let mut knobs = serde_json::json!({
+                "repository": "vs-secret",
+                "volumeSnapshotClassName": "csi-snap",
+                "moverResources": { "limits": { "memory": "1Gi" } },
+                "moverSecurityContext": { "runAsUser": 1000 },
+                "moverServiceAccount": "custom-sa",
+                "customCA": { "secretName": "ca" },
+                "storageClassName": "fast",
+                "accessModes": ["ReadWriteOnce"],
+                "cacheAccessModes": ["ReadWriteOnce"],
+            });
+            if let Some(m) = copy_method {
+                knobs["copyMethod"] = serde_json::json!(m);
+            }
+            let counts = serde_json::json!({ "hourly": 6, "daily": 7, "yearly": 1 });
+            let mut restic = knobs.clone();
+            restic["retain"] = counts.clone();
+            restic["retain"]["last"] = serde_json::json!(3);
+            restic["retain"]["within"] = serde_json::json!("3d");
+            let mut kopia = knobs;
+            kopia["retain"] = counts;
+            kopia["retain"]["latest"] = serde_json::json!(3);
+            let mut rs = serde_json::json!({ "sourcePVC": "data", "restic": restic });
+            let mut ks = serde_json::json!({ "sourcePVC": "data", "kopia": kopia });
+            if !trigger.is_null() {
+                rs["trigger"] = trigger.clone();
+                ks["trigger"] = trigger.clone();
+            }
+            let r = translate_source("app", "media", &source_spec(rs), &repo_ref()).unwrap();
+            let k = crate::kopia::translate_source("app", "media", &source_spec(ks), &repo_ref())
+                .unwrap();
+
+            let ctx = format!("copyMethod={copy_method:?} trigger={trigger}");
+            assert_eq!(shared_policy_spec(&r), shared_policy_spec(&k), "{ctx}");
+            assert_eq!(r.objects.len(), k.objects.len(), "{ctx}");
+            assert_eq!(r.objects.get(1), k.objects.get(1), "schedule; {ctx}");
+            assert_eq!(r.has_unmappable, k.has_unmappable, "{ctx}");
+
+            // Notes differ only by prefix, restic's `last` key (the fork's is
+            // `latest`; both are keepLatest), restic's `within` and the fork's
+            // identity-continuity line.
+            let rn: Vec<_> = normalized_notes(&r, "spec.restic.")
+                .into_iter()
+                .filter(|(f, _)| f != "spec.X.retain.within")
+                .map(|(f, d)| (f.replace("retain.last", "retain.latest"), d))
+                .collect();
+            let kn: Vec<_> = normalized_notes(&k, "spec.kopia.")
+                .into_iter()
+                .filter(|(f, _)| f != "(fork snapshot identity)")
+                .collect();
+            assert_eq!(rn, kn, "{ctx}");
+        }
+    }
+    // MISC-2 verdict: the restic customCA note names the ConfigMap too.
+    let spec = source_spec(serde_json::json!({
+        "sourcePVC": "data",
+        "restic": { "repository": "s", "customCA": { "secretName": "ca" } }
+    }));
+    let t = translate_source("app", "media", &spec, &repo_ref()).unwrap();
+    let note = t
+        .notes
+        .iter()
+        .find(|n| n.field == "spec.restic.customCA")
+        .expect("customCA note");
+    match &note.disposition {
+        Disposition::Unmappable { reason } => assert!(reason.contains("(S3; a ConfigMap)")),
+        other => panic!("customCA must be Unmappable, got {other:?}"),
+    }
+}
+
+#[test]
+fn restore_target_same_for_both_movers() {
+    let cases = [
+        // destinationPVC wins; every provisioning knob is Ignored.
+        serde_json::json!({
+            "destinationPVC": "existing", "capacity": "5Gi",
+            "accessModes": ["ReadWriteOnce"], "storageClassName": "fast"
+        }),
+        // A new PVC from capacity + modes + class.
+        serde_json::json!({
+            "capacity": "5Gi", "accessModes": ["ReadWriteMany"], "storageClassName": "fast",
+            "restoreAsOf": "2026-01-01T00:00:00Z", "previous": 2
+        }),
+        // A bogus access mode is refused the same way.
+        serde_json::json!({ "capacity": "5Gi", "accessModes": ["Nope"] }),
+    ];
+    for knobs in cases {
+        let rd: ReplicationDestinationSpec =
+            serde_json::from_value(serde_json::json!({ "restic": knobs.clone() })).unwrap();
+        let kd: ReplicationDestinationSpec =
+            serde_json::from_value(serde_json::json!({ "kopia": knobs.clone() })).unwrap();
+        let r = translate_destination("app", "media", &rd, "app").unwrap();
+        let k =
+            crate::kopia::translate_destination("app", "media", &kd, &repo_ref(), "app").unwrap();
+        let (rs, ks) = (&r.objects[0]["spec"], &k.objects[0]["spec"]);
+        assert_eq!(rs["target"], ks["target"], "{knobs}");
+        assert_eq!(rs["source"], ks["source"], "{knobs}");
+        assert_eq!(
+            normalized_notes(&r, "spec.restic."),
+            normalized_notes(&k, "spec.kopia."),
+            "{knobs}"
+        );
+    }
+    // Neither destinationPVC nor capacity: the same error from both.
+    let rd: ReplicationDestinationSpec =
+        serde_json::from_value(serde_json::json!({ "restic": {} })).unwrap();
+    let kd: ReplicationDestinationSpec =
+        serde_json::from_value(serde_json::json!({ "kopia": {} })).unwrap();
+    let re = translate_destination("app", "media", &rd, "app").unwrap_err();
+    let ke =
+        crate::kopia::translate_destination("app", "media", &kd, &repo_ref(), "app").unwrap_err();
+    assert_eq!(re, ke);
+    assert!(re.contains("neither destinationPVC nor capacity"), "{re}");
+}
+
+#[test]
+fn prefixify_normalizes_slashes() {
+    assert_eq!(prefixify("/a/b/"), Some("a/b/".to_string()));
+    assert_eq!(prefixify("a/b"), Some("a/b/".to_string()));
+    assert_eq!(prefixify("/"), None);
+    assert_eq!(prefixify(""), None);
+    assert_eq!(
+        split_bucket_path("bkt/p/q/"),
+        ("bkt".to_string(), Some("p/q/".to_string()))
+    );
+    assert_eq!(split_bucket_path("bkt/"), ("bkt".to_string(), None));
+    assert_eq!(split_bucket_path("bkt"), ("bkt".to_string(), None));
+}
+
+#[test]
+fn map_copy_method_pins_an_explicit_value() {
+    for (raw, want, unmappable) in [
+        (Some("Snapshot"), "Snapshot", false),
+        (Some("Clone"), "Clone", false),
+        (Some("Direct"), "Direct", false),
+        (Some("None"), "Direct", false),
+        (None, "Direct", false),
+        (Some("bogus"), "Direct", true),
+    ] {
+        let mut t = Translation::default();
+        assert_eq!(map_copy_method(&mut t, "spec.p", raw), want, "{raw:?}");
+        assert_eq!(t.has_unmappable, unmappable, "{raw:?}");
+        assert_eq!(t.notes.len(), 1, "exactly one note for {raw:?}");
+        assert!(t.notes[0].field.starts_with("spec.p.copyMethod"));
+    }
+}
