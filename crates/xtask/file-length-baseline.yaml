@@ -81,7 +81,7 @@ files:
   crates/e2e/src/consts.rs: 864
   crates/e2e/src/slow_mover.rs: 599
   crates/e2e/src/world.rs: 691
-  crates/kopia/src/client/mod.rs: 3284
+  crates/kopia/src/client/mod.rs: 3228
   crates/kopia/src/error.rs: 564
   crates/kopia/src/model.rs: 1071
   crates/migrate/src/kopia.rs: 1387
@@ -90,9 +90,9 @@ files:
   crates/mover/src/bootstrap.rs: 1333
   crates/mover/src/error.rs: 717
   crates/mover/src/jobs.rs: 986
-  crates/mover/src/main.rs: 4758
+  crates/mover/src/main.rs: 4691
   crates/mover/src/replicate.rs: 820
-  crates/mover/src/status.rs: 1284
+  crates/mover/src/status.rs: 1165
   crates/mover/src/stream.rs: 763
   crates/mover/src/workspec/mod.rs: 2906
   crates/ops/src/browse/resolve.rs: 680
