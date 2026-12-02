@@ -15,7 +15,7 @@
 //!   group set and can soften a UID mismatch to `Unknown`, so judging an inherit recipe from
 //!   its explicit context alone would warn about a mismatch that does not exist.
 
-use api::common::MoverSpec;
+use api::common::{MoverOperation, MoverSpec, ResolvedMover};
 use api::secctx_compat::{self, MoverReadCompat, MoverWriteIdentity, RestoreWriteCompat};
 use api::snapshot_policy::Source;
 use k8s_openapi::api::core::v1::Pod;
@@ -23,29 +23,29 @@ use kopiur_api as api;
 use kube::api::ListParams;
 use kube::{Api, Client};
 
-/// The mover's recipe-level read identity, but ONLY when `runAsUser` is explicitly pinned in
-/// the recipe (so the webhook can actually decide). `None` ⇒ stay silent.
-fn pinned_mover_identity(mover: Option<&MoverSpec>) -> Option<secctx_compat::MoverIdentity> {
-    let m = mover?;
+/// The mover's recipe resolved the way the controller resolves it for `op`, or `None`
+/// when admission cannot judge the recipe at all. Shared by the backup (read) and
+/// restore (write) warnings so both describe the mover the controller actually runs;
+/// each caller then applies its own "is a UID pinned?" gate.
+fn resolved_pinned_mover(m: &MoverSpec, op: MoverOperation) -> Option<ResolvedMover> {
     // An inherit recipe's real identity is only known at reconcile time — a live workload
     // pod for `workloadSelector`/`pvcConsumer`, the backup's recorded metadata
     // (`Snapshot.status.recorded`) for the restore-only `snapshot` variant. Judging it from
     // the explicit context alone would miss the inherited values that soften a mismatch,
-    // producing a warning that contradicts what the operator actually does. (The two were
-    // mutually exclusive before, so this path never spoke; the guard keeps that silence now
-    // that they combine.) Deliberately `is_some()`, not a per-variant match: EVERY inherit
-    // mode resolves at reconcile, so a new variant is silent here by default.
+    // producing a warning that contradicts what the operator actually does — worse, for a
+    // restore it told the user to set exactly the inherit they already set. Deliberately
+    // `is_some()`, not a per-variant match: EVERY inherit mode resolves at reconcile, so a
+    // new variant is silent here by default.
     if m.inherit_security_context_from.is_some() {
         return None;
     }
     // Resolve the hardened base into the recipe rather than reading the raw spec: the
     // mover ALWAYS runs with `fsGroup: 65532` (hardened_pod_security_context) even when a
     // recipe pins nothing but `runAsUser`, so the raw spec reports no fsGroup for a mover
-    // that certainly has one. That mattered little while fsGroup only softened a group
-    // comparison; with a writable source (#254) it decides the verdict outright, and the
-    // raw view would warn `LikelyIncompatible` for exactly the configuration the flag
-    // exists to enable — while the controller, which resolves properly, says
-    // `FsGroupMayApply`. Two layers contradicting each other is worse than either.
+    // that certainly has one. With a writable source (#254) — or a fresh restore target —
+    // that fsGroup decides the verdict outright, and the raw view would warn
+    // `LikelyIncompatible` for a configuration the controller, which resolves properly,
+    // accepts. Two layers contradicting each other is worse than either.
     //
     // `defaults: None` keeps this hardened ⊂ recipe: the repository's `moverDefaults` is
     // still invisible here (see the module docs), so this is strictly closer to runtime,
@@ -58,9 +58,17 @@ fn pinned_mover_identity(mover: Option<&MoverSpec>) -> Option<secctx_compat::Mov
         None,
         None,
     )
-    // Same `privilegedMode` grant the controller applies (#552): a privileged backup is
-    // root with DAC_OVERRIDE (reads everything); plain root is judged like any other UID.
-    .with_privileged_mode(m.privileged_mode, api::common::MoverOperation::Backup);
+    // Same `privilegedMode` grant the controller applies for this operation (#552): a
+    // privileged backup is root with DAC_OVERRIDE (reads everything); plain root is
+    // judged like any other UID.
+    .with_privileged_mode(m.privileged_mode, op);
+    Some(resolved)
+}
+
+/// The mover's recipe-level read identity, but ONLY when `runAsUser` is explicitly pinned in
+/// the recipe (so the webhook can actually decide). `None` ⇒ stay silent.
+fn pinned_mover_identity(mover: Option<&MoverSpec>) -> Option<secctx_compat::MoverIdentity> {
+    let resolved = resolved_pinned_mover(mover?, MoverOperation::Backup)?;
     let id = secctx_compat::mover_identity(
         &resolved.security_context,
         resolved.pod_security_context.as_ref(),
@@ -68,6 +76,19 @@ fn pinned_mover_identity(mover: Option<&MoverSpec>) -> Option<secctx_compat::Mov
     // Only when the recipe pins a UID (container or pod) — else the resolved UID is
     // unknown. The hardened base sets `runAsNonRoot` but NOT `runAsUser`, so a recipe that
     // pins no UID still resolves to `None` here and stays silent, as before.
+    id.uid.map(|_| id)
+}
+
+/// The mover's restore-direction write identity, resolved exactly like
+/// [`pinned_mover_identity`] (inherit ⇒ silent, hardened base, `privilegedMode` for
+/// [`MoverOperation::Restore`], a UID pinned at container OR pod level), but ONLY when a
+/// UID is pinned. `None` ⇒ stay silent.
+fn pinned_write_identity(mover: Option<&MoverSpec>) -> Option<MoverWriteIdentity> {
+    let resolved = resolved_pinned_mover(mover?, MoverOperation::Restore)?;
+    let id = secctx_compat::mover_write_identity(
+        &resolved.security_context,
+        resolved.pod_security_context.as_ref(),
+    );
     id.uid.map(|_| id)
 }
 
@@ -146,18 +167,10 @@ pub async fn restore_warnings(
     let (Some(client), Some(ns), Some(claim)) = (client, namespace, target_pvc) else {
         return Vec::new();
     };
-    let Some(m) = mover else {
-        return Vec::new();
-    };
-    let Some(sc) = m.security_context.as_ref() else {
-        return Vec::new();
-    };
-    let write_id: MoverWriteIdentity =
-        secctx_compat::mover_write_identity(sc, m.pod_security_context.as_ref());
     // Need a pinned write UID to say anything confident.
-    if write_id.uid.is_none() {
+    let Some(write_id) = pinned_write_identity(mover) else {
         return Vec::new();
-    }
+    };
     let pods = match Api::<Pod>::namespaced(client.clone(), ns)
         .list(&ListParams::default())
         .await
@@ -165,19 +178,25 @@ pub async fn restore_warnings(
         Ok(list) => list.items,
         Err(_) => return Vec::new(),
     };
-    let consumer = secctx_compat::workload_identities(&pods, claim)
+    restore_warning(&write_id, claim, &pods)
+        .into_iter()
+        .collect()
+}
+
+/// The pure verdict behind [`restore_warnings`]: warn only when the first workload
+/// mounting `claim` (kopiur's own mover pods excluded) is near-certainly unable to read
+/// what a mover with `write_id` writes.
+fn restore_warning(write_id: &MoverWriteIdentity, claim: &str, pods: &[Pod]) -> Option<String> {
+    let consumer = secctx_compat::workload_identities(pods, claim)
         .into_iter()
         .next();
-    if let RestoreWriteCompat::LikelyIncompatible { .. } =
-        secctx_compat::assess_restore_compat(&write_id, consumer.as_ref())
-    {
-        vec![format!(
+    match secctx_compat::assess_restore_compat(write_id, consumer.as_ref()) {
+        RestoreWriteCompat::LikelyIncompatible { .. } => Some(format!(
             "securityContext: the workload that will use the restore target `{claim}` likely \
              cannot read what the mover writes (no shared UID or fsGroup). Fix: set \
              mover.inheritSecurityContextFrom.workloadSelector, or a matching runAsUser/fsGroup"
-        )]
-    } else {
-        Vec::new()
+        )),
+        RestoreWriteCompat::Compatible { .. } | RestoreWriteCompat::Unknown { .. } => None,
     }
 }
 

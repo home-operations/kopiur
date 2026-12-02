@@ -184,3 +184,145 @@ fn a_snapshot_level_mover_decides_the_admission_warning_identity() {
              so admission must stay silent"
     );
 }
+
+// --- API-9: the restore warning resolves the mover like the backup one ---------
+
+/// A workload pod in `billing` mounting the PVC `data`, running as `uid` with
+/// pod-level `fsGroup` `fs_group`.
+fn consumer_pod(uid: i64, fs_group: Option<i64>) -> Pod {
+    serde_json::from_value(serde_json::json!({
+        "metadata": { "name": "app-0", "namespace": "billing" },
+        "spec": {
+            "securityContext": { "runAsUser": uid, "fsGroup": fs_group },
+            "containers": [{
+                "name": "app",
+                "image": "app",
+                "volumeMounts": [{ "name": "d", "mountPath": "/data" }],
+            }],
+            "volumes": [{ "name": "d", "persistentVolumeClaim": { "claimName": "data" } }],
+        }
+    }))
+    .expect("pod decodes")
+}
+
+/// The restore warning for `mover` against `pods`, through the same pure path
+/// `restore_warnings` takes after its pod LIST.
+fn restore_verdict(mover: &MoverSpec, pods: &[Pod]) -> Option<String> {
+    pinned_write_identity(Some(mover)).and_then(|id| restore_warning(&id, "data", pods))
+}
+
+fn uid_mover(uid: i64) -> MoverSpec {
+    MoverSpec {
+        security_context: Some(SecurityContext {
+            run_as_user: Some(uid),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+/// An inherit recipe's identity is reconcile-time-only. The old restore path still
+/// warned — telling the user to set the very `inheritSecurityContextFrom` they set.
+#[test]
+fn restore_inherit_recipe_with_run_as_user_is_silent() {
+    use api::common::{InheritSecurityContextFrom, PodSelector};
+    let pods = [consumer_pod(2000, None)];
+    let mut mover = uid_mover(1000);
+    assert!(
+        restore_verdict(&mover, &pods).is_some(),
+        "control: the same pin without an inherit warns"
+    );
+    mover.inherit_security_context_from =
+        Some(InheritSecurityContextFrom::WorkloadSelector(PodSelector {
+            pod_selector: Default::default(),
+            container: None,
+        }));
+    assert_eq!(pinned_write_identity(Some(&mover)), None);
+    assert_eq!(restore_verdict(&mover, &pods), None);
+}
+
+/// A UID pinned only at POD level is still a pinned UID. The old restore path read
+/// only the container context, so it stayed silent here.
+#[test]
+fn restore_pod_only_run_as_user_mismatch_warns() {
+    let mover = MoverSpec {
+        pod_security_context: Some(PodSecurityContext {
+            run_as_user: Some(1000),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let id = pinned_write_identity(Some(&mover)).expect("a pod-level pin is a pin");
+    assert_eq!(id.uid, Some(1000));
+    let warning = restore_verdict(&mover, &[consumer_pod(2000, None)]).expect("mismatch warns");
+    assert!(warning.contains("restore target `data`"), "{warning}");
+    // No pin anywhere → silent, as before.
+    assert_eq!(pinned_write_identity(Some(&MoverSpec::default())), None);
+}
+
+/// The restore identity is exactly what the controller resolves for a Restore:
+/// hardened base + recipe, then `privilegedMode` for `MoverOperation::Restore`.
+#[test]
+fn restore_privileged_mode_resolves_like_controller() {
+    let mover = MoverSpec {
+        security_context: Some(SecurityContext {
+            run_as_user: Some(0),
+            run_as_non_root: Some(false),
+            ..Default::default()
+        }),
+        privileged_mode: Some(true),
+        ..Default::default()
+    };
+    let controller = api::common::resolve_mover(
+        None,
+        mover.security_context.as_ref(),
+        mover.pod_security_context.as_ref(),
+        None,
+        None,
+        None,
+    )
+    .with_privileged_mode(mover.privileged_mode, MoverOperation::Restore);
+    let expected = secctx_compat::mover_write_identity(
+        &controller.security_context,
+        controller.pod_security_context.as_ref(),
+    );
+    assert_eq!(pinned_write_identity(Some(&mover)), Some(expected.clone()));
+    for pods in [
+        vec![consumer_pod(2000, None)],
+        vec![consumer_pod(0, None)],
+        vec![consumer_pod(2000, Some(65532))],
+    ] {
+        let consumer = secctx_compat::workload_identities(&pods, "data")
+            .into_iter()
+            .next();
+        let controller_warns = matches!(
+            secctx_compat::assess_restore_compat(&expected, consumer.as_ref()),
+            RestoreWriteCompat::LikelyIncompatible { .. }
+        );
+        assert_eq!(
+            restore_verdict(&mover, &pods).is_some(),
+            controller_warns,
+            "{pods:?}"
+        );
+    }
+}
+
+/// The hardened base gives every mover `fsGroup: 65532`; a consumer joining that
+/// group can read the restored tree, so a container-only `runAsUser` mismatch is no
+/// longer `LikelyIncompatible`. The old raw-spec path saw no fsGroup and warned.
+#[test]
+fn restore_hardened_fsgroup_softens_verdict() {
+    let mover = uid_mover(1000);
+    let id = pinned_write_identity(Some(&mover)).expect("pinned");
+    assert_eq!(
+        id.fs_group,
+        Some(65532),
+        "the hardened fsGroup is resolved in"
+    );
+    assert_eq!(
+        restore_verdict(&mover, &[consumer_pod(2000, Some(65532))]),
+        None
+    );
+    // Control: a consumer on a different fsGroup still warns.
+    assert!(restore_verdict(&mover, &[consumer_pod(2000, Some(3000))]).is_some());
+}
