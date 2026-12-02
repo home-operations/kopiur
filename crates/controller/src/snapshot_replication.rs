@@ -755,22 +755,9 @@ async fn spawn_snapshot_replication_job(
     );
     let owner = io::owner_ref_for(repl, "SnapshotReplication")?;
 
-    let resolved_mover = kopiur_api::common::resolve_mover(
+    let resolved_mover = kopiur_api::common::resolve_mover_spec(
         source.mover_defaults.as_ref(),
-        repl.spec
-            .mover
-            .as_ref()
-            .and_then(|m| m.security_context.as_ref()),
-        repl.spec
-            .mover
-            .as_ref()
-            .and_then(|m| m.pod_security_context.as_ref()),
-        repl.spec.mover.as_ref().and_then(|m| m.resources.as_ref()),
-        repl.spec.mover.as_ref().and_then(|m| m.cache.as_ref()),
-        repl.spec
-            .mover
-            .as_ref()
-            .and_then(|m| m.ttl_seconds_after_finished),
+        repl.spec.mover.as_ref(),
     );
     let limits = JobLimits {
         ttl_seconds_after_finished: resolved_mover

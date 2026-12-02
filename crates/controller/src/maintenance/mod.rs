@@ -897,17 +897,11 @@ async fn spawn_maintenance_job(
     )
     .await?
     .contexts;
-    let resolved_mover = kopiur_api::common::resolve_mover(
+    let resolved_mover = kopiur_api::common::resolve_mover_spec_with_contexts(
         repo.mover_defaults.as_ref(),
+        maint.spec.mover.as_ref(),
         effective_sc.as_ref(),
         effective_pod_sc.as_ref(),
-        maint.spec.mover.as_ref().and_then(|m| m.resources.as_ref()),
-        maint.spec.mover.as_ref().and_then(|m| m.cache.as_ref()),
-        maint
-            .spec
-            .mover
-            .as_ref()
-            .and_then(|m| m.ttl_seconds_after_finished),
     );
     let privileged_mode = maint.spec.mover.as_ref().and_then(|m| m.privileged_mode);
     // A no-op today (maintenance touches only the repository; see

@@ -995,29 +995,9 @@ async fn spawn_verify_job(
     // placement, resources, TTL, cache) merged under the recipe's mover (ADR-0004
     // §1/§2). The cache *volume* is resolved separately below (verify never attaches
     // the backup's persistent cache PVC); the cache *budgets* ride the work-spec.
-    let resolved_mover = kopiur_api::common::resolve_mover(
+    let resolved_mover = kopiur_api::common::resolve_mover_spec(
         repo.mover_defaults.as_ref(),
-        config
-            .spec
-            .mover
-            .as_ref()
-            .and_then(|m| m.security_context.as_ref()),
-        config
-            .spec
-            .mover
-            .as_ref()
-            .and_then(|m| m.pod_security_context.as_ref()),
-        config
-            .spec
-            .mover
-            .as_ref()
-            .and_then(|m| m.resources.as_ref()),
-        config.spec.mover.as_ref().and_then(|m| m.cache.as_ref()),
-        config
-            .spec
-            .mover
-            .as_ref()
-            .and_then(|m| m.ttl_seconds_after_finished),
+        config.spec.mover.as_ref(),
     );
     let limits = JobLimits {
         ttl_seconds_after_finished: resolved_mover

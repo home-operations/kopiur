@@ -190,3 +190,52 @@ fn nonroot_inherited_uid_keeps_run_as_non_root_true() {
     assert_eq!(m.security_context.run_as_user, Some(2000));
     assert_eq!(m.security_context.run_as_non_root, Some(true));
 }
+
+#[test]
+fn resolve_mover_spec_equals_unpacked() {
+    let defaults: MoverDefaults = crate::testutil::from_yaml(
+        "securityContext: {runAsUser: 1000}\nttlSecondsAfterFinished: 600\n",
+    );
+    let spec: MoverSpec = crate::testutil::from_yaml(
+        r#"
+securityContext: {runAsUser: 2000}
+podSecurityContext: {fsGroup: 3000}
+resources: {limits: {memory: 1Gi}}
+cache: {capacity: 2Gi}
+ttlSecondsAfterFinished: 120
+"#,
+    );
+    let unpacked = resolve_mover(
+        Some(&defaults),
+        spec.security_context.as_ref(),
+        spec.pod_security_context.as_ref(),
+        spec.resources.as_ref(),
+        spec.cache.as_ref(),
+        spec.ttl_seconds_after_finished,
+    );
+    assert_eq!(resolve_mover_spec(Some(&defaults), Some(&spec)), unpacked);
+    // No mover block: only the hardened base + moverDefaults.
+    assert_eq!(
+        resolve_mover_spec(Some(&defaults), None),
+        resolve_mover(Some(&defaults), None, None, None, None, None)
+    );
+
+    // Explicit (effective) contexts replace the spec's own; resources/cache/TTL
+    // still come from the spec.
+    let sc: SecurityContext = crate::testutil::from_yaml("runAsUser: 4000\n");
+    let psc: PodSecurityContext = crate::testutil::from_yaml("fsGroup: 5000\n");
+    assert_eq!(
+        resolve_mover_spec_with_contexts(Some(&defaults), Some(&spec), Some(&sc), Some(&psc)),
+        resolve_mover(
+            Some(&defaults),
+            Some(&sc),
+            Some(&psc),
+            spec.resources.as_ref(),
+            spec.cache.as_ref(),
+            spec.ttl_seconds_after_finished,
+        )
+    );
+    let effective = resolve_mover_spec_with_contexts(Some(&defaults), Some(&spec), Some(&sc), None);
+    assert_eq!(effective.security_context.run_as_user, Some(4000));
+    assert_eq!(effective.ttl_seconds_after_finished, Some(120));
+}

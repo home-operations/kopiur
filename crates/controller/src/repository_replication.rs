@@ -356,22 +356,9 @@ async fn spawn_replication_job(
     // persists them); the destination Secret rides under `KOPIUR_DEST_`.
     let creds_secrets = replication_creds_env_from(creds.names, &repo.encryption, dest_secret);
 
-    let resolved_mover = kopiur_api::common::resolve_mover(
+    let resolved_mover = kopiur_api::common::resolve_mover_spec(
         repo.mover_defaults.as_ref(),
-        repl.spec
-            .mover
-            .as_ref()
-            .and_then(|m| m.security_context.as_ref()),
-        repl.spec
-            .mover
-            .as_ref()
-            .and_then(|m| m.pod_security_context.as_ref()),
-        repl.spec.mover.as_ref().and_then(|m| m.resources.as_ref()),
-        repl.spec.mover.as_ref().and_then(|m| m.cache.as_ref()),
-        repl.spec
-            .mover
-            .as_ref()
-            .and_then(|m| m.ttl_seconds_after_finished),
+        repl.spec.mover.as_ref(),
     );
     let limits = JobLimits {
         ttl_seconds_after_finished: resolved_mover

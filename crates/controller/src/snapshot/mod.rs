@@ -1340,16 +1340,12 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
     // Both the privileged-mover gate below and the Job run on the MERGED result, so an
     // elevation introduced by moverDefaults is gated too, and a partial recipe override
     // can only tighten (never drops the hardened drop:[ALL]/seccomp).
-    let resolved_mover = kopiur_api::common::resolve_mover(
+    // Recipe `mover.ttlSecondsAfterFinished` wins over the repo default (§12).
+    let resolved_mover = kopiur_api::common::resolve_mover_spec_with_contexts(
         repo.mover_defaults.as_ref(),
+        recipe_mover.as_ref(),
         effective_sc.as_ref(),
         effective_pod_sc.as_ref(),
-        recipe_mover.as_ref().and_then(|m| m.resources.as_ref()),
-        recipe_mover.as_ref().and_then(|m| m.cache.as_ref()),
-        // Recipe `mover.ttlSecondsAfterFinished` wins over the repo default (§12).
-        recipe_mover
-            .as_ref()
-            .and_then(|m| m.ttl_seconds_after_finished),
     );
     // `privilegedMode` grants a ROOT backup (`runAsUser: 0`, set by the user — it never
     // changes the UID) DAC_OVERRIDE so it can read files owned by any uid/gid (#552); for

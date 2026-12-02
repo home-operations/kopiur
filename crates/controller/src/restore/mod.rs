@@ -4855,21 +4855,11 @@ async fn run_restore_mover(
     // Field-wise merge the repository's moverDefaults under the recipe's effective
     // contexts/resources/cache (`hardened ⊂ moverDefaults ⊂ recipe`, ADR-0004 §1/§2).
     // The gate and the Job both run on the MERGED result.
-    let resolved_mover = kopiur_api::common::resolve_mover(
+    let resolved_mover = kopiur_api::common::resolve_mover_spec_with_contexts(
         repo.mover_defaults.as_ref(),
+        restore.spec.mover.as_ref(),
         effective_sc.as_ref(),
         effective_pod_sc.as_ref(),
-        restore
-            .spec
-            .mover
-            .as_ref()
-            .and_then(|m| m.resources.as_ref()),
-        restore.spec.mover.as_ref().and_then(|m| m.cache.as_ref()),
-        restore
-            .spec
-            .mover
-            .as_ref()
-            .and_then(|m| m.ttl_seconds_after_finished),
     );
     // `privilegedMode` grants a ROOT restore (`runAsUser: 0`, set by the user — it never
     // changes the UID) CHOWN/DAC_OVERRIDE/FOWNER/FSETID so it can write anywhere in the
