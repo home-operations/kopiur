@@ -14,6 +14,9 @@ use kube::runtime::{WatchStreamExt, reflector, watcher};
 use kube::{Api, Client};
 
 use kopiur_api::Maintenance;
+// SIGTERM (Kubernetes pod termination) or Ctrl-C, so `run` gets a graceful-shutdown
+// branch (used to release the leader Lease on the way out).
+use kopiur_serve::shutdown_signal;
 
 use crate::config;
 use crate::context::{Context, KopiaClientFactory};
@@ -513,30 +516,6 @@ pub async fn run(config: config::ControllerConfig) -> anyhow::Result<()> {
         }
     }
     Ok(())
-}
-
-/// Resolve on SIGTERM (Kubernetes pod termination) or Ctrl-C, so `run` gets a
-/// graceful-shutdown branch (used to release the leader Lease on the way out).
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        tokio::signal::ctrl_c().await.ok();
-    };
-
-    #[cfg(unix)]
-    let terminate = async {
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .expect("install SIGTERM handler")
-            .recv()
-            .await;
-    };
-
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
-    tokio::select! {
-        _ = ctrl_c => {},
-        _ = terminate => {},
-    }
 }
 
 /// This replica's leader-election identity: the pod name (`HOSTNAME`, set by

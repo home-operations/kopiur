@@ -1794,6 +1794,7 @@ dependencies = [
  "kopiur-api",
  "kopiur-kopia",
  "kopiur-mover",
+ "kopiur-serve",
  "kopiur-telemetry",
  "kopiur-testkit",
  "kube",
@@ -1910,6 +1911,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "kopiur-serve"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "axum-server",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "kopiur-telemetry"
 version = "0.1.0"
 dependencies = [
@@ -1945,7 +1957,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
- "axum-server",
  "base64 0.23.1",
  "bytes",
  "chrono",
@@ -1959,6 +1970,7 @@ dependencies = [
  "kopiur-cli",
  "kopiur-kopia",
  "kopiur-ops",
+ "kopiur-serve",
  "kopiur-telemetry",
  "kopiur-ui-model",
  "kube",
@@ -1994,7 +2006,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
- "axum-server",
  "base64 0.23.1",
  "clap",
  "http",
@@ -2002,6 +2013,7 @@ dependencies = [
  "json-patch",
  "k8s-openapi",
  "kopiur-api",
+ "kopiur-serve",
  "kopiur-telemetry",
  "kopiur-testkit",
  "kube",

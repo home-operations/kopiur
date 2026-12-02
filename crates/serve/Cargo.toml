@@ -1,0 +1,25 @@
+[package]
+name = "kopiur-serve"
+description = "Shared HTTP/TLS serving and graceful shutdown for kopiur's server binaries (webhook, ui, controller)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+# Only dependencies already pinned in the workspace. Deliberately NOT folded into
+# `kopiur-telemetry`: that crate has no web stack, and axum-server/rustls do not
+# belong in a dependency of every binary that merely records metrics.
+[dependencies]
+axum = { workspace = true }
+axum-server = { workspace = true }
+# `net` for the plain-HTTP `TcpListener`; spelled out so the crate builds on its
+# own rather than through feature unification with axum.
+tokio = { workspace = true, features = ["net"] }
+tracing = { workspace = true }
+anyhow = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
