@@ -2851,7 +2851,9 @@ async fn handle_missing_source_pvc(
 /// re-probe regardless of who stamped the phase (#345). Best-effort by
 /// contract: `request_repository_reverify` is rate-limited (60s per repo) and
 /// an error here is logged and swallowed — a nudge failure must never mask the
-/// backup failure that triggered it.
+/// backup failure that triggered it. Resolves the PINNED repository ref, then
+/// shares [`io::nudge_repository_reverify`] with the replication/maintenance
+/// Job-failed arms.
 async fn nudge_repository_reverify(ctx: &Context, backup: &Snapshot, name: &str, namespace: &str) {
     let Some(repo_ref) = backup
         .status
@@ -2861,11 +2863,7 @@ async fn nudge_repository_reverify(ctx: &Context, backup: &Snapshot, name: &str,
     else {
         return;
     };
-    if let Err(e) =
-        io::request_repository_reverify(&ctx.client, repo_ref, namespace, chrono::Utc::now()).await
-    {
-        tracing::debug!(backup = %name, error = %e, "repository reverify nudge failed (ignored)");
-    }
+    io::nudge_repository_reverify(ctx, repo_ref, namespace, name).await;
 }
 
 /// Fetch the Snapshot's recipe and run its `afterSnapshot` hooks exactly once,

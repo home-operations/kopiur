@@ -180,3 +180,42 @@ fn should_emit_held_event_only_on_transition_into_held() {
     // Already `True` → suppress (no re-emit while it stays held).
     assert!(!should_emit_held_event(&[cond("True")]));
 }
+
+// -- reverify nudge: resolves the PINNED repo, then the shared io helper ---
+
+#[tokio::test]
+async fn reverify_nudge_targets_the_pinned_repository_and_swallows_errors() {
+    use std::sync::{Arc, Mutex};
+    let snap = |resolved: serde_json::Value| -> Snapshot {
+        serde_json::from_value(serde_json::json!({
+            "apiVersion": kopiur_api::consts::API_VERSION,
+            "kind": "Snapshot",
+            "metadata": { "name": "s1", "namespace": "apps" },
+            "spec": {},
+            "status": { "resolved": resolved },
+        }))
+        .expect("valid Snapshot fixture")
+    };
+    let log = Arc::new(Mutex::new(Vec::new()));
+    // A 404 from the repository read must be swallowed (best-effort contract).
+    let ctx = Context::test_context(kopiur_testkit::logging_client(
+        log.clone(),
+        http::StatusCode::NOT_FOUND,
+        kopiur_testkit::not_found_body(),
+        "apps",
+        kopiur_testkit::LogFormat::MethodPath,
+    ));
+    // Unpinned: nothing to nudge, no API call at all.
+    nudge_repository_reverify(&ctx, &snap(serde_json::json!({})), "s1", "apps").await;
+    assert!(log.lock().unwrap().is_empty(), "{:?}", log.lock().unwrap());
+    // Pinned: the shared io helper reads THAT repository (then would stamp it).
+    let pinned = snap(serde_json::json!({ "repository": { "kind": "Repository", "name": "nas" } }));
+    nudge_repository_reverify(&ctx, &pinned, "s1", "apps").await;
+    let calls = log.lock().unwrap().clone();
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.starts_with("GET ") && c.ends_with("/namespaces/apps/repositories/nas")),
+        "{calls:?}"
+    );
+}
