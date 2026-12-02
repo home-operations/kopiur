@@ -7,7 +7,7 @@
 //! part of `mise run gen`; `mise run gen-check` fails when they are stale for the
 //! pinned kopia), the CRD side is the generated YAML under `deploy/crds/`. When a
 //! kopia bump adds a flag, regenerating makes test (a) below name it; classify it
-//! in `crates/api/src/kopia_flags/table.rs`.
+//! in `crates/api/src/kopia_flags/table/` (one file per command family).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -108,7 +108,7 @@ fn every_kopia_flag_has_a_reviewed_disposition() {
             {
                 None => missing.push(format!(
                     "`--{name}` on `{}` has no entry. Fix: classify it in \
-                     crates/api/src/kopia_flags/table.rs (Modeled / OwnedByKopiur / Global / \
+                     crates/api/src/kopia_flags/table/<family>.rs (Modeled / OwnedByKopiur / Global / \
                      Rejected / Unmodeled, with the reason)",
                     c.label
                 )),

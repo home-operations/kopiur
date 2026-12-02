@@ -98,7 +98,8 @@ well in both `cargo doc` and the reference page.
 
 Every flag kopia's help lists for a command Kopiur invokes carries a reviewed
 `FlagDisposition` (`Modeled { spec_path }`, `OwnedByKopiur`, `Global`,
-`Rejected { use_instead }`, `Unmodeled`) in `crates/api/src/kopia_flags/table.rs`.
+`Rejected { use_instead }`, `Unmodeled`) in `crates/api/src/kopia_flags/table/` (one
+file per command family; shared constructors and reasons in `table.rs`).
 There is no "unreviewed" variant. The same table drives admission of the
 escape hatches (`spec.kopiaArgs.*`, legacy `spec.extraArgs`).
 
