@@ -128,7 +128,7 @@ terminal `Failed` (kstatus `Stalled`). Now exactly the
 `RepositoryUnavailable` verdict class — connection refused/timeout, DNS, the
 transport-shaped failures an outage produces — reroutes into the `Degraded`
 retry loop (`crates/controller/src/repository.rs::recycle_bootstrap_outage`;
-verdict classification in `crates/kopia/src/error.rs`). `Locked`,
+verdict classification in `crates/kopia/src/error/class.rs`). `Locked`,
 `SourceError`, auth/password failures keep their terminal `Failed`: those need
 a human (a wrong password will not fix itself, and hammering a locked
 repository is harmful), and blurring them into "retrying" would hide an
