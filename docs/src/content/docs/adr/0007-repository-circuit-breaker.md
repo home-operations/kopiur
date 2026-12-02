@@ -73,7 +73,7 @@ The cost of default-on is one short connect Job per repository per 30 minutes
 (object-store/server/volume-backed backends; bare-path filesystem repos connect
 in-process). To avoid a thundering first probe after upgrade, a successful
 bootstrap/strict connect **seeds the probe clock**
-(`crates/controller/src/health.rs::success_fold`): a repository that has never
+(`crates/controller/src/health/probe_outcome.rs::success_fold`): a repository that has never
 probed gets its `lastProbeAt` stamped by the connect that just succeeded, so the
 first real probe lands one full interval later, not immediately.
 
@@ -89,13 +89,13 @@ that say nothing about the backend — a broken _source_ PVC, a full scratch
 volume, an app-level hook error — and a breaker fed by consumer failures would
 pause a healthy repository over a sick workload. Only a failed _connect_,
 observed by the repository's own probe/bootstrap machinery
-(`crates/controller/src/health.rs::reconcile_probe_failure`), counts.
+(`crates/controller/src/health/probe_outcome.rs::reconcile_probe_failure`), counts.
 `status.health.consecutiveProbeFailures` accumulates across probe **and**
 strict-retry failures, so the streak is also the outage-duration signal.
 
 ### 3. Open, half-open, close
 
-- **Open** (`crates/controller/src/health.rs::breaker_verdict` /
+- **Open** (`crates/controller/src/health/breaker.rs::breaker_verdict` /
   `probe_failure_phase`): at `failureThreshold` under `Degrade`, phase →
   `Degraded`, `BackendReachable=False`, `Ready=False`, a
   `kopiur_repository_breaker_trips_total` increment and a Warning Event — on
@@ -109,7 +109,7 @@ strict-retry failures, so the streak is also the outage-duration signal.
   (`crates/controller/src/watch.rs`) re-reconcile parked CRs promptly on
   recovery instead of waiting out a requeue.
 - **Phase stability while open.** A `Degraded` repository holds `Degraded`
-  through its retry cycles (`crates/controller/src/health.rs::launch_phase`):
+  through its retry cycles (`crates/controller/src/health/breaker.rs::launch_phase`):
   no `Degraded`→`Initializing` flapping, so `for:`-clause alerting and the
   parked-work gates see one stable open state.
 - **Half-open** — the strict retry loop: the repository recycles its bootstrap
@@ -274,7 +274,7 @@ an outage between backups is seen within one probe interval.
   as-was, add a breaker-specific health check). Rejected — two sensors over
   the same backend drift, double the Job cost, and invite the question of
   which one the gate believes. One sensor, one streak, one verdict
-  (`health.rs` keeps the whole state machine in one place, exhaustively
+  (the `health` module keeps the whole state machine in one place, exhaustively
   matched).
 - **Feeding the breaker from consumer (mover) failures.** Rejected — a broken
   source PVC or hook would trip a repository-wide pause over a single sick

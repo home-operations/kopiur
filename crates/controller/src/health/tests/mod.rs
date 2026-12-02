@@ -1,5 +1,20 @@
 use super::*;
 
+// The parent module's dependencies, which `use super::*` reached before the
+// split into per-responsibility submodules.
+use chrono::{DateTime, Utc};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
+
+use kopiur_api::RepositoryPhase;
+use kopiur_api::repository::{ProbeOnFailure, RepositoryHealthStatus, StorageStats};
+
+use crate::consts::{
+    BACKEND_REACHABLE_CONDITION, BACKEND_REACHABLE_REASON, BACKEND_UNREACHABLE_REASON,
+    BOOTSTRAP_DEADLINE_EXCEEDED_REASON, CHECK_BACKEND_ACTION, INDEX_BLOB_HEALTH_CONDITION,
+    PROBE_DEADLINE_EXCEEDED_REASON, RAISE_BOOTSTRAP_DEADLINE_ACTION,
+    REPOSITORY_BOOTSTRAPPED_CONDITION, REPOSITORY_VANISHED_REASON, VERIFY_BACKEND_ACTION,
+};
+
 fn cond(status: &str) -> Condition {
     Condition {
         type_: INDEX_BLOB_HEALTH_CONDITION.to_string(),
