@@ -10,7 +10,7 @@
 #           `Deleting` Snapshot read as terminal (#359, defect 2).
 #   Rule B  a `match` over a phase enum with an arm-initial `_ =>` / `_ if … =>`.
 #           When #351 added `SnapshotPhase::Unchanged`, two wildcard arms
-#           swallowed it — `metrics.rs::policy_backup_health` pinned the policy
+#           swallowed it — `metrics::policy_backup_health` pinned the policy
 #           unhealthy forever, `snapshot_policy.rs::consecutive_failures` dropped
 #           the run out of the streak. Neither was a compile error.
 #   Rule C  a `pub const …_CONDITION` still defined in
@@ -225,7 +225,7 @@ allow:
       makes every cycle a real status write, so the Event/metric/warn re-gate
       on "was it already Degraded with this same reason". Any other phase —
       `Unknown` included — correctly reads as a fresh transition and publishes.
-  - file: crates/controller/src/metrics.rs
+  - file: crates/controller/src/metrics/observers/repository.rs
     snippet: "phase != Some(&kopiur_api::RepositoryPhase::Degraded)"
     reason: >-
       `breaker_open_since`. The gauge's own description names the exact state it

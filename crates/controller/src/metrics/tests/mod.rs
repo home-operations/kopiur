@@ -1,5 +1,24 @@
 use super::*;
 
+// The parent module's dependencies and the store-derivation helpers, which
+// `use super::*` reached before the split into per-family submodules.
+use kube::runtime::reflector::Store;
+
+use kopiur_api::common::RepositoryRef;
+use kopiur_api::{ClusterRepository, Repository, Restore, Snapshot, SnapshotPhase};
+
+use super::observers::policy::{
+    PolicyHealth, PolicyLatest, PolicySnapshots, latest_per_policy, policy_attrs,
+    policy_backup_health, policy_population_attrs, policy_snapshot_counts,
+};
+use super::observers::repository::{
+    breaker_open_reason, breaker_open_since, repo_consecutive_backend_failures,
+};
+use super::observers::snapshot::{
+    counts_toward_deletion_gauge, deletion_held, pinned_repo_kind_name, repo_gauge_attrs,
+    snapshot_gated, snapshot_success_unix, waiting_for_slot, waiting_for_slot_attrs,
+};
+
 use kube::runtime::reflector::store::Writer;
 
 use kube::runtime::{reflector, watcher};

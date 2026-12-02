@@ -25,7 +25,7 @@ fn metrics_provider_builds_offline_and_gathers() {
 fn per_resource_instrument_cardinality_exceeds_default_limit() {
     let mp = MetricsProvider::build("kopiur-test", None).expect("build offline");
     // Same instrument kind the controller actually uses for this metric
-    // (crates/controller/src/metrics.rs) — an `i64_gauge`, which the
+    // (crates/controller/src/metrics/observers.rs) — an `i64_gauge`, which the
     // prometheus exporter exposes under the exact instrument name (unlike
     // counters, which get a `_total` suffix).
     let gauge = mp.meter().i64_gauge("kopiur_resource_phase").build();

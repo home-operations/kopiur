@@ -192,7 +192,7 @@ While the breaker is open, a `SnapshotSchedule` keeps ticking:
 
 ### 8. Observability
 
-New metrics (`crates/controller/src/metrics.rs`):
+New metrics (`crates/controller/src/metrics/`):
 `kopiur_repository_breaker_trips_total{kind,namespace,name,probe_kind}`
 (transition-only counter),
 `kopiur_repository_consecutive_backend_failures{kind,namespace,name}`
