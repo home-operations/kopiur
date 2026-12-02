@@ -1032,7 +1032,7 @@ fn due_mode(
     repo_defaults: Option<&ScheduleDefaults>,
 ) -> Option<(MaintenanceMode, DateTime<Utc>)> {
     for mode in [MaintenanceMode::Full, MaintenanceMode::Quick] {
-        if let Ok(slot) = slot_for(maint, mode, mode_after(maint, mode), repo_defaults)
+        if let Ok(slot) = slot_for(maint, mode, mode_after(maint, mode, now), repo_defaults)
             && now >= slot
         {
             return Some((mode, slot));
@@ -1044,14 +1044,14 @@ fn due_mode(
 /// The instant after which to search for `mode`'s next slot: the later of its
 /// last *run* (mover actually ran maintenance) and its last *handled*
 /// observation (terminal-success Job seen — covers yields, which deliberately
-/// do not move `lastRunAt`). Falls back to a year ago so the first-ever
+/// do not move `lastRunAt`). Falls back to a year before `now` so the first-ever
 /// reconcile fires immediately.
-fn mode_after(maint: &Maintenance, mode: MaintenanceMode) -> DateTime<Utc> {
+fn mode_after(maint: &Maintenance, mode: MaintenanceMode, now: DateTime<Utc>) -> DateTime<Utc> {
     match (last_run_at(maint, mode), last_handled_at(maint, mode)) {
         (Some(run), Some(handled)) => run.max(handled),
         (Some(run), None) => run,
         (None, Some(handled)) => handled,
-        (None, None) => Utc::now() - chrono::Duration::days(365),
+        (None, None) => now - chrono::Duration::days(365),
     }
 }
 
@@ -1161,7 +1161,7 @@ fn next_wakeup(
     for mode in [MaintenanceMode::Quick, MaintenanceMode::Full] {
         let after = match handled {
             Some((hm, hs)) if hm == mode => hs,
-            _ => mode_after(maint, mode),
+            _ => mode_after(maint, mode, now),
         };
         if let Ok(slot) = slot_for(maint, mode, after, repo_defaults) {
             earliest = Some(earliest.map_or(slot, |e| e.min(slot)));
@@ -1202,6 +1202,13 @@ async fn has_active_maintenance_job(job_api: &Api<Job>, cr_name: &str) -> Result
 
 /// Patch the single `LeaseOwned` condition only when its status/reason actually
 /// changes, so the controller does not hot-loop on its own status writes (G6).
+///
+/// Never the first condition writer of its pass ([`set_ready_if_changed`] runs
+/// before every call but the held-repository one), so the array it upserts into
+/// is the LIVE one ([`io::live_conditions`]): built from the reconcile-start
+/// snapshot, the merge patch would restore the `Ready`/`Reconciling`/`Stalled`
+/// that `set_ready_if_changed` wrote moments earlier. `observedGeneration` stays
+/// the generation this pass observed.
 async fn patch_condition_if_changed(
     api: &Api<Maintenance>,
     name: &str,
@@ -1210,33 +1217,35 @@ async fn patch_condition_if_changed(
     reason: &str,
     message: &str,
 ) -> Result<()> {
-    let Some(conditions) = lease_owned_conditions(maint, status, reason, message) else {
+    // Cheap pre-check on the snapshot: no GET when nothing changes (G6).
+    let snapshot = maint.status.as_ref().map(|s| s.conditions.as_slice());
+    if lease_owned_conditions(snapshot.unwrap_or_default(), 0, status, reason, message).is_none() {
+        return Ok(());
+    }
+    let observed_gen = maint.metadata.generation.unwrap_or(0);
+    let live = io::live_conditions(api, name, maint).await;
+    let Some(conditions) = lease_owned_conditions(&live, observed_gen, status, reason, message)
+    else {
         return Ok(());
     };
-    let observed_gen = maint.metadata.generation.unwrap_or(0);
     let body = serde_json::json!({ "observedGeneration": observed_gen, "conditions": conditions });
     io::patch_status(api, name, body).await
 }
 
-/// **Pure.** The FULL `conditions` array with `LeaseOwned` upserted to
-/// `(status, reason, message)`, or `None` when its status and reason are already
-/// current (G6). The whole array, not a one-element one: [`io::patch_status`] is a
-/// JSON merge patch, which replaces an array wholesale, so a lone `LeaseOwned`
-/// entry used to erase the `Ready`/`Reconciling`/`Stalled` conditions
-/// [`set_ready_if_changed`] writes. The upsert keeps `lastTransitionTime` while
-/// the status is unchanged (kstatus semantics).
+/// **Pure.** The FULL `conditions` array with `LeaseOwned` upserted onto
+/// `existing`, or `None` when its status and reason are already current (G6).
+/// The whole array, not a one-element one: [`io::patch_status`] is a JSON merge
+/// patch, which replaces an array wholesale, so a lone `LeaseOwned` entry used to
+/// erase the `Ready`/`Reconciling`/`Stalled` conditions [`set_ready_if_changed`]
+/// writes. The upsert keeps `lastTransitionTime` while the status is unchanged.
 fn lease_owned_conditions(
-    maint: &Maintenance,
+    existing: &[k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition],
+    observed_gen: i64,
     status: &str,
     reason: &str,
     message: &str,
 ) -> Option<Vec<k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition>> {
     use kopiur_api::maintenance::LEASE_OWNED_CONDITION;
-    let existing = maint
-        .status
-        .as_ref()
-        .map(|s| s.conditions.clone())
-        .unwrap_or_default();
     let unchanged = existing
         .iter()
         .find(|c| c.type_ == LEASE_OWNED_CONDITION)
@@ -1244,14 +1253,13 @@ fn lease_owned_conditions(
     if unchanged {
         return None;
     }
-    let observed_gen = Some(maint.metadata.generation.unwrap_or(0));
     let conditions = io::upsert_condition_status(
-        &existing,
+        existing,
         LEASE_OWNED_CONDITION,
         status,
         reason,
         message,
-        observed_gen,
+        Some(observed_gen),
     );
     Some(conditions)
 }

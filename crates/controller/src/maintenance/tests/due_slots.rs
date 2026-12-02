@@ -69,7 +69,7 @@ fn mode_after_takes_the_later_of_run_and_handled() {
         ..Default::default()
     };
     let m = maint_with("*/5 * * * *", "0 3 * * *", Some(status));
-    let after = mode_after(&m, MaintenanceMode::Full);
+    let after = mode_after(&m, MaintenanceMode::Full, now);
     assert_eq!(after.to_rfc3339(), recent);
     // Handled long ago, run recently (real-run path) → run wins.
     let status = MaintenanceStatus {
@@ -81,7 +81,10 @@ fn mode_after_takes_the_later_of_run_and_handled() {
         ..Default::default()
     };
     let m = maint_with("*/5 * * * *", "0 3 * * *", Some(status));
-    assert_eq!(mode_after(&m, MaintenanceMode::Full).to_rfc3339(), recent);
+    assert_eq!(
+        mode_after(&m, MaintenanceMode::Full, now).to_rfc3339(),
+        recent
+    );
     // Neither recorded → first-ever fires immediately (a slot exists in the
     // year-long lookback window).
     let m = maint_with("*/5 * * * *", "0 3 * * *", None);
@@ -198,13 +201,9 @@ fn lease_owned_write_preserves_the_ready_conditions() {
         "Reconciled",
         "ok",
     );
-    let status = MaintenanceStatus {
-        conditions: ready.clone(),
-        ..Default::default()
-    };
-    let m = maint_with("*/5 * * * *", "0 3 * * *", Some(status));
-    let written = lease_owned_conditions(&m, "False", "WaitingForRepository", "repo not Ready")
-        .expect("a new LeaseOwned condition is a change");
+    let written =
+        lease_owned_conditions(&ready, 1, "False", "WaitingForRepository", "repo not Ready")
+            .expect("a new LeaseOwned condition is a change");
     for sibling in &ready {
         assert!(
             written.contains(sibling),
@@ -220,23 +219,119 @@ fn lease_owned_write_preserves_the_ready_conditions() {
         (lease.status.as_str(), lease.reason.as_str()),
         ("False", "WaitingForRepository")
     );
+    assert_eq!(lease.observed_generation, Some(1));
     assert_eq!(written.len(), ready.len() + 1);
 
     // Same status + reason again: no write at all (G6).
-    let m = maint_with(
-        "*/5 * * * *",
-        "0 3 * * *",
-        Some(MaintenanceStatus {
-            conditions: written.clone(),
-            ..Default::default()
-        }),
-    );
     assert_eq!(
-        lease_owned_conditions(&m, "False", "WaitingForRepository", "other msg"),
+        lease_owned_conditions(&written, 1, "False", "WaitingForRepository", "x"),
         None
     );
     // A reason change rewrites LeaseOwned in place, still keeping the siblings.
-    let again = lease_owned_conditions(&m, "False", "MaintenanceFailed", "boom").expect("changed");
+    let again =
+        lease_owned_conditions(&written, 1, "False", "MaintenanceFailed", "boom").expect("changed");
     assert_eq!(again.len(), written.len());
     assert!(ready.iter().all(|c| again.contains(c)));
+}
+
+/// A mock apiserver: a GET answers with `live` (the object as it is NOW, after
+/// this pass's earlier `Ready` write); every PATCH body is recorded and answered
+/// with `live` too.
+fn lease_client(
+    live: serde_json::Value,
+    patches: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+) -> kube::Client {
+    use http::{Request, Response};
+    use kube::client::Body;
+    let svc = tower::service_fn(move |req: Request<Body>| {
+        let (live, patches) = (live.clone(), patches.clone());
+        async move {
+            let is_patch = req.method() == http::Method::PATCH;
+            let bytes = http_body_util::BodyExt::collect(req.into_body())
+                .await
+                .expect("body")
+                .to_bytes();
+            if is_patch {
+                let body = serde_json::from_slice(&bytes).expect("json patch body");
+                patches.lock().expect("patches").push(body);
+            }
+            Ok::<_, std::convert::Infallible>(
+                Response::builder()
+                    .header("content-type", "application/json")
+                    .body(Body::from(live.to_string().into_bytes()))
+                    .expect("response"),
+            )
+        }
+    });
+    kube::Client::new(svc, "ns")
+}
+
+/// Review fix: within ONE reconcile `set_ready_if_changed` writes `Ready` first,
+/// then a `LeaseOwned` write follows with the same reconcile-start snapshot
+/// (which has no `Ready`). Built from that stale snapshot, the merge patch would
+/// restore the old array and erase the `Ready` just written. The second writer
+/// must build on the LIVE conditions, keeping the observed generation.
+#[tokio::test]
+async fn lease_owned_write_keeps_a_ready_written_earlier_this_pass() {
+    use kopiur_api::maintenance::LEASE_OWNED_CONDITION;
+    // The reconcile-start snapshot: generation 4, no conditions yet.
+    let mut stale = maint_with("*/5 * * * *", "0 3 * * *", None);
+    stale.metadata.name = Some("maint".into());
+    stale.metadata.namespace = Some("ns".into());
+    stale.metadata.generation = Some(4);
+    // What the apiserver holds now: this pass's `Ready` write landed.
+    let ready = crate::io::set_ready(
+        &[],
+        Some(4),
+        crate::io::ReadyOutcome::Ready,
+        "Reconciled",
+        "ok",
+    );
+    let mut live = stale.clone();
+    live.status = Some(MaintenanceStatus {
+        conditions: ready.clone(),
+        ..Default::default()
+    });
+    let patches = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let client = lease_client(
+        serde_json::to_value(&live).expect("live json"),
+        patches.clone(),
+    );
+    let api: Api<Maintenance> = Api::namespaced(client, "ns");
+    patch_condition_if_changed(&api, "maint", &stale, "False", "MaintenanceFailed", "boom")
+        .await
+        .expect("patch");
+
+    let sent = patches.lock().expect("patches").clone();
+    assert_eq!(sent.len(), 1, "exactly one status write: {sent:?}");
+    let status = &sent[0]["status"];
+    assert_eq!(status["observedGeneration"], 4);
+    let conds: Vec<k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition> =
+        serde_json::from_value(status["conditions"].clone()).expect("conditions");
+    assert_eq!(conds.len(), ready.len() + 1, "the full array: {conds:?}");
+    // Compared field-wise: `lastTransitionTime` round-trips the wire at second
+    // precision.
+    let key = |c: &k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition| {
+        (
+            c.type_.clone(),
+            c.status.clone(),
+            c.reason.clone(),
+            c.observed_generation,
+        )
+    };
+    for c in &ready {
+        assert!(
+            conds.iter().any(|w| key(w) == key(c)),
+            "{} written earlier this pass must survive: {conds:?}",
+            c.type_
+        );
+    }
+    let lease = conds
+        .iter()
+        .find(|c| c.type_ == LEASE_OWNED_CONDITION)
+        .expect("LeaseOwned");
+    assert_eq!(
+        (lease.reason.as_str(), lease.observed_generation),
+        ("MaintenanceFailed", Some(4))
+    );
 }
