@@ -253,7 +253,10 @@ async fn restore_selected_paths_with_matching_start_time_heals() {
 /// (terminal), naming the id, why it was not re-resolved, and the fix.
 pub(super) fn assert_gone(err: &MoverError, want_op: KopiaOp, want: HealRefusal) {
     match err {
-        MoverError::SnapshotIdGone { op, why, .. } => assert_eq!((*op, *why), (want_op, want)),
+        MoverError::SnapshotIdGone { op, why, .. } => {
+            assert_eq!(*op, want_op);
+            assert_eq!(std::mem::discriminant(why), std::mem::discriminant(&want));
+        }
         other => panic!("expected SnapshotIdGone, got {other:?}"),
     }
     assert_eq!(err.kopia_class(), KopiaErrorClass::NotFound);
@@ -263,22 +266,52 @@ pub(super) fn assert_gone(err: &MoverError, want_op: KopiaOp, want: HealRefusal)
         msg.contains("snapshot `stale-id` no longer exists in the repository"),
         "{msg}"
     );
-    assert!(
-        msg.contains("Fix: restore by the snapshot's current id"),
-        "{msg}"
-    );
-    assert!(msg.contains("fromPolicy/identity with asOf"), "{msg}");
     assert_why(&msg, want);
 }
 
-/// The why half: the gate names the missing start time; a genuine miss does not.
+/// The why half names the actual reason (and only it); the fix is always there.
 pub(super) fn assert_why(msg: &str, want: HealRefusal) {
-    let gate = msg.contains("only when the Snapshot recorded a valid status.timing.startTime");
+    let gate = msg.contains("the restore source carried no start time to re-resolve it safely");
     let gone = msg.contains("It was deleted or expired");
-    match want {
-        HealRefusal::NoStartTime => assert!(gate && !gone, "{msg}"),
-        HealRefusal::NoMatch => assert!(gone && !gate, "{msg}"),
-    }
+    let list = msg.contains("listing the repository's snapshots failed");
+    let want = match want {
+        HealRefusal::NoStartTime => (true, false, false),
+        HealRefusal::NoMatch => (false, true, false),
+        HealRefusal::ListFailed(_) => (false, false, true),
+    };
+    assert_eq!((gate, gone, list), want, "{msg}");
+    assert!(
+        msg.contains("Fix: create a NEW Restore (it re-resolves the snapshot's current id)"),
+        "{msg}"
+    );
+    assert!(msg.contains("`kubectl kopiur snapshots list`"), "{msg}");
+    assert!(msg.contains("fromPolicy/identity with asOf"), "{msg}");
+}
+
+/// The gate was open but the re-resolving `snapshot list` failed: the message
+/// says so (with kopia's error), never "deleted or expired".
+#[cfg(unix)]
+#[tokio::test]
+async fn restore_with_heal_with_a_failed_relisting_says_the_listing_failed() {
+    let s = shim(
+        r#"#!/bin/sh
+case "$*" in
+  "snapshot list"*) echo "error connecting to repository: dial tcp: i/o timeout" 1>&2; exit 1 ;;
+  *stale-id*) echo "unable to find snapshot stale-id" 1>&2; exit 1 ;;
+  *) echo "unexpected argv: $*" 1>&2; exit 9 ;;
+esac
+"#,
+    );
+    let op = heal_restore_op("/data", Some(HEAL_START), &[]);
+    let err = restore_with_heal(&s.client(), &op, "stale-id")
+        .await
+        .expect_err("the re-resolving list failed");
+    assert_gone(
+        &err,
+        KopiaOp::SnapshotRestore,
+        HealRefusal::ListFailed(String::new()),
+    );
+    assert!(err.to_string().contains("i/o timeout"), "{err}");
 }
 
 /// The gate was OPEN (a start time) but no snapshot matches it: genuinely gone,

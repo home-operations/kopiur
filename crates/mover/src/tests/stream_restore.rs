@@ -92,10 +92,6 @@ async fn stream_root_object_without_start_time_refuses_the_path_only_match() {
         "{msg}"
     );
     assert!(msg.contains("nothing was sent to the command"), "{msg}");
-    assert!(
-        msg.contains("Fix: restore by the snapshot's current id"),
-        "{msg}"
-    );
     super::restore_selection::assert_why(&msg, HealRefusal::NoStartTime);
     assert!(!touched_other(&log));
 }

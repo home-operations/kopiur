@@ -53,12 +53,13 @@ pub fn required_env_password(
 /// used (same config and storage credentials); only the password differs.
 ///
 /// On failure returns the typed error plus the actionable what/why/fix message
-/// each caller reports (the seed result body, the replication status PATCH).
+/// each caller reports (the seed result body, the replication status PATCH),
+/// boxed because the pair is large (`clippy::result_large_err`).
 pub async fn probe_persisted_password(
     builder: KopiaClientBuilder,
     config_path: &str,
     op: KopiaOp,
-) -> std::result::Result<(), (MoverError, String)> {
+) -> std::result::Result<(), Box<(MoverError, String)>> {
     let probe = builder
         .env_remove(kopiur_api::creds::KOPIA_PASSWORD_ENV)
         .build();
@@ -73,7 +74,7 @@ pub async fn probe_persisted_password(
          repository's encryption Secret"
     );
     error!("{msg}");
-    Err((err, msg))
+    Err(Box::new((err, msg)))
 }
 
 /// The seed result body for a failed persisted-password probe: the typed

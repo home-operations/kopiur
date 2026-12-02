@@ -1577,8 +1577,9 @@ async fn list_selected(
 /// PARSEABLE `start_time` ([`anchor_self_heal_allowed`]), and a path-only match
 /// could be the identity's NEXT backup (a restore would silently write different
 /// data, a delete destroy an untargeted snapshot), so it fails closed;
-/// [`HealRefusal::NoMatch`] covers a failed list and a missing, ambiguous or
-/// unchanged match. `op` names the calling path in the structured log line.
+/// [`HealRefusal::NoMatch`] a missing, ambiguous or unchanged match, and
+/// [`HealRefusal::ListFailed`] a failed re-resolving list. `op` names the
+/// calling path in the structured log line.
 async fn live_id_for_heal(
     client: &KopiaClient,
     anchor: &SnapshotAnchor,
@@ -1600,7 +1601,7 @@ async fn live_id_for_heal(
     let list = client
         .snapshot_list(None)
         .await
-        .map_err(|_| HealRefusal::NoMatch)?;
+        .map_err(|e| HealRefusal::ListFailed(e.to_string()))?;
     let live = match_current_manifest(
         &list,
         &anchor.source_path,
@@ -2205,7 +2206,10 @@ async fn seed_probe_source_password(
         KopiaOp::SeedSourcePasswordProbe,
     )
     .await
-    .map_err(|(err, msg)| Box::new(seed_probe_failure(&err, msg)))
+    .map_err(|failed| {
+        let (err, msg) = *failed;
+        Box::new(seed_probe_failure(&err, msg))
+    })
 }
 
 /// `kopia repository create` for the repository a migrate seed writes into,
@@ -4100,7 +4104,8 @@ async fn srepl_connect_source(
         .env(kopiur_kopia::env::CACHE_DIRECTORY_ENV, &paths.source_cache);
     let probed =
         probe_persisted_password(probe, &paths.source_config, Op::SourcePasswordProbe).await;
-    if let Err((err, msg)) = probed {
+    if let Err(failed) = probed {
+        let (err, msg) = *failed;
         patch_target_status(
             &spec.target_ref,
             &snapshot_replicate_failed_body(&msg, None),
