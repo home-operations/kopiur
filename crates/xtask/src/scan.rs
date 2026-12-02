@@ -210,81 +210,182 @@ fn brace_group_end(b: &[u8], open: usize) -> Option<usize> {
     None
 }
 
+/// The kind of comment or literal [`trivia`] recognized.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trivia {
+    /// `//`, `///`, `//!` — ends *at* the newline, which is left in place.
+    LineComment,
+    /// `/* … */`, nesting-aware like the language.
+    BlockComment,
+    /// `r"…"`, `r#"…"#`, …
+    RawStr,
+    /// `"…"` with escapes.
+    Str,
+    /// `'x'`, `'\n'`, `'\u{10FFFF}'` (and `b'x'` via its quote).
+    Char,
+}
+
 /// If `b[i]` opens a comment or a literal, the index just past it.
-///
-/// Returns `None` for ordinary code, including a lifetime (`'a`), which must not
-/// be mistaken for an unterminated char literal.
 fn trivia_end(b: &[u8], i: usize) -> Option<usize> {
+    trivia(b, i).map(|(_, end)| end)
+}
+
+/// If `b[i]` opens a comment or a literal, its [`Trivia`] kind and the index
+/// just past it — the one scanner both [`cfg_test_item_end`] and [`scrub`]
+/// step over trivia with.
+///
+/// Every delimiter is ASCII, so scanning UTF-8 *bytes* is exact: an ASCII byte
+/// never occurs inside a multi-byte sequence, and every returned end follows
+/// an ASCII byte (or is `b.len()`), so it is always a char boundary. An
+/// unescaped char literal's body is one *char*, measured by its UTF-8 width.
+/// An unterminated comment or string runs to the end of the input.
+///
+/// ```
+/// use xtask::scan::{trivia, Trivia};
+/// assert_eq!(trivia(b"// c\nx", 0), Some((Trivia::LineComment, 4)));
+/// assert_eq!(trivia(br#""a\"b" x"#, 0), Some((Trivia::Str, 6)));
+/// assert_eq!(trivia(b"'a: loop", 0), None);
+/// ```
+pub fn trivia(b: &[u8], i: usize) -> Option<(Trivia, usize)> {
     match b[i] {
-        // Line comment, to the newline (which is left in place).
-        b'/' if b.get(i + 1) == Some(&b'/') => Some(
+        b'/' if b.get(i + 1) == Some(&b'/') => Some((
+            Trivia::LineComment,
             b[i..]
                 .iter()
                 .position(|c| *c == b'\n')
                 .map_or(b.len(), |n| i + n),
-        ),
-        // Block comment, nesting-aware like the language.
-        b'/' if b.get(i + 1) == Some(&b'*') => {
-            let mut depth = 1usize;
-            let mut j = i + 2;
-            while j < b.len() && depth > 0 {
-                if b[j] == b'/' && b.get(j + 1) == Some(&b'*') {
-                    depth += 1;
-                    j += 2;
-                } else if b[j] == b'*' && b.get(j + 1) == Some(&b'/') {
-                    depth -= 1;
-                    j += 2;
-                } else {
-                    j += 1;
-                }
-            }
-            Some(j)
-        }
-        // Raw string: r"…" / r#"…"# / r##"…"##
-        b'r' => {
-            let hashes = b[i + 1..].iter().take_while(|c| **c == b'#').count();
-            if b.get(i + 1 + hashes) != Some(&b'"') {
-                return None;
-            }
-            let mut j = i + 2 + hashes;
-            while j < b.len() {
-                if b[j] == b'"' && b[j + 1..].iter().take(hashes).all(|h| *h == b'#') {
-                    return Some(j + 1 + hashes);
-                }
-                j += 1;
-            }
-            Some(b.len())
-        }
-        // Normal string, with escapes.
+        )),
+        b'/' if b.get(i + 1) == Some(&b'*') => Some((Trivia::BlockComment, block_end(b, i))),
+        b'r' => raw_str_end(b, i).map(|e| (Trivia::RawStr, e)),
         b'"' => {
             let mut j = i + 1;
             while j < b.len() {
                 match b[j] {
                     b'\\' => j += 2,
-                    b'"' => return Some(j + 1),
+                    b'"' => return Some((Trivia::Str, j + 1)),
                     _ => j += 1,
                 }
             }
-            Some(b.len())
+            Some((Trivia::Str, b.len()))
         }
-        // Char literal — but `'a` is a lifetime, so require the closing quote.
-        // (A byte literal `b'…'` arrives here too: the `b` is ordinary code and
-        // the next byte is this quote.)
-        b'\'' => {
-            if b.get(i + 1) == Some(&b'\\') {
-                // From `i + 3`, not `i + 2`: an escape body is at least one byte
-                // and starts at `i + 2`, so the terminator is never there — and
-                // for `'\''` / `b'\''` the body IS a quote, which a scan from
-                // `i + 2` would mistake for the close, ending the literal one
-                // byte early and re-reading its real terminator as a new one.
-                return (i + 3..=(i + 12).min(b.len().saturating_sub(1)))
-                    .find(|&j| b.get(j) == Some(&b'\''))
-                    .map(|j| j + 1);
-            }
-            (b.get(i + 2) == Some(&b'\'')).then_some(i + 3)
-        }
+        b'\'' => char_end(b, i).map(|e| (Trivia::Char, e)),
         _ => None,
     }
+}
+
+/// One past the `*/` closing the (nesting-aware) block comment at `i`.
+fn block_end(b: &[u8], i: usize) -> usize {
+    let mut depth = 1usize;
+    let mut j = i + 2;
+    while j < b.len() && depth > 0 {
+        if b[j] == b'/' && b.get(j + 1) == Some(&b'*') {
+            depth += 1;
+            j += 2;
+        } else if b[j] == b'*' && b.get(j + 1) == Some(&b'/') {
+            depth -= 1;
+            j += 2;
+        } else {
+            j += 1;
+        }
+    }
+    j
+}
+
+/// One past the raw string opened by the `r` at `i`, or `None` when the `r`
+/// is ordinary code (an identifier, or a raw identifier `r#type`).
+fn raw_str_end(b: &[u8], i: usize) -> Option<usize> {
+    let hashes = b[i + 1..].iter().take_while(|c| **c == b'#').count();
+    if b.get(i + 1 + hashes) != Some(&b'"') {
+        return None;
+    }
+    let mut j = i + 2 + hashes;
+    while j < b.len() {
+        if b[j] == b'"' && b[j + 1..].iter().take(hashes).all(|h| *h == b'#') {
+            return Some(j + 1 + hashes);
+        }
+        j += 1;
+    }
+    Some(b.len())
+}
+
+/// One past the closing quote of the char literal opened at `i`, or `None`
+/// for a lifetime (`'a`), whose closing quote is not where a literal's is.
+///
+/// (`b'…'` arrives here via its quote.) `'''` is accepted, ending at `i + 3`;
+/// it is not valid Rust, so no compiling source can tell.
+fn char_end(b: &[u8], i: usize) -> Option<usize> {
+    let first = *b.get(i + 1)?;
+    if first == b'\\' {
+        // From `i + 3`, not `i + 2`: an escape body is at least one byte and
+        // starts at `i + 2`, so the terminator is never there — and for
+        // `'\''` / `b'\''` the body IS a quote, which a scan from `i + 2`
+        // would mistake for the close, ending the literal one byte early and
+        // re-reading its real terminator as a new one. Bounded at `i + 12`
+        // inclusive; the longest escape, `'\u{10FFFF}'`, closes at `i + 11`.
+        return (i + 3..=(i + 12).min(b.len().saturating_sub(1)))
+            .find(|&j| b.get(j) == Some(&b'\''))
+            .map(|j| j + 1);
+    }
+    let close = i + 1 + utf8_width(first);
+    (b.get(close) == Some(&b'\'')).then_some(close + 1)
+}
+
+/// The byte length of the UTF-8 sequence led by `lead` (1 for ASCII, and for a
+/// stray continuation byte).
+fn utf8_width(lead: u8) -> usize {
+    match lead {
+        0xF0..=0xF7 => 4,
+        0xE0..=0xEF => 3,
+        0xC0..=0xDF => 2,
+        _ => 1,
+    }
+}
+
+/// Which side(s) of a [`find_bounded`] match must sit on an identifier
+/// boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Boundary {
+    /// The char before the match must not continue an identifier.
+    Leading,
+    /// The char after the match must not continue an identifier.
+    Trailing,
+    /// Both.
+    Both,
+}
+
+/// Whether `needle` occurs in `hay` with the requested identifier
+/// [`Boundary`] — the one whole-word search behind `wiring::mentions`,
+/// `wiring::mentions_variant` and `phases::mentions_enum`. An empty needle
+/// never matches.
+///
+/// ```
+/// use xtask::scan::{find_bounded, Boundary};
+/// assert!(find_bounded("(X)", "X", Boundary::Both));
+/// assert!(!find_bounded("a_X", "X", Boundary::Leading));
+/// assert!(!find_bounded("X_b", "X", Boundary::Trailing));
+/// ```
+pub fn find_bounded(hay: &str, needle: &str, b: Boundary) -> bool {
+    let Some(step) = needle.chars().next().map(char::len_utf8) else {
+        return false;
+    };
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let (lead, trail) = match b {
+        Boundary::Leading => (true, false),
+        Boundary::Trailing => (false, true),
+        Boundary::Both => (true, true),
+    };
+    let mut from = 0;
+    while let Some(rel) = hay[from..].find(needle) {
+        let start = from + rel;
+        let end = start + needle.len();
+        let before_ok = !lead || !hay[..start].chars().next_back().is_some_and(word);
+        let after_ok = !trail || !hay[end..].chars().next().is_some_and(word);
+        if before_ok && after_ok {
+            return true;
+        }
+        from = start + step;
+    }
+    false
 }
 
 /// Remove `use ...;` statements (including multi-line brace groups).

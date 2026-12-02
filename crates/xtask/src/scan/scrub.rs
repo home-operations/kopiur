@@ -2,7 +2,7 @@
 //! [`scrub`]/[`scrub_lines`] are re-exported from there; see its module docs
 //! for why the two modes exist.
 
-use super::Lines;
+use super::{Lines, Trivia, trivia};
 
 /// Remove comments and string literals from Rust source, so a name that appears
 /// only in a doc comment or an error message is not mistaken for code.
@@ -38,110 +38,36 @@ pub fn scrub_lines(src: &str) -> String {
 /// Handles line comments (`//`, `///`, `//!`), nesting-aware block comments,
 /// raw strings (`r"…"`, `r#"…"#`, …) and normal strings with escapes. Char
 /// literals are copied through verbatim — they carry no identifiers worth
-/// removing — but are recognized, so `'"'` does not open a string.
+/// removing — but are recognized, so `'"'` does not open a string. A lifetime
+/// (`'a`) is not a literal and falls through unchanged. Recognition is the
+/// shared [`trivia`] scanner, so this and [`super::cfg_test_item_end`] can
+/// never disagree about where a literal ends.
 pub fn scrub_mode(src: &str, lines: Lines) -> String {
-    let b: Vec<char> = src.chars().collect();
+    let b = src.as_bytes();
     let mut out = String::with_capacity(src.len());
+    // Start of the pending run of plain code. `trivia` only starts at an ASCII
+    // byte and only ends just past one (or at the end), so every slice below
+    // is on a char boundary.
+    let mut plain = 0;
     let mut i = 0;
     while i < b.len() {
-        let c = b[i];
-        // Char literal (`'x'`, `'\n'`, `'\u{1F600}'`, and `b'x'` via its `'`).
-        // Copied verbatim, so output only differs from the old scrubber where
-        // the char was a `"` it used to misread as a string opener. A lifetime
-        // (`'a`) has no closing quote in reach and falls through unchanged.
-        if c == '\''
-            && let Some(end) = char_literal_end(&b, i)
-        {
-            out.extend(&b[i..end]);
-            i = end;
-            continue;
-        }
-        // Line comment (covers `//`, `///` and `//!`). The terminating newline
-        // is left in place, so a line comment never costs a line either way.
-        if c == '/' && b.get(i + 1) == Some(&'/') {
-            while i < b.len() && b[i] != '\n' {
-                i += 1;
-            }
-            continue;
-        }
-        // Block comment, nesting-aware (Rust allows nesting).
-        if c == '/' && b.get(i + 1) == Some(&'*') {
-            let start = i;
-            let mut depth = 1;
-            i += 2;
-            while i < b.len() && depth > 0 {
-                if b[i] == '/' && b.get(i + 1) == Some(&'*') {
-                    depth += 1;
-                    i += 2;
-                } else if b[i] == '*' && b.get(i + 1) == Some(&'/') {
-                    depth -= 1;
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
-            out.push_str(&lines.filler(&b[start..i].iter().collect::<String>()));
-            continue;
-        }
-        // Raw string: r"..." / r#"..."# / r##"..."##
-        if c == 'r' {
-            let start = i;
-            let mut hashes = 0;
-            let mut j = i + 1;
-            while b.get(j) == Some(&'#') {
-                hashes += 1;
-                j += 1;
-            }
-            if b.get(j) == Some(&'"') {
-                j += 1;
-                loop {
-                    if j >= b.len() {
-                        break;
-                    }
-                    if b[j] == '"' && b[j + 1..].iter().take(hashes).all(|h| *h == '#') {
-                        j += 1 + hashes;
-                        break;
-                    }
-                    j += 1;
-                }
-                out.push_str(&lines.filler(&b[start..j].iter().collect::<String>()));
-                i = j;
-                continue;
-            }
-        }
-        // Normal string literal.
-        if c == '"' {
-            let start = i;
+        let Some((kind, end)) = trivia(b, i) else {
             i += 1;
-            while i < b.len() {
-                if b[i] == '\\' {
-                    i += 2;
-                    continue;
-                }
-                if b[i] == '"' {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            out.push_str(&lines.filler(&b[start..i.min(b.len())].iter().collect::<String>()));
             continue;
+        };
+        out.push_str(&src[plain..i]);
+        match kind {
+            Trivia::Char => out.push_str(&src[i..end]),
+            // The terminating newline is left in place, so a line comment
+            // never costs a line either way — and emits no filler.
+            Trivia::LineComment => {}
+            Trivia::BlockComment | Trivia::RawStr | Trivia::Str => {
+                out.push_str(&lines.filler(&src[i..end]));
+            }
         }
-        out.push(c);
-        i += 1;
+        plain = end;
+        i = end;
     }
+    out.push_str(&src[plain..]);
     out
-}
-
-/// If `b[at]` (a `'`) opens a char literal, the index just past its closing
-/// `'`. An escaped literal (`'\\…'`) may run up to `'\\u{10FFFF}'`, ten chars
-/// in; an unescaped one is exactly one char between the quotes.
-fn char_literal_end(b: &[char], at: usize) -> Option<usize> {
-    match b.get(at + 1)? {
-        '\\' => (at + 3..(at + 12).min(b.len()))
-            .find(|&j| b[j] == '\'')
-            .map(|j| j + 1),
-        '\'' => None,
-        _ => (b.get(at + 2) == Some(&'\'')).then_some(at + 3),
-    }
 }

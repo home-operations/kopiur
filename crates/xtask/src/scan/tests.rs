@@ -276,3 +276,55 @@ fn sources_is_sorted_and_ignores_a_crate_that_does_not_exist() {
     sorted.sort();
     assert_eq!(paths, sorted, "walker order must be deterministic");
 }
+
+// --- the shared trivia scanner ----------------------------------------------
+
+#[test]
+fn trivia_char_literal_forms() {
+    // (input, expected end of the literal at 0, or None for a lifetime). The
+    // scan path (`trivia`, behind `cfg_test_item_end`) and the scrub path must
+    // agree on every one: scrub copies a char literal verbatim and then
+    // removes the string that follows, so its output shows where it thought
+    // the literal ended.
+    let forms: [(&str, Option<usize>); 6] = [
+        ("'a'", Some(3)),
+        ("'\\''", Some(4)),
+        ("'\\u{10FFFF}'", Some(12)),
+        ("'é'", Some(4)),
+        // `b'\\'`: the `b` is code; the literal starts at its quote.
+        ("'\\\\'", Some(4)),
+        ("'a", None),
+    ];
+    for (lit, end) in forms {
+        let (kind, got) = match trivia(lit.as_bytes(), 0) {
+            Some((k, e)) => (Some(k), Some(e)),
+            None => (None, None),
+        };
+        assert_eq!(got, end, "scan end for {lit:?}");
+        if end.is_some() {
+            assert_eq!(kind, Some(Trivia::Char), "{lit:?}");
+        }
+        let src = format!("{lit} \"gone\"");
+        for scrubber in [scrub, scrub_lines] {
+            let out = scrubber(&src);
+            assert_eq!(out, format!("{lit}  "), "scrub path for {lit:?}");
+        }
+    }
+    // A byte literal in context, and the `'''` edge (not valid Rust; accepted
+    // as a literal ending at +3 per the MISC-6 verdict).
+    assert_eq!(scrub("b'\\\\' \"s\""), "b'\\\\'  ");
+    assert_eq!(trivia(b"'''x", 0), Some((Trivia::Char, 3)));
+}
+
+#[test]
+fn find_bounded_each_side() {
+    assert!(!find_bounded("a_X", "X", Boundary::Leading));
+    assert!(find_bounded("a_X", "X", Boundary::Trailing));
+    assert!(!find_bounded("X_b", "X", Boundary::Trailing));
+    assert!(find_bounded("X_b", "X", Boundary::Leading));
+    assert!(find_bounded("(X)", "X", Boundary::Both));
+    assert!(!find_bounded("aX X_", "X", Boundary::Both));
+    // A later occurrence still counts when an earlier one fails the boundary.
+    assert!(find_bounded("aX (X)", "X", Boundary::Both));
+    assert!(!find_bounded("anything", "", Boundary::Both));
+}

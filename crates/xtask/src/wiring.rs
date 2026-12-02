@@ -60,7 +60,7 @@ use kube::core::CustomResourceExt;
 use serde::Deserialize;
 
 use crate::paths::workspace_root;
-use crate::scan;
+use crate::scan::{self, Boundary, find_bounded};
 // The text-scanning primitives moved to [`crate::scan`] when the phase ratchet
 // grew a second consumer of them. Re-exported so `xtask::wiring::scrub` and
 // friends keep resolving — this module is where they were first documented, and
@@ -336,23 +336,9 @@ pub fn camel_to_pascal(name: &str) -> String {
 /// assert!(!mentions_variant("Backend::S3Extra", "S3"));
 /// ```
 pub fn mentions_variant(haystack: &str, variant: &str) -> bool {
-    if variant.is_empty() {
-        return false;
-    }
-    let needle = format!("::{variant}");
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    let mut from = 0;
-    while let Some(rel) = haystack[from..].find(&needle) {
-        let start = from + rel;
-        let end = start + needle.len();
-        // Only the trailing boundary matters: `::` is itself a boundary, and
-        // whatever precedes it is the type/module path.
-        if end >= haystack.len() || !haystack[end..].chars().next().is_some_and(word) {
-            return true;
-        }
-        from = start + 1;
-    }
-    false
+    // Only the trailing boundary matters: `::` is itself a boundary, and
+    // whatever precedes it is the type/module path.
+    !variant.is_empty() && find_bounded(haystack, &format!("::{variant}"), Boundary::Trailing)
 }
 
 // --- source scanning -------------------------------------------------------
@@ -366,22 +352,7 @@ pub fn mentions_variant(haystack: &str, variant: &str) -> bool {
 /// assert!(!mentions("let my_pvc_selector = 1;", "pvc_selector"));
 /// ```
 pub fn mentions(haystack: &str, ident: &str) -> bool {
-    if ident.is_empty() {
-        return false;
-    }
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    let mut from = 0;
-    while let Some(rel) = haystack[from..].find(ident) {
-        let start = from + rel;
-        let end = start + ident.len();
-        let before_ok = start == 0 || !haystack[..start].chars().next_back().is_some_and(word);
-        let after_ok = end >= haystack.len() || !haystack[end..].chars().next().is_some_and(word);
-        if before_ok && after_ok {
-            return true;
-        }
-        from = start + 1;
-    }
-    false
+    find_bounded(haystack, ident, Boundary::Both)
 }
 
 /// The scrubbed, test-stripped text of every consumer source, concatenated.

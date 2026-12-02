@@ -127,7 +127,7 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 
 use crate::paths::workspace_root;
-use crate::scan;
+use crate::scan::{self, Boundary, find_bounded};
 
 /// The `crates/api` CR status-phase enums. Self-ratcheted against the real
 /// source by [`discover_api_phase_enums`].
@@ -369,23 +369,9 @@ pub fn normalize_code(s: &str) -> String {
 /// assert!(!mentions_enum("MySnapshotPhase::Failed", &e));
 /// ```
 pub fn mentions_enum(text: &str, enums: &[&str]) -> bool {
-    enums.iter().any(|e| {
-        let needle = format!("{e}::");
-        let mut from = 0;
-        while let Some(rel) = text[from..].find(&needle) {
-            let start = from + rel;
-            let leading_ok = start == 0
-                || !text[..start]
-                    .chars()
-                    .next_back()
-                    .is_some_and(|c| c.is_alphanumeric() || c == '_');
-            if leading_ok {
-                return true;
-            }
-            from = start + 1;
-        }
-        false
-    })
+    enums
+        .iter()
+        .any(|e| find_bounded(text, &format!("{e}::"), Boundary::Leading))
 }
 
 /// The 1-based line of char index `at` within `chars`.
