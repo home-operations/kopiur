@@ -206,7 +206,7 @@ status:
 /// same technique `api::me` uses to check its route coverage.
 #[test]
 fn the_delete_handler_puts_the_hold_note_on_the_receipt() {
-    let source = include_str!("../mod.rs");
+    let source = include_str!("../handlers.rs");
     let at = source
         .find("async fn delete_snapshot(")
         .expect("the delete handler is still called delete_snapshot");

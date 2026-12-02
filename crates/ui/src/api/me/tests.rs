@@ -200,6 +200,26 @@ const ROUTER_SOURCES: &[(&str, &str)] = &[
     ("api/snapshots.rs", include_str!("../snapshots.rs")),
     ("api/status.rs", include_str!("../status.rs")),
     ("actions/mod.rs", include_str!("../../actions/mod.rs")),
+    (
+        "actions/extract.rs",
+        include_str!("../../actions/extract.rs"),
+    ),
+    (
+        "actions/handlers.rs",
+        include_str!("../../actions/handlers.rs"),
+    ),
+    (
+        "actions/receipts.rs",
+        include_str!("../../actions/receipts.rs"),
+    ),
+    (
+        "actions/restore_mapping.rs",
+        include_str!("../../actions/restore_mapping.rs"),
+    ),
+    (
+        "actions/targets.rs",
+        include_str!("../../actions/targets.rs"),
+    ),
     ("browse/mod.rs", include_str!("../../browse/mod.rs")),
     ("browse/capped.rs", include_str!("../../browse/capped.rs")),
     (

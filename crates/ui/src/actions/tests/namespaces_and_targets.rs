@@ -80,15 +80,27 @@ fn no_mutation_reads_through_the_reflector_cache() {
     // that is one lag behind and SAR-gated with a TTL. `snapshot_now`'s
     // policy read is the one that matters — it decides how many Snapshots
     // get created — but the rule is module-wide so it stays greppable.
-    let source = include_str!("../mod.rs");
-    let body = source
-        .split("#[cfg(test)]")
-        .next()
-        .expect("the non-test half of this file");
+    // Every non-test file of the module: the rule is module-wide, so a
+    // handler moved into a new submodule must be added here to stay covered.
+    let sources = [
+        include_str!("../mod.rs"),
+        include_str!("../extract.rs"),
+        include_str!("../handlers.rs"),
+        include_str!("../receipts.rs"),
+        include_str!("../restore_mapping.rs"),
+        include_str!("../targets.rs"),
+    ];
     // Comment lines are skipped, so the module header may state the rule in
     // the same words the check looks for.
-    let offending: Vec<&str> = body
-        .lines()
+    let offending: Vec<&str> = sources
+        .iter()
+        .map(|source| {
+            source
+                .split("#[cfg(test)]")
+                .next()
+                .expect("the non-test half of this file")
+        })
+        .flat_map(str::lines)
         .filter(|line| !line.trim_start().starts_with("//"))
         .filter(|line| line.contains("app.source") || line.contains("cache::Source"))
         .collect();
