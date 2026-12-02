@@ -196,7 +196,7 @@ uncapped, and both cost **zero** API calls while uncapped:
   and a run must satisfy both. Counting is one label-selector LIST on
   `kopiur.home-operations.com/repo-pool` per gated reconcile, short-circuited
   entirely when neither cap is set, and scoped to the install's watch scope like
-  every other reconcile-time list (`crates/controller/src/pool.rs`).
+  every other reconcile-time list (`crates/controller/src/pool/observe.rs`).
 
 Observe it: `kopiur_process_resident_memory_bytes` (an observable gauge sampled from
 `/proc/self/statm` at scrape time) exposes the controller's RSS on `/metrics` and

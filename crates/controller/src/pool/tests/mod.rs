@@ -1,4 +1,14 @@
 use super::*;
+
+// Formerly in scope via the flat `pool.rs`.
+use std::collections::BTreeSet;
+
+use k8s_openapi::api::batch::v1::Job;
+use kopiur_api::common::RepositoryRef;
+use kopiur_api::consts::REPO_POOL_LABEL;
+
+use crate::context::Context;
+use crate::naming::repo_label;
 use kopiur_api::common::RepositoryKind;
 mod admission_ledger;
 mod composed_gate;
