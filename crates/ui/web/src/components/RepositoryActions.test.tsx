@@ -2,8 +2,15 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
-import { meWith, mockApi, pickOption, renderWithClient } from "../test-utils";
-import { detail } from "./drawer/repository/RepositoryDrawer.test-utils";
+import {
+  jsonResponse,
+  meWith,
+  mockApi,
+  pickOption,
+  renderWithClient,
+  sentBody,
+} from "../test-utils";
+import { detail, receipt } from "./drawer/repository/RepositoryDrawer.test-utils";
 import { RepositoryActions } from "./RepositoryActions";
 
 /** Every `id` in the document, for the duplicate-id check. */
@@ -84,5 +91,46 @@ describe("repository actions use SuspendToggle/RunDialog", () => {
     expect(dialog).toHaveTextContent("Repository/media/nas");
     await pickOption(user, "Mode", "full");
     expect(within(dialog).getByLabelText("Mode")).toHaveTextContent(/full/i);
+  });
+});
+
+describe("repository actions never send an empty namespace", () => {
+  // The handler answers 400 for `namespace: ""`; an unset namespace is omitted.
+  const blank = { ...detail, summary: { ...detail.summary, namespace: "" } };
+
+  async function confirm(trigger: RegExp, dialog: string, button: RegExp) {
+    const user = userEvent.setup();
+    const open = await screen.findByRole("button", { name: trigger });
+    await waitFor(() => {
+      expect(open).not.toHaveAttribute("aria-disabled");
+    });
+    await user.click(open);
+    await user.click(
+      within(screen.getByRole("dialog", { name: dialog })).getByRole("button", { name: button }),
+    );
+  }
+
+  it("omits namespace from a catalog scan when the summary's is empty", async () => {
+    const path = "/api/v1/actions/scan-catalog";
+    mockApi({ [path]: jsonResponse({ ...receipt, note: null }) });
+    renderWithClient(<RepositoryActions detail={blank} />);
+    await confirm(/Scan catalog/, "Scan catalog", /Request a scan/);
+    await waitFor(() => {
+      expect(() => sentBody(path)).not.toThrow();
+    });
+    expect(sentBody(path)).toEqual({ kind: "repository", name: "nas" });
+    expect(sentBody(path)).not.toHaveProperty("namespace");
+  });
+
+  it("omits namespace from a suspend when the summary's is empty", async () => {
+    const path = "/api/v1/actions/suspend";
+    mockApi({ [path]: jsonResponse(receipt) });
+    renderWithClient(<RepositoryActions detail={blank} />);
+    await confirm(/^Suspend$/, "Suspend", /^Suspend nas$/);
+    await waitFor(() => {
+      expect(() => sentBody(path)).not.toThrow();
+    });
+    expect(sentBody(path)).toEqual({ kind: "repository", name: "nas", suspend: true });
+    expect(sentBody(path)).not.toHaveProperty("namespace");
   });
 });

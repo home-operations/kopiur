@@ -34,6 +34,7 @@ export interface DragHandleOptions<S> {
 export function useDragHandle<S>(
   ref: RefObject<HTMLElement | null>,
   options: DragHandleOptions<S>,
+  /** When to re-bind the listeners: pass whatever can remount or swap the handle element (e.g. a handle rendered conditionally); callbacks never need listing. */
   deps: DependencyList = [],
 ): void {
   // The latest callbacks, so the listeners are attached once per `deps` and
