@@ -11,10 +11,10 @@ import {
   type ReplicationRow,
   lastRunSummary,
   replicationHealth,
-  replicationLag,
   replicationStateLabel,
 } from "./replication";
 import { NotReported } from "./NotReported";
+import { RelativeTime } from "./RelativeTime";
 import { KIND_META } from "./kind";
 import { useCapabilityReason } from "./useCapabilityReason";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
@@ -164,14 +164,16 @@ function replicationCell(
  * has no bar — there is no age to draw.
  */
 function Lag({ at, now, max }: { at: string | null | undefined; now: Date; max: number }) {
-  const text = replicationLag(at, now);
+  const time = (
+    <RelativeTime at={at} now={now} absent={<span className="table__never">never</span>} />
+  );
   if (at === null || at === undefined || at.length === 0) {
-    return <span className="table__never">{text}</span>;
+    return time;
   }
   const ms = new Date(at).getTime();
   return (
     <div className="lag">
-      <time dateTime={at}>{text}</time>
+      {time}
       {Number.isNaN(ms) ? null : (
         <span className="lag-bar" aria-hidden="true">
           <span

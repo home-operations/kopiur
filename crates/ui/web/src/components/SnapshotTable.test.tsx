@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SnapshotRow } from "../api/types";
 import { bodyRows, nth, renderWithRouter } from "../test-utils";
+import { formatTimestamp } from "../util/format";
 import { SnapshotTable } from "./SnapshotTable";
 import { forgetColumnPrefs } from "./columnPrefs";
 
@@ -43,6 +44,13 @@ describe("SnapshotTable", () => {
     expect(row).toHaveTextContent("Scheduled");
     expect(row).toHaveTextContent("media/nas");
     expect(row).toHaveTextContent("941.9 MiB");
+  });
+
+  it("titles the started age with the local instant", async () => {
+    renderWithRouter(<SnapshotTable rows={[nightly]} now={NOW} />);
+    const time = nth(bodyRows(await table()), 0).querySelector("time");
+    expect(time).toHaveAttribute("datetime", nightly.startTime);
+    expect(time).toHaveAttribute("title", formatTimestamp(nightly.startTime));
   });
 
   it("shows how long the run took, from the row's own two instants", async () => {

@@ -2,7 +2,14 @@ import { Pin } from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { SnapshotRow } from "../api/types";
-import { EMPTY_CELL, humanAge, humanBytes, humanCount, humanDuration } from "../util/format";
+import {
+  EMPTY_CELL,
+  formatTimestamp,
+  humanAge,
+  humanBytes,
+  humanCount,
+  humanDuration,
+} from "../util/format";
 import { ColumnLedger } from "./ColumnLedger";
 import { ObjectCell } from "./ObjectCell";
 import { LampBadge } from "./HealthBadge";
@@ -109,7 +116,9 @@ function snapshotCell(row: SnapshotRow, id: SnapshotColumn, now: Date): ReactNod
       return <FilesCell total={row.filesTotal} failed={row.filesFailed} />;
     case "started":
       return row.startTime !== null && row.startTime !== undefined ? (
-        <time dateTime={row.startTime}>{humanAge(row.startTime, now)}</time>
+        <time dateTime={row.startTime} title={formatTimestamp(row.startTime)}>
+          {humanAge(row.startTime, now)}
+        </time>
       ) : (
         EMPTY_CELL
       );

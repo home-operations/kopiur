@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { problemBanner } from "../api/problem";
 import type { ActionReceipt, Capabilities, ReplicationsView } from "../api/types";
+import { formatTimestamp } from "../util/format";
 import {
   bodyRows,
   calledPaths,
@@ -121,6 +122,12 @@ describe("Replications", () => {
     const rows = bodyRows(await table());
     expect(nth(rows, 0)).toHaveTextContent("ago");
     expect(within(nth(rows, 1)).getByText("never")).toBeInTheDocument();
+    // The age is a <time> titled with the local instant; "never" has none.
+    const time = nth(rows, 0).querySelector(".lag time");
+    expect(time).toHaveAttribute("datetime", "2026-09-08T05:12:00Z");
+    expect(time).toHaveAttribute("title", formatTimestamp("2026-09-08T05:12:00Z"));
+    expect(within(nth(rows, 1)).getByText("never")).toHaveClass("table__never");
+    expect(nth(rows, 1).querySelector("time")).toBeNull();
   });
 
   it("draws each copy's age as a bar under it, and none for a copy never made", async () => {

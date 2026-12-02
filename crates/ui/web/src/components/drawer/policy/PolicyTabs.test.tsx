@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 
 import type { PolicyDetail, SnapshotRow } from "../../../api/types";
 import { bodyRows, nth } from "../../../test-utils";
+import { EMPTY_CELL, formatTimestamp } from "../../../util/format";
 import { SnapshotsTab } from "./PolicyTabs";
 
 function snapshot(name: string): SnapshotRow {
@@ -39,10 +40,10 @@ const detail = {
   recentSnapshots: [snapshot("nightly-0"), snapshot("nightly-1"), snapshot("nightly-2")],
 } as unknown as PolicyDetail;
 
-async function mountTab() {
+async function mountTab(d: PolicyDetail = detail) {
   const router = createRouter({
     routeTree: createRootRoute({
-      component: () => <SnapshotsTab detail={detail} now={new Date("2026-09-10T00:00:00Z")} />,
+      component: () => <SnapshotsTab detail={d} now={new Date("2026-09-10T00:00:00Z")} />,
     }),
     history: createMemoryHistory({ initialEntries: ["/policies?namespace=media"] }),
   });
@@ -74,5 +75,23 @@ describe("Policy drawer — recent snapshots, whole-row link", () => {
     await waitFor(() => {
       expect(String(inspect())).toMatch(/snapshot\/media\/nightly-2$/);
     });
+  });
+});
+
+describe("Policy drawer — recent snapshots, started column", () => {
+  it("reads the start relative to the drawer's now, titled with the local instant", async () => {
+    const { rows } = await mountTab();
+    const time = within(nth(rows, 0)).getByText("21h ago");
+    expect(time.tagName).toBe("TIME");
+    expect(time).toHaveAttribute("datetime", "2026-09-09T02:04:00Z");
+    expect(time).toHaveAttribute("title", formatTimestamp("2026-09-09T02:04:00Z"));
+  });
+
+  it("renders a snapshot that never started as the empty cell, with no <time>", async () => {
+    const unstarted = { ...snapshot("nightly-q"), startTime: null };
+    const { rows } = await mountTab({ ...detail, recentSnapshots: [unstarted] });
+    const cells = nth(rows, 0).querySelectorAll("td");
+    expect(cells[cells.length - 1]).toHaveTextContent(EMPTY_CELL);
+    expect(nth(rows, 0).querySelector("time")).toBeNull();
   });
 });

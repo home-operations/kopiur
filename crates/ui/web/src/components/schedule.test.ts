@@ -64,7 +64,7 @@ describe("scheduleSummary", () => {
 
   it("counts a failure run, singular and plural", () => {
     expect(scheduleSummary(row({ consecutiveFailures: 1 }))).toBe(
-      "1 run have failed since the last success.",
+      "1 run has failed since the last success.",
     );
     expect(scheduleSummary(row({ consecutiveFailures: 2 }))).toBe(
       "2 runs have failed since the last success.",

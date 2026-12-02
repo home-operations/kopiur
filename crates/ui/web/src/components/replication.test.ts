@@ -10,7 +10,6 @@ import { EMPTY_CELL } from "../util/format";
 import {
   lastRunSummary,
   replicationHealth,
-  replicationLag,
   replicationPhaseLabel,
   replicationStateLabel,
   replicationRows,
@@ -140,18 +139,6 @@ describe("replicationHealth", () => {
   it("never reads an absent or unrecognised phase as healthy", () => {
     expect(replicationHealth(null, false)).toBe("unknown");
     expect(replicationHealth({ unknown: { raw: "Reconciling" } }, false)).toBe("unknown");
-  });
-});
-
-describe("replicationLag", () => {
-  const now = new Date("2026-09-08T06:12:00Z");
-
-  it("is how long ago the last successful copy was", () => {
-    expect(replicationLag("2026-09-08T05:12:00Z", now)).toBe("1h ago");
-  });
-
-  it("says never rather than an empty cell when nothing has replicated yet", () => {
-    expect(replicationLag(null, now)).toBe("never");
   });
 });
 

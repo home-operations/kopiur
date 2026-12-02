@@ -111,8 +111,8 @@ export function scheduleSummary(row: ScheduleRow): string {
     case "suspended":
       return `Suspended — ${scheduleCron(row)} is not being evaluated.`;
     case "failing": {
-      const runs = state.failures === 1 ? "run" : "runs";
-      return `${String(state.failures)} ${runs} have failed since the last success.`;
+      const runs = state.failures === 1 ? "run has" : "runs have";
+      return `${String(state.failures)} ${runs} failed since the last success.`;
     }
     case "active":
       return `Firing on ${scheduleCron(row)}.`;

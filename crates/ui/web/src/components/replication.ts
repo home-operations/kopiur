@@ -23,7 +23,7 @@ import type {
   SnapshotReplicationRow,
 } from "../api/types";
 import { unknownVariant } from "../util/assertNever";
-import { EMPTY_CELL, relativeTime } from "../util/format";
+import { EMPTY_CELL } from "../util/format";
 
 /** The token `ReplicationRunBody.kind` accepts for each CRD. */
 export type ReplicationKindToken = "replication" | "snapshot-replication";
@@ -227,24 +227,6 @@ export function replicationHealth(
     }
   }
   return "unknown";
-}
-
-/**
- * How far behind the copy is: how long ago the last successful replication
- * finished.
- *
- * A replication that has never succeeded says "never", not the empty cell —
- * an absent `lastReplicated` on a scheduled copy is the single most alarming
- * fact this table can carry, and `-` would bury it.
- */
-export function replicationLag(
-  lastReplicated: string | null | undefined,
-  now: Date = new Date(),
-): string {
-  if (lastReplicated === null || lastReplicated === undefined || lastReplicated.length === 0) {
-    return "never";
-  }
-  return relativeTime(lastReplicated, now);
 }
 
 /**
