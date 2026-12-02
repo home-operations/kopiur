@@ -13,7 +13,7 @@ fn condition(status: &serde_json::Value, type_: &str) -> Option<(String, String)
 /// on the (operator-managed) `Maintenance` CR and wait until `status.manualRun`
 /// pins THIS request with a terminal phase (`Succeeded` — the mover Job exits 0
 /// whether it actually ran maintenance or yielded the lease; see
-/// `crates/mover/src/main.rs`'s `LeaseAction::Yield` arm). Mirrors
+/// `crates/mover/src/flow/maintenance.rs`'s `LeaseAction::Yield` arm). Mirrors
 /// `credential_projection.rs`'s `run_manual_maintenance`.
 async fn run_manual_maintenance(maints: &Api<Maintenance>, name: &str) {
     let requested = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);

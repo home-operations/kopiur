@@ -54,7 +54,7 @@ pub fn bootstrap_maintenance_owner_plan(
 /// The maintenance owner an in-process (bare-path filesystem) `Repository`
 /// reconcile should stamp UNCONDITIONALLY on the pass that just CREATED the
 /// repository — mirrors the mover's create-path stamp
-/// (`crates/mover/src/main.rs`) exactly: kopia auto-assigns the controller
+/// (`crates/mover/src/flow/bootstrap/init.rs`) exactly: kopia auto-assigns the controller
 /// pod's ephemeral identity as owner on `repository create`, and nothing
 /// recognizes that owner yet, so there is no staleness check to apply. This is
 /// distinct from — and takes priority over — the connect-to-existing

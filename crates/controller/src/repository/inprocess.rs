@@ -114,7 +114,7 @@ pub(crate) async fn reconcile_filesystem<R: RepoObject>(
     // not indicate an existing repo (auth/locked) — the same safe gate the
     // bootstrap mover applies (never recreate over data). `created` tracks
     // whether THIS reconcile is the one that created the repo (mirrors the
-    // mover's own `created` flag, `crates/mover/src/main.rs`) — the
+    // mover's own `created` flag, `crates/mover/src/flow/bootstrap.rs`) — the
     // maintenance-owner stamp below needs the real distinction, not a
     // hardcoded assumption.
     let mut created = false;

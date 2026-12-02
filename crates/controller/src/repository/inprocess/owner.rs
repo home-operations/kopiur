@@ -34,7 +34,7 @@ pub(crate) fn owner_stamp_plan<R: RepoObject>(
 
 /// Stamp/self-heal the maintenance owner on the in-process (bare-path
 /// filesystem) path, mirroring the mover's bootstrap stamp/self-heal exactly
-/// (`crates/mover/src/main.rs`) — including the create-vs-connect split: a
+/// (`crates/mover/src/flow/bootstrap/`) — including the create-vs-connect split: a
 /// repository THIS reconcile just created stamps the desired owner
 /// unconditionally (kopia recorded the controller pod's ephemeral identity as
 /// owner, and nothing recognizes it yet, so there is no staleness check to

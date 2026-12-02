@@ -343,7 +343,7 @@ pub const PVC_SRC_EH: &str = "e2e-src-eh";
 
 // --- Repository throttle (#374) ------------------------------------------------
 /// The mover's log line proving `moverDefaults.throttle` reached kopia on a
-/// connection (`crates/mover/src/main.rs::apply_repository_throttle`). Scenarios
+/// connection (`crates/mover/src/flow/connect.rs::apply_repository_throttle`). Scenarios
 /// assert on THIS, not on timing: kopia's limits only bite cold-cache backend
 /// traffic, so a generous cap changes no runtime and a timing-based assertion
 /// would be a silent green. Keep in lockstep with the mover's `info!` message.
