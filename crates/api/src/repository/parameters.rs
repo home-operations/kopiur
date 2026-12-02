@@ -1,6 +1,8 @@
 //! `spec.parameters` — the mutable kopia repository parameters (blob retention,
 //! epoch tuning) and their observed counterparts in status.
 
+#[cfg(doc)]
+use super::StorageStats;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

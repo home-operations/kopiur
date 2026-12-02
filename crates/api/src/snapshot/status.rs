@@ -1,6 +1,8 @@
 //! `Snapshot.status` — observed state, cleanup/staging/hook records, kopia
 //! snapshot info, and the run-time resolution pins.
 
+#[cfg(doc)]
+use super::Snapshot;
 use super::{Origin, SnapshotPhase};
 use crate::common::{CredentialProjection, RepositoryRef, ResolvedIdentity};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
