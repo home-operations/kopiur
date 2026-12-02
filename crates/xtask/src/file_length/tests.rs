@@ -1,12 +1,10 @@
-//! Unit tests for the file-length and inline-test ratchet.
+//! Unit tests for the file-length and inline-test check.
 //!
-//! [`check`] is pure over `(path, text)` pairs and a [`Baseline`], so every
-//! verdict is testable without touching disk. Both directions of wrong matter:
-//! a **miss** (a grown file, a new inline test module) is the ratchet silently
+//! [`check`] is pure over `(path, text)` pairs, so every verdict is testable
+//! without touching disk. Both directions of wrong matter: a **miss** (a file
+//! over the cap, an inline test module) is the check silently
 //! not working; a **false hit** (an exempt file, a `mod tests;` declaration, a
 //! `#[cfg(test)]` inside a string) makes the gate unusable.
-
-use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 
@@ -17,19 +15,6 @@ fn lines(n: usize) -> String {
 
 fn file(path: &str, text: String) -> (String, String) {
     (path.to_string(), text)
-}
-
-fn baseline_of(entries: &[(&str, usize)], inline: &[&str]) -> Baseline {
-    Baseline {
-        entries: entries
-            .iter()
-            .map(|(f, n)| ((*f).to_string(), *n))
-            .collect::<BTreeMap<_, _>>(),
-        inline_tests: inline
-            .iter()
-            .map(|f| (*f).to_string())
-            .collect::<BTreeSet<_>>(),
-    }
 }
 
 const RS: &str = "crates/controller/src/big.rs";
@@ -48,72 +33,17 @@ fn count_lines_is_wc_l() {
 #[test]
 fn a_file_at_the_cap_passes() {
     let f = [file(RS, lines(MAX_LINES))];
-    assert!(check(&f, &Baseline::default()).is_empty());
+    assert!(check(&f).is_empty());
 }
 
 #[test]
 fn a_file_one_over_the_cap_fails() {
     let f = [file(RS, lines(MAX_LINES + 1))];
     assert_eq!(
-        check(&f, &Baseline::default()),
+        check(&f),
         vec![Finding::OverCap {
             file: RS.to_string(),
             lines: MAX_LINES + 1,
-        }]
-    );
-}
-
-// --- the baseline only shrinks -----------------------------------------------
-
-#[test]
-fn a_baselined_file_that_grew_fails() {
-    let f = [file(RS, lines(601))];
-    assert_eq!(
-        check(&f, &baseline_of(&[(RS, 600)], &[])),
-        vec![Finding::Grew {
-            file: RS.to_string(),
-            lines: 601,
-            baseline: 600,
-        }]
-    );
-}
-
-#[test]
-fn a_baselined_file_at_its_baseline_passes() {
-    let f = [file(RS, lines(600))];
-    assert!(check(&f, &baseline_of(&[(RS, 600)], &[])).is_empty());
-}
-
-#[test]
-fn a_baselined_file_that_shrank_fails_until_the_entry_is_lowered() {
-    let f = [file(RS, lines(590))];
-    assert_eq!(
-        check(&f, &baseline_of(&[(RS, 600)], &[])),
-        vec![Finding::Shrank {
-            file: RS.to_string(),
-            lines: 590,
-            baseline: 600,
-        }]
-    );
-}
-
-#[test]
-fn a_baselined_file_back_under_the_cap_is_stale() {
-    let f = [file(RS, lines(400))];
-    assert_eq!(
-        check(&f, &baseline_of(&[(RS, 600)], &[])),
-        vec![Finding::Stale {
-            file: RS.to_string()
-        }]
-    );
-}
-
-#[test]
-fn a_baselined_file_that_no_longer_exists_is_stale() {
-    assert_eq!(
-        check(&[], &baseline_of(&[(RS, 600)], &[])),
-        vec![Finding::Stale {
-            file: RS.to_string()
         }]
     );
 }
@@ -149,7 +79,7 @@ fn generated_and_foreign_files_are_out_of_scope() {
 #[test]
 fn an_exempt_file_over_the_cap_is_ignored() {
     let f = [file("crates/ui/web/src/routeTree.gen.ts", lines(2000))];
-    assert!(check(&f, &Baseline::default()).is_empty());
+    assert!(check(&f).is_empty());
 }
 
 // --- inline test modules ------------------------------------------------------
@@ -206,10 +136,10 @@ fn inline_tests_are_only_charged_in_crate_src_non_test_files() {
 }
 
 #[test]
-fn an_unbaselined_inline_test_module_fails() {
+fn an_inline_test_module_fails() {
     let f = [file(RS, "#[cfg(test)]\nmod tests {\n}\n".to_string())];
     assert_eq!(
-        check(&f, &Baseline::default()),
+        check(&f),
         vec![Finding::InlineTests {
             file: RS.to_string(),
             line: 1,
@@ -218,50 +148,32 @@ fn an_unbaselined_inline_test_module_fails() {
 }
 
 #[test]
-fn a_baselined_inline_test_file_passes() {
-    let f = [file(RS, "#[cfg(test)]\nmod tests {\n}\n".to_string())];
-    assert!(check(&f, &baseline_of(&[], &[RS])).is_empty());
-}
-
-#[test]
-fn a_baselined_inline_test_file_whose_module_moved_out_is_stale() {
+fn a_test_module_declaration_passes() {
     let f = [file(RS, "#[cfg(test)]\nmod tests;\n".to_string())];
+    assert!(check(&f).is_empty());
+}
+
+#[test]
+fn an_over_cap_file_with_inline_tests_reports_both_sorted() {
+    let mut text = "#[cfg(test)]\nmod tests {\n}\n".to_string();
+    text.push_str(&lines(MAX_LINES));
+    let other = "crates/api/src/a.rs";
+    let f = [file(RS, text), file(other, lines(MAX_LINES + 1))];
     assert_eq!(
-        check(&f, &baseline_of(&[], &[RS])),
-        vec![Finding::StaleInlineTests {
-            file: RS.to_string()
-        }]
+        check(&f),
+        vec![
+            Finding::OverCap {
+                file: other.to_string(),
+                lines: MAX_LINES + 1,
+            },
+            Finding::OverCap {
+                file: RS.to_string(),
+                lines: MAX_LINES + 3,
+            },
+            Finding::InlineTests {
+                file: RS.to_string(),
+                line: 1,
+            },
+        ]
     );
-}
-
-// --- --fix only ever tightens ---------------------------------------------------
-
-#[test]
-fn fix_lowers_and_removes_but_never_raises_or_adds() {
-    let grown = "crates/a/src/grown.rs";
-    let shrank = "crates/a/src/shrank.rs";
-    let gone = "crates/a/src/gone.rs";
-    let fresh = "crates/a/src/fresh.rs";
-    let moved = "crates/a/src/moved.rs";
-    let f = [
-        file(grown, lines(700)),
-        file(shrank, lines(550)),
-        file(fresh, lines(900)),
-        file(moved, "#[cfg(test)]\nmod tests;\n".to_string()),
-    ];
-    let mut b = baseline_of(&[(grown, 600), (shrank, 600), (gone, 600)], &[moved]);
-    b.fix(&check(&f, &b));
-    assert_eq!(b, baseline_of(&[(grown, 600), (shrank, 550)], &[]));
-}
-
-#[test]
-fn a_baseline_round_trips_through_its_rendered_yaml() {
-    let b = baseline_of(&[(RS, 600), ("crates/ui/web/src/a.tsx", 501)], &[RS]);
-    assert_eq!(Baseline::parse(&b.render()).unwrap(), b);
-}
-
-#[test]
-fn an_empty_baseline_round_trips() {
-    let b = Baseline::default();
-    assert_eq!(Baseline::parse(&b.render()).unwrap(), b);
 }

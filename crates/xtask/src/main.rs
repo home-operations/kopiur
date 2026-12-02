@@ -10,8 +10,8 @@
 //!   * `gen-all  [--check]`  — all of the above (+ dashboards)
 //!   * `check-wiring`        — fail if a CRD field is read by no consumer crate
 //!   * `check-phases`        — fail if a phase branch is non-exhaustive (#359)
-//!   * `check-file-length [--fix]` — fail if a source file grows past 500 lines
-//!     or gains an inline test module (shrink-only baseline)
+//!   * `check-file-length`   — fail if a source file is over 500 lines or has
+//!     an inline test module (a hard cap; no baseline)
 //!
 //! `--check` generates everything in memory and compares it against the
 //! checked-in files, writing nothing and exiting non-zero on any drift. This is
@@ -25,7 +25,7 @@ fn usage() {
         "usage: cargo xtask <gen-crds|gen-rbac|gen-docs|gen-ui-types|gen-kopia-flags|gen-all> [--check]\n\
                 cargo xtask check-wiring\n\
                 cargo xtask check-phases\n\
-                cargo xtask check-file-length [--fix]\n\
+                cargo xtask check-file-length\n\
          \n\
          gen-crds   generate deploy/crds/*.yaml from the kopiur-api CRD types\n\
          gen-rbac   generate deploy/rbac/*.yaml (ClusterRole + Role install modes)\n\
@@ -63,12 +63,9 @@ fn usage() {
          check-file-length\n\
          \x20          fail if a git-tracked crates/**/*.{{rs,ts,tsx,css}} file is over\n\
          \x20          500 lines, or a crates/*/src file has an inline\n\
-         \x20          `#[cfg(test)] mod x {{ … }}` body, unless it is listed in\n\
-         \x20          crates/xtask/file-length-baseline.yaml. The baseline only\n\
-         \x20          shrinks: a listed file may not grow, and a shrunk or fixed\n\
-         \x20          one fails until its entry is lowered or deleted.\n\
-         \x20          --fix lowers/deletes entries the tree proves; it never\n\
-         \x20          raises or adds one.\n\
+         \x20          `#[cfg(test)] mod x {{ … }}` body. A hard cap with no\n\
+         \x20          allowlist: split the file by responsibility.\n\
+         \x20          Takes no flags: it never writes anything.\n\
          \n\
          --check    compare generated output against checked-in files; write\n\
                     nothing and exit non-zero if anything differs (CI drift guard)"
@@ -105,18 +102,12 @@ fn main() {
         "check-wiring" => exit_with(xtask::wiring::run()),
         "check-phases" => exit_with(xtask::phases::run()),
         "check-file-length" => {
-            let mut fix = false;
-            for a in args.iter().skip(1) {
-                match a.as_str() {
-                    "--fix" => fix = true,
-                    other => {
-                        eprintln!("error: check-file-length takes only `--fix`, got '{other}'\n");
-                        usage();
-                        std::process::exit(2);
-                    }
-                }
+            if let Some(other) = args.get(1) {
+                eprintln!("error: check-file-length takes no arguments, got '{other}'\n");
+                usage();
+                std::process::exit(2);
             }
-            exit_with(xtask::file_length::run(fix))
+            exit_with(xtask::file_length::run())
         }
         "-h" | "--help" | "help" => {
             usage();

@@ -1124,9 +1124,7 @@ jobs:
         run: mise run phase-check
 
       # Every hand-written source file under crates/ stays at or under 500
-      # lines, and tests live in their own file. Shrink-only baseline of the
-      # files that already broke either rule: they may not grow, and the list
-      # must drain as they are split.
+      # lines, and tests live in their own file. A hard cap: no baseline.
       - name: Check file length
         run: mise run file-length-check
 

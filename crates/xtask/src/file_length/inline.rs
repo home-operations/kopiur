@@ -3,8 +3,8 @@
 //! The repo convention is that a module's tests live in their own file
 //! (`#[cfg(test)] mod tests;` → `foo/tests.rs`). An inline body keeps the test
 //! code inside the production file, so it counts against that file's length
-//! and buries the code a reader came for. This half of the ratchet charges
-//! every inline body that is not on the baseline's `inline_tests:` list.
+//! and buries the code a reader came for. This half of the check fails
+//! every such body.
 
 use crate::scan;
 
