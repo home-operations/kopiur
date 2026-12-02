@@ -23,25 +23,14 @@ use anyhow::Result;
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::{
     CustomResourceDefinition, JSONSchemaProps, JSONSchemaPropsOrArray, JSONSchemaPropsOrBool,
 };
-use kube::core::CustomResourceExt;
 
 use crate::artifact::{Artifact, DOCS_GEN_HEADER};
 
 /// Generate the single `field-reference.md` artifact for all 9 CRDs.
 pub fn artifacts() -> Result<Vec<Artifact>> {
-    // Same order as `crds::artifacts()` so the page reads spec-first, simple to
-    // complex, and stays stable.
-    let crds = [
-        kopiur_api::Repository::crd(),
-        kopiur_api::ClusterRepository::crd(),
-        kopiur_api::SnapshotPolicy::crd(),
-        kopiur_api::Snapshot::crd(),
-        kopiur_api::SnapshotSchedule::crd(),
-        kopiur_api::Restore::crd(),
-        kopiur_api::Maintenance::crd(),
-        kopiur_api::RepositoryReplication::crd(),
-        kopiur_api::SnapshotReplication::crd(),
-    ];
+    // `crds::all()` order (shared with the CRD files) so the page reads
+    // spec-first, simple to complex, and stays stable.
+    let crds = crate::crds::all();
 
     let mut page = String::new();
     page.push_str(FRONTMATTER);

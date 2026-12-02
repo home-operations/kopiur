@@ -118,7 +118,7 @@ const WEBHOOK_MUTATING_CONFIG: &str = "kopiur-mutating";
 const WEBHOOK_TLS_SECRET: &str = "kopiur-webhook-tls";
 
 /// All 9 CRD plurals in `kopiur.home-operations.com`. `clusterrepositories` is cluster-scoped.
-const NAMESPACED_CRDS: &[&str] = &[
+pub(crate) const NAMESPACED_CRDS: &[&str] = &[
     "repositories",
     "snapshotpolicies",
     "snapshots",
@@ -128,7 +128,7 @@ const NAMESPACED_CRDS: &[&str] = &[
     "repositoryreplications",
     "snapshotreplications",
 ];
-const CLUSTER_CRDS: &[&str] = &["clusterrepositories"];
+pub(crate) const CLUSTER_CRDS: &[&str] = &["clusterrepositories"];
 
 fn verbs(vs: &[&str]) -> Vec<String> {
     vs.iter().map(|s| s.to_string()).collect()

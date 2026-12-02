@@ -56,7 +56,6 @@ use std::collections::BTreeSet;
 
 use anyhow::{Context, Result};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::JSONSchemaProps;
-use kube::core::CustomResourceExt;
 use serde::Deserialize;
 
 use crate::paths::workspace_root;
@@ -213,17 +212,7 @@ pub struct Field {
 /// Every `spec`/`status` field of every CRD. The walk records each field but
 /// stops descending at a pruned one (see [`Allowlist::prune`]).
 pub fn schema_fields(prune: &Allowlist) -> Vec<Field> {
-    let crds = [
-        kopiur_api::Repository::crd(),
-        kopiur_api::ClusterRepository::crd(),
-        kopiur_api::SnapshotPolicy::crd(),
-        kopiur_api::Snapshot::crd(),
-        kopiur_api::SnapshotSchedule::crd(),
-        kopiur_api::Restore::crd(),
-        kopiur_api::Maintenance::crd(),
-        kopiur_api::RepositoryReplication::crd(),
-        kopiur_api::SnapshotReplication::crd(),
-    ];
+    let crds = crate::crds::all();
     let mut out = Vec::new();
     for crd in &crds {
         let kind = &crd.spec.names.kind;
