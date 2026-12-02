@@ -275,7 +275,7 @@ pub fn success_fold(
 /// Fold ONE backend failure into the unified sensor's `status.health` state:
 /// streak = prior+1, `firstFailureAt` continues an active streak (fresh stamp
 /// on a new episode), `lastProbeAt` = now — the anchor
-/// [`strict_retry_holdoff`] measures the relaunch backoff from. Extracted from
+/// [`strict_retry_holdoff`](super::strict_retry_holdoff) measures the relaunch backoff from. Extracted from
 /// [`reconcile_probe_failure`] (which delegates) so the result-less recycle
 /// route can arm the SAME holdoff (#415: that route previously wrote no
 /// health at all, so the anchor went stale and the gate failed open into a
@@ -321,7 +321,7 @@ pub fn failure_streak_health(
 /// single transient blip never alarms or nudges a destructive manual recreate.
 ///
 /// **Phase is the caller's concern** and is mode-dependent since M4: the caller
-/// feeds the post-fold streak into [`breaker_verdict`] — under `onFailure:
+/// feeds the post-fold streak into [`breaker_verdict`](super::breaker_verdict) — under `onFailure:
 /// Alert` (or below the threshold) the phase stays `Ready` (alert-only, the
 /// pre-#345 contract); under the default `Degrade` a threshold-crossing streak
 /// opens the circuit breaker and the caller moves the phase to `Degraded`.

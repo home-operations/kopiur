@@ -43,7 +43,7 @@ pub enum BreakerVerdict {
 
 /// Decide whether a failing backend sensor opens the circuit breaker: `Open`
 /// iff `consecutive >= threshold` (clamped to at least 1, mirroring
-/// [`reconcile_probe_failure`]) AND the effective policy is
+/// [`reconcile_probe_failure`](super::reconcile_probe_failure)) AND the effective policy is
 /// [`ProbeOnFailure::Degrade`]. Exhaustive over [`ProbeOnFailure`].
 ///
 /// Deliberately does NOT take a [`ProbeFailureKind`]: BOTH kinds open the
@@ -52,7 +52,7 @@ pub enum BreakerVerdict {
 /// pausing is equally right — and the breaker's own strict re-check escalates a
 /// *real* wipe to terminal `Failed` anyway: while `Degraded`, the strict retry
 /// bootstrap runs with auto-create forbidden (pinned `uniqueId`, see
-/// [`effective_create`]), so a truly absent repository comes back as the
+/// [`effective_create`](super::effective_create)), so a truly absent repository comes back as the
 /// `RepositoryNotInitialized` verdict, which
 /// [`BootstrapFailure::retryable_outage_for_bootstrapped`](crate::io::BootstrapFailure::retryable_outage_for_bootstrapped)
 /// refuses to recycle — parking the repository visibly at `Failed` instead of
@@ -149,7 +149,7 @@ pub struct ProbeFailurePhase {
 /// threshold) a stray `Initializing`/`Degraded` from an earlier path still
 /// self-heals, the pre-#345 contract. `Open` writes `Degraded` with the
 /// byte-stable breaker message; it must NOT self-heal back — only a successful
-/// connect closes the breaker (via [`success_fold`]).
+/// connect closes the breaker (via [`success_fold`](super::success_fold)).
 pub fn probe_failure_phase(
     verdict: BreakerVerdict,
     kind: ProbeFailureKind,
@@ -242,7 +242,7 @@ pub fn strict_retry_backoff(consecutive_failures: i64) -> std::time::Duration {
 /// retry cycle relaunches the Job the moment the previous one is finalized,
 /// regardless of the requeue. Same launch-stamp discipline as
 /// [`crate::catalog::scan_requested_due`], keyed on `status.health.lastProbeAt`
-/// (which [`failure_streak_health`] stamps on every failure fold — probe,
+/// (which [`failure_streak_health`](super::failure_streak_health) stamps on every failure fold — probe,
 /// strict, or the result-less recycle route since #415).
 ///
 /// **Fails OPEN** on every edge: not `Degraded`, no recorded failure streak, an
@@ -311,7 +311,7 @@ pub fn timeout_streak(conditions: &[Condition], consecutive_failures: i64) -> i6
 /// than the escalation cap is respected verbatim. `streak <= 0` → `base`.
 ///
 /// Callers MUST feed the same status-derived value into
-/// [`probe_attempt_timeout`] as into the Job's limits — both are computed
+/// [`probe_attempt_timeout`](super::probe_attempt_timeout) as into the Job's limits — both are computed
 /// before the Job is fetched, and the streak only grows between a launch and
 /// its poll, so the computed attempt window only ever WIDENS relative to the
 /// running Job's real deadline. An attempt window narrower than the Job's
