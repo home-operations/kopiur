@@ -6,10 +6,9 @@
 //!
 //! # Why a newtype
 //!
-//! `Problem` lives in `kopiur-ui-model`, which is deliberately free of `axum` (the
-//! SPA's type generator reads it), so `IntoResponse` cannot be implemented on it
-//! here. [`ApiError`] is that implementation's home and nothing more; the wire
-//! shape is still exactly `Problem`.
+//! `Problem` lives in the axum-free `kopiur-ui-model` (the SPA's type generator
+//! reads it), so [`ApiError`] is where `IntoResponse` lives; the wire shape is
+//! still exactly `Problem`.
 //!
 //! # Where the text comes from
 //!
@@ -20,8 +19,7 @@
 //! it comes from an exhaustive `match` over [`OpsErrorKind`], so a new failure
 //! class cannot reach a browser without someone choosing what it means over HTTP.
 //!
-//! Two remediations are rewritten rather than reused, because the CLI's wording
-//! names flags a browser has no way to pass.
+//! A few remediations are rewritten (`ui_fix`): the CLI's names flags.
 
 use axum::body::Body;
 use axum::extract::OriginalUri;
@@ -35,32 +33,27 @@ use crate::auth::csrf::CsrfError;
 use crate::auth::identity::AuthError;
 use crate::auth::impersonate::ClientBuildError;
 
-/// Prefix of every `Problem.type` kopiur-ui emits. A URN rather than an `https:`
-/// URL because the SPA switches on it and nothing dereferences it — a URL would
-/// promise a page that has to exist forever.
+/// Prefix of every `Problem.type` kopiur-ui emits. A URN, not an `https:` URL:
+/// the SPA switches on it and nothing dereferences it.
 pub const PROBLEM_TYPE_PREFIX: &str = "urn:kopiur:problem:";
 
 /// The `WWW-Authenticate` challenge on a 401.
 ///
-/// Named after the trust boundary rather than a real HTTP auth scheme: kopiur-ui
-/// authenticates nobody itself, so the only honest answer to "how do I
-/// authenticate" is "come back through the proxy". A bare `Basic` challenge would
-/// make browsers pop a credential dialog that can never succeed.
+/// Named after the trust boundary, not an HTTP auth scheme: kopiur-ui
+/// authenticates nobody, so the answer is "come back through the proxy" (a
+/// `Basic` challenge would pop a browser dialog that can never succeed).
 pub const PROXY_CHALLENGE: &str = "Kopiur-Proxy";
 
 /// The path the CALLER asked for, for a problem's `instance`.
 ///
-/// `uri` alone is not it. axum's `nest` rewrites the URI it hands the inner
-/// router, so anything mounted under `/api/v1` sees `/actions/suspend` where the
-/// browser asked for `/api/v1/actions/suspend` — and an `instance` naming a path
-/// the caller never requested is worse than none: it sends whoever reads the
-/// error hunting for an endpoint that does not exist. `OriginalUri` is what
-/// `nest` leaves in the extensions for exactly this; the fallback covers a
-/// router that was never nested, where the two are the same string.
+/// `uri` alone is not it: axum's `nest` rewrites the URI, so a handler under
+/// `/api/v1` sees `/actions/suspend` where the browser asked for
+/// `/api/v1/actions/suspend`, and an `instance` naming a path the caller never
+/// requested is worse than none. `OriginalUri` is what `nest` leaves for this;
+/// the fallback covers a router that was never nested.
 ///
-/// Takes the two pieces rather than a `Parts` or a `Request` so it serves both:
-/// an extractor has `Parts`, a middleware has a whole `Request`, and neither
-/// should have to take the other apart to ask this question.
+/// Takes the two pieces so both an extractor (`Parts`) and a middleware (a
+/// whole `Request`) can ask without taking the other apart.
 pub fn request_path(extensions: &Extensions, uri: &Uri) -> String {
     extensions.get::<OriginalUri>().map_or_else(
         || uri.path().to_string(),
@@ -73,10 +66,9 @@ pub fn request_path(extensions: &Extensions, uri: &Uri) -> String {
 /// The payload is **boxed**. A [`Problem`] is six owned `String`s, two
 /// `Option<String>`s and a `u16` — around 200 bytes — and every handler in this
 /// crate returns `Result<T, ApiError>`, so an unboxed payload makes the *success*
-/// path of every endpoint carry the error's size on the stack. That is what
-/// `clippy::result_large_err` objects to, and boxing here fixes it once for the
-/// whole crate rather than scattering an `allow` across thirteen modules. The
-/// wire shape is unchanged: `Box<Problem>` serializes exactly as `Problem`.
+/// path of every endpoint carry the error's size (`clippy::result_large_err`).
+/// Boxing fixes it once for the whole crate; `Box<Problem>` serializes exactly
+/// as `Problem`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ApiError(pub Box<Problem>);
 
@@ -134,6 +126,15 @@ pub fn problem(
         instance: None,
         kube_reason: None,
     }))
+}
+
+/// The 404 for a named object that is not there, worded once for every kind
+/// (`ns: None` is cluster-scoped, via [`kopiur_ops::scope_suffix`]).
+pub fn not_found(kind: &str, ns: Option<&str>, name: &str, why: &str, list: &str) -> ApiError {
+    let scope = kopiur_ops::scope_suffix(ns);
+    let what = format!("There is no {kind} called {name}{scope}.");
+    let fix = format!("reload the {list} list");
+    problem(404, "not-found", what, why, fix)
 }
 
 /// Turn `kind-not-installed` into `Kind not installed`.
@@ -301,8 +302,7 @@ impl From<OpsError> for ApiError {
 /// Remediations the shared `OpsError` text words for the CLI and the UI must
 /// word for a browser.
 ///
-/// Only these: every other `Fix:` in `kopiur_ops` is already UI-safe, and
-/// duplicating them here is how they would drift.
+/// Only these (every other `Fix:` is UI-safe; copying them would drift).
 /// Exhaustive over `OpsError` — no `_` arm — so a new variant whose CLI message
 /// names a flag must be classified here before it compiles.
 fn ui_fix(error: &OpsError) -> Option<&'static str> {
@@ -434,8 +434,8 @@ fn split_fix(detail: &str) -> (&str, Option<&str>) {
 ///
 /// Two shapes cover every `OpsError`: a leading clause and a colon
 /// (`forbidden: cannot list repositories …`), or two sentences. Anything else
-/// keeps the whole text as `what` and takes `why` from the failure's class — a
-/// wrong split is worse than none, because the SPA renders the two separately.
+/// keeps the whole text as `what` and takes `why` from the failure's class (a
+/// wrong split is worse than none: the SPA renders the two apart).
 fn split_what_why<'a>(head: &'a str, kind_why: &'a str) -> (&'a str, &'a str) {
     if let Some((what, why)) = head.split_once(": ")
         && reads_as_a_clause(what)

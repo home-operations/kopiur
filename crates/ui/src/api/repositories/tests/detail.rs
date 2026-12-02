@@ -320,7 +320,7 @@ fn a_session_job_with_no_start_time_has_no_expiry_rather_than_a_guess() {
 
 #[test]
 fn the_not_found_problem_names_the_scope() {
-    let err = not_found("Repository", Some("media"), "nas");
+    let err = not_found("Repository", Some("media"), "nas", GONE, "repositories");
     assert_eq!(err.0.status, 404);
     assert!(err.0.what.contains("media"), "got {}", err.0.what);
     assert!(!err.0.fix.is_empty());

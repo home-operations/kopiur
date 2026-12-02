@@ -20,7 +20,7 @@ use kopiur_ui_model::views::{
 };
 
 use crate::AppState;
-use crate::api::problem::{ApiError, problem};
+use crate::api::problem::{ApiError, not_found};
 use crate::api::schedules::{fires_policy, schedule_row};
 use crate::api::snapshots::view_row;
 use crate::api::{
@@ -232,7 +232,15 @@ async fn detail(
         .source
         .get::<SnapshotPolicy>(&id, &client, Some(&namespace), &name)
         .await?
-        .ok_or_else(|| not_found(&namespace, &name))?;
+        .ok_or_else(|| {
+            not_found(
+                "SnapshotPolicy",
+                Some(&namespace),
+                &name,
+                "It was deleted or renamed.",
+                "policies",
+            )
+        })?;
     let schedules = app
         .source
         .list::<SnapshotSchedule>(&id, &client, Some(&namespace))
@@ -242,17 +250,6 @@ async fn detail(
         .list::<Snapshot>(&id, &client, Some(&namespace))
         .await?;
     Ok(Json(view_detail(&policy, &schedules, &snapshots)))
-}
-
-/// The 404 for a policy that is not there.
-fn not_found(namespace: &str, name: &str) -> ApiError {
-    problem(
-        404,
-        "not-found",
-        format!("There is no SnapshotPolicy called {name} in namespace {namespace}."),
-        "It was deleted or renamed.",
-        "reload the policies list",
-    )
 }
 
 /// Whether a policy's repository set contains `key`. Exposed for the repository

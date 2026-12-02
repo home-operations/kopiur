@@ -42,7 +42,7 @@ use kopiur_ui_model::views::{
 };
 
 use crate::AppState;
-use crate::api::problem::{ApiError, problem};
+use crate::api::problem::{ApiError, not_found, problem};
 use crate::api::snapshot_sort::{parse_sort, sort_rows};
 use crate::api::{
     RepositoryKindPath, UiPath, UiQuery, client_for, conditions_view, gate_hits, list_too_large,
@@ -1037,7 +1037,7 @@ async fn detail(
         .source
         .get::<Snapshot>(&id, &client, Some(&namespace), &name)
         .await?
-        .ok_or_else(|| snapshot_not_found(&namespace, &name))?;
+        .ok_or_else(|| not_found("Snapshot", Some(&namespace), &name, GONE, "snapshots"))?;
 
     // Siblings are read in the snapshot's own namespace: a replication copy CR
     // is minted next to the repository it lands in, and the lineage screen shows
@@ -1137,7 +1137,7 @@ async fn retention(
         .source
         .get::<Snapshot>(&id, &client, Some(&namespace), &name)
         .await?
-        .ok_or_else(|| snapshot_not_found(&namespace, &name))?;
+        .ok_or_else(|| not_found("Snapshot", Some(&namespace), &name, GONE, "snapshots"))?;
 
     let policy = resolve_policy(&app, &id, &client, &snap, &namespace)
         .await?
@@ -1337,16 +1337,8 @@ fn bad_phase(value: &str) -> ApiError {
     )
 }
 
-/// The 404 for a snapshot that is not there.
-fn snapshot_not_found(namespace: &str, name: &str) -> ApiError {
-    problem(
-        404,
-        "not-found",
-        format!("There is no Snapshot called {name} in namespace {namespace}."),
-        "It was pruned by retention, deleted, or never existed.",
-        "reload the snapshots list",
-    )
-}
+/// Why a snapshot the caller named is not there, for its 404.
+const GONE: &str = "It was pruned by retention, deleted, or never existed.";
 
 #[cfg(test)]
 mod tests;

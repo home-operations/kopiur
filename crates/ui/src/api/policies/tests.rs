@@ -267,3 +267,38 @@ fn describe_source_each_shape_and_invalid() {
         assert_eq!(describe_source(&source(json.clone())), want, "{json}");
     }
 }
+
+/// `problem::not_found` is the one 404 builder for policies, restores,
+/// snapshots and repositories; its text is unchanged from the four copies it
+/// replaced (here because this file already pins the policy 404's caller).
+#[test]
+fn not_found_text_for_namespaced_and_cluster_scope() {
+    let snap = crate::api::problem::not_found(
+        "Snapshot",
+        Some("media"),
+        "nightly-1",
+        "It was pruned by retention, deleted, or never existed.",
+        "snapshots",
+    );
+    assert_eq!(snap.0.status, 404);
+    assert_eq!(snap.0.r#type, "urn:kopiur:problem:not-found");
+    assert_eq!(
+        snap.0.what,
+        "There is no Snapshot called nightly-1 in namespace media."
+    );
+    assert_eq!(
+        snap.0.why,
+        "It was pruned by retention, deleted, or never existed."
+    );
+    assert_eq!(snap.0.fix, "reload the snapshots list");
+
+    let repo = crate::api::problem::not_found(
+        "ClusterRepository",
+        None,
+        "shared",
+        "It was deleted, renamed, or never existed.",
+        "repositories",
+    );
+    assert_eq!(repo.0.what, "There is no ClusterRepository called shared.");
+    assert_eq!(repo.0.fix, "reload the repositories list");
+}

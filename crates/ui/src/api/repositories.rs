@@ -34,7 +34,7 @@ use crate::AppState;
 use crate::api::graph::repository_health;
 use crate::api::maintenance::maintenance_row;
 use crate::api::policies::writes_into;
-use crate::api::problem::{ApiError, problem};
+use crate::api::problem::{ApiError, not_found, problem};
 use crate::api::schedules::{fires_policy, schedule_row};
 use crate::api::{
     NamespaceQuery, RepositoryKindPath, UiPath, UiQuery, client_for, conditions_view,
@@ -343,7 +343,7 @@ async fn detail(
                 .source
                 .get::<Repository>(&id, &client, Some(ns), &name)
                 .await?
-                .ok_or_else(|| not_found("Repository", Some(ns), &name))?;
+                .ok_or_else(|| not_found("Repository", Some(ns), &name, GONE, "repositories"))?;
             DetailParts::of(AnyRepository::from(&*repo))
         }
         RepositoryKindPath::ClusterRepository => {
@@ -351,7 +351,7 @@ async fn detail(
                 .source
                 .get::<ClusterRepository>(&id, &client, None, &name)
                 .await?
-                .ok_or_else(|| not_found("ClusterRepository", None, &name))?;
+                .ok_or_else(|| not_found("ClusterRepository", None, &name, GONE, "repositories"))?;
             DetailParts::of(AnyRepository::from(&*repo))
         }
     };
@@ -526,17 +526,8 @@ fn missing_namespace() -> ApiError {
     )
 }
 
-/// The 404 for a repository that is not there.
-fn not_found(kind: &str, namespace: Option<&str>, name: &str) -> ApiError {
-    let scope = kopiur_ops::scope_suffix(namespace);
-    problem(
-        404,
-        "not-found",
-        format!("There is no {kind} called {name}{scope}."),
-        "It was deleted, renamed, or never existed.",
-        "reload the repositories list",
-    )
-}
+/// Why a repository the caller named is not there, for its 404.
+const GONE: &str = "It was deleted, renamed, or never existed.";
 
 #[cfg(test)]
 mod tests;

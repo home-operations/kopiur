@@ -25,7 +25,7 @@ use kopiur_ui_model::views::{
 };
 
 use crate::AppState;
-use crate::api::problem::{ApiError, problem};
+use crate::api::problem::{ApiError, not_found};
 use crate::api::snapshots::failure_view;
 use crate::api::{
     NamespaceQuery, UiPath, UiQuery, client_for, conditions_view, repo_ref_display,
@@ -215,19 +215,16 @@ async fn detail(
         .source
         .get::<Restore>(&id, &client, Some(&namespace), &name)
         .await?
-        .ok_or_else(|| not_found(&namespace, &name))?;
+        .ok_or_else(|| {
+            not_found(
+                "Restore",
+                Some(&namespace),
+                &name,
+                "It was deleted or renamed.",
+                "restores",
+            )
+        })?;
     Ok(Json(view_detail(&restore)))
-}
-
-/// The 404 for a restore that is not there.
-fn not_found(namespace: &str, name: &str) -> ApiError {
-    problem(
-        404,
-        "not-found",
-        format!("There is no Restore called {name} in namespace {namespace}."),
-        "It was deleted or renamed.",
-        "reload the restores list",
-    )
 }
 
 #[cfg(test)]
