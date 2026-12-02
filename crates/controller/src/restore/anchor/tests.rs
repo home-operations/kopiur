@@ -6,6 +6,9 @@
 use super::*;
 
 const START: &str = "2026-11-30T02:00:00Z";
+/// A DIFFERENT source's start time: if it ever shows up in an anchor, the
+/// identity filter let an intruder row through.
+const INTRUDER_START: &str = "2026-11-29T09:09:09Z";
 
 fn restore(source: serde_json::Value) -> Restore {
     serde_json::from_value(serde_json::json!({
@@ -32,6 +35,14 @@ fn catalog_row_json(name: &str, id: &str, username: &str) -> serde_json::Value {
             "timing": { "startTime": START, "endTime": "2026-11-30T02:05:00Z" },
         },
     })
+}
+
+/// A row of a DIFFERENT source (`someone-else`) at the same kopia id, with
+/// its own start time.
+fn intruder_row_json(name: &str, id: &str) -> serde_json::Value {
+    let mut v = catalog_row_json(name, id, "someone-else");
+    v["status"]["timing"]["startTime"] = serde_json::json!(INTRUDER_START);
+    v
 }
 
 fn pin(snapshot_ref: Option<&str>, id: &str) -> ResolvedRestore {
@@ -93,7 +104,7 @@ async fn identity_resolved_restore_anchor_carries_start_time() {
             "kind": "List",
             "metadata": {},
             "items": [
-                catalog_row_json("other-1", "k2", "someone-else"),
+                intruder_row_json("other-1", "k2"),
                 catalog_row_json("nightly-2", "k2", "nightly"),
             ],
         }),
@@ -123,33 +134,83 @@ async fn snapshot_ref_with_unreadable_cr_falls_back_to_the_catalog_start_time() 
 }
 
 #[test]
-fn catalog_start_time_requires_matching_id_and_identity() {
-    let row = |id: &str, user: &str| -> Snapshot {
-        serde_json::from_value(catalog_row_json("x", id, user)).unwrap()
-    };
-    let anchor = anchor_from_identity(
+fn catalog_fill_requires_matching_id_and_identity() {
+    let row = |v: serde_json::Value| -> Snapshot { serde_json::from_value(v).unwrap() };
+    let known = anchor_from_identity(
         Some(&pin(None, "k1")),
         &RestoreSource::FromPolicy(
             serde_json::from_value(serde_json::json!({ "name": "nightly" })).unwrap(),
         ),
     );
+    let fill = |rows: &[Snapshot], a: &SnapshotAnchor| {
+        let mut a = a.clone();
+        fill_from_catalog(&mut a, rows, "k1");
+        a
+    };
+    let rows = [
+        row(intruder_row_json("other", "k1")),
+        row(catalog_row_json("mine", "k1", "nightly")),
+    ];
+    assert_eq!(fill(&rows, &known).start_time.as_deref(), Some(START));
     assert_eq!(
-        catalog_start_time(&[row("k1", "nightly")], "k1", &anchor).as_deref(),
-        Some(START)
+        fill(&[row(catalog_row_json("x", "k9", "nightly"))], &known).start_time,
+        None,
+        "a different kopia id never lends its start time"
     );
     assert_eq!(
-        catalog_start_time(&[row("k9", "nightly")], "k1", &anchor),
-        None
+        fill(&[row(intruder_row_json("other", "k1"))], &known).start_time,
+        None,
+        "a different source at the same id never lends its start time"
     );
-    assert_eq!(
-        catalog_start_time(&[row("k1", "intruder")], "k1", &anchor),
-        None
-    );
-    // With nothing known about the identity, the id alone decides.
-    assert_eq!(
-        catalog_start_time(&[row("k1", "intruder")], "k1", &SnapshotAnchor::default()).as_deref(),
-        Some(START)
-    );
+}
+
+/// Review item 7: the mover heals by path + start time, applying the identity
+/// only when BOTH username and hostname are present. So when the anchor knew
+/// nothing of the identity ("id alone decides"), the identity comes from the
+/// SAME catalog row as the start time — never a bare start time.
+#[test]
+fn id_alone_catalog_fill_carries_the_rows_full_identity() {
+    let rows: Vec<Snapshot> =
+        vec![serde_json::from_value(catalog_row_json("x", "k1", "nightly")).unwrap()];
+    let mut anchor = SnapshotAnchor::default();
+    fill_from_catalog(&mut anchor, &rows, "k1");
+    let anchor = heal_safe(anchor);
+    assert_eq!(anchor.start_time.as_deref(), Some(START));
+    assert_eq!(anchor.source_path, "/data");
+    assert_eq!(anchor.username.as_deref(), Some("nightly"));
+    assert_eq!(anchor.hostname.as_deref(), Some("apps"));
+}
+
+#[test]
+fn heal_safe_drops_a_start_time_without_the_full_identity() {
+    let full = SnapshotAnchor {
+        source_path: "/data".into(),
+        start_time: Some(START.into()),
+        username: Some("nightly".into()),
+        hostname: Some("apps".into()),
+    };
+    assert_eq!(heal_safe(full.clone()), full);
+    for partial in [
+        SnapshotAnchor {
+            source_path: String::new(),
+            ..full.clone()
+        },
+        SnapshotAnchor {
+            username: None,
+            ..full.clone()
+        },
+        SnapshotAnchor {
+            hostname: None,
+            ..full.clone()
+        },
+    ] {
+        let healed = heal_safe(partial.clone());
+        assert_eq!(healed.start_time, None, "{partial:?}");
+        assert_eq!(
+            healed.source_path, partial.source_path,
+            "only the start time is dropped"
+        );
+    }
 }
 
 #[test]
@@ -169,4 +230,21 @@ fn snapshot_cr_ref_prefers_the_spec_ref_then_the_pinned_catalog_row() {
         snapshot_cr_ref(&from_policy.spec.source, None, "apps"),
         None
     );
+}
+
+#[tokio::test]
+async fn catalog_fallback_prefers_the_synced_snapshot_store() {
+    // Every API call fails (500): the start time can only come from the
+    // primed, synced shared Snapshot store — proving no LIST was needed.
+    let ctx = Context::test_context(kopiur_testkit::status_client(500, "InternalError", "apps"));
+    let (store, mut writer) = kube::runtime::reflector::store::<Snapshot>();
+    let row: Snapshot =
+        serde_json::from_value(catalog_row_json("nightly-2", "k2", "nightly")).unwrap();
+    writer.apply_watcher_event(&kube::runtime::watcher::Event::Apply(row));
+    ctx.snapshot_store.set(store).ok();
+    ctx.snapshot_synced
+        .store(true, std::sync::atomic::Ordering::Release);
+    let r = restore(serde_json::json!({ "fromPolicy": { "name": "nightly" } }));
+    let anchor = restore_source_anchor(&ctx, &r, "apps", Some(&pin(None, "k2")), "k2").await;
+    assert_eq!(anchor.start_time.as_deref(), Some(START), "{anchor:?}");
 }

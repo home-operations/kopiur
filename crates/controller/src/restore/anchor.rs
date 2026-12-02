@@ -40,7 +40,9 @@ use crate::context::Context;
 ///    `identity.snapshotID`, a mover-pinned claim, or a `snapshotRef` whose CR
 ///    is no longer readable but whose snapshot the catalog re-materialized).
 ///
-/// Empty when nothing is recorded yet (the mover then restores by id only).
+/// A start time is only ever returned alongside the full identity (path +
+/// username + hostname) — see [`heal_safe`]. Empty when nothing is recorded
+/// yet (the mover then restores by id only).
 pub(super) async fn restore_source_anchor(
     ctx: &Context,
     restore: &Restore,
@@ -51,23 +53,62 @@ pub(super) async fn restore_source_anchor(
     let cr_ref = snapshot_cr_ref(&restore.spec.source, pinned, namespace);
     let mut from_cr = None;
     if let Some((ns, name)) = cr_ref {
+        // No kopia-id comparison against `snapshot_id` here, deliberately: the
+        // pin's id and its `snapshotRef` were taken from the SAME row
+        // (`ResolvedSource`), and the heal exists precisely for when that id
+        // went stale — a re-stamped CR's id no longer equals the pinned one, so
+        // comparing would discard the very anchor the heal needs.
         let api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), ns);
-        if let Ok(Some(snap)) = api.get_opt(name).await {
-            from_cr = Some(anchor_from_snapshot_cr(&snap));
+        match api.get_opt(name).await {
+            Ok(Some(snap)) => from_cr = Some(anchor_from_snapshot_cr(&snap)),
+            Ok(None) => tracing::debug!(
+                snapshot = %format!("{ns}/{name}"),
+                "restore anchor: named Snapshot CR is gone; trying the catalog by id"
+            ),
+            Err(e) => tracing::warn!(
+                snapshot = %format!("{ns}/{name}"),
+                error = %e,
+                "restore anchor: could not read the named Snapshot CR; trying the catalog by id"
+            ),
         }
     }
     let mut anchor = from_cr.unwrap_or_else(|| anchor_from_identity(pinned, &restore.spec.source));
     if anchor.start_time.is_none() {
         // The catalog rows for this snapshot live where its named CR does, else
-        // in the Restore's own namespace. Best-effort: a failed LIST leaves the
-        // anchor as it was (the mover then restores by id, as before).
+        // in the Restore's own namespace. Prefer the synced shared store (no
+        // LIST); best-effort: a failed LIST leaves the anchor without a start
+        // time (the mover then restores by id, with the stale-id heal off).
         let search_ns = cr_ref.map_or(namespace, |(ns, _)| ns);
-        let api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), search_ns);
-        if let Ok(rows) = api.list(&kube::api::ListParams::default()).await {
-            anchor.start_time = catalog_start_time(&rows.items, snapshot_id, &anchor);
+        let rows: Option<Vec<Snapshot>> = match ctx.synced_snapshot_store() {
+            Some(store) => Some(
+                store
+                    .state()
+                    .iter()
+                    .filter(|s| s.metadata.namespace.as_deref() == Some(search_ns))
+                    .map(|s| (**s).clone())
+                    .collect(),
+            ),
+            None => {
+                let api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), search_ns);
+                match api.list(&kube::api::ListParams::default()).await {
+                    Ok(list) => Some(list.items),
+                    Err(e) => {
+                        tracing::warn!(
+                            namespace = search_ns,
+                            error = %e,
+                            "restore anchor: catalog LIST failed; the mover's stale-id heal is \
+                             off for this Job (it restores by id only)"
+                        );
+                        None
+                    }
+                }
+            }
+        };
+        if let Some(rows) = rows {
+            fill_from_catalog(&mut anchor, &rows, snapshot_id);
         }
     }
-    anchor
+    heal_safe(anchor)
 }
 
 /// **Pure.** The `(namespace, name)` of the `Snapshot` CR this restore's
@@ -94,7 +135,15 @@ pub(super) fn snapshot_cr_ref<'a>(
 /// **Pure.** The anchor a `Snapshot` CR's recorded status supplies: its
 /// identity and `status.timing.startTime`.
 pub(super) fn anchor_from_snapshot_cr(snap: &Snapshot) -> SnapshotAnchor {
-    let st = snap.status.as_ref();
+    snap.status
+        .as_ref()
+        .map(anchor_from_snapshot_cr_status)
+        .unwrap_or_default()
+}
+
+/// **Pure.** [`anchor_from_snapshot_cr`] over a `Snapshot`'s status.
+fn anchor_from_snapshot_cr_status(st: &kopiur_api::snapshot::SnapshotStatus) -> SnapshotAnchor {
+    let st = Some(st);
     let identity = st.and_then(|s| s.snapshot.as_ref()).map(|s| &s.identity);
     SnapshotAnchor {
         source_path: identity
@@ -111,7 +160,7 @@ pub(super) fn anchor_from_snapshot_cr(snap: &Snapshot) -> SnapshotAnchor {
 /// **Pure.** The identity half of the anchor when no `Snapshot` CR supplied
 /// one: the pinned `resolved.identity`, falling back to the raw
 /// `IdentitySource` when nothing is pinned yet. No start time (see
-/// [`catalog_start_time`]).
+/// [`fill_from_catalog`]).
 pub(super) fn anchor_from_identity(
     pinned: Option<&ResolvedRestore>,
     source: &RestoreSource,
@@ -138,15 +187,15 @@ pub(super) fn anchor_from_identity(
     }
 }
 
-/// **Pure.** The `status.timing.startTime` of the catalog row recording the
-/// kopia snapshot `snapshot_id`, restricted to rows whose recorded identity
-/// agrees with every part of `anchor` that is known — so a row of a DIFFERENT
-/// source can never lend its start time.
-pub(super) fn catalog_start_time(
-    rows: &[Snapshot],
+/// **Pure.** The catalog row recording the kopia snapshot `snapshot_id`,
+/// restricted to rows whose recorded identity agrees with every part of
+/// `anchor` that is known — so a row of a DIFFERENT source can never lend its
+/// start time.
+pub(super) fn catalog_row<'a>(
+    rows: &'a [Snapshot],
     snapshot_id: &str,
     anchor: &SnapshotAnchor,
-) -> Option<String> {
+) -> Option<&'a kopiur_api::snapshot::SnapshotStatus> {
     rows.iter().find_map(|snap| {
         let status = snap.status.as_ref()?;
         let info = status.snapshot.as_ref()?;
@@ -156,10 +205,45 @@ pub(super) fn catalog_start_time(
                 || id.source_path.as_deref() == Some(anchor.source_path.as_str()))
             && anchor.username.as_deref().is_none_or(|u| u == id.username)
             && anchor.hostname.as_deref().is_none_or(|h| h == id.hostname);
-        agrees
-            .then(|| status.timing.as_ref()?.start_time.clone())
-            .flatten()
+        agrees.then_some(status)
     })
+}
+
+/// **Pure.** Fill `anchor`'s start time from the catalog row recording
+/// `snapshot_id` ([`catalog_row`]). When the anchor knew nothing of the
+/// identity (the "id alone decides" case), the identity — path, username,
+/// hostname — is taken from that SAME row, so the start time never travels
+/// without the identity it belongs to (see [`heal_safe`]).
+pub(super) fn fill_from_catalog(anchor: &mut SnapshotAnchor, rows: &[Snapshot], snapshot_id: &str) {
+    let Some(status) = catalog_row(rows, snapshot_id, anchor) else {
+        return;
+    };
+    let from_row = anchor_from_snapshot_cr_status(status);
+    anchor.start_time = from_row.start_time;
+    if anchor.source_path.is_empty() {
+        anchor.source_path = from_row.source_path;
+    }
+    if anchor.username.is_none() || anchor.hostname.is_none() {
+        anchor.username = from_row.username;
+        anchor.hostname = from_row.hostname;
+    }
+}
+
+/// **Pure.** The mover heals a stale id by matching `source_path` + start
+/// time, and the `(username, hostname)` identity only when BOTH are present
+/// (`kopiur_mover::resolve::match_current_manifest`). A start time without
+/// the full identity could therefore heal onto a DIFFERENT source that shares
+/// the path and the start instant (the same PVC subpath across namespaces or
+/// clusters). So a start time is only ever carried together with a non-empty
+/// path AND both identity halves; otherwise it is dropped (the heal stays off,
+/// the fail-safe direction — the restore runs by id exactly as before).
+pub(super) fn heal_safe(mut anchor: SnapshotAnchor) -> SnapshotAnchor {
+    let identity_complete =
+        !anchor.source_path.is_empty() && anchor.username.is_some() && anchor.hostname.is_some();
+    if !identity_complete {
+        anchor.start_time = None;
+    }
+    anchor
 }
 
 #[cfg(test)]

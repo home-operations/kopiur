@@ -56,7 +56,9 @@ pub fn filesystem_repo_mount_source(backend: &Backend) -> Option<MountSource> {
 /// [`RepositoryAccess::ReadWrite`]; a read-only-capable site passes its op's
 /// access (`Operation::repository_access`, `SnapshotReplicateOp::SOURCE_ACCESS`,
 /// `SeedOpSpec::SOURCE_ACCESS`, `BrowseSessionOp::REPOSITORY_ACCESS`). There is
-/// no way to spell a literal `read_only: true` here.
+/// no `read_only` bool to set; a literal `RepositoryAccess::ReadOnly` argument
+/// is still expressible, and the controller's
+/// `repository_volumes_never_pass_a_literal_read_only_access` guard refuses it.
 pub fn filesystem_repo_volume(
     backend: &Backend,
     access: RepositoryAccess,

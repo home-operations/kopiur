@@ -571,18 +571,17 @@ async fn drive_direct_target(
                     // Pin the FULL resolution (outcome + id + provenance + timestamp) exactly
                     // once; the no-pin check above makes this a single write, so it cannot
                     // churn status.
-                    let pinned_at = chrono::Utc::now().to_rfc3339();
-                    let mut resolved = serde_json::json!({
-                        "kopiaSnapshotID": res.kopia_snapshot_id,
-                        "pinnedAt": pinned_at,
-                    });
-                    resolved["resolution"] = serde_json::to_value(ResolutionOutcome::Snapshot)?;
-                    if let Some(r) = &res.snapshot_ref {
-                        resolved["snapshotRef"] = serde_json::to_value(r)?;
-                    }
-                    if let Some(i) = &res.identity {
-                        resolved["identity"] = serde_json::to_value(i)?;
-                    }
+                    // Built ONCE, typed: the status patch is its serialization and the
+                    // same value rides to the dispatch (heal anchor), so the two copies
+                    // cannot drift.
+                    let pin = ResolvedRestore {
+                        resolution: Some(ResolutionOutcome::Snapshot),
+                        kopia_snapshot_id: Some(res.kopia_snapshot_id.clone()),
+                        snapshot_ref: res.snapshot_ref,
+                        repository: None,
+                        pinned_at: Some(chrono::Utc::now().to_rfc3339()),
+                        identity: res.identity,
+                    };
                     let mut status = restore_ready_status(
                         restore,
                         RestorePhase::Resolving,
@@ -590,16 +589,9 @@ async fn drive_direct_target(
                         "the restore source resolved to a concrete kopia snapshot \
                          (pinned to status.resolved)",
                     );
-                    status["resolved"] = resolved;
+                    status["resolved"] = serde_json::to_value(&pin)?;
                     io::patch_status(api, name, status).await?;
-                    effective_pin = Some(ResolvedRestore {
-                        resolution: Some(ResolutionOutcome::Snapshot),
-                        kopia_snapshot_id: Some(res.kopia_snapshot_id.clone()),
-                        snapshot_ref: res.snapshot_ref,
-                        repository: None,
-                        pinned_at: Some(pinned_at),
-                        identity: res.identity,
-                    });
+                    effective_pin = Some(pin);
                     Resolution::Snapshot(res.kopia_snapshot_id)
                 }
                 // Object stores can't be listed in-process, so the controller resolves
