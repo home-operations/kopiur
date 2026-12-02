@@ -10,7 +10,7 @@ fn parse(args: &[&str]) -> MoverCli {
         .expect("args must parse")
 }
 
-// --- the deployed-cluster argv contract (jobs.rs / server/mod.rs /
+// --- the deployed-cluster argv contract (jobs.rs / server/build.rs /
 // browse session probe): each shape must keep parsing exactly as the
 // hand-rolled dispatch did. ---
 
