@@ -14,7 +14,7 @@ use kopiur_api::common::repo_key;
 use kopiur_api::gates::GateScope;
 use kopiur_api::snapshot_policy::{SourceShape, is_multi_repo, repository_refs, source_shape};
 use kopiur_api::{Snapshot, SnapshotPolicy, SnapshotSchedule};
-use kopiur_ops::snapshots::sort_key;
+use kopiur_ops::snapshots::newest_first;
 use kopiur_ui_model::views::{
     PolicyDetail, PolicyRow, RepoVerificationView, RetentionView, SnapshotRow,
 };
@@ -173,11 +173,7 @@ pub fn view_detail(
         .filter(|s| policy_of(s) == Some(name.as_str()))
         .cloned()
         .collect();
-    recent.sort_by(|a, b| {
-        sort_key(b)
-            .cmp(&sort_key(a))
-            .then_with(|| a.metadata.name.cmp(&b.metadata.name))
-    });
+    recent.sort_by(|a, b| newest_first(a, b));
 
     PolicyDetail {
         row: view_row_of(policy),

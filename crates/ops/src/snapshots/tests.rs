@@ -299,3 +299,38 @@ fn matches_ref_equals_resolves_to() {
     assert!(!repo.matches_ref(&rref(None), Some("apps")));
     assert!(repo.matches_ref(&rref(Some("media")), Some("apps")));
 }
+
+#[test]
+fn newest_first_breaks_ties_by_name_then_namespace() {
+    let snap = |ns: &str, name: &str, start: &str| -> Snapshot {
+        from_yaml(&format!(
+            r#"
+metadata: {{ name: {name}, namespace: {ns} }}
+spec: {{}}
+status:
+  timing: {{ startTime: "{start}" }}
+"#
+        ))
+    };
+    let tie = "2026-06-11T03:00:00Z";
+    let mut snaps = [
+        snap("b", "a", tie),
+        snap("a", "b", tie),
+        snap("a", "a", tie),
+        // Newer: sorts first whatever its name.
+        snap("z", "z", "2026-06-11T03:00:01Z"),
+    ];
+    snaps.sort_by(newest_first);
+    let order: Vec<(String, String)> = snaps
+        .iter()
+        .map(|s| {
+            (
+                s.metadata.namespace.clone().unwrap_or_default(),
+                s.metadata.name.clone().unwrap_or_default(),
+            )
+        })
+        .collect();
+    let want = [("z", "z"), ("a", "a"), ("b", "a"), ("a", "b")]
+        .map(|(ns, n)| (ns.to_string(), n.to_string()));
+    assert_eq!(order, want);
+}

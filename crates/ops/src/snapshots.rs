@@ -176,6 +176,17 @@ pub fn sort_key(snap: &Snapshot) -> DateTime<Utc> {
         .unwrap_or(DateTime::<Utc>::MIN_UTC)
 }
 
+/// The one "newest run first" order every snapshot list uses: [`sort_key`]
+/// descending, then name, then namespace ascending — total and deterministic,
+/// so two snapshots that started in the same second never swap places between
+/// polls (the console) or depend on apiserver list order (the CLI under `-A`).
+pub fn newest_first(a: &Snapshot, b: &Snapshot) -> std::cmp::Ordering {
+    sort_key(b)
+        .cmp(&sort_key(a))
+        .then_with(|| a.metadata.name.cmp(&b.metadata.name))
+        .then_with(|| a.metadata.namespace.cmp(&b.metadata.namespace))
+}
+
 /// Resolve a `--repository NAME` into a [`RepoFilter`] by looking the repo up
 /// (its UID backs the discovered-Snapshot label path). Shared with `status`.
 pub async fn resolve_repo_filter_for(
@@ -228,7 +239,7 @@ where
 }
 
 /// List Snapshots in the context's scope, narrowed server-side by `selector`
-/// (build one with [`label_selector`]), newest run first per [`sort_key`].
+/// (build one with [`label_selector`]), newest run first per [`newest_first`].
 ///
 /// A repository filter is applied by the caller with [`matches_repository`]:
 /// it is client-side by necessity, and filtering a stably-sorted list keeps
@@ -249,7 +260,7 @@ pub async fn list_snapshots(
         .map_err(|e| classify_kube("list", "Snapshot", "snapshots", list_ns, None, e))?;
 
     let mut snaps = listed.items;
-    snaps.sort_by_key(|s| std::cmp::Reverse(sort_key(s)));
+    snaps.sort_by(newest_first);
     Ok(snaps)
 }
 

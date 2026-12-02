@@ -33,8 +33,8 @@ use kopiur_api::snapshot::repository_ref_for;
 use kopiur_api::snapshot_policy::is_multi_repo;
 use kopiur_api::{Origin, Snapshot, SnapshotPhase, SnapshotPolicy};
 use kopiur_ops::snapshots::{
-    RepoFilter, SnapshotListFilter, matches_filter, matches_repository, policy_of,
-    resolve_repo_filter_for, sort_key,
+    RepoFilter, SnapshotListFilter, matches_filter, matches_repository, newest_first, policy_of,
+    resolve_repo_filter_for,
 };
 use kopiur_ui_model::views::{
     FailureView, Lineage, Page, PolicyRef, RetentionBucket, RetentionCandidate, RetentionPlan,
@@ -317,13 +317,8 @@ pub fn filter_rows(snapshots: &[Arc<Snapshot>], filter: &ParsedFilter) -> Vec<Ar
         })
         .cloned()
         .collect();
-    // Newest run first, with the CR name as the tiebreaker so two snapshots
-    // that started in the same second do not swap places between polls.
-    kept.sort_by(|a, b| {
-        sort_key(b)
-            .cmp(&sort_key(a))
-            .then_with(|| a.metadata.name.cmp(&b.metadata.name))
-    });
+    // Newest run first; ties never swap places between polls.
+    kept.sort_by(|a, b| newest_first(a, b));
     kept
 }
 
