@@ -337,7 +337,7 @@ pub const SEED_SOURCE_AUTH_CONFLICT_REASON: &str = "SeedSourceAuthConflict";
 // to the sentinel `kopia_error_class` the seeding mover writes
 // (`kopiur_mover::bootstrap::SEED_*_CLASS`) — one vocabulary across the mover's
 // result, the condition, the Warning Event and the CLI. They live HERE, not in
-// the mover, because `gates.rs` registers them and `kopiur-api` cannot depend on
+// the mover, because `gates/rows.rs` registers them and `kopiur-api` cannot depend on
 // `kopiur-mover`; the equality is pinned by the controller's
 // `io::tests::every_seed_class_maps_to_a_typed_failure_and_routes_by_retryability`,
 // which is the one crate that sees both sides.
