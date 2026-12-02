@@ -125,7 +125,7 @@ fn run_serve(spec_arg: Option<PathBuf>, kopia_binary: Option<&str>) -> std::proc
         "loaded server work spec"
     );
 
-    let client = build_serve_client(kopia_binary);
+    let client = base_client_builder(kopia_binary, None).build();
 
     // Connect to the repository first (short, idempotent) so the server can read
     // the connected repo from the kopia config file. Cache tuning is inherited from
@@ -183,16 +183,29 @@ fn load_server_spec(path: &PathBuf) -> Result<ServerWorkSpec> {
     Ok(spec)
 }
 
-/// Build a kopia client for the serve path. Repository/UI credentials, config and
-/// cache dirs are inherited from the pod environment (mounted Secret + emptyDir
-/// env), so only the binary override and the update-check suppression are set here.
-fn build_serve_client(kopia_binary: Option<&str>) -> KopiaClient {
-    let mut builder = KopiaClient::builder();
-    if let Some(bin) = kopia_binary {
-        builder = builder.binary(bin);
+/// The kopia-client builder every mover client starts from: the binary
+/// override and the run's operation timeout. The kopia builder itself turns the
+/// update check off; config/cache pinning is per client (the serve path
+/// inherits all of it from the pod environment, so it passes no timeout and
+/// sets nothing else).
+fn base_client_builder(
+    kopia_binary: Option<&str>,
+    timeout: Option<Duration>,
+) -> kopiur_kopia::KopiaClientBuilder {
+    let builder = KopiaClient::builder();
+    let builder = match kopia_binary {
+        Some(bin) => builder.binary(bin),
+        None => builder,
+    };
+    match timeout {
+        Some(t) => builder.default_timeout(t),
+        None => builder,
     }
-    builder = builder.env("KOPIA_CHECK_FOR_UPDATES", "false");
-    builder.build()
+}
+
+/// The work spec's per-invocation kopia timeout (`options.operationTimeoutSecs`).
+fn spec_timeout(spec: &MoverWorkSpec) -> Option<Duration> {
+    spec.options.operation_timeout_secs.map(Duration::from_secs)
 }
 
 /// Whether the browse-session readiness marker exists — the entire decision the
@@ -224,7 +237,7 @@ async fn run(cli: &MoverCli) -> Result<()> {
         "loaded work spec"
     );
 
-    let client = build_client(&spec, cli.kopia_binary());
+    let client = base_client_builder(cli.kopia_binary(), spec_timeout(&spec)).build();
 
     let started = std::time::Instant::now();
     // Build the connect spec once, materializing any file-based backend
@@ -1922,7 +1935,7 @@ fn seed_source_builder(
     paths: &SeedPaths,
 ) -> kopiur_kopia::KopiaClientBuilder {
     let raw_env = |key: &str| std::env::var(key).ok();
-    let builder = srepl_client_builder(spec, kopia_binary)
+    let builder = base_client_builder(kopia_binary, spec_timeout(spec))
         .env(kopiur_kopia::env::CONFIG_PATH_ENV, &paths.source_config)
         .env(kopiur_kopia::env::CACHE_DIRECTORY_ENV, &paths.source_cache);
     apply_env_overlay(builder, credentials::seed_env_overlay(source, &raw_env))
@@ -2232,7 +2245,7 @@ async fn seed_create_and_connect_local(
     local_initialized: bool,
 ) -> SeedStep<KopiaClient> {
     seed_create_local_if_absent(client, op, local_connect, local_initialized).await?;
-    let local_client = srepl_client_builder(spec, kopia_binary)
+    let local_client = base_client_builder(kopia_binary, spec_timeout(spec))
         .env(kopiur_kopia::env::CONFIG_PATH_ENV, &paths.local_config)
         .env_remove(kopiur_kopia::env::CACHE_DIRECTORY_ENV)
         .env("XDG_CACHE_HOME", &paths.local_xdg)
@@ -3931,25 +3944,6 @@ async fn maintenance_terminal(
     Err(err)
 }
 
-/// Base kopia-client builder for the snapshot-replication clients: binary
-/// override, update-check suppression, and the run's operation timeout —
-/// the same knobs [`build_client`] applies, minus any config/cache pinning
-/// (each replication client sets its OWN).
-fn srepl_client_builder(
-    spec: &MoverWorkSpec,
-    kopia_binary: Option<&str>,
-) -> kopiur_kopia::KopiaClientBuilder {
-    let mut builder = KopiaClient::builder();
-    if let Some(bin) = kopia_binary {
-        builder = builder.binary(bin);
-    }
-    builder = builder.env("KOPIA_CHECK_FOR_UPDATES", "false");
-    if let Some(t) = spec.options.operation_timeout_secs {
-        builder = builder.default_timeout(Duration::from_secs(t));
-    }
-    builder
-}
-
 /// PATCH a terminal failure body for a kopia-op failure in the snapshot
 /// replication flow and return the typed error (non-zero exit → Job Failed).
 async fn srepl_terminal_kopia(
@@ -4051,7 +4045,7 @@ async fn srepl_connect_source(
 
     // Source creds are the ambient pod env (the work-spec `repository` IS the
     // source); file-based ones were materialized by `prepare_connect_spec`.
-    let source_client = srepl_client_builder(spec, kopia_binary)
+    let source_client = base_client_builder(kopia_binary, spec_timeout(spec))
         .env(kopiur_kopia::env::CONFIG_PATH_ENV, &paths.source_config)
         .env(kopiur_kopia::env::CACHE_DIRECTORY_ENV, &paths.source_cache)
         .build();
@@ -4086,7 +4080,7 @@ async fn srepl_connect_source(
         unreachable!("srepl_terminal always errors");
     }
 
-    let probe = srepl_client_builder(spec, kopia_binary)
+    let probe = base_client_builder(kopia_binary, spec_timeout(spec))
         .env(kopiur_kopia::env::CONFIG_PATH_ENV, &paths.source_config)
         .env(kopiur_kopia::env::CACHE_DIRECTORY_ENV, &paths.source_cache);
     let probed =
@@ -4139,7 +4133,7 @@ async fn srepl_connect_dest(
                 unreachable!("srepl_terminal always errors");
             }
         };
-    let dest_builder = srepl_client_builder(spec, kopia_binary)
+    let dest_builder = base_client_builder(kopia_binary, spec_timeout(spec))
         .env(kopiur_kopia::env::CONFIG_PATH_ENV, &paths.dest_config)
         .env_remove(kopiur_kopia::env::CACHE_DIRECTORY_ENV)
         .env("XDG_CACHE_HOME", &paths.dest_xdg)
@@ -4645,19 +4639,6 @@ fn load_work_spec(path: &PathBuf) -> Result<MoverWorkSpec> {
             source,
         })?;
     Ok(spec)
-}
-
-fn build_client(spec: &MoverWorkSpec, kopia_binary: Option<&str>) -> KopiaClient {
-    let mut builder = KopiaClient::builder();
-    if let Some(bin) = kopia_binary {
-        builder = builder.binary(bin);
-    }
-    // Suppress the GitHub update check globally.
-    builder = builder.env("KOPIA_CHECK_FOR_UPDATES", "false");
-    if let Some(t) = spec.options.operation_timeout_secs {
-        builder = builder.default_timeout(Duration::from_secs(t));
-    }
-    builder.build()
 }
 
 #[cfg(test)]

@@ -219,8 +219,7 @@ impl LocalSession {
             .env(
                 kopiur_kopia::env::LOG_DIR_ENV,
                 workdir.join("logs").display().to_string(),
-            )
-            .env("KOPIA_CHECK_FOR_UPDATES", "false");
+            );
         for (k, v) in &env {
             builder = builder.env(k, v);
         }

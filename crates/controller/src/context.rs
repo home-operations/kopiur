@@ -104,7 +104,6 @@ impl KopiaClientFactory {
         ));
 
         let mut b: KopiaClientBuilder = KopiaClient::builder()
-            .env("KOPIA_CHECK_FOR_UPDATES", "false")
             .env(kopia_env::CACHE_DIRECTORY_ENV, cache.to_string_lossy())
             .env(kopia_env::LOG_DIR_ENV, logs.to_string_lossy())
             .env(kopia_env::CONFIG_PATH_ENV, config.to_string_lossy())

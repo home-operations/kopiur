@@ -1076,8 +1076,7 @@ impl KopiaClientBuilder {
     /// Add a global arg applied (after the subcommand tokens) to every
     /// invocation. Must be a flag kopia accepts on *every* subcommand (e.g. a
     /// global flag); per-subcommand flags belong on the specific method.
-    /// Prefer env vars (e.g. `KOPIA_CHECK_FOR_UPDATES=false`) for cross-cutting
-    /// behavior.
+    /// Prefer env vars for cross-cutting behavior.
     pub fn common_arg(mut self, arg: impl Into<String>) -> Self {
         self.common_args.push(arg.into());
         self
@@ -1089,23 +1088,28 @@ impl KopiaClientBuilder {
         self
     }
 
-    /// Finalize.
+    /// Finalize, applying the client policy every [`KopiaClient`] carries:
+    /// - `--no-auto-maintenance`, unconditionally. kopia's hidden default-on
+    ///   `--auto-maintenance` runs maintenance as a side effect of other commands
+    ///   (even `policy set`, verified on 0.23.1) when the client identity is the
+    ///   maintenance owner; only the Maintenance CR's `maintenance run` may.
+    /// - [`crate::env::CHECK_FOR_UPDATES_ENV`]`=false` (no client phones GitHub)
+    ///   unless the caller set or removed it explicitly.
     pub fn build(self) -> KopiaClient {
         let mut common_args = self.common_args;
-        // kopia's hidden default-on `--auto-maintenance` opportunistically runs
-        // a maintenance pass as a side effect of other commands (`snapshot
-        // create`/`delete`/`expire`, and — verified against the pinned kopia
-        // 0.23.1 binary — even a bare `policy set`) whenever the connected
-        // client identity equals the repository's designated maintenance
-        // owner. Only the Maintenance CR's own `maintenance run` may trigger
-        // maintenance (that explicit subcommand is unaffected by this flag —
-        // also verified against the pinned binary), so every `KopiaClient`
-        // carries `--no-auto-maintenance` on every invocation, unconditionally,
-        // rather than relying on each call site to remember it.
         common_args.push("--no-auto-maintenance".into());
+        let mut common_env = self.common_env;
+        if !self
+            .common_env_remove
+            .contains(crate::env::CHECK_FOR_UPDATES_ENV)
+        {
+            common_env
+                .entry(crate::env::CHECK_FOR_UPDATES_ENV.to_string())
+                .or_insert_with(|| "false".to_string());
+        }
         KopiaClient {
             binary: self.binary.unwrap_or_else(|| PathBuf::from("kopia")),
-            common_env: self.common_env,
+            common_env,
             common_env_remove: self.common_env_remove,
             common_args,
             default_timeout: self.default_timeout,
@@ -1159,12 +1163,6 @@ pub const DEFAULT_STDIN_FINALIZE_TIMEOUT: Duration = Duration::from_secs(3600);
 /// timeout owned.
 pub const STDIN_FINALIZE_GRACE: Duration = Duration::from_secs(600);
 
-/// SIGKILL a timed-out kopia child AND reap it before returning
-/// (`Child::kill()` = `start_kill` + `wait`). Without the wait the killed
-/// child lingers as a zombie until tokio's SIGCHLD-driven orphan reaper gets
-/// to it — best-effort and non-deterministic; with the controller's 120s
-/// `default_timeout`, a hung backend would leave one transient zombie per
-/// retry. Reaping inline makes cleanup a guarantee instead of a race.
 /// Which half of the streaming copy failed, so the error can name the right thing.
 ///
 /// `tokio::join!`ing the sink write, kopia's stderr read and kopia's exit into one
@@ -1200,8 +1198,10 @@ impl StreamHalves {
     }
 }
 
-/// Best-effort on error: nothing here can improve on the Timeout being
-/// returned, so a kill/wait failure is only logged.
+/// SIGKILL a timed-out kopia child AND reap it (`Child::kill()` = `start_kill` +
+/// `wait`), so a hung backend leaves no zombie for tokio's best-effort orphan
+/// reaper. Best-effort: a kill/wait failure cannot improve on the Timeout being
+/// returned, so it is only logged.
 async fn kill_and_reap(child: &mut tokio::process::Child) {
     if let Err(e) = child.kill().await {
         tracing::debug!(error = %e, "could not kill/reap a timed-out kopia child");

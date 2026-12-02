@@ -400,7 +400,7 @@ pub fn build_server_deployment(inputs: &ServerBuildInputs<'_>) -> Deployment {
             value_from: None,
         },
         EnvVar {
-            name: "KOPIA_CHECK_FOR_UPDATES".to_string(),
+            name: kopiur_kopia::env::CHECK_FOR_UPDATES_ENV.to_string(),
             value: Some("false".to_string()),
             value_from: None,
         },

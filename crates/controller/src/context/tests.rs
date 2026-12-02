@@ -72,9 +72,10 @@ fn build_injects_kopia_cache_log_and_config_env() {
             .starts_with(&b.join("conn-").to_string_lossy().into_owned()),
         "config path should live under the cache base"
     );
-    // The update-check suppression is still applied.
+    // The update-check suppression is still applied (the kopia builder's default).
     assert_eq!(
-        env.get("KOPIA_CHECK_FOR_UPDATES").map(String::as_str),
+        env.get(kopia_env::CHECK_FOR_UPDATES_ENV)
+            .map(String::as_str),
         Some("false")
     );
 }

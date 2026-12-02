@@ -15,6 +15,7 @@
 //! assert_eq!(env::CACHE_DIRECTORY_ENV, "KOPIA_CACHE_DIRECTORY");
 //! assert_eq!(env::LOG_DIR_ENV, "KOPIA_LOG_DIR");
 //! assert_eq!(env::CONFIG_PATH_ENV, "KOPIA_CONFIG_PATH");
+//! assert_eq!(env::CHECK_FOR_UPDATES_ENV, "KOPIA_CHECK_FOR_UPDATES");
 //! assert_eq!(env::DEFAULT_CACHE_DIR, "/var/cache/kopia");
 //! ```
 
@@ -29,6 +30,12 @@ pub const LOG_DIR_ENV: &str = "KOPIA_LOG_DIR";
 /// Unlike the cache, this is per-connection state: concurrent connects to
 /// *different* repositories must not share one file, or they clobber each other.
 pub const CONFIG_PATH_ENV: &str = "KOPIA_CONFIG_PATH";
+
+/// kopia's update-check switch. Every [`crate::KopiaClient`] defaults it to
+/// `"false"` ([`crate::KopiaClientBuilder::build`]): an operator and its movers
+/// must make no calls to GitHub. Pods that run kopia outside a client (the
+/// controller-stamped `kopia server` Deployment) set it from this name too.
+pub const CHECK_FOR_UPDATES_ENV: &str = "KOPIA_CHECK_FOR_UPDATES";
 
 /// The writable base directory both the controller `Deployment` and the mover
 /// `Job` mount an `emptyDir` at, and that the binaries default their kopia

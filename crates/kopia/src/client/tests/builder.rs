@@ -135,3 +135,41 @@ async fn env_remove_unsets_the_variable_at_spawn_even_when_env_set_it() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn builder_defaults_check_for_updates_false() {
+    // No client may phone GitHub: the builder applies the update-check switch
+    // itself, so a call site that forgets it is still covered.
+    let c = KopiaClient::builder().build();
+    assert_eq!(
+        c.common_env()
+            .get(crate::env::CHECK_FOR_UPDATES_ENV)
+            .map(String::as_str),
+        Some("false")
+    );
+}
+
+#[test]
+fn explicit_env_overrides_default() {
+    let c = KopiaClient::builder()
+        .env(crate::env::CHECK_FOR_UPDATES_ENV, "true")
+        .build();
+    assert_eq!(
+        c.common_env()
+            .get(crate::env::CHECK_FOR_UPDATES_ENV)
+            .map(String::as_str),
+        Some("true")
+    );
+    // An explicit removal is honored too: no default is re-inserted.
+    let c = KopiaClient::builder()
+        .env_remove(crate::env::CHECK_FOR_UPDATES_ENV)
+        .build();
+    assert!(
+        !c.common_env()
+            .contains_key(crate::env::CHECK_FOR_UPDATES_ENV)
+    );
+    assert!(
+        c.common_env_remove()
+            .contains(crate::env::CHECK_FOR_UPDATES_ENV)
+    );
+}

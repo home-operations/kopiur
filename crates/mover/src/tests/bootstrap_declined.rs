@@ -301,3 +301,29 @@ esac
         "{body}"
     );
 }
+
+// --- WI-38: one base builder for every mover kopia client ------------------
+
+#[test]
+fn base_client_builder_sets_check_for_updates_and_timeout() {
+    let c = base_client_builder(Some("/opt/kopia"), Some(Duration::from_secs(42))).build();
+    assert_eq!(c.binary(), &PathBuf::from("/opt/kopia"));
+    assert_eq!(c.default_timeout(), Some(Duration::from_secs(42)));
+    assert_eq!(
+        c.common_env()
+            .get(kopiur_kopia::env::CHECK_FOR_UPDATES_ENV)
+            .map(String::as_str),
+        Some("false")
+    );
+    // The serve path: no override, no timeout, update check still off.
+    let serve = base_client_builder(None, None).build();
+    assert_eq!(serve.binary(), &PathBuf::from("kopia"));
+    assert_eq!(serve.default_timeout(), None);
+    assert_eq!(
+        serve
+            .common_env()
+            .get(kopiur_kopia::env::CHECK_FOR_UPDATES_ENV)
+            .map(String::as_str),
+        Some("false")
+    );
+}
