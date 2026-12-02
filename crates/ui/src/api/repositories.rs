@@ -55,7 +55,7 @@ pub fn router() -> Router<AppState> {
 ///
 /// An exhaustive `match` rather than `format!("{mode:?}")`, producing the same
 /// two strings: `kopiur_ops::status` builds the CLI's `MODE` column with the
-/// `Debug` spelling (`crates/ops/src/status.rs`), `/api/v1/status` ships that
+/// `Debug` spelling (`crates/ops/src/status/build.rs`), `/api/v1/status` ships that
 /// report verbatim, and this row has to agree with both — but a `Debug` call
 /// would let a third variant ship a new string with no compile error, and the
 /// agreement is the whole point. `mode_is_the_string_status_and_the_cli_print`
