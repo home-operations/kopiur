@@ -8,7 +8,9 @@ use kopiur_mover::error::{KopiaOp, MoverError, Result};
 use kopiur_mover::resolve::matches_source;
 use kopiur_mover::status::{patch_target_status, verify_failed_body, verify_ok_body};
 use kopiur_mover::verify::quick_coverage;
-use kopiur_mover::workspec::{self, MoverWorkSpec, RepositoryAccess, VerifyOp, VerifyTier};
+use kopiur_mover::workspec::{
+    self, DeepVerify, MoverWorkSpec, QuickVerify, RepositoryAccess, VerifyOp, VerifyTier,
+};
 
 use crate::flow::connect::connect_and_throttle;
 
@@ -59,169 +61,15 @@ pub(crate) async fn run_verify_flow(
 
     // Run the tier and collect the result environment for successExpr. A kopia
     // failure is terminal; a clean run yields the stats the predicate inspects.
-    let (stats, restored, snapshot_id) = match &op.tier {
-        VerifyTier::Quick(q) => {
-            // Scope the verify to THIS policy's resolved identity. Without
-            // `--sources`, `kopia snapshot verify` verifies every snapshot in
-            // the repository, so on a shared ClusterRepository a per-policy
-            // quick verify would re-verify every other identity's data and
-            // `verifyFilesPercent` would sample the whole repository — issue
-            // #250. The identity is the same `username@hostname:path` kopia
-            // recorded the snapshot under.
-            let mut opts = q.to_kopia();
-            opts.sources = vec![spec.identity.source_spec()];
-            if let Err(source) = client.snapshot_verify(&opts).await {
-                let err = MoverError::Kopia {
-                    op: KopiaOp::SnapshotVerify,
-                    source,
-                };
-                return verify_terminal(spec, op, err).await;
-            }
-            // kopia `snapshot verify` reports no machine-readable file/byte counts on
-            // its own, so derive the predicate environment from the snapshot manifest:
-            // a healthy quick verify of a non-empty snapshot then satisfies the common
-            // `stats.files > 0` predicate instead of always failing on a hardcoded 0.
-            // `errors` is 0 — a passing verify found no integrity errors.
-            //
-            // The three arms are EXHAUSTIVE and mean three different things. The
-            // `_ =>` catch-all they replace (#456) conflated "this identity has no
-            // snapshot" with "the listing failed", and reported SUCCESS for both.
-            match resolve_latest_snapshot(client, spec).await {
-                Ok(Some(entry)) => {
-                    let (stats, id) = quick_coverage(entry);
-                    (stats, None, Some(id))
-                }
-                // TERMINAL, exactly as the deep arm below already treats it —
-                // this is the #456 defect itself, not merely its trigger.
-                // `kopia snapshot verify --sources <spec>` exits 0 when the
-                // filter matches ZERO manifests, so falling through here
-                // stamped `status.lastVerified` for a source path the
-                // repository holds no snapshot for. A verification that covered
-                // NOTHING is a failure, and the mover is the only place that
-                // can know it: the controller's scheduling gate is an inference
-                // about coverage from Snapshot CRs, which a strategy/override
-                // change or an external deletion invalidates. Failing here
-                // demotes that gate to an optimisation.
-                Ok(None) => {
-                    let err = MoverError::VerifyNoSnapshot {
-                        source_path: spec.identity.source_path.clone(),
-                    };
-                    let msg = format!(
-                        "quick verification found no snapshot for {}. Fix: run a backup \
-                         first; if you changed sourcePathStrategy or sourcePathOverride, \
-                         older snapshots are under the old path",
-                        spec.identity.source_spec()
-                    );
-                    return verify_terminal_with(spec, op, err, &msg).await;
-                }
-                // A LISTING failure is a different verdict from "no snapshot":
-                // the integrity verdict above may well be sound, but we cannot
-                // PROVE what was covered, so we must not claim success.
-                Err(source) => {
-                    let err = MoverError::Kopia {
-                        op: KopiaOp::SnapshotVerify,
-                        source,
-                    };
-                    return verify_terminal(spec, op, err).await;
-                }
-            }
-        }
-        VerifyTier::Deep(d) => {
-            // Resolve the snapshot id to restore: the controller's choice, else the
-            // newest snapshot for this identity.
-            let id = match &d.snapshot_id {
-                Some(id) => id.clone(),
-                None => match resolve_latest_snapshot(client, spec).await {
-                    Ok(Some(entry)) => entry.id,
-                    Ok(None) => {
-                        let err = MoverError::VerifyNoSnapshot {
-                            source_path: spec.identity.source_path.clone(),
-                        };
-                        return verify_terminal(spec, op, err).await;
-                    }
-                    Err(source) => {
-                        let err = MoverError::Kopia {
-                            op: KopiaOp::DeepVerifySnapshotList,
-                            source,
-                        };
-                        return verify_terminal(spec, op, err).await;
-                    }
-                },
-            };
-            // Preflight: the scratch path must be a writable mount. Without it kopia's
-            // restore dies with a cryptic `mkdir /scratch: permission denied` (the
-            // non-root mover cannot create a dir under root-owned `/`). Probe first so
-            // a missing/read-only scratch mount is a clear, classified, actionable
-            // failure naming the fix, not an opaque kopia error.
-            if let Err(source) = probe_scratch_writable(&d.scratch_path) {
-                let err = MoverError::ScratchNotWritable {
-                    path: std::path::PathBuf::from(&d.scratch_path),
-                    uid: kopiur_api::common::MOVER_NONROOT_ID,
-                    source,
-                };
-                return verify_terminal(spec, op, err).await;
-            }
-            if let Err(e) = client
-                .snapshot_restore_with(
-                    &id,
-                    &d.scratch_path,
-                    &kopiur_kopia::RestoreOptions {
-                        parallel: d.parallel,
-                        ..Default::default()
-                    },
-                )
-                .await
-            {
-                let err = MoverError::Kopia {
-                    op: KopiaOp::DeepVerifyRestore,
-                    source: e,
-                };
-                return verify_terminal(spec, op, err).await;
-            }
-            // Count what the scratch-restore produced so `restored.files`/`stats.files`
-            // are meaningful to a successExpr. A read failure here is non-fatal: we
-            // treat the restore exit code as authoritative and report 0.
-            let files = count_files(&d.scratch_path).unwrap_or(0);
-            (
-                kopiur_api::VerifyStats {
-                    files,
-                    bytes: 0,
-                    errors: 0,
-                },
-                Some(kopiur_api::RestoredStats {
-                    files,
-                    checksum_matches: true,
-                }),
-                Some(id),
-            )
-        }
+    let tier = match &op.tier {
+        VerifyTier::Quick(q) => run_quick_tier(client, spec, q).await,
+        VerifyTier::Deep(d) => run_deep_tier(client, spec, d).await,
     };
-
-    // Evaluate the optional CEL successExpr over the result — killing the silent
-    // "0 files" success when the user opted in.
-    if let Some(expr) = &op.success_expr {
-        let mut snapshot = std::collections::BTreeMap::new();
-        if let Some(id) = &snapshot_id {
-            snapshot.insert("id".to_string(), id.clone());
-        }
-        let inputs = kopiur_api::SuccessExprInputs {
-            stats,
-            snapshot,
-            restored,
-            tier: op.tier.kind_str().to_string(),
-            _marker: std::marker::PhantomData,
+    if let Err(failure) = tier.and_then(|tier| check_success_expr(op, tier)) {
+        return match failure.message {
+            Some(message) => verify_terminal_with(spec, op, *failure.err, &message).await,
+            None => verify_terminal(spec, op, *failure.err).await,
         };
-        match kopiur_api::eval_success_expr(expr, &inputs) {
-            Ok(true) => {}
-            Ok(false) => {
-                let err = MoverError::SuccessExprFalse { expr: expr.clone() };
-                return verify_terminal(spec, op, err).await;
-            }
-            Err(e) => {
-                let err = MoverError::SuccessExprEval { source: e };
-                return verify_terminal(spec, op, err).await;
-            }
-        }
     }
 
     patch_target_status(
@@ -235,6 +83,210 @@ pub(crate) async fn run_verify_flow(
     .await;
     info!(tier = op.tier.kind_str(), "verification succeeded");
     Ok(())
+}
+
+/// What a clean tier run hands the optional `successExpr`.
+struct TierOutcome {
+    stats: kopiur_api::VerifyStats,
+    restored: Option<kopiur_api::RestoredStats>,
+    snapshot_id: Option<String>,
+}
+
+/// A terminal verify failure, reported by [`run_verify_flow`] through
+/// [`verify_terminal`] — or [`verify_terminal_with`] when `message` carries a
+/// more specific condition message than the error's own `Display`.
+struct VerifyFailure {
+    /// Boxed: a [`MoverError`] is large, and this rides every tier step's
+    /// `Result` (`clippy::result_large_err`).
+    err: Box<MoverError>,
+    message: Option<String>,
+}
+
+impl From<MoverError> for VerifyFailure {
+    fn from(err: MoverError) -> Self {
+        VerifyFailure {
+            err: Box::new(err),
+            message: None,
+        }
+    }
+}
+
+/// The quick tier: `kopia snapshot verify` scoped to this policy's identity,
+/// then the coverage proof from the newest matching manifest.
+async fn run_quick_tier(
+    client: &KopiaClient,
+    spec: &MoverWorkSpec,
+    q: &QuickVerify,
+) -> std::result::Result<TierOutcome, VerifyFailure> {
+    // Scope the verify to THIS policy's resolved identity. Without
+    // `--sources`, `kopia snapshot verify` verifies every snapshot in
+    // the repository, so on a shared ClusterRepository a per-policy
+    // quick verify would re-verify every other identity's data and
+    // `verifyFilesPercent` would sample the whole repository — issue
+    // #250. The identity is the same `username@hostname:path` kopia
+    // recorded the snapshot under.
+    let mut opts = q.to_kopia();
+    opts.sources = vec![spec.identity.source_spec()];
+    if let Err(source) = client.snapshot_verify(&opts).await {
+        return Err(MoverError::Kopia {
+            op: KopiaOp::SnapshotVerify,
+            source,
+        }
+        .into());
+    }
+    // kopia `snapshot verify` reports no machine-readable file/byte counts on
+    // its own, so derive the predicate environment from the snapshot manifest:
+    // a healthy quick verify of a non-empty snapshot then satisfies the common
+    // `stats.files > 0` predicate instead of always failing on a hardcoded 0.
+    // `errors` is 0 — a passing verify found no integrity errors.
+    //
+    // The three arms are EXHAUSTIVE and mean three different things. The
+    // `_ =>` catch-all they replace (#456) conflated "this identity has no
+    // snapshot" with "the listing failed", and reported SUCCESS for both.
+    match resolve_latest_snapshot(client, spec).await {
+        Ok(Some(entry)) => {
+            let (stats, id) = quick_coverage(entry);
+            Ok(TierOutcome {
+                stats,
+                restored: None,
+                snapshot_id: Some(id),
+            })
+        }
+        // TERMINAL, exactly as the deep arm below already treats it —
+        // this is the #456 defect itself, not merely its trigger.
+        // `kopia snapshot verify --sources <spec>` exits 0 when the
+        // filter matches ZERO manifests, so falling through here
+        // stamped `status.lastVerified` for a source path the
+        // repository holds no snapshot for. A verification that covered
+        // NOTHING is a failure, and the mover is the only place that
+        // can know it: the controller's scheduling gate is an inference
+        // about coverage from Snapshot CRs, which a strategy/override
+        // change or an external deletion invalidates. Failing here
+        // demotes that gate to an optimisation.
+        Ok(None) => {
+            let err = MoverError::VerifyNoSnapshot {
+                source_path: spec.identity.source_path.clone(),
+            };
+            let msg = format!(
+                "quick verification found no snapshot for {}. Fix: run a backup \
+                 first; if you changed sourcePathStrategy or sourcePathOverride, \
+                 older snapshots are under the old path",
+                spec.identity.source_spec()
+            );
+            Err(VerifyFailure {
+                err: Box::new(err),
+                message: Some(msg),
+            })
+        }
+        // A LISTING failure is a different verdict from "no snapshot":
+        // the integrity verdict above may well be sound, but we cannot
+        // PROVE what was covered, so we must not claim success.
+        Err(source) => Err(MoverError::Kopia {
+            op: KopiaOp::SnapshotVerify,
+            source,
+        }
+        .into()),
+    }
+}
+
+/// The deep tier: scratch-restore the chosen (or newest) snapshot and count
+/// what arrived.
+async fn run_deep_tier(
+    client: &KopiaClient,
+    spec: &MoverWorkSpec,
+    d: &DeepVerify,
+) -> std::result::Result<TierOutcome, VerifyFailure> {
+    // Resolve the snapshot id to restore: the controller's choice, else the
+    // newest snapshot for this identity.
+    let id = match &d.snapshot_id {
+        Some(id) => id.clone(),
+        None => match resolve_latest_snapshot(client, spec).await {
+            Ok(Some(entry)) => entry.id,
+            Ok(None) => {
+                return Err(MoverError::VerifyNoSnapshot {
+                    source_path: spec.identity.source_path.clone(),
+                }
+                .into());
+            }
+            Err(source) => {
+                return Err(MoverError::Kopia {
+                    op: KopiaOp::DeepVerifySnapshotList,
+                    source,
+                }
+                .into());
+            }
+        },
+    };
+    // Preflight: the scratch path must be a writable mount. Without it kopia's
+    // restore dies with a cryptic `mkdir /scratch: permission denied` (the
+    // non-root mover cannot create a dir under root-owned `/`). Probe first so
+    // a missing/read-only scratch mount is a clear, classified, actionable
+    // failure naming the fix, not an opaque kopia error.
+    if let Err(source) = probe_scratch_writable(&d.scratch_path) {
+        return Err(MoverError::ScratchNotWritable {
+            path: std::path::PathBuf::from(&d.scratch_path),
+            uid: kopiur_api::common::MOVER_NONROOT_ID,
+            source,
+        }
+        .into());
+    }
+    if let Err(e) = client
+        .snapshot_restore_with(
+            &id,
+            &d.scratch_path,
+            &kopiur_kopia::RestoreOptions {
+                parallel: d.parallel,
+                ..Default::default()
+            },
+        )
+        .await
+    {
+        return Err(MoverError::Kopia {
+            op: KopiaOp::DeepVerifyRestore,
+            source: e,
+        }
+        .into());
+    }
+    // Count what the scratch-restore produced so `restored.files`/`stats.files`
+    // are meaningful to a successExpr. A read failure here is non-fatal: we
+    // treat the restore exit code as authoritative and report 0.
+    let files = count_files(&d.scratch_path).unwrap_or(0);
+    Ok(TierOutcome {
+        stats: kopiur_api::VerifyStats {
+            files,
+            bytes: 0,
+            errors: 0,
+        },
+        restored: Some(kopiur_api::RestoredStats {
+            files,
+            checksum_matches: true,
+        }),
+        snapshot_id: Some(id),
+    })
+}
+
+/// Evaluate the optional CEL successExpr over the result — killing the silent
+/// "0 files" success when the user opted in.
+fn check_success_expr(op: &VerifyOp, tier: TierOutcome) -> std::result::Result<(), VerifyFailure> {
+    let Some(expr) = &op.success_expr else {
+        return Ok(());
+    };
+    let mut snapshot = std::collections::BTreeMap::new();
+    if let Some(id) = &tier.snapshot_id {
+        snapshot.insert("id".to_string(), id.clone());
+    }
+    let inputs = kopiur_api::SuccessExprInputs {
+        stats: tier.stats,
+        snapshot,
+        restored: tier.restored,
+        tier: op.tier.kind_str().to_string(),
+        _marker: std::marker::PhantomData,
+    };
+    match kopiur_api::eval_success_expr(expr, &inputs) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(MoverError::SuccessExprFalse { expr: expr.clone() }.into()),
+        Err(e) => Err(MoverError::SuccessExprEval { source: e }.into()),
+    }
 }
 
 /// The newest snapshot for this run's identity: source path AND

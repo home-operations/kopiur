@@ -124,6 +124,57 @@ pub(crate) async fn run_maintenance_flow(
         maintenance = %spec.target_ref.name,
         "running maintenance"
     );
+    let info = match connect_and_read_lease(client, spec, op, connect).await {
+        Ok(info) => info,
+        Err((kopia_op, source)) => {
+            return maintenance_terminal(&spec.target_ref, kopia_op, source).await;
+        }
+    };
+    // Held by another when kopia's recorded owner is neither empty, OUR stable
+    // identity, nor one of our recognized owner-format aliases (the M6
+    // migration path — a repo whose managed Maintenance moved to a new lease
+    // format still recognizes what it used to stamp as itself). Comparing
+    // against `op.owner` (the logical lease string, never a kopia
+    // user@hostname) directly was the bug that made every run on a
+    // mover-bootstrapped repo yield forever.
+    let held_by_other =
+        kopiur_api::maintenance::lease_held_by_other(&info.owner, &op.owner, &op.owner_aliases);
+    match lease_action(op.takeover_policy, held_by_other) {
+        LeaseAction::Yield => {
+            yield_to_lease_holder(&spec.target_ref, &info.owner).await;
+            Ok(())
+        }
+        LeaseAction::Prompt => {
+            prompt_for_takeover(&spec.target_ref, &info.owner).await;
+            Ok(())
+        }
+        action @ (LeaseAction::Claim | LeaseAction::Takeover) => {
+            run_owned_maintenance(client, spec, op, &info, action).await
+        }
+    }
+}
+
+/// Shared remediation appended to both blocked outcomes of
+/// [`run_maintenance_flow`]: this mover cannot tell a hand-authored Maintenance
+/// from an operator-managed one (that distinction lives on the CR's
+/// ownerReferences, which the work spec doesn't carry), so it is worded
+/// neutrally — conditioned on "for operator-managed maintenance" rather than
+/// asserted outright. Hand-authored Maintenance CRs are always honored
+/// regardless of any Repository's `spec.maintenance`, so telling every reader
+/// to flip `enabled: false` would be actively wrong advice for those.
+const REMEDIATION: &str = "Fix: if another cluster runs maintenance, set \
+     spec.maintenance.enabled: false on the other clusters; to take ownership here, set \
+     ownership.takeoverPolicy: Force once";
+
+/// Connect, assume the stable lease identity, and read the current lease
+/// holder. A failure is the failing kopia invocation and its error, for
+/// [`maintenance_terminal`].
+async fn connect_and_read_lease(
+    client: &KopiaClient,
+    spec: &MoverWorkSpec,
+    op: &MaintenanceOp,
+    connect: &ConnectSpec,
+) -> std::result::Result<kopiur_kopia::MaintenanceInfo, (KopiaOp, KopiaError)> {
     // Connect first: for object stores this pod is the only place with repo
     // access, which is exactly why the lease decision is made here.
     // Connect AND cap, as one operation (`connect_and_throttle`): a full
@@ -138,8 +189,7 @@ pub(crate) async fn run_maintenance_flow(
     )
     .await
     {
-        let (op, source) = e.into_kopia(KopiaOp::MaintenanceConnect);
-        return maintenance_terminal(&spec.target_ref, op, source).await;
+        return Err(e.into_kopia(KopiaOp::MaintenanceConnect));
     }
 
     // Assume the STABLE lease-derived client identity before anything else:
@@ -152,103 +202,92 @@ pub(crate) async fn run_maintenance_flow(
         .repository_set_client_identity(&lease_user, &lease_host)
         .await
     {
-        return maintenance_terminal(&spec.target_ref, KopiaOp::MaintenanceSetClient, e).await;
+        return Err((KopiaOp::MaintenanceSetClient, e));
     }
 
     // Read the current lease holder and apply the takeover policy.
-    let info = match client.maintenance_info().await {
-        Ok(i) => i,
-        Err(e) => return maintenance_terminal(&spec.target_ref, KopiaOp::MaintenanceInfo, e).await,
-    };
-    // Held by another when kopia's recorded owner is neither empty, OUR stable
-    // identity, nor one of our recognized owner-format aliases (the M6
-    // migration path — a repo whose managed Maintenance moved to a new lease
-    // format still recognizes what it used to stamp as itself). Comparing
-    // against `op.owner` (the logical lease string, never a kopia
-    // user@hostname) directly was the bug that made every run on a
-    // mover-bootstrapped repo yield forever.
-    let held_by_other =
-        kopiur_api::maintenance::lease_held_by_other(&info.owner, &op.owner, &op.owner_aliases);
-    // Shared remediation appended to both blocked outcomes below: this mover
-    // cannot tell a hand-authored Maintenance from an operator-managed one
-    // (that distinction lives on the CR's ownerReferences, which the work spec
-    // doesn't carry), so it is worded neutrally — conditioned on "for
-    // operator-managed maintenance" rather than asserted outright. Hand-authored
-    // Maintenance CRs are always honored regardless of any Repository's
-    // `spec.maintenance`, so telling every reader to flip `enabled: false` would
-    // be actively wrong advice for those.
-    const REMEDIATION: &str = "Fix: if another cluster runs maintenance, set \
-         spec.maintenance.enabled: false on the other clusters; to take ownership here, set \
-         ownership.takeoverPolicy: Force once";
-    match lease_action(op.takeover_policy, held_by_other) {
-        LeaseAction::Yield => {
-            patch_target_status(
-                &spec.target_ref,
-                &lease_blocked_body(
-                    &info.owner,
-                    kopiur_api::maintenance::LEASE_HELD_BY_OTHER_REASON,
-                    &format!(
-                        "maintenance lease held by {} and takeoverPolicy is Never. {REMEDIATION}",
-                        info.owner
-                    ),
-                ),
-            )
-            .await;
-            info!(owner = %info.owner, "maintenance lease held by another owner; yielding");
-            Ok(())
-        }
-        LeaseAction::Prompt => {
-            patch_target_status(
-                &spec.target_ref,
-                &lease_blocked_body(
-                    &info.owner,
-                    kopiur_api::maintenance::LEASE_TAKEOVER_PROMPT_REASON,
-                    &format!("maintenance lease held by {}. {REMEDIATION}", info.owner),
-                ),
-            )
-            .await;
-            info!(owner = %info.owner, "maintenance lease held; prompting for takeover");
-            Ok(())
-        }
-        action @ (LeaseAction::Claim | LeaseAction::Takeover) => {
-            // Claim kopia's maintenance ownership for THIS pod's identity first.
-            // kopia rejects `maintenance run` from anyone but the designated owner,
-            // and a repo the controller bootstrapped in-process is owned by the
-            // controller's identity — so without this the run fails with
-            // "maintenance must be run by designated user: …". The operator's own
-            // lease (decided above via op.owner/takeover_policy) is the real
-            // coordination; this just satisfies kopia's per-connection guard.
-            if let Err(e) = client.maintenance_set_owner_me().await {
-                return maintenance_terminal(&spec.target_ref, KopiaOp::MaintenanceSetOwner, e)
-                    .await;
-            }
-            if let Err(e) = client.maintenance_run(op.mode).await {
-                return maintenance_terminal(&spec.target_ref, KopiaOp::MaintenanceRun, e).await;
-            }
-            // The run itself succeeded; everything below is MEASUREMENT and is
-            // strictly best-effort. `kopia maintenance run` prints nothing
-            // machine-readable, so the only way to learn what it reclaimed is to
-            // diff the per-task run history it appended to the schedule blob
-            // against the pre-run `info` read above for the lease decision (which
-            // makes "before" free). A failure here must never turn a successful
-            // maintenance run into a failed Job — it would make the operator
-            // retry work that already completed.
-            let observations = measure_maintenance(client, &info).await;
-            patch_target_status(
-                &spec.target_ref,
-                &maintenance_ran_body(op, &chrono::Utc::now(), &observations),
-            )
-            .await;
-            info!(
-                ?action,
-                mode = ?op.mode,
-                reclaimed_bytes = ?observations.reclaimed_bytes,
-                index_blobs = ?observations.index_blob_count,
-                "maintenance run succeeded"
-            );
-            Ok(())
-        }
+    client
+        .maintenance_info()
+        .await
+        .map_err(|e| (KopiaOp::MaintenanceInfo, e))
+}
+
+/// [`LeaseAction::Yield`]: the lease is held by another owner and
+/// `takeoverPolicy` is `Never` — report it and stand down.
+async fn yield_to_lease_holder(target: &workspec::TargetRef, owner: &str) {
+    patch_target_status(
+        target,
+        &lease_blocked_body(
+            owner,
+            kopiur_api::maintenance::LEASE_HELD_BY_OTHER_REASON,
+            &format!(
+                "maintenance lease held by {owner} and takeoverPolicy is Never. {REMEDIATION}"
+            ),
+        ),
+    )
+    .await;
+    info!(owner = %owner, "maintenance lease held by another owner; yielding");
+}
+
+/// [`LeaseAction::Prompt`]: the lease is held and the policy asks for an
+/// explicit takeover — report it and stand down.
+async fn prompt_for_takeover(target: &workspec::TargetRef, owner: &str) {
+    patch_target_status(
+        target,
+        &lease_blocked_body(
+            owner,
+            kopiur_api::maintenance::LEASE_TAKEOVER_PROMPT_REASON,
+            &format!("maintenance lease held by {owner}. {REMEDIATION}"),
+        ),
+    )
+    .await;
+    info!(owner = %owner, "maintenance lease held; prompting for takeover");
+}
+
+/// The lease is ours (claimed or taken over): run maintenance, measure it, and
+/// PATCH the success.
+async fn run_owned_maintenance(
+    client: &KopiaClient,
+    spec: &MoverWorkSpec,
+    op: &MaintenanceOp,
+    info: &kopiur_kopia::MaintenanceInfo,
+    action: LeaseAction,
+) -> Result<()> {
+    // Claim kopia's maintenance ownership for THIS pod's identity first.
+    // kopia rejects `maintenance run` from anyone but the designated owner,
+    // and a repo the controller bootstrapped in-process is owned by the
+    // controller's identity — so without this the run fails with
+    // "maintenance must be run by designated user: …". The operator's own
+    // lease (decided above via op.owner/takeover_policy) is the real
+    // coordination; this just satisfies kopia's per-connection guard.
+    if let Err(e) = client.maintenance_set_owner_me().await {
+        return maintenance_terminal(&spec.target_ref, KopiaOp::MaintenanceSetOwner, e).await;
     }
+    if let Err(e) = client.maintenance_run(op.mode).await {
+        return maintenance_terminal(&spec.target_ref, KopiaOp::MaintenanceRun, e).await;
+    }
+    // The run itself succeeded; everything below is MEASUREMENT and is
+    // strictly best-effort. `kopia maintenance run` prints nothing
+    // machine-readable, so the only way to learn what it reclaimed is to
+    // diff the per-task run history it appended to the schedule blob
+    // against the pre-run `info` read above for the lease decision (which
+    // makes "before" free). A failure here must never turn a successful
+    // maintenance run into a failed Job — it would make the operator
+    // retry work that already completed.
+    let observations = measure_maintenance(client, info).await;
+    patch_target_status(
+        &spec.target_ref,
+        &maintenance_ran_body(op, &chrono::Utc::now(), &observations),
+    )
+    .await;
+    info!(
+        ?action,
+        mode = ?op.mode,
+        reclaimed_bytes = ?observations.reclaimed_bytes,
+        index_blobs = ?observations.index_blob_count,
+        "maintenance run succeeded"
+    );
+    Ok(())
 }
 
 /// A terminal maintenance failure: kopia invocation `op` failed with `source`.

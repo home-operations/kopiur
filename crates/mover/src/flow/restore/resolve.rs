@@ -32,14 +32,38 @@ pub(crate) async fn resolve_and_restore(
     sel: &RestoreSelector,
     reporter: &StatusReporter,
 ) -> Result<StatusUpdate> {
-    use kopiur_api::restore::{ResolutionOutcome, ResolvedRestore};
-
     let filter = selector_filter(sel);
 
-    // Reuse a snapshot a prior attempt of THIS Job already pinned, so a pod retry
-    // restores the same id rather than re-resolving "latest" to a snapshot that
-    // appeared since (the controller never pins the deferred path, so a non-empty
-    // resolved here can only be the mover's own pre-restore pin).
+    if let Some(update) = restore_prior_pin(client, op, sel, &filter, reporter).await? {
+        return Ok(update);
+    }
+
+    let cutoff = parse_as_of(sel)?;
+    let deadline = wait_deadline(sel);
+
+    loop {
+        if let Some(entry) = list_selected(client, &filter, cutoff, sel.offset).await? {
+            return pin_and_restore(client, op, sel, &filter, reporter, &entry).await;
+        }
+        if !wait_before_relisting(deadline, &filter).await {
+            break;
+        }
+    }
+    honor_on_missing(sel, &filter, reporter).await
+}
+
+/// Reuse a snapshot a prior attempt of THIS Job already pinned, so a pod retry
+/// restores the same id rather than re-resolving "latest" to a snapshot that
+/// appeared since (the controller never pins the deferred path, so a non-empty
+/// resolved here can only be the mover's own pre-restore pin). `None` when
+/// nothing was pinned yet.
+async fn restore_prior_pin(
+    client: &KopiaClient,
+    op: &RestoreOp,
+    sel: &RestoreSelector,
+    filter: &SnapshotSource,
+    reporter: &StatusReporter,
+) -> Result<Option<StatusUpdate>> {
     if let Some(prior) = reporter.resolved().await
         && let Some(id) = prior.kopia_snapshot_id.as_deref()
     {
@@ -54,72 +78,99 @@ pub(crate) async fn resolve_and_restore(
             hostname: sel.hostname.clone(),
             source_path: sel.source_path.clone(),
         });
-        return Ok(StatusUpdate::completed_resolved(
+        return Ok(Some(StatusUpdate::completed_resolved(
             &restored_id,
             identity,
             chrono::Utc::now(),
-        ));
+        )));
     }
+    Ok(None)
+}
 
-    let cutoff = parse_as_of(sel)?;
-    // Absolute wall-clock deadline (anchored at the Restore's creation by the
-    // controller), so the wait matches the snapshotRef path and is stable across
-    // pod restarts. Defensive parse; unparseable ⇒ resolve once, no wait.
-    let deadline = sel
-        .wait_deadline
+/// Absolute wall-clock deadline (anchored at the Restore's creation by the
+/// controller), so the wait matches the snapshotRef path and is stable across
+/// pod restarts. Defensive parse; unparseable ⇒ resolve once, no wait.
+fn wait_deadline(sel: &RestoreSelector) -> Option<chrono::DateTime<chrono::Utc>> {
+    sel.wait_deadline
         .as_deref()
         .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-        .map(|t| t.with_timezone(&chrono::Utc));
+        .map(|t| t.with_timezone(&chrono::Utc))
+}
+
+/// A snapshot matched: pin the choice, then restore it.
+async fn pin_and_restore(
+    client: &KopiaClient,
+    op: &RestoreOp,
+    sel: &RestoreSelector,
+    filter: &SnapshotSource,
+    reporter: &StatusReporter,
+    entry: &kopiur_kopia::SnapshotListEntry,
+) -> Result<StatusUpdate> {
+    use kopiur_api::restore::{ResolutionOutcome, ResolvedRestore};
+
+    info!(
+        snapshot = %entry.id,
+        identity = %filter.identity(),
+        offset = sel.offset,
+        "resolved restore source to a snapshot; restoring",
+    );
+    let identity = resolved_identity_of(&entry.source);
+    // Pin the choice BEFORE restoring: a retry reuses it (above), the
+    // controller adopts it as pin-once, and it survives a failed terminal
+    // PATCH (best-effort; logged on failure).
+    reporter
+        .pin_resolved(&ResolvedRestore {
+            resolution: Some(ResolutionOutcome::Snapshot),
+            kopia_snapshot_id: Some(entry.id.clone()),
+            identity: Some(identity.clone()),
+            pinned_at: Some(chrono::Utc::now().to_rfc3339()),
+            ..Default::default()
+        })
+        .await;
+    let restored_id = restore_snapshot(client, op, &entry.id).await?;
+    Ok(StatusUpdate::completed_resolved(
+        &restored_id,
+        identity,
+        chrono::Utc::now(),
+    ))
+}
+
+/// No match yet: keep waiting until the deadline truly passes. Sleep the
+/// lesser of POLL and the time left, so a sub-POLL window still waits (not
+/// zero) and a longer one isn't cut short by up to POLL. `false` once the
+/// window has closed (or no wait is configured) — stop re-listing.
+async fn wait_before_relisting(
+    deadline: Option<chrono::DateTime<chrono::Utc>>,
+    filter: &SnapshotSource,
+) -> bool {
     const POLL: Duration = Duration::from_secs(10);
 
-    loop {
-        if let Some(entry) = list_selected(client, &filter, cutoff, sel.offset).await? {
-            info!(
-                snapshot = %entry.id,
-                identity = %filter.identity(),
-                offset = sel.offset,
-                "resolved restore source to a snapshot; restoring",
-            );
-            let identity = resolved_identity_of(&entry.source);
-            // Pin the choice BEFORE restoring: a retry reuses it (above), the
-            // controller adopts it as pin-once, and it survives a failed terminal
-            // PATCH (best-effort; logged on failure).
-            reporter
-                .pin_resolved(&ResolvedRestore {
-                    resolution: Some(ResolutionOutcome::Snapshot),
-                    kopia_snapshot_id: Some(entry.id.clone()),
-                    identity: Some(identity.clone()),
-                    pinned_at: Some(chrono::Utc::now().to_rfc3339()),
-                    ..Default::default()
-                })
-                .await;
-            let restored_id = restore_snapshot(client, op, &entry.id).await?;
-            return Ok(StatusUpdate::completed_resolved(
-                &restored_id,
-                identity,
-                chrono::Utc::now(),
-            ));
-        }
-        // No match yet: keep waiting until the deadline truly passes. Sleep the
-        // lesser of POLL and the time left, so a sub-POLL window still waits (not
-        // zero) and a longer one isn't cut short by up to POLL.
-        match deadline {
-            Some(d) => {
-                let now = chrono::Utc::now();
-                if now >= d {
-                    break;
-                }
-                let remaining = (d - now).to_std().unwrap_or(POLL).min(POLL);
-                info!(
-                    identity = %filter.identity(),
-                    "no snapshot matched the restore source yet; re-listing after a short wait",
-                );
-                tokio::time::sleep(remaining).await;
+    match deadline {
+        Some(d) => {
+            let now = chrono::Utc::now();
+            if now >= d {
+                return false;
             }
-            None => break,
+            let remaining = (d - now).to_std().unwrap_or(POLL).min(POLL);
+            info!(
+                identity = %filter.identity(),
+                "no snapshot matched the restore source yet; re-listing after a short wait",
+            );
+            tokio::time::sleep(remaining).await;
+            true
         }
+        None => false,
     }
-    // Window closed (or no wait configured): honor onMissingSnapshot exhaustively.
+}
+
+/// Window closed (or no wait configured): honor onMissingSnapshot exhaustively.
+async fn honor_on_missing(
+    sel: &RestoreSelector,
+    filter: &SnapshotSource,
+    reporter: &StatusReporter,
+) -> Result<StatusUpdate> {
+    use kopiur_api::restore::{ResolutionOutcome, ResolvedRestore};
+
     match sel.on_missing {
         kopiur_api::restore::OnMissingSnapshot::Continue => {
             info!(

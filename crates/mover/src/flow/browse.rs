@@ -31,6 +31,31 @@ pub(crate) async fn run_browse_session_flow(
         session = %spec.target_ref.name,
         "starting browse session (read-only connect)"
     );
+    browse_connect_read_only(client, spec, connect).await?;
+    // NO throttle here, and not by oversight: a browse session's work spec is
+    // built by the CLI (`crates/cli/src/cmd/browse/session.rs`) with
+    // `throttle: Default::default()`, so `spec.throttle` is structurally always
+    // empty and the call would be a guaranteed no-op. The session's reads run
+    // through `kopia` invocations the CLI execs into this pod; giving them a cap
+    // means teaching the CLI to resolve the repository's `moverDefaults` first.
+
+    signal_session_ready(op)?;
+
+    tokio::time::sleep(Duration::from_secs(op.ttl_seconds)).await;
+    info!(
+        ttl_seconds = op.ttl_seconds,
+        "browse session TTL elapsed; exiting"
+    );
+    Ok(())
+}
+
+/// The browse session's read-only connect (`repository connect --readonly`),
+/// logged with its class on failure.
+async fn browse_connect_read_only(
+    client: &KopiaClient,
+    spec: &MoverWorkSpec,
+    connect: &ConnectSpec,
+) -> Result<()> {
     let options = ConnectOptions {
         readonly: BrowseSessionOp::REPOSITORY_ACCESS.connects_read_only(),
         persist_credentials: false,
@@ -48,13 +73,11 @@ pub(crate) async fn run_browse_session_flow(
             source: e,
         });
     }
-    // NO throttle here, and not by oversight: a browse session's work spec is
-    // built by the CLI (`crates/cli/src/cmd/browse/session.rs`) with
-    // `throttle: Default::default()`, so `spec.throttle` is structurally always
-    // empty and the call would be a guaranteed no-op. The session's reads run
-    // through `kopia` invocations the CLI execs into this pod; giving them a cap
-    // means teaching the CLI to resolve the repository's `moverDefaults` first.
+    Ok(())
+}
 
+/// Write the readiness marker the pod's `kopiur-mover ready` probe checks.
+fn signal_session_ready(op: &BrowseSessionOp) -> Result<()> {
     // Signal readiness: the marker flips the pod Ready so the CLI knows the
     // session is exec-able. A marker that cannot be written would leave the
     // pod NotReady forever, so it is terminal (non-zero exit), not best-effort.
@@ -67,12 +90,6 @@ pub(crate) async fn run_browse_session_flow(
         marker = %marker.display(),
         ttl_seconds = op.ttl_seconds,
         "browse session ready; holding the read-only connection until the TTL elapses"
-    );
-
-    tokio::time::sleep(Duration::from_secs(op.ttl_seconds)).await;
-    info!(
-        ttl_seconds = op.ttl_seconds,
-        "browse session TTL elapsed; exiting"
     );
     Ok(())
 }

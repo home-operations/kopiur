@@ -169,6 +169,10 @@ const BINARY_SOURCES: &[(&str, &str)] = &[
         include_str!("../flow/bootstrap/init.rs"),
     ),
     (
+        "flow/bootstrap/observe.rs",
+        include_str!("../flow/bootstrap/observe.rs"),
+    ),
+    (
         "flow/bootstrap/result.rs",
         include_str!("../flow/bootstrap/result.rs"),
     ),
@@ -229,7 +233,7 @@ const SANCTIONED_DIRECT_CONNECTS: &[(&str, &str)] = &[
         "the funnel, bootstrap included (1 call; mode from RepositoryAccess)",
     ),
     (
-        "main_serve",
+        "connect_before_serve",
         "kopia server start; ServerWorkSpec has no throttle field (2 calls)",
     ),
     (
@@ -248,7 +252,7 @@ const SANCTIONED_DIRECT_CONNECTS: &[(&str, &str)] = &[
                  place from op.destinationThrottle immediately after (1 call)",
     ),
     (
-        "run_browse_session_flow",
+        "browse_connect_read_only",
         "CLI-built work spec, throttle always empty (1 call)",
     ),
 ];
