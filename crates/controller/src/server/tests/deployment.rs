@@ -183,7 +183,7 @@ fn deployment_env_from_includes_every_creds_secret_in_order() {
     // Secret, so a repo whose password and backend keys live in SEPARATE
     // Secrets crashlooped on `repository connect` (missing AWS_* keys). The
     // server now follows the mover contract: one envFrom per distinct Secret,
-    // password first (crates/mover/src/jobs.rs).
+    // password first (crates/mover/src/jobs/build.rs).
     let mut i = inputs("ns", gen_auth());
     i.creds_secrets = vec![
         CredsEnvFrom::plain("nas-password"),

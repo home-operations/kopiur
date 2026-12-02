@@ -12,7 +12,7 @@
 //! This module is only the **decision**: the webhook lists the destination's
 //! policies, resolves their identities, and calls
 //! [`replication_identity_overlap`]. Matching semantics are byte-identical to
-//! the replication mover's selection (`crates/mover/src/replicate.rs`): an
+//! the replication mover's selection (`crates/mover/src/replicate/select.rs`): an
 //! identity is selected when it matches at least one `include` matcher (an
 //! empty `include` list means *everything*) and no `exclude` matcher — exclude
 //! always wins — and a fully-empty matcher defensively matches NOTHING (the

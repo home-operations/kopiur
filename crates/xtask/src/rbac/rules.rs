@@ -253,7 +253,7 @@ pub(super) fn mover_rules(cluster: bool) -> Vec<PolicyRule> {
 }
 
 /// The dedicated snapshot-replication mover's RBAC, verified against
-/// `crates/mover/src/replicate.rs` + `flow/snapshot_replicate/`:
+/// `crates/mover/src/replicate/sync.rs` + `flow/snapshot_replicate/`:
 ///
 /// - `snapshots` get/list/create/patch/delete: the copy-CR reconciliation
 ///   LISTs the dest repo's rows, server-side-APPLIES each copy CR (SSA is a
