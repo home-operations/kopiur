@@ -9,10 +9,7 @@ use kube::{Api, ResourceExt};
 
 use kopiur_api::snapshot::Snapshot;
 
-use crate::consts::{
-    MANAGED_BY_LABEL, MANAGED_BY_VALUE, OP_LABEL, OP_SNAPSHOT_DELETE_BATCH,
-    SNAPSHOT_CLEANUP_FINALIZER,
-};
+use crate::consts::{MANAGED_BY_LABEL, MANAGED_BY_VALUE, OP_LABEL, OP_SNAPSHOT_DELETE_BATCH};
 
 // Sibling items, in scope for intra-doc links only.
 #[cfg(doc)]
@@ -41,7 +38,7 @@ const SWEEP_LIST_PAGE_SIZE: u32 = 500;
 /// full-fleet dumps a day, landing in the tail of the startup watch burst.
 ///
 /// Paginated rather than merely `.limit()`ed, because **completeness is
-/// load-bearing here**: [`finalizer_holding_snapshot_uids`] SPARES batch delete
+/// load-bearing here**: [`crate::snapshot::finalizer_holding_snapshot_uids`] SPARES batch delete
 /// Jobs, so a silently truncated read would look like "no Snapshot holds a
 /// finalizer" and reap Jobs that are still needed. A partial page is an error
 /// that aborts the pass, exactly like a failed list.
@@ -70,23 +67,6 @@ where
             return Ok(all);
         }
     }
-}
-
-/// The UIDs of `Snapshot`s (from the sweep's OWN list) still holding the cleanup
-/// finalizer — the "delete still pending" set that SPARES a batch Job. Because the
-/// sweep LISTs Snapshots directly (a complete read, not the possibly-cold reflector
-/// store the dispatcher guards), the set is always trustworthy here; a failed list
-/// aborts the whole pass upstream, never reaping on an empty read.
-pub fn finalizer_holding_snapshot_uids(snapshots: &[Snapshot]) -> HashSet<String> {
-    snapshots
-        .iter()
-        .filter(|s| {
-            s.finalizers()
-                .iter()
-                .any(|f| f == SNAPSHOT_CLEANUP_FINALIZER)
-        })
-        .filter_map(|s| s.uid())
-        .collect()
 }
 
 /// Select the LEAKED terminal batch delete Jobs out of `jobs`: a Job is a

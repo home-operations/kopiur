@@ -97,7 +97,7 @@ mod groups;
 mod pass;
 mod work_spec;
 
-pub use batch_jobs::{batch_job_sweep_candidates, finalizer_holding_snapshot_uids};
+pub use batch_jobs::batch_job_sweep_candidates;
 pub use creds::{
     CREDS_MIN_AGE_FLOOR_SECS, CredsOwnerKind, idle_restore_creds_candidates,
     job_env_from_secret_names, legacy_creds_candidates, legacy_creds_source_job, restore_is_idle,

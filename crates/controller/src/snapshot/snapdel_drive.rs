@@ -23,8 +23,8 @@ use crate::io::{self, ResolvedRepository};
 
 use super::{
     DeleteJobPlacement, DeletionRequeue, MemberDisposition, batch_job_placement, capped_name,
-    deletion_requeue, finalizer_holding_uids, fire_batch, job_terminal_state, list_repo_batch_jobs,
-    member_disposition, orphan_snapshot, reap_batch_jobs,
+    deletion_requeue, finalizer_holding_snapshot_uids, fire_batch, job_terminal_state,
+    list_repo_batch_jobs, member_disposition, orphan_snapshot, reap_batch_jobs,
 };
 
 /// The per-repository BATCH delete dispatcher (mass-deletion protection), run by
@@ -130,7 +130,13 @@ pub(super) async fn dispatch_batch_for_member(
     let views = list_repo_batch_jobs(&job_api, repo_ref).await?;
     // Reap the drained/aged terminal Jobs (the SINGLE whole-Job metric point),
     // then classify THIS CR against the SAME list.
-    reap_batch_jobs(&job_api, ctx, &views, &finalizer_holding_uids(&state)).await;
+    reap_batch_jobs(
+        &job_api,
+        ctx,
+        &views,
+        &finalizer_holding_snapshot_uids(&state),
+    )
+    .await;
     let uid = backup.uid().unwrap_or_default();
     match member_disposition(&uid, &views) {
         MemberDisposition::LiveMember => {

@@ -1,8 +1,8 @@
 //! Reading the repository's batch-deletion Jobs: membership, terminal views,
 //! reaping, and the terminating-namespace resolution the fire path consumes.
 
+use std::borrow::Borrow;
 use std::collections::HashSet;
-use std::sync::Arc;
 
 use k8s_openapi::api::batch::v1::Job;
 use kube::api::{DeleteParams, ListParams};
@@ -96,11 +96,21 @@ pub(super) fn job_terminal_at(job: &Job) -> Option<chrono::DateTime<chrono::Utc>
         .and_then(|t| chrono::DateTime::from_timestamp(t.0.as_second(), 0))
 }
 
-/// The UIDs of `Snapshot`s in the store still holding the cleanup finalizer — the
-/// "not yet drained" set gating a SUCCEEDED batch Job's reap.
-pub(super) fn finalizer_holding_uids(snapshots: &[Arc<Snapshot>]) -> HashSet<String> {
+/// The UIDs of `Snapshot`s still holding the cleanup finalizer — the "delete
+/// still pending" set that spares a batch Job from reaping. The ONE home for both
+/// readers:
+///
+/// - the dispatcher ([`reap_batch_jobs`]) passes its reflector store's rows
+///   (`Arc<Snapshot>`), gating a SUCCEEDED batch Job's reap;
+/// - the GC sweep (`sweep::pass`) passes its OWN complete LIST (`Snapshot`).
+///   That read is always trustworthy (unlike a possibly-cold store), and a
+///   failed list aborts the whole pass upstream, never reaping on an empty read.
+pub(crate) fn finalizer_holding_snapshot_uids<S: Borrow<Snapshot>>(
+    snapshots: &[S],
+) -> HashSet<String> {
     snapshots
         .iter()
+        .map(Borrow::borrow)
         .filter(|s| {
             s.finalizers()
                 .iter()

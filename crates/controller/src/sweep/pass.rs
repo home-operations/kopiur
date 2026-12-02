@@ -13,8 +13,7 @@ use kopiur_api::restore::Restore;
 use kopiur_api::snapshot::Snapshot;
 
 use super::batch_jobs::{
-    batch_job_sweep_candidates, delete_batch_job_victims, finalizer_holding_snapshot_uids,
-    list_all, list_all_snapshots,
+    batch_job_sweep_candidates, delete_batch_job_victims, list_all, list_all_snapshots,
 };
 use super::creds::{
     SecretMeta, delete_secret_victims, idle_restore_creds_candidates, idle_restore_uids,
@@ -28,6 +27,7 @@ use crate::consts::{COMPONENT_LABEL, CREDS_COMPONENT, MANAGED_BY_LABEL, MANAGED_
 use crate::controllers::scoped_api;
 use crate::error::Result;
 use crate::metrics::Metrics;
+use crate::snapshot::finalizer_holding_snapshot_uids;
 
 // Sibling items, in scope for intra-doc links only.
 #[cfg(doc)]

@@ -131,8 +131,14 @@ fn finalizer_holding_snapshot_uids_selects_only_finalizer_bearers() {
         s
     };
     let snaps = vec![mk("a", "uid-a", true), mk("b", "uid-b", false)];
-    let holding = finalizer_holding_snapshot_uids(&snaps);
+    let holding = crate::snapshot::finalizer_holding_snapshot_uids(&snaps);
     assert_eq!(holding, HashSet::from(["uid-a".to_string()]));
+    // The dispatcher's reflector-store shape (`Arc<Snapshot>`) reads the same.
+    let store: Vec<std::sync::Arc<Snapshot>> = snaps.into_iter().map(std::sync::Arc::new).collect();
+    assert_eq!(
+        crate::snapshot::finalizer_holding_snapshot_uids(&store),
+        holding
+    );
 }
 
 #[test]
