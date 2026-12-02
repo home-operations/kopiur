@@ -3,6 +3,10 @@ use kopiur_api::common::ForeignSnapshots;
 use kopiur_mover::workspec::Operation;
 
 use super::*;
+
+use kopiur_api::common::RepositoryKind;
+
+use crate::error::Error;
 use crate::repository::bootstrap::work_spec::{BootstrapWorkSpecInputs, bootstrap_work_spec};
 use crate::repository::catalog_scan::unplaced_warning_message;
 

@@ -61,7 +61,7 @@ const EXEMPT_JOB_BUILDERS: &[(&str, &str)] = &[
     (
         "repository/bootstrap/launch_job.rs",
         "the Repository / ClusterRepository bootstrap itself: each kind's own `spec.suspend` \
-         branch (repository.rs, cluster_repository.rs) returns before bootstrap",
+         branch (repository.rs, cluster_repository/reconcile.rs) returns before bootstrap",
     ),
     (
         "verification/spawn.rs",
@@ -150,7 +150,7 @@ fn every_gated_dispatcher_consults_the_repository_availability_gate() {
         );
     }
     // The repositories' own suspend branches stay in place.
-    for rel in ["repository.rs", "cluster_repository.rs"] {
+    for rel in ["repository.rs", "cluster_repository/reconcile.rs"] {
         let src = std::fs::read_to_string(src_dir().join(rel)).expect("read repo reconciler");
         assert!(
             production(&src).contains("if repo.spec.suspend {"),

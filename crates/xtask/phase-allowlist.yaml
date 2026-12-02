@@ -176,7 +176,7 @@ allow:
       repository is a deliberate no-op worth naming. `Ready` is the only phase
       in which the backend is known-connected; every other phase, `Unknown`
       included, correctly means "not yet". One bit.
-  - file: crates/controller/src/cluster_repository.rs
+  - file: crates/controller/src/cluster_repository/reconcile.rs
     snippet: "repo.status.as_ref().and_then(|s| s.phase.as_ref()) == Some(&RepositoryPhase::Ready)"
     reason: >-
       `ClusterRepository` mirror of the reinitialize-ack diagnostics gate in
@@ -352,7 +352,7 @@ allow:
       Binds `p` for `PhaseLabel::label()`. The read-only classifications that
       consume this phase (`is_terminal_for_generation`, `breaker_open_since`)
       hold exhaustively instead.
-  - file: crates/controller/src/cluster_repository.rs
+  - file: crates/controller/src/cluster_repository/reconcile.rs
     snippet: "if let Some(p @ RepositoryPhase::Unknown(_)) ="
     reason: >-
       `ClusterRepository` mirror of the `repository.rs` version-skew warning,
