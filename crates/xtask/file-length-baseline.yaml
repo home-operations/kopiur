@@ -38,15 +38,5 @@ files:
   crates/mover/src/jobs.rs: 978
   crates/mover/src/replicate.rs: 782
   crates/mover/src/status.rs: 1162
-  crates/ui-model/src/views.rs: 1660
-  crates/ui/src/actions/mod.rs: 959
-  crates/ui/src/api/graph.rs: 656
-  crates/ui/src/api/mod.rs: 537
-  crates/ui/src/api/repositories.rs: 533
-  crates/ui/src/api/snapshots.rs: 1328
-  crates/ui/src/auth/identity.rs: 614
-  crates/ui/src/browse/mod.rs: 1253
-  crates/ui/src/cache/authz.rs: 579
-  crates/ui/src/config.rs: 1263
 
 inline_tests: []
