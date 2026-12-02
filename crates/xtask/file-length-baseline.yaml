@@ -19,7 +19,7 @@ files:
   crates/api/src/consts.rs: 884
   crates/api/src/error.rs: 1043
   crates/api/src/expand.rs: 1469
-  crates/api/src/gates.rs: 643
+  crates/api/src/gates.rs: 642
   crates/api/src/identity.rs: 573
   crates/api/src/kopia_flags/table.rs: 1516
   crates/api/src/maintenance.rs: 707
@@ -35,7 +35,7 @@ files:
   crates/api/src/validate/snapshot.rs: 888
   crates/cli/src/cli.rs: 1236
   crates/cli/src/cmd/browse/mod.rs: 682
-  crates/cli/src/cmd/logs.rs: 534
+  crates/cli/src/cmd/logs.rs: 530
   crates/cli/src/cmd/migrate/mod.rs: 1033
   crates/controller/src/adoption.rs: 521
   crates/controller/src/cache.rs: 598
@@ -76,7 +76,7 @@ files:
   crates/controller/src/startup.rs: 659
   crates/controller/src/sweep.rs: 1160
   crates/controller/src/verification.rs: 1740
-  crates/controller/src/watch.rs: 871
+  crates/controller/src/watch.rs: 870
   crates/e2e/src/builders.rs: 1082
   crates/e2e/src/consts.rs: 864
   crates/e2e/src/slow_mover.rs: 599
@@ -97,15 +97,15 @@ files:
   crates/mover/src/workspec/mod.rs: 2906
   crates/ops/src/browse/resolve.rs: 680
   crates/ops/src/browse/session.rs: 1024
-  crates/ops/src/doctor.rs: 2974
+  crates/ops/src/doctor.rs: 2934
   crates/ops/src/error.rs: 672
-  crates/ops/src/status.rs: 781
+  crates/ops/src/status.rs: 628
   crates/ui-model/src/views.rs: 1660
   crates/ui/src/actions/mod.rs: 985
-  crates/ui/src/api/graph.rs: 714
-  crates/ui/src/api/mod.rs: 633
+  crates/ui/src/api/graph.rs: 656
+  crates/ui/src/api/mod.rs: 622
   crates/ui/src/api/problem.rs: 599
-  crates/ui/src/api/repositories.rs: 615
+  crates/ui/src/api/repositories.rs: 542
   crates/ui/src/api/snapshots.rs: 1352
   crates/ui/src/auth/identity.rs: 614
   crates/ui/src/browse/mod.rs: 1318
