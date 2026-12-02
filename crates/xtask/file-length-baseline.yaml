@@ -33,13 +33,6 @@ files:
   crates/controller/src/sweep.rs: 1160
   crates/controller/src/verification.rs: 1675
   crates/controller/src/watch.rs: 870
-  crates/e2e/src/builders.rs: 1082
-  crates/e2e/src/consts.rs: 864
-  crates/e2e/src/slow_mover.rs: 599
-  crates/e2e/src/world.rs: 691
-  crates/migrate/src/kopia.rs: 1387
-  crates/migrate/src/translate.rs: 504
-  crates/migrate/src/volsync_types.rs: 518
   crates/mover/src/bootstrap.rs: 1333
   crates/mover/src/error.rs: 538
   crates/mover/src/jobs.rs: 978
@@ -55,9 +48,5 @@ files:
   crates/ui/src/browse/mod.rs: 1253
   crates/ui/src/cache/authz.rs: 579
   crates/ui/src/config.rs: 1263
-  crates/webhook/src/handlers.rs: 1527
-  crates/xtask/src/docs.rs: 556
-  crates/xtask/src/phases.rs: 1303
-  crates/xtask/src/rbac.rs: 1117
 
 inline_tests: []
