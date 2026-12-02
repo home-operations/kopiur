@@ -214,11 +214,8 @@ pub async fn plan_snapshots(
     let base = default_name(req, now);
     let matched = match_pvcs(ctx, policy, namespace).await?;
 
-    let members = kopiur_api::expand::expand_sources(policy, &base, &matched).map_err(|e| {
-        OpsError::AdmissionDenied {
-            message: e.to_string(),
-        }
-    })?;
+    let members = kopiur_api::expand::expand_sources(policy, &base, &matched)
+        .map_err(|e| policy_invalid(policy, namespace, e))?;
     let cells = planned_cells(
         policy,
         &req.policy,
@@ -245,6 +242,20 @@ pub async fn plan_snapshots(
     Ok(planned)
 }
 
+/// The shared validator refused `policy` at invocation time (X-2): a
+/// validation failure, not an admission denial — no webhook was consulted.
+fn policy_invalid(
+    policy: &SnapshotPolicy,
+    namespace: &str,
+    source: kopiur_api::ValidationError,
+) -> OpsError {
+    OpsError::PolicyInvalid {
+        policy: kube::ResourceExt::name_any(policy),
+        namespace: namespace.to_string(),
+        source: Box::new(source),
+    }
+}
+
 /// List the PVCs each `pvcSelector` source of `policy` currently matches, keyed
 /// by source index — the input `kopiur_api::expand::expand_sources` needs.
 /// Sources without a selector are absent (they expand to themselves).
@@ -262,15 +273,8 @@ async fn match_pvcs(
         };
         // The operator's rule, shared: only the policy's own namespace. A foreign
         // `matchNames` is refused before any listing, exactly as a scheduled run.
-        let namespaces =
-            kopiur_api::expand::pvc_selector_namespaces(namespace, selector).map_err(|e| {
-                OpsError::AdmissionDenied {
-                    message: format!(
-                        "SnapshotPolicy {}: {e}",
-                        kube::ResourceExt::name_any(policy)
-                    ),
-                }
-            })?;
+        let namespaces = kopiur_api::expand::pvc_selector_namespaces(namespace, selector)
+            .map_err(|e| policy_invalid(policy, namespace, e))?;
         let label_selector = selector
             .label_selector
             .as_ref()

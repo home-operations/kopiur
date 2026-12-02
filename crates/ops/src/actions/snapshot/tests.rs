@@ -327,21 +327,33 @@ async fn a_foreign_match_names_selector_is_refused_without_listing() {
     let err = plan_snapshots(&ctx, &req(), &policy, "media", at())
         .await
         .expect_err("a foreign matchNames must be refused");
-    let OpsError::AdmissionDenied { message } = &err else {
+    // A validation refusal, not an admission denial: no webhook was consulted.
+    let OpsError::PolicyInvalid {
+        policy: name,
+        namespace,
+        source,
+    } = &err
+    else {
         panic!("expected the validation refusal, got {err:?}");
     };
-    assert_eq!(err.kind(), crate::error::OpsErrorKind::Admission);
+    assert_eq!(err.kind(), crate::error::OpsErrorKind::Invalid);
+    assert_eq!((name.as_str(), namespace.as_str()), ("nightly", "media"));
     assert_eq!(
-        message,
-        &format!(
-            "SnapshotPolicy nightly: {}",
-            kopiur_api::expand::pvc_selector_namespaces(
-                "media",
-                policy.spec.sources[0].pvc_selector.as_ref().unwrap()
-            )
-            .unwrap_err()
+        source.as_ref(),
+        &kopiur_api::expand::pvc_selector_namespaces(
+            "media",
+            policy.spec.sources[0].pvc_selector.as_ref().unwrap()
         )
+        .unwrap_err()
+    );
+    // What / why / fix, without claiming a webhook rejected anything.
+    let message = err.to_string();
+    assert!(
+        message.starts_with("SnapshotPolicy nightly in namespace media cannot be run: "),
+        "{message}"
     );
     assert!(message.contains("\"other\""), "{message}");
+    assert!(message.contains("Fix: "), "{message}");
+    assert!(!message.contains("admission webhook"), "{message}");
     assert!(log.lock().unwrap().is_empty(), "no PVC list was issued");
 }

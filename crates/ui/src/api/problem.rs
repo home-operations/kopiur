@@ -203,10 +203,8 @@ struct KindMapping {
     force_fix: bool,
 }
 
-/// Map a failure class onto its HTTP meaning.
-///
-/// Exhaustive by construction: adding an [`OpsErrorKind`] fails to compile until
-/// someone decides what status a browser should see.
+/// Map a failure class onto its HTTP meaning. Exhaustive: a new
+/// [`OpsErrorKind`] fails to compile until someone picks a status for it.
 fn mapping(kind: OpsErrorKind) -> KindMapping {
     match kind {
         OpsErrorKind::Forbidden => KindMapping {
@@ -337,6 +335,7 @@ fn ui_fix(error: &OpsError) -> Option<&'static str> {
         }),
 
         OpsError::SelectorMatchedNothing { .. }
+        | OpsError::PolicyInvalid { .. }
         | OpsError::Forbidden { .. }
         | OpsError::KindNotInstalled { .. }
         | OpsError::NotFound { .. }
@@ -380,6 +379,7 @@ fn kube_reason(error: &OpsError) -> Option<String> {
         | OpsError::Api { source, .. } => source,
 
         OpsError::SelectorMatchedNothing { .. }
+        | OpsError::PolicyInvalid { .. }
         | OpsError::UnknownPolicyRepository { .. }
         | OpsError::NotFound { .. }
         | OpsError::AdmissionDenied { .. }

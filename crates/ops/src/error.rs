@@ -81,8 +81,7 @@ impl std::fmt::Display for ProjectionBlock {
 /// is a new variant, never a stringly-typed catch-all.
 #[derive(Debug, thiserror::Error)]
 pub enum OpsError {
-    /// A `pvcSelector` recipe matched no PersistentVolumeClaims, so there is
-    /// nothing to snapshot.
+    /// A `pvcSelector` recipe matched no PVCs, so there is nothing to snapshot.
     #[error(
         "SnapshotPolicy {policy}: pvcSelector matches no PVCs in namespace {namespace}, \
          so there is nothing to back up. Fix: compare the selector with \
@@ -96,12 +95,8 @@ pub enum OpsError {
     },
 
     /// `--repository` named a repository that is not one of the policy's
-    /// targets (multi-repo fan-out, #368) — refused rather than silently
-    /// backing up into nothing.
-    #[error(
-        "--repository {given} is not a repository of SnapshotPolicy {policy}; \
-         valid: {valid}"
-    )]
+    /// targets (multi-repo fan-out, #368), refused rather than backing up nothing.
+    #[error("--repository {given} is not a repository of SnapshotPolicy {policy}; valid: {valid}")]
     UnknownPolicyRepository {
         /// The `--repository` value given.
         given: String,
@@ -188,6 +183,19 @@ pub enum OpsError {
         message: String,
     },
 
+    /// The `SnapshotPolicy` fails the operator's shared validation when run (no
+    /// webhook involved); the validation message carries the why and `Fix:`.
+    #[error("SnapshotPolicy {policy} in namespace {namespace} cannot be run: {source}")]
+    PolicyInvalid {
+        /// The policy's name.
+        policy: String,
+        /// The policy's namespace.
+        namespace: String,
+        /// The shared validator's refusal (what/why/fix); boxed to keep the enum small.
+        #[source]
+        source: Box<kopiur_api::error::ValidationError>,
+    },
+
     /// A `--wait` deadline expired before the object reached a terminal state.
     #[error(
         "timed out after {after} waiting for {what}. \
@@ -246,10 +254,8 @@ pub enum OpsError {
         fix: String,
     },
 
-    /// A ClusterRepository keeps its `tls.caBundleRef` ConfigMap, and runs a
-    /// Central repository's browse sessions, in the operator's namespace,
-    /// which could not be discovered (zero or several controller Deployments
-    /// matched the chart labels).
+    /// The operator namespace (home of a ClusterRepository's `tls.caBundleRef`
+    /// and Central browse sessions) could not be discovered.
     #[error(
         "cannot find the operator namespace, which ClusterRepository {repository:?} needs \
          for {needed_for}: {why}. It is the controller's namespace (KOPIUR_NAMESPACE). \
@@ -330,9 +336,8 @@ pub enum OpsError {
         snapshot: String,
     },
 
-    /// The repository's credential Secret lives outside the namespace the
-    /// session pod would run in (a pod cannot `envFrom` across namespaces), and
-    /// the operator may not copy it there for the session.
+    /// The credential Secret is outside the session pod's namespace (no
+    /// cross-namespace `envFrom`) and the operator may not copy it there.
     #[error(
         "credential Secret {secret:?} is in namespace {secret_namespace}, but the \
          browse session runs in {session_namespace}, and a pod cannot load a Secret \
@@ -520,9 +525,8 @@ pub enum OpsError {
     },
 }
 
-/// Coarse class of a failure, for HTTP status mapping and retry decisions.
-/// The CLI never needs this (it prints the message); a server does — the
-/// message text is for humans, this is for the protocol.
+/// Coarse class of a failure, for a server's HTTP status mapping and retry
+/// decisions (the message text is for humans, this is for the protocol).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpsErrorKind {
     /// RBAC refused the caller (403).
@@ -549,9 +553,8 @@ pub enum OpsErrorKind {
 }
 
 impl OpsError {
-    /// This failure's coarse class. Exhaustive — a new variant must pick a
-    /// kind here before it compiles, so no failure can reach a server without
-    /// a deliberate status-code decision.
+    /// This failure's coarse class. Exhaustive: a new variant must pick a kind
+    /// before it compiles, so every status code is a deliberate decision.
     pub fn kind(&self) -> OpsErrorKind {
         match self {
             OpsError::Forbidden { .. } => OpsErrorKind::Forbidden,
@@ -565,6 +568,7 @@ impl OpsError {
             | OpsError::ClusterRepoSecretNamespaceMissing { .. }
             | OpsError::AmbiguousTarget { .. } => OpsErrorKind::Conflict,
             OpsError::SelectorMatchedNothing { .. }
+            | OpsError::PolicyInvalid { .. }
             | OpsError::UnknownPolicyRepository { .. }
             | OpsError::InvalidPath { .. }
             | OpsError::IsADirectory { .. }
@@ -601,18 +605,14 @@ pub fn scope_suffix(namespace: Option<&str>) -> String {
 }
 
 /// The API server's NotFoundHandler message when the URL's resource *type* is
-/// unknown (the CRD is absent). An object-level 404 instead names the object
-/// (`snapshots.kopiur… "x" not found`). kube's `Status` carries no structured
-/// discriminator between the two, so this message match is the only signal —
-/// single definition here, exercised by the tests below.
+/// unknown (the CRD is absent); an object-level 404 names the object instead.
+/// kube's `Status` has no structured discriminator, so this match is the signal.
 pub const KIND_NOT_FOUND_NEEDLE: &str = "could not find the requested resource";
 
 /// Classify a `kube::Error` from a `{verb} {resource}` call into the matching
-/// [`OpsError`] variant, so every command surfaces the same actionable
-/// messages without forking the mapping logic. Pass `name` for object-level
-/// calls (get/patch/delete) so their 404 maps to [`OpsError::NotFound`]; a 404
-/// whose message says the *resource type* is unknown maps to
-/// [`OpsError::KindNotInstalled`] either way.
+/// [`OpsError`], one mapping for every command. Pass `name` for object-level
+/// calls so their 404 maps to [`OpsError::NotFound`]; an unknown-*type* 404 maps
+/// to [`OpsError::KindNotInstalled`] either way.
 pub fn classify_kube(
     verb: &'static str,
     kind: &'static str,
