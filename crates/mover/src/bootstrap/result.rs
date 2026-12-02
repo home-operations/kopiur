@@ -165,8 +165,9 @@ pub struct BootstrapResult {
     /// failed (#258). `None` means "nothing to do, or it worked".
     ///
     /// The apply is deliberately best-effort — a bad parameter must not take an otherwise
-    /// healthy repository to `Failed`, matching the maintenance-owner restamp a few lines
-    /// above it. But best-effort must not mean SILENT: without this the only trace is a
+    /// healthy repository to `Failed`, matching the maintenance-owner restamp the mover's
+    /// bootstrap flow runs just before it (`flow::bootstrap::observe::restamp_existing_owner`
+    /// in the mover binary). But best-effort must not mean SILENT: without this the only trace is a
     /// mover log line nobody reads and a `status.parameters.epoch` that quietly disagrees
     /// with `spec`. The controller turns this into a Warning event on the repository.
     #[serde(default, skip_serializing_if = "Option::is_none")]
