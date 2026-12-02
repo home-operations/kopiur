@@ -3,8 +3,7 @@ import { Database } from "lucide-react";
 
 import { useRepositories } from "../api/hooks";
 import { EmptyState } from "../components/EmptyState";
-import { ErrorState } from "../components/ErrorState";
-import { LoadingState } from "../components/LoadingState";
+import { QueryState } from "../components/QueryState";
 import { RepositoryTable } from "../components/RepositoryTable";
 import { StatusCards } from "../components/StatusCards";
 import { HEALTH_ORDER, type HealthKey, healthLamp } from "../components/health";
@@ -93,30 +92,33 @@ function Repositories() {
       ) : null}
 
       <section className="page__section" aria-label="Repositories">
-        {repositories.isPending ? (
-          <LoadingState what="repositories" rows={6} />
-        ) : repositories.isError ? (
-          <ErrorState
-            problem={repositories.error.problem}
-            what="repositories"
-            onRetry={() => void repositories.refetch()}
-          />
-        ) : all.length === 0 ? (
-          <EmptyState title={`No repositories in ${scope}`} icon={Database}>
-            A Repository or ClusterRepository is where backups are stored. Create one and it appears
-            here.
-          </EmptyState>
-        ) : rows.length === 0 ? (
-          <EmptyState
-            title={`No ${healthLamp(health ?? "unknown").word.toLowerCase()} repositories in ${scope}`}
-            icon={Database}
-          >
-            There {all.length === 1 ? "is" : "are"} {all.length}{" "}
-            {all.length === 1 ? "repository" : "repositories"} in this scope, none with this health.
-          </EmptyState>
-        ) : (
-          <RepositoryTable repositories={rows} />
-        )}
+        <QueryState
+          query={repositories}
+          what="repositories"
+          rows={6}
+          isEmpty={() => all.length === 0}
+          empty={
+            <EmptyState title={`No repositories in ${scope}`} icon={Database}>
+              A Repository or ClusterRepository is where backups are stored. Create one and it
+              appears here.
+            </EmptyState>
+          }
+        >
+          {() =>
+            rows.length === 0 ? (
+              <EmptyState
+                title={`No ${healthLamp(health ?? "unknown").word.toLowerCase()} repositories in ${scope}`}
+                icon={Database}
+              >
+                There {all.length === 1 ? "is" : "are"} {all.length}{" "}
+                {all.length === 1 ? "repository" : "repositories"} in this scope, none with this
+                health.
+              </EmptyState>
+            ) : (
+              <RepositoryTable repositories={rows} />
+            )
+          }
+        </QueryState>
       </section>
     </div>
   );

@@ -6,8 +6,7 @@ import { useDoctor } from "../api/hooks";
 import { ActionButton } from "../components/ActionButton";
 import { DoctorChecks } from "../components/DoctorChecks";
 import { EmptyState } from "../components/EmptyState";
-import { ErrorState } from "../components/ErrorState";
-import { LoadingState } from "../components/LoadingState";
+import { QueryState } from "../components/QueryState";
 import { NamespaceField } from "../components/ResourceFields";
 import { Popover } from "../components/Popover";
 import { DOCTOR_DEFAULTS, summarizeDoctor } from "../components/doctor";
@@ -165,21 +164,19 @@ function Doctor() {
       ) : null}
 
       <section className="page__section" aria-label="Doctor checks">
-        {doctor.isPending ? (
-          <LoadingState what="the doctor report" rows={10} />
-        ) : doctor.isError ? (
-          <ErrorState
-            problem={doctor.error.problem}
-            what="the doctor report"
-            onRetry={() => void doctor.refetch()}
-          />
-        ) : doctor.data.checks.length === 0 ? (
-          <EmptyState title="No checks ran" icon={Stethoscope}>
-            Doctor returned an empty report: the server ran no checks, not that all passed.
-          </EmptyState>
-        ) : (
-          <DoctorChecks checks={doctor.data.checks} namespace={namespace} />
-        )}
+        <QueryState
+          query={doctor}
+          what="the doctor report"
+          rows={10}
+          isEmpty={(data) => data.checks.length === 0}
+          empty={
+            <EmptyState title="No checks ran" icon={Stethoscope}>
+              Doctor returned an empty report: the server ran no checks, not that all passed.
+            </EmptyState>
+          }
+        >
+          {(data) => <DoctorChecks checks={data.checks} namespace={namespace} />}
+        </QueryState>
       </section>
 
       <p className="page__prose">
