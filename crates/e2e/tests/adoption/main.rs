@@ -42,8 +42,8 @@ use kopiur_e2e::builders::SeedStep;
 use kopiur_e2e::{E2E_NAMESPACE, Need, World, consts, default_timeout, poll_interval, wait_until};
 
 use common::{
-    cr, ensure_repo, observed_snapshot_count, repository_json, snapshot_json, snapshot_policy_json,
-    status_json, wait_phase,
+    cr, discovered_rows, ensure_repo, observed_snapshot_count, repository_json, row_identity,
+    run_seeder, snapshot_json, snapshot_kopia_id, snapshot_policy_json, status_json, wait_phase,
 };
 
 mod cluster_repository;
@@ -78,17 +78,6 @@ fn schedule_json(name: &str, policy: &str, cron: &str) -> serde_json::Value {
     })
 }
 
-/// The kopia snapshot id recorded on a `Snapshot` (`status.snapshot.kopiaSnapshotID`),
-/// or `""` if absent.
-fn kopia_id(s: &Snapshot) -> String {
-    serde_json::to_value(s)
-        .unwrap_or_default()
-        .pointer("/status/snapshot/kopiaSnapshotID")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string()
-}
-
 /// The `status.origin` recorded on a `Snapshot`, or `""` if absent.
 fn status_origin(s: &Snapshot) -> String {
     serde_json::to_value(s)
@@ -97,32 +86,6 @@ fn status_origin(s: &Snapshot) -> String {
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string()
-}
-
-/// The `username@hostname:sourcePath` identity recorded on a discovered/adopted row.
-fn row_identity(s: &Snapshot) -> String {
-    let v = serde_json::to_value(s).unwrap_or_default();
-    let id = v
-        .pointer("/status/snapshot/identity")
-        .cloned()
-        .unwrap_or_default();
-    format!(
-        "{}@{}:{}",
-        id.get("username").and_then(|x| x.as_str()).unwrap_or(""),
-        id.get("hostname").and_then(|x| x.as_str()).unwrap_or(""),
-        id.get("sourcePath").and_then(|x| x.as_str()).unwrap_or(""),
-    )
-}
-
-/// This repository's discovered rows in `ns`, via the dedup labels the catalog scan
-/// stamps (`origin=discovered` + the repository UID).
-async fn discovered_rows(client: &Client, ns: &str, repo_uid: &str) -> Vec<Snapshot> {
-    let api: Api<Snapshot> = Api::namespaced(client.clone(), ns);
-    let selector = format!("{ORIGIN_LABEL}=discovered,{REPOSITORY_UID_LABEL}={repo_uid}");
-    api.list(&ListParams::default().labels(&selector))
-        .await
-        .map(|l| l.items)
-        .unwrap_or_default()
 }
 
 /// A policy's config-labeled `Snapshot` CRs in `ns`.
@@ -163,11 +126,4 @@ async fn scan_requested_annotation(repos: &Api<Repository>, name: &str) -> Optio
                 .cloned()
         })
         .filter(|v| !v.is_empty())
-}
-
-/// Run a foreign kopia seeder to completion.
-async fn run_seeder(client: &Client, name: &str, steps: &[SeedStep<'_>]) {
-    kopiur_e2e::apply::run_foreign_seeder(client, E2E_NAMESPACE, name, steps)
-        .await
-        .expect("foreign kopia seeder");
 }

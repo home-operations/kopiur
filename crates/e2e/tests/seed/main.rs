@@ -43,10 +43,9 @@ use kopiur_e2e::common;
 
 use std::time::{Duration, Instant};
 
-use kube::api::{DeleteParams, ListParams, Patch, PatchParams};
-use kube::{Api, Client, ResourceExt};
+use kube::api::{DeleteParams, Patch, PatchParams};
+use kube::{Api, ResourceExt};
 
-use kopiur_api::consts::{ORIGIN_LABEL, REPOSITORY_UID_LABEL};
 use kopiur_api::{Repository, RepositoryReplication, Restore, Snapshot, SnapshotPolicy};
 use kopiur_e2e::{E2E_NAMESPACE, Need, World, consts, default_timeout, poll_interval, wait_until};
 

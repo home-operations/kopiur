@@ -142,7 +142,9 @@ async fn retain_policy_adoption_converges_without_job_churn() {
             let repo_uid = repo_uid.clone();
             let want = want_identity.clone();
             async move {
-                let rows = discovered_rows(&client, E2E_NAMESPACE, &repo_uid).await;
+                let rows = discovered_rows(&client, E2E_NAMESPACE, &repo_uid)
+                    .await
+                    .unwrap_or_default();
                 let matching = rows.iter().filter(|r| row_identity(r) == want).count();
                 Ok((matching >= 3).then_some(()))
             }
@@ -199,7 +201,9 @@ async fn retain_policy_adoption_converges_without_job_churn() {
                     .await
                     .pointer("/adoption/skippedByRetention")
                     .and_then(|v| v.as_i64());
-                let disc = discovered_rows(&client, E2E_NAMESPACE, &repo_uid).await;
+                let disc = discovered_rows(&client, E2E_NAMESPACE, &repo_uid)
+                    .await
+                    .unwrap_or_default();
                 let disc_matching = disc.iter().filter(|r| row_identity(r) == want).count();
                 let annotation = scan_requested_annotation(&repos, REPO).await;
                 let honored = status_json(&repos, REPO)
@@ -228,6 +232,7 @@ async fn retain_policy_adoption_converges_without_job_churn() {
     let frozen_discovered: BTreeSet<(String, String)> =
         discovered_rows(&client, E2E_NAMESPACE, &repo_uid)
             .await
+            .unwrap_or_default()
             .iter()
             .map(|r| (r.name_any(), r.uid().unwrap_or_default()))
             .collect();
@@ -266,6 +271,7 @@ async fn retain_policy_adoption_converges_without_job_churn() {
         let disc_now: BTreeSet<(String, String)> =
             discovered_rows(&client, E2E_NAMESPACE, &repo_uid)
                 .await
+                .unwrap_or_default()
                 .iter()
                 .map(|r| (r.name_any(), r.uid().unwrap_or_default()))
                 .collect();
@@ -320,7 +326,10 @@ async fn retain_policy_adoption_converges_without_job_churn() {
             .delete(&r.name_any(), &DeleteParams::default())
             .await;
     }
-    for r in discovered_rows(&client, E2E_NAMESPACE, &repo_uid).await {
+    for r in discovered_rows(&client, E2E_NAMESPACE, &repo_uid)
+        .await
+        .unwrap_or_default()
+    {
         let _ = backups
             .delete(&r.name_any(), &DeleteParams::default())
             .await;

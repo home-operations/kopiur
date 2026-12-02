@@ -4,17 +4,6 @@ use super::*;
 
 mod steps;
 
-/// A repository's `origin: discovered` catalog rows (the dedup labels the
-/// catalog scan stamps) — same helper shape as tests/adoption/.
-async fn discovered_rows(client: &Client, ns: &str, repo_uid: &str) -> Vec<Snapshot> {
-    let api: Api<Snapshot> = Api::namespaced(client.clone(), ns);
-    let selector = format!("{ORIGIN_LABEL}=discovered,{REPOSITORY_UID_LABEL}={repo_uid}");
-    api.list(&ListParams::default().labels(&selector))
-        .await
-        .map(|l| l.items)
-        .unwrap_or_default()
-}
-
 /// The flagship scenario: full-history fs→fs replication between two
 /// repositories with DIFFERENT passwords.
 ///
@@ -109,7 +98,7 @@ async fn snapshot_replication_copies_history_between_filesystem_repos() {
     let src_ids: BTreeSet<String> = {
         let mut ids = BTreeSet::new();
         for b in [B1, B2] {
-            let id = kopia_id(&backups.get(b).await.expect("get source Snapshot"));
+            let id = snapshot_kopia_id(&backups.get(b).await.expect("get source Snapshot"));
             assert!(!id.is_empty(), "source Snapshot {b} must own a kopia id");
             ids.insert(id);
         }
@@ -354,7 +343,9 @@ async fn snapshot_replication_copies_history_between_filesystem_repos() {
     )
     .await
     .expect("catalog.refreshInterval=30s must re-scan the destination after replication");
-    let disc = discovered_rows(&client, E2E_NAMESPACE, &dest_uid).await;
+    let disc = discovered_rows(&client, E2E_NAMESPACE, &dest_uid)
+        .await
+        .unwrap_or_default();
     assert!(
         disc.is_empty(),
         "a replicated copy must NEVER re-materialize as a discovered row; got {:?}",

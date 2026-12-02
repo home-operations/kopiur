@@ -112,7 +112,7 @@ async fn policy_recreate_adopts_and_prunes_history() {
                             .and_then(|p| p.as_str())
                             == Some("Succeeded")
                     })
-                    .map(kopia_id)
+                    .map(snapshot_kopia_id)
                     .filter(|id| !id.is_empty())
                     .collect();
                 Ok((ids.len() >= 3).then_some(ids))
@@ -335,7 +335,9 @@ async fn policy_recreate_adopts_and_prunes_history() {
             let repo_uid = repo_uid.clone();
             let neg_identity = neg_identity.clone();
             async move {
-                let rows = discovered_rows(&client, E2E_NAMESPACE, &repo_uid).await;
+                let rows = discovered_rows(&client, E2E_NAMESPACE, &repo_uid)
+                    .await
+                    .unwrap_or_default();
                 Ok(rows
                     .iter()
                     .any(|r| row_identity(r) == neg_identity)
@@ -434,7 +436,9 @@ async fn policy_recreate_adopts_and_prunes_history() {
 
     // The negative control endures: still a forced-Retain `discovered` row, and its
     // kopia snapshot is one of the surviving 2.
-    let disc = discovered_rows(&client, E2E_NAMESPACE, &repo_uid).await;
+    let disc = discovered_rows(&client, E2E_NAMESPACE, &repo_uid)
+        .await
+        .unwrap_or_default();
     let neg_rows: Vec<&Snapshot> = disc
         .iter()
         .filter(|r| row_identity(r) == neg_identity)
@@ -466,7 +470,10 @@ async fn policy_recreate_adopts_and_prunes_history() {
             .delete(&r.name_any(), &DeleteParams::default())
             .await;
     }
-    for r in discovered_rows(&client, E2E_NAMESPACE, &repo_uid).await {
+    for r in discovered_rows(&client, E2E_NAMESPACE, &repo_uid)
+        .await
+        .unwrap_or_default()
+    {
         let _ = backups
             .delete(&r.name_any(), &DeleteParams::default())
             .await;

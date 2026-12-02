@@ -82,16 +82,6 @@ async fn copy_rows(client: &Client, repl: &str, dest_uid: &str) -> Vec<Snapshot>
         .unwrap_or_default()
 }
 
-/// The kopia snapshot id recorded on a `Snapshot` (`status.snapshot.kopiaSnapshotID`).
-fn kopia_id(s: &Snapshot) -> String {
-    serde_json::to_value(s)
-        .unwrap_or_default()
-        .pointer("/status/snapshot/kopiaSnapshotID")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string()
-}
-
 /// A copy CR's `status.copiedFrom.sourceManifestId` (the SOURCE-side lineage).
 fn copied_from_source_id(s: &Snapshot) -> String {
     serde_json::to_value(s)

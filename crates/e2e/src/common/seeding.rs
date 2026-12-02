@@ -3,6 +3,12 @@
 
 use super::*;
 
+use anyhow::Context as _;
+use kopiur_api::consts::{ORIGIN_LABEL, REPOSITORY_UID_LABEL};
+use kube::api::ListParams;
+
+use crate::builders::SeedStep;
+
 /// Bootstrap a fresh ReadOnly verifier `Repository` over `subpath` and return its
 /// observed `status.storageStats.snapshotCount` (the catalog-scan count). Used to
 /// prove whether a kopia snapshot exists in the repo.
@@ -239,3 +245,74 @@ pub async fn drop_producer(client: &Client, name: &str) {
     )
     .await;
 }
+
+/// Run a foreign kopia seeder pod ([`crate::builders::foreign_kopia_pod`]) to
+/// completion in [`E2E_NAMESPACE`] — the shared
+/// [`crate::apply::run_foreign_seeder`], expect-wrapped for test flow. It is how a
+/// test plants repository history that kopiur did NOT produce.
+pub async fn run_seeder(client: &Client, name: &str, steps: &[SeedStep<'_>]) {
+    crate::apply::run_foreign_seeder(client, E2E_NAMESPACE, name, steps)
+        .await
+        .unwrap_or_else(|e| panic!("foreign kopia seeder pod {name}: {e:#}"));
+}
+
+/// A repository's `origin: discovered` catalog rows in `ns`, selected by the dedup
+/// labels the catalog scan stamps (`origin=discovered` + the repository UID).
+///
+/// Returns the LIST error instead of swallowing it, so each caller states its own
+/// policy: inside a poll loop `.unwrap_or_default()` (an apiserver blip retries);
+/// in a post-wait assertion `.expect("list discovered Snapshots")` (a blip panics
+/// loudly rather than reading as a misleading wrong-count failure).
+pub async fn discovered_rows(
+    client: &Client,
+    ns: &str,
+    repo_uid: &str,
+) -> anyhow::Result<Vec<Snapshot>> {
+    let api: Api<Snapshot> = Api::namespaced(client.clone(), ns);
+    let selector = discovered_selector(repo_uid);
+    let list = api
+        .list(&ListParams::default().labels(&selector))
+        .await
+        .with_context(|| {
+            format!(
+                "list discovered Snapshots in namespace {ns} (selector {selector}); \
+                 check the apiserver is reachable and the e2e client may list snapshots"
+            )
+        })?;
+    Ok(list.items)
+}
+
+/// The label selector [`discovered_rows`] lists by.
+pub fn discovered_selector(repo_uid: &str) -> String {
+    format!("{ORIGIN_LABEL}=discovered,{REPOSITORY_UID_LABEL}={repo_uid}")
+}
+
+/// The kopia snapshot id recorded on a `Snapshot`
+/// (`status.snapshot.kopiaSnapshotID`), or `""` if absent.
+pub fn snapshot_kopia_id(s: &Snapshot) -> String {
+    serde_json::to_value(s)
+        .unwrap_or_default()
+        .pointer("/status/snapshot/kopiaSnapshotID")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+/// The `username@hostname:sourcePath` identity recorded on a discovered/adopted
+/// row (`status.snapshot.identity`); absent parts render empty.
+pub fn row_identity(s: &Snapshot) -> String {
+    let v = serde_json::to_value(s).unwrap_or_default();
+    let id = v
+        .pointer("/status/snapshot/identity")
+        .cloned()
+        .unwrap_or_default();
+    format!(
+        "{}@{}:{}",
+        id.get("username").and_then(|x| x.as_str()).unwrap_or(""),
+        id.get("hostname").and_then(|x| x.as_str()).unwrap_or(""),
+        id.get("sourcePath").and_then(|x| x.as_str()).unwrap_or(""),
+    )
+}
+
+#[cfg(test)]
+mod tests;

@@ -18,18 +18,6 @@ fn seed_from_backend(subpath: &str) -> serde_json::Value {
     })
 }
 
-/// A repository's `origin: discovered` catalog rows — the `Snapshot` CRs the
-/// in-bootstrap catalog scan materializes for history it did not produce (D8:
-/// a seed mints no copy CRs of its own; the ordinary scan path adopts them).
-async fn discovered_rows(client: &Client, repo_uid: &str) -> Vec<Snapshot> {
-    let api: Api<Snapshot> = Api::namespaced(client.clone(), E2E_NAMESPACE);
-    let selector = format!("{ORIGIN_LABEL}=discovered,{REPOSITORY_UID_LABEL}={repo_uid}");
-    api.list(&ListParams::default().labels(&selector))
-        .await
-        .map(|l| l.items)
-        .unwrap_or_default()
-}
-
 /// The kopia snapshot id recorded on a `Snapshot` (`status.snapshot.kopiaSnapshotID`).
 async fn snapshot_kopia_id(api: &Api<Snapshot>, name: &str) -> String {
     status_json(api, name)
@@ -226,7 +214,9 @@ async fn blob_seed_rebuilds_a_repository_from_a_mirror_and_restores_its_history(
             let client = client.clone();
             let uid = rebuilt_uid.clone();
             async move {
-                let rows = discovered_rows(&client, &uid).await;
+                let rows = discovered_rows(&client, E2E_NAMESPACE, &uid)
+                    .await
+                    .unwrap_or_default();
                 Ok((!rows.is_empty()).then_some(rows))
             }
         },

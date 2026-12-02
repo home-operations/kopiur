@@ -135,7 +135,9 @@ async fn adoption_opt_out_stays_discovered() {
             let repo_uid = repo_uid.clone();
             let policy_identity = policy_identity.clone();
             async move {
-                let rows = discovered_rows(&client, E2E_NAMESPACE, &repo_uid).await;
+                let rows = discovered_rows(&client, E2E_NAMESPACE, &repo_uid)
+                    .await
+                    .unwrap_or_default();
                 Ok(rows
                     .iter()
                     .any(|r| row_identity(r) == policy_identity)
@@ -167,7 +169,9 @@ async fn adoption_opt_out_stays_discovered() {
             adopted.iter().map(|a| a.name_any()).collect::<Vec<_>>()
         );
         // The matching row is still present AND still discovered.
-        let disc = discovered_rows(&client, E2E_NAMESPACE, &repo_uid).await;
+        let disc = discovered_rows(&client, E2E_NAMESPACE, &repo_uid)
+            .await
+            .unwrap_or_default();
         assert!(
             disc.iter().any(|r| row_identity(r) == policy_identity),
             "the matching row must STAY a discovered row under the opt-out"
@@ -194,7 +198,10 @@ async fn adoption_opt_out_stays_discovered() {
     );
 
     // Cleanup.
-    for r in discovered_rows(&client, E2E_NAMESPACE, &repo_uid).await {
+    for r in discovered_rows(&client, E2E_NAMESPACE, &repo_uid)
+        .await
+        .unwrap_or_default()
+    {
         let _ = backups
             .delete(&r.name_any(), &DeleteParams::default())
             .await;

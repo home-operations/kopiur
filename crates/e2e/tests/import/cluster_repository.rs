@@ -111,7 +111,9 @@ async fn cluster_repository_places_discovered_snapshots_by_identity_hostname() {
         .uid()
         .expect("uid");
     // The allowed-namespace identity landed IN that namespace…
-    let in_workload = discovered_rows(&client, consts::WORKLOAD_NS, &crepo_uid).await;
+    let in_workload = discovered_rows(&client, consts::WORKLOAD_NS, &crepo_uid)
+        .await
+        .expect("list discovered Snapshots");
     assert_eq!(
         in_workload.len(),
         1,
@@ -131,7 +133,9 @@ async fn cluster_repository_places_discovered_snapshots_by_identity_hostname() {
         "{v}"
     );
     // The unknown-hostname identity fell back to catalog.fallbackNamespace.
-    let in_fallback = discovered_rows(&client, E2E_NAMESPACE, &crepo_uid).await;
+    let in_fallback = discovered_rows(&client, E2E_NAMESPACE, &crepo_uid)
+        .await
+        .expect("list discovered Snapshots");
     assert_eq!(
         in_fallback.len(),
         1,

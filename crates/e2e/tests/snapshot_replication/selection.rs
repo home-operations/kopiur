@@ -90,7 +90,7 @@ async fn snapshot_replication_selection_latest_only_and_mirror_prune() {
             .expect("source Snapshot should Succeed");
         ids.insert(
             name,
-            kopia_id(&backups.get(name).await.expect("get Snapshot")),
+            snapshot_kopia_id(&backups.get(name).await.expect("get Snapshot")),
         );
     }
     let k1_id = ids["e2e-srepl-sel-k1"].clone();

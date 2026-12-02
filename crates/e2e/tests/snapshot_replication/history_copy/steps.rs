@@ -112,7 +112,7 @@ pub(super) fn assert_copy_row_contract(row: &Snapshot, repo_src: &str, repo_dst:
     let v = serde_json::to_value(row).unwrap_or_default();
     let name = row.name_any();
     // Labels at birth: the dest manifest id label matches the status id.
-    let dest_id = kopia_id(row);
+    let dest_id = snapshot_kopia_id(row);
     assert!(
         !dest_id.is_empty(),
         "{name}: copy owns a dest kopia id: {v}"

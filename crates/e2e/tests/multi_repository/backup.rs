@@ -104,7 +104,7 @@ async fn multi_repository_policy_backs_up_into_both_repos() {
         wait_phase(&backups, &name, "Succeeded")
             .await
             .unwrap_or_else(|e| panic!("fan-out child {name} should Succeed: {e}"));
-        let id = kopia_id(&backups.get(&name).await.expect("get child"));
+        let id = snapshot_kopia_id(&backups.get(&name).await.expect("get child"));
         assert!(!id.is_empty(), "{name}: a Succeeded child owns a kopia id");
         ids_by_repo.insert(pin, id);
     }

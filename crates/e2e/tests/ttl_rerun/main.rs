@@ -24,17 +24,14 @@
 use std::time::Duration;
 
 use k8s_openapi::api::batch::v1::Job;
-use k8s_openapi::api::core::v1::Pod;
 use kube::api::{DeleteParams, Patch, PatchParams, PostParams};
-use kube::{Api, Client, ResourceExt};
+use kube::{Api, ResourceExt};
 use serde::de::DeserializeOwned;
 
 use kopiur_api::{Maintenance, Repository, Snapshot, SnapshotPolicy};
-use kopiur_e2e::builders::{self, SeedStep};
-use kopiur_e2e::common::{cr, status_json, wait_phase};
-use kopiur_e2e::{
-    E2E_NAMESPACE, Need, World, consts, default_timeout, poll_interval, wait, wait_until,
-};
+use kopiur_e2e::builders::SeedStep;
+use kopiur_e2e::common::{cr, run_seeder, status_json, wait_phase};
+use kopiur_e2e::{E2E_NAMESPACE, Need, World, consts, default_timeout, poll_interval, wait_until};
 
 mod maintenance_jobs;
 mod repository_jobs;
@@ -128,35 +125,4 @@ where
     api.create(&PostParams::default(), obj)
         .await
         .expect("create CR");
-}
-
-/// Run a foreign seeder pod to completion (deleting any leftover of the same
-/// name first, so a reused cluster can't 409 or replay a finished pod).
-async fn run_seeder(client: &Client, name: &str, steps: &[SeedStep<'_>]) {
-    let pods: Api<Pod> = Api::namespaced(client.clone(), E2E_NAMESPACE);
-    if pods
-        .get_opt(name)
-        .await
-        .expect("query seeder pod")
-        .is_some()
-    {
-        let _ = pods.delete(name, &DeleteParams::default()).await;
-        wait_until(
-            &format!("leftover seeder pod {name} is gone"),
-            default_timeout(),
-            poll_interval(),
-            || async { Ok(pods.get_opt(name).await?.is_none().then_some(())) },
-        )
-        .await
-        .expect("leftover seeder pod should delete");
-    }
-    pods.create(
-        &PostParams::default(),
-        &builders::foreign_kopia_pod(E2E_NAMESPACE, name, steps),
-    )
-    .await
-    .expect("create foreign kopia seeder pod");
-    wait::pod_succeeded(client, E2E_NAMESPACE, name)
-        .await
-        .expect("foreign kopia seeder pod should succeed");
 }

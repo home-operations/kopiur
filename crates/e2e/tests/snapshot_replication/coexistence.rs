@@ -51,7 +51,7 @@ async fn snapshot_replication_coexists_with_direct_backups_at_destination() {
     let repos: Api<Repository> = Api::namespaced(client.clone(), E2E_NAMESPACE);
     let policies: Api<SnapshotPolicy> = Api::namespaced(client.clone(), E2E_NAMESPACE);
     let backups: Api<Snapshot> = Api::namespaced(client.clone(), E2E_NAMESPACE);
-    let backups_src_id = kopia_id(&backups.get(SB1).await.expect("get source Snapshot"));
+    let backups_src_id = snapshot_kopia_id(&backups.get(SB1).await.expect("get source Snapshot"));
 
     // The destination's OWN direct policy: distinct identity, tight GFS
     // (keepLatest: 1) with Delete so the prune really removes kopia data.
@@ -85,7 +85,7 @@ async fn snapshot_replication_coexists_with_direct_backups_at_destination() {
     wait_phase(&backups, D1, "Succeeded")
         .await
         .expect("first direct backup should Succeed");
-    let d1_id = kopia_id(&backups.get(D1).await.expect("get D1"));
+    let d1_id = snapshot_kopia_id(&backups.get(D1).await.expect("get D1"));
 
     // The replication (full history, pruning none). The webhook WARNS about the
     // dest-side policy overlap (match-all selection) but admits — mirrorSource
@@ -133,7 +133,7 @@ async fn snapshot_replication_coexists_with_direct_backups_at_destination() {
     .await
     .expect("exactly one copy CR for the single source snapshot");
     let copy_uid = copies[0].uid().expect("copy CR uid");
-    let copy_kopia_id = kopia_id(&copies[0]);
+    let copy_kopia_id = snapshot_kopia_id(&copies[0]);
     assert_eq!(
         copied_from_source_id(&copies[0]),
         backups_src_id,
@@ -156,7 +156,7 @@ async fn snapshot_replication_coexists_with_direct_backups_at_destination() {
     wait_phase(&backups, D2, "Succeeded")
         .await
         .expect("second direct backup should Succeed");
-    let d2_id = kopia_id(&backups.get(D2).await.expect("get D2"));
+    let d2_id = snapshot_kopia_id(&backups.get(D2).await.expect("get D2"));
     wait_until(
         "GFS converges the direct rows to exactly the newest (D1 fully drained)",
         default_timeout(),

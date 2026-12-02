@@ -90,7 +90,9 @@ async fn catalog_retain_per_identity_bounds_and_expires_on_spec_change() {
         .expect("get Repository")
         .uid()
         .expect("uid");
-    let rows = discovered_rows(&client, E2E_NAMESPACE, &repo_uid).await;
+    let rows = discovered_rows(&client, E2E_NAMESPACE, &repo_uid)
+        .await
+        .expect("list discovered Snapshots");
     let a_rows = rows
         .iter()
         .filter(|r| row_identity(r) == "a@host-a:/data/a")
@@ -123,7 +125,9 @@ async fn catalog_retain_per_identity_bounds_and_expires_on_spec_change() {
     wait_discovered_count(&repos, "e2e-import-retain", 2)
         .await
         .expect("tightening perIdentity to 1 should expire the over-cap rows");
-    let rows = discovered_rows(&client, E2E_NAMESPACE, &repo_uid).await;
+    let rows = discovered_rows(&client, E2E_NAMESPACE, &repo_uid)
+        .await
+        .expect("list discovered Snapshots");
     let surviving_a: Vec<&Snapshot> = rows
         .iter()
         .filter(|r| row_identity(r) == "a@host-a:/data/a")
@@ -281,7 +285,9 @@ async fn catalog_refresh_discovers_out_of_band_snapshots_and_never_duplicates_pr
         .expect("get Repository")
         .uid()
         .expect("uid");
-    let rows = discovered_rows(&client, E2E_NAMESPACE, &repo_uid).await;
+    let rows = discovered_rows(&client, E2E_NAMESPACE, &repo_uid)
+        .await
+        .expect("list discovered Snapshots");
     assert_eq!(rows.len(), 1);
     assert_eq!(
         row_identity(&rows[0]),

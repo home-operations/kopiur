@@ -83,16 +83,6 @@ async fn children_of(client: &Client, policy: &str) -> Vec<Snapshot> {
         .unwrap_or_default()
 }
 
-/// The kopia snapshot id recorded on a `Snapshot` (`status.snapshot.kopiaSnapshotID`).
-fn kopia_id(s: &Snapshot) -> String {
-    serde_json::to_value(s)
-        .unwrap_or_default()
-        .pointer("/status/snapshot/kopiaSnapshotID")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string()
-}
-
 /// A child's `spec.repository` pin name (`""` when unpinned).
 fn pin_name(s: &Snapshot) -> String {
     s.spec

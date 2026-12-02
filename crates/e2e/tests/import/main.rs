@@ -19,13 +19,13 @@
 #![cfg(all(unix, feature = "e2e"))]
 
 use k8s_openapi::api::core::v1::Pod;
-use kube::api::{DeleteParams, ListParams, Patch, PatchParams, PostParams};
-use kube::{Api, Client, ResourceExt};
+use kube::api::{DeleteParams, Patch, PatchParams, PostParams};
+use kube::{Api, ResourceExt};
 use serde::de::DeserializeOwned;
 
 use kopiur_api::{ClusterRepository, Repository, Restore, Snapshot};
 use kopiur_e2e::builders::{self, SeedStep};
-use kopiur_e2e::common::{cr, status_json, wait_phase};
+use kopiur_e2e::common::{cr, discovered_rows, row_identity, run_seeder, status_json, wait_phase};
 use kopiur_e2e::{
     E2E_NAMESPACE, Need, World, consts, default_timeout, poll_interval, wait, wait_until,
 };
@@ -69,28 +69,6 @@ fn import_repository_json(
     })
 }
 
-/// Run a foreign seeder pod to completion (the shared
-/// [`kopiur_e2e::apply::run_foreign_seeder`], expect-wrapped for test flow).
-async fn run_seeder(client: &Client, name: &str, steps: &[SeedStep<'_>]) {
-    kopiur_e2e::apply::run_foreign_seeder(client, E2E_NAMESPACE, name, steps)
-        .await
-        .expect("foreign kopia seeder");
-}
-
-/// This repository CR's discovered rows, via the dedup labels the catalog scan
-/// stamps (`origin=discovered` + the repository UID).
-async fn discovered_rows(client: &Client, ns: &str, repo_uid: &str) -> Vec<Snapshot> {
-    let api: Api<Snapshot> = Api::namespaced(client.clone(), ns);
-    let selector = format!(
-        "kopiur.home-operations.com/origin=discovered,\
-         kopiur.home-operations.com/repository-uid={repo_uid}"
-    );
-    api.list(&ListParams::default().labels(&selector))
-        .await
-        .expect("list discovered Snapshots")
-        .items
-}
-
 /// Wait until this repository's `status.catalog.discoveredBackupCount` reaches
 /// `want` exactly (counts can pass through intermediate values mid-scan).
 async fn wait_discovered_count<K>(api: &Api<K>, name: &str, want: i64) -> anyhow::Result<()>
@@ -113,21 +91,6 @@ where
         },
     )
     .await
-}
-
-/// The `username@hostname:path` identity recorded on a discovered Snapshot.
-fn row_identity(s: &Snapshot) -> String {
-    let v = serde_json::to_value(s).unwrap_or_default();
-    let id = v
-        .pointer("/status/snapshot/identity")
-        .cloned()
-        .unwrap_or_default();
-    format!(
-        "{}@{}:{}",
-        id.get("username").and_then(|x| x.as_str()).unwrap_or(""),
-        id.get("hostname").and_then(|x| x.as_str()).unwrap_or(""),
-        id.get("sourcePath").and_then(|x| x.as_str()).unwrap_or(""),
-    )
 }
 
 /// A discovered row's `status.timing.endTime` (RFC3339), for newest/oldest picks.

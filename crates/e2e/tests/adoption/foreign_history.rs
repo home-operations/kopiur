@@ -165,7 +165,9 @@ async fn foreign_history_policy_stays_quiet_and_adopts_nothing() {
             let repo_uid = repo_uid.clone();
             let want = retired_identity.clone();
             async move {
-                let rows = discovered_rows(&client, E2E_NAMESPACE, &repo_uid).await;
+                let rows = discovered_rows(&client, E2E_NAMESPACE, &repo_uid)
+                    .await
+                    .unwrap_or_default();
                 Ok(rows.iter().any(|r| row_identity(r) == want).then_some(()))
             }
         },
@@ -288,7 +290,9 @@ async fn foreign_history_policy_stays_quiet_and_adopts_nothing() {
             adopted.iter().map(|a| a.name_any()).collect::<Vec<_>>()
         );
         // (3) The foreign row is untouched: still present, still `discovered`.
-        let disc = discovered_rows(&client, E2E_NAMESPACE, &repo_uid).await;
+        let disc = discovered_rows(&client, E2E_NAMESPACE, &repo_uid)
+            .await
+            .unwrap_or_default();
         let row = disc
             .iter()
             .find(|r| row_identity(r) == retired_identity)
@@ -332,7 +336,10 @@ async fn foreign_history_policy_stays_quiet_and_adopts_nothing() {
 
     // Cleanup: discovered rows are forced-Retain (deleting them leaves kopia intact);
     // Snapshot CRs BEFORE the Repository (finalizers need it).
-    for r in discovered_rows(&client, E2E_NAMESPACE, &repo_uid).await {
+    for r in discovered_rows(&client, E2E_NAMESPACE, &repo_uid)
+        .await
+        .unwrap_or_default()
+    {
         let _ = backups
             .delete(&r.name_any(), &DeleteParams::default())
             .await;

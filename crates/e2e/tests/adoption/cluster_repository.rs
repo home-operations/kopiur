@@ -112,7 +112,9 @@ async fn cluster_repository_adoption_cross_namespace() {
             let crepo_uid = crepo_uid.clone();
             let want = want_identity.clone();
             async move {
-                let rows = discovered_rows(&client, consts::WORKLOAD_NS, &crepo_uid).await;
+                let rows = discovered_rows(&client, consts::WORKLOAD_NS, &crepo_uid)
+                    .await
+                    .unwrap_or_default();
                 Ok(rows.iter().any(|r| row_identity(r) == want).then_some(()))
             }
         },

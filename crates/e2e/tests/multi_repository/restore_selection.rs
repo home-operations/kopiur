@@ -37,7 +37,7 @@ async fn multi_repository_restore_from_policy_requires_selection() {
             .await
             .unwrap_or_else(|e| panic!("seed Snapshot {name} should Succeed: {e}"));
     }
-    let sb_id = kopia_id(&backups.get("e2e-mr-rest-sb").await.expect("get sb"));
+    let sb_id = snapshot_kopia_id(&backups.get("e2e-mr-rest-sb").await.expect("get sb"));
     assert!(!sb_id.is_empty(), "seed B must own a kopia id");
 
     let restore_json = |name: &str, repository: Option<serde_json::Value>| {

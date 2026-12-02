@@ -92,7 +92,9 @@ async fn s3_foreign_import_adopt_discover_restore_and_retain_on_delete() {
         .expect("get Repository")
         .uid()
         .expect("Repository has a uid");
-    let rows = discovered_rows(&client, E2E_NAMESPACE, &repo_uid).await;
+    let rows = discovered_rows(&client, E2E_NAMESPACE, &repo_uid)
+        .await
+        .expect("list discovered Snapshots");
     assert_eq!(rows.len(), 3, "exactly one row per foreign snapshot");
     for row in &rows {
         let v = serde_json::to_value(row).unwrap();

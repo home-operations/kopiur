@@ -106,7 +106,9 @@ async fn cluster_qualified_own_snapshots_place_in_their_namespace() {
         .expect("get ClusterRepository")
         .uid()
         .expect("uid");
-    let rows = discovered_rows(&client, consts::WORKLOAD_NS, &repo_uid).await;
+    let rows = discovered_rows(&client, consts::WORKLOAD_NS, &repo_uid)
+        .await
+        .expect("list discovered Snapshots");
     assert_eq!(
         rows.len(),
         1,
@@ -357,7 +359,9 @@ async fn legacy_bare_hostnames_still_place() {
         .expect("get ClusterRepository")
         .uid()
         .expect("uid");
-    let rows = discovered_rows(&client, consts::WORKLOAD_NS, &repo_uid).await;
+    let rows = discovered_rows(&client, consts::WORKLOAD_NS, &repo_uid)
+        .await
+        .expect("list discovered Snapshots");
     assert_eq!(
         rows.len(),
         1,

@@ -25,12 +25,12 @@
 
 #![cfg(all(unix, feature = "e2e"))]
 
-use kube::api::{DeleteParams, ListParams, Patch, PatchParams, PostParams};
+use kube::api::{DeleteParams, Patch, PatchParams, PostParams};
 use kube::{Api, Client, ResourceExt};
 
 use kopiur_api::{ClusterRepository, Snapshot};
 use kopiur_e2e::builders::SeedStep;
-use kopiur_e2e::common::{cr, status_json};
+use kopiur_e2e::common::{cr, discovered_rows, run_seeder, status_json};
 use kopiur_e2e::{E2E_NAMESPACE, Need, World, consts, default_timeout, poll_interval, wait_until};
 
 /// The internal window-override annotation (controller:
@@ -50,12 +50,6 @@ async fn wait_ready(crepos: &Api<ClusterRepository>, name: &str) {
     )
     .await
     .unwrap_or_else(|e| panic!("{name} should bootstrap to Ready: {e}"));
-}
-
-async fn run_seeder(client: &Client, name: &str, steps: &[SeedStep<'_>]) {
-    kopiur_e2e::apply::run_foreign_seeder(client, E2E_NAMESPACE, name, steps)
-        .await
-        .expect("foreign kopia seeder");
 }
 
 /// Bump `metadata.generation` with an always-different harmless value, forcing
@@ -95,18 +89,12 @@ async fn wait_catalog(crepos: &Api<ClusterRepository>, name: &str, want: i64, co
     });
 }
 
-/// This repository's discovered rows in `ns`, oldest snapshot first.
-async fn discovered_rows(client: &Client, ns: &str, repo_uid: &str) -> Vec<Snapshot> {
-    let api: Api<Snapshot> = Api::namespaced(client.clone(), ns);
-    let selector = format!(
-        "kopiur.home-operations.com/origin=discovered,\
-         kopiur.home-operations.com/repository-uid={repo_uid}"
-    );
-    let mut rows = api
-        .list(&ListParams::default().labels(&selector))
+/// This repository's discovered rows in `ns`, oldest snapshot first (the shared
+/// lister, panicking on a LIST error: every caller is a post-wait assertion).
+async fn discovered_rows_oldest_first(client: &Client, ns: &str, repo_uid: &str) -> Vec<Snapshot> {
+    let mut rows = discovered_rows(client, ns, repo_uid)
         .await
-        .expect("list discovered Snapshots")
-        .items;
+        .expect("list discovered Snapshots");
     rows.sort_by_key(end_time);
     rows
 }
@@ -119,7 +107,9 @@ fn end_time(s: &Snapshot) -> String {
         .unwrap_or_default()
 }
 
-fn kopia_id(s: &Snapshot) -> String {
+/// The kopia snapshot id from a discovered row's `snapshot-id` LABEL (not the
+/// status field [`kopiur_e2e::common::snapshot_kopia_id`] reads); panics if absent.
+fn snapshot_id_label(s: &Snapshot) -> String {
     s.labels()
         .get("kopiur.home-operations.com/snapshot-id")
         .cloned()
@@ -246,13 +236,13 @@ async fn stale_discovered_rows_expire_beyond_the_materialization_window() {
         .expect("get ClusterRepository")
         .uid()
         .expect("uid");
-    let rows = discovered_rows(&client, consts::WORKLOAD_NS, &repo_uid).await;
+    let rows = discovered_rows_oldest_first(&client, consts::WORKLOAD_NS, &repo_uid).await;
     assert_eq!(rows.len(), 5, "every snapshot has a row: {rows:#?}");
 
     // (3) The peer prunes its two OLDEST snapshots — both outside the window.
     // Pre-#476 this is where rows leaked: absent from a truncated listing,
     // never expired, forever.
-    let pruned: Vec<String> = rows.iter().take(2).map(kopia_id).collect();
+    let pruned: Vec<String> = rows.iter().take(2).map(snapshot_id_label).collect();
     run_seeder(
         &client,
         "e2e-cw-prune",
@@ -269,11 +259,12 @@ async fn stale_discovered_rows_expire_beyond_the_materialization_window() {
     bump_catalog(&crepos, name, 3652).await;
     wait_catalog(&crepos, name, 3, "Capped").await;
 
-    let survivors: Vec<String> = discovered_rows(&client, consts::WORKLOAD_NS, &repo_uid)
-        .await
-        .iter()
-        .map(kopia_id)
-        .collect();
+    let survivors: Vec<String> =
+        discovered_rows_oldest_first(&client, consts::WORKLOAD_NS, &repo_uid)
+            .await
+            .iter()
+            .map(snapshot_id_label)
+            .collect();
     assert_eq!(survivors.len(), 3, "exactly the pruned rows expire");
     for id in &pruned {
         assert!(
@@ -281,7 +272,7 @@ async fn stale_discovered_rows_expire_beyond_the_materialization_window() {
             "row for pruned snapshot {id} must expire; survivors: {survivors:?}"
         );
     }
-    let expected: Vec<String> = rows.iter().skip(2).map(kopia_id).collect();
+    let expected: Vec<String> = rows.iter().skip(2).map(snapshot_id_label).collect();
     assert_eq!(
         survivors, expected,
         "the still-present out-of-window row and both in-window rows are kept"

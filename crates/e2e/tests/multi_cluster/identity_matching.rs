@@ -3,21 +3,6 @@
 
 use super::*;
 
-/// The `username@hostname:path` identity recorded on a discovered Snapshot.
-fn row_identity(s: &Snapshot) -> String {
-    let v = serde_json::to_value(s).unwrap_or_default();
-    let id = v
-        .pointer("/status/snapshot/identity")
-        .cloned()
-        .unwrap_or_default();
-    format!(
-        "{}@{}:{}",
-        id.get("username").and_then(|x| x.as_str()).unwrap_or(""),
-        id.get("hostname").and_then(|x| x.as_str()).unwrap_or(""),
-        id.get("sourcePath").and_then(|x| x.as_str()).unwrap_or(""),
-    )
-}
-
 /// (e) `catalog.foreignSnapshots: Ignore` (+ a cluster identity) drops foreign
 /// rows; flipping to `fallbackNamespace` + `Fallback` on a spec change
 /// materializes them retroactively into the fallback namespace on that SAME
@@ -136,7 +121,9 @@ async fn foreign_fallback_flip_materializes_on_spec_change() {
         .expect("get ClusterRepository")
         .uid()
         .expect("uid");
-    let rows = discovered_rows(&client, E2E_NAMESPACE, &repo_uid).await;
+    let rows = discovered_rows(&client, E2E_NAMESPACE, &repo_uid)
+        .await
+        .expect("list discovered Snapshots");
     assert_eq!(
         rows.len(),
         1,

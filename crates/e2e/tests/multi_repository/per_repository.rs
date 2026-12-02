@@ -301,7 +301,7 @@ async fn multi_repository_one_repo_down_partial_progress() {
         .await
         .expect("the parked child must DRAIN to Succeeded once its repository recovers");
     assert!(
-        !kopia_id(&backups.get(&child_b).await.expect("get child B")).is_empty(),
+        !snapshot_kopia_id(&backups.get(&child_b).await.expect("get child B")).is_empty(),
         "the drained child must own a real kopia id"
     );
     let cleared = wait_condition(&policies, POLICY, "RepositoriesReady", "True")

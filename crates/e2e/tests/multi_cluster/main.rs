@@ -32,7 +32,10 @@ use kube::{Api, Client, ResourceExt};
 
 use kopiur_api::{ClusterRepository, Maintenance, Restore, Snapshot, SnapshotPolicy};
 use kopiur_e2e::builders::{self, SeedStep};
-use kopiur_e2e::common::{condition_field, cr, find_condition, status_json, wait_phase};
+use kopiur_e2e::common::{
+    condition_field, cr, discovered_rows, find_condition, row_identity, run_seeder, status_json,
+    wait_phase,
+};
 use kopiur_e2e::{
     E2E_NAMESPACE, Need, World, apply, apply_secret, consts, default_timeout, ensure_namespace,
     poll_interval, wait, wait_until,
@@ -41,14 +44,6 @@ use kopiur_e2e::{
 mod catalog_placement;
 mod identity_matching;
 mod maintenance_ownership;
-
-/// Run a foreign seeder pod to completion (the shared
-/// [`kopiur_e2e::apply::run_foreign_seeder`], expect-wrapped for test flow).
-async fn run_seeder(client: &Client, name: &str, steps: &[SeedStep<'_>]) {
-    kopiur_e2e::apply::run_foreign_seeder(client, E2E_NAMESPACE, name, steps)
-        .await
-        .expect("foreign kopia seeder");
-}
 
 /// A `ClusterRepository` against the shared in-cluster MinIO, with a cluster
 /// identity ([`kopiur_api::common::IdentityDefaults::cluster`]) and a tenancy
@@ -113,20 +108,6 @@ async fn bump_catalog(crepos: &Api<ClusterRepository>, name: &str, max_age_days:
         )
         .await
         .expect("bump catalog.retain.maxAgeDays to force a deterministic rescan");
-}
-
-/// This repository CR's discovered rows in `ns`, via the dedup labels the
-/// catalog scan stamps (`origin=discovered` + the repository UID).
-async fn discovered_rows(client: &Client, ns: &str, repo_uid: &str) -> Vec<Snapshot> {
-    let api: Api<Snapshot> = Api::namespaced(client.clone(), ns);
-    let selector = format!(
-        "kopiur.home-operations.com/origin=discovered,\
-         kopiur.home-operations.com/repository-uid={repo_uid}"
-    );
-    api.list(&ListParams::default().labels(&selector))
-        .await
-        .expect("list discovered Snapshots")
-        .items
 }
 
 /// Wait until this repository's `status.catalog.discoveredBackupCount` reaches
