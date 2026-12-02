@@ -284,18 +284,34 @@ describe("Snapshots list", () => {
   });
 
   it("states the server's own window and pages forward from it", async () => {
+    const rows = Array.from({ length: 20 }, (_, i) => row({ name: `nightly-${String(i)}` }));
+    mockApi({
+      "/api/v1/snapshots": jsonResponse(page(rows, { total: 137, offset: 20, limit: 20 })),
+    });
+    mountApp("/snapshots?offset=20&limit=20");
+    await list();
+    const pager = screen.getByRole("navigation", { name: "Snapshot pages" });
+    expect(pager).toHaveTextContent("Showing 21–40 of 137");
+    const next = within(pager).getByRole("link", { name: "Next" });
+    expect(next).toHaveAttribute("href", expect.stringContaining("offset=40"));
+    // Back to the first page drops the key rather than spelling `offset=0`:
+    // the default is the absence, and the two must not both exist as URLs.
+    const previous = within(pager).getByRole("link", { name: "Previous" });
+    expect(previous).toHaveAttribute("href", "/snapshots?limit=20");
+  });
+
+  it("steps forward by the rows that arrived when the server returned fewer than asked", async () => {
     mockApi({
       "/api/v1/snapshots": jsonResponse(page([row()], { total: 137, offset: 20, limit: 20 })),
     });
     mountApp("/snapshots?offset=20&limit=20");
     await list();
-    expect(screen.getByText("Showing 21–21 of 137")).toBeInTheDocument();
-    const next = screen.getByRole("link", { name: "Next" });
-    expect(next).toHaveAttribute("href", expect.stringContaining("offset=40"));
-    // Back to the first page drops the key rather than spelling `offset=0`:
-    // the default is the absence, and the two must not both exist as URLs.
-    const previous = screen.getByRole("link", { name: "Previous" });
-    expect(previous).toHaveAttribute("href", "/snapshots?limit=20");
+    const pager = screen.getByRole("navigation", { name: "Snapshot pages" });
+    expect(pager).toHaveTextContent("Showing 21–21 of 137");
+    expect(within(pager).getByRole("link", { name: "Next" })).toHaveAttribute(
+      "href",
+      expect.stringContaining("offset=21"),
+    );
   });
 
   it("asks the server for the order a header was sorted by, from the top", async () => {
@@ -353,6 +369,18 @@ describe("Snapshots list", () => {
     expect(screen.getByRole("link", { name: "Back to the first page" })).toHaveAttribute(
       "href",
       "/snapshots",
+    );
+  });
+
+  it("pages a past-end window as 0–0 of the total, with Previous back to rows that exist", async () => {
+    mockApi({ "/api/v1/snapshots": jsonResponse(page([], { total: 50, offset: 60, limit: 20 })) });
+    mountApp("/snapshots?offset=60&limit=20");
+    const pager = await screen.findByRole("navigation", { name: "Snapshot pages" });
+    expect(pager).toHaveTextContent("Showing 0–0 of 50");
+    expect(within(pager).queryByRole("link", { name: "Next" })).toBeNull();
+    expect(within(pager).getByRole("link", { name: "Previous" })).toHaveAttribute(
+      "href",
+      expect.stringContaining("offset=30"),
     );
   });
 

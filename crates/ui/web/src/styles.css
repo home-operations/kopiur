@@ -4261,29 +4261,6 @@ a.topo-node {
   min-width: 0;
 }
 
-/* The window and the two steps either side, on the canvas under the ledger. */
-.browse-pager {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3) var(--space-4);
-  flex-wrap: wrap;
-  margin-top: var(--space-3);
-}
-
-.browse-pager__window {
-  margin: 0;
-  color: var(--fg-muted);
-  font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
-}
-
-.browse-pager__steps {
-  display: flex;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
 @media (max-width: 700px) {
   /* The warning stops reserving a column for its icon: at this width the
      sentence needs every character of the line more than the icon needs to
@@ -4294,11 +4271,6 @@ a.topo-node {
   }
 
   .browse-head {
-    flex-direction: column;
-  }
-
-  .browse-pager {
-    align-items: start;
     flex-direction: column;
   }
 }
@@ -4673,18 +4645,36 @@ a.topo-node {
   align-items: end;
 }
 
+/* The one pager (components/Pager.tsx — the snapshots list and the file
+   browser): the window and the two steps either side, on the canvas under the
+   ledger. */
 .pager {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2) var(--space-3);
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-4);
+  flex-wrap: wrap;
   margin-top: var(--space-3);
 }
 
 .pager__window {
-  font-size: var(--text-sm);
+  margin: 0;
   color: var(--fg-muted);
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
+}
+
+.pager__steps {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+@media (max-width: 700px) {
+  .pager {
+    align-items: start;
+    flex-direction: column;
+  }
 }
 
 /* ==========================================================================

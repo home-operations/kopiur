@@ -22,7 +22,7 @@
  */
 
 import { isSessionRequired, problemKind } from "../../api/problem";
-import type { DirEntryView, DirListing, EntryKind, Problem, SessionInfo } from "../../api/types";
+import type { DirEntryView, EntryKind, Problem, SessionInfo } from "../../api/types";
 import { unknownVariant } from "../../util/assertNever";
 import { humanBytes, relativeTime } from "../../util/format";
 
@@ -270,40 +270,6 @@ export function browseOffsetParam(value: unknown): number {
     return 0;
   }
   return Math.floor(parsed);
-}
-
-/** Which slice of a directory is on screen, and where the neighbours start. */
-export interface PageWindow {
-  /** 1-based index of the first entry shown; `0` when the page is empty. */
-  first: number;
-  /** 1-based index of the last entry shown; `0` when the page is empty. */
-  last: number;
-  total: number;
-  previousOffset: number | null;
-  nextOffset: number | null;
-}
-
-/**
- * The window a listing describes.
- *
- * The next offset steps by the entries actually returned, not by the
- * requested `limit`: the server clamps `limit` to `MAX_TREE_LIMIT`, so
- * stepping by what was asked for could skip entries that were never shown.
- * An offset past the end is an empty page, which is a state and not an error
- * (the server says the same), so both neighbours are still computed from what
- * arrived.
- */
-export function pageWindow(listing: DirListing): PageWindow {
-  const shown = listing.entries.length;
-  const offset = Math.max(0, listing.offset);
-  const step = listing.limit > 0 ? listing.limit : shown;
-  return {
-    first: shown === 0 ? 0 : offset + 1,
-    last: shown === 0 ? 0 : offset + shown,
-    total: listing.total,
-    previousOffset: offset > 0 ? Math.max(0, offset - step) : null,
-    nextOffset: shown > 0 && offset + shown < listing.total ? offset + shown : null,
-  };
 }
 
 // ---- failures ------------------------------------------------------------

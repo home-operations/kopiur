@@ -1,5 +1,5 @@
 import { Link, createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
-import { Camera, ChevronLeft, ChevronRight, FolderOpen, FolderX, Info } from "lucide-react";
+import { Camera, FolderOpen, FolderX, Info } from "lucide-react";
 import { type ReactNode, useEffect } from "react";
 
 import { useBrowseSession, useSnapshot, useSnapshotTree } from "../api/hooks";
@@ -9,6 +9,7 @@ import { ErrorState } from "../components/ErrorState";
 import { Facts, type Fact } from "../components/Facts";
 import { InspectLink } from "../components/InspectLink";
 import { LoadingState } from "../components/LoadingState";
+import { Pager } from "../components/Pager";
 import { SnapshotField } from "../components/ResourceFields";
 import { Breadcrumbs } from "../components/browse/Breadcrumbs";
 import { DirTable } from "../components/browse/DirTable";
@@ -20,12 +21,12 @@ import {
   browsePathParam,
   browseSearch,
   classifyBrowseFailure,
-  pageWindow,
   parseSnapshotParam,
   validateBrowsePath,
 } from "../components/browse/browse";
 import { formatTimestamp, humanBytes, relativeTime } from "../util/format";
 import { namespaceFromSearch } from "../util/namespace";
+import { pageWindow } from "../util/pagination";
 
 /**
  * Browse: what is actually inside a snapshot.
@@ -422,7 +423,12 @@ function Listing({
     return <LoadingState what={path.length > 0 ? path : "the snapshot root"} rows={6} />;
   }
 
-  const window = pageWindow(listing);
+  const window = pageWindow({
+    offset: listing.offset,
+    limit: listing.limit,
+    shown: listing.entries.length,
+    total: listing.total,
+  });
   if (listing.entries.length === 0) {
     return (
       <EmptyState
@@ -444,59 +450,20 @@ function Listing({
     <>
       <DirTable namespace={namespace} name={name} listing={listing} scope={scope} />
       <Pager
-        namespace={namespace}
-        name={name}
-        path={path}
-        scope={scope}
+        label="Directory pages"
         window={window}
         pending={pending}
+        step={(offset, children) => (
+          <Link
+            className="button"
+            to="/browse"
+            search={browseSearch(namespace, name, { scope, path, offset })}
+          >
+            {children}
+          </Link>
+        )}
       />
     </>
-  );
-}
-
-interface PagerProps {
-  namespace: string;
-  name: string;
-  path: string;
-  scope: string | undefined;
-  window: ReturnType<typeof pageWindow>;
-  pending: boolean;
-}
-
-/**
- * Which slice of the directory is on screen, and the two steps either side.
- *
- * The window is stated in words rather than as a page number: a directory
- * with twelve thousand entries has no meaningful page count to a reader who
- * arrived here looking for one file, but "1–500 of 12,043" says both how much
- * is in front of them and that there is more.
- */
-function Pager({ namespace, name, path, scope, window, pending }: PagerProps) {
-  const step = (offset: number | null) =>
-    offset === null ? undefined : browseSearch(namespace, name, { scope, path, offset });
-  const previous = step(window.previousOffset);
-  const next = step(window.nextOffset);
-  return (
-    <nav className="browse-pager" aria-label="Directory pages">
-      <p className="browse-pager__window" aria-live="polite">
-        {pending ? "Loading…" : `${window.first}–${window.last} of ${window.total}`}
-      </p>
-      <div className="browse-pager__steps">
-        {previous !== undefined ? (
-          <Link className="button" to="/browse" search={previous}>
-            <ChevronLeft size={14} strokeWidth={2} aria-hidden="true" />
-            Previous
-          </Link>
-        ) : null}
-        {next !== undefined ? (
-          <Link className="button" to="/browse" search={next}>
-            Next
-            <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />
-          </Link>
-        ) : null}
-      </div>
-    </nav>
   );
 }
 

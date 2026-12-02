@@ -61,7 +61,7 @@ describe("Snapshot file browser — the listing", () => {
     mountApp(ROUTE);
     await table();
     const pager = screen.getByRole("navigation", { name: "Directory pages" });
-    expect(pager).toHaveTextContent("1–3 of 12043");
+    expect(pager).toHaveTextContent("Showing 1–3 of 12043");
     expect(within(pager).queryByRole("link", { name: /Previous/ })).toBeNull();
     expect(within(pager).getByRole("link", { name: /Next/ })).toHaveAttribute(
       "href",
@@ -80,7 +80,7 @@ describe("Snapshot file browser — the listing", () => {
     mountApp(`${ROUTE}&offset=500`);
     await table();
     const pager = screen.getByRole("navigation", { name: "Directory pages" });
-    expect(pager).toHaveTextContent("501–503 of 12043");
+    expect(pager).toHaveTextContent("Showing 501–503 of 12043");
     expect(within(pager).getByRole("link", { name: /Previous/ })).toHaveAttribute("href", ROUTE);
     expect(calledPaths()).toContain(`${TREE_PATH}?path=&offset=500`);
   });
