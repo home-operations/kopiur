@@ -282,7 +282,7 @@ allow:
     snippet: "backup.status.as_ref().and_then(|s| s.phase.as_ref()) != Some(&SnapshotPhase::Running)"
     reason: >-
       Write-dedupe before PATCHing `Running` while the mover Job is in flight.
-  - file: crates/controller/src/snapshot_policy.rs
+  - file: crates/controller/src/snapshot_policy/retention.rs
     snippet: "s.status.as_ref().and_then(|st| st.phase.as_ref()) == Some(&SnapshotPhase::Unchanged)"
     reason: >-
       `unchanged_snapshots_to_prune` bounds exactly the `Unchanged` population.

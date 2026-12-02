@@ -1,8 +1,24 @@
 use super::*;
+// The reconciler's responsibility modules (pre-split, these items all lived in
+// the module root this file globs).
+use super::adopt::*;
+use super::cache_reset::*;
+use super::cascade::*;
+use super::identity::*;
+use super::readiness::*;
+use super::retention::*;
+use super::status::*;
+use super::verify_fold::*;
+use super::verify_schedule::*;
+use crate::io;
 use chrono::TimeZone;
+use chrono::{DateTime, Utc};
 use kopiur_api::common::ResolvedIdentity;
+use kopiur_api::common::{PolicyDeletePolicy, RepositoryRef, Retention};
+use kopiur_api::snapshot::PrunedBy;
 use kopiur_api::snapshot::{SnapshotInfo, SnapshotSpec, SnapshotStatus, SnapshotTiming};
 use kopiur_api::{Origin, SnapshotPhase};
+use kopiur_api::{Snapshot, SnapshotPolicy};
 use std::collections::{BTreeMap, BTreeSet};
 
 // -- mock-client harness (the shared `kopiur_testkit` clients) ---

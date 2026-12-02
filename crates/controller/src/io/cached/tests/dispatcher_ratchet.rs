@@ -21,8 +21,8 @@ const GATED_DISPATCHERS: &[&str] = &[
     // Maintenance, owned and externally authored alike.
     "maintenance/mod.rs",
     // Retention prunes + verification (`verification::verify_step` is only
-    // ever driven over this module's ready subset).
-    "snapshot_policy.rs",
+    // ever driven over this module's ready subset, which `readiness` computes).
+    "snapshot_policy/readiness.rs",
     // `sync-to` runs (source repository).
     "repository_replication.rs",
     // `snapshot migrate` runs (source AND destination repositories).

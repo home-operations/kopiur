@@ -133,7 +133,7 @@ allow:
   - path: SnapshotPolicy.spec.deletion.onPolicyDelete
     reason: >-
       Consumed by kopiur_api::snapshot_policy::effective_on_policy_delete,
-      called from controller/src/snapshot_policy.rs.
+      called from controller/src/snapshot_policy/cascade.rs.
   - path: SnapshotPolicy.spec.groupBy
     reason: >-
       Consumed by kopiur_api::expand::expand_sources, which decides whether an
@@ -203,7 +203,7 @@ allow:
   - path: SnapshotPolicy.status.repositorySummary
     reason: >-
       Status OUTPUT, not input: written every reconcile by
-      controller/src/snapshot_policy.rs::final_status_body (as the merge-patch
+      controller/src/snapshot_policy/status.rs::final_status_body (as the merge-patch
       JSON key) solely to back the `Repositories` CRD print column (#368 B1) —
       its consumer is `kubectl get snapshotpolicies`, not a Rust crate. No
       controller behavior may ever key off it.
