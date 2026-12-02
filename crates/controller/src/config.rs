@@ -8,9 +8,14 @@
 //! names are owned by [`kopiur_telemetry::env`] and re-exported here so
 //! callers have one import.
 
+use std::fmt::Display;
 use std::net::SocketAddr;
+use std::str::FromStr;
 
 use clap::{ArgAction, Parser};
+// Boolean flag-or-env parser: every bool here defaults off, so it is always
+// `flag_bool::<false>` — a chart-rendered `""` keeps meaning "not enabled".
+use kopiur_api::env::flag_bool;
 
 /// Container image the controller stamps into every mover `Job`. Overrides
 /// [`crate::jobs::DEFAULT_MOVER_IMAGE`] when set.
@@ -430,13 +435,13 @@ pub struct ControllerArgs {
     // keeps the bare `--streaming-lists` form working.
     #[arg(long, env = STREAMING_LISTS_ENV, action = ArgAction::Set,
           num_args = 0..=1, default_value_t = false, default_missing_value = "true",
-          value_parser = parse_flag_bool)]
+          value_parser = flag_bool::<false>)]
     pub streaming_lists: bool,
 
     /// Gate for self-managed webhook TLS (chart `webhook.tls.mode: self`).
     #[arg(long, env = WEBHOOK_TLS_MANAGED_ENV, action = ArgAction::Set,
           num_args = 0..=1, default_value_t = false, default_missing_value = "true",
-          value_parser = parse_flag_bool)]
+          value_parser = flag_bool::<false>)]
     pub webhook_tls_managed: bool,
 
     /// Name of the webhook serving-cert Secret (self-managed TLS).
@@ -462,7 +467,7 @@ pub struct ControllerArgs {
     /// Lease lives there) and RBAC on coordination.k8s.io leases.
     #[arg(long, env = LEADER_ELECT_ENV, action = ArgAction::Set,
           num_args = 0..=1, default_value_t = false, default_missing_value = "true",
-          value_parser = parse_flag_bool)]
+          value_parser = flag_bool::<false>)]
     pub leader_elect: bool,
 
     /// Name of the leader-election Lease (in the operator's namespace). The
@@ -996,33 +1001,48 @@ fn parse_http_addr(value: &str) -> Result<SocketAddr, String> {
     })
 }
 
-/// Value parser for [`WORK_SPEC_SWEEP_INTERVAL_ENV`]. An empty value means
-/// "unset" (the chart can render an env var as `""`); `0` disables the sweep.
-fn parse_sweep_interval(value: &str) -> Result<u64, String> {
+/// The shared shape of every numeric flag-or-env parser here: empty ≡ unset
+/// (→ `default`; the chart can render an env var as `""`), otherwise `T` or a
+/// what/why/fix error naming the env var, what a valid value looks like
+/// (`hint`), and the default.
+fn parse_or_default<T: FromStr + Display>(
+    value: &str,
+    default: T,
+    env: &str,
+    noun: &str,
+    hint: &str,
+) -> Result<T, String> {
     if value.is_empty() {
-        return Ok(DEFAULT_WORK_SPEC_SWEEP_INTERVAL_SECS);
+        return Ok(default);
     }
-    value.parse::<u64>().map_err(|_| {
+    value.parse::<T>().map_err(|_| {
         format!(
-            "KOPIUR_WORK_SPEC_SWEEP_INTERVAL_SECS='{value}' is not a valid interval; use a \
-             number of seconds (0 disables the sweep); unset it to use the default \
-             {DEFAULT_WORK_SPEC_SWEEP_INTERVAL_SECS}"
+            "{env}='{value}' is not a valid {noun}; {hint}; unset it to use the default {default}"
         )
     })
 }
 
-/// Value parser for [`WORK_SPEC_SWEEP_MIN_AGE_ENV`]. An empty value means
-/// "unset"; negative values are clamped to 0 in `resolve()`.
+/// Value parser for [`WORK_SPEC_SWEEP_INTERVAL_ENV`]; `0` disables the sweep.
+fn parse_sweep_interval(value: &str) -> Result<u64, String> {
+    parse_or_default(
+        value,
+        DEFAULT_WORK_SPEC_SWEEP_INTERVAL_SECS,
+        "KOPIUR_WORK_SPEC_SWEEP_INTERVAL_SECS",
+        "interval",
+        "use a number of seconds (0 disables the sweep)",
+    )
+}
+
+/// Value parser for [`WORK_SPEC_SWEEP_MIN_AGE_ENV`]; negative values are
+/// clamped to 0 in `resolve()`.
 fn parse_sweep_min_age(value: &str) -> Result<i64, String> {
-    if value.is_empty() {
-        return Ok(DEFAULT_WORK_SPEC_SWEEP_MIN_AGE_SECS);
-    }
-    value.parse::<i64>().map_err(|_| {
-        format!(
-            "KOPIUR_WORK_SPEC_SWEEP_MIN_AGE_SECS='{value}' is not a valid age; use a number of \
-             seconds; unset it to use the default {DEFAULT_WORK_SPEC_SWEEP_MIN_AGE_SECS}"
-        )
-    })
+    parse_or_default(
+        value,
+        DEFAULT_WORK_SPEC_SWEEP_MIN_AGE_SECS,
+        "KOPIUR_WORK_SPEC_SWEEP_MIN_AGE_SECS",
+        "age",
+        "use a number of seconds",
+    )
 }
 
 /// Value parser for [`MAX_CONCURRENT_DELETE_JOBS_ENV`]. Empty means "unset" (→
@@ -1031,16 +1051,13 @@ fn parse_sweep_min_age(value: &str) -> Result<i64, String> {
 /// (`kopiur_api::consts::effective_mass_deletion_threshold`). Only garbage
 /// (not a non-negative integer) is rejected.
 fn parse_max_concurrent_delete_jobs(value: &str) -> Result<usize, String> {
-    if value.is_empty() {
-        return Ok(DEFAULT_MAX_CONCURRENT_DELETE_JOBS);
-    }
-    value.parse::<usize>().map_err(|_| {
-        format!(
-            "KOPIUR_MAX_CONCURRENT_DELETE_JOBS='{value}' is not a valid job count; use a \
-             non-negative integer (0 = uncapped); unset it to use the default \
-             {DEFAULT_MAX_CONCURRENT_DELETE_JOBS}"
-        )
-    })
+    parse_or_default(
+        value,
+        DEFAULT_MAX_CONCURRENT_DELETE_JOBS,
+        "KOPIUR_MAX_CONCURRENT_DELETE_JOBS",
+        "job count",
+        "use a non-negative integer (0 = uncapped)",
+    )
 }
 
 /// Value parser for [`MAX_CONCURRENT_JOBS_ENV`]. Empty means "unset" (→ the
@@ -1051,17 +1068,14 @@ fn parse_max_concurrent_delete_jobs(value: &str) -> Result<usize, String> {
 /// typo'd cap to "uncapped" would leave an operator believing a backstop is in
 /// place that is not.
 fn parse_max_concurrent_jobs(value: &str) -> Result<usize, String> {
-    if value.is_empty() {
-        return Ok(DEFAULT_MAX_CONCURRENT_JOBS);
-    }
-    value.parse::<usize>().map_err(|_| {
-        format!(
-            "KOPIUR_MAX_CONCURRENT_JOBS='{value}' is not a valid job count; use a non-negative \
-             integer (0 = uncapped); it is a cluster-wide cap on top of each repository's \
-             spec.concurrency.maxConcurrentJobs; unset it to use the default \
-             {DEFAULT_MAX_CONCURRENT_JOBS}"
-        )
-    })
+    parse_or_default(
+        value,
+        DEFAULT_MAX_CONCURRENT_JOBS,
+        "KOPIUR_MAX_CONCURRENT_JOBS",
+        "job count",
+        "use a non-negative integer (0 = uncapped); it is a cluster-wide cap on top of each \
+         repository's spec.concurrency.maxConcurrentJobs",
+    )
 }
 
 /// Value parser for [`RECONCILE_CONCURRENCY_ENV`]. Empty means "unset" (→ the
@@ -1069,16 +1083,13 @@ fn parse_max_concurrent_jobs(value: &str) -> Result<usize, String> {
 /// EMFILE hole the default exists to close); `0` is explicitly valid and means
 /// unbounded (the deliberate escape hatch). Only garbage is rejected.
 fn parse_reconcile_concurrency(value: &str) -> Result<u16, String> {
-    if value.is_empty() {
-        return Ok(DEFAULT_RECONCILE_CONCURRENCY);
-    }
-    value.parse::<u16>().map_err(|_| {
-        format!(
-            "KOPIUR_RECONCILE_CONCURRENCY='{value}' is not a valid reconcile cap; use an \
-             integer 0-65535, e.g. 8 (0 = unbounded); unset it to use the default \
-             {DEFAULT_RECONCILE_CONCURRENCY}"
-        )
-    })
+    parse_or_default(
+        value,
+        DEFAULT_RECONCILE_CONCURRENCY,
+        "KOPIUR_RECONCILE_CONCURRENCY",
+        "reconcile cap",
+        "use an integer 0-65535, e.g. 8 (0 = unbounded)",
+    )
 }
 
 /// Value parser for [`SOURCE_PVC_DEADLINE_ENV`]. Empty means "unset" (→ the
@@ -1086,47 +1097,26 @@ fn parse_reconcile_concurrency(value: &str) -> Result<u16, String> {
 /// never flip to Failed" — the repo's `0`-disables idiom. Only garbage is
 /// rejected, loudly.
 fn parse_source_pvc_deadline(value: &str) -> Result<u64, String> {
-    if value.is_empty() {
-        return Ok(crate::consts::DEFAULT_SOURCE_PVC_DEADLINE.as_secs());
-    }
-    value.parse::<u64>().map_err(|_| {
-        format!(
-            "{SOURCE_PVC_DEADLINE_ENV}='{value}' is not a valid deadline; use a number of \
-             seconds (0 = wait forever); unset it to use the default {}",
-            crate::consts::DEFAULT_SOURCE_PVC_DEADLINE.as_secs()
-        )
-    })
+    parse_or_default(
+        value,
+        crate::consts::DEFAULT_SOURCE_PVC_DEADLINE.as_secs(),
+        SOURCE_PVC_DEADLINE_ENV,
+        "deadline",
+        "use a number of seconds (0 = wait forever)",
+    )
 }
 
 /// Value parser for [`WORKER_THREADS_ENV`]/`--worker-threads`: empty ≡ unset
 /// (→ the default, matching the pre-clap tolerance for a blanked env var);
 /// garbage still fails loudly with the what/why/fix.
 fn parse_worker_threads(value: &str) -> Result<usize, String> {
-    if value.is_empty() {
-        return Ok(DEFAULT_WORKER_THREADS);
-    }
-    value.parse::<usize>().map_err(|_| {
-        format!(
-            "KOPIUR_WORKER_THREADS='{value}' is not a valid thread count; use a positive \
-             integer, e.g. 2; unset it to use the default {DEFAULT_WORKER_THREADS}"
-        )
-    })
-}
-
-/// Boolean parser for flag-or-env fields: the boolish value set
-/// (true/1/yes/on & false/0/no/off, case-insensitive), plus empty ≡ unset
-/// (→ false, every bool here defaults off) so a chart-rendered `""` keeps
-/// meaning "not enabled" instead of aborting the process at parse time.
-fn parse_flag_bool(value: &str) -> Result<bool, String> {
-    match value.to_ascii_lowercase().as_str() {
-        "" => Ok(false),
-        "true" | "t" | "yes" | "y" | "on" | "1" => Ok(true),
-        "false" | "f" | "no" | "n" | "off" | "0" => Ok(false),
-        _ => Err(format!(
-            "'{value}' is not a valid boolean; use true/false (also accepted: 1/0, yes/no, \
-             on/off); unset it or leave it empty for the default"
-        )),
-    }
+    parse_or_default(
+        value,
+        DEFAULT_WORKER_THREADS,
+        "KOPIUR_WORKER_THREADS",
+        "thread count",
+        "use a positive integer, e.g. 2",
+    )
 }
 
 #[cfg(test)]

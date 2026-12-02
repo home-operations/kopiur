@@ -154,3 +154,30 @@ fn bools_reject_garbage_instead_of_meaning_false() {
     assert!(!resolve(&["--streaming-lists", "false"]).streaming_lists);
     assert!(resolve(&["--streaming-lists", "1"]).streaming_lists);
 }
+
+#[test]
+fn parse_or_default_maps_empty_to_default_and_garbage_to_a_full_message() {
+    assert_eq!(
+        parse_or_default::<u16>("", 7, "KOPIUR_X", "count", "use 0-9"),
+        Ok(7)
+    );
+    assert_eq!(
+        parse_or_default::<u16>("3", 7, "KOPIUR_X", "count", "use 0-9"),
+        Ok(3)
+    );
+    assert_eq!(
+        parse_or_default::<u16>("x", 7, "KOPIUR_X", "count", "use 0-9"),
+        Err("KOPIUR_X='x' is not a valid count; use 0-9; unset it to use the default 7".into())
+    );
+    // The wrappers keep their exact pre-refactor wording.
+    assert_eq!(
+        parse_max_concurrent_jobs("lots"),
+        Err(format!(
+            "KOPIUR_MAX_CONCURRENT_JOBS='lots' is not a valid job count; use a non-negative \
+             integer (0 = uncapped); it is a cluster-wide cap on top of each repository's \
+             spec.concurrency.maxConcurrentJobs; unset it to use the default \
+             {DEFAULT_MAX_CONCURRENT_JOBS}"
+        ))
+    );
+    assert_eq!(flag_bool::<false>(""), Ok(false));
+}

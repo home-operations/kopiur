@@ -40,6 +40,13 @@ use std::time::Duration;
 
 use clap::{ArgAction, Parser, ValueEnum};
 use http::header::HeaderName;
+// clap value parser for the boolean flags, parameterised by the flag's own
+// default: empty ≡ unset → `DEFAULT`, never a fixed `false` (Helm renders a
+// nulled `ui.cache` as `KOPIUR_UI_CACHE=""`, which must not turn the read cache
+// off). The `DEFAULT` must match the flag's `default_value_t`; they sit on
+// adjacent lines at each declaration, and
+// `every_boolean_flag_treats_an_empty_env_var_as_unset` asserts the pairing.
+use kopiur_api::env::flag_bool;
 
 /// OTLP + logging env var names, owned by the telemetry crate so `kopiur-ui`'s
 /// callers have a single import for the whole environment surface.
@@ -1250,34 +1257,6 @@ fn parse_duration(name: &'static str, value: &str) -> Result<Duration, ConfigErr
     let count: u64 = digits.parse().map_err(|_| invalid())?;
     let secs = count.checked_mul(scale).ok_or_else(invalid)?;
     Ok(Duration::from_secs(secs))
-}
-
-/// clap value parser for the boolean flags, parameterised by the flag's own
-/// default.
-///
-/// **An empty value means "unset", so it resolves to `DEFAULT`** — the
-/// convention this repository uses everywhere, and the reason the default is a
-/// const parameter rather than a fixed `false`. Helm renders a nulled value as
-/// `KOPIUR_UI_CACHE=""`, and clap consults the environment and runs this parser
-/// *before* [`UiArgs::resolve`] ever sees the value, so `default_value_t` cannot
-/// rescue it: an empty string that mapped to `false` for every flag would have
-/// silently turned the read cache off for anyone whose values file left
-/// `ui.cache` null.
-///
-/// The `DEFAULT` here must match the flag's `default_value_t`. They sit on
-/// adjacent lines at each declaration for exactly that reason, and
-/// `every_boolean_flag_treats_an_empty_env_var_as_unset` asserts the pairing for
-/// each flag through a real parse.
-fn flag_bool<const DEFAULT: bool>(value: &str) -> Result<bool, String> {
-    match value.to_ascii_lowercase().as_str() {
-        "" => Ok(DEFAULT),
-        "true" | "t" | "yes" | "y" | "on" | "1" => Ok(true),
-        "false" | "f" | "no" | "n" | "off" | "0" => Ok(false),
-        _ => Err(format!(
-            "'{value}' is not a valid boolean; use true/false (also accepted: 1/0, yes/no, \
-             on/off); unset it or leave it empty for the default"
-        )),
-    }
 }
 
 #[cfg(test)]

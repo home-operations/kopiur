@@ -21,6 +21,7 @@ pub mod snapshot_schedule;
 // across the two call sites (ADR §5.1, SKILL "one validator, two callers").
 pub mod creds;
 pub mod duration;
+pub mod env;
 pub mod error;
 pub mod expand;
 pub mod gates;
