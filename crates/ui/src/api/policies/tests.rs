@@ -232,3 +232,38 @@ fn writes_into_compares_normalized_repository_keys() {
         "a same-named repository in another namespace is a different repository"
     );
 }
+
+#[test]
+fn describe_source_each_shape_and_invalid() {
+    let source = |json: serde_json::Value| -> kopiur_api::snapshot_policy::Source {
+        serde_json::from_value(json).expect("a Source fixture must deserialize")
+    };
+    let cases = [
+        (serde_json::json!({ "pvc": { "name": "data" } }), "pvc/data"),
+        (
+            serde_json::json!({ "pvcSelector": { "labelSelector": { "matchLabels": { "backup": "yes" } } } }),
+            "pvcSelector(backup=yes)",
+        ),
+        (
+            serde_json::json!({ "nfs": { "server": "10.0.0.1", "path": "/exports" } }),
+            "nfs://10.0.0.1/exports",
+        ),
+        (
+            serde_json::json!({ "stream": { "fileName": "db.sql",
+                "workloadExec": { "podSelector": { "matchLabels": { "app": "pg" } },
+                                  "command": ["true"] } } }),
+            "stream/db.sql",
+        ),
+        // Two forms set: no guessing which one was meant.
+        (
+            serde_json::json!({ "pvc": { "name": "data" },
+                                "nfs": { "server": "10.0.0.1", "path": "/exports" } }),
+            "(invalid source)",
+        ),
+        // None set (what a newer operator's unknown form looks like here).
+        (serde_json::json!({}), "(invalid source)"),
+    ];
+    for (json, want) in cases {
+        assert_eq!(describe_source(&source(json.clone())), want, "{json}");
+    }
+}

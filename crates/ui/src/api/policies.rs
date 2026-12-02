@@ -12,7 +12,7 @@ use axum::{Json, Router, routing::get};
 
 use kopiur_api::common::repo_key;
 use kopiur_api::gates::GateScope;
-use kopiur_api::snapshot_policy::{is_multi_repo, repository_refs};
+use kopiur_api::snapshot_policy::{SourceShape, is_multi_repo, repository_refs, source_shape};
 use kopiur_api::{Snapshot, SnapshotPolicy, SnapshotSchedule};
 use kopiur_ops::snapshots::sort_key;
 use kopiur_ui_model::views::{
@@ -131,30 +131,28 @@ fn sources_view(policy: &SnapshotPolicy) -> Vec<String> {
 /// matches: enumerating them needs a `persistentvolumeclaims` LIST the read API
 /// does not perform, and showing an empty list would read as "this backs up
 /// nothing".
+///
+/// Exhaustive over [`SourceShape`], so a new source form cannot compile until it
+/// is described here. `Source` is a struct of optional shapes, so a stored
+/// object with none or several set is representable; it reads `(invalid source)`
+/// rather than guessing which shape was meant.
 fn describe_source(source: &kopiur_api::snapshot_policy::Source) -> String {
-    if let Some(pvc) = &source.pvc {
-        return format!("pvc/{}", pvc.name);
-    }
-    if let Some(selector) = &source.pvc_selector {
-        let labels = selector
-            .label_selector
-            .as_ref()
-            .map(kopiur_api::expand::label_selector_string)
-            .unwrap_or_default();
-        return format!("pvcSelector({labels})");
-    }
-    if let Some(nfs) = &source.nfs {
-        return format!("nfs://{}{}", nfs.server, nfs.path);
-    }
-    if let Some(stream) = &source.stream {
+    match source_shape(source) {
+        Ok(SourceShape::Pvc(pvc)) => format!("pvc/{}", pvc.name),
+        Ok(SourceShape::PvcSelector(selector)) => {
+            let labels = selector
+                .label_selector
+                .as_ref()
+                .map(kopiur_api::expand::label_selector_string)
+                .unwrap_or_default();
+            format!("pvcSelector({labels})")
+        }
+        Ok(SourceShape::Nfs(nfs)) => format!("nfs://{}{}", nfs.server, nfs.path),
         // The kopia path a stream source records under (`/stream/<fileName>`),
         // so the row reads the same as the identity it produces.
-        return format!("stream/{}", stream.file_name);
+        Ok(SourceShape::Stream(stream)) => format!("stream/{}", stream.file_name),
+        Err(_) => "(invalid source)".to_string(),
     }
-    // `Source` is a struct of optional shapes rather than an enum, so a source
-    // that sets none of them is representable — and is exactly what a newer
-    // operator's third source kind looks like to this build.
-    "(unrecognized source)".to_string()
 }
 
 /// **Pure.** Everything the policy detail screen shows.
