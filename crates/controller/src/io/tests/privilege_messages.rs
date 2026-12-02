@@ -63,15 +63,6 @@ fn missing_creds_message_treats_matching_secret_ns_as_same_namespace() {
 }
 
 #[test]
-fn repo_kind_str_maps_both_variants() {
-    assert_eq!(repo_kind_str(RepositoryKind::Repository), "Repository");
-    assert_eq!(
-        repo_kind_str(RepositoryKind::ClusterRepository),
-        "ClusterRepository"
-    );
-}
-
-#[test]
 fn privileged_mover_message_is_actionable() {
     let msg = privileged_mover_message(
         "SnapshotPolicy",

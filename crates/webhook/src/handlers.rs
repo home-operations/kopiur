@@ -940,14 +940,17 @@ async fn verified_parent_maintenance_cache(
     let cache_of = |m: Option<api::maintenance::RepositoryMaintenanceSpec>| {
         m.and_then(|m| m.mover).and_then(|m| m.cache)
     };
-    let (uid, cache) = if owner.kind == "ClusterRepository" {
-        let api: Api<api::ClusterRepository> = Api::all(client.clone());
-        let r = verified_owner(crate::referent::fetch(&api, &owner.name).await)?;
-        (r.metadata.uid, cache_of(r.spec.maintenance))
-    } else {
-        let api: Api<api::Repository> = Api::namespaced(client.clone(), req.namespace.as_deref()?);
-        let r = verified_owner(crate::referent::fetch(&api, &owner.name).await)?;
-        (r.metadata.uid, cache_of(r.spec.maintenance))
+    let (uid, cache) = match RepositoryKind::from_kind_str(&owner.kind)? {
+        RepositoryKind::ClusterRepository => {
+            let api: Api<api::ClusterRepository> = Api::all(client.clone());
+            let r = verified_owner(crate::referent::fetch(&api, &owner.name).await)?;
+            (r.metadata.uid, cache_of(r.spec.maintenance))
+        }
+        RepositoryKind::Repository => {
+            let api = Api::<api::Repository>::namespaced(client.clone(), req.namespace.as_deref()?);
+            let r = verified_owner(crate::referent::fetch(&api, &owner.name).await)?;
+            (r.metadata.uid, cache_of(r.spec.maintenance))
+        }
     };
     (uid.as_deref() == Some(owner.uid.as_str())).then_some(cache)
 }
@@ -1180,10 +1183,7 @@ async fn handle_snapshot_replication(
 /// Render a `RepositoryRef` for an error message: `Repository billing/nas` /
 /// `ClusterRepository offsite` (namespace only when the ref pins one).
 fn repository_ref_label(r: &RepositoryRef) -> String {
-    let kind = match r.kind {
-        RepositoryKind::Repository => "Repository",
-        RepositoryKind::ClusterRepository => "ClusterRepository",
-    };
+    let kind = r.kind.kind_str();
     match r.namespace.as_deref() {
         Some(ns) if !ns.is_empty() => format!("{kind} {ns}/{}", r.name),
         _ => format!("{kind} {}", r.name),

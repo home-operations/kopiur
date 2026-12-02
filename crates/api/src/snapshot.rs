@@ -861,11 +861,7 @@ pub fn repository_ref_for(snap: &Snapshot) -> Option<RepositoryRef> {
         if o.api_version != crate::consts::API_VERSION {
             return None;
         }
-        let kind = match o.kind.as_str() {
-            "Repository" => RepositoryKind::Repository,
-            "ClusterRepository" => RepositoryKind::ClusterRepository,
-            _ => return None,
-        };
+        let kind = RepositoryKind::from_kind_str(&o.kind)?;
         Some(RepositoryRef {
             kind,
             name: o.name.clone(),

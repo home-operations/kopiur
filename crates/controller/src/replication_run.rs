@@ -572,7 +572,7 @@ where
             global_live,
         } => {
             let message = crate::pool::waiting_for_slot_message(
-                crate::io::repo_kind_str(pinned.kind),
+                pinned.kind.kind_str(),
                 &crate::pool::repo_display(&pinned),
                 repo_live,
                 global_live,
@@ -674,7 +674,7 @@ pub async fn heal_replication_slot_condition<K>(
         true,
         crate::consts::SLOT_ACQUIRED_REASON,
         &crate::pool::slot_acquired_message(
-            crate::io::repo_kind_str(pinned.kind),
+            pinned.kind.kind_str(),
             &crate::pool::repo_display(&pinned),
         ),
         obj.meta().generation,

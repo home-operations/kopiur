@@ -4929,7 +4929,7 @@ async fn run_restore_mover(
                 ("Restore", name, "spec.mover")
             }
             io::ElevationLayer::RepositoryDefaults => (
-                io::repo_kind_str(repo_ref.kind),
+                repo_ref.kind.kind_str(),
                 repo_ref.name.as_str(),
                 "spec.moverDefaults",
             ),
@@ -5062,9 +5062,7 @@ async fn run_restore_mover(
         &owner,
         &repo,
         projects,
-        repo_ref
-            .map(|r| io::repo_kind_str(r.kind))
-            .unwrap_or("Repository"),
+        repo_ref.map(|r| r.kind.kind_str()).unwrap_or("Repository"),
         repo_ref
             .map(|r| r.name.as_str())
             .unwrap_or("(from source config)"),
@@ -6776,7 +6774,7 @@ async fn gate_on_repository_readiness<'a>(
                 restore,
                 api,
                 name,
-                io::repo_kind_str(rref.kind),
+                rref.kind.kind_str(),
                 repository_referent_namespace(&rref, &base_ns),
                 &rref.name,
             )

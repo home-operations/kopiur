@@ -986,7 +986,7 @@ async fn spawn_verify_job(
                 .is_some_and(|p| p.enabled),
             io::RepoJobSite::Central { .. } => false,
         },
-        io::repo_kind_str(target.rref.kind),
+        target.rref.kind.kind_str(),
         &target.rref.name,
     )
     .await?;

@@ -250,7 +250,7 @@ pub(crate) fn seed_op_for(
         ),
         (SeedSource::Repository(_), Some(src)) => (
             SeedConnectSource::Repository(Box::new(SeedRepositoryConnect {
-                kind: io::repo_kind_str(src.kind).to_string(),
+                kind: src.kind.kind_str().to_string(),
                 name: src.name.to_string(),
                 namespace: src.repo.repo_namespace.clone(),
                 connect: backend_to_repository_connect(
@@ -973,7 +973,7 @@ async fn arm_migrate_seed(
         &sctx.owner,
         &source,
         consumer_enabled,
-        io::repo_kind_str(rref.kind),
+        rref.kind.kind_str(),
         &rref.name,
     )
     .await?;
@@ -985,7 +985,7 @@ async fn arm_migrate_seed(
         sctx.job_ns,
         &io::CredsContext {
             secret_names: &creds.names,
-            repo_kind: io::repo_kind_str(rref.kind),
+            repo_kind: rref.kind.kind_str(),
             repo_name: &rref.name,
             repo_secret_namespace: source.encryption.password_secret_ref.namespace.as_deref(),
         },

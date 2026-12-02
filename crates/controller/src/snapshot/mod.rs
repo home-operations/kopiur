@@ -1449,7 +1449,7 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
             io::ElevationLayer::Invocation => ("Snapshot", name.as_str(), "spec.mover"),
             io::ElevationLayer::Recipe => ("SnapshotPolicy", policy_name.as_str(), "spec.mover"),
             io::ElevationLayer::RepositoryDefaults => (
-                io::repo_kind_str(repo_ref.kind),
+                repo_ref.kind.kind_str(),
                 repo_ref.name.as_str(),
                 "spec.moverDefaults",
             ),
@@ -1592,7 +1592,7 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
                 .is_some_and(|p| p.enabled),
             io::MoverSite::Central(_) => false,
         },
-        io::repo_kind_str(repo_ref.kind),
+        repo_ref.kind.kind_str(),
         &repo_ref.name,
     )
     .await
@@ -2468,7 +2468,7 @@ async fn pool_gate(
             repo_live,
             global_live,
         } => {
-            let repo_kind = io::repo_kind_str(repo_ref.kind);
+            let repo_kind = repo_ref.kind.kind_str();
             let message = crate::pool::waiting_for_slot_message(
                 repo_kind,
                 &crate::pool::repo_display(&pinned),
@@ -2567,7 +2567,7 @@ pub(super) fn slot_heal_conditions(
         true,
         crate::consts::SLOT_ACQUIRED_REASON,
         &crate::pool::slot_acquired_message(
-            io::repo_kind_str(pinned.kind),
+            pinned.kind.kind_str(),
             &crate::pool::repo_display(pinned),
         ),
         generation,
@@ -4554,7 +4554,7 @@ async fn build_batch_job(
         &owner,
         repo,
         false,
-        io::repo_kind_str(repo_ref.kind),
+        repo_ref.kind.kind_str(),
         &repo_ref.name,
     )
     .await
@@ -4796,7 +4796,7 @@ async fn reconcile_pin(
                 .is_some_and(|p| p.enabled),
             io::RepoJobSite::Central { .. } => false,
         },
-        io::repo_kind_str(repo_ref.kind),
+        repo_ref.kind.kind_str(),
         &repo_ref.name,
     )
     .await?;

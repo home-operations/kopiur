@@ -1,4 +1,5 @@
 use super::*;
+use kopiur_api::common::RepositoryKind;
 
 // --- mass-deletion protection plumbing (M3): outcome enums, gauge label
 // mapping, and the deletion-observability counting rule ---

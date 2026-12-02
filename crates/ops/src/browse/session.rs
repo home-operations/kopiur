@@ -170,7 +170,11 @@ impl SessionProgress for TracingProgress {
 /// whose truncated names collide still get distinct Jobs. Always well under the
 /// 63-char limit pod names derive from.
 pub fn session_job_name(kind: RepositoryKind, namespace: Option<&str>, name: &str) -> String {
-    let key = format!("{kind:?}/{}/{name}", namespace.unwrap_or_default());
+    let key = format!(
+        "{}/{}/{name}",
+        kind.kind_str(),
+        namespace.unwrap_or_default()
+    );
     let hash8 = format!("{:016x}", fnv1a(key.as_bytes()));
     let short: String = name.chars().take(24).collect();
     format!("kopiur-browse-{short}-{}", &hash8[..8])
@@ -229,11 +233,7 @@ pub struct SessionPodMetadata {
 /// The `session-repo` label value, `<Kind>-<name>`, clamped to the 63-char
 /// label-value limit (the hashed Job name keeps clamped repositories distinct).
 pub fn session_repo_label_value(kind: RepositoryKind, name: &str) -> String {
-    let kind_str = match kind {
-        RepositoryKind::Repository => "Repository",
-        RepositoryKind::ClusterRepository => "ClusterRepository",
-    };
-    let mut v = format!("{kind_str}-{name}");
+    let mut v = format!("{}-{name}", kind.kind_str());
     v.truncate(63);
     v
 }
@@ -304,10 +304,7 @@ pub fn session_work_spec(target: &BrowseTarget, ttl: Duration) -> MoverWorkSpec 
         ),
         target_ref: TargetRef {
             api_version: kopiur_api::consts::API_VERSION.into(),
-            kind: match target.repo.kind {
-                RepositoryKind::Repository => "Repository".into(),
-                RepositoryKind::ClusterRepository => "ClusterRepository".into(),
-            },
+            kind: target.repo.kind.kind_str().into(),
             name: target.repo.name.clone(),
             namespace: target.namespace.clone(),
             claim_key: None,
@@ -673,11 +670,7 @@ pub fn session_projection_metadata(
 /// The session Job's ownerReference: the Repository/ClusterRepository it holds
 /// open, so deleting the repository reaps any session.
 fn owner_ref_for_repo(repo: &RepoHandle) -> OwnerReference {
-    let kind = match repo.kind {
-        RepositoryKind::Repository => "Repository",
-        RepositoryKind::ClusterRepository => "ClusterRepository",
-    };
-    jobs::owner_ref(kind, &repo.name, &repo.uid)
+    jobs::owner_ref(repo.kind.kind_str(), &repo.name, &repo.uid)
 }
 
 /// Resolve the mover image a session pod runs. A [`MoverImageSource::Fixed`]

@@ -24,7 +24,7 @@ use opentelemetry::metrics::{Counter, Gauge, Histogram};
 use kube::ResourceExt;
 use kube::runtime::reflector::Store;
 
-use kopiur_api::common::{RepositoryKind, RepositoryRef};
+use kopiur_api::common::RepositoryRef;
 use kopiur_api::repository::CatalogCoverage;
 use kopiur_api::{
     ClusterRepository, PhaseLabel, Repository, Restore, Snapshot, SnapshotPhase, SnapshotStats,
@@ -1808,22 +1808,24 @@ fn catalog_coverage(
     }
 }
 
+/// The pinned repository's `(kind, name)`, or the single conservative
+/// `("unknown", "unknown")` bucket when unpinned. Shared by every per-repo
+/// attribute builder; each keeps its own attribute KEY names, so the metric
+/// labels do not change.
+fn pinned_repo_kind_name(pinned: Option<&RepositoryRef>) -> (&'static str, String) {
+    match pinned {
+        Some(r) => (r.kind.kind_str(), r.name.clone()),
+        None => ("unknown", "unknown".to_string()),
+    }
+}
+
 /// `repo_kind`/`repo_name` attributes for the deletion-observability gauges:
 /// the pinned repository's kind/name, or the single conservative
 /// "unknown"/"unknown" bucket when unpinned — never a per-repo guess, and
 /// never every-repo double-counting. Pure so the label mapping is
 /// unit-tested off-OTel.
 fn repo_gauge_attrs(pinned: Option<&RepositoryRef>) -> [KeyValue; 2] {
-    let (kind, name) = match pinned {
-        Some(r) => (
-            match r.kind {
-                RepositoryKind::Repository => "Repository",
-                RepositoryKind::ClusterRepository => "ClusterRepository",
-            },
-            r.name.clone(),
-        ),
-        None => ("unknown", "unknown".to_string()),
-    };
+    let (kind, name) = pinned_repo_kind_name(pinned);
     [
         KeyValue::new("repo_kind", kind),
         KeyValue::new("repo_name", name),
@@ -2293,16 +2295,7 @@ fn waiting_for_slot_attrs(s: &Snapshot) -> Vec<KeyValue> {
         .as_ref()
         .and_then(|st| st.resolved.as_ref())
         .and_then(|r| r.repository.as_ref());
-    let (kind, repository) = match pinned {
-        Some(r) => (
-            match r.kind {
-                RepositoryKind::Repository => "Repository",
-                RepositoryKind::ClusterRepository => "ClusterRepository",
-            },
-            r.name.clone(),
-        ),
-        None => ("unknown", "unknown".to_string()),
-    };
+    let (kind, repository) = pinned_repo_kind_name(pinned);
     vec![
         KeyValue::new("repository_kind", kind),
         KeyValue::new("repository", repository),

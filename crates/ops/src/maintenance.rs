@@ -170,6 +170,7 @@ pub async fn resolve(ctx: &OpsCtx, target: &MaintenanceTarget) -> Result<Mainten
         .into_iter()
         .filter(|m| covers_repository(m, kind, repo, repo_ns))
         .collect();
+    let kind_label = kind.kind_str();
     match covering.len() {
         1 => Ok(covering.remove(0)),
         0 => Err(OpsError::NotFound {
@@ -177,17 +178,17 @@ pub async fn resolve(ctx: &OpsCtx, target: &MaintenanceTarget) -> Result<Mainten
             plural: "maintenances",
             name: if fell_back {
                 format!(
-                    "(covering {kind:?}/{repo}; listing Maintenances in all namespaces \
+                    "(covering {kind_label}/{repo}; listing Maintenances in all namespaces \
                      was forbidden, so one in another namespace may cover it)"
                 )
             } else {
-                format!("(covering {kind:?}/{repo})")
+                format!("(covering {kind_label}/{repo})")
             },
             scope: scope_suffix(Some(ns)),
             scope_flag: format!(" -n {ns}"),
         }),
         n => Err(OpsError::AmbiguousTarget {
-            what: format!("{n} Maintenance objects cover {kind:?}/{repo}"),
+            what: format!("{n} Maintenance objects cover {kind_label}/{repo}"),
             candidates: covering
                 .iter()
                 .map(|m| m.name_any())

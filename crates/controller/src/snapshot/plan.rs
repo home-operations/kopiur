@@ -558,10 +558,7 @@ pub fn mass_deletion_hold_message(
     threshold: u32,
     ack_value: &str,
 ) -> String {
-    let kind = match repo.kind {
-        RepositoryKind::Repository => "Repository",
-        RepositoryKind::ClusterRepository => "ClusterRepository",
-    };
+    let kind = repo.kind.kind_str();
     format!(
         "deletion held: {pending} pending deletions for {kind} `{}` reached the threshold of \
          {threshold}, so nothing was deleted. Fix: to approve all held deletions for the \

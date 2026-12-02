@@ -5,8 +5,6 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 use kube::core::ObjectMeta;
 use kube::{Api, ResourceExt};
 
-use kopiur_api::common::RepositoryKind;
-
 use crate::consts::PROJECTED_FROM_ANNOTATION;
 use crate::error::{Error, Result};
 
@@ -61,14 +59,6 @@ pub fn missing_creds_message(secret: &str, job_ns: &str, ctx: &CredsContext) -> 
         }
     }
     msg
-}
-
-/// The `repo_kind` string for a [`RepositoryKind`] (for [`CredsContext`] messages).
-pub fn repo_kind_str(kind: RepositoryKind) -> &'static str {
-    match kind {
-        RepositoryKind::Repository => "Repository",
-        RepositoryKind::ClusterRepository => "ClusterRepository",
-    }
 }
 
 /// The actionable message for the first credential Secret missing from the mover

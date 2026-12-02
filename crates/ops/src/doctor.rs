@@ -1534,7 +1534,7 @@ pub fn snapshot_replications(
                 if cross_ns_unlistable {
                     continue;
                 }
-                let ref_label = format!("{:?} {}", rref.kind, rref.name);
+                let ref_label = format!("{} {}", rref.kind.kind_str(), rref.name);
                 let message = match find_replication_repo(repos, rref, &ns) {
                     None => Some(format!(
                         "{field} {ref_label} does not resolve to any listed repository"

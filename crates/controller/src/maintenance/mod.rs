@@ -848,7 +848,7 @@ async fn spawn_maintenance_job(
             .credential_projection
             .as_ref()
             .is_some_and(|p| p.enabled),
-        io::repo_kind_str(maint.spec.repository.kind),
+        maint.spec.repository.kind.kind_str(),
         &maint.spec.repository.name,
     )
     .await?;
@@ -946,7 +946,7 @@ async fn spawn_maintenance_job(
                 ("Maintenance", cr_name, "spec.mover")
             }
             io::ElevationLayer::RepositoryDefaults => (
-                io::repo_kind_str(repo_ref.kind),
+                repo_ref.kind.kind_str(),
                 repo_ref.name.as_str(),
                 "spec.moverDefaults",
             ),

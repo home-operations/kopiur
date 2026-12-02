@@ -75,3 +75,21 @@ fn latest_per_policy_edge_cases() {
         ("b-ns", "p2")
     );
 }
+
+#[test]
+fn pinned_repo_kind_name_unknown_when_unpinned() {
+    use kopiur_api::common::RepositoryKind;
+    assert_eq!(
+        pinned_repo_kind_name(None),
+        ("unknown", "unknown".to_string())
+    );
+    let cluster = RepositoryRef {
+        kind: RepositoryKind::ClusterRepository,
+        name: "offsite".into(),
+        namespace: None,
+    };
+    assert_eq!(
+        pinned_repo_kind_name(Some(&cluster)),
+        ("ClusterRepository", "offsite".to_string())
+    );
+}

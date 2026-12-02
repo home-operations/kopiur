@@ -849,7 +849,7 @@ async fn resolve_srepl_creds(
         &owner,
         source,
         consumer_enabled,
-        io::repo_kind_str(repl.spec.source_ref.kind),
+        repl.spec.source_ref.kind.kind_str(),
         &repl.spec.source_ref.name,
     )
     .await?;
@@ -860,7 +860,7 @@ async fn resolve_srepl_creds(
         &owner,
         dest,
         consumer_enabled,
-        io::repo_kind_str(repl.spec.destination_ref.kind),
+        repl.spec.destination_ref.kind.kind_str(),
         &repl.spec.destination_ref.name,
     )
     .await?;
@@ -877,7 +877,7 @@ async fn resolve_srepl_creds(
     ] {
         let creds_ctx = io::CredsContext {
             secret_names: &creds.names,
-            repo_kind: io::repo_kind_str(repo_ref.kind),
+            repo_kind: repo_ref.kind.kind_str(),
             repo_name: &repo_ref.name,
             repo_secret_namespace: repo.encryption.password_secret_ref.namespace.as_deref(),
         };
@@ -1001,13 +1001,13 @@ pub fn build_snapshot_replication_work_spec(
         operation: Operation::SnapshotReplicate(SnapshotReplicateOp {
             destination: backend_to_repository_connect(&dest.backend, dest.ca_bundle_pem.clone()),
             destination_repository: ReplicationRepositoryRef {
-                kind: io::repo_kind_str(repl.spec.destination_ref.kind).to_string(),
+                kind: repl.spec.destination_ref.kind.kind_str().to_string(),
                 name: repl.spec.destination_ref.name.clone(),
                 namespace: dest.repo_namespace.clone(),
                 uid: dest.owner_ref.uid.clone(),
             },
             source_repository: ReplicationSourceRef {
-                kind: io::repo_kind_str(repl.spec.source_ref.kind).to_string(),
+                kind: repl.spec.source_ref.kind.kind_str().to_string(),
                 name: repl.spec.source_ref.name.clone(),
                 namespace: source.repo_namespace.clone(),
             },

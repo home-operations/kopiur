@@ -333,7 +333,7 @@ async fn spawn_replication_job(
         // RepositoryReplication has no credentialProjection of its own; the source
         // repo's Secret must co-reside (the CR lives in the source's namespace).
         false,
-        io::repo_kind_str(repl.spec.source_ref.kind),
+        repl.spec.source_ref.kind.kind_str(),
         &repl.spec.source_ref.name,
     )
     .await?;

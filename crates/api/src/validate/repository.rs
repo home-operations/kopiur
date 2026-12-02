@@ -1372,10 +1372,7 @@ pub fn validate_snapshot_replication(spec: &SnapshotReplicationSpec) -> Vec<Vali
         && spec.source_ref.namespace == spec.destination_ref.namespace
     {
         errs.push(ValidationError::SnapshotReplicationSelfTarget {
-            kind: match spec.source_ref.kind {
-                RepositoryKind::Repository => "Repository".to_string(),
-                RepositoryKind::ClusterRepository => "ClusterRepository".to_string(),
-            },
+            kind: spec.source_ref.kind.kind_str().to_string(),
             name: spec.source_ref.name.clone(),
         });
     }

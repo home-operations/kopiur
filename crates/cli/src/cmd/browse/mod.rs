@@ -649,10 +649,7 @@ pub async fn session_end(ctx: &KubeCtx, args: &SessionEndArgs) -> Result<CmdOutp
         }
         None => Ok(CmdOutput::ok(format!(
             "no browse session open for {} {repo_name} in namespace {ns}; nothing to end\n",
-            match kind {
-                kopiur_api::common::RepositoryKind::Repository => "Repository",
-                kopiur_api::common::RepositoryKind::ClusterRepository => "ClusterRepository",
-            }
+            kind.kind_str()
         ))),
     }
 }
