@@ -4,16 +4,14 @@ import type { RepositorySummary } from "../api/types";
 import { EMPTY_CELL } from "../util/format";
 import {
   accessLabel,
-  actionNamespace,
   catalogCoverageNote,
   filterByHealth,
-  isClusterScoped,
   isHealthKey,
-  repositoryPatchCapability,
   repositoryPhaseLabel,
+  repositorySuspendKind,
   repositoryVerdict,
-  suspendKindToken,
 } from "./repository";
+import { suspendable, suspendReviewNamespace } from "./actions/suspendable";
 
 function summary(over: Partial<RepositorySummary> = {}): RepositorySummary {
   return {
@@ -95,11 +93,11 @@ describe("accessLabel", () => {
   });
 });
 
-describe("suspendKindToken", () => {
-  it("is the row's own kindPath, never a mapping table", () => {
-    expect(suspendKindToken(summary())).toBe("repository");
+describe("repositorySuspendKind", () => {
+  it("is the row's own kindPath, never a mapping from the display kind", () => {
+    expect(repositorySuspendKind(summary())).toBe("repository");
     expect(
-      suspendKindToken(summary({ kind: "ClusterRepository", kindPath: "cluster-repository" })),
+      repositorySuspendKind(summary({ kind: "ClusterRepository", kindPath: "cluster-repository" })),
     ).toBe("cluster-repository");
   });
 });
@@ -112,22 +110,24 @@ describe("the cluster-scoped split", () => {
   });
 
   it("decides scope from the one field that also builds the URL and the body", () => {
-    expect(isClusterScoped(summary())).toBe(false);
-    expect(isClusterScoped(cluster)).toBe(true);
+    expect(suspendable(repositorySuspendKind(summary())).namespaced).toBe(true);
+    expect(suspendable(repositorySuspendKind(cluster)).namespaced).toBe(false);
   });
 
   it("judges a ClusterRepository against the cluster-scoped review, never a namespaced one", () => {
-    expect(repositoryPatchCapability(summary())).toBe("patchRepositories");
-    expect(repositoryPatchCapability(cluster)).toBe("patchClusterRepositories");
+    expect(suspendable(repositorySuspendKind(summary())).capability).toBe("patchRepositories");
+    expect(suspendable(repositorySuspendKind(cluster)).capability).toBe("patchClusterRepositories");
   });
 
-  it("sends no namespace for a ClusterRepository, which the handler would drop anyway", () => {
-    expect(actionNamespace(summary())).toBe("media");
-    expect(actionNamespace(cluster)).toBeUndefined();
+  it("asks a ClusterRepository's review about no namespace, whatever is passed", () => {
+    expect(suspendReviewNamespace(repositorySuspendKind(summary()), "media")).toBe("media");
+    expect(suspendReviewNamespace(repositorySuspendKind(cluster), "media")).toBeUndefined();
   });
 
-  it("never sends an empty namespace, which the handler answers 400 for", () => {
-    expect(actionNamespace(summary({ namespace: "" }))).toBeUndefined();
+  it("does not mistake the display kind for the routing token", () => {
+    // A row whose display kind reads cluster-scoped but whose kindPath does
+    // not is still a Repository: kindPath alone decides.
+    expect(repositorySuspendKind(summary({ kind: "ClusterRepository" }))).toBe("repository");
   });
 });
 

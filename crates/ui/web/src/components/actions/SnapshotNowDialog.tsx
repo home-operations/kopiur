@@ -7,6 +7,7 @@ import { useCapabilityReason } from "../useCapabilityReason";
 import { repositoryName } from "../policy";
 import { PickerField } from "../PickerField";
 import { ActionPanel } from "./ActionPanel";
+import { Field, type PinAnswer, PinChoice } from "./fields";
 
 /**
  * Take a snapshot now, under an existing `SnapshotPolicy`.
@@ -47,17 +48,21 @@ export interface SnapshotNowDialogProps {
    * than one, because that is exactly when the fan-out can be narrowed.
    */
   repositories?: readonly string[] | undefined;
+  /**
+   * Refuse the trigger for a reason of the caller's — a snapshot row that
+   * names no policy, say. Wins over the capability refusal: it is the one the
+   * reader can act on.
+   */
+  disabledReason?: string | undefined;
   open?: boolean | undefined;
   onOpenChange?: ((open: boolean) => void) | undefined;
 }
-
-/** The pin question's three states: unanswered, and the two answers. */
-type PinChoice = "" | "prune" | "pin";
 
 export function SnapshotNowDialog({
   namespace,
   policy,
   repositories = [],
+  disabledReason,
   open,
   onOpenChange,
 }: SnapshotNowDialogProps) {
@@ -65,7 +70,7 @@ export function SnapshotNowDialog({
   const snapshotNow = useSnapshotNow();
   const reason = useCapabilityReason(namespace, "createSnapshots");
 
-  const [pin, setPin] = useState<PinChoice>("");
+  const [pin, setPin] = useState<PinAnswer>("");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [repository, setRepository] = useState("");
@@ -87,7 +92,7 @@ export function SnapshotNowDialog({
     <ActionPanel
       label="Snapshot now"
       icon={Camera}
-      disabledReason={reason}
+      disabledReason={disabledReason ?? reason}
       confirmLabel="Take the snapshot"
       blockedReason={
         pin === ""
@@ -108,38 +113,7 @@ export function SnapshotNowDialog({
         has finished.
       </p>
 
-      <fieldset className="action__choice">
-        <legend>Retention</legend>
-        <label htmlFor={`${fieldId}-prune`}>
-          <input
-            type="radio"
-            id={`${fieldId}-prune`}
-            name={`${fieldId}-pin`}
-            value="prune"
-            checked={pin === "prune"}
-            onChange={() => {
-              setPin("prune");
-            }}
-          />
-          <span>Prune it under the policy&apos;s retention, like any other snapshot.</span>
-        </label>
-        <label htmlFor={`${fieldId}-pin`}>
-          <input
-            type="radio"
-            id={`${fieldId}-pin`}
-            name={`${fieldId}-pin`}
-            value="pin"
-            checked={pin === "pin"}
-            onChange={() => {
-              setPin("pin");
-            }}
-          />
-          <span>
-            Pin it — <strong>permanently</strong> exempt from GFS pruning. It stays in the
-            repository until someone deletes it by hand.
-          </span>
-        </label>
-      </fieldset>
+      <PinChoice value={pin} onChange={setPin} idBase={fieldId} />
 
       {multi ? (
         <PickerField
@@ -153,31 +127,20 @@ export function SnapshotNowDialog({
         />
       ) : null}
 
-      <div className="controls__field">
-        <label htmlFor={`${fieldId}-name`}>Name (optional)</label>
-        <input
-          id={`${fieldId}-name`}
-          className="controls__input"
-          value={name}
-          placeholder="the server generates one"
-          onChange={(event) => {
-            setName(event.target.value);
-          }}
-        />
-      </div>
-
-      <div className="controls__field">
-        <label htmlFor={`${fieldId}-why`}>Description (optional)</label>
-        <input
-          id={`${fieldId}-why`}
-          className="controls__input"
-          value={description}
-          placeholder="why you took it"
-          onChange={(event) => {
-            setDescription(event.target.value);
-          }}
-        />
-      </div>
+      <Field
+        id={`${fieldId}-name`}
+        label="Name (optional)"
+        value={name}
+        set={setName}
+        placeholder="the server generates one"
+      />
+      <Field
+        id={`${fieldId}-why`}
+        label="Description (optional)"
+        value={description}
+        set={setDescription}
+        placeholder="why you took it"
+      />
     </ActionPanel>
   );
 }

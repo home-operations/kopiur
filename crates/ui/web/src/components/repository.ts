@@ -106,18 +106,6 @@ export function accessLabel(summary: RepositorySummary): string {
   return summary.serverBacked ? "Repository server" : "Direct to backend";
 }
 
-/**
- * The token `SuspendBody.kind` and `ScanCatalogBody.kind` take.
- *
- * Both action handlers parse with `RepositoryKindPath::parse`
- * (`crates/ui/src/actions/mod.rs`), the same parser the `{kind}` path routes
- * use — so the row's own `kindPath` is accepted verbatim and no spelling is
- * invented here.
- */
-export function suspendKindToken(summary: RepositorySummary): string {
-  return summary.kindPath;
-}
-
 /** The rows whose lamp is `health`; every row when no lamp is asked for. */
 export function filterByHealth(
   rows: readonly RepositorySummary[],
@@ -130,45 +118,20 @@ export function filterByHealth(
 }
 
 /**
- * Whether this row addresses the cluster-scoped CRD.
+ * The token `SuspendBody.kind` and `ScanCatalogBody.kind` take for this row,
+ * as the closed union `SuspendToggle` and `suspendable` key on.
  *
- * Keyed on `kindPath` — the server's own canonical routing token, and the
- * exact string the action bodies send as `kind` — rather than on the display
- * `kind` or on the absence of a namespace. One field decides the segment, the
- * body and the capability, so the three cannot disagree.
+ * Keyed on `kindPath` — the server's own canonical routing token, which both
+ * action handlers parse with `RepositoryKindPath::parse`
+ * (`crates/ui/src/actions/mod.rs`) — rather than on the display `kind` or on
+ * the absence of a namespace. One field decides the segment, the body, the
+ * capability and the review namespace (via `suspendable`), so they cannot
+ * disagree.
  */
-export function isClusterScoped(summary: RepositorySummary): boolean {
-  return summary.kindPath === "cluster-repository";
-}
-
-/**
- * The `/me` flag that decides whether suspend and scan-catalog are offered.
- *
- * `patchClusterRepositories` is reviewed cluster-scoped whatever namespace is
- * asked about, because `ClusterRepository` is a cluster-scoped resource — so a
- * `ClusterRepository`'s controls must be judged with no namespace at all
- * (addenda item 17).
- */
-export function repositoryPatchCapability(
+export function repositorySuspendKind(
   summary: RepositorySummary,
-): "patchRepositories" | "patchClusterRepositories" {
-  return isClusterScoped(summary) ? "patchClusterRepositories" : "patchRepositories";
-}
-
-/**
- * The namespace an action body carries for this repository: its own, or none
- * for a `ClusterRepository` — which the handler would drop anyway
- * (`action_namespace` in `crates/ui/src/actions/mod.rs`), and which an empty
- * string would turn into a 400.
- */
-export function actionNamespace(summary: RepositorySummary): string | undefined {
-  if (isClusterScoped(summary)) {
-    return undefined;
-  }
-  const namespace = summary.namespace;
-  return namespace !== null && namespace !== undefined && namespace.length > 0
-    ? namespace
-    : undefined;
+): "repository" | "cluster-repository" {
+  return summary.kindPath === "cluster-repository" ? "cluster-repository" : "repository";
 }
 
 /** A lamp and the one sentence beside it. */

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -135,12 +135,17 @@ describe("Snapshot drawer", () => {
     const prune = within(bar).getByRole("radio", { name: /Prune it/ });
     expect(pin).not.toBeChecked();
     expect(prune).not.toBeChecked();
-    const confirm = within(bar).getByRole("button", { name: "Take a snapshot" });
+    const confirm = within(bar).getByRole("button", { name: "Take the snapshot" });
     expect(confirm).toHaveAttribute("aria-disabled", "true");
-    expect(confirm).toHaveAccessibleDescription("Choose whether to pin it first.");
-    expect(within(bar).getByRole("dialog", { name: "Snapshot now" })).toHaveTextContent(
-      /permanent: retention never removes a pinned snapshot/,
-    );
+    expect(confirm).toHaveAccessibleDescription(/Pinning is permanent, so choose it explicitly/);
+    // Unanswered is "blocked", not "refused": the reader may, but has not chosen.
+    const reasonId = confirm.getAttribute("aria-describedby") ?? "";
+    expect(document.getElementById(reasonId)).toHaveAttribute("data-kind-of-reason", "blocked");
+    const question = within(bar).getByRole("dialog", { name: "Snapshot now" });
+    expect(question).toHaveTextContent(/permanently exempt from GFS pruning/);
+    expect(question).toHaveTextContent("spec.pin: true");
+    // Pinning keeps data; it is not styled as the destructive answer.
+    expect(question.querySelector("[data-danger]")).toBeNull();
     await user.click(prune);
     expect(confirm).not.toHaveAttribute("aria-disabled");
   });
@@ -158,7 +163,7 @@ describe("Snapshot drawer", () => {
     const bar = await foot();
     await user.click(await within(bar).findByRole("button", { name: /Snapshot now/ }));
     await user.click(within(bar).getByRole("radio", { name: /Pin it/ }));
-    await user.click(within(bar).getByRole("button", { name: "Take a pinned snapshot" }));
+    await user.click(within(bar).getByRole("button", { name: "Take the snapshot" }));
     await waitFor(() => {
       expect(snapshotNowBody()).not.toBeUndefined();
     });
@@ -168,6 +173,8 @@ describe("Snapshot drawer", () => {
       tags: [],
       pin: true,
     });
+    // A row carries no repositories, so the full fan-out runs: no restriction.
+    expect(snapshotNowBody()).not.toHaveProperty("repository");
   });
 
   it("keeps a forbidden action visible, disabled and explained", async () => {
@@ -192,6 +199,45 @@ describe("Snapshot drawer", () => {
     expect(button).toHaveAttribute(
       "data-reason",
       expect.stringContaining("names no SnapshotPolicy"),
+    );
+  });
+
+  it("snapshot delete confirmation says an absent breaker note is not evidence", async () => {
+    mockApi({ [PATH]: jsonResponse(detail()) });
+    mountApp(OPEN);
+    const user = userEvent.setup();
+    const bar = await foot();
+    await user.click(await within(bar).findByRole("button", { name: /^Delete/ }));
+    const confirm = within(bar).getByRole("dialog", { name: "Delete" });
+    expect(confirm).toHaveTextContent("check the snapshot's conditions");
+    expect(confirm).not.toHaveTextContent("the answer says so");
+  });
+
+  it("snapshot delete confirmation warns a pin does not stop deletion", async () => {
+    const pinSentence = "A pin stops pruning, not this deletion.";
+    mockApi({ [PATH]: jsonResponse(detail({ row: row({ pinned: true }) })) });
+    mountApp(OPEN);
+    const user = userEvent.setup();
+    let bar = await foot();
+    await user.click(await within(bar).findByRole("button", { name: /^Delete/ }));
+    expect(within(bar).getByRole("dialog", { name: "Delete" })).toHaveTextContent(pinSentence);
+    cleanup();
+
+    mockApi({ [PATH]: jsonResponse(detail({ row: row({ pinned: false }) })) });
+    mountApp(OPEN);
+    bar = await foot();
+    await user.click(await within(bar).findByRole("button", { name: /^Delete/ }));
+    expect(within(bar).getByRole("dialog", { name: "Delete" })).not.toHaveTextContent(pinSentence);
+  });
+
+  it("snapshot delete confirm is danger variant", async () => {
+    mockApi({ [PATH]: jsonResponse(detail()) });
+    mountApp(OPEN);
+    const user = userEvent.setup();
+    const bar = await foot();
+    await user.click(await within(bar).findByRole("button", { name: /^Delete/ }));
+    expect(within(bar).getByRole("button", { name: "Request deletion" })).toHaveClass(
+      "button--danger",
     );
   });
 });

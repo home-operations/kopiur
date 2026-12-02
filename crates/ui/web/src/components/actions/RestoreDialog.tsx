@@ -1,5 +1,5 @@
 import { ArchiveRestore } from "lucide-react";
-import { type ReactNode, useId, useState } from "react";
+import { useId, useState } from "react";
 
 import { useCreateRestore } from "../../api/hooks";
 import type {
@@ -13,6 +13,7 @@ import { PickerField } from "../PickerField";
 import { NamespaceField } from "../ResourceFields";
 import { useCapabilityReason } from "../useCapabilityReason";
 import { ActionPanel } from "./ActionPanel";
+import { Field, Radio } from "./fields";
 
 /**
  * Create a `Restore`: every source the wire type allows, every target it
@@ -589,59 +590,4 @@ function blockedReason(
     return "A repository kind was chosen but not named. Name it, or pick “Infer it from the source”.";
   }
   return undefined;
-}
-
-/** One labelled text input, at the console's control size. */
-function Field({
-  id,
-  label,
-  value,
-  set,
-  placeholder,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  set: (value: string) => void;
-  placeholder?: string | undefined;
-}) {
-  return (
-    <div className="controls__field">
-      <label htmlFor={id}>{label}</label>
-      <input
-        id={id}
-        className="controls__input"
-        value={value}
-        placeholder={placeholder}
-        onChange={(event) => {
-          set(event.target.value);
-        }}
-      />
-    </div>
-  );
-}
-
-/** One radio in an `action__choice` group, with its consequence beside it. */
-function Radio({
-  id,
-  group,
-  checked,
-  onPick,
-  danger = false,
-  children,
-}: {
-  id: string;
-  group: string;
-  checked: boolean;
-  onPick: () => void;
-  /** The answer that destroys data: set off by the failed lamp's rule. */
-  danger?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <label htmlFor={id} data-danger={danger ? "true" : undefined}>
-      <input type="radio" id={id} name={group} checked={checked} onChange={onPick} />
-      <span>{children}</span>
-    </label>
-  );
 }

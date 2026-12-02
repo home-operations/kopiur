@@ -142,8 +142,9 @@ describe("Repository drawer", () => {
     await user.click(await within(bar).findByRole("button", { name: /Suspend/ }));
     // The confirmation says what suspending does before it is done.
     const confirm = within(bar).getByRole("dialog", { name: "Suspend" });
-    expect(confirm).toHaveTextContent("No new backups run here");
-    await user.click(within(confirm).getByRole("button", { name: "Suspend this repository" }));
+    expect(confirm).toHaveTextContent("spec.suspend");
+    expect(confirm).toHaveTextContent("restores");
+    await user.click(within(confirm).getByRole("button", { name: "Suspend nas" }));
 
     expect(await within(await notifications()).findByText(/is now suspended/)).toBeInTheDocument();
     expect(sentBody("/api/v1/actions/suspend")).toEqual({
@@ -199,7 +200,7 @@ describe("Repository drawer", () => {
     const user = userEvent.setup();
     const bar = await foot();
     await user.click(await within(bar).findByRole("button", { name: /Suspend/ }));
-    await user.click(within(bar).getByRole("button", { name: "Suspend this repository" }));
+    await user.click(within(bar).getByRole("button", { name: "Suspend nas" }));
     const alerts = await screen.findAllByRole("alert");
     expect(alerts.map((a) => a.textContent).join(" ")).toContain("Suspending was refused.");
   });
