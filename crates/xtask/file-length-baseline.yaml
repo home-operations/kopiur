@@ -82,10 +82,6 @@ files:
   crates/ui/src/browse/mod.rs: 1253
   crates/ui/src/cache/authz.rs: 579
   crates/ui/src/config.rs: 1263
-  crates/ui/web/src/api/hooks.ts: 738
-  crates/ui/web/src/components/actions/RestoreDialog.tsx: 593
-  crates/ui/web/src/routes/browse.tsx: 501
-  crates/ui/web/src/styles.css: 4922
   crates/webhook/src/handlers.rs: 1527
   crates/xtask/src/docs.rs: 556
   crates/xtask/src/phases.rs: 1303
