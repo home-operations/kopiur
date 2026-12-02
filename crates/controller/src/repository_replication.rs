@@ -31,7 +31,7 @@ use crate::consts::{
 use crate::context::Context;
 use crate::error::{Error, Result, error_policy_for};
 use crate::io::{self, ResolvedRepository};
-use crate::jobs::{self, JobLimits, MoverJobInputs, VolumeMountSpec};
+use crate::jobs::{self, JobLimits, MoverJobInputs};
 use crate::metrics::{ReplicationKind, ReplicationRunTrigger};
 use crate::naming::suffixed_job_name;
 use crate::replication_run::{
@@ -254,23 +254,19 @@ async fn spawn_replication_job(
 
     // Source filesystem repos need the repo volume mounted; object stores reach the
     // backend over the network.
-    let repo_volume =
-        io::filesystem_repo_mount_source(&repo.backend).map(|source| VolumeMountSpec {
-            source,
-            mount_path: io::filesystem_repo_path(&repo.backend).unwrap_or_default(),
-            read_only: false,
-        });
+    let repo_volume = io::filesystem_repo_volume(
+        &repo.backend,
+        kopiur_mover::workspec::RepositoryAccess::ReadWrite,
+    );
     // A filesystem DESTINATION needs its volume mounted too — `kopia repository
     // sync-to` writes the mirror into it. Carried in the `source_volume` slot (the Job
     // builder just turns it into a pod volume/mount at the destination's path, which
     // the webhook guarantees differs from the source repo's path, so the two mounts
     // never collide). Object-store destinations reach the backend over the network.
-    let dest_volume =
-        io::filesystem_repo_mount_source(&repl.spec.destination).map(|source| VolumeMountSpec {
-            source,
-            mount_path: io::filesystem_repo_path(&repl.spec.destination).unwrap_or_default(),
-            read_only: false,
-        });
+    let dest_volume = io::filesystem_repo_volume(
+        &repl.spec.destination,
+        kopiur_mover::workspec::RepositoryAccess::ReadWrite,
+    );
     let owner = io::owner_ref_for(repl, "RepositoryReplication")?;
 
     // Defensive re-checks of the admission rules (one validator, two callers):

@@ -23,10 +23,8 @@ use kopiur_api::consts::{
 };
 use kopiur_api::naming::fnv1a;
 use kopiur_kopia::SessionCmd;
-use kopiur_mover::jobs::{self, JobLimits, MoverJobInputs, VolumeMountSpec};
-use kopiur_mover::repo_meta::{
-    backend_to_repository_connect, filesystem_repo_mount_source, filesystem_repo_path,
-};
+use kopiur_mover::jobs::{self, JobLimits, MoverJobInputs};
+use kopiur_mover::repo_meta::{backend_to_repository_connect, filesystem_repo_volume};
 use kopiur_mover::workspec::{
     BrowseSessionOp, MoverWorkSpec, Operation, ResolvedIdentity, TargetRef,
 };
@@ -529,16 +527,10 @@ async fn create_session_job(
 
     // The repository volume (filesystem backends) is mounted READ-ONLY — the
     // kopia connect is already read-only; this makes the mount match.
+    // Derived from the access the mover connects with (see `RepositoryAccess`),
+    // so the two cannot drift.
     let repo_volume =
-        filesystem_repo_mount_source(&target.repo.backend).map(|source| VolumeMountSpec {
-            source,
-            mount_path: filesystem_repo_path(&target.repo.backend)
-                .expect("a backend with a repo volume has a repo path"),
-            // Derived from the access the mover connects with (see
-            // `RepositoryAccess`), so the two cannot drift.
-            read_only: kopiur_mover::workspec::BrowseSessionOp::REPOSITORY_ACCESS
-                .mounts_read_only(),
-        });
+        filesystem_repo_volume(&target.repo.backend, BrowseSessionOp::REPOSITORY_ACCESS);
 
     // Workload identity: the session pod must run as the backend's federated
     // ServiceAccount (and, for Azure, carry the webhook opt-in label) — there

@@ -236,12 +236,10 @@ pub(super) fn build_backup_run(
         throttle: crate::io::throttle_spec(repo.mover_defaults.as_ref()),
     };
 
-    let repo_volume =
-        io::filesystem_repo_mount_source(&repo.backend).map(|source| VolumeMountSpec {
-            source,
-            mount_path: io::filesystem_repo_path(&repo.backend).unwrap_or_default(),
-            read_only: false,
-        });
+    let repo_volume = io::filesystem_repo_volume(
+        &repo.backend,
+        kopiur_mover::workspec::RepositoryAccess::ReadWrite,
+    );
 
     Ok((work_spec, source_volume, repo_volume, creds_secrets))
 }

@@ -38,9 +38,7 @@ use crate::consts::{
 use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::io::{self, ResolvedRepository};
-use crate::jobs::{
-    self, CacheVolume, DEEP_SCRATCH_PATH, JobLimits, MoverJobInputs, VolumeMountSpec,
-};
+use crate::jobs::{self, CacheVolume, DEEP_SCRATCH_PATH, JobLimits, MoverJobInputs};
 use crate::naming::{short_hash, suffixed_job_name};
 use crate::snapshot::{backend_to_repository_connect, job_terminal_state};
 use crate::snapshot_schedule::{
@@ -950,12 +948,10 @@ async fn spawn_verify_job(
 
     // Filesystem repos need the repo volume mounted; object stores reach the backend
     // over the network. Mounted read-write (verify reads, deep restore writes scratch).
-    let repo_volume =
-        io::filesystem_repo_mount_source(&repo.backend).map(|source| VolumeMountSpec {
-            source,
-            mount_path: io::filesystem_repo_path(&repo.backend).unwrap_or_default(),
-            read_only: false,
-        });
+    let repo_volume = io::filesystem_repo_volume(
+        &repo.backend,
+        kopiur_mover::workspec::RepositoryAccess::ReadWrite,
+    );
     let owner = io::owner_ref_for(config, "SnapshotPolicy")?;
 
     let mover_identity = crate::snapshot::repo_job_identity(ctx, site, namespace, repo).await?;

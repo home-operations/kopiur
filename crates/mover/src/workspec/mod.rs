@@ -773,10 +773,10 @@ pub fn restore_scope(op: &RestoreOp) -> RestoreScope<'_> {
 ///
 /// The other direction is harmless — a writable mount under a `--readonly`
 /// connect (a `mode: ReadOnly` repository's bootstrap) never makes kopia write.
-/// So a read-only mount is derived FROM the access ([`Self::mounts_read_only`])
-/// at every site that mounts read-only, never written as a literal; the
-/// controller's `read_only_repository_mounts_derive_from_an_access` ratchet
-/// enforces that.
+/// So a read-only mount is derived FROM the access ([`Self::mounts_read_only`]):
+/// every repository volume is built by [`crate::repo_meta::filesystem_repo_volume`],
+/// which takes the access, never a literal; the controller's
+/// `repository_volumes_are_built_only_by_the_access_typed_helper` guard enforces that.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepositoryAccess {
     /// Connect read-write; the repository's volume must be mounted writable.

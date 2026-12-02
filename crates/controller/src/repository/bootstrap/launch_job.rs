@@ -184,11 +184,7 @@ pub(crate) async fn launch_job<R: RepoObject>(
     // A filesystem backend mounts its repo volume (PVC / inline NFS) read-write so
     // the mover can create/connect the repository; object stores mount nothing.
     let repo_volume =
-        io::filesystem_repo_mount_source(backend).map(|source| jobs::VolumeMountSpec {
-            source,
-            mount_path: io::filesystem_repo_path(backend).unwrap_or_default(),
-            read_only: false,
-        });
+        io::filesystem_repo_volume(backend, kopiur_mover::workspec::RepositoryAccess::ReadWrite);
     // The bootstrap (connect/create) Job has no recipe `mover`, but inherits the
     // repository's `moverDefaults` — the bootstrap-gap fix (ADR-0004 §1): a
     // filesystem repo on a non-65532-owned directory becomes bootstrappable by

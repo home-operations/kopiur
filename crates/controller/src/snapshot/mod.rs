@@ -4606,12 +4606,10 @@ async fn build_batch_job(
     let mut uids: Vec<&str> = members.iter().map(|m| m.uid.as_str()).collect();
     uids.sort_unstable();
     let annotations = BTreeMap::from([(DELETE_MEMBERS_ANNOTATION.to_string(), uids.join(","))]);
-    let repo_volume =
-        io::filesystem_repo_mount_source(&repo.backend).map(|source| VolumeMountSpec {
-            source,
-            mount_path: io::filesystem_repo_path(&repo.backend).unwrap_or_default(),
-            read_only: false,
-        });
+    let repo_volume = io::filesystem_repo_volume(
+        &repo.backend,
+        kopiur_mover::workspec::RepositoryAccess::ReadWrite,
+    );
     // Inherit the repository's moverDefaults (security context, placement) so the
     // batch can reach a filesystem/NFS repo on a non-65532-owned directory.
     let resolved_mover = kopiur_api::common::resolve_mover(
@@ -4839,12 +4837,10 @@ async fn reconcile_pin(
         crate::consts::PIN_TARGET_ANNOTATION.to_string(),
         pin_target.to_string(),
     )]);
-    let repo_volume =
-        io::filesystem_repo_mount_source(&repo.backend).map(|source| VolumeMountSpec {
-            source,
-            mount_path: io::filesystem_repo_path(&repo.backend).unwrap_or_default(),
-            read_only: false,
-        });
+    let repo_volume = io::filesystem_repo_volume(
+        &repo.backend,
+        kopiur_mover::workspec::RepositoryAccess::ReadWrite,
+    );
     let resolved_mover = kopiur_api::common::resolve_mover(
         repo.mover_defaults.as_ref(),
         None,

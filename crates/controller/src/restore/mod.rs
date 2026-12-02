@@ -7085,11 +7085,7 @@ pub(super) fn restore_repo_volume(
     operation: &kopiur_mover::workspec::Operation,
     backend: &kopiur_api::backend::Backend,
 ) -> Option<VolumeMountSpec> {
-    io::filesystem_repo_mount_source(backend).map(|source| VolumeMountSpec {
-        source,
-        mount_path: io::filesystem_repo_path(backend).unwrap_or_default(),
-        read_only: operation.repository_access().mounts_read_only(),
-    })
+    io::filesystem_repo_volume(backend, operation.repository_access())
 }
 
 /// The `Restore` CRD's kopia restore behavior knobs (ADR §4.6, M2 flag sweep),

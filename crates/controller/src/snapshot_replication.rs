@@ -50,7 +50,7 @@ use crate::consts::{
 use crate::context::Context;
 use crate::error::{Error, Result, error_policy_for};
 use crate::io::{self, ResolvedRepository};
-use crate::jobs::{self, JobLimits, MoverJobInputs, VolumeMountSpec};
+use crate::jobs::{self, JobLimits, MoverJobInputs};
 use crate::metrics::{ReplicationKind, ReplicationRunTrigger};
 use crate::naming::suffixed_job_name;
 use crate::replication_run::{
@@ -735,16 +735,13 @@ async fn spawn_snapshot_replication_job(
     // A filesystem SOURCE repo needs its volume mounted — READ-ONLY: a
     // replication never writes to its source (migrate opens it read-only; the
     // persisted config/credentials live on the cache emptyDir, not the repo).
-    let repo_volume =
-        io::filesystem_repo_mount_source(&source.backend).map(|mount_source| VolumeMountSpec {
-            source: mount_source,
-            mount_path: io::filesystem_repo_path(&source.backend).unwrap_or_default(),
-            // Derived from the access the mover CONNECTS the source with, never
-            // a literal: a read-only mount under a read-write connect fails reads
-            // once kopia auto-compacts manifests (see `RepositoryAccess`).
-            read_only: kopiur_mover::workspec::SnapshotReplicateOp::SOURCE_ACCESS
-                .mounts_read_only(),
-        });
+    // Derived from the access the mover CONNECTS the source with, never a
+    // literal: a read-only mount under a read-write connect fails reads once
+    // kopia auto-compacts manifests (see `RepositoryAccess`).
+    let repo_volume = io::filesystem_repo_volume(
+        &source.backend,
+        kopiur_mover::workspec::SnapshotReplicateOp::SOURCE_ACCESS,
+    );
     // A filesystem DESTINATION needs its volume mounted read-write — `kopia
     // snapshot migrate` writes the copies into it. Carried in the
     // `source_volume` slot (the Job builder just turns it into a pod
@@ -752,12 +749,10 @@ async fn spawn_snapshot_replication_job(
     // webhook deny + the spawn-time backstop above — keeps the two paths
     // distinct, so the mounts never fight). Object-store destinations reach
     // the backend over the network.
-    let dest_volume =
-        io::filesystem_repo_mount_source(&dest.backend).map(|mount_source| VolumeMountSpec {
-            source: mount_source,
-            mount_path: io::filesystem_repo_path(&dest.backend).unwrap_or_default(),
-            read_only: false,
-        });
+    let dest_volume = io::filesystem_repo_volume(
+        &dest.backend,
+        kopiur_mover::workspec::RepositoryAccess::ReadWrite,
+    );
     let owner = io::owner_ref_for(repl, "SnapshotReplication")?;
 
     let resolved_mover = kopiur_api::common::resolve_mover(

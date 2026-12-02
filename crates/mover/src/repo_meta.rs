@@ -13,8 +13,8 @@
 
 use kopiur_api::backend::{Backend, RepoVolume};
 
-use crate::jobs::MountSource;
-use crate::workspec::RepositoryConnect;
+use crate::jobs::{MountSource, VolumeMountSpec};
+use crate::workspec::{RepositoryAccess, RepositoryConnect};
 
 /// The filesystem repo path for a `Filesystem` backend, or `None` for object
 /// stores. Used to decide whether to mount a repo PVC and run kopia in-process.
@@ -39,6 +39,36 @@ pub fn filesystem_repo_mount_source(backend: &Backend) -> Option<MountSource> {
                 path: n.path.clone(),
             },
         }),
+        _ => None,
+    }
+}
+
+/// The repository volume a mover Job mounts for a `Filesystem` backend with a
+/// PVC/NFS source — [`filesystem_repo_mount_source`] mounted at
+/// [`filesystem_repo_path`] — or `None` for object stores and bare-path repos.
+///
+/// THE one place a repository volume is built. Its `readOnly` is derived from
+/// the `access` the mover CONNECTS that repository with
+/// ([`RepositoryAccess::mounts_read_only`]), so the mount and the connect cannot
+/// drift apart: a read-only mount under a read-write connect fails every read
+/// once kopia auto-compacts the repository's manifests (the populator-fanout
+/// flake; see [`RepositoryAccess`]). A site that writes passes
+/// [`RepositoryAccess::ReadWrite`]; a read-only-capable site passes its op's
+/// access (`Operation::repository_access`, `SnapshotReplicateOp::SOURCE_ACCESS`,
+/// `SeedOpSpec::SOURCE_ACCESS`, `BrowseSessionOp::REPOSITORY_ACCESS`). There is
+/// no way to spell a literal `read_only: true` here.
+pub fn filesystem_repo_volume(
+    backend: &Backend,
+    access: RepositoryAccess,
+) -> Option<VolumeMountSpec> {
+    match backend {
+        Backend::Filesystem(f) => {
+            filesystem_repo_mount_source(backend).map(|source| VolumeMountSpec {
+                source,
+                mount_path: f.path.clone(),
+                read_only: access.mounts_read_only(),
+            })
+        }
         _ => None,
     }
 }

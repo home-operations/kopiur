@@ -30,6 +30,7 @@ use kopiur_mover::bootstrap::SeedOutcome;
 use kopiur_mover::jobs::VolumeMountSpec;
 use kopiur_mover::repo_meta::{
     backend_to_repository_connect, filesystem_repo_mount_source, filesystem_repo_path,
+    filesystem_repo_volume,
 };
 use kopiur_mover::workspec::{
     SeedConnectSource, SeedMigrateSpec, SeedOpSpec, SeedRepositoryConnect, SeedSyncSpec,
@@ -1027,13 +1028,9 @@ async fn arm_migrate_seed(
 /// Read-only because seeding never writes to the source, in either mode —
 /// `sync-to` pushes FROM the connected source, and `snapshot migrate` reads it.
 fn seed_source_volume(backend: &Backend) -> Option<VolumeMountSpec> {
-    filesystem_repo_mount_source(backend).map(|source| VolumeMountSpec {
-        source,
-        mount_path: filesystem_repo_path(backend).unwrap_or_default(),
-        // Derived from the access the mover connects the seed source with, never
-        // a literal (see `RepositoryAccess`).
-        read_only: kopiur_mover::workspec::SeedOpSpec::SOURCE_ACCESS.mounts_read_only(),
-    })
+    // Derived from the access the mover connects the seed source with, never
+    // a literal (see `RepositoryAccess`).
+    filesystem_repo_volume(backend, SeedOpSpec::SOURCE_ACCESS)
 }
 
 /// **Pure.** The `KOPIUR_SEED_KOPIA_PASSWORD` Job env var: a

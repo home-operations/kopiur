@@ -173,3 +173,48 @@ fn every_backend_maps_to_a_repository_connect() {
         assert_eq!(spec.kind_str(), want, "backend {}", backend.kind_str());
     }
 }
+
+#[test]
+fn filesystem_repo_volume_read_only_follows_access() {
+    use crate::workspec::RepositoryAccess;
+    use kopiur_api::backend::{NfsVolume, PvcVolume, RepoVolume, S3Backend};
+    let fs = |volume: Option<RepoVolume>| {
+        Backend::Filesystem(FilesystemBackend {
+            path: "/repo".into(),
+            volume,
+        })
+    };
+    let pvc = fs(Some(RepoVolume::Pvc(PvcVolume {
+        name: "repo-pvc".into(),
+    })));
+    let nfs = fs(Some(RepoVolume::Nfs(NfsVolume {
+        server: "nas.lan".into(),
+        path: "/export/kopia".into(),
+    })));
+    for b in [&pvc, &nfs] {
+        let rw = filesystem_repo_volume(b, RepositoryAccess::ReadWrite).expect("rw volume");
+        assert!(!rw.read_only, "ReadWrite access mounts writable");
+        assert_eq!(rw.source, filesystem_repo_mount_source(b).unwrap());
+        assert_eq!(Some(rw.mount_path), filesystem_repo_path(b));
+        let ro = filesystem_repo_volume(b, RepositoryAccess::ReadOnly).expect("ro volume");
+        assert!(ro.read_only, "ReadOnly access mounts read-only");
+        assert_eq!(Some(ro.mount_path), filesystem_repo_path(b));
+    }
+    // A bare-path filesystem repo and an object store mount nothing.
+    assert_eq!(
+        filesystem_repo_volume(&fs(None), RepositoryAccess::ReadWrite),
+        None
+    );
+    let s3 = Backend::S3(S3Backend {
+        bucket: "b".into(),
+        prefix: None,
+        endpoint: None,
+        region: None,
+        auth: None,
+        tls: None,
+    });
+    assert_eq!(
+        filesystem_repo_volume(&s3, RepositoryAccess::ReadOnly),
+        None
+    );
+}
