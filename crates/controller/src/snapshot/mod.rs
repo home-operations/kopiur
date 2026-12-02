@@ -873,19 +873,14 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
                 &name,
                 crate::consts::REPOSITORY_READ_ONLY_REASON,
             );
-            let _ = ctx
-                .recorder
-                .publish(
-                    &Event {
-                        type_: EventType::Warning,
-                        reason: crate::consts::REPOSITORY_READ_ONLY_REASON.into(),
-                        note: Some(readonly_backup_message(&repo_ref.name)),
-                        action: "RefuseBackupReadOnlyRepository".into(),
-                        secondary: None,
-                    },
-                    &io::event_ref(backup),
-                )
-                .await;
+            io::publish_warning_event(
+                ctx,
+                backup,
+                crate::consts::REPOSITORY_READ_ONLY_REASON,
+                "RefuseBackupReadOnlyRepository",
+                &readonly_backup_message(&repo_ref.name),
+            )
+            .await;
             tracing::warn!(backup = %name, repository = %repo_ref.name, "refusing backup: repository is ReadOnly");
         }
         return Ok(Action::await_change());
@@ -1870,18 +1865,7 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
             let current = serde_json::to_value(&backup.status).ok();
             let wrote = io::patch_status_if_changed(&api, &name, current.as_ref(), status).await?;
             if wrote {
-                let _ = ctx
-                    .recorder
-                    .publish(
-                        &Event {
-                            type_: EventType::Warning,
-                            reason: reason.to_string(),
-                            note: Some(message.clone()),
-                            action: FIX_SNAPSHOT_STACK_ACTION.into(),
-                            secondary: None,
-                        },
-                        &io::event_ref(backup),
-                    )
+                io::publish_warning_event(ctx, backup, reason, FIX_SNAPSHOT_STACK_ACTION, &message)
                     .await;
                 tracing::warn!(backup = %name, reason, "source staging failed: {message}");
                 // This write is the real Failed transition (guarded by `wrote`);
@@ -3744,19 +3728,7 @@ async fn orphan_snapshot(
     // point per outcome); the existing orphan gauge keeps its own site above.
     ctx.metrics
         .inc_snapshot_deletion(namespace, SnapshotDeletionOutcome::Orphaned);
-    let _ = ctx
-        .recorder
-        .publish(
-            &Event {
-                type_: EventType::Normal,
-                reason: "SnapshotOrphaned".into(),
-                note: Some(note.to_string()),
-                action: "Orphan".into(),
-                secondary: None,
-            },
-            &io::event_ref(backup),
-        )
-        .await;
+    io::publish_normal_event(ctx, backup, "SnapshotOrphaned", "Orphan", note).await;
     io::remove_finalizer(api, backup, SNAPSHOT_CLEANUP_FINALIZER).await?;
     Ok(Action::await_change())
 }
@@ -6348,13 +6320,12 @@ fn staged_watchdog_budget(pinned_seconds: Option<i64>) -> Option<std::time::Dura
 /// missing the staging deadline is (`StagingOutcome::Failed` publishes the
 /// `Warning`). See #695.
 pub(crate) fn staging_wait_event(reason: &str, message: &str) -> Event {
-    Event {
-        type_: EventType::Normal,
-        reason: reason.to_string(),
-        note: Some(message.to_string()),
-        action: "WaitForStage".to_string(),
-        secondary: None,
-    }
+    io::build_event(
+        EventType::Normal,
+        reason,
+        "WaitForStage",
+        message.to_string(),
+    )
 }
 
 /// **Pure.** How soon an in-deadline staging wait polls again: the same

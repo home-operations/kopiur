@@ -1,7 +1,9 @@
 use k8s_openapi::api::batch::v1::Job;
 use k8s_openapi::api::core::v1::ObjectReference;
 use kube::Resource;
+use kube::runtime::events::EventType::{Normal, Warning};
 use kube::runtime::events::{Event, EventType, Recorder};
+use tracing::Instrument;
 
 use kopiur_api::Diagnostic;
 use kopiur_api::recorded::truncate_utf8;
@@ -40,6 +42,44 @@ where
     }
 }
 
+/// The `Event` every publish helper sends: a `type_` Event with `reason`,
+/// `action` and `note`, and no `secondary` object. Pure so its shape is tested.
+pub(crate) fn build_event(type_: EventType, reason: &str, action: &str, note: String) -> Event {
+    Event {
+        type_,
+        reason: reason.to_string(),
+        note: Some(note),
+        action: action.to_string(),
+        secondary: None,
+    }
+}
+
+/// The single low-level Event publish primitive every helper in this module
+/// (and every reconciler that publishes on a pre-built reference) funnels
+/// through. `regarding` must omit `resourceVersion` (see [`event_ref`]) so the
+/// Recorder aggregates repeats into one series. Best-effort: a failed publish
+/// is logged, never fatal — a dropped Event must not fail a reconcile or change
+/// requeue behaviour.
+pub(crate) async fn publish_event(
+    recorder: &Recorder,
+    regarding: &ObjectReference,
+    type_: EventType,
+    reason: &str,
+    action: &str,
+    note: impl Into<String>,
+) {
+    let event = build_event(type_, reason, action, note.into());
+    if let Err(e) = recorder.publish(&event, regarding).await {
+        tracing::warn!(
+            error = %e,
+            event_type = ?type_,
+            reason,
+            regarding = regarding.name.as_deref().unwrap_or("<unknown>"),
+            "failed to publish event"
+        );
+    }
+}
+
 /// Emit a `Warning` Event on `obj` so an actionable message is visible via
 /// `kubectl describe`/`get events`, not only in the controller log. Best-effort: a
 /// publish failure is logged, never fatal.
@@ -53,22 +93,7 @@ pub async fn publish_warning_event<K>(
     K: Resource<DynamicType = ()>,
 {
     let regarding = event_ref(obj);
-    if let Err(e) = ctx
-        .recorder
-        .publish(
-            &Event {
-                type_: EventType::Warning,
-                reason: reason.into(),
-                note: Some(message.to_string()),
-                action: action.into(),
-                secondary: None,
-            },
-            &regarding,
-        )
-        .await
-    {
-        tracing::warn!(error = %e, reason, "failed to publish Warning event");
-    }
+    publish_event(&ctx.recorder, &regarding, Warning, reason, action, message).await;
 }
 
 /// Name an unreadable `status.phase` in the log before this build acts on the
@@ -123,22 +148,7 @@ pub async fn publish_normal_event<K>(
     K: Resource<DynamicType = ()>,
 {
     let regarding = event_ref(obj);
-    if let Err(e) = ctx
-        .recorder
-        .publish(
-            &Event {
-                type_: EventType::Normal,
-                reason: reason.into(),
-                note: Some(message.to_string()),
-                action: action.into(),
-                secondary: None,
-            },
-            &regarding,
-        )
-        .await
-    {
-        tracing::warn!(error = %e, reason, "failed to publish Normal event");
-    }
+    publish_event(&ctx.recorder, &regarding, Normal, reason, action, message).await;
 }
 
 /// The `InvalidReinitializeAck` Warning's message (issue #435). Pure so its exact
@@ -294,8 +304,7 @@ pub async fn publish_warning_event_on_ref(
     action: &str,
     message: &str,
 ) {
-    let name = regarding.name.as_deref().unwrap_or("<unknown>").to_string();
-    publish_warning(ctx, regarding, &name, reason, action, message.to_string()).await;
+    publish_event(&ctx.recorder, regarding, Warning, reason, action, message).await;
 }
 
 /// Emit a `Warning` Event for a missing credentials Secret (see
@@ -767,25 +776,12 @@ pub(crate) async fn publish_failure(
     regarding: ObjectReference,
     event: FailureEvent,
 ) {
-    if let Err(e) = recorder
-        .publish(
-            &Event {
-                type_: EventType::Warning,
-                reason: event.reason.to_string(),
-                note: Some(event.note),
-                action: event.action.to_string(),
-                secondary: None,
-            },
-            &regarding,
-        )
-        .await
-    {
-        tracing::warn!(
-            error = %e,
-            reason = event.reason,
-            "failed to publish reconcile-failure Warning event"
-        );
-    }
+    let FailureEvent {
+        reason,
+        action,
+        note,
+    } = event;
+    publish_event(&recorder, &regarding, Warning, reason, action, note).await;
 }
 
 /// Emit a `Normal` Event on an explicit [`ObjectReference`] — the `Normal`
@@ -798,28 +794,12 @@ pub async fn publish_normal_event_on_ref(
     action: &str,
     message: &str,
 ) {
-    if let Err(e) = ctx
-        .recorder
-        .publish(
-            &Event {
-                type_: EventType::Normal,
-                reason: reason.to_string(),
-                note: Some(message.to_string()),
-                action: action.to_string(),
-                secondary: None,
-            },
-            regarding,
-        )
-        .await
-    {
-        tracing::warn!(error = %e, reason, "failed to publish Normal event");
-    }
+    publish_event(&ctx.recorder, regarding, Normal, reason, action, message).await;
 }
 
 /// Publish a Warning Event on `regarding` with a pre-composed `(reason, action,
-/// note)`. The single low-level publish primitive every backend/bootstrap warning
-/// funnels through. Best-effort: a failed publish is logged, never fatal (a
-/// dropped Event must not fail a reconcile).
+/// note)` for every backend/bootstrap warning; `name` (the repository) rides on
+/// the span so a failed publish's log line still names it. Best-effort.
 async fn publish_warning(
     ctx: &Context,
     regarding: &ObjectReference,
@@ -828,22 +808,9 @@ async fn publish_warning(
     action: &str,
     note: String,
 ) {
-    if let Err(e) = ctx
-        .recorder
-        .publish(
-            &Event {
-                type_: EventType::Warning,
-                reason: reason.to_string(),
-                note: Some(note),
-                action: action.to_string(),
-                secondary: None,
-            },
-            regarding,
-        )
-        .await
-    {
-        tracing::warn!(error = %e, repo = %name, reason, "failed to publish Warning event");
-    }
+    publish_event(&ctx.recorder, regarding, Warning, reason, action, note)
+        .instrument(tracing::warn_span!("publish_warning", repo = %name))
+        .await;
 }
 
 /// Surface a repository connect/create failure as a Warning Event on the CR, so
@@ -1628,3 +1595,6 @@ pub fn bootstrap_deadline_exceeded_message(job_name: &str, deadline_secs: i64) -
          maintenance to compact indexes."
     )
 }
+
+#[cfg(test)]
+mod tests;

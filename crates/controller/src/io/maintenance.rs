@@ -6,7 +6,6 @@ use std::sync::atomic::Ordering;
 use k8s_openapi::api::core::v1::ObjectReference;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, OwnerReference};
 use kube::api::DeleteParams;
-use kube::runtime::events::{Event, EventType};
 use kube::runtime::reflector::Store;
 use kube::{Api, Resource};
 use serde::de::DeserializeOwned;
@@ -641,22 +640,9 @@ pub async fn ensure_maintenance<K>(
     // alive for `kubectl describe` and Event-driven alerting; gating it on a condition
     // change instead would emit exactly one Event ever and then go silent forever once it
     // aged out of the Event TTL — while kopia storage quietly never got reclaimed.
-    if warn
-        && let Err(e) = ctx
-            .recorder
-            .publish(
-                &Event {
-                    type_: EventType::Warning,
-                    reason: reason.into(),
-                    note: Some(message.clone()),
-                    action: CHECK_MAINTENANCE_ACTION.into(),
-                    secondary: None,
-                },
-                regarding,
-            )
-            .await
-    {
-        tracing::warn!(error = %e, repo = %name, "failed to publish {reason} event");
+    if warn {
+        publish_warning_event_on_ref(ctx, regarding, reason, CHECK_MAINTENANCE_ACTION, &message)
+            .await;
     }
 
     let conditions = upsert_condition(
