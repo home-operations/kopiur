@@ -56,6 +56,20 @@ fn dynamic_pvc_omits_volume_and_storage_class() {
     );
 }
 
+/// `ensure_namespace` / `apply_secret` build their objects here: the namespace
+/// must carry its name, and the Secret its name + namespace (server-side apply
+/// keys the patch on `metadata.name` inside the namespaced `Api`).
+#[test]
+fn namespace_and_secret_carry_identity_for_lib_helpers() {
+    let ns = val(&namespace("kopiur-e2e-xns"));
+    assert_eq!(ns.pointer("/kind").unwrap(), "Namespace");
+    assert_eq!(ns.pointer("/metadata/name").unwrap(), "kopiur-e2e-xns");
+    let sec = val(&opaque_secret("app-ns", "creds", &[("K", "v")]));
+    assert_eq!(sec.pointer("/metadata/name").unwrap(), "creds");
+    assert_eq!(sec.pointer("/metadata/namespace").unwrap(), "app-ns");
+    assert_eq!(sec.pointer("/stringData/K").unwrap(), "v");
+}
+
 #[test]
 fn opaque_secret_carries_string_data() {
     let sec = opaque_secret(

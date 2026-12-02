@@ -267,13 +267,13 @@ pub async fn ensure_namespace(client: &Client, ns: &str) -> anyhow::Result<()> {
     use k8s_openapi::api::core::v1::Namespace;
     use kube::api::PostParams;
 
+    // create (not SSA): applying would take field ownership of a pre-existing
+    // namespace; the 409 arm is what makes this idempotent.
     let api: kube::Api<Namespace> = kube::Api::all(client.clone());
-    let obj: Namespace = serde_json::from_value(serde_json::json!({
-        "apiVersion": "v1",
-        "kind": "Namespace",
-        "metadata": { "name": ns },
-    }))?;
-    match api.create(&PostParams::default(), &obj).await {
+    match api
+        .create(&PostParams::default(), &builders::namespace(ns))
+        .await
+    {
         Ok(_) => Ok(()),
         // Already exists from a prior run on a reused cluster.
         Err(kube::Error::Api(e)) if e.code == 409 => Ok(()),
@@ -309,28 +309,9 @@ pub async fn apply_secret(
     name: &str,
     string_data: &[(&str, &str)],
 ) -> anyhow::Result<()> {
-    use k8s_openapi::api::core::v1::Secret;
-    use kube::api::{Patch, PatchParams};
-
-    let data: serde_json::Map<String, serde_json::Value> = string_data
-        .iter()
-        .map(|(k, v)| (k.to_string(), serde_json::Value::String(v.to_string())))
-        .collect();
-    let secret: Secret = serde_json::from_value(serde_json::json!({
-        "apiVersion": "v1",
-        "kind": "Secret",
-        "metadata": { "name": name, "namespace": ns },
-        "type": "Opaque",
-        "stringData": data,
-    }))?;
-    let api: kube::Api<Secret> = kube::Api::namespaced(client.clone(), ns);
-    api.patch(
-        name,
-        &PatchParams::apply("kopiur-e2e").force(),
-        &Patch::Apply(&secret),
-    )
-    .await?;
-    Ok(())
+    let api: kube::Api<k8s_openapi::api::core::v1::Secret> =
+        kube::Api::namespaced(client.clone(), ns);
+    apply::apply(&api, &builders::opaque_secret(ns, name, string_data)).await
 }
 
 /// Guard: every e2e test binary must actually be RUN by CI.
