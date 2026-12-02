@@ -249,3 +249,55 @@ fn bootstrap_declined_still_relays_a_real_kopia_class() {
     );
     assert_eq!(failure_class(&r), KopiaErrorClass::AccessDenied.as_str());
 }
+
+// --- MOV-9: one persisted-password probe for migrate-seed and srepl -------
+
+/// The probe runs with `KOPIA_PASSWORD` REMOVED (the polarity that proves
+/// `snapshot migrate` can open the source from the persisted password), and
+/// both callers report the same actionable what/why/fix message: the seed in
+/// its `BootstrapResult`, snapshot replication in its failed status PATCH.
+#[cfg(unix)]
+#[tokio::test]
+async fn probe_persisted_password_message_names_config_and_fix() {
+    let s = shim(
+        r#"#!/bin/sh
+if [ -n "$KOPIA_PASSWORD" ]; then echo "probe ran WITH the env password" 1>&2; exit 7; fi
+case "$*" in
+  "repository status"*) echo "invalid repository password" 1>&2; exit 1 ;;
+  *) echo "unexpected argv: $*" 1>&2; exit 9 ;;
+esac
+"#,
+    );
+    let config = "/var/cache/kopia/seed-source.config";
+    let builder = KopiaClient::builder()
+        .binary(s.path())
+        .env(kopiur_api::creds::KOPIA_PASSWORD_ENV, "ambient");
+    let (err, msg) = probe_persisted_password(builder, config, KopiaOp::SeedSourcePasswordProbe)
+        .await
+        .expect_err("the persisted password does not open the source");
+    assert_eq!(err.kopia_class(), KopiaErrorClass::AuthFailure, "{err:?}");
+    assert!(msg.starts_with(&err.to_string()), "{msg}");
+    assert!(msg.contains(config), "{msg}");
+    assert!(
+        msg.contains("Fix: check the source repository's encryption Secret"),
+        "{msg}"
+    );
+
+    // The migrate-seed result body carries the message, not the bare error.
+    let seed = seed_probe_failure(&err, msg.clone());
+    assert!(!seed.success);
+    let failure = seed.failure.expect("a failed seed carries a failure block");
+    assert_eq!(failure.message, msg);
+    assert_eq!(
+        failure.op.as_deref(),
+        Some(KopiaOp::SeedSourcePasswordProbe.as_str())
+    );
+
+    // The snapshot-replication PATCH body carries the same message.
+    let body = snapshot_replicate_failed_body(&msg, None);
+    assert_eq!(
+        body["status"]["conditions"][0]["message"],
+        msg.as_str(),
+        "{body}"
+    );
+}

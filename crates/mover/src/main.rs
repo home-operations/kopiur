@@ -47,6 +47,9 @@ use kopiur_mover::status::{
     snapshot_replicate_no_match_message, snapshot_replicate_ok_body,
     snapshot_replicate_success_message, verify_failed_body, verify_ok_body,
 };
+use kopiur_mover::two_repo::{
+    apply_env_overlay, probe_persisted_password, required_env_password, seed_probe_failure,
+};
 use kopiur_mover::verify::quick_coverage;
 use kopiur_mover::workspec::{
     self, BootstrapRepositoryOp, BrowseSessionOp, KOPIUR_PIN_NAME, MaintenanceOp, MoverWorkSpec,
@@ -1901,16 +1904,10 @@ fn seed_source_builder(
     paths: &SeedPaths,
 ) -> kopiur_kopia::KopiaClientBuilder {
     let raw_env = |key: &str| std::env::var(key).ok();
-    let mut builder = srepl_client_builder(spec, kopia_binary)
+    let builder = srepl_client_builder(spec, kopia_binary)
         .env(kopiur_kopia::env::CONFIG_PATH_ENV, &paths.source_config)
         .env(kopiur_kopia::env::CACHE_DIRECTORY_ENV, &paths.source_cache);
-    for (key, value) in credentials::seed_env_overlay(source, &raw_env) {
-        builder = match value {
-            Some(v) => builder.env(key, v),
-            None => builder.env_remove(key),
-        };
-    }
-    builder
+    apply_env_overlay(builder, credentials::seed_env_overlay(source, &raw_env))
 }
 
 /// Build + connect the seed SOURCE client, read-only.
@@ -1958,7 +1955,7 @@ async fn seed_connect_source(
 
     let mut builder = seed_source_builder(spec, &source, kopia_binary, paths);
     if let Some(p) = password {
-        builder = builder.env("KOPIA_PASSWORD", p);
+        builder = builder.env(kopiur_api::creds::KOPIA_PASSWORD_ENV, p);
     }
     let client = builder.build();
     match client
@@ -2130,27 +2127,18 @@ async fn run_seed_blob(
 /// password and fail as a confusing `AuthFailure` against a repository the
 /// operator never touched.
 fn seed_source_password() -> SeedStep<String> {
-    match std::env::var(kopiur_mover::env::SEED_KOPIA_PASSWORD) {
-        Ok(v) if !v.is_empty() => Ok(v),
-        _ => {
-            let err = MoverError::SeedPasswordMissing {
-                env_key: kopiur_mover::env::SEED_KOPIA_PASSWORD,
-            };
-            error!("{err}");
-            Err(Box::new(BootstrapResult::from_mover_error(&err)))
-        }
-    }
+    required_env_password(kopiur_mover::env::SEED_KOPIA_PASSWORD, |env_key| {
+        MoverError::SeedPasswordMissing { env_key }
+    })
+    .map_err(|err| {
+        error!("{err}");
+        Box::new(BootstrapResult::from_mover_error(&err))
+    })
 }
 
-/// Prove the seed source's password was PERSISTED beside its config, which is
-/// what `snapshot migrate --source-config` reads.
-///
-/// Probe polarity (pinned by the replication integration test): env
-/// `KOPIA_PASSWORD` WINS over the persisted password on a normal open, while
-/// migrate's source open reads the PERSISTED password FIRST — so the only probe
-/// that proves the migrate will authenticate is `repository status` with
-/// `KOPIA_PASSWORD` removed. Failing here rather than at the migrate turns a
-/// mid-copy auth error into an up-front, explicable one.
+/// Prove the seed source's password was PERSISTED beside its config
+/// ([`probe_persisted_password`]). Failing here rather than at the migrate
+/// turns a mid-copy auth error into an up-front, explicable one.
 async fn seed_probe_source_password(
     spec: &MoverWorkSpec,
     source_connect: &ConnectSpec,
@@ -2165,20 +2153,13 @@ async fn seed_probe_source_password(
     // for, and a backend whose credentials kopia does NOT persist would probe
     // this repository's storage instead of the source's. Only the PASSWORD
     // differs, and deliberately: see the polarity note above.
-    let probe_client = seed_source_builder(spec, source_connect, kopia_binary, paths)
-        .env_remove("KOPIA_PASSWORD")
-        .build();
-    match probe_client.repository_status().await {
-        Ok(_) => Ok(()),
-        Err(e) => {
-            let err = MoverError::Kopia {
-                op: KopiaOp::SeedSourcePasswordProbe,
-                source: e,
-            };
-            error!("{err}");
-            Err(Box::new(BootstrapResult::from_mover_error(&err)))
-        }
-    }
+    probe_persisted_password(
+        seed_source_builder(spec, source_connect, kopia_binary, paths),
+        &paths.source_config,
+        KopiaOp::SeedSourcePasswordProbe,
+    )
+    .await
+    .map_err(|(err, msg)| Box::new(seed_probe_failure(&err, msg)))
 }
 
 /// `kopia repository create` for the repository a migrate seed writes into,
@@ -4087,28 +4068,17 @@ async fn srepl_connect_source(
         unreachable!("srepl_terminal always errors");
     }
 
-    let probe_client = srepl_client_builder(spec, kopia_binary)
+    let probe = srepl_client_builder(spec, kopia_binary)
         .env(kopiur_kopia::env::CONFIG_PATH_ENV, &paths.source_config)
-        .env(kopiur_kopia::env::CACHE_DIRECTORY_ENV, &paths.source_cache)
-        .env_remove("KOPIA_PASSWORD")
-        .build();
-    if let Err(e) = probe_client.repository_status().await {
-        let err = MoverError::Kopia {
-            op: Op::SourcePasswordProbe,
-            source: e,
-        };
-        let msg = format!(
-            "{err}. The saved source password in {} does not open the source repository, \
-             so `kopia snapshot migrate` would fail. Fix: check the source repository's \
-             encryption Secret",
-            paths.source_config
-        );
+        .env(kopiur_kopia::env::CACHE_DIRECTORY_ENV, &paths.source_cache);
+    let probed =
+        probe_persisted_password(probe, &paths.source_config, Op::SourcePasswordProbe).await;
+    if let Err((err, msg)) = probed {
         patch_target_status(
             &spec.target_ref,
             &snapshot_replicate_failed_body(&msg, None),
         )
         .await;
-        error!("{msg}");
         return Err(err);
     }
     Ok(source_client)
@@ -4141,28 +4111,23 @@ async fn srepl_connect_dest(
         srepl_terminal(&spec.target_ref, e, None).await?;
         unreachable!("srepl_terminal always errors");
     }
-    let dest_password = match std::env::var(kopiur_mover::env::DEST_KOPIA_PASSWORD) {
-        Ok(v) if !v.is_empty() => v,
-        _ => {
-            let err = MoverError::DestPasswordMissing {
-                env_key: kopiur_mover::env::DEST_KOPIA_PASSWORD,
-            };
-            srepl_terminal(&spec.target_ref, err, None).await?;
-            unreachable!("srepl_terminal always errors");
-        }
-    };
-    let mut dest_builder = srepl_client_builder(spec, kopia_binary)
+    let dest_password =
+        match required_env_password(kopiur_mover::env::DEST_KOPIA_PASSWORD, |env_key| {
+            MoverError::DestPasswordMissing { env_key }
+        }) {
+            Ok(v) => v,
+            Err(err) => {
+                srepl_terminal(&spec.target_ref, err, None).await?;
+                unreachable!("srepl_terminal always errors");
+            }
+        };
+    let dest_builder = srepl_client_builder(spec, kopia_binary)
         .env(kopiur_kopia::env::CONFIG_PATH_ENV, &paths.dest_config)
         .env_remove(kopiur_kopia::env::CACHE_DIRECTORY_ENV)
         .env("XDG_CACHE_HOME", &paths.dest_xdg)
-        .env("KOPIA_PASSWORD", dest_password);
-    for (key, value) in credentials::dest_env_overlay(&dest, &raw_env) {
-        dest_builder = match value {
-            Some(v) => dest_builder.env(key, v),
-            None => dest_builder.env_remove(key),
-        };
-    }
-    let dest_client = dest_builder.build();
+        .env(kopiur_api::creds::KOPIA_PASSWORD_ENV, dest_password);
+    let dest_client =
+        apply_env_overlay(dest_builder, credentials::dest_env_overlay(&dest, &raw_env)).build();
     if let Err(e) = dest_client.repository_connect(&dest, spec.cache).await {
         srepl_terminal_kopia(&spec.target_ref, Op::SnapshotReplicateDestConnect, e).await?;
         unreachable!("srepl_terminal_kopia always errors");

@@ -15,5 +15,6 @@ pub mod resolve;
 pub mod serve;
 pub mod status;
 pub mod stream;
+pub mod two_repo;
 pub mod verify;
 pub mod workspec;
