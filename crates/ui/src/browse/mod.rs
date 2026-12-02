@@ -55,19 +55,18 @@ use kopiur_ops::browse::session::{
     job_is_terminal,
 };
 use kopiur_ops::browse::{SnapshotAccess, validate_rel_path, walk_to_dir, walk_to_file};
-use kopiur_ops::ctx::{OpsCtx, Scope};
+use kopiur_ops::ctx::OpsCtx;
 use kopiur_ops::error::OpsError;
 use kopiur_ui_model::requests::SessionCreateBody;
 use kopiur_ui_model::views::{DirEntryView, DirListing, EntryKind, SessionInfo};
 
 use crate::AppState;
-use crate::api::RepositoryKindPath;
 use crate::api::problem::{ApiError, problem};
+use crate::api::{RepositoryKindPath, ops_ctx_in};
 use crate::auth::csrf::require_same_site_navigation;
-use crate::auth::identity::Identity;
 use crate::auth::redact::redact_text;
 use crate::auth::{CurrentIdentity, mutation_guard};
-use crate::config::{FIELD_MANAGER, UiConfig, WireLimits};
+use crate::config::{UiConfig, WireLimits};
 
 use self::session_pool::{SessionKey, session_info};
 
@@ -232,7 +231,7 @@ async fn create_session(
     let requested = parse_session_body(&body)?;
     let ttl = session_ttl(requested.ttl_seconds, app.cfg.session.ttl);
 
-    let ctx = ops_ctx(&app, &identity, &namespace)?;
+    let ctx = ops_ctx_in(&app, &identity, &namespace)?;
     let target = resolve_target(&app.cfg, &ctx, &namespace, &name).await?;
     let key = session_key(&target);
     let image = mover_image(&app.cfg);
@@ -286,7 +285,7 @@ async fn get_session(
     CurrentIdentity(identity): CurrentIdentity,
     Path((namespace, name)): Path<(String, String)>,
 ) -> Result<Json<SessionInfo>, ApiError> {
-    let ctx = ops_ctx(&app, &identity, &namespace)?;
+    let ctx = ops_ctx_in(&app, &identity, &namespace)?;
     let target = resolve_target(&app.cfg, &ctx, &namespace, &name).await?;
     match find_live_job(&ctx, &target).await? {
         Some(job) => Ok(Json(session_info(
@@ -310,7 +309,7 @@ async fn end_session(
     CurrentIdentity(identity): CurrentIdentity,
     Path((namespace, name)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let ctx = ops_ctx(&app, &identity, &namespace)?;
+    let ctx = ops_ctx_in(&app, &identity, &namespace)?;
     let target = resolve_target(&app.cfg, &ctx, &namespace, &name).await?;
     if let Some(job) = find_session_job(
         &ctx,
@@ -360,7 +359,7 @@ async fn end_repository_session(
         (None, None) => return Err(missing_session_namespace()),
     };
 
-    let ctx = ops_ctx(&app, &identity, &session_namespace)?;
+    let ctx = ops_ctx_in(&app, &identity, &session_namespace)?;
     if let Some(job) = find_session_job(
         &ctx,
         &session_namespace,
@@ -392,7 +391,7 @@ async fn tree(
         .min(MAX_TREE_LIMIT);
     let parts = validate_rel_path(&query.path)?;
 
-    let ctx = ops_ctx(&app, &identity, &namespace)?;
+    let ctx = ops_ctx_in(&app, &identity, &namespace)?;
     let target = resolve_target(&app.cfg, &ctx, &namespace, &name).await?;
 
     let live = require_live_session(&app, &ctx, &target, &namespace, &name).await?;
@@ -450,7 +449,7 @@ async fn download(
     let query: FileQuery = query_from(&uri)?;
     let parts = validate_rel_path(&query.path)?;
 
-    let ctx = ops_ctx(&app, &identity, &namespace)?;
+    let ctx = ops_ctx_in(&app, &identity, &namespace)?;
     let target = resolve_target(&app.cfg, &ctx, &namespace, &name).await?;
     let live = require_live_session(&app, &ctx, &target, &namespace, &name).await?;
     // After the readiness wait, before the first exec — see `tree`. The permit
@@ -835,23 +834,6 @@ struct LiveSession {
     /// on `POST` and is undone on a read (see
     /// [`session_pool::reuse_or_undo`]).
     reused: bool,
-}
-
-/// The ops context for one request, speaking as the caller.
-///
-/// Built per request rather than held in `AppState`, because the client it
-/// carries is the caller's impersonating client — a shared one would be a
-/// different person's.
-fn ops_ctx(app: &AppState, identity: &Identity, namespace: &str) -> Result<OpsCtx, ApiError> {
-    // `From<ClientBuildError>` in `api::problem` owns the wording, so a browse
-    // request and an ordinary read report the same failure the same way.
-    let client = app.auth.clients.client_for(identity)?;
-    Ok(OpsCtx {
-        client,
-        namespace: namespace.to_string(),
-        scope: Scope::Namespace(namespace.to_string()),
-        field_manager: FIELD_MANAGER.to_string(),
-    })
 }
 
 /// Resolve the `Snapshot` to its repository, telling ops the operator namespace

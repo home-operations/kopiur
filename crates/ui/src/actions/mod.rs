@@ -69,7 +69,7 @@ use kopiur_ops::actions::snapshot::{SnapshotNowRequest, create_snapshots, plan_s
 use kopiur_ops::maintenance::{self, MaintenanceTarget};
 use kopiur_ops::replication::{self, ReplicationKind};
 use kopiur_ops::suspend::{self, SuspendReport, SuspendableKind};
-use kopiur_ops::{OpsCtx, OpsError, Scope, classify_kube, scope_suffix};
+use kopiur_ops::{OpsError, classify_kube, scope_suffix};
 
 use kopiur_ui_model::requests::{
     MaintenanceRunBody, ReplicationRunBody, RepositoryRefBody, RestoreBody, RestoreSourceBody,
@@ -78,11 +78,9 @@ use kopiur_ui_model::requests::{
 use kopiur_ui_model::views::{ActionReceipt, SnapshotRefView};
 
 use crate::AppState;
-use crate::api::RepositoryKindPath;
 use crate::api::problem::{ApiError, problem, request_path};
-use crate::auth::identity::Identity;
+use crate::api::{RepositoryKindPath, ops_ctx_in};
 use crate::auth::{CurrentIdentity, mutation_guard};
-use crate::config::FIELD_MANAGER;
 
 /// Every mutating route, gated by [`mutation_guard`].
 ///
@@ -194,30 +192,6 @@ fn body_too_large(detail: impl Into<String>) -> ApiError {
 }
 
 // --- shared plumbing --------------------------------------------------------
-
-/// The per-request `kopiur_ops` context: the caller's impersonating client, the
-/// namespace the action names, and the UI's field manager.
-///
-/// Built fresh per request rather than held in state — the client is the
-/// caller's, so it can never be reused for a different identity, and the scope is
-/// whatever this one body asked for.
-fn ops_ctx(app: &AppState, id: &Identity, namespace: &str) -> Result<OpsCtx, ApiError> {
-    let client = app.auth.clients.client_for(id).map_err(|e| {
-        problem(
-            500,
-            "impersonation-failed",
-            "kopiur-ui could not build a Kubernetes client for your identity.",
-            format!("Constructing the impersonating client failed: {e}"),
-            "retry; if it persists, check the kopiur-ui logs and its ServiceAccount token mount",
-        )
-    })?;
-    Ok(OpsCtx {
-        client,
-        namespace: namespace.to_string(),
-        scope: Scope::Namespace(namespace.to_string()),
-        field_manager: FIELD_MANAGER.to_string(),
-    })
-}
 
 /// The `OpsError` a missing object produces, so a 404 raised here renders exactly
 /// like a 404 the apiserver produced.
@@ -599,7 +573,7 @@ async fn snapshot_now(
     ApiJson(body): ApiJson<SnapshotNowBody>,
 ) -> Result<(StatusCode, axum::Json<ActionReceipt>), ApiError> {
     let namespace = require_namespace("SnapshotPolicy", &body.namespace)?;
-    let ctx = ops_ctx(&app, &id, namespace)?;
+    let ctx = ops_ctx_in(&app, &id, namespace)?;
 
     // Live, through the caller's own client — never `app.source`. See the
     // module header: this object decides how many Snapshots get created and
@@ -669,7 +643,7 @@ async fn restore(
     ApiJson(body): ApiJson<RestoreBody>,
 ) -> Result<(StatusCode, axum::Json<ActionReceipt>), ApiError> {
     let namespace = require_namespace("Restore", &body.namespace)?;
-    let ctx = ops_ctx(&app, &id, namespace)?;
+    let ctx = ops_ctx_in(&app, &id, namespace)?;
     let request = restore_request(&body)?;
     let built = build_restore(&request, namespace, Utc::now());
     let created = create_restore(&ctx, namespace, built).await?;
@@ -718,7 +692,7 @@ async fn delete_snapshot(
     // The path parameter gets the same guard as every body namespace: a route
     // match is not a promise that the segment is non-empty.
     let namespace = require_namespace("Snapshot", &namespace)?;
-    let ctx = ops_ctx(&app, &id, namespace)?;
+    let ctx = ops_ctx_in(&app, &id, namespace)?;
     let api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), namespace);
 
     api.delete(&name, &DeleteParams::background())
@@ -812,7 +786,7 @@ async fn set_suspended(
     // A cluster-scoped flip never reads the context namespace (`kopiur_ops` takes
     // the `Api::all` path for it), so the empty string here is unused rather than
     // a namespace that could be looked up.
-    let ctx = ops_ctx(&app, &id, namespace.as_deref().unwrap_or_default())?;
+    let ctx = ops_ctx_in(&app, &id, namespace.as_deref().unwrap_or_default())?;
     let report =
         suspend::set_suspended(&ctx, kind, namespace.as_deref(), &body.name, body.suspend).await?;
 
@@ -861,7 +835,7 @@ async fn maintenance_run(
     let target = maintenance_target(&body)?;
     let mode = manual_run_mode(&body.mode)?;
     let namespace = require_namespace("Maintenance", &body.namespace)?;
-    let ctx = ops_ctx(&app, &id, namespace)?;
+    let ctx = ops_ctx_in(&app, &id, namespace)?;
 
     let maint = maintenance::resolve(&ctx, &target).await?;
     let requested_at = maintenance::request_run(&ctx, &maint, mode, Utc::now()).await?;
@@ -886,7 +860,7 @@ async fn replication_run(
 ) -> Result<(StatusCode, axum::Json<ActionReceipt>), ApiError> {
     let stated = body.kind.as_deref().map(replication_kind).transpose()?;
     let namespace = require_namespace("replication resources", &body.namespace)?;
-    let ctx = ops_ctx(&app, &id, namespace)?;
+    let ctx = ops_ctx_in(&app, &id, namespace)?;
 
     let kind = match stated {
         Some(kind) => kind,
@@ -971,7 +945,7 @@ async fn scan_catalog(
 
     // As in `set_suspended`: the ClusterRepository path is `Api::all`, so the
     // context namespace is never consulted for it.
-    let ctx = ops_ctx(&app, &id, namespace.as_deref().unwrap_or_default())?;
+    let ctx = ops_ctx_in(&app, &id, namespace.as_deref().unwrap_or_default())?;
     let token =
         catalog::request_scan(&ctx, kind, namespace.as_deref(), &body.name, Utc::now()).await?;
 

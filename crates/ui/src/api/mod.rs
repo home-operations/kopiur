@@ -73,16 +73,15 @@ use crate::config::{FIELD_MANAGER, UiConfig};
 /// The namespace fallback for a request that named none and a deployment that
 /// configured no operator namespace.
 ///
-/// Only ever reaches an `OpsCtx.namespace`, which is used for *single-object*
-/// operations the read API does not perform — every list here is either
-/// explicitly namespaced or [`Scope::All`]. It exists so the field is never a
-/// lie rather than because anything reads it.
+/// Only reaches `OpsCtx.namespace` (single-object operations the read API does
+/// not perform; every list is namespaced or [`Scope::All`]), so the field is
+/// never a lie.
 const DEFAULT_NAMESPACE: &str = "default";
 
 /// The whole read API, relative to its mount point.
 ///
-/// Task 8 mounts this under `/api/v1` behind the identity middleware; nothing
-/// here is reachable without an [`Identity`] in the request extensions.
+/// Mounted under `/api/v1` behind the identity middleware: nothing here is
+/// reachable without an [`Identity`] in the request extensions.
 pub fn router() -> Router<AppState> {
     Router::new()
         .merge(me::router())
@@ -231,11 +230,10 @@ impl<'de> Deserialize<'de> for RepositoryKindPath {
 
 /// Build the impersonating client for `id`.
 ///
-/// The two ways this fails are already classified by
-/// [`ClientBuildError`](crate::auth::impersonate::ClientBuildError) — an identity
-/// that cannot be expressed as impersonation headers, and a `kube::Config` the
-/// UI itself cannot turn into a client — and `problem.rs` maps both, so this is
-/// a `?`-shaped wrapper rather than a second opinion about what went wrong.
+/// [`ClientBuildError`](crate::auth::impersonate::ClientBuildError) already
+/// classifies both failures (an identity impersonation headers cannot express;
+/// a `kube::Config` the UI cannot turn into a client) and `problem.rs` maps
+/// them, so this is a `?`-shaped wrapper, not a second opinion.
 ///
 /// # Errors
 ///
@@ -246,11 +244,10 @@ pub fn client_for(app: &AppState, id: &Identity) -> Result<kube::Client, ApiErro
 
 /// The per-request [`OpsCtx`] the `kopiur_ops` helpers are threaded through.
 ///
-/// `client` impersonates the caller, so anything `kopiur_ops` does with this
-/// context is authorized against the human rather than against the UI. The
-/// namespace is the request's when it named one, else the operator's, else
-/// [`DEFAULT_NAMESPACE`]; the scope follows the same choice, so a `?namespace=`
-/// narrows lists and its absence means the whole fleet.
+/// `client` impersonates the caller, so `kopiur_ops` is authorized against the
+/// human, not the UI. The namespace is the request's, else the operator's, else
+/// [`DEFAULT_NAMESPACE`]; the scope follows, so `?namespace=` narrows lists and
+/// its absence means the whole fleet.
 pub fn ops_ctx(cfg: &UiConfig, client: kube::Client, namespace: Option<&str>) -> OpsCtx {
     let scope = match namespace {
         Some(ns) => Scope::Namespace(ns.to_string()),
@@ -266,6 +263,17 @@ pub fn ops_ctx(cfg: &UiConfig, client: kube::Client, namespace: Option<&str>) ->
         scope,
         field_manager: FIELD_MANAGER.to_string(),
     }
+}
+
+/// [`ops_ctx`] for the one namespace a request names, as the caller. Actions
+/// and browse share it, so a client that cannot be built is the same
+/// `client-build` problem (via [`client_for`]) on every surface.
+///
+/// # Errors
+///
+/// [`ApiError`] when the caller's client cannot be built.
+pub fn ops_ctx_in(app: &AppState, id: &Identity, namespace: &str) -> Result<OpsCtx, ApiError> {
+    Ok(ops_ctx(&app.cfg, client_for(app, id)?, Some(namespace)))
 }
 
 /// A `Query<T>` whose rejection is an [`ApiError`].
@@ -309,12 +317,9 @@ where
 
 /// A `Path<T>` whose rejection is an [`ApiError`]. See [`UiQuery`].
 ///
-/// The case that made this necessary: `/repositories/{kind}` takes the kebab
-/// `cluster-repository`, but `RepositorySummary.kind` hands the SPA
-/// `ClusterRepository`. A client that round-trips the field it was given gets a
-/// path rejection, and it got one as `text/plain`. (The segment itself is now
-/// parsed tolerantly — see [`RepositoryKindPath`] — so that particular
-/// round-trip resolves; a genuinely unknown kind still lands here.)
+/// Without it a path rejection (e.g. a genuinely unknown repository kind
+/// segment; see [`RepositoryKindPath`] for the tolerated spellings) reached the
+/// client as `text/plain`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct UiPath<T>(pub T);
 
@@ -419,9 +424,8 @@ pub fn snapshot_replication_phase_view(p: &SnapshotReplicationPhase) -> Replicat
 
 /// **Pure.** The display string for a `Maintenance` manual-run phase.
 ///
-/// `ManualRunView.phase` is a `String` on the wire rather than a view enum, so
-/// the projection is [`kopiur_api::common::PhaseLabel::label`] — the same string
-/// the operator wrote, `Unknown` included.
+/// `ManualRunView.phase` is a wire `String`, so this is
+/// [`kopiur_api::common::PhaseLabel::label`]: the operator's string verbatim.
 pub fn manual_run_phase_label(p: &ManualRunPhase) -> String {
     use kopiur_api::common::PhaseLabel as _;
     p.label().to_string()
@@ -490,11 +494,10 @@ pub fn failing_since(conditions: &[Condition]) -> Option<String> {
 /// **Pure.** The stable display key for a repository reference —
 /// `Repository/<namespace>/<name>` or `ClusterRepository/<name>`.
 ///
-/// This is [`repo_key`], not a second format: it is what the graph uses as a
-/// node id and what every "same repository?" comparison in this crate compares,
-/// so the string a user sees and the string the code joins on are one value.
-/// `owner_ns` is the namespace an absent `ref.namespace` resolves against — the
-/// referring object's own.
+/// This is [`repo_key`], not a second format: the graph's node id and every
+/// "same repository?" comparison use it, so what a user sees and what the code
+/// joins on are one value. `owner_ns` resolves an absent `ref.namespace` (the
+/// referring object's own).
 pub fn repo_ref_display(r: &RepositoryRef, owner_ns: Option<&str>) -> String {
     repo_key(r, owner_ns.unwrap_or_default())
 }
@@ -525,8 +528,7 @@ pub fn gate_severity_view(severity: GateSeverity) -> GateSeverityView {
 /// regression), and an explicit `spec.repository.namespace` covers that
 /// namespace's repository wherever the Maintenance lives.
 ///
-/// One helper rather than a rule written twice: the repository detail screen and
-/// the fleet graph both read it, so they cannot disagree.
+/// One helper, read by the repository detail screen and the fleet graph alike.
 pub fn covering_maintenances<'a>(
     maintenances: &'a [std::sync::Arc<kopiur_api::Maintenance>],
     kind: RepositoryKind,
@@ -579,9 +581,8 @@ pub fn gate_hits(conditions: &[Condition], covers: fn(GateScope) -> bool) -> Vec
 /// **Pure.** Cut `items` down to the `offset`/`limit` window, keeping the totals
 /// the SPA needs to render "showing 21-40 of 137".
 ///
-/// `offset` past the end yields an empty page rather than an error: a user who
-/// deep-links page 9 of a list that has since shrunk should see an empty table,
-/// not a 400.
+/// `offset` past the end yields an empty page, not a 400: a deep link to page 9
+/// of a list that has since shrunk shows an empty table.
 pub fn paginate<T>(items: Vec<T>, offset: usize, limit: usize) -> Page<T> {
     let total = items.len();
     let page = items.into_iter().skip(offset).take(limit).collect();
@@ -596,8 +597,7 @@ pub fn paginate<T>(items: Vec<T>, offset: usize, limit: usize) -> Page<T> {
 /// The 422 a listing answers when the caller's filter selected more rows than
 /// the deployment will assemble.
 ///
-/// A cap rather than a silent truncation: a snapshot table that quietly dropped
-/// rows would be read as "these are all my backups".
+/// A cap, not a silent truncation a user would read as "all my backups".
 pub fn list_too_large(kind: &str, matched: usize, cap: usize) -> ApiError {
     problem(
         422,

@@ -155,3 +155,32 @@ fn a_missing_policy_renders_as_the_same_404_the_apiserver_would_have_sent() {
     assert_eq!(error.0.r#type, "urn:kopiur:problem:not-found");
     assert!(error.0.what.contains("nightly"), "{}", error.0.what);
 }
+
+// --- the caller's client ------------------------------------------------
+
+#[tokio::test]
+async fn action_client_build_failure_uses_client_build_problem() {
+    // A caller whose user name cannot be an impersonation header: actions build
+    // their context through `api::ops_ctx_in`, so they report the same
+    // `client-build` problem (and the same "it's a bug" fix) as every other
+    // console request — never a "retry" for a deterministic failure.
+    let identity = crate::auth::identity::Identity {
+        user: "alice\nbob".to_string(),
+        groups: Vec::new(),
+        dropped_groups: Vec::new(),
+        email: None,
+        extra: std::collections::BTreeMap::new(),
+        source: kopiur_ui_model::identity::IdentitySource::TrustedHeaders,
+    };
+    let err = match ops_ctx_in(&test_state(), &identity, "prod") {
+        Ok(_) => panic!("an invalid identity must not build a client"),
+        Err(e) => e,
+    };
+    assert_eq!(err.0.status, 500);
+    assert_eq!(err.0.r#type, "urn:kopiur:problem:client-build");
+    assert!(
+        err.0.fix.contains("this is a bug in kopiur-ui"),
+        "{}",
+        err.0.fix
+    );
+}
