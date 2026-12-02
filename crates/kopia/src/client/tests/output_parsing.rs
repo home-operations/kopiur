@@ -96,3 +96,92 @@ fn kind_str_covers_every_variant() {
         ]
     );
 }
+
+fn raw(code: i32, stdout: &str, stderr: &str) -> RawOutput {
+    RawOutput {
+        code: Some(code),
+        stdout: stdout.to_string(),
+        stderr: stderr.to_string(),
+    }
+}
+
+/// The one shared create-outcome decode (both the PVC and the stdin runner):
+/// JSON → `Created`, the dedupe marker → `Unchanged`, any other silence →
+/// `EmptyOutput` carrying kopia's stderr.
+#[test]
+fn decode_create_outcome_maps_json_unchanged_and_empty() {
+    let json = r#"{"id":"k1","source":{"host":"h","userName":"u","path":"/data"},
+        "startTime":"2026-01-01T00:00:00Z","endTime":"2026-01-01T00:00:01Z"}"#;
+    match decode_create_outcome(&raw(0, &format!("progress\n{json}\n"), "")) {
+        Ok(SnapshotCreateOutcome::Created(r)) => {
+            assert_eq!(r.id, "k1");
+            assert_eq!(r.source.path, "/data");
+        }
+        other => panic!("expected Created, got {other:?}"),
+    }
+
+    let deduped = raw(
+        0,
+        "",
+        " Not saving snapshot because no files have been changed since previous snapshot\n",
+    );
+    assert_eq!(
+        decode_create_outcome(&deduped).unwrap(),
+        SnapshotCreateOutcome::Unchanged
+    );
+
+    match decode_create_outcome(&raw(0, "", "something unexpected\n")) {
+        Err(KopiaError::EmptyOutput {
+            context,
+            stderr_tail,
+        }) => {
+            assert_eq!(context, "snapshot create result");
+            assert_eq!(stderr_tail, "something unexpected");
+        }
+        other => panic!("expected EmptyOutput, got {other:?}"),
+    }
+
+    assert!(matches!(
+        decode_create_outcome(&raw(0, "{\"id\":", "")),
+        Err(KopiaError::Json { .. })
+    ));
+}
+
+/// Every runner's non-zero exit is built here: class from stderr, the stderr
+/// tail capped at `STDERR_TAIL_LINES` non-blank lines.
+#[test]
+fn non_zero_exit_classifies_and_tails_stderr() {
+    let mut stderr: String = (0..30).map(|i| format!("noise {i}\n\n")).collect();
+    stderr.push_str("ERROR invalid repository password\n");
+    match non_zero_exit("snapshot create /data".into(), Some(1), &stderr) {
+        KopiaError::NonZeroExit {
+            args,
+            code,
+            class,
+            stderr_tail,
+        } => {
+            assert_eq!(args, "snapshot create /data");
+            assert_eq!(code, Some(1));
+            assert_eq!(class, KopiaErrorClass::AuthFailure);
+            let lines: Vec<&str> = stderr_tail.lines().collect();
+            assert_eq!(lines.len(), crate::error::STDERR_TAIL_LINES);
+            assert_eq!(lines.last(), Some(&"ERROR invalid repository password"));
+            assert!(!stderr_tail.contains("noise 0\n"), "{stderr_tail}");
+        }
+        other => panic!("expected NonZeroExit, got {other:?}"),
+    }
+}
+
+/// The shared stderr drain logs per line but must hand back the stream
+/// byte-for-byte: CRLF endings kept, and a trailing line with no newline kept.
+#[tokio::test]
+async fn drain_stderr_logged_returns_full_text_byte_for_byte() {
+    for input in [
+        "first\r\nsecond\r\n\r\nthird\r\n",
+        "progress 1\nprogress 2\nfinal line without newline",
+        "",
+    ] {
+        let got = drain_stderr_logged(input.as_bytes()).await.unwrap();
+        assert_eq!(got, input);
+    }
+}

@@ -212,3 +212,40 @@ fn server_start_args_always_insecure() {
         assert!(server_start_args(&spec).iter().any(|a| a == "--insecure"));
     }
 }
+
+/// `server start` exec()s `std_command`, so it shares the env/argv policy of
+/// every other runner: common env set, builder unsets applied AFTER it (a key
+/// both set and removed ends up unset), caller args, then common args.
+#[test]
+fn std_command_applies_env_unsets_and_common_args_in_order() {
+    let client = KopiaClient::builder()
+        .binary("/bin/kopia-test")
+        .env("KOPIA_PASSWORD", "pw")
+        .env("AWS_SESSION_TOKEN", "stale")
+        .env_remove("AWS_SESSION_TOKEN")
+        .common_arg("--no-check-for-updates")
+        .build();
+    let cmd = client.std_command(&["server".to_string(), "start".to_string()]);
+
+    assert_eq!(cmd.get_program(), "/bin/kopia-test");
+    let args: Vec<&std::ffi::OsStr> = cmd.get_args().collect();
+    assert_eq!(
+        args,
+        [
+            "server",
+            "start",
+            "--no-check-for-updates",
+            "--no-auto-maintenance"
+        ]
+    );
+    let envs: BTreeMap<&std::ffi::OsStr, Option<&std::ffi::OsStr>> = cmd.get_envs().collect();
+    assert_eq!(
+        envs.get(std::ffi::OsStr::new("KOPIA_PASSWORD")),
+        Some(&Some(std::ffi::OsStr::new("pw")))
+    );
+    assert_eq!(
+        envs.get(std::ffi::OsStr::new("AWS_SESSION_TOKEN")),
+        Some(&None),
+        "a builder unset must win over a set of the same key"
+    );
+}

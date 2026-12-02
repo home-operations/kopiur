@@ -1365,6 +1365,10 @@ struct StdioDrains {
 
 impl StdioDrains {
     /// Take `child`'s stdout/stderr pipes and start draining both.
+    ///
+    /// stderr goes through [`drain_stderr_logged`] like every other runner; its
+    /// io error is swallowed here (`unwrap_or_default`), because a lost
+    /// diagnostic must never fail a committed snapshot.
     fn spawn(child: &mut tokio::process::Child) -> Self {
         fn drain(pipe: Option<impl AsyncReadExt + Unpin + Send + 'static>) -> JoinHandle<String> {
             tokio::spawn(async move {
@@ -1375,9 +1379,15 @@ impl StdioDrains {
                 buf
             })
         }
+        let err = child.stderr.take();
         Self {
             out: drain(child.stdout.take()),
-            err: drain(child.stderr.take()),
+            err: tokio::spawn(async move {
+                match err {
+                    Some(pipe) => drain_stderr_logged(pipe).await.unwrap_or_default(),
+                    None => String::new(),
+                }
+            }),
         }
     }
 
@@ -1462,16 +1472,6 @@ impl KopiaClient {
         self.default_timeout
     }
 
-    /// Run kopia with the given subcommand args, returning raw output. Applies
-    /// `common_env` and inserts `common_args` immediately after the subcommand,
-    /// plus a per-invocation environment overlay (`Some(value)` sets a variable,
-    /// `None` **unsets** an otherwise-inherited one — pass an empty map for the
-    /// common case). stdout and stderr are fully captured. Honors the default
-    /// timeout if set. Used by the replication mover
-    /// to point `kopia repository sync-to` at the *destination* backend's
-    /// credentials (remapped from their `KOPIUR_DEST_`-prefixed copies) while
-    /// clearing any source credential the destination does not set, so a stale
-    /// source `AWS_SESSION_TOKEN` (etc.) cannot leak into the destination auth.
     /// The `kopia` [`Command`] with this client's environment and common args
     /// applied, and NO stdio configured yet — every runner sets its own.
     ///
@@ -1480,7 +1480,15 @@ impl KopiaClient {
     /// `common_env`/`common_args` would connect to a different repository, or skip
     /// `--no-check-for-updates`, in a way no test would obviously catch.
     fn base_command(&self, args: &[String]) -> Command {
-        let mut cmd = Command::new(&self.binary);
+        Command::from(self.std_command(args))
+    }
+
+    /// The env/argv policy behind [`Self::base_command`], as a
+    /// [`std::process::Command`]. `server_start` `exec`s this directly, so the
+    /// long-lived, credential-carrying server pod can never drift from the
+    /// policy every other invocation uses.
+    fn std_command(&self, args: &[String]) -> std::process::Command {
+        let mut cmd = std::process::Command::new(&self.binary);
         // Do not inherit the ambient environment's KOPIA_* unless the caller
         // set it explicitly; but we *do* inherit PATH etc. by default, which is
         // fine. We only override what common_env specifies.
@@ -1554,6 +1562,16 @@ impl KopiaClient {
         self.finalize_budget(requested)
     }
 
+    /// Run kopia with the given subcommand args, returning raw output. Applies
+    /// `common_env` and inserts `common_args` immediately after the subcommand,
+    /// plus a per-invocation environment overlay (`Some(value)` sets a variable,
+    /// `None` **unsets** an otherwise-inherited one — pass an empty map for the
+    /// common case). stdout and stderr are fully captured. Honors the default
+    /// timeout if set. Used by the replication mover
+    /// to point `kopia repository sync-to` at the *destination* backend's
+    /// credentials (remapped from their `KOPIUR_DEST_`-prefixed copies) while
+    /// clearing any source credential the destination does not set, so a stale
+    /// source `AWS_SESSION_TOKEN` (etc.) cannot leak into the destination auth.
     async fn run_with_env(
         &self,
         args: &[String],
@@ -1583,31 +1601,7 @@ impl KopiaClient {
             let mut buf = String::new();
             stdout_pipe.read_to_string(&mut buf).await.map(|_| buf)
         };
-        let read_err = async {
-            // Stream kopia's stderr line-by-line so its real progress and log
-            // output is visible in `kubectl logs` (at debug, target `kopia`) for
-            // both the controller's short ops and the long-running mover Job —
-            // while still accumulating the full text byte-for-byte for the
-            // failure tail carried by `KopiaError::NonZeroExit`.
-            let mut reader = BufReader::new(stderr_pipe);
-            let mut buf = String::new();
-            let mut line = String::new();
-            loop {
-                line.clear();
-                match reader.read_line(&mut line).await {
-                    Ok(0) => break,
-                    Ok(_) => {
-                        let trimmed = line.trim_end_matches(['\n', '\r']);
-                        if !trimmed.is_empty() {
-                            tracing::debug!(target: "kopia", "{trimmed}");
-                        }
-                        buf.push_str(&line);
-                    }
-                    Err(e) => return Err(e),
-                }
-            }
-            Ok(buf)
-        };
+        let read_err = drain_stderr_logged(stderr_pipe);
 
         let wait_with_io = async {
             let (out, err, status) = tokio::join!(read_out, read_err, child.wait());
@@ -1791,12 +1785,7 @@ impl KopiaClient {
         if out.code == Some(0) {
             Ok(out)
         } else {
-            Err(KopiaError::NonZeroExit {
-                args: args.join(" "),
-                code: out.code,
-                class: KopiaErrorClass::classify(&out.stderr),
-                stderr_tail: tail_lines(&out.stderr),
-            })
+            Err(non_zero_exit(args.join(" "), out.code, &out.stderr))
         }
     }
 
@@ -2096,31 +2085,12 @@ impl KopiaClient {
             .run_with_stdin(&args, snapshot.finalize_timeout, feed)
             .await?;
         if out.code != Some(0) {
-            return Err(KopiaError::NonZeroExit {
-                args: args.join(" "),
-                code: out.code,
-                class: KopiaErrorClass::classify(&out.stderr),
-                stderr_tail: tail_lines(&out.stderr),
-            });
+            return Err(non_zero_exit(args.join(" "), out.code, &out.stderr));
         }
-        match extract_json(&out.stdout) {
-            Some(json) => serde_json::from_str::<SnapshotCreateResult>(json)
-                .map(|r| SnapshotCreateOutcome::Created(Box::new(r)))
-                .map_err(|source| KopiaError::Json {
-                    context: "snapshot create result".to_string(),
-                    source,
-                }),
-            // A stdin snapshot has no previous tree to compare against, so kopia's
-            // `ignoreIdenticalSnapshots` shortcut cannot really apply — but decode it
-            // the same way rather than mis-reporting it as an empty-output failure.
-            None if crate::error::snapshot_skipped_unchanged(&out.stderr) => {
-                Ok(SnapshotCreateOutcome::Unchanged)
-            }
-            None => Err(KopiaError::EmptyOutput {
-                context: "snapshot create result".to_string(),
-                stderr_tail: tail_lines(&out.stderr),
-            }),
-        }
+        // A stdin snapshot has no previous tree to compare against, so kopia's
+        // `ignoreIdenticalSnapshots` shortcut cannot really apply — but decode it
+        // the same way rather than mis-reporting it as an empty-output failure.
+        decode_create_outcome(&out)
     }
 
     /// Stream one object's bytes out of the repository (`kopia show <object-id>`),
@@ -2189,21 +2159,7 @@ impl KopiaClient {
     ) -> Result<SnapshotCreateOutcome, KopiaError> {
         let args = snapshot_create_args(source_path, None, tags, override_source, opts);
         let out = self.run_ok_full(&args, &BTreeMap::new()).await?;
-        match extract_json(&out.stdout) {
-            Some(json) => serde_json::from_str::<SnapshotCreateResult>(json)
-                .map(|r| SnapshotCreateOutcome::Created(Box::new(r)))
-                .map_err(|source| KopiaError::Json {
-                    context: "snapshot create result".to_string(),
-                    source,
-                }),
-            None if crate::error::snapshot_skipped_unchanged(&out.stderr) => {
-                Ok(SnapshotCreateOutcome::Unchanged)
-            }
-            None => Err(KopiaError::EmptyOutput {
-                context: "snapshot create result".to_string(),
-                stderr_tail: tail_lines(&out.stderr),
-            }),
-        }
+        decode_create_outcome(&out)
     }
 
     /// List COMPLETE snapshots, optionally filtered by source identity. With no
@@ -2683,13 +2639,10 @@ impl KopiaClient {
 
         let mut child = self.spawn_with_retry(&mut cmd).await?;
         let mut stdout_pipe = child.stdout.take().expect("stdout piped");
-        let mut stderr_pipe = child.stderr.take().expect("stderr piped");
+        let stderr_pipe = child.stderr.take().expect("stderr piped");
 
         let copy_out = tokio::io::copy(&mut stdout_pipe, sink);
-        let read_err = async {
-            let mut buf = String::new();
-            stderr_pipe.read_to_string(&mut buf).await.map(|_| buf)
-        };
+        let read_err = drain_stderr_logged(stderr_pipe);
         // The three halves are NOT interchangeable, so they do not share one error.
         // `copied` is a write to the CONSUMER's sink; `err`/`status` are kopia's own
         // stderr and exit. Collapsing them into one `io::Error` is what made a
@@ -2722,12 +2675,7 @@ impl KopiaClient {
         if status.code() == Some(0) {
             Ok(bytes)
         } else {
-            Err(KopiaError::NonZeroExit {
-                args: display_args,
-                code: status.code(),
-                class: KopiaErrorClass::classify(&stderr),
-                stderr_tail: tail_lines(&stderr),
-            })
+            Err(non_zero_exit(display_args, status.code(), &stderr))
         }
     }
 
@@ -2755,15 +2703,8 @@ impl KopiaClient {
             args.push(pw.to_string());
         }
 
-        let mut cmd = std::process::Command::new(&self.binary);
-        for (k, v) in &self.common_env {
-            cmd.env(k, v);
-        }
-        for k in &self.common_env_remove {
-            cmd.env_remove(k);
-        }
-        cmd.args(&args);
-        cmd.args(&self.common_args);
+        // Same env/argv policy as every other invocation (see `std_command`).
+        let mut cmd = self.std_command(&args);
 
         // exec(2) replaces the current image. It returns ONLY on failure.
         let source = cmd.exec();
@@ -2771,6 +2712,64 @@ impl KopiaClient {
             binary: self.binary.display().to_string(),
             source,
         }
+    }
+}
+
+/// The structured error for a kopia run that exited non-zero: `args` is the
+/// display argv, the class is classified from `stderr`, and the stderr tail is
+/// carried so the user sees kopia's own reason. Every runner builds its
+/// non-zero-exit error here, so they cannot drift.
+fn non_zero_exit(args: String, code: Option<i32>, stderr: &str) -> KopiaError {
+    KopiaError::NonZeroExit {
+        args,
+        code,
+        class: KopiaErrorClass::classify(stderr),
+        stderr_tail: tail_lines(stderr),
+    }
+}
+
+/// Decode a SUCCESSFUL `snapshot create` run into its outcome: the trailing JSON
+/// result, or [`SnapshotCreateOutcome::Unchanged`] when kopia deliberately wrote
+/// no manifest (`ignoreIdenticalSnapshots`, said only on stderr), or an
+/// [`KopiaError::EmptyOutput`] carrying the stderr tail for any other silence.
+fn decode_create_outcome(out: &RawOutput) -> Result<SnapshotCreateOutcome, KopiaError> {
+    match extract_json(&out.stdout) {
+        Some(json) => serde_json::from_str::<SnapshotCreateResult>(json)
+            .map(|r| SnapshotCreateOutcome::Created(Box::new(r)))
+            .map_err(|source| KopiaError::Json {
+                context: "snapshot create result".to_string(),
+                source,
+            }),
+        None if crate::error::snapshot_skipped_unchanged(&out.stderr) => {
+            Ok(SnapshotCreateOutcome::Unchanged)
+        }
+        None => Err(KopiaError::EmptyOutput {
+            context: "snapshot create result".to_string(),
+            stderr_tail: tail_lines(&out.stderr),
+        }),
+    }
+}
+
+/// Drain a kopia stderr pipe to EOF, emitting each non-empty line at
+/// `debug!(target: "kopia")` so kopia's real progress and log output is visible
+/// in `kubectl logs` with `RUST_LOG=kopia=debug` — for every runner — while
+/// returning the full text byte-for-byte (line endings included) for the
+/// failure tail carried by [`KopiaError::NonZeroExit`]. The io error is returned;
+/// each runner decides whether to propagate or swallow it.
+async fn drain_stderr_logged(pipe: impl tokio::io::AsyncRead + Unpin) -> std::io::Result<String> {
+    let mut reader = BufReader::new(pipe);
+    let mut buf = String::new();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if reader.read_line(&mut line).await? == 0 {
+            return Ok(buf);
+        }
+        let trimmed = line.trim_end_matches(['\n', '\r']);
+        if !trimmed.is_empty() {
+            tracing::debug!(target: "kopia", "{trimmed}");
+        }
+        buf.push_str(&line);
     }
 }
 
