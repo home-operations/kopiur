@@ -294,3 +294,5 @@ pub async fn walk_to_file<A: SnapshotAccess + ?Sized>(
 
 #[cfg(test)]
 mod tests;
+#[cfg(any(test, feature = "testutil"))]
+pub mod testutil;

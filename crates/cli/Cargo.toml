@@ -52,3 +52,7 @@ thiserror = { workspace = true }
 chrono = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+# The shared browse fake (`kopiur_ops::browse::testutil`), test-only.
+kopiur-ops = { workspace = true, features = ["testutil"] }

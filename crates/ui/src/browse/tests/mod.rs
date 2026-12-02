@@ -1,7 +1,6 @@
 use super::*;
 use std::collections::BTreeMap;
 
-use kopiur_kopia::DirManifest;
 use kopiur_ops::browse::parse_oid;
 use tokio::io::AsyncWriteExt as _;
 

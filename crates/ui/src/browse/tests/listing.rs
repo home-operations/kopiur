@@ -1,6 +1,7 @@
 //! Directory listing: entry kinds, the listing core against a fake session, and tree-query parsing.
 
 use super::*;
+use kopiur_ops::browse::testutil::{FakeAccess, manifest};
 
 // --- entry mapping ------------------------------------------------------
 
@@ -46,50 +47,8 @@ fn every_kopia_entry_type_maps_to_a_kind_the_spa_can_render() {
 
 // --- the listing core, against a fake session ---------------------------
 
-/// The shape `crates/ops/src/browse/mod.rs` tests against: a map of
-/// dir-oid → manifest. Enough to drive `list_at` with no cluster.
-struct FakeAccess {
-    root: String,
-    dirs: BTreeMap<String, DirManifest>,
-    list_calls: usize,
-}
-
-impl SnapshotAccess for FakeAccess {
-    type Error = OpsError;
-
-    async fn snapshot_root(&mut self, _id: &str) -> Result<ObjectId, OpsError> {
-        parse_oid(&self.root)
-    }
-
-    async fn list_dir(&mut self, oid: &ObjectId) -> Result<DirManifest, OpsError> {
-        self.list_calls += 1;
-        self.dirs
-            .get(oid.as_str())
-            .cloned()
-            .ok_or_else(|| OpsError::UnexpectedKopiaOutput {
-                what: format!("dir {}", oid.as_str()),
-                detail: "fake: unknown dir oid".into(),
-            })
-    }
-
-    async fn read_file(
-        &mut self,
-        _oid: &ObjectId,
-        _sink: &mut (dyn tokio::io::AsyncWrite + Unpin + Send),
-    ) -> Result<u64, OpsError> {
-        unreachable!("the listing core never reads file content")
-    }
-}
-
-fn manifest(entries: serde_json::Value) -> DirManifest {
-    serde_json::from_value(serde_json::json!({
-        "stream": "kopia:directory", "entries": entries
-    }))
-    .expect("manifest fixture")
-}
-
 /// root/ { a.txt, sub/ { e0.. e9 } }
-fn fake() -> FakeAccess {
+fn fake() -> FakeAccess<OpsError> {
     let numbered: Vec<serde_json::Value> = (0..10)
         .map(|i| {
             serde_json::json!({
@@ -98,9 +57,11 @@ fn fake() -> FakeAccess {
             })
         })
         .collect();
-    FakeAccess {
-        root: "kroot".into(),
-        dirs: BTreeMap::from([
+    // `files: None`: the listing core never reads file content, and the
+    // shared fake panics if it does.
+    FakeAccess::new(
+        "kroot",
+        BTreeMap::from([
             (
                 "kroot".to_string(),
                 manifest(serde_json::json!([
@@ -110,8 +71,8 @@ fn fake() -> FakeAccess {
             ),
             ("kdir-sub".to_string(), manifest(numbered.into())),
         ]),
-        list_calls: 0,
-    }
+        None,
+    )
 }
 
 /// [`fake`]'s root object id.

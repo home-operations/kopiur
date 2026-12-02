@@ -1,78 +1,15 @@
 use super::*;
-use std::collections::BTreeMap;
-
-/// A fake transport: a map of dir-oid → manifest and file-oid → bytes.
-/// The shared walk is tested against `kopiur_ops`' own fake; this one
-/// carries the CLI's error type, so the REPL and the download path (which
-/// raise CLI-only failures) are testable without a cluster.
-struct FakeAccess {
-    root: String,
-    dirs: BTreeMap<String, DirManifest>,
-    files: BTreeMap<String, Vec<u8>>,
-}
-
-impl SnapshotAccess for FakeAccess {
-    type Error = CliError;
-
-    async fn snapshot_root(&mut self, _id: &str) -> Result<ObjectId, CliError> {
-        Ok(parse_oid(&self.root)?)
-    }
-
-    async fn list_dir(&mut self, oid: &ObjectId) -> Result<DirManifest, CliError> {
-        self.dirs.get(oid.as_str()).cloned().ok_or_else(|| {
-            OpsError::UnexpectedKopiaOutput {
-                what: format!("dir {}", oid.as_str()),
-                detail: "fake: unknown dir oid".into(),
-            }
-            .into()
-        })
-    }
-
-    async fn read_file(
-        &mut self,
-        oid: &ObjectId,
-        sink: &mut (dyn AsyncWrite + Unpin + Send),
-    ) -> Result<u64, CliError> {
-        let bytes = self.files.get(oid.as_str()).cloned().unwrap_or_default();
-        sink.write_all(&bytes).await.unwrap();
-        Ok(bytes.len() as u64)
-    }
-}
-
-fn manifest(entries: serde_json::Value) -> DirManifest {
-    serde_json::from_value(serde_json::json!({
-        "stream": "kopia:directory",
-        "entries": entries
-    }))
-    .unwrap()
-}
+use kopiur_ops::browse::testutil::{FakeAccess, manifest, two_level_tree};
 
 fn oid(s: &str) -> ObjectId {
     parse_oid(s).expect("test oid")
 }
 
-/// root/
-///   a.txt        (file, 16B)
-///   sub/         (dir)
-///     b.txt      (file, 11B)
-fn fake() -> FakeAccess {
-    let root = manifest(serde_json::json!([
-        { "name": "a.txt", "type": "f", "obj": "kfile-a", "size": 16,
-          "mtime": "2026-06-11T01:02:03.123456789Z" },
-        { "name": "sub", "type": "d", "obj": "kdir-sub",
-          "summ": { "size": 11, "files": 1, "dirs": 1 } }
-    ]));
-    let sub = manifest(serde_json::json!([
-        { "name": "b.txt", "type": "f", "obj": "kfile-b", "size": 11 }
-    ]));
-    FakeAccess {
-        root: "kroot".into(),
-        dirs: BTreeMap::from([("kroot".to_string(), root), ("kdir-sub".to_string(), sub)]),
-        files: BTreeMap::from([
-            ("kfile-a".to_string(), b"hello kopiur e2e".to_vec()),
-            ("kfile-b".to_string(), b"nested data".to_vec()),
-        ]),
-    }
+/// The shared two-level fixture from `kopiur_ops`, carrying the CLI's error
+/// type so the REPL and the download path (which raise CLI-only failures) are
+/// testable without a cluster.
+fn fake() -> FakeAccess<CliError> {
+    two_level_tree()
 }
 
 #[test]
