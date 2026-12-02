@@ -296,6 +296,14 @@ fn no_production_mover_work_spec_drops_the_repository_throttle() {
     let sources = [
         ("snapshot/mod.rs", include_str!("../mod.rs")),
         ("snapshot/build.rs", include_str!("../build.rs")),
+        // `build.rs` is a module root; the work spec builders live in its submodules.
+        ("snapshot/build/run.rs", include_str!("../build/run.rs")),
+        (
+            "snapshot/build/identity.rs",
+            include_str!("../build/identity.rs"),
+        ),
+        ("snapshot/build/holds.rs", include_str!("../build/holds.rs")),
+        ("snapshot/build/meta.rs", include_str!("../build/meta.rs")),
         ("restore/mod.rs", include_str!("../../restore/mod.rs")),
         (
             "maintenance/mod.rs",

@@ -58,6 +58,8 @@ __pycache__/
 # Distribution / packaging
 .Python
 build/
+# ...but not the Rust `snapshot::build` module directory (crates/controller/src/snapshot/build.rs).
+!crates/controller/src/snapshot/build/
 develop-eggs/
 dist/
 downloads/
