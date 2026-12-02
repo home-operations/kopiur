@@ -64,10 +64,15 @@ use crate::jobs::{self, JobLimits, MoverJobInputs, VolumeMountSpec};
 mod batch;
 mod build;
 mod plan;
+mod stage_cleanup;
 
 pub use batch::*;
 pub(crate) use build::*;
 pub use plan::*;
+use stage_cleanup::{
+    StageScope, abort_job_and_reap_stage, cleanup_stage, cleanup_stage_if_any,
+    stamp_controller_failure, terminal_stage_teardown,
+};
 
 #[cfg(test)]
 mod tests;
@@ -294,6 +299,14 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
         &namespace,
         &name,
     );
+    let pinned_stage = StageScope {
+        ctx,
+        backup,
+        namespace: &namespace,
+        name: &name,
+        site: &pinned_site,
+        uid: &uid,
+    };
 
     if backup.metadata.deletion_timestamp.is_some() {
         // `policy` is already conservative for an unparseable origin
@@ -445,28 +458,8 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
             // still Active. Tearing the staged PVC + mover pod down now would
             // strand an unschedulable replacement pod (#103) — gate the reap on
             // the Job being terminal (or already gone).
-            if has_stage(backup, &pinned_site) {
-                let job_api: Api<Job> =
-                    Api::namespaced(ctx.client.clone(), pinned_site.namespace(&namespace));
-                let job = capture_job(&job_api, &pinned_site, &name, &uid).await?;
-                if !staged_teardown_ready(job.as_ref()) {
-                    // The owned-Job watch re-triggers us when the Job reaches
-                    // Complete; the requeue is a backstop for a missed event.
-                    return Ok(Action::requeue(Duration::from_secs(15)));
-                }
-                let stage = io::cleanup_staged_source(
-                    &ctx.client,
-                    &namespace,
-                    &name,
-                    backup.spec.source.as_ref().and_then(|s| s.group.as_ref()),
-                    &pinned_site,
-                    &uid,
-                    io::DetachGate::Enforce,
-                )
-                .await?;
-                if stage == io::StageCleanup::Retry {
-                    return Ok(Action::requeue(STAGE_CLEANUP_RETRY));
-                }
+            if let Some(action) = terminal_stage_teardown(&pinned_stage).await? {
+                return Ok(action);
             }
             // The credential copies die with the mover Job, not with this CR (#240).
             // Self-gated by its stamp, so this costs nothing once it has run; if the
@@ -568,26 +561,8 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
             // terminal-or-gone (#103 — reaping under an Active Job strands an
             // unschedulable replacement pod), idempotent no-op once the objects
             // are gone.
-            if has_stage(backup, &pinned_site) {
-                let job_api: Api<Job> =
-                    Api::namespaced(ctx.client.clone(), pinned_site.namespace(&namespace));
-                let job = capture_job(&job_api, &pinned_site, &name, &uid).await?;
-                if !staged_teardown_ready(job.as_ref()) {
-                    return Ok(Action::requeue(Duration::from_secs(15)));
-                }
-                let stage = io::cleanup_staged_source(
-                    &ctx.client,
-                    &namespace,
-                    &name,
-                    backup.spec.source.as_ref().and_then(|s| s.group.as_ref()),
-                    &pinned_site,
-                    &uid,
-                    io::DetachGate::Enforce,
-                )
-                .await?;
-                if stage == io::StageCleanup::Retry {
-                    return Ok(Action::requeue(STAGE_CLEANUP_RETRY));
-                }
+            if let Some(action) = terminal_stage_teardown(&pinned_stage).await? {
+                return Ok(action);
             }
             // The credential copies die with the mover Job, not with this CR (#240).
             // Unlike the Succeeded arm this one has no steady-state timer, so keep a
@@ -702,20 +677,7 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
                 // backstop). No-op for Direct (no staged objects recorded). The Job
                 // is Complete, so the cleanup may wait for the volume to detach; a
                 // `Retry` only shortens the requeue below, and the pin still runs.
-                let stage = if has_stage(backup, &pinned_site) {
-                    io::cleanup_staged_source(
-                        &ctx.client,
-                        &namespace,
-                        &name,
-                        backup.spec.source.as_ref().and_then(|s| s.group.as_ref()),
-                        &pinned_site,
-                        &uid,
-                        io::DetachGate::Enforce,
-                    )
-                    .await?
-                } else {
-                    io::StageCleanup::Complete
-                };
+                let stage = cleanup_stage_if_any(&pinned_stage, io::DetachGate::Enforce).await?;
                 if unchanged {
                     // Nothing to pin: `spec.pin` acts on a kopia manifest, and
                     // this run produced none. Pinning would have to reach for
@@ -755,22 +717,15 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
                 if backup.status.as_ref().and_then(|s| s.phase.as_ref())
                     != Some(&SnapshotPhase::Failed)
                 {
-                    io::patch_status(
+                    // Controller-stamped terminal failure (the mover didn't PATCH
+                    // Failed): stamped and counted once here.
+                    stamp_controller_failure(
+                        &pinned_stage,
                         &api,
-                        &name,
-                        snapshot_ready_status(
-                            backup,
-                            SnapshotPhase::Failed,
-                            "MoverJobFailed",
-                            "the backup mover Job failed; see the Job/pod logs",
-                        ),
+                        "MoverJobFailed",
+                        "the backup mover Job failed; see the Job/pod logs",
                     )
                     .await?;
-                    // Controller-stamped terminal failure (the mover didn't PATCH
-                    // Failed): count it once here. This write set `Stalled=True`, so
-                    // the follow-up TerminalFailed reconcile won't re-count it.
-                    ctx.metrics
-                        .inc_snapshot_completed("failed", &namespace, backup_policy(backup));
                     // A failed backup may mean the backend went away: nudge the repository
                     // to re-probe now so the gate engages without waiting for the catalog
                     // refresh. Best-effort — a nudge error must not mask the failure above.
@@ -785,20 +740,7 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
                 }
                 // The run is terminal (the Job exhausted its retries) — reap any CSI
                 // staging objects. No-op for Direct.
-                let stage = if has_stage(backup, &pinned_site) {
-                    io::cleanup_staged_source(
-                        &ctx.client,
-                        &namespace,
-                        &name,
-                        backup.spec.source.as_ref().and_then(|s| s.group.as_ref()),
-                        &pinned_site,
-                        &uid,
-                        io::DetachGate::Enforce,
-                    )
-                    .await?
-                } else {
-                    io::StageCleanup::Complete
-                };
+                let stage = cleanup_stage_if_any(&pinned_stage, io::DetachGate::Enforce).await?;
                 return Ok(with_stage_retry(
                     Action::requeue(Duration::from_secs(120)),
                     stage,
@@ -819,38 +761,12 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
                     }
                     StagedPvcWatch::Expired { reason, message } => {
                         let message = pinned_site.with_bind_hint(message);
-                        io::patch_status(
-                            &api,
-                            &name,
-                            snapshot_ready_status(backup, SnapshotPhase::Failed, reason, &message),
-                        )
-                        .await?;
-                        ctx.metrics.inc_snapshot_completed(
-                            "failed",
-                            &namespace,
-                            backup_policy(backup),
-                        );
+                        stamp_controller_failure(&pinned_stage, &api, reason, &message).await?;
                         // Stop the kubelet's retry loop, then reap the staged objects
                         // (PVC before VS — the delete order that is safe mid-restore).
-                        // Best-effort; a Job that could not be deleted may replace
-                        // its pod, so the cleanup then does not wait for a detach.
-                        let job_deleted = job_api
-                            .delete(&job.name_any(), &DeleteParams::background())
-                            .await;
-                        let stage = io::cleanup_staged_source(
-                            &ctx.client,
-                            &namespace,
-                            &name,
-                            backup.spec.source.as_ref().and_then(|s| s.group.as_ref()),
-                            &pinned_site,
-                            &uid,
-                            io::detach_gate_after_job_delete(&job_deleted),
-                        )
-                        .await?;
-                        return Ok(with_stage_retry(
-                            Action::requeue(Duration::from_secs(120)),
-                            stage,
-                        ));
+                        // `Expired` implies `status.staged`, so the `has_stage` gate
+                        // inside is always open here.
+                        return abort_job_and_reap_stage(&pinned_stage, &job_api, &job).await;
                     }
                     StagedPvcWatch::Clear => {}
                 }
@@ -870,49 +786,16 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
                 )
                 .await?
                 {
-                    io::patch_status(
+                    stamp_controller_failure(
+                        &pinned_stage,
                         &api,
-                        &name,
-                        snapshot_ready_status(
-                            backup,
-                            SnapshotPhase::Failed,
-                            "MoverPodWedged",
-                            &wedged_pod_message(&reason, &message, grace),
-                        ),
+                        "MoverPodWedged",
+                        &wedged_pod_message(&reason, &message, grace),
                     )
                     .await?;
-                    // Controller-stamped terminal failure (set `Stalled=True`): count
-                    // once; the follow-up TerminalFailed reconcile won't re-count it.
-                    ctx.metrics
-                        .inc_snapshot_completed("failed", &namespace, backup_policy(backup));
-                    // Delete the wedged Job *and its pod* (Background cascade) so the
-                    // kubelet stops retrying immediately — don't wait for TTL/ownerRef
-                    // GC. BEST-EFFORT: a delete error must not abort this pass — the
-                    // staged-source cleanup below would be skipped and never retried
-                    // (the follow-up reconciles route to TerminalFailed). A Job that
-                    // could not be deleted may replace its pod, so the cleanup then
-                    // does not wait for a detach.
-                    let job_deleted = job_api
-                        .delete(&job.name_any(), &DeleteParams::background())
-                        .await;
-                    let stage = if has_stage(backup, &pinned_site) {
-                        io::cleanup_staged_source(
-                            &ctx.client,
-                            &namespace,
-                            &name,
-                            backup.spec.source.as_ref().and_then(|s| s.group.as_ref()),
-                            &pinned_site,
-                            &uid,
-                            io::detach_gate_after_job_delete(&job_deleted),
-                        )
-                        .await?
-                    } else {
-                        io::StageCleanup::Complete
-                    };
-                    return Ok(with_stage_retry(
-                        Action::requeue(Duration::from_secs(120)),
-                        stage,
-                    ));
+                    // Delete the wedged Job so the kubelet stops retrying immediately
+                    // — don't wait for TTL/ownerRef GC — then reap the stage.
+                    return abort_job_and_reap_stage(&pinned_stage, &job_api, &job).await;
                 }
                 // Job exists but is still running/starting; mark Running and wait.
                 if backup.status.as_ref().and_then(|s| s.phase.as_ref())
@@ -2030,16 +1913,13 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
             // block also lets the terminal-path gates re-issue this on any later
             // reconcile, covering a crash between the patch above and this call.
             // No mover Job exists yet, so nothing can start a pod on the claim.
-            let stage = io::cleanup_staged_source(
-                &ctx.client,
-                &namespace,
-                &name,
-                backup.spec.source.as_ref().and_then(|s| s.group.as_ref()),
-                &site,
-                &uid,
-                io::DetachGate::Enforce,
-            )
-            .await?;
+            // UNGATED on purpose: `backup` is the pre-patch object, so
+            // `has_stage` may say no even though staging objects exist.
+            let launch_stage = StageScope {
+                site: &site,
+                ..pinned_stage
+            };
+            let stage = cleanup_stage(&launch_stage, io::DetachGate::Enforce).await?;
             return Ok(with_stage_retry(Action::await_change(), stage));
         }
     };
@@ -3579,16 +3459,15 @@ async fn handle_deletion(
         // gone. Until then a live one replaces the pod the cleanup deletes, so
         // it goes first too.
         let detach = settle_job_before_stage_cleanup(ctx, &site, namespace, name, &uid).await;
-        let stage = io::cleanup_staged_source(
-            &ctx.client,
+        let scope = StageScope {
+            ctx,
+            backup,
             namespace,
             name,
-            backup.spec.source.as_ref().and_then(|s| s.group.as_ref()),
-            &site,
-            &uid,
-            detach,
-        )
-        .await?;
+            site: &site,
+            uid: &uid,
+        };
+        let stage = cleanup_stage(&scope, detach).await?;
         if stage == io::StageCleanup::Retry {
             return Ok(Action::requeue(STAGE_CLEANUP_RETRY));
         }
