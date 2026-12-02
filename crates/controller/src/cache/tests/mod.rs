@@ -1,4 +1,9 @@
 use super::*;
+use kopiur_api::common::{CacheDefaults, CacheVolumeMode, ScratchDefaults};
+use kopiur_api::snapshot_policy::DeepVerification;
+
+use crate::io::{CachePvcOwner, ResolvedRepository};
+use crate::jobs::CacheVolume;
 
 use kopiur_api::backend::{Backend, FilesystemBackend};
 

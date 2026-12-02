@@ -108,21 +108,21 @@ allow:
   - path: "*.cache.contentCacheSize"
     reason: >-
       Consumed by kopiur_api::common::resolve_cache_budgets
-      (api/src/common/cache_budget.rs, #613), called from controller/src/cache.rs
+      (api/src/common/cache_budget.rs, #613), called from controller/src/cache/budgets.rs
       (cache_budgets/cache_tuning) for every mover's --content-cache-size-mb.
   - path: "*.cache.contentCacheSize.percent"
     reason: >-
       The CacheSize::Percent variant, matched by resolve_cache_budgets
-      (api/src/common/cache_budget.rs), called from controller/src/cache.rs.
+      (api/src/common/cache_budget.rs), called from controller/src/cache/budgets.rs.
   - path: "*.cache.metadataCacheSize"
     reason: >-
       Consumed by kopiur_api::common::resolve_cache_budgets
-      (api/src/common/cache_budget.rs, #613), called from controller/src/cache.rs
+      (api/src/common/cache_budget.rs, #613), called from controller/src/cache/budgets.rs
       (cache_budgets/cache_tuning) for every mover's --metadata-cache-size-mb.
   - path: "*.cache.metadataCacheSize.percent"
     reason: >-
       The CacheSize::Percent variant, matched by resolve_cache_budgets
-      (api/src/common/cache_budget.rs), called from controller/src/cache.rs.
+      (api/src/common/cache_budget.rs), called from controller/src/cache/budgets.rs.
   - path: "*.catalog.periodicRefresh"
     reason: >-
       Consumed by CatalogBounds::periodic_refresh_enabled
