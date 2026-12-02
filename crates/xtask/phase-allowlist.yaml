@@ -162,7 +162,7 @@ allow:
   # NOT VISIBLE to this rule, and deliberately not faked into it: the compares
   # that name no variant path. `io/repo.rs::repository_ready` and
   # `request_repository_reverify` compare against a `ready` binding, and
-  # `snapshot/plan.rs::needs_terminal_pin` is generic over its caller's target
+  # `snapshot/plan/run.rs::needs_terminal_pin` is generic over its caller's target
   # (`observed != Some(target)`). See the "Deliberate limits" section of
   # crates/xtask/src/phases.rs.
 
