@@ -5,8 +5,16 @@
 //! called, and whether two matched PVCs would collide — are all testable
 //! off-cluster.
 
+use super::restore_path::{SourceShape, source_shape};
 use super::*;
-use crate::snapshot_policy::{NamespaceSelector, PvcSelector, PvcSource};
+use crate::error::ValidationError;
+use crate::naming::short_hash;
+use crate::snapshot::{PvcTargetRef, SnapshotSourceGroup, SnapshotSourceRef, SnapshotSourceTarget};
+use crate::snapshot_policy::SnapshotPolicy;
+use crate::snapshot_policy::{
+    NamespaceSelector, PvcSelector, PvcSource, Source, SourcePathStrategy,
+};
+use std::collections::BTreeMap;
 
 mod effective_source;
 mod expand_sources;
