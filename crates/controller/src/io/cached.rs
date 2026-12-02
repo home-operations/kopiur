@@ -32,16 +32,16 @@ use kopiur_api::common::RepositoryRef;
 use kopiur_api::{ClusterRepository, Repository, Snapshot, SnapshotPolicy};
 
 use crate::context::Context;
-
-mod kernel;
 use crate::error::{Error, Result};
-pub(crate) use kernel::fetch_cached;
-pub use kernel::read_from_store;
 
 use super::repo::{
     RepoLookup, ResolvedRepository, repo_lookup, resolve_backend_ca, resolved_from_cluster,
     resolved_from_namespaced,
 };
+
+mod kernel;
+pub(crate) use kernel::fetch_cached;
+pub use kernel::read_from_store;
 
 /// Point-read a namespaced [`Repository`]: reflector-store hit when the store
 /// is published+synced, live `get_opt` on miss/cold (R1 — never a stale

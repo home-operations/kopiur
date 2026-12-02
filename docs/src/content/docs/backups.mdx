@@ -676,7 +676,7 @@ So budgets follow the volume. Set only `capacity` and kopiur hands kopia **60%**
 - `metadataCacheSize: { size: 2Gi }` takes a fixed 2Gi.
 - `contentCacheSizeMb: 10000`, the original spelling, still works and means 10000 MiB. Use one spelling per budget, not both.
 
-If you set one budget, the other keeps its default share, lowered if needed so the two fit. Percentages resolve against the volume the mover actually mounts. A `capacity` inherited from `moverDefaults.cache` counts, and on a `Persistent` cache it is the claim's real size. The values kopia was given are recorded on every `Snapshot` in `status.resolved.cache`. Both forms, from example 12:
+If you set one budget, the other keeps its default share, lowered if needed so the two fit. A decimal `capacity` such as `1.5Gi` is read exactly (1536 MiB; earlier releases truncated it to 1024 MiB), and the staged PVC of a volume-snapshot backup is likewise sized from an exact, decimal `restoreSize`. Percentages resolve against the volume the mover actually mounts. A `capacity` inherited from `moverDefaults.cache` counts, and on a `Persistent` cache it is the claim's real size. The values kopia was given are recorded on every `Snapshot` in `status.resolved.cache`. Both forms, from example 12:
 
 <Code
   code={region(examples12RestoreMoverCache, "cache")}

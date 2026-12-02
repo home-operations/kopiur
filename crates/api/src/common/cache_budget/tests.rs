@@ -64,6 +64,9 @@ fn quantity_to_bytes_parses_every_valid_quantity() {
     // From 2^53 (8 PiB) up, the exact integer path is used.
     assert_eq!(quantity_to_bytes("8Pi"), Some(1 << 53));
     assert_eq!(quantity_to_bytes("9P"), Some(9_000_000_000_000_000));
+    // A fractional mantissa past 2^53 is never truncated (under-sizing).
+    assert!(quantity_to_bytes("8.5Pi").unwrap() >= (17 << 50) / 2);
+    assert!(quantity_to_bytes("9.5P").unwrap() >= 9_500_000_000_000_000);
     // A decimal mantissa scales exactly instead of truncating first.
     assert_eq!(quantity_to_mib("1.5Gi"), Some(1536));
     assert_eq!(quantity_to_bytes("bogus"), None);

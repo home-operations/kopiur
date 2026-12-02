@@ -35,6 +35,10 @@ use kube::api::{DeleteParams, ListParams, Patch, PatchParams};
 use kube::core::{ApiResource, DynamicObject, GroupVersionKind, ObjectMeta};
 use kube::{Api, ResourceExt};
 
+// The shared Quantity parser: decimal (`1.5Gi`), exponent and milli sizes parse
+// (up to `P`/`Pi`; kube_quantity rejects `E`/`Ei`). A hand parser that read
+// `1.5Gi` as 0 undersized the staged PVC below `restoreSize`, wedging staging.
+use kopiur_api::common::quantity_to_bytes;
 use kopiur_api::{CopyMethod, SnapshotPolicy, StagingSpec};
 
 use super::apply::{FIELD_MANAGER, apply};
@@ -506,11 +510,6 @@ pub fn data_source_for(
         },
     }
 }
-
-/// Every valid `Quantity` (decimal `1.5Gi`, exponent, `E`/`P`, milli) parses —
-/// a hand parser that read `1.5Gi` as 0 undersized the staged PVC below
-/// `restoreSize`, wedging staging until its timeout.
-use kopiur_api::common::quantity_to_bytes;
 
 /// The storage request for the staged PVC: the larger of the snapshot's `restoreSize`
 /// (often `0`/absent) and the source PVC's request — the external-provisioner rejects a
