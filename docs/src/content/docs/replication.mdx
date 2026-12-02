@@ -33,7 +33,7 @@ Kick off a final [on-demand run](#run-it-now) first so the mirror is current, th
 
 - It is **namespaced**, and lives alongside its source repository, like `Maintenance` does. It references a `Repository` or `ClusterRepository` through `sourceRef`.
 - The controller schedules one mover Job per cron slot, using the same scheduling machinery `Maintenance` uses: croner, deterministic jitter, one run at a time, and a gate on the repository being `Ready`. The mover inherits the source repository's `moverDefaults`.
-- `destination` is exactly one backend, using the same externally-tagged `Backend` shape `Repository` uses. It **must differ** from the source's backend, and the webhook enforces that.
+- `destination` is exactly one backend, using the same externally-tagged `Backend` shape `Repository` uses. It **must differ** from the source's backend, and the webhook enforces that. The webhook also refuses two filesystem backends that mount at the same `path`, and a same-kind S3/Azure pair that mixes a static Secret with workload identity. A pair that breaks several of these rules is refused once, with every problem listed.
 
 ## Try it end-to-end
 

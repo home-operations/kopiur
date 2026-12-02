@@ -267,3 +267,109 @@ fn azure_workload_identity_requires_storage_account() {
     assert!(msg.contains("workloadIdentity"), "{msg}");
     assert!(validate_backend(&azure(Some("acct"))).is_ok());
 }
+
+// --- backend_pair (API-3): one home for the source/destination pair rules ---
+
+fn pair_backend(v: serde_json::Value) -> crate::backend::Backend {
+    serde_json::from_value(v).expect("backend decodes")
+}
+
+/// Every `PairKind` reports its OWN same-storage, mount-collision and auth
+/// wording, and every failing rule accumulates (in check order).
+#[test]
+fn backend_pair_reports_variant_per_kind() {
+    let fs = || {
+        pair_backend(serde_json::json!({
+            "filesystem": { "path": "/repo", "volume": { "pvc": { "name": "same" } } }
+        }))
+    };
+    let s3 = |endpoint: &str, auth: serde_json::Value| {
+        pair_backend(serde_json::json!({
+            "s3": { "bucket": "b", "endpoint": endpoint, "auth": auth }
+        }))
+    };
+    let wi = serde_json::json!({ "workloadIdentity": { "serviceAccountName": "wi-sa" } });
+    let stat = serde_json::json!({ "secretRef": { "name": "s3-creds" } });
+    let sr = || PairKind::SnapshotReplication {
+        source_ref: "Repository src".into(),
+        destination_ref: "Repository dst".into(),
+    };
+
+    // Same fs storage AND one in-pod mount path: two errors, per-kind variants.
+    let fs_backend = fs().kind_str().to_string();
+    assert_eq!(
+        backend_pair(&fs(), &fs(), PairKind::RepositoryReplication),
+        vec![
+            ValidationError::ReplicationDestinationSameAsSource {
+                backend: fs_backend.clone()
+            },
+            ValidationError::ReplicationMountPathCollision {
+                path: "/repo".into()
+            },
+        ]
+    );
+    assert_eq!(
+        backend_pair(&fs(), &fs(), sr()),
+        vec![
+            ValidationError::SnapshotReplicationSameStorage {
+                source_ref: "Repository src".into(),
+                destination_ref: "Repository dst".into(),
+                backend: fs_backend.clone(),
+            },
+            ValidationError::ReplicationMountPathCollision {
+                path: "/repo".into()
+            },
+        ]
+    );
+    assert_eq!(
+        backend_pair(&fs(), &fs(), PairKind::Seed),
+        vec![
+            ValidationError::SeedSourceSameAsRepository {
+                backend: fs_backend
+            },
+            ValidationError::SeedMountPathCollision {
+                path: "/repo".into()
+            },
+        ]
+    );
+
+    // Distinct storage, same-kind static/workload-identity mix: the auth
+    // rejection names each kind's own field.
+    let a = s3("https://minio-a", wi.clone());
+    let b = s3("https://minio-b", stat.clone());
+    for (kind, field) in [
+        (PairKind::RepositoryReplication, "destination backend auth"),
+        (sr(), "destination backend auth"),
+        (PairKind::Seed, "seed.from.backend auth"),
+    ] {
+        let errs = backend_pair(&a, &b, kind.clone());
+        assert_eq!(errs.len(), 1, "{kind:?}: {errs:?}");
+        match &errs[0] {
+            ValidationError::InvalidFieldValue { field: f, .. } => {
+                assert_eq!(f, field, "{kind:?}")
+            }
+            other => panic!("{kind:?}: expected the auth rejection, got {other:?}"),
+        }
+    }
+
+    // Same storage AND an auth mix: both reported, same-storage first.
+    let errs = backend_pair(
+        &s3("https://minio-a", wi),
+        &s3("https://minio-a", stat),
+        PairKind::RepositoryReplication,
+    );
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    assert!(matches!(
+        errs[0],
+        ValidationError::ReplicationDestinationSameAsSource { .. }
+    ));
+    assert!(matches!(errs[1], ValidationError::InvalidFieldValue { .. }));
+
+    // A clean pair: nothing.
+    let clean = |path: &str, pvc: &str| {
+        pair_backend(serde_json::json!({
+            "filesystem": { "path": path, "volume": { "pvc": { "name": pvc } } }
+        }))
+    };
+    assert!(backend_pair(&clean("/repo", "a"), &clean("/repo-dst", "b"), sr()).is_empty());
+}

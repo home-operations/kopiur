@@ -283,3 +283,62 @@ async fn snapshot_replication_selection_missing_the_policy_admits_cleanly() {
     assert!(resp.allowed, "{:?}", resp.result.message);
     assert!(resp.warnings.is_none(), "{:?}", resp.warnings);
 }
+
+// --- API-3: every source/destination pair problem in ONE denial ------------
+//
+// The arbiter's fixture (two same-path filesystem backends with an auth mix)
+// cannot exist — filesystem backends carry no auth — so the doubly-bad pair
+// here is the closest real one: the SAME S3 storage reached with a
+// workload-identity source and a static-Secret destination. That fails the
+// same-storage rule AND the auth-mix rule; both are reported, in check order.
+
+const SAME_S3_ENDPOINT: &str = "https://minio-a";
+
+fn s3_wi() -> Value {
+    json!({ "s3": {
+        "bucket": "b", "endpoint": SAME_S3_ENDPOINT,
+        "auth": { "workloadIdentity": { "serviceAccountName": "wi-sa" } },
+    } })
+}
+
+fn s3_static() -> Value {
+    json!({ "s3": {
+        "bucket": "b", "endpoint": SAME_S3_ENDPOINT,
+        "auth": { "secretRef": { "name": "s3-creds" } },
+    } })
+}
+
+/// Assert `msg` (the joined denial) carries the same-storage rejection, then
+/// the auth-mix rejection — exactly two problems, in check order.
+fn assert_same_storage_then_auth(msg: &str, same_storage: &str) {
+    let problems: Vec<&str> = msg.split("; ").collect();
+    assert_eq!(problems.len(), 2, "{msg:?}");
+    assert!(problems[0].contains(same_storage), "{msg:?}");
+    assert!(problems[1].contains("cannot mix"), "{msg:?}");
+}
+
+#[tokio::test]
+async fn repository_replication_doubly_bad_pair_reports_all_errors() {
+    let client = mock_list_client(repo_body("onsite", s3_wi()));
+    let spec = json!({
+        "sourceRef": { "kind": "Repository", "name": "onsite" },
+        "destination": s3_static(),
+        "schedule": { "cron": "0 4 * * *" },
+    });
+    let req = admission_request("RepositoryReplication", spec);
+    let resp = dispatch(&req, Some(&client)).await;
+    assert!(!resp.allowed, "{:?}", resp.result.message);
+    assert_same_storage_then_auth(&resp.result.message, "same S3 target as the source");
+}
+
+#[tokio::test]
+async fn snapshot_replication_doubly_bad_pair_reports_all_errors() {
+    let client = mock_path_client(vec![
+        ("repositories/src", repo_body("src", s3_wi())),
+        ("repositories/dst", repo_body("dst", s3_static())),
+    ]);
+    let req = admission_request("SnapshotReplication", snapshot_replication_spec(json!({})));
+    let resp = dispatch(&req, Some(&client)).await;
+    assert!(!resp.allowed, "{:?}", resp.result.message);
+    assert_same_storage_then_auth(&resp.result.message, "use the same S3 storage");
+}

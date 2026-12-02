@@ -1895,22 +1895,11 @@ fn validate_seed_blob_source(
             namespace: ns.to_string(),
         });
     }
-    if !replication_destination_differs(repo_backend, source) {
-        errs.push(ValidationError::SeedSourceSameAsRepository {
-            backend: source.kind_str().to_string(),
-        });
-    }
-    if let Some(path) = replication_filesystem_mount_collision(repo_backend, source) {
-        errs.push(ValidationError::SeedMountPathCollision { path });
-    }
-    // One pod carries both credential sets, so the replication VERDICT applies
-    // verbatim: a same-kind static/workloadIdentity mix would let the ambient
-    // credential chain pick up the other side's keys. `AuthPairKind::Seed` only
-    // changes what the rejection says — `spec.seed.from.backend` and the seeding
-    // Job, not "destination" and a replication mover that never runs (#380).
-    if let Err(e) = validate_replication_auth(repo_backend, source, AuthPairKind::Seed) {
-        errs.push(e);
-    }
+    // One pod carries both credential sets and both mounts, so the shared pair
+    // rules apply verbatim. `PairKind::Seed` only changes what each rejection
+    // says — `spec.seed.from.backend` and the seeding Job, not "destination"
+    // and a replication mover that never runs (#380).
+    errs.extend(backend_pair(repo_backend, source, PairKind::Seed));
     let inert = inert_create_fields(create);
     if !inert.is_empty() {
         errs.push(ValidationError::SeedCreateOptionsInert { fields: inert });

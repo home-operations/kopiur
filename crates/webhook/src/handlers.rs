@@ -1035,40 +1035,19 @@ async fn handle_repository_replication(
             &mut warnings,
         );
         if let Referent::Found(source_backend) = source {
-            check_replication_pair(&source_backend, &spec.destination)?;
+            // Every failing pair rule is reported in one denial (API-3).
+            let errs = api::validate::backend_pair(
+                &source_backend,
+                &spec.destination,
+                api::validate::PairKind::RepositoryReplication,
+            );
+            if !errs.is_empty() {
+                return Err(AdmissionError::Invalid(errs));
+            }
         }
     }
 
     Ok(with_warnings(resp, warnings))
-}
-
-/// The §13(d) source/destination pair rules for a `RepositoryReplication`, once
-/// the source's backend is known: no self-mirror, no shared in-pod filesystem
-/// mount path, and a safe auth pair for one mover pod.
-fn check_replication_pair(
-    source_backend: &api::backend::Backend,
-    destination: &api::backend::Backend,
-) -> Result<(), AdmissionError> {
-    if !api::validate::replication_destination_differs(source_backend, destination) {
-        return Err(AdmissionError::Invalid(vec![
-            ValidationError::ReplicationDestinationSameAsSource {
-                backend: destination.kind_str().to_string(),
-            },
-        ]));
-    }
-    if let Some(path) =
-        api::validate::replication_filesystem_mount_collision(source_backend, destination)
-    {
-        return Err(AdmissionError::Invalid(vec![
-            ValidationError::ReplicationMountPathCollision { path },
-        ]));
-    }
-    api::validate::validate_replication_auth(
-        source_backend,
-        destination,
-        api::validate::AuthPairKind::Replication,
-    )
-    .map_err(|e| AdmissionError::Invalid(vec![e]))
 }
 
 // --- SnapshotReplication ----------------------------------------------------
@@ -1146,35 +1125,23 @@ async fn handle_snapshot_replication(
         &mut warnings,
     );
     if let (Referent::Found(src), Referent::Found(dst)) = (&source_backend, &dest_backend) {
-        // §13(d) analogue: two DIFFERENT refs must not resolve to one storage
-        // target — the "copy" would read and write a single repository. The pure
-        // validator already rejected the literal same-ref case; this is the
-        // resolved-backend backstop.
-        if !api::validate::replication_destination_differs(src, dst) {
-            return Err(AdmissionError::Invalid(vec![
-                ValidationError::SnapshotReplicationSameStorage {
-                    source_ref: repository_ref_label(&spec.source_ref),
-                    destination_ref: repository_ref_label(&spec.destination_ref),
-                    backend: dst.kind_str().to_string(),
-                },
-            ]));
-        }
-        // Two distinct fs repos sharing one in-pod path would put two
-        // volumeMounts at a single mountPath in the mover pod — refuse here
-        // rather than fail at Job-create time.
-        if let Some(path) = api::validate::replication_filesystem_mount_collision(src, dst) {
-            return Err(AdmissionError::Invalid(vec![
-                ValidationError::ReplicationMountPathCollision { path },
-            ]));
-        }
-        // One mover pod carries both credential sets, so the same
-        // static/workload-identity mixing rules apply verbatim.
-        if let Err(e) = api::validate::validate_replication_auth(
+        // §13(d) analogue, the shared pair rules over the two resolved
+        // backends: two DIFFERENT refs must not resolve to one storage target
+        // (the pure validator already rejected the literal same-ref case; this
+        // is the resolved-backend backstop), two distinct fs repos must not
+        // share one in-pod mountPath, and the one mover pod carrying both
+        // credential sets must not mix static/workload identity. Every failing
+        // rule is reported in one denial (API-3).
+        let errs = api::validate::backend_pair(
             src,
             dst,
-            api::validate::AuthPairKind::Replication,
-        ) {
-            return Err(AdmissionError::Invalid(vec![e]));
+            api::validate::PairKind::SnapshotReplication {
+                source_ref: repository_ref_label(&spec.source_ref),
+                destination_ref: repository_ref_label(&spec.destination_ref),
+            },
+        );
+        if !errs.is_empty() {
+            return Err(AdmissionError::Invalid(errs));
         }
     }
 
