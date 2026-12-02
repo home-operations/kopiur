@@ -103,3 +103,104 @@ async fn stream_root_object_with_matching_start_time_heals() {
         .expect("a start-time anchor heals to the pinned rewrite");
     assert_eq!((id.as_str(), root.as_str()), ("other", "kroot"));
 }
+
+// --- MOV-2: both restore arms share selector resolution and strict asOf ---
+
+fn selector(as_of: Option<&str>, offset: i64) -> RestoreSelector {
+    serde_json::from_value(serde_json::json!({
+        "username": "pg",
+        "hostname": "db",
+        "sourcePath": "/stream/postgres.sql",
+        "asOf": as_of,
+        "offset": offset,
+        "onMissing": "Fail",
+    }))
+    .unwrap()
+}
+
+#[test]
+fn parse_as_of_rejects_invalid_timestamp() {
+    let err = parse_as_of(&selector(Some("yesterday"), 0)).unwrap_err();
+    match &err {
+        MoverError::RestoreAsOfInvalid { as_of, .. } => assert_eq!(as_of, "yesterday"),
+        other => panic!("expected RestoreAsOfInvalid, got {other:?}"),
+    }
+    assert!(!err.retry_recommended(), "a bad asOf never fixes itself");
+    assert_eq!(parse_as_of(&selector(None, 0)).unwrap(), None);
+    assert_eq!(
+        parse_as_of(&selector(Some("2024-01-02T00:00:00+02:00"), 0))
+            .unwrap()
+            .map(|t| t.to_rfc3339()),
+        Some("2024-01-01T22:00:00+00:00".to_string())
+    );
+}
+
+#[test]
+fn pick_selected_applies_cutoff_then_offset() {
+    let at = |id: &str, end: &str| {
+        kopiur_kopia::testutil::entry(id)
+            .source("pg", "db", "/stream/postgres.sql")
+            .start(end)
+            .end(end)
+            .build()
+    };
+    // Deliberately NOT newest-first: pick_selected sorts before cutting.
+    let list = || {
+        vec![
+            at("k1", "2024-01-01T00:00:00Z"),
+            at("k4", "2024-01-04T00:00:00Z"),
+            at("k2", "2024-01-02T00:00:00Z"),
+            at("k3", "2024-01-03T00:00:00Z"),
+        ]
+    };
+    let cutoff = chrono::DateTime::parse_from_rfc3339("2024-01-03T12:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let id = |e: Option<kopiur_kopia::SnapshotListEntry>| e.map(|e| e.id);
+    assert_eq!(id(pick_selected(list(), None, 0)), Some("k4".into()));
+    // The cutoff drops k4 FIRST, then the offset counts back from k3.
+    assert_eq!(
+        id(pick_selected(list(), Some(cutoff), 0)),
+        Some("k3".into())
+    );
+    assert_eq!(
+        id(pick_selected(list(), Some(cutoff), 1)),
+        Some("k2".into())
+    );
+    assert_eq!(id(pick_selected(list(), Some(cutoff), 3)), None);
+}
+
+/// The stream arm used to parse `asOf` leniently and silently restore the
+/// LATEST dump on a bad value. It must now fail terminally before kopia is
+/// ever asked for a listing.
+#[cfg(unix)]
+#[tokio::test]
+async fn stream_restore_with_invalid_as_of_fails_before_listing() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("argv.log");
+    let s = shim(&format!(
+        "#!/bin/sh\necho \"$*\" >> \"{}\"\necho '[]'\nexit 0\n",
+        log.display()
+    ));
+    let op = RestoreOp {
+        source: RestoreSelection::Resolve(selector(Some("not-a-time"), 0)),
+        ..super::restore_selection::heal_restore_op("/data", None, &[])
+    };
+    let consumer: kopiur_mover::workspec::StreamExecSpec =
+        serde_json::from_value(serde_json::json!({
+            "namespace": "db",
+            "podSelector": "app=pg",
+            "command": ["psql"],
+            "fileName": "postgres.sql",
+            "timeoutSeconds": 60,
+        }))
+        .unwrap();
+    let err = restore_stream(&s.client(), &op, &consumer)
+        .await
+        .expect_err("an invalid asOf is terminal");
+    assert!(
+        matches!(err, MoverError::RestoreAsOfInvalid { .. }),
+        "{err:?}"
+    );
+    assert!(!log.exists(), "no kopia call may run before the asOf check");
+}

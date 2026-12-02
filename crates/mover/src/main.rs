@@ -988,32 +988,19 @@ async fn restore_stream(
     op: &RestoreOp,
     consumer: &kopiur_mover::workspec::StreamExecSpec,
 ) -> Result<StatusUpdate> {
-    // Only a controller-resolved id is supported: the deferred `Resolve` path pins
-    // its choice through the StatusReporter, which this path does not carry. The
-    // controller resolves a streamExec restore to a concrete snapshot before the Job.
+    // The controller resolves a streamExec restore to a concrete snapshot before
+    // the Job, so `Resolve` here is a fallback. It shares the selector resolution
+    // (and the strict, terminal `asOf` parse) with `resolve_and_restore`, but has
+    // no wait loop and no pre-restore pin: that pin goes through the
+    // StatusReporter, which this path does not carry. `onMissingSnapshot` is not
+    // honored here either; no match always fails `RestoreNoSnapshot`.
     let snapshot_id = match &op.source {
         RestoreSelection::Snapshot(id) => id.clone(),
         RestoreSelection::Resolve(sel) => {
-            let filter = SnapshotSource {
-                host: sel.hostname.clone(),
-                user_name: sel.username.clone(),
-                path: sel.source_path.clone().unwrap_or_default(),
-            };
-            let mut list = client
-                .snapshot_list(Some(&filter))
-                .await
-                .map_err(|source| MoverError::Kopia {
-                    op: KopiaOp::RestoreSnapshotList,
-                    source,
-                })?;
-            list.sort_by_key(|e| std::cmp::Reverse(e.end_time));
-            let cutoff = sel
-                .as_of
-                .as_deref()
-                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                .map(|t| t.with_timezone(&chrono::Utc));
-            let candidates = filter_as_of(list, cutoff);
-            pick_offset(candidates, sel.offset)
+            let filter = selector_filter(sel);
+            let cutoff = parse_as_of(sel)?;
+            list_selected(client, &filter, cutoff, sel.offset)
+                .await?
                 .ok_or_else(|| MoverError::RestoreNoSnapshot {
                     identity: filter.identity(),
                 })?
@@ -1386,11 +1373,7 @@ async fn resolve_and_restore(
 ) -> Result<StatusUpdate> {
     use kopiur_api::restore::{ResolutionOutcome, ResolvedRestore};
 
-    let filter = SnapshotSource {
-        host: sel.hostname.clone(),
-        user_name: sel.username.clone(),
-        path: sel.source_path.clone().unwrap_or_default(),
-    };
+    let filter = selector_filter(sel);
 
     // Reuse a snapshot a prior attempt of THIS Job already pinned, so a pod retry
     // restores the same id rather than re-resolving "latest" to a snapshot that
@@ -1417,18 +1400,7 @@ async fn resolve_and_restore(
         ));
     }
 
-    // The webhook validates `asOf` at admission; re-parse defensively here.
-    let cutoff = match sel.as_of.as_deref() {
-        Some(s) => Some(
-            chrono::DateTime::parse_from_rfc3339(s)
-                .map_err(|e| MoverError::RestoreAsOfInvalid {
-                    as_of: s.to_string(),
-                    message: e.to_string(),
-                })?
-                .with_timezone(&chrono::Utc),
-        ),
-        None => None,
-    };
+    let cutoff = parse_as_of(sel)?;
     // Absolute wall-clock deadline (anchored at the Restore's creation by the
     // controller), so the wait matches the snapshotRef path and is stable across
     // pod restarts. Defensive parse; unparseable ⇒ resolve once, no wait.
@@ -1440,17 +1412,7 @@ async fn resolve_and_restore(
     const POLL: Duration = Duration::from_secs(10);
 
     loop {
-        let mut list = client
-            .snapshot_list(Some(&filter))
-            .await
-            .map_err(|source| MoverError::Kopia {
-                op: KopiaOp::RestoreSnapshotList,
-                source,
-            })?;
-        // Newest-first, then point-in-time filter, then offset (0 = latest).
-        list.sort_by_key(|e| std::cmp::Reverse(e.end_time));
-        let candidates = filter_as_of(list, cutoff);
-        if let Some(entry) = pick_offset(candidates, sel.offset) {
+        if let Some(entry) = list_selected(client, &filter, cutoff, sel.offset).await? {
             info!(
                 snapshot = %entry.id,
                 identity = %filter.identity(),
@@ -1523,6 +1485,62 @@ async fn resolve_and_restore(
             identity: filter.identity(),
         }),
     }
+}
+
+/// The kopia listing filter a [`RestoreSelector`] names (no path ⇒ the whole
+/// identity).
+fn selector_filter(sel: &RestoreSelector) -> SnapshotSource {
+    SnapshotSource {
+        host: sel.hostname.clone(),
+        user_name: sel.username.clone(),
+        path: sel.source_path.clone().unwrap_or_default(),
+    }
+}
+
+/// The selector's `asOf` cutoff. The webhook validates it at admission; this
+/// re-parses defensively and STRICTLY: an invalid `asOf` is the terminal
+/// [`MoverError::RestoreAsOfInvalid`], never "no cutoff" (which would restore
+/// the latest snapshot instead of the requested point in time).
+fn parse_as_of(sel: &RestoreSelector) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+    sel.as_of
+        .as_deref()
+        .map(|s| {
+            chrono::DateTime::parse_from_rfc3339(s)
+                .map(|t| t.with_timezone(&chrono::Utc))
+                .map_err(|e| MoverError::RestoreAsOfInvalid {
+                    as_of: s.to_string(),
+                    message: e.to_string(),
+                })
+        })
+        .transpose()
+}
+
+/// Pick the selected snapshot out of a listing: newest-first, then the
+/// point-in-time cutoff, then the offset (0 = latest).
+fn pick_selected(
+    mut list: Vec<kopiur_kopia::SnapshotListEntry>,
+    cutoff: Option<chrono::DateTime<chrono::Utc>>,
+    offset: i64,
+) -> Option<kopiur_kopia::SnapshotListEntry> {
+    list.sort_by_key(|e| std::cmp::Reverse(e.end_time));
+    pick_offset(filter_as_of(list, cutoff), offset)
+}
+
+/// List `filter`'s snapshots and [`pick_selected`] one.
+async fn list_selected(
+    client: &KopiaClient,
+    filter: &SnapshotSource,
+    cutoff: Option<chrono::DateTime<chrono::Utc>>,
+    offset: i64,
+) -> Result<Option<kopiur_kopia::SnapshotListEntry>> {
+    let list = client
+        .snapshot_list(Some(filter))
+        .await
+        .map_err(|source| MoverError::Kopia {
+            op: KopiaOp::RestoreSnapshotList,
+            source,
+        })?;
+    Ok(pick_selected(list, cutoff, offset))
 }
 
 /// The ONE stale-id self-heal step every id-consuming path shares (the three
