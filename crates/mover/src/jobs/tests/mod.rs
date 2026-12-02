@@ -1,4 +1,17 @@
 use super::*;
+
+use std::collections::BTreeMap;
+
+use k8s_openapi::api::batch::v1::Job;
+use k8s_openapi::api::core::v1::{
+    Affinity, NodeAffinity, NodeSelector, NodeSelectorRequirement, NodeSelectorTerm,
+    PodSecurityContext, SecurityContext,
+};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
+use kopiur_api::consts::API_VERSION;
+
+use super::volumes::cache_volume_source;
+use crate::workspec::MoverWorkSpec;
 use crate::workspec::{
     MoverOptions, Operation, RepositoryConnect, ResolvedIdentity, SnapshotOp, TargetRef,
 };
