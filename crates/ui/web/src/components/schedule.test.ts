@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ScheduleRow } from "../api/types";
-import { scheduleState, scheduleStateLamp } from "./schedule";
+import { scheduleState, scheduleStateLamp, scheduleSummary } from "./schedule";
 
 const row = (over: Partial<ScheduleRow>): ScheduleRow => ({
   namespace: "media",
@@ -52,5 +52,28 @@ describe("scheduleStateLamp", () => {
       key: "healthy",
       word: "Active",
     });
+  });
+});
+
+describe("scheduleSummary", () => {
+  it("follows scheduleState's precedence: suspended wins over a failure run", () => {
+    expect(scheduleSummary(row({ suspended: true, consecutiveFailures: 3 }))).toBe(
+      "Suspended — 0 2 * * * is not being evaluated.",
+    );
+  });
+
+  it("counts a failure run, singular and plural", () => {
+    expect(scheduleSummary(row({ consecutiveFailures: 1 }))).toBe(
+      "1 run have failed since the last success.",
+    );
+    expect(scheduleSummary(row({ consecutiveFailures: 2 }))).toBe(
+      "2 runs have failed since the last success.",
+    );
+  });
+
+  it("says what an active schedule fires on, timezone included", () => {
+    expect(scheduleSummary(row({ timezone: "Europe/Oslo" }))).toBe(
+      "Firing on 0 2 * * * (Europe/Oslo).",
+    );
   });
 });

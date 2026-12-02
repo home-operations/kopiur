@@ -100,16 +100,23 @@ export function scheduleCron(row: ScheduleRow): string {
 /**
  * One sentence for a schedule's state, never asserting health.
  *
- * Suspension first, because nothing else about the schedule is happening
- * while it holds. Then the failure run, which is a count the operator wrote.
+ * Reads {@link scheduleState} — the one suspended > failing > active
+ * precedence every screen shares — and switches over its `kind`, so a new
+ * state cannot compile until this sentence says something for it. The
+ * failure run is the count the operator wrote.
  */
 export function scheduleSummary(row: ScheduleRow): string {
-  if (row.suspended) {
-    return `Suspended — ${scheduleCron(row)} is not being evaluated.`;
+  const state = scheduleState(row);
+  switch (state.kind) {
+    case "suspended":
+      return `Suspended — ${scheduleCron(row)} is not being evaluated.`;
+    case "failing": {
+      const runs = state.failures === 1 ? "run" : "runs";
+      return `${String(state.failures)} ${runs} have failed since the last success.`;
+    }
+    case "active":
+      return `Firing on ${scheduleCron(row)}.`;
+    default:
+      return state.kind satisfies never;
   }
-  if (row.consecutiveFailures > 0) {
-    const runs = row.consecutiveFailures === 1 ? "run" : "runs";
-    return `${row.consecutiveFailures.toString()} ${runs} have failed since the last success.`;
-  }
-  return `Firing on ${scheduleCron(row)}.`;
 }
