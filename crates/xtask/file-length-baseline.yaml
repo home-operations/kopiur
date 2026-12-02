@@ -33,10 +33,5 @@ files:
   crates/controller/src/sweep.rs: 1160
   crates/controller/src/verification.rs: 1675
   crates/controller/src/watch.rs: 870
-  crates/mover/src/bootstrap.rs: 1333
-  crates/mover/src/error.rs: 538
-  crates/mover/src/jobs.rs: 978
-  crates/mover/src/replicate.rs: 782
-  crates/mover/src/status.rs: 1162
 
 inline_tests: []
