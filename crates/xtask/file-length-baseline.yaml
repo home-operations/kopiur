@@ -40,7 +40,7 @@ files:
   crates/controller/src/cache.rs: 598
   crates/controller/src/cache_sweep.rs: 795
   crates/controller/src/catalog.rs: 2089
-  crates/controller/src/cluster_repository.rs: 2944
+  crates/controller/src/cluster_repository.rs: 542
   crates/controller/src/config.rs: 1123
   crates/controller/src/consts.rs: 951
   crates/controller/src/controllers.rs: 944
@@ -60,7 +60,6 @@ files:
   crates/controller/src/pool.rs: 927
   crates/controller/src/replication_run.rs: 786
   crates/controller/src/repo_seed.rs: 1153
-  crates/controller/src/repository.rs: 3291
   crates/controller/src/repository_replication.rs: 1187
   crates/controller/src/restore/mod.rs: 7172
   crates/controller/src/restore/plan.rs: 3112
