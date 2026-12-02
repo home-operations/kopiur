@@ -7,7 +7,7 @@
 # `spec.selection.paths` restores only the paths you name, each to the SAME relative
 # location in the target, and leaves every sibling exactly as it is.
 #
-# Maps to `Restore.spec.selection.paths` (crates/api/src/restore.rs, `PathSelection`).
+# Maps to `Restore.spec.selection.paths` (crates/api/src/restore/options.rs, `PathSelection`).
 # The rules, enforced at admission (webhook) and again by the controller:
 #   - relative to the snapshot root, '/'-separated: `docs/report.odt`, not `/docs/...`
 #   - normalized: no `..`, no `.`, no empty segment (`a//b`), no trailing '/'

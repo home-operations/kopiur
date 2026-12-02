@@ -1,5 +1,5 @@
 use super::*;
-use crate::common::PhaseLabel;
+use crate::common::{PhaseLabel, PvcAccessMode};
 use crate::testutil::from_yaml;
 use kube::core::CustomResourceExt;
 
