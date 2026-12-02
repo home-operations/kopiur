@@ -103,7 +103,7 @@ fn source_cel_rule_lists_every_variant() {
             "the Source CEL rule does not mention `{wire}`, so the API SERVER will \
                  REJECT that source form before the webhook ever sees it. Add \
                  `(has(self.{wire}) ? 1 : 0)` to the rule (and its message) in \
-                 snapshot_policy.rs, then re-run `cargo xtask gen-all`.\nrule: {rule}"
+                 snapshot_policy/source.rs, then re-run `cargo xtask gen-all`.\nrule: {rule}"
         );
     }
 }

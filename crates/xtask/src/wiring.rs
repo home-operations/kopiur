@@ -93,7 +93,7 @@ const CONSUMER_CRATES: &[&str] = &[
 // resolver helpers (`api::identity`, `CatalogBounds`, `effective_*`). Including
 // it was tried and reverted: it makes the check miss the very bug it exists for.
 // `pvcSelector` is named by `source_mutates_live_volume`
-// (`snapshot_policy.rs:414`) for an unrelated read-only guard, which would have
+// (`snapshot_policy/source.rs`) for an unrelated read-only guard, which would have
 // read as "wired" for the whole time #346 was reachable. So a field whose only
 // reader lives in `crates/api` goes in `allow` with the helper named — that is
 // documentation a reviewer can check, not noise.

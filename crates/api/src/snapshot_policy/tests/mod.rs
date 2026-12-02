@@ -1,5 +1,6 @@
 use super::*;
-use crate::common::RepositoryKind;
+use crate::backend::NfsVolume;
+use crate::common::{PvcAccessMode, RepositoryKind};
 use crate::testutil::from_yaml;
 use kube::core::CustomResourceExt;
 

@@ -14,7 +14,7 @@
 # read-only anyway, so nothing else changes.
 #
 # Maps to SnapshotPolicy.spec.staging.{storageClassName,accessModes}
-# (crates/api/src/snapshot_policy.rs::StagingSpec). Both fields apply to
+# (crates/api/src/snapshot_policy/capture.rs::StagingSpec). Both fields apply to
 # copyMethod Snapshot AND Clone; absent they inherit from the source PVC.
 # The override class MUST belong to the same CSI driver as the source — kopiur
 # fails fast with `StagedClassMismatch` if it doesn't.
