@@ -11,7 +11,7 @@ use super::ALLOWLIST_REL;
 /// One reviewed exemption.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Entry {
-    /// Workspace-relative path, `/`-separated — exactly as [`Finding::file`]
+    /// Workspace-relative path, `/`-separated — exactly as [`Finding::file`](super::Finding::file)
     /// prints it. No globs: an exemption names the file it was reviewed in.
     pub file: String,
     /// The construct this exempts, matched **whitespace-normalized** so a

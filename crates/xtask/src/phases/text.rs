@@ -60,7 +60,7 @@ pub(super) fn char_lit_end(c: &[char], i: usize) -> Option<usize> {
 /// Index just past the balanced group opened by `c[open] == o`.
 ///
 /// Char literals are stepped over, so `matches!(x, Sep(')'))` still balances.
-/// Comments and strings are assumed already removed by [`scan::scrub`].
+/// Comments and strings are assumed already removed by [`scan::scrub`](crate::scan::scrub).
 ///
 /// ```
 /// use xtask::phases::balanced;

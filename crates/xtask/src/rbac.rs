@@ -77,7 +77,7 @@ const STREAM_MOVER_NAME: &str = "kopiur-stream-mover";
 /// namespaced install's Role cannot.
 const CENTRAL_MOVER_NAME: &str = "kopiur-central-mover";
 /// Name of the leader-election Role + RoleBinding the cluster artifact pairs
-/// with its ClusterRole (the Lease is namespace-local; see [`leader_election_rules`]).
+/// with its ClusterRole (the Lease is namespace-local; see [`leader_election_rules`](rules::leader_election_rules)).
 const LEADER_ROLE_NAME: &str = "kopiur-leader-election";
 /// Default election Lease name (`KOPIUR_LEASE_NAME` unset — off-chart runs).
 /// Matches `kopiur_controller::config::DEFAULT_LEASE_NAME`.

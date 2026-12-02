@@ -267,7 +267,7 @@ pub(super) fn mover_rules(cluster: bool) -> Vec<PolicyRule> {
 ///
 /// **Deliberately NOT a widening of the generic mover role**: namespace-wide
 /// `snapshots` create/delete must never reach every mover pod — see
-/// [`SNAPSHOT_REPLICATION_MOVER_NAME`].
+/// [`SNAPSHOT_REPLICATION_MOVER_NAME`](super::SNAPSHOT_REPLICATION_MOVER_NAME).
 pub(super) fn snapshot_replication_mover_rules() -> Vec<PolicyRule> {
     vec![
         rule(
@@ -294,7 +294,7 @@ pub(super) fn snapshot_replication_mover_rules() -> Vec<PolicyRule> {
 /// - `pods/exec` create/get: open the exec websocket.
 ///
 /// **Deliberately NOT a widening of the generic mover role** — see
-/// [`STREAM_MOVER_NAME`].
+/// [`STREAM_MOVER_NAME`](super::STREAM_MOVER_NAME).
 pub(super) fn stream_mover_rules(cluster: bool) -> Vec<PolicyRule> {
     let mut rules = mover_rules(cluster);
     rules.push(rule(&[""], &["pods".into()], &["get", "list"]));
@@ -304,7 +304,7 @@ pub(super) fn stream_mover_rules(cluster: bool) -> Vec<PolicyRule> {
 
 /// Rules for the dedicated central mover: the status of the three kinds it
 /// runs for (a backup's or a pin's `Snapshot`, a populator `Restore`, a
-/// verification's `SnapshotPolicy`). See [`CENTRAL_MOVER_NAME`] for why nothing
+/// verification's `SnapshotPolicy`). See [`CENTRAL_MOVER_NAME`](super::CENTRAL_MOVER_NAME) for why nothing
 /// else belongs here.
 pub(super) fn central_mover_rules() -> Vec<PolicyRule> {
     vec![rule(

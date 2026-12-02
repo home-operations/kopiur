@@ -75,7 +75,7 @@ pub fn scan_source(file: &str, scrubbed: &str, enums: &[&str]) -> Vec<Finding> {
 
 /// The `*Phase` enums actually declared in `crates/api/src`.
 ///
-/// The self-ratchet behind [`API_PHASE_ENUMS`]: a sixth CR phase enum cannot be
+/// The self-ratchet behind [`API_PHASE_ENUMS`](super::API_PHASE_ENUMS): a sixth CR phase enum cannot be
 /// added without this check noticing, so the rules cannot quietly stop covering
 /// a new one.
 pub fn discover_api_phase_enums() -> Result<BTreeSet<String>> {
