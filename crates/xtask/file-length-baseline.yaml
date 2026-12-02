@@ -13,16 +13,6 @@
 # Nothing may be ADDED here: a new offender is fixed by splitting the file or
 # moving its tests out, never by baselining it. `--fix` never raises or adds.
 
-files:
-  crates/controller/src/config.rs: 1123
-  crates/controller/src/consts.rs: 951
-  crates/controller/src/controllers.rs: 944
-  crates/controller/src/leader.rs: 821
-  crates/controller/src/pool.rs: 927
-  crates/controller/src/repo_seed.rs: 1138
-  crates/controller/src/server/mod.rs: 1194
-  crates/controller/src/startup.rs: 638
-  crates/controller/src/sweep.rs: 1160
-  crates/controller/src/watch.rs: 870
+files: {}
 
 inline_tests: []
