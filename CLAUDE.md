@@ -56,6 +56,10 @@ crates/
                embedded SPA under crates/ui/web/ (pnpm + Vite).
   migrate/     Pure VolSync→kopiur translation core (restic + fork-kopia movers); kube-free.
   telemetry/   OTel-instrument-once: Prometheus pull (/metrics) + optional OTLP push.
+  serve/       Shared HTTP/TLS serving (axum-server + rustls) and graceful shutdown for the
+               server binaries (webhook, ui, controller).
+  testkit/     Dev-dependency ONLY: hermetic mock `kube::Client` builders (tower service_fn)
+               and kube error fixtures shared by unit tests. Never a `[dependencies]` entry.
   e2e/         kind-based e2e harness (mise monorepo subproject, crates/e2e/mise.toml).
   xtask/       Codegen: `cargo xtask gen-crds|gen-rbac|gen-all` → deploy/crds, deploy/rbac,
                deploy/helm/kopiur/files/{crds,dashboards}.
@@ -97,6 +101,14 @@ add controller-runtime dependencies to `crates/api`.
 6. **Tests parse YAML the cluster's way**: YAML → `serde_json::Value` → typed
    (see `crates/api/src/lib.rs::testutil::from_yaml`). Never `serde_saphyr::from_str`
    directly into a typed value — a YAML library's enum handling is not the wire format.
+7. **Every hand-written source file is at most 500 lines** (`wc -l`, git-tracked
+   `crates/**/*.{rs,ts,tsx,css}`; ts-rs output, `*.gen.ts`, `*.snap` exempt).
+   `mise run file-length-check` enforces it as a hard cap — no baseline, no
+   allowlist. Over the cap? Split by responsibility (a submodule per concern);
+   never chunk with `include!`, `#[path]` or `partN.rs`, and **never shorten
+   documentation to fit** — split instead. Tests live in their own files, never
+   an inline `#[cfg(test)] mod x { … }` body: `#[cfg(test)] mod tests;` →
+   `x/tests.rs`, or `x/tests/<topic>.rs` once that grows past the cap too.
 
 ## Locked technical decisions
 
@@ -130,6 +142,7 @@ mise run test                  # hermetic: unit/serde/validation. No cluster, no
 mise run clippy
 mise run complexity-check      # cognitive-complexity ratchet: offender count must not grow
 mise run complexity            # advisory: list every function above the threshold
+mise run file-length-check     # hard gate: crates/** sources <= 500 lines, no inline test mods
 mise run fmt-check
 mise run gen                   # regenerate deploy/crds + RBAC (M3+)
 mise run gen-check             # CI drift guard: fails if checked-in artifacts are stale

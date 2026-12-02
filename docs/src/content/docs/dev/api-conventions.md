@@ -140,3 +140,42 @@ fn from_yaml<T: serde::de::DeserializeOwned>(yaml: &str) -> T {
 Per CRD, test: (a) `T::crd()` group/kind/scope/version; (b) round-trip the exact ADR YAML and assert key fields + structural `spec == reparse(serialize(spec))`; (c) each union variant (de)serializes under its expected key; (d) unknown variant is rejected.
 
 Run: `cargo test -p kopiur-api`. Schema generation is exercised by any `T::crd()` call — if an enum is mis-encoded, that call panics, so the `crd()` test catches it.
+
+## 7. File length and the two ratchets (workspace-wide)
+
+This rule applies to every crate, not only `crates/api`.
+
+**The cap.** Every git-tracked, hand-written `crates/**/*.{rs,ts,tsx,css}` file is
+at most **500 lines** as `wc -l` counts them, measured after `cargo fmt` / the SPA
+formatter. Generated output is exempt: the ts-rs types under
+`crates/ui/web/src/api/types/`, `*.gen.ts`, and `*.snap`. Comments and blank lines
+count — they cost the reader the same scroll — so a file is never brought under
+the cap by deleting documentation.
+
+**Tests live in their own files.** A production file under `crates/*/src/` never
+carries an inline `#[cfg(test)] mod x { … }` body. Declare `#[cfg(test)] mod tests;`
+and put the body in `x/tests.rs`; when that file outgrows the cap too, make it a
+directory, `x/tests/mod.rs` plus one `x/tests/<topic>.rs` per topic.
+
+**How to split a file that is over.**
+
+1. Split by responsibility: one submodule per concern (say `plan/`, `apply/`,
+   `status/`), each with a doc comment saying what it owns. Turn `foo.rs` into
+   `foo.rs` (or `foo/mod.rs`) plus `foo/<concern>.rs`.
+2. Keep public paths stable. In `kopiur-api`, a moved `pub` item keeps its old
+   path through a `pub use` re-export, because downstream tools import it.
+3. Do not chunk mechanically. `include!`, `#[path = …]` and `part1.rs`/`part2.rs`
+   files are not splits; they hide one long file behind several names.
+4. Update anything that cites the old path: `crates/xtask/phase-allowlist.yaml`,
+   `crates/xtask/wiring-allowlist.yaml`, tests that read source files, and docs
+   that name `file.rs`.
+
+**The ratchets.** Both run in CI:
+
+| Gate                         | What it fails on                                                                                                                                                            | Allowlist                                                                                                           |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `mise run file-length-check` | Any in-scope file over 500 lines, or any inline test-module body (`cargo xtask check-file-length`, `crates/xtask/src/file_length.rs`).                                      | None. The cap is hard: the original shrink-only baseline drained to empty and was deleted.                          |
+| `mise run complexity-check`  | The number of functions above the cognitive-complexity threshold (`clippy.toml`, 25) grows past `BUDGET` in `.mise/config.toml`. `mise run complexity` lists the offenders. | A count budget. It only goes down: after you bring a function under the threshold, lower `BUDGET` to the new count. |
+
+When either gate fails, fix the code: split the file, or pull pure, unit-testable
+helpers out of the complex function. Never raise the budget or add an exemption.
