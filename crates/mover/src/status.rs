@@ -22,6 +22,7 @@ use tokio::sync::Mutex;
 use tracing::{info, warn};
 
 use crate::error::{MoverError, Result};
+use crate::resolve::resolved_identity_of;
 use crate::workspec::{self, MoverWorkSpec};
 
 /// Map a kopia create result to the CRD `status.stats` shape (`SnapshotStats`).
@@ -56,11 +57,7 @@ fn stats_from_result(r: &SnapshotCreateResult) -> SnapshotStats {
 fn snapshot_from_result(r: &SnapshotCreateResult) -> SnapshotInfo {
     SnapshotInfo {
         kopia_snapshot_id: r.id.clone(),
-        identity: ResolvedIdentity {
-            username: r.source.user_name.clone(),
-            hostname: r.source.host.clone(),
-            source_path: Some(r.source.path.clone()),
-        },
+        identity: resolved_identity_of(&r.source),
         // Surface the kopia description (`snapshot create --description`) so a
         // produced run's `status.snapshot.description` reflects what was stored.
         // Empty = none recorded = elided from the PATCH.

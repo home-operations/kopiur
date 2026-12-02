@@ -4,6 +4,7 @@ mod bootstrap_declined;
 mod cache_volume;
 mod delete_batch_reporting;
 mod identity_retention;
+mod override_source;
 mod restore_selection;
 mod session_ready;
 mod stream_restore;

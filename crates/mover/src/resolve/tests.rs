@@ -195,3 +195,12 @@ fn identity_given_but_multiple_candidates_still_refuses_to_guess() {
         match_current_manifest(&entries, "/pvc/db", None, Some(("app", "cluster-a"))).is_none()
     );
 }
+
+#[test]
+fn resolved_identity_of_copies_user_host_path() {
+    let e = entry_identity("k1", "/pvc/data", "2026-06-01T00:00:00Z", "mydb", "prod");
+    let id = resolved_identity_of(&e.source);
+    assert_eq!(id.username, "mydb");
+    assert_eq!(id.hostname, "prod");
+    assert_eq!(id.source_path.as_deref(), Some("/pvc/data"));
+}

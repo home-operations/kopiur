@@ -40,7 +40,7 @@ use kopiur_mover::credentials;
 use kopiur_mover::env::{RESULT_CONFIGMAP, WORK_SPEC_PATH};
 use kopiur_mover::error::{KopiaOp, MoverError, Result};
 use kopiur_mover::replicate as srepl;
-use kopiur_mover::resolve::{match_current_manifest, matches_source};
+use kopiur_mover::resolve::{match_current_manifest, matches_source, resolved_identity_of};
 use kopiur_mover::serve::ServerWorkSpec;
 use kopiur_mover::status::{
     MaintenanceObservations, SnapshotReplicationRunStats, StatusReporter, StatusUpdate,
@@ -706,7 +706,7 @@ async fn run_operation(
             // user/host — ADR §4.2. The catalog, retention, and restore paths
             // all key on this identity.
             let id = &spec.identity;
-            let override_source = format!("{}@{}:{}", id.username, id.hostname, id.source_path);
+            let override_source = id.source_spec();
             let identity_scope = format!("{}@{}", id.username, id.hostname);
             // Apply the resolved kopia policy knobs (compression / never-compress
             // / ignore rules / ignore-cache-dirs / backup-side error handling / upload
@@ -1442,11 +1442,7 @@ async fn resolve_and_restore(
                 offset = sel.offset,
                 "resolved restore source to a snapshot; restoring",
             );
-            let identity = ResolvedIdentity {
-                username: entry.source.user_name.clone(),
-                hostname: entry.source.host.clone(),
-                source_path: Some(entry.source.path.clone()),
-            };
+            let identity = resolved_identity_of(&entry.source);
             // Pin the choice BEFORE restoring: a retry reuses it (above), the
             // controller adopts it as pin-once, and it survives a failed terminal
             // PATCH (best-effort; logged on failure).
@@ -1811,11 +1807,7 @@ async fn resolve_pinned_info(
     let entry = match_current_manifest(&list, &source_path, start, op.anchor.identity_filter())?;
     Some(SnapshotInfo {
         kopia_snapshot_id: entry.id.clone(),
-        identity: ResolvedIdentity {
-            username: entry.source.user_name.clone(),
-            hostname: entry.source.host.clone(),
-            source_path: Some(entry.source.path.clone()),
-        },
+        identity: resolved_identity_of(&entry.source),
         // The pin restamp deliberately touches only id + identity; an absent
         // description is elided from the Merge PATCH, so the create-time value
         // (if any) is left untouched.

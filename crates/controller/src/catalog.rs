@@ -2022,7 +2022,7 @@ fn discovered_snapshot(
     recorded: Option<&kopiur_api::RecordedSnapshotMeta>,
 ) -> Snapshot {
     use kopiur_api::SnapshotPhase;
-    use kopiur_api::common::{DeletionPolicy, ResolvedIdentity};
+    use kopiur_api::common::DeletionPolicy;
     use kopiur_api::snapshot::{
         SnapshotInfo, SnapshotSpec, SnapshotStats, SnapshotStatus, SnapshotTiming,
     };
@@ -2063,11 +2063,7 @@ fn discovered_snapshot(
         origin: Some(Origin::Discovered),
         snapshot: Some(SnapshotInfo {
             kopia_snapshot_id: entry.id.clone(),
-            identity: ResolvedIdentity {
-                username: entry.source.user_name.clone(),
-                hostname: entry.source.host.clone(),
-                source_path: Some(entry.source.path.clone()),
-            },
+            identity: kopiur_mover::resolve::resolved_identity_of(&entry.source),
             description: entry_description(entry),
         }),
         timing: Some(SnapshotTiming {

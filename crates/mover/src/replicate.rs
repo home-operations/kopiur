@@ -12,14 +12,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
-use kopiur_api::common::{
-    DeletionPolicy, RepositoryKind, RepositoryRef, ResolvedIdentity, Retention,
-};
+use kopiur_api::common::{DeletionPolicy, RepositoryKind, RepositoryRef, Retention};
 use kopiur_api::consts::{
     ORIGIN_LABEL, PRUNED_BY_ANNOTATION, REPOSITORY_UID_LABEL, SNAPSHOT_ID_LABEL,
     SNAPSHOT_REPLICATION_LABEL,
 };
 use kopiur_api::naming::{capped_name, short_hash};
+use kopiur_api::recorded::truncate_utf8;
 use kopiur_api::retention::{SnapshotLike, select_kept};
 use kopiur_api::snapshot::{
     CopiedFrom, Origin, PrunedBy, ResolvedSnapshot, Snapshot, SnapshotInfo, SnapshotPhase,
@@ -30,6 +29,7 @@ use kopiur_kopia::SnapshotListEntry;
 use kube::api::{DeleteParams, ListParams, Patch, PatchParams};
 use tracing::{info, warn};
 
+use crate::resolve::resolved_identity_of;
 use crate::workspec::{
     IdentityMatcherSpec, PruningSpec, ReplicationRepositoryRef, ReplicationSourceRef,
 };
@@ -289,14 +289,7 @@ fn truncated_description(s: &str) -> Option<String> {
         return None;
     }
     const MAX: usize = 1024;
-    if s.len() <= MAX {
-        return Some(s.to_string());
-    }
-    let mut end = MAX;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    Some(s[..end].to_string())
+    Some(truncate_utf8(s, MAX).to_string())
 }
 
 /// Build the dest-side copy `Snapshot` CR (spec + metadata) and its status for
@@ -361,11 +354,7 @@ pub fn build_copy_snapshot(
     // NO ownerReferences: deleting the SnapshotReplication CR never deletes
     // the copies (they are catalog history, owned by their own finalizer).
 
-    let identity = ResolvedIdentity {
-        username: dest_entry.source.user_name.clone(),
-        hostname: dest_entry.source.host.clone(),
-        source_path: Some(dest_entry.source.path.clone()),
-    };
+    let identity = resolved_identity_of(&dest_entry.source);
     let size = dest_entry.stats.total_size;
     let status = SnapshotStatus {
         phase: Some(SnapshotPhase::Succeeded),

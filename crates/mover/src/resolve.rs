@@ -21,7 +21,24 @@
 //! unit-testable on its own.
 
 use chrono::{DateTime, Utc};
-use kopiur_kopia::SnapshotListEntry;
+use kopiur_api::common::ResolvedIdentity;
+use kopiur_kopia::{SnapshotListEntry, SnapshotSource};
+
+/// The [`ResolvedIdentity`] kopia recorded a snapshot under (`user@host:path`),
+/// copied verbatim from its listed/created [`SnapshotSource`].
+///
+/// The single home for this projection: the mover's create/restore/pin-restamp
+/// status, replicated catalog copies, and the controller's discovered rows all
+/// record the identity kopia reports, never one re-derived from the spec. A
+/// `From` impl is impossible here (orphan rule: both types are foreign to the
+/// mover).
+pub fn resolved_identity_of(source: &SnapshotSource) -> ResolvedIdentity {
+    ResolvedIdentity {
+        username: source.user_name.clone(),
+        hostname: source.host.clone(),
+        source_path: Some(source.path.clone()),
+    }
+}
 
 /// Whether `entry` is a candidate for `source_path`, optionally narrowed by
 /// `identity` (`username`, `hostname`). `identity: None` matches on path
