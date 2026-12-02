@@ -15,6 +15,9 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod entry;
+pub use entry::EntryKind;
+
 /// Strip kopia's `tag:` manifest-key prefix from a snapshot `tags` map, yielding the
 /// tags under the keys the CLI was given (`--tags key:value` → manifest `tag:key`).
 ///
@@ -450,25 +453,24 @@ pub fn partition_incomplete(
 
 /// One entry of a kopia directory manifest (`kopia show <dir-object-id>`).
 ///
-/// Files carry a top-level `size`; directories instead embed an aggregate
-/// [`DirSummaryLite`] under `summ`. All fields beyond name/type/obj are
-/// optional because kopia omits what doesn't apply to the entry type.
+/// Files carry a top-level `size`; directories embed a [`DirSummaryLite`] under
+/// `summ` (see [`DirEntry::display_size`]). Fields past name/type/obj are
+/// optional: kopia omits what doesn't apply.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirEntry {
     /// Entry name (a single path component, never a path).
     pub name: String,
-    /// Entry type: `"d"` (directory), `"f"` (file), `"s"` (symlink).
+    /// Entry type as kopia emitted it; decide on it via [`DirEntry::kind`].
     #[serde(rename = "type")]
     pub entry_type: String,
-    /// The kopia object id backing the entry — a directory's `obj` can be
-    /// `kopia show`n for the next manifest level; a file's streams its bytes.
+    /// The kopia object id: a dir's `obj` shows the next level; a file's, its bytes.
     pub obj: String,
     /// File size in bytes (files only; directories report sizes via `summ`).
     #[serde(default)]
     pub size: Option<i64>,
-    /// Modification time as kopia rendered it (RFC3339; kept as a string so an
-    /// unusual kopia rendering can never fail the whole manifest parse).
+    /// Modification time as kopia rendered it (RFC3339, kept a string so an odd
+    /// rendering can never fail the manifest parse).
     #[serde(default)]
     pub mtime: Option<String>,
     /// Unix permission bits as an octal string (e.g. `"0755"`).
@@ -479,9 +481,8 @@ pub struct DirEntry {
     pub summ: Option<DirSummaryLite>,
 }
 
-/// The aggregate subtree counters under a directory entry's `summ` block —
-/// the subset of [`DirSummary`] a directory listing renders. All optional:
-/// kopia may extend or omit counters across releases.
+/// The subset of [`DirSummary`] under a directory entry's `summ` block. All
+/// optional: kopia may extend or omit counters across releases.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirSummaryLite {
@@ -497,9 +498,8 @@ pub struct DirSummaryLite {
 }
 
 /// A kopia directory manifest: what `kopia show <dir-object-id>` emits —
-/// `{"stream":"kopia:directory","entries":[…]}`. (`kopia show` on a *file*
-/// object streams the file's raw bytes instead, so callers must check
-/// [`DirEntry::entry_type`] before showing an object as a directory.)
+/// `{"stream":"kopia:directory","entries":[…]}`. (On a *file* object it streams
+/// raw bytes, so check [`DirEntry::kind`] before showing an object as a dir.)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirManifest {

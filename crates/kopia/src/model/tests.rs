@@ -130,3 +130,28 @@ fn dir_manifest_tolerates_missing_entries_and_unknown_fields() {
     assert_eq!(m.stream, "kopia:directory");
     assert!(m.entries.is_empty());
 }
+
+fn dir_entry(json: serde_json::Value) -> DirEntry {
+    serde_json::from_value(json).expect("a DirEntry fixture must deserialize")
+}
+
+#[test]
+fn entry_kind_maps_f_d_s_and_passes_other_through() {
+    let kind = |t: &str| dir_entry(serde_json::json!({"name": "x", "type": t, "obj": "k1"})).kind();
+    assert_eq!(kind("f"), EntryKind::File);
+    assert_eq!(kind("d"), EntryKind::Dir);
+    assert_eq!(kind("s"), EntryKind::Symlink);
+    assert_eq!(kind("c"), EntryKind::Other("c".to_string()));
+}
+
+#[test]
+fn display_size_falls_back_to_summ() {
+    let file = dir_entry(serde_json::json!({"name": "a", "type": "f", "obj": "k1", "size": 7}));
+    assert_eq!(file.display_size(), Some(7));
+    let dir = dir_entry(serde_json::json!({
+        "name": "d", "type": "d", "obj": "k2", "summ": {"size": 42, "files": 3}
+    }));
+    assert_eq!(dir.display_size(), Some(42));
+    let bare = dir_entry(serde_json::json!({"name": "s", "type": "s", "obj": "k3"}));
+    assert_eq!(bare.display_size(), None);
+}

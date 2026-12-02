@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 
+use kopiur_kopia::model::EntryKind;
 use kopiur_kopia::{DirEntry, DirManifest, ObjectId, SessionCmd};
 use kopiur_ops::OpsError;
 use kopiur_ops::browse::{
@@ -131,14 +132,6 @@ async fn open_transport(
     }
 }
 
-/// A directory entry's size for the table: a file's own size, or a directory
-/// subtree's aggregate. Pure.
-fn entry_size(entry: &DirEntry) -> Option<i64> {
-    entry
-        .size
-        .or_else(|| entry.summ.as_ref().and_then(|s| s.size))
-}
-
 /// Trim a kopia mtime (RFC3339 with nanoseconds) to a stable, second-precision
 /// display form; unparseable values pass through verbatim. Pure.
 fn format_mtime(mtime: &str) -> String {
@@ -150,12 +143,20 @@ fn format_mtime(mtime: &str) -> String {
 
 /// Human entry-type label. kopia's single letters are kept recognizable but
 /// spelled out for the table. Pure.
-fn entry_type_label(t: &str) -> String {
-    match t {
-        "d" => "dir".to_string(),
-        "f" => "file".to_string(),
-        "s" => "symlink".to_string(),
-        other => other.to_string(),
+fn entry_type_label(kind: EntryKind) -> String {
+    match kind {
+        EntryKind::Dir => "dir".to_string(),
+        EntryKind::File => "file".to_string(),
+        EntryKind::Symlink => "symlink".to_string(),
+        EntryKind::Other(raw) => raw,
+    }
+}
+
+/// An entry's name as listed: directories carry a trailing `/`. Pure.
+fn listed_name(entry: &DirEntry) -> String {
+    match entry.kind() {
+        EntryKind::Dir => format!("{}/", entry.name),
+        EntryKind::File | EntryKind::Symlink | EntryKind::Other(_) => entry.name.clone(),
     }
 }
 
@@ -174,15 +175,10 @@ pub fn render_manifest(manifest: &DirManifest, format: OutputFormat) -> Result<S
             }
             let mut table = Table::new(headers);
             for e in &manifest.entries {
-                let name = if e.entry_type == "d" {
-                    format!("{}/", e.name)
-                } else {
-                    e.name.clone()
-                };
                 let mut row = vec![
-                    name,
-                    entry_type_label(&e.entry_type),
-                    entry_size(e)
+                    listed_name(e),
+                    entry_type_label(e.kind()),
+                    e.display_size()
                         .map(human_bytes)
                         .unwrap_or_else(|| EMPTY_CELL.to_string()),
                     e.mtime
@@ -204,13 +200,7 @@ pub fn render_manifest(manifest: &DirManifest, format: OutputFormat) -> Result<S
         OutputFormat::Name => Ok(manifest
             .entries
             .iter()
-            .map(|e| {
-                if e.entry_type == "d" {
-                    format!("{}/\n", e.name)
-                } else {
-                    format!("{}\n", e.name)
-                }
-            })
+            .map(|e| format!("{}\n", listed_name(e)))
             .collect()),
     }
 }
@@ -512,14 +502,17 @@ impl ReplState {
                         .ok_or_else(|| OpsError::PathNotFound {
                             path: name.to_string(),
                         })?;
-                    if entry.entry_type != "d" {
-                        return Err(OpsError::NotADirectory {
-                            path: name.to_string(),
-                            entry_type: entry.entry_type,
+                    let oid = match entry.kind() {
+                        EntryKind::Dir => parse_oid(&entry.obj)?,
+                        EntryKind::File | EntryKind::Symlink | EntryKind::Other(_) => {
+                            return Err(OpsError::NotADirectory {
+                                path: name.to_string(),
+                                entry_type: entry.entry_type,
+                            }
+                            .into());
                         }
-                        .into());
-                    }
-                    self.stack.push((name.to_string(), parse_oid(&entry.obj)?));
+                    };
+                    self.stack.push((name.to_string(), oid));
                 }
             }
         }

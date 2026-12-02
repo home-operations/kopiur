@@ -19,6 +19,7 @@ use std::future::Future;
 
 use tokio::io::AsyncWrite;
 
+use kopiur_kopia::model::EntryKind;
 use kopiur_kopia::{DirEntry, DirManifest, ObjectId, SessionCmd, SnapshotListEntry};
 
 use crate::error::OpsError;
@@ -205,14 +206,16 @@ pub async fn walk<A: SnapshotAccess + ?Sized>(
             .ok_or_else(|| OpsError::PathNotFound {
                 path: walked.join("/"),
             })?;
-        if entry.entry_type != "d" {
-            return Err(OpsError::NotADirectory {
-                path: walked.join("/"),
-                entry_type: entry.entry_type,
+        dir_oid = match entry.kind() {
+            EntryKind::Dir => parse_oid(&entry.obj)?,
+            EntryKind::File | EntryKind::Symlink | EntryKind::Other(_) => {
+                return Err(OpsError::NotADirectory {
+                    path: walked.join("/"),
+                    entry_type: entry.entry_type,
+                }
+                .into());
             }
-            .into());
-        }
-        dir_oid = parse_oid(&entry.obj)?;
+        };
     }
     let manifest = access.list_dir(&dir_oid).await?;
     walked.push(last);
@@ -240,17 +243,16 @@ pub async fn walk_to_dir<A: SnapshotAccess + ?Sized>(
 ) -> Result<(ObjectId, DirManifest), A::Error> {
     let oid = match walk(access, root_oid, components).await? {
         Walked::Root { oid } => oid,
-        Walked::Entry { path, entry } => {
-            if entry.entry_type == "d" {
-                parse_oid(&entry.obj)?
-            } else {
+        Walked::Entry { path, entry } => match entry.kind() {
+            EntryKind::Dir => parse_oid(&entry.obj)?,
+            EntryKind::File | EntryKind::Symlink | EntryKind::Other(_) => {
                 return Err(OpsError::NotADirectory {
                     path,
                     entry_type: entry.entry_type,
                 }
                 .into());
             }
-        }
+        },
     };
     let manifest = access.list_dir(&oid).await?;
     Ok((oid, manifest))
@@ -275,15 +277,15 @@ pub async fn walk_to_file<A: SnapshotAccess + ?Sized>(
             path: original.to_string(),
         }
         .into()),
-        Walked::Entry { path, entry } => match entry.entry_type.as_str() {
-            "f" => {
+        Walked::Entry { path, entry } => match entry.kind() {
+            EntryKind::File => {
                 let oid = parse_oid(&entry.obj)?;
                 Ok((oid, entry))
             }
-            "d" => Err(OpsError::IsADirectory { path }.into()),
-            other => Err(OpsError::NotAFile {
+            EntryKind::Dir => Err(OpsError::IsADirectory { path }.into()),
+            EntryKind::Symlink | EntryKind::Other(_) => Err(OpsError::NotAFile {
                 path,
-                entry_type: other.to_string(),
+                entry_type: entry.entry_type,
             }
             .into()),
         },

@@ -49,6 +49,7 @@ use axum::{Json, middleware};
 use k8s_openapi::api::batch::v1::Job;
 
 use kopiur_api::common::RepositoryKind;
+use kopiur_kopia::model as kopia;
 use kopiur_kopia::{DirEntry, ObjectId, SessionCmd};
 use kopiur_ops::browse::resolve::{BrowseTarget, OperatorNamespace, resolve_with};
 use kopiur_ops::browse::session::{
@@ -537,21 +538,16 @@ pub async fn list_at<A: SnapshotAccess + ?Sized>(
 /// something the SPA can name, instead of being silently shown as a file the
 /// user then tries to download.
 pub fn entry_view(entry: &DirEntry) -> DirEntryView {
-    let kind = match entry.entry_type.as_str() {
-        "f" => EntryKind::File,
-        "d" => EntryKind::Dir,
-        "s" => EntryKind::Symlink,
-        raw => EntryKind::Other {
-            raw: raw.to_string(),
-        },
+    let kind = match entry.kind() {
+        kopia::EntryKind::File => EntryKind::File,
+        kopia::EntryKind::Dir => EntryKind::Dir,
+        kopia::EntryKind::Symlink => EntryKind::Symlink,
+        kopia::EntryKind::Other(raw) => EntryKind::Other { raw },
     };
     DirEntryView {
         name: entry.name.clone(),
         kind,
-        // A directory's own `size` is absent; its subtree total lives in `summ`.
-        size: entry
-            .size
-            .or_else(|| entry.summ.as_ref().and_then(|s| s.size)),
+        size: entry.display_size(),
         mtime: entry.mtime.clone(),
         mode: entry.mode.clone(),
     }
