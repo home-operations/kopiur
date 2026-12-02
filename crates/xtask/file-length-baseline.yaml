@@ -39,15 +39,12 @@ files:
   crates/controller/src/adoption.rs: 521
   crates/controller/src/cache.rs: 598
   crates/controller/src/cache_sweep.rs: 795
-  crates/controller/src/catalog.rs: 2085
   crates/controller/src/cluster_repository.rs: 536
   crates/controller/src/config.rs: 1123
   crates/controller/src/consts.rs: 951
   crates/controller/src/controllers.rs: 944
-  crates/controller/src/health.rs: 1780
   crates/controller/src/leader.rs: 821
   crates/controller/src/maintenance/mod.rs: 1335
-  crates/controller/src/metrics.rs: 2376
   crates/controller/src/pool.rs: 927
   crates/controller/src/replication_run.rs: 783
   crates/controller/src/repo_seed.rs: 1138
