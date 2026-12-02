@@ -273,26 +273,26 @@ checksum = "sha256:aec2514ea1ceb2ba52455e9ec65986f6749a06dd759e5db2a72e6889668c9
 url = "https://nodejs.org/dist/v26.13.1/node-v26.13.1-darwin-arm64.tar.gz"
 
 [[tools.pnpm]]
-version = "12.23.0"
+version = "12.25.0"
 backend = "aqua:pnpm/pnpm"
-specifiers = ["12.23.0"]
+specifiers = ["12.25.0"]
 
 [tools.pnpm."platforms.linux-arm64"]
-checksum = "sha256:dd03f7616625ff8f13d952f641f0864a2300d73d0a751a682737615bd9f9a7a2"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.23.0/pnpm-linux-arm64.tar.gz"
-url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/779077152"
+checksum = "sha256:41fbc1e9c99f97276f8662190c8b167991a661fbfe33e737da4a7f99edf348cf"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.25.0/pnpm-linux-arm64.tar.gz"
+url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/809627058"
 provenance = "github-attestations"
 
 [tools.pnpm."platforms.linux-x64"]
-checksum = "sha256:b515e29f2ac1adc0fbe63173414a6682827baff24f17e7ad3476821bdef236ac"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.23.0/pnpm-linux-x64.tar.gz"
-url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/779077165"
+checksum = "sha256:22d9a0b7bcb0ae8bfe105472de40ad6400f7193a4acdf7724e39242cb5847b39"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.25.0/pnpm-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/809627070"
 provenance = "github-attestations"
 
 [tools.pnpm."platforms.macos-arm64"]
-checksum = "sha256:52bb314bf0d48928fc15126ccce42aa199275e29018bef112a04ae8acdcaaf14"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.23.0/pnpm-darwin-arm64.tar.gz"
-url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/779077158"
+checksum = "sha256:694294b5cbf0b8132bfb006c95a47631f217eb407c90c9a7ec07212086eb8123"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.25.0/pnpm-darwin-arm64.tar.gz"
+url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/809627067"
 provenance = "github-attestations"
 
 [[tools.promtool]]
