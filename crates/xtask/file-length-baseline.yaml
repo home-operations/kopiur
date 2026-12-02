@@ -71,7 +71,7 @@ files:
   crates/controller/src/snapshot_policy.rs: 2841
   crates/controller/src/snapshot_replication.rs: 1251
   crates/controller/src/snapshot_schedule.rs: 2762
-  crates/controller/src/startup.rs: 659
+  crates/controller/src/startup.rs: 638
   crates/controller/src/sweep.rs: 1160
   crates/controller/src/verification.rs: 1699
   crates/controller/src/watch.rs: 870
