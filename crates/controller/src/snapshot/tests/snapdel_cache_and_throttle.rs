@@ -294,12 +294,12 @@ async fn a_snapdel_batch_job_honors_the_repository_throttle() {
 #[test]
 fn no_production_mover_work_spec_drops_the_repository_throttle() {
     let sources = [
+        // `maintenance/mod.rs` and `verification.rs` are module roots; their
+        // mover work specs are assembled in these submodules.
         (
-            "maintenance/mod.rs",
-            include_str!("../../maintenance/mod.rs"),
+            "maintenance/job.rs",
+            include_str!("../../maintenance/job.rs"),
         ),
-        // `verification.rs` is a module root; its mover work spec is
-        // assembled in this submodule.
         (
             "verification/work_spec.rs",
             include_str!("../../verification/work_spec.rs"),

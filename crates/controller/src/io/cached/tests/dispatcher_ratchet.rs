@@ -18,8 +18,6 @@ const GATED_DISPATCHERS: &[&str] = &[
     // Restores (first launch): the Job is built in `restore/mover/spec.rs`, the
     // gate is consulted in `restore/readiness_gate.rs`.
     "restore/",
-    // Maintenance, owned and externally authored alike.
-    "maintenance/mod.rs",
     // Retention prunes + verification (`verification::verify_step` is only
     // ever driven over this module's ready subset, which `readiness` computes).
     "snapshot_policy/readiness.rs",
@@ -41,6 +39,10 @@ const GATED_VIA: &[(&str, &str)] = &[
     // Backups (first launch): `launch_run` runs `pre_launch_holds`, whose
     // repository hold consults the gate, before `create_mover_job` builds the Job.
     ("snapshot/launch_job.rs", "snapshot/launch_gates.rs"),
+    // Maintenance, owned and externally authored alike: `reconcile_inner` takes
+    // `held_behind_repository` (which consults the maintainable gate) before it
+    // reaches `spawn_maintenance_job`.
+    ("maintenance/job.rs", "maintenance/hold.rs"),
 ];
 
 /// Modules that build mover Jobs but are deliberately NOT behind the
@@ -232,4 +234,37 @@ fn the_backup_launch_consults_the_gate_before_building_its_job() {
         body.contains("hold_unavailable_repository(pass"),
         "pre_launch_holds no longer runs the repository availability hold (#689)"
     );
+}
+
+/// The call-order half of [`GATED_VIA`] for the split reconcilers other than the
+/// backup launch: in each `(file, calls)` row the calls must appear in that
+/// order, so the repository gate (consulted via the first call, in the pair's
+/// gate file) runs before any call that reaches the pair's Job builder.
+const GATE_BEFORE_BUILD: &[(&str, &str, &[&str])] = &[(
+    "maintenance/reconcile.rs",
+    include_str!("../../../maintenance/reconcile.rs"),
+    &[
+        "held_behind_repository(ctx",
+        "handle_manual_run(",
+        "spawn_maintenance_job(ctx",
+    ],
+)];
+
+#[test]
+fn split_reconcilers_consult_the_gate_before_building_their_job() {
+    for (file, src, order) in GATE_BEFORE_BUILD {
+        let prod = production(src);
+        let mut last = 0;
+        for call in *order {
+            let at = prod
+                .find(call)
+                .unwrap_or_else(|| panic!("{file}: `{call}` is GONE"));
+            assert!(
+                at >= last,
+                "{file}: `{call}` runs before an earlier step of {order:?}; the mover \
+                 Job must only be built past the repository availability gate (#689)"
+            );
+            last = at;
+        }
+    }
 }

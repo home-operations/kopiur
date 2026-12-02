@@ -293,11 +293,18 @@ allow:
       deletion path.
 
   # --- Maintenance -----------------------------------------------------------
-  - file: crates/controller/src/maintenance/mod.rs
+  - file: crates/controller/src/maintenance/manual.rs
     snippet: "m.phase.as_ref() == Some(&kopiur_api::ManualRunPhase::Running)"
     reason: >-
       `handle_manual_run`'s `already_running` write-dedupe: skip re-PATCHing the
       manual-run block when it already reads `Running` for this exact request.
+  - file: crates/controller/src/maintenance/hold.rs
+    snippet: "m.phase.as_ref() == Some(&kopiur_api::ManualRunPhase::Running)"
+    reason: >-
+      `observe_settled_runs`' `in_flight` test (moved out of
+      `maintenance/mod.rs` with the same exemption): a held Maintenance only
+      answers a manual run it itself recorded as `Running` for this exact
+      request; every other phase means there is nothing in flight to settle.
 
   # --- CLI ------------------------------------------------------------------
   - file: crates/ops/src/doctor/failures.rs
@@ -350,7 +357,7 @@ allow:
     reason: >-
       `ClusterRepository` mirror of the `repository.rs` version-skew warning,
       same binding and same reasoning.
-  - file: crates/controller/src/maintenance/mod.rs
+  - file: crates/controller/src/maintenance/manual.rs
     snippet: "if let Some(p @ kopiur_api::ManualRunPhase::Unknown(_)) ="
     reason: >-
       The `Maintenance` manual-run mirror: a recorded `status.manualRun.phase`
