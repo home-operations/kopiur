@@ -14,7 +14,7 @@
 # moving its tests out, never by baselining it. `--fix` never raises or adds.
 
 files:
-  crates/api/src/common/mod.rs: 1552
+  crates/api/src/common/mod.rs: 1516
   crates/api/src/common/mover.rs: 516
   crates/api/src/consts.rs: 884
   crates/api/src/error.rs: 1043
@@ -26,54 +26,54 @@ files:
   crates/api/src/repository.rs: 962
   crates/api/src/restore.rs: 1041
   crates/api/src/secctx_compat.rs: 555
-  crates/api/src/snapshot.rs: 988
+  crates/api/src/snapshot.rs: 986
   crates/api/src/snapshot_policy.rs: 1341
   crates/api/src/snapshot_replication.rs: 502
   crates/api/src/validate/identity.rs: 588
   crates/api/src/validate/mod.rs: 987
-  crates/api/src/validate/repository.rs: 2059
+  crates/api/src/validate/repository.rs: 2056
   crates/api/src/validate/snapshot.rs: 888
   crates/cli/src/cli.rs: 1236
-  crates/cli/src/cmd/browse/mod.rs: 661
+  crates/cli/src/cmd/browse/mod.rs: 658
   crates/cli/src/cmd/migrate/mod.rs: 1033
   crates/controller/src/adoption.rs: 521
   crates/controller/src/cache.rs: 598
   crates/controller/src/cache_sweep.rs: 795
   crates/controller/src/catalog.rs: 2085
-  crates/controller/src/cluster_repository.rs: 542
+  crates/controller/src/cluster_repository.rs: 536
   crates/controller/src/config.rs: 1123
   crates/controller/src/consts.rs: 951
   crates/controller/src/controllers.rs: 944
   crates/controller/src/health.rs: 1780
-  crates/controller/src/io/cached.rs: 537
+  crates/controller/src/io/cached.rs: 530
   crates/controller/src/io/central.rs: 1436
-  crates/controller/src/io/creds.rs: 954
+  crates/controller/src/io/creds.rs: 944
   crates/controller/src/io/events.rs: 1600
   crates/controller/src/io/group_staging.rs: 920
   crates/controller/src/io/maintenance.rs: 683
   crates/controller/src/io/mover.rs: 2671
-  crates/controller/src/io/repo.rs: 952
+  crates/controller/src/io/repo.rs: 950
   crates/controller/src/io/staging.rs: 2139
   crates/controller/src/leader.rs: 821
-  crates/controller/src/maintenance/mod.rs: 1343
-  crates/controller/src/metrics.rs: 2393
+  crates/controller/src/maintenance/mod.rs: 1335
+  crates/controller/src/metrics.rs: 2376
   crates/controller/src/pool.rs: 927
   crates/controller/src/replication_run.rs: 783
-  crates/controller/src/repo_seed.rs: 1153
-  crates/controller/src/repository_replication.rs: 627
-  crates/controller/src/restore/mod.rs: 7172
+  crates/controller/src/repo_seed.rs: 1138
+  crates/controller/src/repository_replication.rs: 610
+  crates/controller/src/restore/mod.rs: 7110
   crates/controller/src/restore/plan.rs: 3112
-  crates/controller/src/server/mod.rs: 1201
+  crates/controller/src/server/mod.rs: 1194
   crates/controller/src/snapshot/batch.rs: 837
-  crates/controller/src/snapshot/build.rs: 668
-  crates/controller/src/snapshot/mod.rs: 6335
-  crates/controller/src/snapshot/plan.rs: 1373
-  crates/controller/src/snapshot_policy.rs: 2841
-  crates/controller/src/snapshot_replication.rs: 1251
-  crates/controller/src/snapshot_schedule.rs: 2762
+  crates/controller/src/snapshot/build.rs: 666
+  crates/controller/src/snapshot/mod.rs: 6325
+  crates/controller/src/snapshot/plan.rs: 1359
+  crates/controller/src/snapshot_policy.rs: 2837
+  crates/controller/src/snapshot_replication.rs: 1213
+  crates/controller/src/snapshot_schedule.rs: 2754
   crates/controller/src/startup.rs: 638
   crates/controller/src/sweep.rs: 1160
-  crates/controller/src/verification.rs: 1699
+  crates/controller/src/verification.rs: 1675
   crates/controller/src/watch.rs: 870
   crates/e2e/src/builders.rs: 1082
   crates/e2e/src/consts.rs: 864
@@ -87,15 +87,15 @@ files:
   crates/migrate/src/volsync_types.rs: 518
   crates/mover/src/bootstrap.rs: 1333
   crates/mover/src/error.rs: 599
-  crates/mover/src/jobs.rs: 986
+  crates/mover/src/jobs.rs: 978
   crates/mover/src/main.rs: 4657
   crates/mover/src/replicate.rs: 782
   crates/mover/src/status.rs: 1162
   crates/mover/src/stream.rs: 756
   crates/mover/src/workspec/mod.rs: 2906
   crates/ops/src/browse/resolve.rs: 680
-  crates/ops/src/browse/session.rs: 1014
-  crates/ops/src/doctor.rs: 2934
+  crates/ops/src/browse/session.rs: 999
+  crates/ops/src/doctor.rs: 2916
   crates/ops/src/error.rs: 632
   crates/ops/src/status.rs: 628
   crates/ui-model/src/views.rs: 1660
@@ -103,7 +103,7 @@ files:
   crates/ui/src/api/graph.rs: 656
   crates/ui/src/api/mod.rs: 537
   crates/ui/src/api/repositories.rs: 533
-  crates/ui/src/api/snapshots.rs: 1339
+  crates/ui/src/api/snapshots.rs: 1328
   crates/ui/src/auth/identity.rs: 614
   crates/ui/src/browse/mod.rs: 1253
   crates/ui/src/cache/authz.rs: 579
