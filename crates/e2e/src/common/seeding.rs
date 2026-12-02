@@ -169,7 +169,7 @@ pub async fn ensure_empty_policy(client: &Client, repo: &str, policy: &str, subp
 /// A long-lived pod that plays the part of the database: it just sleeps, and a
 /// `stream` source (or a `streamExec` restore target) execs a command inside it.
 ///
-/// Shared rather than inline in `stream_sources.rs` because more than one
+/// Shared rather than inline in `stream_sources/` because more than one
 /// scenario needs one — and specifically because the multi-match scenario needs
 /// TWO pods carrying the SAME `app` label, which only works if both are built
 /// the same way. `labels.app` is the pod's own `name` by default; use

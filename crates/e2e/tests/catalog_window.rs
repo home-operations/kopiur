@@ -17,7 +17,7 @@
 //! else is the production path: a real bootstrap Job, a real kopia listing, a
 //! real digest, a real catalog scan.
 //!
-//! Like `multi_cluster.rs`, every rescan is forced by a spec-change bump (never
+//! Like `multi_cluster/`, every rescan is forced by a spec-change bump (never
 //! a `periodicRefresh` timer), so exact-count assertions cannot race a timer.
 //!
 //! Gated by `#[cfg(feature = "e2e")]` + `#[ignore]`; driven by

@@ -32,7 +32,7 @@ use kube::core::{ApiResource, DynamicObject, GroupVersionKind};
 /// the fan-out scenario's selector match four PVCs instead of two, so it would
 /// fail on a count assertion that has nothing to do with what it tests, and only
 /// in whichever order nextest happened to pick. Distinct values also mean a
-/// crashed run cannot poison its sibling. `populator_fanout.rs` uses a THIRD
+/// crashed run cannot poison its sibling. `populator_fanout/` uses a THIRD
 /// value for the same reason. (`BACKUP_LABEL_KEY` and `csi_pvc_with_data` are
 /// shared, in `common`.)
 const FANOUT_LABEL_VALUE: &str = "fanout";

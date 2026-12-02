@@ -50,7 +50,7 @@ fn namespaced_repo_cross_namespace_ref_probes_the_repos_own_namespace() {
     // Cross-namespace RepositoryRef (crates/api/src/validate/repository/refs.rs, `validate_repository_ref`):
     // a SnapshotPolicy can live in one namespace while referencing an adopted
     // Repository that lives in another. Discovered Snapshot CRs materialize in
-    // the REPOSITORY's own namespace (Placement::Namespace, repository.rs:1299),
+    // the REPOSITORY's own namespace (Placement::Namespace, in repository.rs),
     // so the probe must follow the repo, not the policy. A pre-fix
     // `discovered_probe_scope(false, policy_namespace)` would probe "billing"
     // here and never see the discovered rows in "storage" — this assertion fails

@@ -50,7 +50,7 @@ mod degrade_mode;
 /// the e2e timeout, and `onFailure: Alert` — the wipe scenario tests the
 /// alert-only OPT-OUT (the default is the `Degrade` circuit breaker since #345;
 /// under it a wipe would escalate to terminal `Failed`, which
-/// `repo_breaker.rs` covers). The churn guards below replace the whole
+/// `repo_breaker/` covers). The churn guards below replace the whole
 /// `health` block via [`churn_health_spec`], so this `onFailure` only shapes
 /// the wipe scenario. `create.enabled: true` to prove Part A: even with create
 /// on, a once-`Ready` repo is NEVER recreated on a vanish.

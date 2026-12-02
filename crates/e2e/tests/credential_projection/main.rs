@@ -93,7 +93,7 @@ const S3_ENDPOINT: &str = "minio.kopiur-e2e.svc.cluster.local:9000";
 /// (`spec.credentialProjection.enabled` on the `SnapshotPolicy`/`Restore`/
 /// `Maintenance`) AND this owner-side allow (`credentialProjection.allowed: true`).
 /// These scenarios exercise the projection-ON path, so the owner must allow it; the
-/// fail-closed (allowed=false) path is covered in `adr_0004_0005.rs`.
+/// fail-closed (allowed=false) path is covered in `tenancy.rs`.
 fn s3_cluster_repository_json(name: &str, bucket: &str) -> serde_json::Value {
     serde_json::json!({
         "apiVersion": "kopiur.home-operations.com/v1alpha1",

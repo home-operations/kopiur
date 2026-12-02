@@ -42,7 +42,7 @@ async fn a_staged_claim_is_kept_until_its_volume_is_detached() {
             .expect("list storageclasses")
             .is_some(),
         "storageclass {CSI_STORAGE_CLASS} not found — run `mise run //crates/e2e:snapshot-stack` \
-         (or set KOPIUR_E2E_SKIP_SNAPSHOT_STACK=1 only for shards excluding copy_methods.rs)"
+         (or set KOPIUR_E2E_SKIP_SNAPSHOT_STACK=1 only for shards excluding copy_methods/)"
     );
 
     ensure_repo(&client, "copymethod-detach").await;

@@ -6,9 +6,9 @@ use std::collections::BTreeMap;
 
 use k8s_openapi::api::core::v1::Secret;
 
-// The pure translation core lives in the `kopiur-migrate` crate. The bare
-// `kopia::`/`translate::`/`volsync_types::` paths used throughout this file
-// resolve through these aliases, so the call sites stay byte-identical.
+// The pure translation core lives in the `kopiur-migrate` crate; the bare
+// `kopia::`/`translate::`/`volsync_types::` paths in this file resolve
+// through these imports.
 use kopiur_migrate::{kopia, translate, volsync_types};
 
 use super::{MoverKind, RepoKey};
@@ -16,7 +16,9 @@ use crate::error::CliError;
 use translate::{FieldNote, PASSWORD_PLACEHOLDER};
 
 /// Build the Repository + Secrets from a restic repository Secret
-/// (`--resolve-secrets`). Returns `(repository_ref, objects)`.
+/// (`--resolve-secrets`). Returns `(repository_ref, objects, notes)`: the
+/// `repositoryRef` value, the Repository + Secret objects, and the per-field
+/// accounting notes.
 pub(super) fn emit_repository_objects(
     namespace: &str,
     restic_secret_name: &str,

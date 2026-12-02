@@ -30,8 +30,12 @@ subprocess. Only the cluster-free layers are public:
   [`bootstrap::should_attempt_create`]).
 - [`env`](mod@crate::env) — the mover's environment-variable contract.
 
-The kube `PATCH` path lives in `main.rs` and is intentionally _not_ part of the
-library surface.
+The kube `PATCH` path is the one exception. It lives in
+`src/status/reporter.rs` ([`status::StatusReporter`], [`status::KubeStatusReporter`],
+[`status::patch_target_status`]) and is re-exported from [`status`] so the
+binary's `src/flow/` modules can share it. It is a thin, best-effort wrapper: when
+no cluster is reachable it logs the update instead of patching, and the pure
+mapping it sends stays in the unit-tested layers.
 
 ## The contract: `MoverWorkSpec`
 

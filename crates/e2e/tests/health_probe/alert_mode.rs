@@ -5,7 +5,7 @@ use super::*;
 /// The `onFailure: Alert` opt-out: a wiped backend raises `RepositoryVanished`
 /// while the repository stays `Ready` (backups keep running) and is never
 /// auto-recreated. Under the default `Degrade` mode the same wipe opens the
-/// circuit breaker instead — see `repo_breaker.rs`.
+/// circuit breaker instead — see `repo_breaker/`.
 #[tokio::test]
 #[ignore = "requires the e2e harness (mise run //crates/e2e:test): kind + built images + helm install"]
 async fn alert_mode_probe_alerts_on_wipe_but_stays_ready_and_never_recreates() {

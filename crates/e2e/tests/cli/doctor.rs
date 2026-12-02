@@ -172,7 +172,7 @@ async fn cli_doctor_and_status() {
 /// is seconds old, so an age-based verdict cannot produce this FAIL — only the
 /// shared gate registry can.
 ///
-/// Fixture donor: `lifecycle.rs::privileged_mover_requires_namespace_optin` —
+/// Fixture donor: `lifecycle/mover_permissions.rs::privileged_mover_requires_namespace_optin` —
 /// own namespace, creds Secret in it (so the run reaches the privileged-mover
 /// gate rather than the credentials gate), a `ClusterRepository` over the
 /// SHARED `/repo` PVC (no new `REPO_SUBPATHS` entry: nothing here ever writes

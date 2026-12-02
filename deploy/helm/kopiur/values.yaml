@@ -247,7 +247,7 @@ extraEnv: []
 # container's cgroup) to list/connect a repository that may hold many snapshots.
 # A memory limit that doesn't cover that burst OOMKills the controller, which
 # then crash-loops (OOM -> restart -> re-reconcile burst -> OOM). Set a limit
-# only if you've measured your own ceiling. See crates/e2e/tests/lifecycle.rs.
+# only if you've measured your own ceiling. See crates/e2e/tests/lifecycle/.
 resources:
   requests:
     cpu: 50m

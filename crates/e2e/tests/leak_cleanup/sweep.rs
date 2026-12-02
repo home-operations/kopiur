@@ -160,7 +160,7 @@ async fn sweep_reaps_legacy_projected_secret_but_not_stable_or_live_copies() {
     // which reaps stable copies once their owning Snapshot has finished. What spares
     // THIS one is the fail-closed owner guard: no controller ownerRef to a Snapshot of
     // our API group, so it is not ours to delete. (The reap of a genuine stable copy is
-    // exercised end-to-end in `credential_projection.rs`, against a real Snapshot
+    // exercised end-to-end in `credential_projection/`, against a real Snapshot
     // rather than a hand-built fixture.)
     let mut stable_labels = legacy_labels.clone();
     stable_labels["kopiur.home-operations.com/creds-scope"] = serde_json::json!("cr");

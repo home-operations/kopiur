@@ -1,8 +1,7 @@
 //! Rendering: the per-field accounting for stderr and the YAML stream.
 
-// The pure translation core lives in the `kopiur-migrate` crate. The bare
-// `kopia::`/`translate::`/`volsync_types::` paths used throughout this file
-// resolve through these aliases, so the call sites stay byte-identical.
+// The pure translation core lives in the `kopiur-migrate` crate; the bare
+// `translate::` paths in this file resolve through this import.
 use kopiur_migrate::translate;
 use kopiur_ops::OpsError;
 

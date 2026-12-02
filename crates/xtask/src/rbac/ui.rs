@@ -25,7 +25,7 @@ use crate::artifact::Artifact;
 // A ServiceAccount that may impersonate AND read Secrets can read every
 // repository credential in the cluster while appearing to be nobody in
 // particular, so the rules below are a short allow-list guarded by tests that
-// assert the ABSENCES (`crates/xtask/tests/ui_rbac.rs`).
+// assert the ABSENCES (`crates/xtask/tests/ui_rbac/`).
 //
 // Four human roles ship alongside it. `kopiur-ui-viewer` and `kopiur-ui-editor`
 // aggregate into `kopiur-ui-user`, the everyday grant. `kopiur-ui-browse` does

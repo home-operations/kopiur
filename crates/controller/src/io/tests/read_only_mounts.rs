@@ -36,8 +36,12 @@ fn scanned_sources() -> Vec<(std::path::PathBuf, String)> {
 /// arguments are joined across lines up to the BALANCED closing paren, so a
 /// multi-line call is seen whole.
 fn calls_of(name: &str) -> Vec<(String, String, String)> {
-    // Assembled at runtime: this file names the functions only inside string
-    // literals (followed by `"`, never `(`), so its own source never matches.
+    // This file is scanned too (it lives under controller/src) and is NOT
+    // excluded. Its doc comments are skipped as comment lines, and the call
+    // sites pass bare names (`"filesystem_repo_volume"`, no `(`). The one
+    // self-match is the assert message spelling `filesystem_repo_volume(backend,
+    // access)`: harmless, because its arguments hold no literal `ReadOnly` and
+    // the `>= 10` sanity floor does not depend on it.
     let needle = format!("{name}(");
     let mut found = Vec::new();
     for (file, text) in scanned_sources() {

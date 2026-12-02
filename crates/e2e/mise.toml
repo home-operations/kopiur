@@ -675,7 +675,7 @@ mise run //crates/e2e:minio-preload
 mise run //crates/e2e:node-seed
 # CSI snapshot stack (pinned chart + vendored driver) for the Snapshot/Clone tests: a
 # required step. Set KOPIUR_E2E_SKIP_SNAPSHOT_STACK=1 only for a shard that excludes
-# copy_methods.rs (the positive test then hard-fails with a "run snapshot-stack" hint).
+# copy_methods/ (the positive test then hard-fails with a "run snapshot-stack" hint).
 if [ "${KOPIUR_E2E_SKIP_SNAPSHOT_STACK:-0}" != "1" ]; then
   mise run //crates/e2e:snapshot-stack
 fi

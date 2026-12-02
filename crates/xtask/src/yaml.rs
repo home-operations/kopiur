@@ -10,7 +10,7 @@ pub fn to_string<T: serde::Serialize>(value: &T) -> Result<String, serde_saphyr:
 }
 
 /// Read and parse a checked-in YAML file at `rel` (workspace-relative) — the
-/// one loader behind every ratchet's allowlist/baseline.
+/// one loader behind every ratchet's allowlist.
 pub fn load_checked_in<T: serde::de::DeserializeOwned>(rel: &str) -> anyhow::Result<T> {
     load_file(&crate::paths::workspace_root().join(rel))
 }

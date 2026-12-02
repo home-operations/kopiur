@@ -103,7 +103,7 @@ pub const REPO_SUBPATHS: &[&str] = &[
     "massdel-cascade",
     "massdel-breaker",
     "massdel-prune",
-    // M5b batch-dispatcher scenarios (mass_deletion.rs scenarios 5-8): batch-of-1
+    // M5b batch-dispatcher scenarios (mass_deletion/ scenarios 5-8): batch-of-1
     // unification, no-overlap concurrency, throttle cap, and outage retry (the
     // outage one flips its repo dir read-only at runtime, so it MUST be isolated).
     "massdel-single",
@@ -112,7 +112,7 @@ pub const REPO_SUBPATHS: &[&str] = &[
     "massdel-outage",
     // #477: a raised spec.concurrency.maxConcurrentDeleteJobs lets batches overlap.
     "massdel-cap2",
-    // Final-review flagship counterexample (mass_deletion.rs scenario 9): a held
+    // Final-review flagship counterexample (mass_deletion/ scenario 9): a held
     // external wave must not be swept into a concurrent breaker-exempt prune's batch.
     "massdel-heldprune",
     // #582: a Persistent moverDefaults.cache gives snapdel Jobs a warm cache PVC.
@@ -120,7 +120,7 @@ pub const REPO_SUBPATHS: &[&str] = &[
     // Policy-cascade + adoption scenarios (feat/policy-cascade-adoption, M8). Each
     // needs its OWN kopia repository so adoption/retention/cascade counts never leak
     // between scenarios. adoption.rs: the #210 adopt-then-prune acceptance test
-    // (`adopt-prune`) and the adoption opt-out (`adopt-ignore`); mass_deletion.rs
+    // (`adopt-prune`) and the adoption opt-out (`adopt-ignore`); mass_deletion/
     // scenarios 10-12: policy-cascade retain (`polcasc-retain`), breaker-gated opt-in
     // delete (`polcasc-delete`), and simultaneous schedule+policy delete (`polcasc-simul`).
     "adopt-prune",
@@ -135,7 +135,7 @@ pub const REPO_SUBPATHS: &[&str] = &[
     "polcasc-retain",
     "polcasc-delete",
     "polcasc-simul",
-    // Phase-3 recorded-identity restore (restore.rs::restore_inherits_recorded_identity):
+    // Phase-3 recorded-identity restore (restore/recorded_identity.rs::restore_inherits_recorded_identity_and_holds_without_it):
     // the whole repo runs at uid/gid 3001 (bootstrap AND backup — kopia's 0600 control
     // files must share one owner), so it cannot share the restore shard's 65532 seed repo.
     "recrestore",
@@ -242,9 +242,9 @@ pub const REPO_SUBPATHS: &[&str] = &[
     "cachebudget",
     "cachegrow",
     // #725: a repository whose password lives under a custom Secret key
-    // (repository_lifecycle.rs).
+    // (repository_lifecycle/).
     "pwkey",
-    // `execution.mode: Central` (central_execution.rs): the central backup, the
+    // `execution.mode: Central` (central_execution/): the central backup, the
     // repository the refusal scenario points its policies at, and the persistent
     // cache scenario.
     "central",

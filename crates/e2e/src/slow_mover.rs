@@ -62,7 +62,7 @@
 //! # Restore contract
 //!
 //! Enabling reshapes the RUNNING operator (a Deployment rollout), exactly like
-//! `mass_deletion.rs`'s `set_delete_job_cap`. A leaked slow image makes every
+//! `mass_deletion/`'s `set_delete_job_cap`. A leaked slow image makes every
 //! later scenario in the same `--test-threads=1` run mysteriously slow, so it
 //! MUST be restored on every exit path.
 //!
@@ -86,7 +86,7 @@
 //!
 //! If a scenario needs the guard form instead, call
 //! [`SlowMoverGuard::restore`] on every path (`?`-propagate inside the window,
-//! restore before returning) — the discipline `mass_deletion.rs` documents.
+//! restore before returning) — the discipline `mass_deletion/` documents.
 
 use std::time::Duration;
 
@@ -122,7 +122,7 @@ pub const DEFAULT_CREDS_SECRET: &str = consts::SECRET_FS_CREDS;
 ///
 /// Mirrors `kopiur_mover::workspec::Operation` — externally tagged, `camelCase`
 /// — as DELIBERATE literals: the e2e crate does not depend on the mover crate
-/// (the same pattern `mass_deletion.rs` uses for the batch-delete label), so a
+/// (the same pattern `mass_deletion/` uses for the batch-delete label), so a
 /// rename there must fail an e2e run loudly rather than silently widen a filter.
 /// Exhaustive `match` in [`MoverOp::wire_key`]: a new variant forces a new arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

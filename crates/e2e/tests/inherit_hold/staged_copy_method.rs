@@ -3,7 +3,7 @@
 use super::*;
 
 /// The storage class the `snapshot-stack` mise task installs (`csi: true` shards only —
-/// `inherit-hold`, which runs this suite, is one). Mirrors `copy_methods.rs`.
+/// `inherit-hold`, which runs this suite, is one). Mirrors `copy_methods/`.
 const CSI_STORAGE_CLASS: &str = "csi-hostpath-sc";
 
 /// A CSI-provisioned, bound, seeded source PVC — the only kind `copyMethod: Snapshot` can

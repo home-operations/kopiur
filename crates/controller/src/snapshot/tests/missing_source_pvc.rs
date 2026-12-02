@@ -160,7 +160,7 @@ fn gate_clears_only_when_the_condition_already_exists() {
 
 #[test]
 fn missing_source_pvc_status_write_matches_the_gate_row() {
-    // Pins the GATE_WRITERS contract (io/tests.rs): the park/Failed status
+    // Pins the GATE_WRITERS contract (io/tests/gate_writers.rs): the park/Failed status
     // write carries exactly the registry row's type/polarity/reason, so
     // `kubectl kopiur doctor` sees the park (#359).
     let gate = &kopiur_api::gates::SOURCE_PVC_MISSING_GATE;

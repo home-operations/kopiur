@@ -114,7 +114,7 @@ where
 }
 
 /// Sample the `<name>-discovery` Job's uid every [`poll_interval`] for `window`,
-/// returning every DISTINCT uid seen (the `health_probe.rs` churn-guard pattern:
+/// returning every DISTINCT uid seen (the `health_probe/` churn-guard pattern:
 /// under-sampling can only make the guard MORE forgiving, never flakily red).
 async fn distinct_discovery_job_uids(
     jobs: &Api<Job>,

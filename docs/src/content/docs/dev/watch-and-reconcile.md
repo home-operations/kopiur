@@ -95,7 +95,7 @@ that, plus its own outputs (`kopiaSnapshotID`, `lastReplicated`, `logTail`). The
 **controller** then heals the _derived_ status in a FOLLOW-UP reconcile: the
 kstatus trio (`Ready`/`Reconciling`/`Stalled`) and `status.hooks.*`. The terminal
 gate's self-check keys on the distinctive healed condition, not the phase,
-precisely because the phase lands first (`restore.rs::kstatus_settled_for`). The
+precisely because the phase lands first (`restore/plan/status.rs::kstatus_settled_for`). The
 same split applies to controller-driven kinds whose Ready heal is a separate
 write from their primary bookkeeping (`Maintenance::set_ready_if_changed`).
 
@@ -120,11 +120,11 @@ field itself. In e2e use `common::wait_ready` (or `wait_condition(.., "Ready",
 "True")`) before asserting any kstatus condition or `hooks.*` (the
 `kopiur_resource_phase` gauge is the exception — it observes `status.phase`
 directly, not a healed field, so it needs no such wait). The guards live in
-`restore.rs::restore_completed_reports_kstatus_ready`,
-`hooks.rs::http_request_post_hook_hits_in_cluster_receiver`,
-`lifecycle.rs::metrics_reflect_backup_lifecycle` /
-`maintenance_claims_lease`, and
-`replication.rs::repository_replication_mirrors_to_second_filesystem_repo`.
+`restore/job_shape_and_status.rs::restore_completed_reports_kstatus_ready`,
+`hooks/http_hooks.rs::http_request_post_hook_hits_in_cluster_receiver`,
+`lifecycle/metrics.rs::metrics_reflect_backup_lifecycle`,
+`lifecycle/maintenance.rs::maintenance_claims_lease`, and
+`replication/mirroring.rs::repository_replication_mirrors_to_second_filesystem_repo`.
 
 ## Memory footprint
 
@@ -250,7 +250,7 @@ election Lease logged `transitions=80`). The defenses, layered:
 
 The axum accept loop needed no change: axum 0.8 already sleeps 1s and retries on
 `EMFILE` (exactly the cadence the incident logs showed) and recovers once fds free.
-Regression guards: hermetic tests across `config.rs`/`error.rs`/`io/tests.rs`/
+Regression guards: hermetic tests across `config.rs`/`error.rs`/`io/tests/`/
 `leader.rs`/`startup.rs`, plus the `apiserver_flap` e2e shard (kills the kind
 apiserver under a seeded fleet; asserts no EMFILE, bounded restarts/lease
 transitions, and post-recovery convergence).

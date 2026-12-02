@@ -152,7 +152,7 @@ pub fn merge_spec(mut base: serde_json::Value, extra: serde_json::Value) -> serd
 /// Pins `copyMethod: Direct` explicitly — `e2e-src` is a statically-provisioned
 /// (hostPath-backed, non-CSI) PVC, and `copyMethod` now defaults to `Snapshot`, which
 /// would fail preflight (`SourceNotCSIProvisioned`) against it. Callers that need CSI
-/// staging (e.g. `copy_methods.rs`) override `copyMethod` via `extra_spec`, which
+/// staging (e.g. `copy_methods/`) override `copyMethod` via `extra_spec`, which
 /// [`merge_spec`] applies on top of this base.
 pub fn snapshot_policy_json(
     ns: &str,

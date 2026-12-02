@@ -262,8 +262,10 @@ where
     coverage_after_apply(apply(&mapi, name, &desired).await, managed_exists, name, ns)
 }
 
-/// The coverage an apply of the managed `Maintenance` leaves behind. A failure is logged
-/// here (verbatim, where it costs nothing to vary) and never carried into the condition.
+/// The coverage an apply of the managed `Maintenance` leaves behind. An apply error is
+/// logged here with its full text and never copied into the condition: a log line may
+/// differ on every attempt at no cost, but a condition message that changed with each
+/// error would rewrite status (and re-fire the Warning) on every reconcile.
 fn coverage_after_apply(
     result: Result<Maintenance>,
     managed_exists: bool,

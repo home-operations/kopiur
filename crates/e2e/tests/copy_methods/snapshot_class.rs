@@ -35,7 +35,7 @@ async fn explicit_volume_snapshot_class_is_honored_and_blank_means_unset() {
             .expect("list storageclasses")
             .is_some(),
         "storageclass {CSI_STORAGE_CLASS} not found — run `mise run //crates/e2e:snapshot-stack` \
-         (or set KOPIUR_E2E_SKIP_SNAPSHOT_STACK=1 only for shards excluding copy_methods.rs)"
+         (or set KOPIUR_E2E_SKIP_SNAPSHOT_STACK=1 only for shards excluding copy_methods/)"
     );
 
     ensure_repo(&client, "copymethod-explicit").await;

@@ -211,7 +211,7 @@ fn an_ack_grants_create_only_once_the_repository_has_left_ready() {
 /// The Alert-mode contract survives a standing ack. Under
 /// `onFailure: Alert` a wiped repository stays `Ready` forever, so
 /// `reinit_requested` is never true and create is never armed — which is what
-/// `health_probe.rs::alert_mode_probe_alerts_on_wipe_but_stays_ready_and_
+/// `health_probe/alert_mode.rs::alert_mode_probe_alerts_on_wipe_but_stays_ready_and_
 /// never_recreates` asserts end to end.
 #[test]
 fn alert_mode_never_arms_create_however_valid_the_ack() {

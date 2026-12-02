@@ -20,7 +20,7 @@ use kopiur_e2e::{Need, World, ensure_namespace};
 /// in (`credentialProjection.enabled: true`) but whose `ClusterRepository` owner has
 /// NOT set `credentialProjection.allowed: true` must be refused — the Snapshot blocks
 /// on `CredentialsAvailable=False` naming the unmet owner gate, and never launches a
-/// mover. (The projection-ON happy path is covered in `credential_projection.rs`,
+/// mover. (The projection-ON happy path is covered in `credential_projection/`,
 /// where the owner allows it.)
 #[tokio::test]
 #[ignore = "requires the e2e harness (mise run //crates/e2e:test): kind + built images + helm install"]

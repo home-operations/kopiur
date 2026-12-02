@@ -33,7 +33,7 @@ exit 1
 // --- #477: incomplete (checkpoint / canceled) manifests -------------------
 
 /// One complete and one checkpoint entry, the shape kopia 0.23 emits from
-/// `snapshot list --json` without `--incomplete` (see fixtures_parse.rs).
+/// `snapshot list --json` without `--incomplete` (see fixtures_parse/).
 const LIST_WITH_CHECKPOINT: &str = r#"[
  {"id":"done","source":{"host":"h","userName":"u","path":"/d"},"startTime":"2026-09-17T18:00:00Z","endTime":"2026-09-17T18:01:00Z"},
  {"id":"ckpt","source":{"host":"h","userName":"u","path":"/d"},"startTime":"2026-09-17T18:55:54Z","endTime":"2026-09-17T19:00:00Z","incomplete":"checkpoint","rootEntry":{"summ":{"incomplete":"checkpoint"}}}

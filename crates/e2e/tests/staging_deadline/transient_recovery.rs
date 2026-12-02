@@ -115,7 +115,7 @@ async fn recover_body(client: &kube::Client, prefix: &str) -> anyhow::Result<()>
     // gate therefore holds `SourceStaged=False` with reason `WaitingForStagedPvcBind`.
     // Reaching that reason IS the recovery signal for #198: pre-fix code terminally
     // `Failed` the Snapshot on the transient error and never got past the VS wait.
-    // (A real snapshot binds and reaches `SourceStaged=True`; copy_methods.rs covers
+    // (A real snapshot binds and reaches `SourceStaged=True`; copy_methods/ covers
     // that path.)
     wait_until(
         "staging recovers past the transient VS error to the staged-PVC bind gate",

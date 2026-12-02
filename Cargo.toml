@@ -36,7 +36,6 @@ kopiur-ops = { path = "crates/ops" }
 kopiur-serve = { path = "crates/serve" }
 kopiur-telemetry = { path = "crates/telemetry" }
 kopiur-testkit = { path = "crates/testkit" }
-kopiur-ui = { path = "crates/ui" }
 kopiur-ui-model = { path = "crates/ui-model" }
 
 # Kubernetes / controller-runtime

@@ -20,7 +20,7 @@
 //!    Event — and NO misleading `InvalidSpec` Event (issue #198 defect 3).
 //!
 //! Requires the CSI snapshot stack (`mise run //crates/e2e:snapshot-stack`) like
-//! `copy_methods.rs`. Gated by `#[cfg(feature = "e2e")]` + `#[ignore]`; skips
+//! `copy_methods/`. Gated by `#[cfg(feature = "e2e")]` + `#[ignore]`; skips
 //! gracefully without a cluster.
 
 #![cfg(all(unix, feature = "e2e"))]
@@ -45,7 +45,7 @@ use kopiur_e2e::{E2E_NAMESPACE, Need, World, default_timeout, poll_interval, wai
 mod deadline;
 mod transient_recovery;
 
-/// The storage class the `snapshot-stack` mise task installs (see `copy_methods.rs`).
+/// The storage class the `snapshot-stack` mise task installs (see `copy_methods/`).
 const CSI_STORAGE_CLASS: &str = "csi-hostpath-sc";
 /// Where the snapshot-stack task installs the snapshot-controller Helm release.
 const SNAPSHOT_CONTROLLER_NS: &str = "kube-system";
@@ -233,7 +233,7 @@ async fn inject_vs_status(
 }
 
 /// Assert the CSI snapshot stack is installed (hard requirement, mirrors
-/// `copy_methods.rs`): these scenarios need the VS CRDs + the hostpath driver.
+/// `copy_methods/`): these scenarios need the VS CRDs + the hostpath driver.
 async fn require_snapshot_stack(client: &kube::Client) {
     let scs: Api<StorageClass> = Api::all(client.clone());
     assert!(

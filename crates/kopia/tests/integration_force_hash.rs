@@ -1,7 +1,7 @@
 //! Real-kopia proof of #708: `snapshot create --force-hash` is what makes a file
 //! rewritten in place WITHOUT a size or mtime change get backed up correctly.
 //!
-//! Gated like `integration_roundtrip.rs` (the `integration` feature lifts the
+//! Gated like `integration_roundtrip/` (the `integration` feature lifts the
 //! `#[ignore]`). Run with:
 //!
 //! ```text

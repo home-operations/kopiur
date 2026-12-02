@@ -125,7 +125,7 @@ async fn snapshot_mode_stages_a_csi_volumesnapshot_and_cleans_up() {
             .expect("list storageclasses")
             .is_some(),
         "storageclass {CSI_STORAGE_CLASS} not found — run `mise run //crates/e2e:snapshot-stack` \
-         (or set KOPIUR_E2E_SKIP_SNAPSHOT_STACK=1 only for shards excluding copy_methods.rs)"
+         (or set KOPIUR_E2E_SKIP_SNAPSHOT_STACK=1 only for shards excluding copy_methods/)"
     );
 
     ensure_repo(&client, "copymethod-csi").await;

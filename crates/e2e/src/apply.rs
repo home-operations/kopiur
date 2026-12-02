@@ -1,6 +1,6 @@
 //! Type-safe server-side apply for the e2e fixtures.
 //!
-//! [`apply`] is a generic SSA helper mirroring `crates/controller/src/io.rs`
+//! [`apply`] is a generic SSA helper mirroring `crates/controller/src/io/apply.rs`
 //! (idempotent: re-applying an unchanged object is a no-op patch). [`Fixture`] is
 //! an externally-discriminated enum over the object kinds the harness provisions;
 //! its [`Fixture::apply`] dispatch is an exhaustive `match`, so adding a new kind

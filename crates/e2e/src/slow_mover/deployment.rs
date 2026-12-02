@@ -43,7 +43,7 @@ pub(super) async fn restore(client: &Client, creds_secrets: &[String]) -> Result
 ///
 /// Strategic-merge on the container by name; `env` merges by the entry's `name`,
 /// so this updates the value the chart renders rather than duplicating it. Same
-/// shape as `mass_deletion.rs::set_delete_job_cap`.
+/// shape as `mass_deletion/batch_jobs.rs::set_delete_job_cap`.
 ///
 /// The wait is [`rollout_complete`] rather than [`wait::deployment_ready`](crate::wait::deployment_ready): the
 /// latter's `is_deployment_completed` looks only at `Progressing=True/

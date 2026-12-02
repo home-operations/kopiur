@@ -78,7 +78,7 @@ fn snapshot_create_args_fail_fast_upload_limit_and_description() {
 
 /// #708: `forceHashPercent` reaches `snapshot create` as `--force-hash <n>`;
 /// absent emits nothing (kopia's default, 0). Verified against the pinned kopia
-/// 0.23.1 by `integration_roundtrip.rs`'s in-place-rewrite test.
+/// 0.23.1 by `integration_roundtrip/`'s in-place-rewrite test.
 #[test]
 fn snapshot_create_args_force_hash_is_emitted_only_when_set() {
     let base = snapshot_create_args(

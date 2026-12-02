@@ -15,7 +15,8 @@
 //! * **A `_ =>` arm** in an otherwise exhaustive `match` does the same thing
 //!   with more ceremony. When **#351** added `SnapshotPhase::Unchanged` (a
 //!   deduped backup is a healthy terminal outcome), two wildcard arms swallowed
-//!   it: `metrics.rs::policy_backup_health`'s `_ => continue` left the last
+//!   it: `metrics.rs::policy_backup_health`'s (now
+//!   `metrics/observers/policy.rs`) `_ => continue` left the last
 //!   *failed* run as the winning observation forever, pinning the policy
 //!   unhealthy so `KopiurSnapshotFailed`'s recovery gate could never clear; and
 //!   `snapshot_policy.rs::consecutive_failures`' `_ => {}` dropped `Unchanged`
@@ -82,7 +83,7 @@
 //!   Tier-3 inventory do not, and Rule D does not pretend to cover them:
 //!   `repository_ready` and `request_repository_reverify` (under `io/repo/`) compare
 //!   against a `ready` **binding** (`== ready` / `!= ready`), and
-//!   `snapshot/plan.rs::needs_terminal_pin` is generic over its caller's target
+//!   `snapshot/plan/run.rs::needs_terminal_pin` is generic over its caller's target
 //!   (`observed != Some(target)`). A rewrite of one of those into the same defect
 //!   would not be caught here; the `Unknown`-variant fallback and the reviewed
 //!   inventory in the PR are what cover them. The same blindness applies to Rule
