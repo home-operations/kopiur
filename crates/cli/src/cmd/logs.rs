@@ -7,6 +7,9 @@ use k8s_openapi::api::batch::v1::Job;
 use k8s_openapi::api::core::v1::Pod;
 use kopiur_api::consts::{OP_LABEL, OP_RESTORE};
 use kopiur_api::{Restore, Snapshot};
+use kopiur_ops::actions::recorded::{
+    RecordedTail, restore_recorded_tails, snapshot_recorded_tails,
+};
 use kube::ResourceExt;
 use kube::api::{Api, ListParams, LogParams};
 
@@ -113,50 +116,6 @@ pub fn newest_pod(pods: Vec<Pod>) -> Option<Pod> {
             .creation_timestamp
             .cmp(&b.metadata.creation_timestamp)
     })
-}
-
-/// One status-recorded mover tail: the top-level `logTail`/`failure` of a
-/// Snapshot or a direct Restore (`scope: None`), or ONE claim's own record of a
-/// fanned-out populator Restore (`scope: Some(<pvc>)`, #443).
-#[derive(Debug, Clone, PartialEq)]
-pub struct RecordedTail {
-    /// The claiming PVC this tail belongs to; `None` for the top-level fields.
-    pub scope: Option<String>,
-    /// `logTail` as recorded.
-    pub log_tail: Option<String>,
-    /// `failure` as recorded.
-    pub failure: Option<kopiur_api::common::FailureBlock>,
-}
-
-/// A Snapshot's recorded tail: always the single top-level pair. Pure.
-pub fn snapshot_recorded_tails(status: Option<&kopiur_api::SnapshotStatus>) -> Vec<RecordedTail> {
-    vec![RecordedTail {
-        scope: None,
-        log_tail: status.and_then(|s| s.log_tail.clone()),
-        failure: status.and_then(|s| s.failure.clone()),
-    }]
-}
-
-/// A Restore's recorded tails (review wave 2, finding 8): PER CLAIM when the
-/// populator fanned out (`status.claims` non-empty — each claim's mover writes
-/// its own `logTail`/`failure` there, and the top-level pair is a direct
-/// restore's), else the top-level pair. Pure.
-pub fn restore_recorded_tails(status: Option<&kopiur_api::RestoreStatus>) -> Vec<RecordedTail> {
-    match status.map(|s| &s.claims).filter(|c| !c.is_empty()) {
-        Some(claims) => claims
-            .iter()
-            .map(|(pvc, claim)| RecordedTail {
-                scope: Some(pvc.clone()),
-                log_tail: claim.log_tail.clone(),
-                failure: claim.failure.clone(),
-            })
-            .collect(),
-        None => vec![RecordedTail {
-            scope: None,
-            log_tail: status.and_then(|s| s.log_tail.clone()),
-            failure: status.and_then(|s| s.failure.clone()),
-        }],
-    }
 }
 
 /// The fallback text when the Job/pods have been garbage-collected: the

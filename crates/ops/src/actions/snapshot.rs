@@ -178,16 +178,13 @@ pub fn success_summary(snapshot: &Snapshot) -> String {
 /// tail + logTail), for stderr.
 pub fn failure_detail(snapshot: &Snapshot) -> String {
     let name = snapshot.metadata.name.as_deref().unwrap_or("?");
+    let status = snapshot.status.as_ref();
     let mut out = format!("snapshot {name} failed");
-    if let Some(f) = snapshot.status.as_ref().and_then(|s| s.failure.as_ref()) {
-        out.push_str(&format!(" ({}): {}", f.kopia_error_class, f.message));
-        if let Some(stderr) = &f.stderr_tail {
-            out.push_str(&format!("\n--- kopia stderr tail ---\n{stderr}"));
-        }
-    }
-    if let Some(tail) = snapshot.status.as_ref().and_then(|s| s.log_tail.as_ref()) {
-        out.push_str(&format!("\n--- log tail ---\n{tail}"));
-    }
+    super::push_failure_and_tail(
+        &mut out,
+        status.and_then(|s| s.failure.as_ref()),
+        status.and_then(|s| s.log_tail.as_deref()),
+    );
     out.push('\n');
     out
 }

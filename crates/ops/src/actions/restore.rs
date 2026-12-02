@@ -12,6 +12,8 @@ use kopiur_api::restore::{PathSelection, RestoreOptions, RestorePolicy, RestoreS
 use kopiur_api::{Restore, RestorePhase, RestoreSource, RestoreTarget};
 use kube::api::{Api, PostParams};
 
+use super::push_failure_and_tail;
+use super::recorded::restore_recorded_tails;
 use crate::ctx::OpsCtx;
 use crate::error::{OpsError, classify_kube};
 use crate::format::human_bytes;
@@ -208,24 +210,6 @@ pub fn selection_note(restore: &Restore) -> String {
     }
 }
 
-/// Render one failure block + log tail pair (the mover's last words), shared by
-/// the direct and per-claim shapes. Pure.
-fn push_failure_and_tail(
-    out: &mut String,
-    failure: Option<&kopiur_api::common::FailureBlock>,
-    log_tail: Option<&str>,
-) {
-    if let Some(f) = failure {
-        out.push_str(&format!(" ({}): {}", f.kopia_error_class, f.message));
-        if let Some(stderr) = &f.stderr_tail {
-            out.push_str(&format!("\n--- kopia stderr tail ---\n{stderr}"));
-        }
-    }
-    if let Some(tail) = log_tail {
-        out.push_str(&format!("\n--- log tail ---\n{tail}"));
-    }
-}
-
 /// Failure detail from the terminal object's status, for stderr.
 ///
 /// Per claim for a populator (#443, review wave 2 finding 8): with ONE claim
@@ -237,37 +221,32 @@ pub fn failure_detail(restore: &Restore) -> String {
     let name = restore.metadata.name.as_deref().unwrap_or("?");
     let status = restore.status.as_ref();
     let mut out = format!("restore {name} failed");
-    let claims = status.map(|s| &s.claims).filter(|c| !c.is_empty());
-    match claims {
-        None => push_failure_and_tail(
-            &mut out,
-            status.and_then(|s| s.failure.as_ref()),
-            status.and_then(|s| s.log_tail.as_deref()),
-        ),
-        Some(claims) if claims.len() == 1 => {
-            let (pvc, claim) = claims.iter().next().expect("one claim");
-            out.push_str(&format!(" (claim {pvc})"));
-            push_failure_and_tail(&mut out, claim.failure.as_ref(), claim.log_tail.as_deref());
+    // The shared selection rule decides direct vs per-claim; only the
+    // rendering is this summary's own.
+    match restore_recorded_tails(status).as_slice() {
+        [t] if t.scope.is_none() => {
+            push_failure_and_tail(&mut out, t.failure.as_ref(), t.log_tail.as_deref());
         }
-        Some(claims) => {
-            for (pvc, claim) in claims {
+        [t] => {
+            out.push_str(&format!(" (claim {})", t.scope.as_deref().unwrap_or("?")));
+            push_failure_and_tail(&mut out, t.failure.as_ref(), t.log_tail.as_deref());
+        }
+        many => {
+            for t in many {
+                let pvc = t.scope.as_deref().unwrap_or("?");
+                let claim = status.and_then(|s| s.claims.get(pvc));
                 let phase = claim
-                    .phase
-                    .as_ref()
+                    .and_then(|c| c.phase.as_ref())
                     .map(|p| serde_json::to_value(p).ok())
                     .and_then(|v| v.and_then(|v| v.as_str().map(str::to_string)))
                     .unwrap_or_else(|| "?".into());
                 out.push_str(&format!(
                     "\nclaim {pvc}: {phase}/{} — {}",
-                    claim.reason.as_deref().unwrap_or("?"),
-                    claim.message.as_deref().unwrap_or("")
+                    claim.and_then(|c| c.reason.as_deref()).unwrap_or("?"),
+                    claim.and_then(|c| c.message.as_deref()).unwrap_or("")
                 ));
                 let mut detail = String::new();
-                push_failure_and_tail(
-                    &mut detail,
-                    claim.failure.as_ref(),
-                    claim.log_tail.as_deref(),
-                );
+                push_failure_and_tail(&mut detail, t.failure.as_ref(), t.log_tail.as_deref());
                 if !detail.is_empty() {
                     out.push_str(&format!("\n  claim {pvc} detail{detail}"));
                 }
