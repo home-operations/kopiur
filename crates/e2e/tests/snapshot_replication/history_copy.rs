@@ -345,7 +345,7 @@ async fn snapshot_replication_copies_history_between_filesystem_repos() {
     .expect("catalog.refreshInterval=30s must re-scan the destination after replication");
     let disc = discovered_rows(&client, E2E_NAMESPACE, &dest_uid)
         .await
-        .unwrap_or_default();
+        .expect("list discovered Snapshots");
     assert!(
         disc.is_empty(),
         "a replicated copy must NEVER re-materialize as a discovered row; got {:?}",

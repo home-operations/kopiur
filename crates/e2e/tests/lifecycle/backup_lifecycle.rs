@@ -3,25 +3,6 @@
 
 use super::*;
 
-/// A `SnapshotPolicy` whose repository ref is a `ClusterRepository` (cluster-scoped:
-/// note no `namespace` on the ref — that is the whole point of this scenario).
-fn cluster_backup_config_json(name: &str, crepo: &str, src_pvc: &str) -> serde_json::Value {
-    serde_json::json!({
-        "apiVersion": "kopiur.home-operations.com/v1alpha1",
-        "kind": "SnapshotPolicy",
-        "metadata": { "name": name, "namespace": E2E_NAMESPACE },
-        "spec": {
-            "repository": { "kind": "ClusterRepository", "name": crepo },
-            "sources": [ { "pvc": { "name": src_pvc } } ],
-            // src_pvc is always a statically-provisioned (non-CSI) hostPath PVC in
-            // this suite; copyMethod now defaults to Snapshot, which would fail
-            // preflight against it.
-            "copyMethod": "Direct",
-            "retention": { "keepLatest": 5 }
-        }
-    })
-}
-
 /// The headline scenario: Repository → Snapshot (real kopia snapshot) → Restore →
 /// finalizer-driven Delete. Proves the entire data path end-to-end.
 #[tokio::test]
@@ -201,10 +182,12 @@ async fn cluster_repository_backup_lifecycle() {
     configs
         .create(
             &PostParams::default(),
-            &cr(cluster_backup_config_json(
+            &cr(snapshot_policy_json(
+                E2E_NAMESPACE,
                 "e2e-cfg-crepo",
+                "ClusterRepository",
                 "e2e-crepo",
-                "e2e-src",
+                serde_json::json!({}),
             )),
         )
         .await
@@ -311,10 +294,12 @@ async fn suspended_cluster_repository_holds_a_backup_until_unsuspended() {
     configs
         .create(
             &PostParams::default(),
-            &cr(cluster_backup_config_json(
+            &cr(snapshot_policy_json(
+                E2E_NAMESPACE,
                 "e2e-cfg-crepo-susp",
+                "ClusterRepository",
                 "e2e-crepo-susp",
-                "e2e-src",
+                serde_json::json!({}),
             )),
         )
         .await

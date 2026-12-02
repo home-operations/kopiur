@@ -16,7 +16,10 @@
 
 // The shared e2e helpers live in the library (`kopiur_e2e::common`).
 use kopiur_e2e::common;
-use kopiur_e2e::common::{condition_field, cr, status_json, wait_condition, wait_phase};
+use kopiur_e2e::common::{
+    condition_field, cr, retain, snapshot_json_unlabelled, snapshot_policy_json, status_json,
+    wait_condition, wait_phase,
+};
 
 use kube::api::{DeleteParams, Patch, PatchParams, PostParams};
 use kube::{Api, Client};
@@ -98,28 +101,17 @@ async fn ensure_seed_backup(client: &Client) {
         .expect("seed Repository should reach Ready");
 
     if configs.get_opt(SEED_CFG).await.ok().flatten().is_none() {
-        let cfg = serde_json::json!({
-            "apiVersion": "kopiur.home-operations.com/v1alpha1",
-            "kind": "SnapshotPolicy",
-            "metadata": { "name": SEED_CFG, "namespace": E2E_NAMESPACE },
-            "spec": {
-                "repository": { "kind": "Repository", "name": SEED_REPO },
-                "sources": [ { "pvc": { "name": "e2e-src" } } ],
-                // e2e-src is a statically-provisioned (non-CSI) hostPath PVC;
-                // copyMethod now defaults to Snapshot, which would fail preflight.
-                "copyMethod": "Direct",
-                "retention": { "keepLatest": 5 }
-            }
-        });
+        let cfg = snapshot_policy_json(
+            E2E_NAMESPACE,
+            SEED_CFG,
+            "Repository",
+            SEED_REPO,
+            serde_json::json!({}),
+        );
         let _ = configs.create(&PostParams::default(), &cr(cfg)).await;
     }
     if backups.get_opt(SEED_BACKUP).await.ok().flatten().is_none() {
-        let backup = serde_json::json!({
-            "apiVersion": "kopiur.home-operations.com/v1alpha1",
-            "kind": "Snapshot",
-            "metadata": { "name": SEED_BACKUP, "namespace": E2E_NAMESPACE },
-            "spec": { "policyRef": { "name": SEED_CFG }, "deletionPolicy": "Retain" }
-        });
+        let backup = snapshot_json_unlabelled(E2E_NAMESPACE, SEED_BACKUP, SEED_CFG, retain());
         let _ = backups.create(&PostParams::default(), &cr(backup)).await;
     }
     wait_phase(&backups, SEED_BACKUP, "Succeeded")

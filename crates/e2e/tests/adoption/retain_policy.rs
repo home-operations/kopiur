@@ -232,7 +232,7 @@ async fn retain_policy_adoption_converges_without_job_churn() {
     let frozen_discovered: BTreeSet<(String, String)> =
         discovered_rows(&client, E2E_NAMESPACE, &repo_uid)
             .await
-            .unwrap_or_default()
+            .expect("list discovered Snapshots")
             .iter()
             .map(|r| (r.name_any(), r.uid().unwrap_or_default()))
             .collect();
@@ -271,7 +271,7 @@ async fn retain_policy_adoption_converges_without_job_churn() {
         let disc_now: BTreeSet<(String, String)> =
             discovered_rows(&client, E2E_NAMESPACE, &repo_uid)
                 .await
-                .unwrap_or_default()
+                .expect("list discovered Snapshots")
                 .iter()
                 .map(|r| (r.name_any(), r.uid().unwrap_or_default()))
                 .collect();
