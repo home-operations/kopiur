@@ -765,17 +765,9 @@ pub fn consecutive_failures<'a>(backups: impl IntoIterator<Item = &'a Snapshot>)
     n
 }
 
-/// Parse an RFC3339 timestamp (e.g. `status.lastVerified`) to Unix seconds for
-/// the `kopiur_snapshot_verified_timestamp_seconds` gauge. `None` on a malformed
-/// value so a bad timestamp simply leaves the gauge unset rather than crashing.
-///
-/// Shared with the Restore reconciler, which re-derives
-/// `kopiur_restore_duration_seconds` from its pinned status timing the same way.
-pub(crate) fn rfc3339_unix_secs(s: &str) -> Option<i64> {
-    DateTime::parse_from_rfc3339(s)
-        .ok()
-        .map(|dt| dt.timestamp())
-}
+// RFC3339 → unix seconds (`None` when malformed, so a bad `status.lastVerified`
+// leaves its gauge unset); re-exported for the Restore reconciler's duration gauge.
+pub(crate) use kopiur_api::common::rfc3339_unix_secs;
 
 /// Reconcile a `SnapshotPolicy`.
 #[tracing::instrument(skip(config, ctx), fields(kind = "SnapshotPolicy", namespace = %config.namespace().unwrap_or_default(), name = %config.name_any()))]
@@ -1837,11 +1829,7 @@ fn verify_cell_anchor(
     repo_key: Option<&str>,
     namespace: &str,
 ) -> Option<DateTime<Utc>> {
-    let parse_ts = |s: &str| {
-        DateTime::parse_from_rfc3339(s)
-            .ok()
-            .map(|dt| dt.with_timezone(&Utc))
-    };
+    let parse_ts = kopiur_api::common::parse_rfc3339_utc;
     if is_fanout {
         return stamp_key
             .and_then(|k| stamps.get(k))

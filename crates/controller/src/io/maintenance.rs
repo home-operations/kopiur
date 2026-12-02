@@ -295,8 +295,8 @@ pub fn newest_observed_index_blobs(
         })
         .filter_map(|m| {
             let observed = m.status?.observed_index_blobs?;
-            let at = chrono::DateTime::parse_from_rfc3339(&observed.observed_at).ok()?;
-            Some((at.to_utc(), observed.count, observed.observed_at))
+            let at = kopiur_api::common::parse_rfc3339_utc(&observed.observed_at)?;
+            Some((at, observed.count, observed.observed_at))
         })
         .max_by_key(|(at, _, _)| *at)
         .map(|(_, count, observed_at)| (count, observed_at))

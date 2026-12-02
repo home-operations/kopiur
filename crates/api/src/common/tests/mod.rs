@@ -12,5 +12,6 @@ mod mover_defaults_flow;
 mod mover_merge;
 mod privileged;
 mod repository_ref;
+mod rfc3339;
 mod schedule_defaults;
 mod wire_decode;

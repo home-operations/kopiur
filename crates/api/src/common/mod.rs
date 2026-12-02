@@ -1,9 +1,7 @@
 //! Shared sub-objects reused across multiple CRDs.
 //!
-//! Per ADR-0003 §2.2 (principle 10) and §4.11, every credential, policy, and
-//! identity surface is modeled as a sub-object so future fields slot in without
-//! API breakage. Leaf Kubernetes types (`LabelSelector`, `ResourceRequirements`,
-//! `PodSecurityContext`) are reused from `k8s-openapi` rather than re-invented.
+//! Per ADR-0003 §2.2/§4.11 every credential, policy and identity surface is a sub-object (new
+//! fields slot in without API breakage); leaf types (`LabelSelector`, …) reuse `k8s-openapi`.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -13,12 +11,14 @@ mod cache_budget;
 mod mover;
 mod privileged;
 mod secctx;
+mod time;
 
 pub use cache::*;
 pub use cache_budget::*;
 pub use mover::*;
 pub use privileged::*;
 pub use secctx::*;
+pub use time::*;
 
 /// serde `default` for a `bool` field whose absent value is `true`. Used by
 /// "enabled by default, opt out explicitly" surfaces (e.g.

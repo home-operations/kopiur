@@ -110,9 +110,7 @@ pub fn detach_wait_started(meta: &ObjectMeta) -> Option<i64> {
         .annotations
         .as_ref()?
         .get(DETACH_WAIT_STARTED_ANNOTATION)?;
-    chrono::DateTime::parse_from_rfc3339(value)
-        .ok()
-        .map(|t| t.timestamp())
+    kopiur_api::common::rfc3339_unix_secs(value)
 }
 
 /// Decide whether a claim may be deleted, from what the read said, when the

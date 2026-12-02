@@ -1893,13 +1893,6 @@ fn snapshot_file_count(stats: &SnapshotStats) -> Option<i64> {
     }
 }
 
-/// Parse an RFC3339 timestamp to whole unix seconds; `None` on a parse failure.
-fn parse_unix_seconds(ts: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(ts)
-        .ok()
-        .map(|t| t.timestamp())
-}
-
 /// The mover-recorded success timestamp of a Snapshot: `status.timing.endTime` as
 /// unix seconds, but only when `phase == Succeeded`. `None` otherwise.
 fn snapshot_success_unix(s: &Snapshot) -> Option<i64> {
@@ -1930,7 +1923,7 @@ fn snapshot_success_unix(s: &Snapshot) -> Option<i64> {
         .as_ref()?
         .end_time
         .as_deref()
-        .and_then(parse_unix_seconds)
+        .and_then(kopiur_api::common::rfc3339_unix_secs)
 }
 
 /// The latest successful backup for one (namespace, policy[, repository])
@@ -1992,7 +1985,7 @@ fn latest_per_policy(snapshots: &[Arc<Snapshot>]) -> Vec<PolicyLatest> {
             .timing
             .as_ref()
             .and_then(|t| t.end_time.as_deref())
-            .and_then(parse_unix_seconds)
+            .and_then(kopiur_api::common::rfc3339_unix_secs)
         else {
             continue;
         };
@@ -2361,7 +2354,7 @@ fn breaker_open_since(
     health?
         .first_failure_at
         .as_deref()
-        .and_then(parse_unix_seconds)
+        .and_then(kopiur_api::common::rfc3339_unix_secs)
 }
 
 /// The `reason` label for `kopiur_repository_breaker_open`: `Some` exactly for

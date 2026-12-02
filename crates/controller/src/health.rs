@@ -16,6 +16,7 @@
 
 use chrono::{DateTime, Utc};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
+use kopiur_api::common::parse_rfc3339_utc;
 
 use kopiur_api::RepositoryPhase;
 use kopiur_api::repository::{ProbeOnFailure, RepositoryHealthStatus, StorageStats};
@@ -185,7 +186,8 @@ pub fn newest_index_blob_observation<'a>(
         (None, Some(m)) => Some(from_maint(m)),
         (Some(r), None) => Some(from_repo(r)),
         (Some(r), Some(m)) => {
-            let newer = match (r.1.and_then(parse_rfc3339), parse_rfc3339(m.1)) {
+            // An unparseable stamp loses the comparison rather than abort the reconcile.
+            let newer = match (r.1.and_then(parse_rfc3339_utc), parse_rfc3339_utc(m.1)) {
                 // Both stamped: strictly newer wins, ties go to the repository.
                 (Some(repo_at), Some(maint_at)) => maint_at > repo_at,
                 // The repository's count is of unknown age; a stamped recount
@@ -336,14 +338,6 @@ pub fn index_blob_count_stamp(
         (Some(prior), Some(at)) if prior == count => at.to_string(),
         _ => observed_at.to_string(),
     }
-}
-
-/// Parse an RFC3339 instant, discarding a malformed one. Used only where an
-/// unparseable timestamp must lose a comparison rather than abort a reconcile.
-fn parse_rfc3339(s: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(s)
-        .ok()
-        .map(|t| t.with_timezone(&Utc))
 }
 
 /// The outcome of folding the index-blob count into a repository's conditions:
@@ -924,13 +918,13 @@ pub fn probe_attempt_pending(
     let Some(raw) = attempt_at else {
         return false;
     };
-    let Ok(started) = DateTime::parse_from_rfc3339(raw) else {
+    let Some(started) = parse_rfc3339_utc(raw) else {
         return false;
     };
     let Ok(timeout) = chrono::Duration::from_std(timeout) else {
         return false;
     };
-    started.with_timezone(&Utc) + timeout > now
+    started + timeout > now
 }
 
 /// What the backend health probe wants from this reconcile pass.
@@ -1658,10 +1652,10 @@ pub fn strict_retry_holdoff(
     if !phase_is_degraded || consecutive_failures <= 0 {
         return None;
     }
-    let last = DateTime::parse_from_rfc3339(last_failure_at?).ok()?;
+    let last = parse_rfc3339_utc(last_failure_at?)?;
     let backoff = strict_retry_backoff(consecutive_failures - 1);
     let backoff_chrono = chrono::Duration::from_std(backoff).ok()?;
-    let due = last.with_timezone(&Utc) + backoff_chrono;
+    let due = last + backoff_chrono;
     if due <= now {
         None
     } else {

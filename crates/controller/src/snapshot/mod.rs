@@ -2731,11 +2731,11 @@ pub(super) fn source_pvc_deadline_expired(
 ) -> bool {
     let (Some(d), Some(since)) = (
         deadline,
-        since.and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()),
+        since.and_then(kopiur_api::common::parse_rfc3339_utc),
     ) else {
         return false;
     };
-    let elapsed = now - since.with_timezone(&chrono::Utc);
+    let elapsed = now - since;
     elapsed >= chrono::Duration::from_std(d).unwrap_or(chrono::Duration::MAX)
 }
 

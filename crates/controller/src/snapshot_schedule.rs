@@ -913,8 +913,7 @@ async fn reconcile_inner(schedule: &SnapshotSchedule, ctx: &Context) -> Result<A
         .and_then(|s| s.next_schedule.as_ref());
     let pinned_slot = pinned
         .and_then(|r| r.at.as_deref())
-        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-        .map(|dt| dt.with_timezone(&Utc));
+        .and_then(kopiur_api::common::parse_rfc3339_utc);
     // The timezone and jitter window this slot was pinned with. Absent on legacy pins
     // (written before the respective field existed) → treated as "unchanged" so an
     // upgrade never churns the pin.
@@ -1980,8 +1979,7 @@ pub(crate) fn snapshot_terminal_time(s: &Snapshot) -> Option<DateTime<Utc>> {
         .as_ref()
         .and_then(|st| st.timing.as_ref())
         .and_then(|t| t.end_time.as_deref())
-        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-        .map(|d| d.with_timezone(&Utc))
+        .and_then(kopiur_api::common::parse_rfc3339_utc)
         .or_else(|| {
             s.creation_timestamp()
                 .and_then(|t| DateTime::<Utc>::from_timestamp(t.0.as_second(), 0))

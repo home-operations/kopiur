@@ -911,8 +911,7 @@ pub fn rows_for(repo_uid: &str, snapshots: &[Snapshot]) -> Vec<CatalogRow> {
                 .as_ref()
                 .and_then(|st| st.timing.as_ref())
                 .and_then(|t| t.end_time.as_deref())
-                .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-                .map(|t| t.with_timezone(&Utc));
+                .and_then(kopiur_api::common::parse_rfc3339_utc);
             let recorded = s
                 .status
                 .as_ref()
