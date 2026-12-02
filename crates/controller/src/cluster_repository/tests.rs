@@ -1,3 +1,4 @@
+use kopiur_api::backend::Backend;
 use kopiur_api::common::ForeignSnapshots;
 use kopiur_mover::workspec::Operation;
 

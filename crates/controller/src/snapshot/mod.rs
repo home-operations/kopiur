@@ -5343,42 +5343,54 @@ async fn resolve_succeeded_snapshot(
         repo.identity_defaults.as_ref(),
         backup.spec.source.as_ref(),
     )?;
-    match &repo.backend {
-        Backend::Filesystem(fs) => {
-            let creds = io::repo_credentials(&repo.encryption);
-            let password = io::read_repo_password(&ctx.client, namespace, &creds).await?;
-            let client = ctx.kopia.build([("KOPIA_PASSWORD".to_string(), password)]);
-            client
-                .repository_connect(
-                    &kopiur_kopia::ConnectSpec::Filesystem {
-                        path: fs.path.clone().into(),
-                    },
-                    kopiur_kopia::CacheTuning::default(),
-                )
-                .await?;
-            // Match the snapshot by identity, newest first: source path is
-            // necessary but NOT sufficient once two sources share it (the same
-            // PVC subpath repeats across namespaces, and, in a shared
-            // repository, across clusters) — the recorded username/hostname
-            // must match too, or this could resolve to a DIFFERENT source's
-            // snapshot.
-            let mut list = client.snapshot_list(None).await?;
-            list.sort_by_key(|e| std::cmp::Reverse(e.end_time));
-            let matched = list
-                .into_iter()
-                .find(|e| matches_snapshot_identity(e, &identity));
-            Ok(matched.map(|e| {
-                let id = e.id.clone();
-                let body = serde_json::json!({
-                    "username": e.source.user_name,
-                    "hostname": e.source.host,
-                    "sourcePath": e.source.path,
-                });
-                (id, body)
-            }))
-        }
-        _ => Ok(None),
-    }
+    // Only a bare-path filesystem repo is reachable in-process. Object stores,
+    // and a PVC/NFS-backed filesystem whose path exists only inside the mover
+    // pod, are skipped BEFORE any Secret read or kopia call (an in-process
+    // connect there could resolve an id from the WRONG repository): the
+    // mover-stamped id is kept.
+    let Some(connect) = in_process_lookup_connect(&repo.backend) else {
+        return Ok(None);
+    };
+    let creds = io::repo_credentials(&repo.encryption);
+    let password = io::read_repo_password(&ctx.client, namespace, &creds).await?;
+    let client = ctx
+        .kopia
+        .build([(kopiur_api::creds::KOPIA_PASSWORD_ENV.to_string(), password)]);
+    client
+        .repository_connect(&connect, kopiur_kopia::CacheTuning::default())
+        .await?;
+    // Match the snapshot by identity, newest first: source path is
+    // necessary but NOT sufficient once two sources share it (the same
+    // PVC subpath repeats across namespaces, and, in a shared
+    // repository, across clusters) — the recorded username/hostname
+    // must match too, or this could resolve to a DIFFERENT source's
+    // snapshot.
+    let mut list = client.snapshot_list(None).await?;
+    list.sort_by_key(|e| std::cmp::Reverse(e.end_time));
+    let matched = list
+        .into_iter()
+        .find(|e| matches_snapshot_identity(e, &identity));
+    Ok(matched.map(|e| {
+        let id = e.id.clone();
+        let body = serde_json::json!({
+            "username": e.source.user_name,
+            "hostname": e.source.host,
+            "sourcePath": e.source.path,
+        });
+        (id, body)
+    }))
+}
+
+/// **Pure.** The in-process connect [`resolve_succeeded_snapshot`] may open for
+/// `backend`, or `None` when the controller must not connect in-process
+/// ([`Backend::in_process_filesystem`]): object stores and volume-backed
+/// filesystems resolve nothing, without touching the Secret or kopia.
+fn in_process_lookup_connect(backend: &Backend) -> Option<kopiur_kopia::ConnectSpec> {
+    backend
+        .in_process_filesystem()
+        .map(|fs| kopiur_kopia::ConnectSpec::Filesystem {
+            path: fs.path.clone().into(),
+        })
 }
 
 /// Resolve a `Snapshot`'s referenced `SnapshotPolicy`, the EFFECTIVE repository

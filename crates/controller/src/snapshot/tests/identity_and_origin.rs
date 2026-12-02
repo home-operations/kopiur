@@ -302,3 +302,31 @@ fn adopted_row_has_provenance_gates_the_succeeded_pin() {
         "a controller-written adopted row carries provenance"
     );
 }
+
+// --- resolve_succeeded_snapshot's in-process gate (X-11) ---
+
+#[test]
+fn resolve_succeeded_snapshot_skips_volume_backed_fs() {
+    // A PVC/NFS-backed filesystem's path exists only inside the mover pod: no
+    // in-process connect (so no Secret read, no kopia call — the function
+    // returns Ok(None) before either). Object stores likewise. Only a bare
+    // path is connected, at that path.
+    let backend = |v: serde_json::Value| -> Backend { serde_json::from_value(v).unwrap() };
+    let pvc = backend(serde_json::json!({
+        "filesystem": { "path": "/repo", "volume": { "pvc": { "name": "repo-pvc" } } }
+    }));
+    let nfs = backend(serde_json::json!({
+        "filesystem": { "path": "/repo", "volume": { "nfs": { "server": "nas", "path": "/x" } } }
+    }));
+    let s3 = backend(serde_json::json!({ "s3": { "bucket": "b" } }));
+    assert_eq!(in_process_lookup_connect(&pvc), None);
+    assert_eq!(in_process_lookup_connect(&nfs), None);
+    assert_eq!(in_process_lookup_connect(&s3), None);
+    let bare = backend(serde_json::json!({ "filesystem": { "path": "/repo" } }));
+    assert_eq!(
+        in_process_lookup_connect(&bare),
+        Some(kopiur_kopia::ConnectSpec::Filesystem {
+            path: "/repo".into()
+        })
+    );
+}

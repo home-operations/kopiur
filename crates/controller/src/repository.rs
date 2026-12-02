@@ -25,7 +25,6 @@ use std::time::Duration;
 use kube::runtime::controller::Action;
 use kube::{Api, Resource, ResourceExt};
 
-use kopiur_api::backend::Backend;
 use kopiur_api::common::{
     CatalogBounds, CreateBehavior, DeletionProtectionSpec, MoverDefaults, NamespaceDeletePolicy,
     PhaseLabel, RepositoryKind,
@@ -178,22 +177,18 @@ async fn reconcile_inner(repo: &Repository, ctx: &Context) -> Result<Action> {
     // or in the e2e harness). A filesystem repo backed by a PVC or an inline NFS
     // export is NOT reachable in-process, so — like object stores — it bootstraps
     // in a short mover Job that mounts the repo volume.
-    match &repo.spec.backend {
+    // `Backend::in_process_filesystem` is the one exhaustive decision.
+    match repo.spec.backend.in_process_filesystem() {
+        Some(fs) => inprocess::reconcile_filesystem(ctx, repo, &name, &api, fs).await,
         // Volume-backed filesystem repos (PVC / inline NFS) and every object store
-        // bootstrap via the mover Job. `filesystem_repo_mount_source` returns the
+        // bootstrap via the mover Job. `filesystem_repo_volume` returns the
         // volume to mount (None for object stores → no extra volume).
-        Backend::Filesystem(fs) if fs.volume.is_some() => {
-            bootstrap::bootstrap_via_mover(ctx, repo, &name, &api, &repo.spec.backend).await
-        }
-        Backend::Filesystem(fs) => {
-            inprocess::reconcile_filesystem(ctx, repo, &name, &api, fs).await
-        }
         // Object-store backends run connect/create/status/catalog in a
         // short-lived mover Job (ADR §5.4): the controller cannot reach the
         // store in-process. The Job writes its result into the work-spec
         // ConfigMap; the controller (sole writer of the Repository status)
         // reads it back to set phase/uniqueId and materialize the catalog.
-        other => bootstrap::bootstrap_via_mover(ctx, repo, &name, &api, other).await,
+        None => bootstrap::bootstrap_via_mover(ctx, repo, &name, &api, &repo.spec.backend).await,
     }
 }
 

@@ -103,6 +103,46 @@ impl Backend {
             Backend::Gdrive(_) => "Gdrive",
         }
     }
+
+    /// The filesystem backend the CONTROLLER may connect to in its own process
+    /// (ADR §5.4 short idempotent ops): only a *bare-path* `filesystem` repo,
+    /// reachable from the controller's own filesystem (a hostPath/shared mount).
+    /// `None` for a PVC/inline-NFS-backed filesystem — its path exists only
+    /// inside a mover pod that mounts the volume, so an in-process connect there
+    /// would hit the WRONG (or no) repository — and for every object store,
+    /// which the controller never reaches in-process. Exhaustive, so a new
+    /// backend must say which path it takes.
+    ///
+    /// ```
+    /// use kopiur_api::backend::{Backend, FilesystemBackend, PvcVolume, RepoVolume};
+    ///
+    /// let bare = Backend::Filesystem(FilesystemBackend { path: "/repo".into(), volume: None });
+    /// assert!(bare.connects_in_process());
+    /// let pvc = Backend::Filesystem(FilesystemBackend {
+    ///     path: "/repo".into(),
+    ///     volume: Some(RepoVolume::Pvc(PvcVolume { name: "repo".into() })),
+    /// });
+    /// assert!(pvc.in_process_filesystem().is_none());
+    /// ```
+    pub fn in_process_filesystem(&self) -> Option<&FilesystemBackend> {
+        match self {
+            Backend::Filesystem(fs) => fs.volume.is_none().then_some(fs),
+            Backend::S3(_)
+            | Backend::Azure(_)
+            | Backend::Gcs(_)
+            | Backend::B2(_)
+            | Backend::Sftp(_)
+            | Backend::WebDav(_)
+            | Backend::Rclone(_)
+            | Backend::Gdrive(_) => None,
+        }
+    }
+
+    /// Whether the controller connects to this backend in-process rather than
+    /// in a mover Job — [`Self::in_process_filesystem`] as a predicate.
+    pub fn connects_in_process(&self) -> bool {
+        self.in_process_filesystem().is_some()
+    }
 }
 
 /// S3 / S3-compatible object-store backend.

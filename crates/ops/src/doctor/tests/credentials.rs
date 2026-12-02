@@ -293,7 +293,7 @@ fn a_cluster_repository_does_not_cover_an_auth_secret_in_another_namespace() {
 #[test]
 fn an_in_process_filesystem_repository_has_only_its_password_secret() {
     let repo = repo_connected(ready_status(), 3, false);
-    assert!(connects_in_process(&repo.backend));
+    assert!(repo.backend.connects_in_process());
     assert_eq!(
         credential_targets(&repo, None),
         vec![target(
@@ -304,7 +304,7 @@ fn an_in_process_filesystem_repository_has_only_its_password_secret() {
         )]
     );
     // With a volume it bootstraps in a mover Job instead.
-    assert!(!connects_in_process(&s3_repo().backend));
+    assert!(!s3_repo().backend.connects_in_process());
 }
 
 /// A ClusterRepository password reference with no namespace is read from

@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::repository::bootstrap::work_spec::{BootstrapWorkSpecInputs, bootstrap_work_spec};
+use kopiur_api::backend::Backend;
 use kopiur_api::backend::FilesystemBackend;
 use kopiur_mover::workspec::MoverWorkSpec;
 

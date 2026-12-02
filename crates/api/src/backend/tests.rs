@@ -50,3 +50,43 @@ rclone:
     let json = serde_json::to_value(&bare).unwrap();
     assert!(json["rclone"].get("startupTimeout").is_none());
 }
+
+#[test]
+fn connects_in_process_exhaustive() {
+    let fs =
+        |volume: &str| -> Backend { from_yaml(&format!("filesystem: {{ path: /repo{volume} }}")) };
+    let bare = fs("");
+    assert!(
+        bare.connects_in_process(),
+        "bare-path filesystem: in-process"
+    );
+    assert_eq!(
+        bare.in_process_filesystem().map(|f| f.path.as_str()),
+        Some("/repo")
+    );
+    for volume_backed in [
+        fs(", volume: { pvc: { name: repo-pvc } }"),
+        fs(", volume: { nfs: { server: nas.lan, path: /export } }"),
+    ] {
+        assert!(!volume_backed.connects_in_process(), "{volume_backed:?}");
+        assert!(volume_backed.in_process_filesystem().is_none());
+    }
+    // One representative of every other backend: never in-process.
+    for yaml in [
+        "s3: { bucket: b }",
+        "azure: { container: c, storageAccount: a }",
+        "gcs: { bucket: b }",
+        "b2: { bucket: b, credentialsSecretRef: { name: s } }",
+        "sftp: { host: h, path: /p, username: u, credentialsSecretRef: { name: s } }",
+        "webDav: { url: \"https://dav\" }",
+        "rclone: { remotePath: \"r:p\", configSecretRef: { name: s } }",
+        "gdrive: { folderId: f, credentialsSecretRef: { name: s } }",
+    ] {
+        let b: Backend = from_yaml(yaml);
+        assert!(
+            !b.connects_in_process(),
+            "{} must not be in-process",
+            b.kind_str()
+        );
+    }
+}

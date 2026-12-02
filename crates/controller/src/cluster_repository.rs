@@ -26,7 +26,6 @@ use std::time::Duration;
 use kube::runtime::controller::Action;
 use kube::{Api, ResourceExt};
 
-use kopiur_api::backend::Backend;
 use kopiur_api::common::{
     CatalogBounds, CreateBehavior, DeletionProtectionSpec, MoverDefaults, NamespaceDeletePolicy,
     PhaseLabel, RepositoryKind,
@@ -257,7 +256,11 @@ async fn reconcile_inner(repo: &ClusterRepository, ctx: &Context) -> Result<Acti
     // shared modules). A cluster-scoped secret ref has no referrer namespace to
     // inherit, so an absent one resolves to the operator's namespace
     // (`cluster_secret_namespace`).
-    match &repo.spec.backend {
+    match repo.spec.backend.in_process_filesystem() {
+        // A bare-path filesystem repo connects in-process — the same arm as a
+        // namespaced Repository (maintenance-owner self-heal and index-blob
+        // health included).
+        Some(fs) => inprocess::reconcile_filesystem(ctx, repo, &name, &api, fs).await,
         // A PVC/NFS-backed filesystem repo is NOT reachable from the controller
         // in-process (the controller pod can't mount the repo volume), so — exactly
         // like a namespaced Repository and like object stores — it bootstraps in a
@@ -269,20 +272,11 @@ async fn reconcile_inner(repo: &ClusterRepository, ctx: &Context) -> Result<Acti
         // through the mover Job also makes the status honest: a failed bootstrap Job
         // surfaces `Failed`/`Degraded` + an actionable Event, never a misleading
         // `Ready`.
-        Backend::Filesystem(fs) if fs.volume.is_some() => {
-            bootstrap::bootstrap_via_mover(ctx, repo, &name, &api, &repo.spec.backend).await
-        }
-        // A bare-path filesystem repo connects in-process — the same arm as a
-        // namespaced Repository (maintenance-owner self-heal and index-blob
-        // health included).
-        Backend::Filesystem(fs) => {
-            inprocess::reconcile_filesystem(ctx, repo, &name, &api, fs).await
-        }
         // Object-store backends bootstrap via a short-lived mover Job (ADR
         // §5.4). The Job runs in the credentials Secret's namespace (so its
         // `envFrom` resolves) and is owned by this cluster-scoped CR (a
         // namespaced dependent may have a cluster-scoped owner; GC works).
-        other => bootstrap::bootstrap_via_mover(ctx, repo, &name, &api, other).await,
+        None => bootstrap::bootstrap_via_mover(ctx, repo, &name, &api, &repo.spec.backend).await,
     }
 }
 

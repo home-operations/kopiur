@@ -929,24 +929,6 @@ pub enum SecretRole {
     BackendAuth,
 }
 
-/// **Pure.** Whether the controller connects to this backend in its own
-/// process rather than in a mover Job: a `filesystem` backend with no `volume`.
-/// Exhaustive, so a new backend must say which path it takes.
-fn connects_in_process(backend: &kopiur_api::Backend) -> bool {
-    use kopiur_api::Backend as B;
-    match backend {
-        B::Filesystem(fs) => fs.volume.is_none(),
-        B::S3(_)
-        | B::Azure(_)
-        | B::Gcs(_)
-        | B::B2(_)
-        | B::Sftp(_)
-        | B::WebDav(_)
-        | B::Rclone(_)
-        | B::Gdrive(_) => false,
-    }
-}
-
 /// **Pure.** The namespace the controller's proving connect loaded this
 /// repository's credential Secrets from, by name. `None` when it cannot be
 /// known (a `ClusterRepository` password reference with no namespace, and no
@@ -965,7 +947,7 @@ fn connects_in_process(backend: &kopiur_api::Backend) -> bool {
 pub fn connect_namespace(repo: &RepoSummary, operator_namespace: Option<&str>) -> Option<String> {
     let password_ns = repo.encryption.password_secret_ref.namespace.as_deref();
     let loaded = match repo.kind {
-        RepositoryKind::Repository if connects_in_process(&repo.backend) => {
+        RepositoryKind::Repository if repo.backend.connects_in_process() => {
             password_ns.or(repo.namespace.as_deref())
         }
         RepositoryKind::Repository => repo.namespace.as_deref(),
