@@ -1,5 +1,17 @@
 use super::*;
 
+use std::collections::BTreeMap;
+
+use k8s_openapi::api::core::v1::Secret;
+
+// The pure translation core lives in the `kopiur-migrate` crate. The bare
+// `kopia::`/`translate::`/`volsync_types::` paths used throughout this file
+// resolve through these aliases, so the call sites stay byte-identical.
+use kopiur_migrate::translate;
+
+use crate::cli::{GlobalArgs, MigrateVolsyncArgs};
+use translate::PASSWORD_PLACEHOLDER;
+
 // --- offline / GitOps mode (end-to-end through run(), no cluster) ---
 
 /// Parse a full CLI invocation into the global + migrate args run() takes.
