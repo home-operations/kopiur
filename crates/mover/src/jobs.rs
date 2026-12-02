@@ -29,6 +29,9 @@ use k8s_openapi::api::core::v1::{
 use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, OwnerReference};
 
+mod secret_env;
+pub use secret_env::secret_key_env;
+
 use kopiur_api::consts::API_VERSION;
 
 /// Default mover image; overridable per deployment via the controller config.
@@ -228,24 +231,13 @@ impl CredsEnvFrom {
     /// pod spec. `None` when `envFrom` already delivers it. Carries the same
     /// prefix `envFrom` applies to this Secret's other keys.
     pub fn password_env(&self) -> Option<k8s_openapi::api::core::v1::EnvVar> {
-        use k8s_openapi::api::core::v1::{EnvVar, EnvVarSource, SecretKeySelector};
         let key = self.password_key.as_ref()?;
-        Some(EnvVar {
-            name: format!(
-                "{}{}",
-                self.prefix.as_deref().unwrap_or_default(),
-                kopiur_api::creds::KOPIA_PASSWORD_ENV
-            ),
-            value: None,
-            value_from: Some(EnvVarSource {
-                secret_key_ref: Some(SecretKeySelector {
-                    name: self.name.clone(),
-                    key: key.clone(),
-                    optional: Some(false),
-                }),
-                ..Default::default()
-            }),
-        })
+        let name = format!(
+            "{}{}",
+            self.prefix.as_deref().unwrap_or_default(),
+            kopiur_api::creds::KOPIA_PASSWORD_ENV
+        );
+        Some(secret_key_env(name, &self.name, key))
     }
 }
 

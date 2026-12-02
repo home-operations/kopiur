@@ -837,10 +837,7 @@ pub fn repo_credentials(enc: &Encryption) -> RepoCredentials {
     let r = &enc.password_secret_ref;
     RepoCredentials {
         secret_name: r.name.clone(),
-        password_key: r
-            .key
-            .clone()
-            .unwrap_or_else(|| DEFAULT_PASSWORD_KEY.to_string()),
+        password_key: kopiur_api::creds::password_secret_key(enc).to_string(),
         namespace: r.namespace.clone(),
     }
 }

@@ -20,7 +20,7 @@
 //! destination whose format blob differs from the source's — so the marker, and
 //! nothing weaker, decides `resume`.
 
-use k8s_openapi::api::core::v1::{EnvVar, EnvVarSource, SecretKeySelector};
+use k8s_openapi::api::core::v1::EnvVar;
 use kube::api::Api;
 
 use kopiur_api::backend::Backend;
@@ -1046,24 +1046,12 @@ fn seed_password_env(resolved_names: &[String], source: &ResolvedRepository) -> 
     let name = resolved_names.first().cloned().ok_or_else(|| {
         Error::Invariant("no seed source credential Secret was resolved (a kopiur bug)".into())
     })?;
-    let key = source
-        .encryption
-        .password_secret_ref
-        .key
-        .clone()
-        .unwrap_or_else(|| io::DEFAULT_PASSWORD_KEY.to_string());
-    Ok(EnvVar {
-        name: kopiur_api::creds::SEED_KOPIA_PASSWORD_ENV.to_string(),
-        value: None,
-        value_from: Some(EnvVarSource {
-            secret_key_ref: Some(SecretKeySelector {
-                name,
-                key,
-                optional: Some(false),
-            }),
-            ..Default::default()
-        }),
-    })
+    let key = kopiur_api::creds::password_secret_key(&source.encryption);
+    Ok(kopiur_mover::jobs::secret_key_env(
+        kopiur_api::creds::SEED_KOPIA_PASSWORD_ENV,
+        &name,
+        key,
+    ))
 }
 
 /// Reap the projected copies of a migrate seed's SOURCE credentials, once the

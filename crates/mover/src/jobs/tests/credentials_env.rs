@@ -125,3 +125,20 @@ fn prefixed_creds_secret_becomes_a_prefixed_envfrom() {
         .expect("dest envFrom");
     assert_eq!(dest.prefix.as_deref(), Some("KOPIUR_DEST_"));
 }
+
+#[test]
+fn secret_key_env_shape() {
+    let env = secret_key_env("KOPIUR_DEST_KOPIA_PASSWORD", "dst-pw", "pw");
+    assert_eq!(env.name, "KOPIUR_DEST_KOPIA_PASSWORD");
+    assert_eq!(env.value, None, "the plaintext never rides the pod spec");
+    let source = env.value_from.expect("valueFrom");
+    let sel = source.secret_key_ref.expect("secretKeyRef");
+    assert_eq!(sel.name, "dst-pw");
+    assert_eq!(sel.key, "pw");
+    assert_eq!(
+        sel.optional,
+        Some(false),
+        "a missing Secret/key fails loudly"
+    );
+    assert!(source.config_map_key_ref.is_none() && source.field_ref.is_none());
+}

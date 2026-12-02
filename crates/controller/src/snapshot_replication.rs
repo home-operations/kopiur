@@ -901,8 +901,8 @@ fn snapshot_replication_creds_env_from(
 /// `resolve_mover_creds` preserves ref order, so index 0 is the password
 /// Secret's resolved name, which is the PROJECTED copy's name whenever
 /// projection renamed it (the copy carries the same keys verbatim). The key is
-/// the spec's `passwordSecretRef.key`, defaulting to
-/// [`io::DEFAULT_PASSWORD_KEY`].
+/// the spec's `passwordSecretRef.key`, defaulting to `KOPIA_PASSWORD`
+/// ([`kopiur_api::creds::password_secret_key`]).
 fn dest_password_ref(
     resolved_names: &[String],
     encryption: &Encryption,
@@ -910,11 +910,7 @@ fn dest_password_ref(
     let name = resolved_names.first().cloned().ok_or_else(|| {
         Error::Invariant("no destination credential Secret was resolved (a kopiur bug)".into())
     })?;
-    let key = encryption
-        .password_secret_ref
-        .key
-        .clone()
-        .unwrap_or_else(|| io::DEFAULT_PASSWORD_KEY.to_string());
+    let key = kopiur_api::creds::password_secret_key(encryption).to_string();
     Ok((name, key))
 }
 
@@ -922,19 +918,7 @@ fn dest_password_ref(
 /// `valueFrom.secretKeyRef` on the resolved destination password Secret, so
 /// the plaintext never rides the Job spec.
 fn dest_password_env(name: &str, key: &str) -> k8s_openapi::api::core::v1::EnvVar {
-    use k8s_openapi::api::core::v1::{EnvVar, EnvVarSource, SecretKeySelector};
-    EnvVar {
-        name: kopiur_api::creds::DEST_KOPIA_PASSWORD_ENV.to_string(),
-        value: None,
-        value_from: Some(EnvVarSource {
-            secret_key_ref: Some(SecretKeySelector {
-                name: name.to_string(),
-                key: key.to_string(),
-                optional: Some(false),
-            }),
-            ..Default::default()
-        }),
-    }
+    kopiur_mover::jobs::secret_key_env(kopiur_api::creds::DEST_KOPIA_PASSWORD_ENV, name, key)
 }
 
 /// Build the snapshot-replication mover work spec. Pure (no IO) so the
