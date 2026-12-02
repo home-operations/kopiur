@@ -11,7 +11,7 @@ use kopiur_api::consts::{CONFIG_LABEL, ORIGIN_LABEL, REPOSITORY_UID_LABEL};
 use kopiur_api::{ClusterRepository, Origin, Repository, Snapshot};
 use kube::api::{Api, ListParams};
 
-use crate::ctx::{OpsCtx, Scope};
+use crate::ctx::OpsCtx;
 use crate::error::{OpsError, classify_kube};
 
 /// A resolved `--repository` filter: the repo's identity plus its UID (which
@@ -237,18 +237,12 @@ pub async fn list_snapshots(
     ctx: &OpsCtx,
     selector: Option<&str>,
 ) -> Result<Vec<Snapshot>, OpsError> {
-    let api: Api<Snapshot> = match &ctx.scope {
-        Scope::All => Api::all(ctx.client.clone()),
-        Scope::Namespace(ns) => Api::namespaced(ctx.client.clone(), ns),
-    };
+    let api: Api<Snapshot> = ctx.scoped_api();
     let mut params = ListParams::default();
     if let Some(selector) = selector {
         params = params.labels(selector);
     }
-    let list_ns = match &ctx.scope {
-        Scope::All => None,
-        Scope::Namespace(ns) => Some(ns.as_str()),
-    };
+    let list_ns = ctx.scope.namespace();
     let listed = api
         .list(&params)
         .await

@@ -18,7 +18,7 @@ use kube::ResourceExt;
 use kube::api::{Api, ListParams};
 use serde::Serialize;
 
-use crate::ctx::{OpsCtx, Scope};
+use crate::ctx::OpsCtx;
 use crate::error::{OpsError, classify_kube};
 use crate::format::EMPTY_CELL;
 use crate::snapshots::{RepoFilter, matches_repository};
@@ -415,14 +415,8 @@ fn repo_row(
 pub async fn gather(ctx: &OpsCtx) -> Result<StatusInputs, OpsError> {
     macro_rules! list {
         ($ty:ty, $kind:literal, $plural:literal) => {{
-            let api: Api<$ty> = match &ctx.scope {
-                Scope::All => Api::all(ctx.client.clone()),
-                Scope::Namespace(ns) => Api::namespaced(ctx.client.clone(), ns),
-            };
-            let ns = match &ctx.scope {
-                Scope::All => None,
-                Scope::Namespace(ns) => Some(ns.as_str()),
-            };
+            let api: Api<$ty> = ctx.scoped_api();
+            let ns = ctx.scope.namespace();
             api.list(&ListParams::default())
                 .await
                 .map_err(|e| classify_kube("list", $kind, $plural, ns, None, e))?
@@ -458,14 +452,8 @@ pub async fn gather(ctx: &OpsCtx) -> Result<StatusInputs, OpsError> {
     // operator 404s the whole resource — that must render as an empty section,
     // not break the entire overview.
     let snapshot_replications = {
-        let api: Api<SnapshotReplication> = match &ctx.scope {
-            Scope::All => Api::all(ctx.client.clone()),
-            Scope::Namespace(ns) => Api::namespaced(ctx.client.clone(), ns),
-        };
-        let ns = match &ctx.scope {
-            Scope::All => None,
-            Scope::Namespace(ns) => Some(ns.as_str()),
-        };
+        let api: Api<SnapshotReplication> = ctx.scoped_api();
+        let ns = ctx.scope.namespace();
         match api.list(&ListParams::default()).await {
             Ok(l) => Some(l.items),
             Err(kube::Error::Api(ae)) if ae.code == 404 => None,

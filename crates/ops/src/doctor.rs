@@ -520,14 +520,6 @@ fn is_forbidden(e: &kube::Error) -> bool {
     matches!(e, kube::Error::Api(status) if status.code == 403)
 }
 
-/// The namespace a scoped listing names; `None` when it reads every namespace.
-fn scope_namespace(scope: &Scope) -> Option<&str> {
-    match scope {
-        Scope::All => None,
-        Scope::Namespace(ns) => Some(ns),
-    }
-}
-
 /// Map a kube error on a check into an outcome.
 ///
 /// A refused request is [`Outcome::NotPermitted`] naming the verb, resource
@@ -1118,11 +1110,8 @@ fn summarize_cluster_repository(r: &ClusterRepository) -> RepoSummary {
 /// error: a kubeconfig that cannot list repositories still deserves the rest of
 /// doctor.
 pub async fn list_repos(ctx: &OpsCtx) -> Result<Vec<RepoSummary>, Outcome> {
-    let api: Api<Repository> = match &ctx.scope {
-        Scope::All => Api::all(ctx.client.clone()),
-        Scope::Namespace(ns) => Api::namespaced(ctx.client.clone(), ns),
-    };
-    let namespace = scope_namespace(&ctx.scope);
+    let api: Api<Repository> = ctx.scoped_api();
+    let namespace = ctx.scope.namespace();
     let mut repos: Vec<RepoSummary> = match api.list(&ListParams::default()).await {
         Ok(listed) => listed.items.iter().map(summarize_repository).collect(),
         Err(e) => return Err(degraded_for("list", "repositories", namespace, &e)),
@@ -1670,22 +1659,14 @@ async fn check_snapshot_replications(
     repo_denials: Vec<Denial>,
 ) -> CheckResult {
     let check = DoctorCheck::SnapshotReplications;
-    let api: Api<kopiur_api::SnapshotReplication> = match &ctx.scope {
-        Scope::All => Api::all(ctx.client.clone()),
-        Scope::Namespace(ns) => Api::namespaced(ctx.client.clone(), ns),
-    };
+    let api: Api<kopiur_api::SnapshotReplication> = ctx.scoped_api();
     let items = match api.list(&ListParams::default()).await {
         Ok(l) => l.items,
         Err(kube::Error::Api(ae)) if ae.code == 404 => {
             return CheckResult::with_denials(check, Outcome::Pass, Vec::new(), repo_denials);
         }
         Err(e) => {
-            let outcome = degraded_for(
-                "list",
-                "snapshotreplications",
-                scope_namespace(&ctx.scope),
-                &e,
-            );
+            let outcome = degraded_for("list", "snapshotreplications", ctx.scope.namespace(), &e);
             return CheckResult::with_denials(check, outcome, Vec::new(), repo_denials);
         }
     };
@@ -2129,19 +2110,11 @@ pub async fn list_work(ctx: &OpsCtx) -> Work {
             + serde::de::DeserializeOwned,
         K::DynamicType: Default,
     {
-        let api: Api<K> = match &ctx.scope {
-            Scope::All => Api::all(ctx.client.clone()),
-            Scope::Namespace(ns) => Api::namespaced(ctx.client.clone(), ns),
-        };
+        let api: Api<K> = ctx.scoped_api();
         match api.list(&ListParams::default()).await {
             Ok(l) => l.items,
             Err(e) => {
-                degraded.push(degraded_for(
-                    "list",
-                    resource,
-                    scope_namespace(&ctx.scope),
-                    &e,
-                ));
+                degraded.push(degraded_for("list", resource, ctx.scope.namespace(), &e));
                 Vec::new()
             }
         }
@@ -2603,22 +2576,14 @@ fn failure_findings(
 }
 
 async fn check_warnings(ctx: &OpsCtx, now: DateTime<Utc>) -> Outcome {
-    let api: Api<Event> = match &ctx.scope {
-        Scope::All => Api::all(ctx.client.clone()),
-        Scope::Namespace(ns) => Api::namespaced(ctx.client.clone(), ns),
-    };
+    let api: Api<Event> = ctx.scoped_api();
     let listed = match api
         .list(&ListParams::default().fields("type=Warning"))
         .await
     {
         Ok(l) => l,
         Err(e) => {
-            return degraded_for(
-                "list",
-                "events.events.k8s.io",
-                scope_namespace(&ctx.scope),
-                &e,
-            );
+            return degraded_for("list", "events.events.k8s.io", ctx.scope.namespace(), &e);
         }
     };
     let recent = recent_warnings(&listed.items, now);
