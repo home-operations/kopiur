@@ -51,64 +51,81 @@ pub(super) async fn restore_source_anchor(
     snapshot_id: &str,
 ) -> SnapshotAnchor {
     let cr_ref = snapshot_cr_ref(&restore.spec.source, pinned, namespace);
-    let mut from_cr = None;
-    if let Some((ns, name)) = cr_ref {
-        // No kopia-id comparison against `snapshot_id` here, deliberately: the
-        // pin's id and its `snapshotRef` were taken from the SAME row
-        // (`ResolvedSource`), and the heal exists precisely for when that id
-        // went stale — a re-stamped CR's id no longer equals the pinned one, so
-        // comparing would discard the very anchor the heal needs.
-        let api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), ns);
-        match api.get_opt(name).await {
-            Ok(Some(snap)) => from_cr = Some(anchor_from_snapshot_cr(&snap)),
-            Ok(None) => tracing::debug!(
-                snapshot = %format!("{ns}/{name}"),
-                "restore anchor: named Snapshot CR is gone; trying the catalog by id"
-            ),
-            Err(e) => tracing::warn!(
-                snapshot = %format!("{ns}/{name}"),
-                error = %e,
-                "restore anchor: could not read the named Snapshot CR; trying the catalog by id"
-            ),
-        }
-    }
+    let from_cr = match cr_ref {
+        Some((ns, name)) => anchor_from_named_cr(ctx, ns, name).await,
+        None => None,
+    };
     let mut anchor = from_cr.unwrap_or_else(|| anchor_from_identity(pinned, &restore.spec.source));
     if anchor.start_time.is_none() {
         // The catalog rows for this snapshot live where its named CR does, else
-        // in the Restore's own namespace. Prefer the synced shared store (no
-        // LIST); best-effort: a failed LIST leaves the anchor without a start
-        // time (the mover then restores by id, with the stale-id heal off).
+        // in the Restore's own namespace.
         let search_ns = cr_ref.map_or(namespace, |(ns, _)| ns);
-        let rows: Option<Vec<Snapshot>> = match ctx.synced_snapshot_store() {
-            Some(store) => Some(
-                store
-                    .state()
-                    .iter()
-                    .filter(|s| s.metadata.namespace.as_deref() == Some(search_ns))
-                    .map(|s| (**s).clone())
-                    .collect(),
-            ),
-            None => {
-                let api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), search_ns);
-                match api.list(&kube::api::ListParams::default()).await {
-                    Ok(list) => Some(list.items),
-                    Err(e) => {
-                        tracing::warn!(
-                            namespace = search_ns,
-                            error = %e,
-                            "restore anchor: catalog LIST failed; the mover's stale-id heal is \
-                             off for this Job (it restores by id only)"
-                        );
-                        None
-                    }
-                }
-            }
-        };
-        if let Some(rows) = rows {
+        if let Some(rows) = catalog_rows(ctx, search_ns).await {
             fill_from_catalog(&mut anchor, &rows, snapshot_id);
         }
     }
     heal_safe(anchor)
+}
+
+/// The anchor the named `Snapshot` CR `ns/name` supplies, or `None` when it is
+/// gone or unreadable (the caller then falls back to the pinned identity and
+/// the catalog by id).
+///
+/// No kopia-id comparison against the dispatched snapshot id here,
+/// deliberately: the pin's id and its `snapshotRef` were taken from the SAME
+/// row (`ResolvedSource`), and the heal exists precisely for when that id went
+/// stale — a re-stamped CR's id no longer equals the pinned one, so comparing
+/// would discard the very anchor the heal needs.
+async fn anchor_from_named_cr(ctx: &Context, ns: &str, name: &str) -> Option<SnapshotAnchor> {
+    let api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), ns);
+    match api.get_opt(name).await {
+        Ok(Some(snap)) => Some(anchor_from_snapshot_cr(&snap)),
+        Ok(None) => {
+            tracing::debug!(
+                snapshot = %format!("{ns}/{name}"),
+                "restore anchor: named Snapshot CR is gone; trying the catalog by id"
+            );
+            None
+        }
+        Err(e) => {
+            tracing::warn!(
+                snapshot = %format!("{ns}/{name}"),
+                error = %e,
+                "restore anchor: could not read the named Snapshot CR; trying the catalog by id"
+            );
+            None
+        }
+    }
+}
+
+/// The `Snapshot` catalog rows of `search_ns`. Prefers the synced shared store
+/// (no LIST); best-effort: a failed LIST yields `None`, leaving the anchor
+/// without a start time (the mover then restores by id, with the stale-id heal
+/// off).
+async fn catalog_rows(ctx: &Context, search_ns: &str) -> Option<Vec<Snapshot>> {
+    if let Some(store) = ctx.synced_snapshot_store() {
+        return Some(
+            store
+                .state()
+                .iter()
+                .filter(|s| s.metadata.namespace.as_deref() == Some(search_ns))
+                .map(|s| (**s).clone())
+                .collect(),
+        );
+    }
+    let api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), search_ns);
+    match api.list(&kube::api::ListParams::default()).await {
+        Ok(list) => Some(list.items),
+        Err(e) => {
+            tracing::warn!(
+                namespace = search_ns,
+                error = %e,
+                "restore anchor: catalog LIST failed; the mover's stale-id heal is \
+                 off for this Job (it restores by id only)"
+            );
+            None
+        }
+    }
 }
 
 /// **Pure.** The `(namespace, name)` of the `Snapshot` CR this restore's
