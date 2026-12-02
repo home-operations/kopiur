@@ -47,6 +47,7 @@ use crate::error::{Error, Result, error_policy_for};
 use crate::io::{self, ResolvedRepository};
 use crate::jobs::{self, JobLimits, MoverJobInputs, VolumeMountSpec};
 
+mod anchor;
 mod plan;
 
 pub use plan::*;
@@ -539,6 +540,10 @@ async fn drive_direct_target(
     // `resolution` field existed), returning `None` only when the source still
     // has to be resolved.
     let resolved = restore.status.as_ref().and_then(|s| s.resolved.as_ref());
+    // The resolution this pass dispatches under: the stored pin, or the one
+    // pinned just below (which `restore` in hand does not show yet). Carried to
+    // the mover's stale-id heal anchor.
+    let mut effective_pin = resolved.cloned();
 
     let decision = match pinned_decision(resolved) {
         Some(d) => d,
@@ -566,9 +571,10 @@ async fn drive_direct_target(
                     // Pin the FULL resolution (outcome + id + provenance + timestamp) exactly
                     // once; the no-pin check above makes this a single write, so it cannot
                     // churn status.
+                    let pinned_at = chrono::Utc::now().to_rfc3339();
                     let mut resolved = serde_json::json!({
                         "kopiaSnapshotID": res.kopia_snapshot_id,
-                        "pinnedAt": chrono::Utc::now().to_rfc3339(),
+                        "pinnedAt": pinned_at,
                     });
                     resolved["resolution"] = serde_json::to_value(ResolutionOutcome::Snapshot)?;
                     if let Some(r) = &res.snapshot_ref {
@@ -586,6 +592,14 @@ async fn drive_direct_target(
                     );
                     status["resolved"] = resolved;
                     io::patch_status(api, name, status).await?;
+                    effective_pin = Some(ResolvedRestore {
+                        resolution: Some(ResolutionOutcome::Snapshot),
+                        kopia_snapshot_id: Some(res.kopia_snapshot_id.clone()),
+                        snapshot_ref: res.snapshot_ref,
+                        repository: None,
+                        pinned_at: Some(pinned_at),
+                        identity: res.identity,
+                    });
                     Resolution::Snapshot(res.kopia_snapshot_id)
                 }
                 // Object stores can't be listed in-process, so the controller resolves
@@ -700,6 +714,7 @@ async fn drive_direct_target(
         namespace,
         name,
         selection.as_ref(),
+        effective_pin.as_ref(),
         source_target.as_ref(),
     )
     .await
@@ -2775,6 +2790,7 @@ async fn claim_populate(
             claim_key: Some(&cc.consumer_name),
             job_reuse: cc.job_reuse,
             site: io::RestoreSite::pinned(restore.status.as_ref()),
+            pinned: resolved_pin.as_ref(),
         };
         match run_restore_mover(
             ctx,
@@ -3973,7 +3989,9 @@ fn restore_success_status_inner(
 /// matching snapshot): the target PVC is still ensured (so `target.pvc` is provisioned
 /// empty rather than left missing), but the mover is skipped and the restore completes
 /// cleanly with a fresh, empty volume. A `Some` selection is either a concrete id or an
-/// in-Job selector the mover resolves.
+/// in-Job selector the mover resolves. `pinned` is the resolution in effect for
+/// it (see [`RestoreDispatch::pinned`]).
+#[allow(clippy::too_many_arguments)]
 async fn drive_direct_restore(
     ctx: &Context,
     restore: &Restore,
@@ -3981,6 +3999,7 @@ async fn drive_direct_restore(
     namespace: &str,
     name: &str,
     selection: Option<&RestoreSelection>,
+    pinned: Option<&ResolvedRestore>,
     source_target: Option<&kopiur_api::snapshot::PvcTargetRef>,
 ) -> Result<Action> {
     // Resolve where this restore's bytes go. DirectTarget is only reached for an
@@ -4089,6 +4108,7 @@ async fn drive_direct_restore(
         job_reuse: JobNameReuse::Fresh,
         // A direct target is a PVC (or a pod) of the Restore's own namespace.
         site: io::RestoreSite::InNamespace,
+        pinned,
     };
     match run_restore_mover(ctx, restore, api, namespace, name, selection, &dispatch).await? {
         MoverOutcome::Succeeded { duration_secs } => {
@@ -4248,6 +4268,11 @@ struct RestoreDispatch<'a> {
     /// a spec edit, and a `pvcRef` resolved against the operator namespace
     /// would let a tenant name any PVC there.
     site: io::RestoreSite,
+    /// The resolution IN EFFECT for this dispatch — just resolved on this pass
+    /// (not yet visible on the `Restore` object in hand) or the stored pin; a
+    /// claim's own `status.claims.<pvc>.resolved`. Feeds the stale-id heal
+    /// anchor ([`anchor::restore_source_anchor`]).
+    pinned: Option<&'a ResolvedRestore>,
 }
 
 impl<'a> RestoreDispatch<'a> {
@@ -5144,7 +5169,9 @@ async fn run_restore_mover(
     // manifest id on pin). Only meaningful for a concrete id; a Resolve selector
     // lists fresh in-Job, so it carries no anchor.
     let anchor = match selection {
-        RestoreSelection::Snapshot(_) => restore_source_anchor(ctx, restore, namespace).await,
+        RestoreSelection::Snapshot(id) => {
+            anchor::restore_source_anchor(ctx, restore, namespace, dispatch.pinned, id).await
+        }
         RestoreSelection::Resolve(_) => SnapshotAnchor::default(),
     };
     let mut work_spec = MoverWorkSpec {
@@ -5392,77 +5419,12 @@ enum ResolveOutcome {
     Deferred(RestoreSelector),
 }
 
-/// Stable identity anchors for the restore's snapshot, so the mover can
-/// self-heal a STALE pinned id: kopia rewrites a snapshot's manifest id on pin,
-/// so a `snapshotRef`/`identity` restore of a snapshot pinned before the
-/// re-stamp fix points at a deleted manifest. The anchors (source path + start
-/// time, plus username/hostname when known) survive the rewrite; identity
-/// additionally guards against re-resolving to a DIFFERENT source's snapshot
-/// at the same path (the same PVC subpath repeats across namespaces, and, in a
-/// shared repository, across clusters).
-///
-/// `snapshotRef` reads the referenced `Snapshot` CR's recorded status (which
-/// keeps the correct identity/timing even when its id went stale). `identity`/
-/// `fromPolicy` use the pinned `status.resolved.identity` (best-effort, no
-/// start time — those resolve from a live list at admission), falling back to
-/// the raw `IdentitySource` when nothing is pinned yet. Empty when nothing is
-/// recorded yet (the mover then restores by id only).
-async fn restore_source_anchor(
-    ctx: &Context,
-    restore: &Restore,
-    namespace: &str,
-) -> SnapshotAnchor {
-    if let RestoreSource::SnapshotRef(r) = &restore.spec.source {
-        let ns = r.namespace.as_deref().unwrap_or(namespace);
-        let api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), ns);
-        if let Ok(Some(snap)) = api.get_opt(&r.name).await {
-            let st = snap.status.as_ref();
-            let identity = st.and_then(|s| s.snapshot.as_ref()).map(|s| &s.identity);
-            return SnapshotAnchor {
-                source_path: identity
-                    .and_then(|i| i.source_path.clone())
-                    .unwrap_or_default(),
-                start_time: st
-                    .and_then(|s| s.timing.as_ref())
-                    .and_then(|t| t.start_time.clone()),
-                username: identity.map(|i| i.username.clone()),
-                hostname: identity.map(|i| i.hostname.clone()),
-            };
-        }
-    }
-    let resolved_identity = restore
-        .status
-        .as_ref()
-        .and_then(|s| s.resolved.as_ref())
-        .and_then(|r| r.identity.as_ref());
-    let source_path = resolved_identity
-        .and_then(|i| i.source_path.clone())
-        .or_else(|| match &restore.spec.source {
-            RestoreSource::Identity(id) => id.source_path.clone(),
-            _ => None,
-        })
-        .unwrap_or_default();
-    let (username, hostname) = match resolved_identity {
-        Some(i) => (Some(i.username.clone()), Some(i.hostname.clone())),
-        None => match &restore.spec.source {
-            RestoreSource::Identity(id) => (Some(id.username.clone()), Some(id.hostname.clone())),
-            _ => (None, None),
-        },
-    };
-    SnapshotAnchor {
-        source_path,
-        start_time: None,
-        username,
-        hostname,
-    }
-}
-
 /// Resolve the recorded-identity source for `inheritSecurityContextFrom.snapshot`,
 /// BEFORE the mover security-context resolution. `None` unless this restore's mover
 /// uses the `snapshot` variant (every other shape needs no Snapshot CR read).
 ///
 /// - `source.snapshotRef` reads the referenced `Snapshot` CR directly (mirrors
-///   [`restore_source_anchor`]) and hands back its `status.recorded` — possibly
+///   [`anchor::restore_source_anchor`]) and hands back its `status.recorded` — possibly
 ///   absent, which the resolver turns into the actionable hold (or a reported
 ///   `Fallback` when the explicit context pins an identity).
 /// - `source.fromPolicy`/`source.identity` run the CR-catalog search
