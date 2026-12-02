@@ -113,8 +113,8 @@ files:
   crates/ui/src/config.rs: 1263
   crates/ui/web/src/api/hooks.ts: 738
   crates/ui/web/src/components/actions/RestoreDialog.tsx: 593
-  crates/ui/web/src/routes/browse.tsx: 534
-  crates/ui/web/src/styles.css: 4936
+  crates/ui/web/src/routes/browse.tsx: 501
+  crates/ui/web/src/styles.css: 4922
   crates/webhook/src/handlers.rs: 1541
   crates/xtask/src/docs.rs: 556
   crates/xtask/src/phases.rs: 1303
