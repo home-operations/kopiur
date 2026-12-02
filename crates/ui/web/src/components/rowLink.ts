@@ -88,8 +88,15 @@ export function followRowLink(event: ReactMouseEvent<HTMLElement>): void {
   if (event.button !== 0) {
     return;
   }
+  // Build the event from the link's own window: under jsdom a global
+  // `MouseEvent` can belong to a different realm than a node whose
+  // environment is mid-teardown, and `dispatchEvent` then throws.
+  const View = link.ownerDocument.defaultView;
+  if (View === null) {
+    return;
+  }
   link.dispatchEvent(
-    new MouseEvent("click", {
+    new View.MouseEvent("click", {
       bubbles: true,
       cancelable: true,
       button: 0,
