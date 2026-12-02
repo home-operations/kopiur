@@ -1,32 +1,23 @@
-import { Link, createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
-import { Camera, FolderOpen, FolderX, Info } from "lucide-react";
+import { Link, createFileRoute, redirect } from "@tanstack/react-router";
+import { Camera } from "lucide-react";
 import { type ReactNode, useEffect } from "react";
 
 import { useBrowseSession, useSnapshot, useSnapshotTree } from "../api/hooks";
-import type { Problem } from "../api/types";
-import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
-import { Facts, type Fact } from "../components/Facts";
-import { InspectLink } from "../components/InspectLink";
 import { LoadingState } from "../components/LoadingState";
-import { Pager } from "../components/Pager";
-import { SnapshotField } from "../components/ResourceFields";
+import { ActiveSnapshot, BrowseNote } from "../components/browse/ActiveSnapshot";
 import { Breadcrumbs } from "../components/browse/Breadcrumbs";
-import { DirTable } from "../components/browse/DirTable";
+import { Listing, RefusedPath } from "../components/browse/Listing";
 import { SessionBar } from "../components/browse/SessionBar";
 import { browsed } from "../components/browse/browsed";
 import {
-  breadcrumbs,
   browseOffsetParam,
   browsePathParam,
-  browseSearch,
   classifyBrowseFailure,
   parseSnapshotParam,
   validateBrowsePath,
 } from "../components/browse/browse";
-import { formatTimestamp, humanBytes, relativeTime } from "../util/format";
 import { namespaceFromSearch } from "../util/namespace";
-import { pageWindow } from "../util/pagination";
 
 /**
  * Browse: what is actually inside a snapshot.
@@ -164,108 +155,6 @@ function BrowseRoute() {
   );
 }
 
-interface ActiveSnapshotProps {
-  target: { namespace: string; name: string } | null;
-  value: string;
-  scope: string | undefined;
-  /** The session, or what stands in for it, under the snapshot's facts. */
-  children: ReactNode;
-}
-
-/**
- * The page's one card: which snapshot this is, a way to pick another, its
- * facts, and under them the browse session that reads it — the two halves of
- * one question, "what am I looking at, and can I look yet".
- */
-function ActiveSnapshot({ target, value, scope, children }: ActiveSnapshotProps) {
-  const navigate = useNavigate();
-  const detail = useSnapshot(target?.namespace ?? "", target?.name ?? "", {
-    enabled: target !== null,
-  });
-  const row = target !== null && detail.isSuccess ? detail.data.row : null;
-  const facts: Fact[] = [];
-  if (row !== null) {
-    if (row.policy != null && row.policy.length > 0) {
-      facts.push({ term: "Policy", value: <span className="mono">{row.policy}</span> });
-    }
-    if (row.repository != null && row.repository.length > 0) {
-      facts.push({ term: "Repository", value: <span className="mono">{row.repository}</span> });
-    }
-    const at = row.endTime ?? row.startTime;
-    if (at != null) {
-      facts.push({
-        term: "Taken",
-        value: (
-          <>
-            {formatTimestamp(at)} <span className="facts__age">({relativeTime(at)})</span>
-          </>
-        ),
-      });
-    }
-    if (row.sizeBytes != null) {
-      facts.push({ term: "Size", value: humanBytes(row.sizeBytes) });
-    }
-  }
-  return (
-    <section className="browse-head" aria-label="Snapshot being browsed">
-      <div className="browse-head__pick">
-        <SnapshotField
-          id="browse-snapshot"
-          label="Snapshot"
-          placeholder="Choose a snapshot"
-          value={value}
-          onChange={(next) => {
-            const picked = parseSnapshotParam(next);
-            if (picked === null) return;
-            void navigate({
-              to: "/browse",
-              search: browseSearch(picked.namespace, picked.name, { scope }),
-            });
-          }}
-        />
-        {target !== null ? (
-          <InspectLink
-            target={{ kind: "snapshot", namespace: target.namespace, name: target.name }}
-            className="button"
-          >
-            <Info size={14} strokeWidth={2} aria-hidden="true" />
-            Details
-          </InspectLink>
-        ) : null}
-      </div>
-      {facts.length > 0 ? <Facts label="About this snapshot" facts={facts} /> : null}
-      {target !== null && detail.isError ? (
-        // Browsing goes on without the facts, but never silently without them.
-        <ErrorState
-          problem={detail.error.problem}
-          what={`the details of ${target.name}`}
-          onRetry={() => void detail.refetch()}
-        />
-      ) : null}
-      <div className="browse-head__body">{children}</div>
-    </section>
-  );
-}
-
-/** A state of the card's lower half that is not a session: a title, a line, maybe a way on. */
-function BrowseNote({
-  title,
-  action,
-  children,
-}: {
-  title: string;
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <div className="browse-session">
-      <h2 className="browse-session__title">{title}</h2>
-      <p className="browse-session__prose">{children}</p>
-      {action !== undefined ? <div className="action-bar">{action}</div> : null}
-    </div>
-  );
-}
-
 interface BrowserProps {
   namespace: string;
   name: string;
@@ -366,136 +255,5 @@ function Browser({ namespace, name, scope, search }: BrowserProps) {
         </section>
       )}
     </>
-  );
-}
-
-interface ListingProps {
-  namespace: string;
-  name: string;
-  path: string;
-  scope: string | undefined;
-  pending: boolean;
-  problem: Problem | undefined;
-  listing: ReturnType<typeof useSnapshotTree>["data"];
-  onRetry: () => void;
-}
-
-/** One directory: its page of entries, or the reason there is none. */
-function Listing({
-  namespace,
-  name,
-  path,
-  scope,
-  pending,
-  problem,
-  listing,
-  onRetry,
-}: ListingProps) {
-  if (problem !== undefined) {
-    const failure = classifyBrowseFailure(problem);
-    // A buffer the server will not grow cannot be talked round by retrying:
-    // the same manifest is read and refused again. Going up a level can
-    // actually help, so that is what is offered instead.
-    const tooLarge = failure.state === "tooLarge";
-    const parent = breadcrumbs(path).at(-2);
-    return (
-      <ErrorState
-        problem={problem}
-        what={path.length > 0 ? `${path} in ${name}` : `the contents of ${name}`}
-        onRetry={tooLarge ? undefined : onRetry}
-        actions={
-          tooLarge && failure.scope === "directory" && parent !== undefined ? (
-            <Link
-              className="button"
-              to="/browse"
-              search={browseSearch(namespace, name, { scope, path: parent.path })}
-            >
-              <FolderOpen size={14} strokeWidth={2} aria-hidden="true" />
-              Up one level
-            </Link>
-          ) : undefined
-        }
-      />
-    );
-  }
-
-  if (listing === undefined) {
-    return <LoadingState what={path.length > 0 ? path : "the snapshot root"} rows={6} />;
-  }
-
-  const page = pageWindow({
-    offset: listing.offset,
-    limit: listing.limit,
-    shown: listing.entries.length,
-    total: listing.total,
-  });
-  if (listing.entries.length === 0) {
-    return (
-      <EmptyState
-        title={
-          page.total === 0
-            ? `${path.length > 0 ? path : "The snapshot root"} is empty`
-            : "Nothing on this page"
-        }
-        icon={FolderX}
-      >
-        {page.total === 0
-          ? "This directory was empty (or excluded) when the backup ran."
-          : `This directory holds ${page.total} entries, but this page starts past the last one. Go back to the first page.`}
-      </EmptyState>
-    );
-  }
-
-  return (
-    <>
-      <DirTable namespace={namespace} name={name} listing={listing} scope={scope} />
-      <Pager
-        label="Directory pages"
-        page={page}
-        pending={pending}
-        step={(offset, children) => (
-          <Link
-            className="button"
-            to="/browse"
-            search={browseSearch(namespace, name, { scope, path, offset })}
-          >
-            {children}
-          </Link>
-        )}
-      />
-    </>
-  );
-}
-
-interface RefusedPathProps {
-  asked: string;
-  namespace: string;
-  name: string;
-  scope: string | undefined;
-}
-
-/**
- * A `?path=` the server would refuse, refused here instead.
- *
- * `validate_rel_path` rejects an absolute path and any `..` component, so
- * sending one would earn a `400` that says the same thing less usefully — and
- * would cost a pod exec to say it. Naming the value the URL carried is the
- * part that matters: a link pasted from a shell is exactly how one gets here.
- */
-function RefusedPath({ asked, namespace, name, scope }: RefusedPathProps) {
-  return (
-    <EmptyState title="That path cannot be browsed" icon={FolderX}>
-      <p>
-        The address asked for <span className="mono">{asked}</span>. A browse path is relative to
-        the snapshot root: it may not start with <span className="mono">/</span> or contain{" "}
-        <span className="mono">..</span>.
-      </p>
-      <p>
-        <Link className="button" to="/browse" search={browseSearch(namespace, name, { scope })}>
-          <FolderOpen size={14} strokeWidth={2} aria-hidden="true" />
-          Start at the snapshot root
-        </Link>
-      </p>
-    </EmptyState>
   );
 }
