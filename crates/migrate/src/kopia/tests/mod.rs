@@ -1,5 +1,10 @@
 use super::*;
 
+use std::collections::BTreeMap;
+
+use crate::translate::{Disposition, FieldNote, Translation};
+use crate::volsync_types::{MoverVolume, ReplicationDestinationSpec, ReplicationSourceSpec};
+
 mod backend_parsing;
 mod identity_parity;
 mod translate_destination;

@@ -62,8 +62,9 @@ fn additional_args_with_a_refused_kopia_flag_are_unmappable() {
     assert!(t.has_unmappable);
 }
 
-#[test]
-fn full_kopia_source_translates_with_identity_pinned() {
+/// A fork ReplicationSource exercising every knob the translator reads, as
+/// `app.v2` in `my_ns` (dots / underscores the identity parity must handle).
+fn full_kopia_source() -> Translation {
     let spec = source_spec(serde_json::json!({
         "sourcePVC": "data",
         "trigger": { "schedule": "0 3 * * *" },
@@ -90,8 +91,21 @@ fn full_kopia_source_translates_with_identity_pinned() {
         }
     }));
     let t = translate_source("app.v2", "my_ns", &spec, &repo_ref()).unwrap();
-
     assert_eq!(t.objects.len(), 2);
+    t
+}
+
+/// The note recorded for `field` (panics, listing every note, when absent).
+fn note_for<'t>(t: &'t Translation, field: &str) -> &'t FieldNote {
+    t.notes
+        .iter()
+        .find(|n| n.field == field)
+        .unwrap_or_else(|| panic!("no note for {field}: {:?}", t.notes))
+}
+
+#[test]
+fn full_kopia_source_translates_with_identity_pinned() {
+    let t = full_kopia_source();
     let policy = &t.objects[0];
     assert_eq!(policy["kind"], "SnapshotPolicy");
     // THE load-bearing property: the fork's identity is pinned so the
@@ -101,6 +115,16 @@ fn full_kopia_source_translates_with_identity_pinned() {
     assert_eq!(policy["spec"]["identity"]["hostname"], "my-ns");
     assert_eq!(policy["spec"]["sources"][0]["sourcePathOverride"], "/data");
     assert_eq!(policy["spec"]["sources"][0]["pvc"]["name"], "data");
+    assert!(matches!(
+        note_for(&t, "(fork snapshot identity)").disposition,
+        Disposition::Mapped { .. }
+    ));
+}
+
+#[test]
+fn full_kopia_source_maps_policy_knobs() {
+    let t = full_kopia_source();
+    let policy = &t.objects[0];
     assert_eq!(policy["spec"]["copyMethod"], "Snapshot");
     // Fork retention names: latest→keepLatest, yearly→keepAnnual.
     assert_eq!(policy["spec"]["retention"]["keepLatest"], 3);
@@ -109,6 +133,12 @@ fn full_kopia_source_translates_with_identity_pinned() {
     assert_eq!(policy["spec"]["compression"]["compressor"], "zstd");
     assert_eq!(policy["spec"]["upload"]["maxParallelFileReads"], 4);
     assert_eq!(policy["spec"]["extraArgs"][0], "--one-file-system=true");
+}
+
+#[test]
+fn full_kopia_source_maps_mover_knobs() {
+    let t = full_kopia_source();
+    let policy = &t.objects[0];
     assert_eq!(policy["spec"]["mover"]["cache"]["capacity"], "2Gi");
     assert_eq!(policy["spec"]["mover"]["cache"]["metadataCacheSizeMb"], 700);
     assert_eq!(policy["spec"]["mover"]["cache"]["contentCacheSizeMb"], 200);
@@ -120,19 +150,21 @@ fn full_kopia_source_translates_with_identity_pinned() {
         policy["spec"]["mover"]["podSecurityContext"]["fsGroup"],
         1000
     );
+}
 
+#[test]
+fn full_kopia_source_emits_schedule() {
+    let t = full_kopia_source();
     let schedule = &t.objects[1];
     assert_eq!(schedule["kind"], "SnapshotSchedule");
     assert_eq!(schedule["spec"]["schedule"]["cron"], "0 3 * * *");
+}
 
+#[test]
+fn full_kopia_source_accounts_for_unmappable_fork_knobs() {
+    let t = full_kopia_source();
     // Accounting: mover-pod actions / policyConfig / SA / labels / affinity
     // are unmappable with reasons; cleanupCachePVC is merely ignored.
-    let note = |field: &str| {
-        t.notes
-            .iter()
-            .find(|n| n.field == field)
-            .unwrap_or_else(|| panic!("no note for {field}: {:?}", t.notes))
-    };
     assert!(t.has_unmappable);
     for field in [
         "spec.kopia.actions.beforeSnapshot",
@@ -142,19 +174,23 @@ fn full_kopia_source_translates_with_identity_pinned() {
         "spec.kopia.moverAffinity",
     ] {
         assert!(
-            matches!(note(field).disposition, Disposition::Unmappable { .. }),
+            matches!(
+                note_for(&t, field).disposition,
+                Disposition::Unmappable { .. }
+            ),
             "{field} should be unmappable"
         );
     }
     assert!(matches!(
-        note("spec.kopia.cleanupCachePVC").disposition,
+        note_for(&t, "spec.kopia.cleanupCachePVC").disposition,
         Disposition::Ignored { .. }
     ));
-    assert!(matches!(
-        note("(fork snapshot identity)").disposition,
-        Disposition::Mapped { .. }
-    ));
+}
 
+#[test]
+fn full_kopia_source_parses_as_real_policy_spec() {
+    let t = full_kopia_source();
+    let policy = &t.objects[0];
     // The emitted policy parses as the REAL kopiur type (admission shape).
     let spec_typed: kopiur_api::SnapshotPolicySpec =
         serde_json::from_value(policy["spec"].clone()).expect("valid SnapshotPolicySpec");
