@@ -37,6 +37,11 @@ pub use query::{
 };
 pub use view::{browsability, failure_view, view_detail, view_lineage, view_row};
 
+/// How many rows a page holds when the caller does not say.
+const DEFAULT_LIMIT: usize = 50;
+/// The largest page a caller may ask for, however large a `limit` they send.
+const MAX_LIMIT: usize = 500;
+
 /// This module's routes, relative to `/api/v1`.
 pub fn router() -> Router<AppState> {
     Router::new()

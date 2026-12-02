@@ -127,6 +127,8 @@ pub(super) fn admits(allowed: &AllowedNamespaces) -> AdmittedNamespacesView {
 ///
 /// `key` is the repository's [`repo_key`] — the one string every "does this
 /// point at me?" comparison here joins on.
+///
+/// [`repo_key`]: kopiur_api::common::repo_key
 #[allow(clippy::too_many_arguments)]
 pub fn view_detail(
     summary: RepositorySummary,

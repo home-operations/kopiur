@@ -74,6 +74,8 @@ pub fn plan_candidate_count(
 /// ([`selected_by_policy`]). The subject has to be in the set for the plan to be
 /// *about* it; answering with a plan it does not appear in would read as "your
 /// snapshot is being pruned".
+///
+/// [`view_retention_preview`]: super::view_retention_preview
 pub fn view_retention_plan(
     snap: &Snapshot,
     namespace: &str,

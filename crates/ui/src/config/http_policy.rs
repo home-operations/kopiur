@@ -11,6 +11,8 @@ use std::time::Duration;
 /// …/file` is deliberately exempt — a multi-gigabyte restore outlives any fixed
 /// deadline, and it bounds itself on progress with
 /// [`DOWNLOAD_CHUNK_TIMEOUT_ENV`] instead.
+///
+/// [`DOWNLOAD_CHUNK_TIMEOUT_ENV`]: super::DOWNLOAD_CHUNK_TIMEOUT_ENV
 pub const API_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Largest request body `/api` will read, in bytes.

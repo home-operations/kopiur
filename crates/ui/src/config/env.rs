@@ -49,6 +49,8 @@ pub const DEFAULT_GROUPS_SEPARATOR: &str = ",";
 /// How the groups header's value is encoded: [`GroupsFormat`]. Envoy Gateway's
 /// `claimToHeaders` base64-encodes an array claim and cannot be told not to, so
 /// it needs `base64Json`; oauth2-proxy needs the default `delimited`.
+///
+/// [`GroupsFormat`]: super::GroupsFormat
 pub const GROUPS_FORMAT_ENV: &str = "KOPIUR_UI_GROUPS_FORMAT";
 
 /// Header carrying the caller's email address. Display only — never

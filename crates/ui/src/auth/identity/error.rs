@@ -91,6 +91,8 @@ pub enum AuthError {
     /// A build bug, never a caller error, and deliberately not a fallback: the
     /// alternative to refusing is serving requests as *some* identity nobody
     /// chose.
+    ///
+    /// [`super::AuthState::unconfigured`]: crate::auth::AuthState::unconfigured
     #[error(
         "kopiur-ui was started without wiring its authentication state, so it refuses every \
          request. \

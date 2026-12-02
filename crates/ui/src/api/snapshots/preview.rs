@@ -34,6 +34,8 @@ use kopiur_ui_model::views::RetentionPreview;
 /// rows the operator is about to prune, while the operator's own selection has
 /// never heard of it. A preview that answers about a set the prune will not
 /// evaluate is the one thing this endpoint exists not to do.
+///
+/// [`policy_of`]: kopiur_ops::snapshots::policy_of
 pub fn selected_by_policy(snap: &Snapshot, policy_name: &str) -> bool {
     matches_filter(
         snap,

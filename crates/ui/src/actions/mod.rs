@@ -47,6 +47,8 @@
 //! replication all run as mover Jobs the operator schedules, so the UI reports
 //! the accepted request (`201` for the CRs it created, `202` for the annotations
 //! it stamped) and lets the SPA watch the object's status for the rest.
+//!
+//! [`ActionReceipt`]: kopiur_ui_model::views::ActionReceipt
 
 use axum::Router;
 use axum::routing::{delete, post};

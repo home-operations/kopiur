@@ -17,6 +17,8 @@
 //! interesting property — which nodes exist, which edges join them, what colour
 //! each is — is therefore a table test over YAML fixtures rather than something
 //! only a live cluster can show.
+//!
+//! [`Health::Failed`]: kopiur_ui_model::graph::Health::Failed
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

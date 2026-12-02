@@ -42,6 +42,8 @@ pub(super) struct Decision {
 /// Split out from [`SarCache`] precisely so the expiry and eviction rules — the
 /// parts that can silently over-serve a stale allow, or grow without limit — are
 /// unit-testable with a fake clock and no `kube::Client`.
+///
+/// [`SarCache`]: super::SarCache
 pub(super) struct Decisions {
     pub(super) ttl: Duration,
     /// Maximum entries retained. `0` disables caching outright (every question

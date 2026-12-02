@@ -17,6 +17,8 @@ use super::limited;
 ///
 /// File *content* deliberately does not go through here — it streams
 /// ([`download::stream_file`]) — so the cap applies to manifests only.
+///
+/// [`download::stream_file`]: super::download::stream_file
 pub struct CappedAccess {
     session: ExecSession,
     manifest_cap: u64,
@@ -90,6 +92,8 @@ impl SnapshotAccess for CappedAccess {
 /// Unlike [`download::ExactSink`], which enforces a size the snapshot promised,
 /// this enforces a size the *operator* chose: it is a memory bound on buffering
 /// untrusted kopia output, not a correctness check on a transfer.
+///
+/// [`download::ExactSink`]: super::download::ExactSink
 pub type CappedSink<W> = limited::LimitedSink<W, Capped>;
 
 /// The [`limited::Overrun`] policy of [`CappedSink`]: name the knob.

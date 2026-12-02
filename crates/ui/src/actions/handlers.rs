@@ -160,6 +160,8 @@ pub(super) async fn restore(
 /// deleted. Whoever renders this must follow the `Snapshot`'s own conditions for
 /// the real answer and must not treat the receipt as authoritative for
 /// `DeletionHeld`. A present note is trustworthy; its absence is not evidence.
+///
+/// [`DELETION_HELD_CONDITION`]: kopiur_api::consts::DELETION_HELD_CONDITION
 pub(super) async fn delete_snapshot(
     State(app): State<AppState>,
     CurrentIdentity(id): CurrentIdentity,

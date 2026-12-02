@@ -18,16 +18,11 @@ use crate::auth::identity::Identity;
 
 use super::plan::{no_governing_policy, not_retention_governed, plan_too_large};
 use super::query::parse_query;
+use super::{DEFAULT_LIMIT, MAX_LIMIT};
 use super::{
     SnapshotQuery, filter_rows, plan_candidate_count, selected_by_policy, view_detail,
     view_retention_plan, view_row,
 };
-
-/// How many rows a page holds when the caller does not say.
-const DEFAULT_LIMIT: usize = 50;
-
-/// The largest page a caller may ask for, however large a `limit` they send.
-const MAX_LIMIT: usize = 500;
 
 /// `GET /api/v1/snapshots?...`
 pub(super) async fn list(

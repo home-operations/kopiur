@@ -116,6 +116,8 @@ const MIN_SESSION_TTL: Duration = Duration::from_secs(60);
 /// forgotten when a route is added. (It *does* still run for a matched path with
 /// an unserved method, so an un-marked `PUT …/session` is a 403 rather than a
 /// 405. Cosmetic, and both are refusals.)
+///
+/// [`CurrentIdentity`]: crate::auth::CurrentIdentity
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(

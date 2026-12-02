@@ -67,10 +67,14 @@ pub struct SnapshotQuery {
     #[serde(default)]
     pub offset: Option<usize>,
     /// Maximum rows to return; clamped to [`MAX_LIMIT`].
+    ///
+    /// [`MAX_LIMIT`]: super::MAX_LIMIT
     #[serde(default)]
     pub limit: Option<usize>,
     /// The column to order by before paging, `-` in front for descending
     /// (`-size`); absent is newest run first. See [`super::snapshot_sort`].
+    ///
+    /// [`super::snapshot_sort`]: crate::api::snapshot_sort
     #[serde(default)]
     pub sort: Option<String>,
 }

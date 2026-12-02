@@ -8,6 +8,8 @@
 //! [`RepositorySummary`]. The kind survives as a field rather than as two
 //! endpoints, because a fleet view that made the user look in two places for
 //! "my repositories" would be answering the CRD's question instead of theirs.
+//!
+//! [`RepositorySummary`]: kopiur_ui_model::views::RepositorySummary
 
 use axum::{Router, routing::get};
 
