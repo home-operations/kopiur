@@ -162,6 +162,7 @@ pub(crate) const PRODUCTION_SOURCES: &[(&str, &str)] = &[
 
 #[cfg(test)]
 mod tests;
+
 /// The source-resolution decision the reconcile loop acts on: a concrete snapshot
 /// id (controller-resolved/pinned), a deliberate "no snapshot, come up empty"
 /// (deploy-or-restore), or a selector the MOVER resolves in-Job (object stores,

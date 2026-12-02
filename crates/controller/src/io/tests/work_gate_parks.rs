@@ -161,6 +161,55 @@ fn work_gate_parks_cover_every_work_scoped_row() {
     );
 }
 
+/// The CALL-ORDER half of the guard below for the split restore reconciler.
+///
+/// `the_inherit_heal_precedes_every_non_terminal_gate_it_could_shadow` compares
+/// first occurrences in the restore module's files concatenated in
+/// `crate::restore::PRODUCTION_SOURCES` order, which only reflects execution
+/// order while the steps that own the resolve/heal and the later gates are
+/// CALLED in that order. This pins the calls themselves: in `run_restore_mover`
+/// the securityContext step (resolve + #464 heal + privileged gate) runs before
+/// the credentials gate and before the Job is built and applied, and inside
+/// that step the resolve (which ends in the heal) runs before the privileged
+/// gate and the `MoverPermitted` clear. Swapping either pair reintroduces #464.
+#[test]
+fn the_restore_launch_steps_run_the_heal_before_every_later_gate() {
+    fn assert_in_order(file: &str, src: &str, calls: &[&str]) {
+        let mut last = 0;
+        for call in calls {
+            let at = src
+                .find(call)
+                .unwrap_or_else(|| panic!("{file}: `{call}` is GONE — re-pin the launch order"));
+            assert!(
+                at >= last,
+                "{file}: `{call}` now runs before an earlier step of {calls:?}. The #464 heal \
+                 must precede every gate it could shadow; restore the call order."
+            );
+            last = at;
+        }
+    }
+    assert_in_order(
+        "restore/mover.rs",
+        include_str!("../../restore/mover.rs"),
+        &[
+            "identity::ensure_run_identity(",
+            "security::admit_mover_security(",
+            "creds::resolve_restore_creds(",
+            "spec::build_restore_job(",
+            "io::apply_mover_objects(",
+        ],
+    );
+    assert_in_order(
+        "restore/mover/security.rs",
+        include_str!("../../restore/mover/security.rs"),
+        &[
+            "resolve_security_contexts(l)",
+            "refuse_unpermitted_privileged(l,",
+            "io::clear_work_condition_if_stale(",
+        ],
+    );
+}
+
 /// THE ratchet: in both work reconcilers, the inherit heal is ordered after the
 /// resolve that proves the hold stale, is the FIRST conditions writer past it, and
 /// precedes every gate that parks the object non-terminally from there on.

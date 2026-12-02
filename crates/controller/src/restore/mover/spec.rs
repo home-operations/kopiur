@@ -62,11 +62,11 @@ pub(super) async fn build_restore_job(
         image_pull_policy: ctx.mover_pull_policy(),
         image_pull_secrets: &ctx.mover_image_pull_secrets,
         limits: {
-            let mut l = restore_job_limits(restore);
-            if l.ttl_seconds_after_finished.is_none() {
-                l.ttl_seconds_after_finished = resolved_mover.ttl_seconds_after_finished;
+            let mut limits = restore_job_limits(restore);
+            if limits.ttl_seconds_after_finished.is_none() {
+                limits.ttl_seconds_after_finished = resolved_mover.ttl_seconds_after_finished;
             }
-            l
+            limits
         },
         resources: resolved_mover.resources.clone(),
         // The fully-merged contexts (hardened ⊂ moverDefaults ⊂ recipe) — the same
