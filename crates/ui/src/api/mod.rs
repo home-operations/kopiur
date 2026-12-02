@@ -514,20 +514,19 @@ pub fn gate_severity_view(severity: GateSeverity) -> GateSeverityView {
     }
 }
 
-/// **Pure.** Every `Maintenance` that governs this repository — the namespace
-/// guard included.
+/// **Pure.** Every `Maintenance` that governs this repository.
 ///
-/// [`kopiur_ops::maintenance::covers_repository`] takes no namespace and
-/// resolves an absent ref namespace against the **`Maintenance`'s own**
-/// namespace. So a `Maintenance` in namespace `backup` pointing at
-/// `Repository nas` answers `true` when asked about `Repository/media/nas`, and
-/// same-named repositories across namespaces are the normal case in this
-/// operator. A caller that forgets the guard renders one namespace's repository
-/// with another namespace's maintenance state.
+/// `namespace` is the repository's own namespace (`None` for a
+/// ClusterRepository) and is passed straight to
+/// [`kopiur_ops::maintenance::covers_repository`], which resolves the
+/// Maintenance's ref exactly as the controller does: an absent ref namespace
+/// means the Maintenance's OWN namespace (so a `Maintenance` in `backup`
+/// pointing at `Repository nas` never covers `Repository/media/nas` — the B-I1
+/// regression), and an explicit `spec.repository.namespace` covers that
+/// namespace's repository wherever the Maintenance lives.
 ///
-/// One helper rather than a rule written twice: the repository detail screen had
-/// the guard and the fleet graph did not, so a failing compaction in `backup`
-/// coloured `media`'s repository degraded.
+/// One helper rather than a rule written twice: the repository detail screen and
+/// the fleet graph both read it, so they cannot disagree.
 pub fn covering_maintenances<'a>(
     maintenances: &'a [std::sync::Arc<kopiur_api::Maintenance>],
     kind: RepositoryKind,
@@ -536,13 +535,7 @@ pub fn covering_maintenances<'a>(
 ) -> impl Iterator<Item = &'a std::sync::Arc<kopiur_api::Maintenance>> {
     maintenances
         .iter()
-        .filter(move |m| match kind {
-            // Same-namespace semantics, matching what `covers_repository`
-            // assumes about the slice it is handed.
-            RepositoryKind::Repository => m.metadata.namespace.as_deref() == namespace,
-            RepositoryKind::ClusterRepository => true,
-        })
-        .filter(move |m| kopiur_ops::maintenance::covers_repository(m, kind, name))
+        .filter(move |m| kopiur_ops::maintenance::covers_repository(m, kind, name, namespace))
 }
 
 /// **Pure.** Which structural gates a resource's live conditions have tripped.

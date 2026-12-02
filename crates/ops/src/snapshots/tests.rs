@@ -241,3 +241,61 @@ spec: {}
         "a discovered snapshot no policy claims has no policy to show"
     );
 }
+
+/// OPS-1 / X-4: `RepoFilter::matches_ref` IS `RepositoryRef::resolves_to` for
+/// an absent or explicit ref namespace × both kinds.
+#[test]
+fn matches_ref_equals_resolves_to() {
+    let filters = [
+        RepoFilter {
+            uid: "u1".into(),
+            name: "nas".into(),
+            kind: RepositoryKind::Repository,
+            namespace: Some("media".into()),
+        },
+        RepoFilter {
+            uid: "u2".into(),
+            name: "nas".into(),
+            kind: RepositoryKind::ClusterRepository,
+            namespace: None,
+        },
+    ];
+    for f in &filters {
+        for kind in [
+            RepositoryKind::Repository,
+            RepositoryKind::ClusterRepository,
+        ] {
+            for ref_ns in [None, Some("media"), Some("apps")] {
+                for name in ["nas", "other"] {
+                    let rref = RepositoryRef {
+                        kind,
+                        name: name.into(),
+                        namespace: ref_ns.map(Into::into),
+                    };
+                    for owner in [None, Some("media"), Some("apps")] {
+                        assert_eq!(
+                            f.matches_ref(&rref, owner),
+                            rref.resolves_to(
+                                owner.unwrap_or_default(),
+                                f.kind,
+                                &f.name,
+                                f.namespace.as_deref()
+                            ),
+                            "{f:?} {rref:?} owner={owner:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // The shapes that matter, spelled out.
+    let repo = &filters[0];
+    let rref = |ns: Option<&str>| RepositoryRef {
+        kind: RepositoryKind::Repository,
+        name: "nas".into(),
+        namespace: ns.map(Into::into),
+    };
+    assert!(repo.matches_ref(&rref(None), Some("media")));
+    assert!(!repo.matches_ref(&rref(None), Some("apps")));
+    assert!(repo.matches_ref(&rref(Some("media")), Some("apps")));
+}

@@ -6,7 +6,7 @@
 //! web UI draws something else, and both agree on these rows.
 
 use chrono::{DateTime, Utc};
-use kopiur_api::common::RepositoryKind;
+use kopiur_api::common::{RepositoryKind, RepositoryRef};
 use kopiur_api::consts::{CONFIG_LABEL, ORIGIN_LABEL, REPOSITORY_UID_LABEL};
 use kopiur_api::{ClusterRepository, Origin, Repository, Snapshot};
 use kube::api::{Api, ListParams};
@@ -132,20 +132,22 @@ pub fn matches_repository(snap: &Snapshot, filter: &RepoFilter) -> bool {
     else {
         return false;
     };
-    if rref.kind != filter.kind || rref.name != filter.name {
-        return false;
-    }
-    match filter.kind {
-        // Cluster-scoped: name+kind is the whole identity.
-        RepositoryKind::ClusterRepository => true,
-        // Namespaced: an absent ref namespace means "same as the Snapshot".
-        RepositoryKind::Repository => {
-            let effective = rref
-                .namespace
-                .as_deref()
-                .or(snap.metadata.namespace.as_deref());
-            effective == filter.namespace.as_deref()
-        }
+    filter.matches_ref(rref, snap.metadata.namespace.as_deref())
+}
+
+impl RepoFilter {
+    /// Does `rref`, written on an object in `owner_ns`, point at this
+    /// repository? **Pure.** Delegates to [`RepositoryRef::resolves_to`] — the
+    /// one targeting rule the controller also uses — so an absent ref
+    /// namespace means the owner's namespace, and a ClusterRepository matches
+    /// on kind + name alone.
+    pub fn matches_ref(&self, rref: &RepositoryRef, owner_ns: Option<&str>) -> bool {
+        rref.resolves_to(
+            owner_ns.unwrap_or_default(),
+            self.kind,
+            &self.name,
+            self.namespace.as_deref(),
+        )
     }
 }
 

@@ -20,19 +20,196 @@ fn base(name: &str, repo_kind: &str, repo: &str) -> Maintenance {
 #[test]
 fn covers_repository_matches_kind_and_name() {
     let m = base("m", "Repository", "nas");
-    assert!(covers_repository(&m, RepositoryKind::Repository, "nas"));
-    assert!(!covers_repository(&m, RepositoryKind::Repository, "other"));
+    let media = Some("media");
+    assert!(covers_repository(
+        &m,
+        RepositoryKind::Repository,
+        "nas",
+        media
+    ));
+    assert!(!covers_repository(
+        &m,
+        RepositoryKind::Repository,
+        "other",
+        media
+    ));
     assert!(!covers_repository(
         &m,
         RepositoryKind::ClusterRepository,
-        "nas"
+        "nas",
+        None
     ));
     let c = base("m", "ClusterRepository", "shared");
     assert!(covers_repository(
         &c,
         RepositoryKind::ClusterRepository,
-        "shared"
+        "shared",
+        None
     ));
+}
+
+/// A Maintenance in `maint_ns` whose ref is `{Repository, nas}` with an
+/// optional explicit namespace — the JSON the apiserver would list.
+fn maint_json(name: &str, maint_ns: &str, ref_ns: Option<&str>) -> serde_json::Value {
+    let mut repository = serde_json::json!({ "kind": "Repository", "name": "nas" });
+    if let Some(ns) = ref_ns {
+        repository["namespace"] = ns.into();
+    }
+    serde_json::json!({
+        "apiVersion": "kopiur.home-operations.com/v1alpha1",
+        "kind": "Maintenance",
+        "metadata": { "name": name, "namespace": maint_ns },
+        "spec": {
+            "repository": repository,
+            "schedule": { "quick": { "cron": "0 */6 * * *" }, "full": { "cron": "0 3 * * *" } },
+            "ownership": { "owner": "kopiur" }
+        }
+    })
+}
+
+/// OPS-1: an explicit `spec.repository.namespace` covers THAT namespace's
+/// repository, wherever the Maintenance lives — the controller's rule.
+#[test]
+fn cross_namespace_maintenance_covers_repository() {
+    let m = maint(maint_json("m", "ops", Some("media")));
+    assert!(covers_repository(
+        &m,
+        RepositoryKind::Repository,
+        "nas",
+        Some("media")
+    ));
+    assert!(!covers_repository(
+        &m,
+        RepositoryKind::Repository,
+        "nas",
+        Some("ops")
+    ));
+}
+
+/// X-4: `covers_repository` is `resolves_to` with the Maintenance's namespace
+/// as the owner — the same answer the controller's `repository_has_maintenance`
+/// computes.
+#[test]
+fn covers_repository_honours_explicit_cross_namespace_ref() {
+    for ref_ns in [None, Some("media"), Some("ops")] {
+        let m = maint(maint_json("m", "ops", ref_ns));
+        for repo_ns in [Some("media"), Some("ops"), None] {
+            assert_eq!(
+                covers_repository(&m, RepositoryKind::Repository, "nas", repo_ns),
+                m.spec
+                    .repository
+                    .resolves_to("ops", RepositoryKind::Repository, "nas", repo_ns),
+                "ref_ns={ref_ns:?} repo_ns={repo_ns:?}"
+            );
+        }
+    }
+    let m = maint(maint_json("m", "ops", Some("media")));
+    assert!(covers_repository(
+        &m,
+        RepositoryKind::Repository,
+        "nas",
+        Some("media")
+    ));
+    assert!(!covers_repository(
+        &m,
+        RepositoryKind::Repository,
+        "nas",
+        Some("ops")
+    ));
+}
+
+/// An absent ref namespace is the Maintenance's own namespace.
+#[test]
+fn covers_repository_absent_ns_is_maintenance_ns() {
+    let m = maint(maint_json("m", "backup", None));
+    assert!(covers_repository(
+        &m,
+        RepositoryKind::Repository,
+        "nas",
+        Some("backup")
+    ));
+    assert!(!covers_repository(
+        &m,
+        RepositoryKind::Repository,
+        "nas",
+        Some("media")
+    ));
+}
+
+fn run_ctx(client: kube::Client) -> OpsCtx {
+    OpsCtx {
+        client,
+        namespace: "media".to_string(),
+        scope: crate::ctx::Scope::Namespace("media".to_string()),
+        field_manager: "kopiur-test".to_string(),
+    }
+}
+
+fn maint_list(items: Vec<serde_json::Value>) -> (http::StatusCode, serde_json::Value) {
+    (
+        http::StatusCode::OK,
+        serde_json::json!({
+            "kind": "MaintenanceList",
+            "apiVersion": "kopiur.home-operations.com/v1alpha1",
+            "metadata": {},
+            "items": items,
+        }),
+    )
+}
+
+/// X-4 / OPS-1: `maintenance run --repository` for a Repository lists
+/// Maintenances in ALL namespaces (so a cross-namespace explicit ref is
+/// found); when that list is Forbidden it falls back to `-n`, and a miss then
+/// says a Maintenance in another namespace may cover it.
+#[tokio::test]
+async fn maintenance_run_repository_lists_all_namespaces_with_namespaced_fallback_on_forbidden() {
+    const ALL: &str = "/apis/kopiur.home-operations.com/v1alpha1/maintenances";
+    const NS: &str = "/apis/kopiur.home-operations.com/v1alpha1/namespaces/media/maintenances";
+    let target = MaintenanceTarget::ByRepository {
+        kind: RepositoryKind::Repository,
+        name: "nas".into(),
+    };
+
+    // Cluster-wide list allowed: the explicit cross-namespace Maintenance in
+    // `ops` is found; the same-name one in `backup` (no ref ns) is not.
+    let log = crate::testutil::RequestLog::default();
+    let client = crate::testutil::mock_client(log.clone(), |_m, path| {
+        assert_eq!(path, ALL, "unexpected request to {path}");
+        maint_list(vec![
+            maint_json("ops-nas", "ops", Some("media")),
+            maint_json("backup-nas", "backup", None),
+        ])
+    });
+    let found = resolve(&run_ctx(client), &target).await.expect("found");
+    assert_eq!(found.name_any(), "ops-nas");
+    assert_eq!(log.lock().unwrap().len(), 1);
+
+    // Cluster-wide list Forbidden: fall back to `-n media`.
+    let log = crate::testutil::RequestLog::default();
+    let client = crate::testutil::mock_client(log.clone(), |_m, path| match path {
+        ALL => crate::testutil::forbidden_status("maintenances is forbidden"),
+        NS => maint_list(vec![maint_json("local", "media", None)]),
+        other => panic!("unexpected request to {other}"),
+    });
+    let found = resolve(&run_ctx(client), &target).await.expect("fallback");
+    assert_eq!(found.name_any(), "local");
+    let seen = log.lock().unwrap().clone();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert!(seen[0].starts_with(&format!("GET {ALL}")), "{seen:?}");
+    assert!(seen[1].starts_with(&format!("GET {NS}")), "{seen:?}");
+
+    // Fallback with no covering Maintenance: NotFound names the blind spot.
+    let client = crate::testutil::mock_client(Default::default(), |_m, path| match path {
+        ALL => crate::testutil::forbidden_status("maintenances is forbidden"),
+        _ => maint_list(vec![]),
+    });
+    let err = resolve(&run_ctx(client), &target).await.unwrap_err();
+    assert!(matches!(err, OpsError::NotFound { .. }), "{err:?}");
+    assert!(
+        err.to_string()
+            .contains("one in another namespace may cover it"),
+        "{err}"
+    );
 }
 
 #[test]

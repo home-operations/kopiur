@@ -153,13 +153,12 @@ status:
     assert_eq!(mirror.health, Health::Unknown);
 }
 
-/// The B-I1 regression guard. `covers_repository` takes no namespace and
-/// resolves an absent ref namespace against the Maintenance's OWN namespace,
-/// so a `Maintenance` in `backup` pointing at `Repository nas` answers
-/// `true` when asked about `Repository/media/nas`. Same-named repositories
-/// across namespaces are the normal case here, so without the guard the
-/// fleet graph coloured one namespace's repository degraded because a
-/// different namespace's compaction was failing.
+/// The B-I1 regression guard. `covers_repository` resolves an absent ref
+/// namespace against the Maintenance's OWN namespace, so a `Maintenance` in
+/// `backup` pointing at `Repository nas` must not govern
+/// `Repository/media/nas`. Same-named repositories across namespaces are the
+/// normal case here; the fleet graph once coloured one namespace's repository
+/// degraded because a different namespace's compaction was failing.
 #[test]
 fn a_failing_maintenance_in_another_namespace_does_not_degrade_this_repository() {
     let repos = fixture().repositories;

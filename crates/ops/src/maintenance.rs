@@ -18,25 +18,28 @@ use kube::api::{Api, ListParams, Patch};
 use crate::ctx::{OpsCtx, merge_patch_params};
 use crate::error::{OpsError, classify_kube, scope_suffix};
 
-/// Does this Maintenance cover the wanted repository? An absent ref namespace
-/// means "same as the Maintenance" for a namespaced Repository. Pure.
-pub fn covers_repository(maint: &Maintenance, kind: RepositoryKind, name: &str) -> bool {
-    let rref = &maint.spec.repository;
-    if rref.kind != kind || rref.name != name {
-        return false;
-    }
-    match kind {
-        RepositoryKind::ClusterRepository => true,
-        // Same-namespace semantics: the caller lists Maintenances in ONE
-        // namespace, so an absent ref namespace is that namespace.
-        RepositoryKind::Repository => {
-            let effective = rref
-                .namespace
-                .as_deref()
-                .or(maint.metadata.namespace.as_deref());
-            effective == maint.metadata.namespace.as_deref()
-        }
-    }
+/// Does this Maintenance cover the wanted repository `(kind, name, repo_ns)`?
+/// `repo_ns` is the repository's own namespace (`None` for a
+/// ClusterRepository). **Pure.**
+///
+/// Delegates to [`RepositoryRef::resolves_to`](kopiur_api::common::RepositoryRef::resolves_to)
+/// with the Maintenance's namespace as the owner — exactly the rule the
+/// controller uses to decide a repository is already maintained. So an absent
+/// ref namespace means the Maintenance's own namespace, and an explicit
+/// `spec.repository.namespace` covers that namespace's repository even when the
+/// Maintenance lives elsewhere.
+pub fn covers_repository(
+    maint: &Maintenance,
+    kind: RepositoryKind,
+    name: &str,
+    repo_ns: Option<&str>,
+) -> bool {
+    maint.spec.repository.resolves_to(
+        maint.metadata.namespace.as_deref().unwrap_or_default(),
+        kind,
+        name,
+        repo_ns,
+    )
 }
 
 /// The annotation merge-patch for one run request. BOTH annotations are always
@@ -151,32 +154,35 @@ pub async fn resolve(ctx: &OpsCtx, target: &MaintenanceTarget) -> Result<Mainten
         }
         MaintenanceTarget::ByRepository { kind, name } => (*kind, name.as_str()),
     };
-    // A ClusterRepository's managed Maintenance is usually placed in the
-    // OPERATOR namespace, not the caller's — search every namespace for that
-    // kind (covers_repository ignores namespace for cluster repos).
-    let listed = match kind {
-        RepositoryKind::Repository => api
-            .list(&ListParams::default())
-            .await
-            .map_err(|e| classify_kube("list", "Maintenance", "maintenances", Some(ns), None, e))?,
-        RepositoryKind::ClusterRepository => {
-            let all: Api<Maintenance> = Api::all(ctx.client.clone());
-            all.list(&ListParams::default())
-                .await
-                .map_err(|e| classify_kube("list", "Maintenance", "maintenances", None, None, e))?
-        }
+    // A Maintenance may live in ANY namespace: a ClusterRepository's managed
+    // one usually sits in the OPERATOR namespace, and a Repository can be
+    // covered by a Maintenance elsewhere that names `spec.repository.namespace`
+    // (the controller honours both). So list cluster-wide; for a Repository a
+    // namespace-scoped user whose cluster-wide list is refused falls back to
+    // `-n` (a cross-namespace Maintenance may then be missed, and NotFound says
+    // so).
+    let repo_ns = match kind {
+        RepositoryKind::Repository => Some(ns),
+        RepositoryKind::ClusterRepository => None,
     };
+    let (listed, fell_back) = list_candidates(ctx, kind).await?;
     let mut covering: Vec<Maintenance> = listed
-        .items
         .into_iter()
-        .filter(|m| covers_repository(m, kind, repo))
+        .filter(|m| covers_repository(m, kind, repo, repo_ns))
         .collect();
     match covering.len() {
         1 => Ok(covering.remove(0)),
         0 => Err(OpsError::NotFound {
             kind: "Maintenance",
             plural: "maintenances",
-            name: format!("(covering {kind:?}/{repo})"),
+            name: if fell_back {
+                format!(
+                    "(covering {kind:?}/{repo}; listing Maintenances in all namespaces \
+                     was forbidden, so one in another namespace may cover it)"
+                )
+            } else {
+                format!("(covering {kind:?}/{repo})")
+            },
             scope: scope_suffix(Some(ns)),
             scope_flag: format!(" -n {ns}"),
         }),
@@ -188,6 +194,32 @@ pub async fn resolve(ctx: &OpsCtx, target: &MaintenanceTarget) -> Result<Mainten
                 .collect::<Vec<_>>()
                 .join(", "),
         }),
+    }
+}
+
+/// List every Maintenance that could cover a `kind` repository: cluster-wide,
+/// or — for a namespaced Repository when the cluster-wide list is Forbidden —
+/// the context namespace only. The `bool` is `true` when that fallback was
+/// taken.
+async fn list_candidates(
+    ctx: &OpsCtx,
+    kind: RepositoryKind,
+) -> Result<(Vec<Maintenance>, bool), OpsError> {
+    let all: Api<Maintenance> = Api::all(ctx.client.clone());
+    let err = match all.list(&ListParams::default()).await {
+        Ok(list) => return Ok((list.items, false)),
+        Err(e) => classify_kube("list", "Maintenance", "maintenances", None, None, e),
+    };
+    match (kind, err) {
+        (RepositoryKind::Repository, OpsError::Forbidden { .. }) => {
+            let ns = ctx.namespace.as_str();
+            let api: Api<Maintenance> = Api::namespaced(ctx.client.clone(), ns);
+            let list = api.list(&ListParams::default()).await.map_err(|e| {
+                classify_kube("list", "Maintenance", "maintenances", Some(ns), None, e)
+            })?;
+            Ok((list.items, true))
+        }
+        (RepositoryKind::Repository | RepositoryKind::ClusterRepository, err) => Err(err),
     }
 }
 

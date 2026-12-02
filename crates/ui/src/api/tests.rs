@@ -349,3 +349,59 @@ fn the_canonical_path_segment_round_trips_through_the_parser() {
         "kebab is canonical; the other spellings are tolerated, not produced"
     );
 }
+
+/// A Maintenance in `maint_ns` targeting `Repository nas`, with an optional
+/// explicit ref namespace.
+fn nas_maintenance(name: &str, maint_ns: &str, ref_ns: Option<&str>) -> kopiur_api::Maintenance {
+    let mut repository = serde_json::json!({ "kind": "Repository", "name": "nas" });
+    if let Some(ns) = ref_ns {
+        repository["namespace"] = ns.into();
+    }
+    serde_json::from_value(serde_json::json!({
+        "apiVersion": "kopiur.home-operations.com/v1alpha1",
+        "kind": "Maintenance",
+        "metadata": { "name": name, "namespace": maint_ns },
+        "spec": {
+            "repository": repository,
+            "schedule": { "quick": { "cron": "0 * * * *" }, "full": { "cron": "0 4 * * 0" } },
+            "ownership": { "owner": "kopiur" }
+        }
+    }))
+    .expect("a Maintenance fixture parses")
+}
+
+/// OPS-1 / X-4: a Maintenance in `ops` naming `{Repository, namespace: media,
+/// name: nas}` governs `media/nas`, as the controller already decides.
+#[test]
+fn covering_maintenances_includes_cross_namespace_explicit_ref() {
+    let maintenances = vec![std::sync::Arc::new(nas_maintenance(
+        "ops-nas",
+        "ops",
+        Some("media"),
+    ))];
+    let names = |ns| {
+        covering_maintenances(&maintenances, RepositoryKind::Repository, "nas", Some(ns))
+            .map(|m| m.metadata.name.clone().unwrap_or_default())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names("media"), ["ops-nas"]);
+    assert!(names("ops").is_empty(), "the ref names media, not ops");
+}
+
+/// B-I1: a no-namespace ref in `backup` never covers `media/nas`.
+#[test]
+fn covering_maintenances_excludes_other_namespace_same_name() {
+    let maintenances = vec![
+        std::sync::Arc::new(nas_maintenance("backup-nas", "backup", None)),
+        std::sync::Arc::new(nas_maintenance("media-nas", "media", None)),
+    ];
+    let names: Vec<_> = covering_maintenances(
+        &maintenances,
+        RepositoryKind::Repository,
+        "nas",
+        Some("media"),
+    )
+    .map(|m| m.metadata.name.clone().unwrap_or_default())
+    .collect();
+    assert_eq!(names, ["media-nas"]);
+}

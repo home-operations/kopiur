@@ -284,21 +284,8 @@ fn policy_repository_display(spec: &kopiur_api::SnapshotPolicySpec) -> String {
 /// shows up under every repository it targets.
 fn policy_matches(filter: Option<&RepoFilter>, policy: &SnapshotPolicy) -> bool {
     let Some(f) = filter else { return true };
-    kopiur_api::repository_refs(&policy.spec).any(|rref| {
-        if rref.kind != f.kind || rref.name != f.name {
-            return false;
-        }
-        match f.kind {
-            RepositoryKind::ClusterRepository => true,
-            RepositoryKind::Repository => {
-                let effective = rref
-                    .namespace
-                    .as_deref()
-                    .or(policy.metadata.namespace.as_deref());
-                effective == f.namespace.as_deref()
-            }
-        }
-    })
+    let ns = policy.metadata.namespace.as_deref();
+    kopiur_api::repository_refs(&policy.spec).any(|rref| f.matches_ref(rref, ns))
 }
 
 /// Does a `SnapshotReplication` touch the filtered repository — as its source
@@ -307,17 +294,7 @@ fn policy_matches(filter: Option<&RepoFilter>, policy: &SnapshotPolicy) -> bool 
 fn replication_matches(filter: Option<&RepoFilter>, r: &SnapshotReplication) -> bool {
     let Some(f) = filter else { return true };
     let cr_ns = r.metadata.namespace.as_deref();
-    let ref_matches = |rref: &kopiur_api::common::RepositoryRef| {
-        rref.kind == f.kind
-            && rref.name == f.name
-            && match f.kind {
-                RepositoryKind::ClusterRepository => true,
-                RepositoryKind::Repository => {
-                    rref.namespace.as_deref().or(cr_ns) == f.namespace.as_deref()
-                }
-            }
-    };
-    ref_matches(&r.spec.source_ref) || ref_matches(&r.spec.destination_ref)
+    f.matches_ref(&r.spec.source_ref, cr_ns) || f.matches_ref(&r.spec.destination_ref, cr_ns)
 }
 
 /// Build the snapshot-replication row from a typed object. Pure.
@@ -355,16 +332,7 @@ fn restore_matches(
 ) -> bool {
     let Some(f) = filter else { return true };
     let restore_ns = restore.metadata.namespace.as_deref();
-    let ref_matches = |rref: &kopiur_api::common::RepositoryRef| {
-        rref.kind == f.kind
-            && rref.name == f.name
-            && match f.kind {
-                RepositoryKind::ClusterRepository => true,
-                RepositoryKind::Repository => {
-                    rref.namespace.as_deref().or(restore_ns) == f.namespace.as_deref()
-                }
-            }
-    };
+    let ref_matches = |rref: &kopiur_api::common::RepositoryRef| f.matches_ref(rref, restore_ns);
     if let Some(rref) = restore
         .status
         .as_ref()

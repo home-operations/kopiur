@@ -237,11 +237,9 @@ fn maintenance_failing(
     name: &str,
     namespace: Option<&str>,
 ) -> bool {
-    // `namespace` is not decoration: `covers_repository` resolves an absent ref
-    // namespace against the Maintenance's OWN namespace, so without the guard a
-    // failing compaction in `backup` would colour `media`'s same-named
-    // repository degraded. Shared with the repository detail screen, which had
-    // the guard while this did not.
+    // `namespace` is the repository's own: `covers_repository` resolves the
+    // Maintenance's ref against it exactly as the controller does, so a failing
+    // compaction in `backup` never colours `media`'s same-named repository.
     covering_maintenances(maintenances, kind, name, namespace).any(|m| {
         let status = m.status.as_ref();
         let failing = |track: Option<&kopiur_api::maintenance::RunStatus>| {

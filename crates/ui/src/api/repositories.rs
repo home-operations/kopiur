@@ -324,9 +324,8 @@ fn replications_into(snapshot: &[Arc<SnapshotReplication>], key: &str) -> Vec<Re
 
 /// **Pure.** The `Maintenance` governing this repository, managed or foreign.
 ///
-/// The namespace guard lives in [`covering_maintenances`], shared with the fleet
-/// graph — which did not have it, and coloured a repository degraded because a
-/// same-named one in another namespace had a failing compaction.
+/// Resolved by [`covering_maintenances`], shared with the fleet graph, so the
+/// two never disagree about which Maintenance governs a repository.
 fn covering_maintenance(
     maintenances: &[Arc<Maintenance>],
     kind: RepositoryKind,

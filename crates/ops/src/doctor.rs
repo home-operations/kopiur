@@ -1511,17 +1511,9 @@ fn find_replication_repo<'a>(
     rref: &kopiur_api::common::RepositoryRef,
     cr_namespace: &str,
 ) -> Option<&'a RepoSummary> {
-    repos.iter().find(|s| {
-        s.kind == rref.kind
-            && s.name == rref.name
-            && match rref.kind {
-                RepositoryKind::ClusterRepository => true,
-                RepositoryKind::Repository => {
-                    s.namespace.as_deref()
-                        == Some(rref.namespace.as_deref().unwrap_or(cr_namespace))
-                }
-            }
-    })
+    repos
+        .iter()
+        .find(|s| rref.resolves_to(cr_namespace, s.kind, &s.name, s.namespace.as_deref()))
 }
 
 /// Evaluate every listed `SnapshotReplication`. Pure, so the whole verdict

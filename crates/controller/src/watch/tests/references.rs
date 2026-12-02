@@ -178,3 +178,41 @@ fn cluster_repo_references_secret_requires_explicit_namespace() {
         "kopia-creds"
     ));
 }
+
+/// X-4: the watch adapters are exactly `RepositoryRef::resolves_to` for every
+/// (kind × ref-namespace × consumer-namespace × target) combination.
+#[test]
+fn ref_targets_equal_resolves_to() {
+    for kind in [
+        RepositoryKind::Repository,
+        RepositoryKind::ClusterRepository,
+    ] {
+        for ref_ns in [None, Some("billing"), Some("other")] {
+            let r = rref(kind, "nas", ref_ns);
+            for consumer in [None, Some("billing"), Some("apps")] {
+                for (tns, tname) in [("billing", "nas"), ("apps", "nas"), ("billing", "x")] {
+                    assert_eq!(
+                        ref_targets_repository(&r, consumer, tns, tname),
+                        r.resolves_to(
+                            consumer.unwrap_or_default(),
+                            RepositoryKind::Repository,
+                            tname,
+                            Some(tns)
+                        ),
+                    );
+                }
+                for name in ["nas", "x"] {
+                    assert_eq!(
+                        ref_targets_cluster(&r, name),
+                        r.resolves_to(
+                            consumer.unwrap_or_default(),
+                            RepositoryKind::ClusterRepository,
+                            name,
+                            None
+                        ),
+                    );
+                }
+            }
+        }
+    }
+}

@@ -134,6 +134,8 @@ maintenance nas full run completed at 2026-06-11T12:01:42Z
 
 `--full` selects the full pass, which compacts and reclaims. The default is the quick pass. `--wait` exits 0 on `Succeeded` and 1 on `Failed`.
 
+`--repository` finds the `Maintenance` the same way the operator does, so it searches every namespace. A `Maintenance` in another namespace counts when its `spec.repository.namespace` names the repository's namespace. If your RBAC doesn't allow listing Maintenances cluster-wide, the plugin searches only `-n`, and a not-found error then warns that a `Maintenance` in another namespace may cover the repository.
+
 ## `replication run`
 
 Trigger an out-of-band replication run, for either replication kind.

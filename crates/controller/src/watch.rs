@@ -53,23 +53,22 @@ fn repo_references_secret(
 }
 
 /// Whether a consumer's [`RepositoryRef`] targets the namespaced `Repository`
-/// `(repo_ns, repo_name)`. `consumer_ns` is the referrer's own namespace, used
-/// when the ref omits one. A `ClusterRepository` ref never matches a `Repository`.
+/// `(repo_ns, repo_name)`; `consumer_ns` (the referrer's own) fills an omitted ref
+/// namespace. A thin adapter over [`RepositoryRef::resolves_to`], the one rule.
 pub(crate) fn ref_targets_repository(
     r: &RepositoryRef,
     consumer_ns: Option<&str>,
     repo_ns: &str,
     repo_name: &str,
 ) -> bool {
-    matches!(r.kind, RepositoryKind::Repository)
-        && r.name == repo_name
-        && r.namespace.as_deref().or(consumer_ns) == Some(repo_ns)
+    let owner = consumer_ns.unwrap_or_default();
+    r.resolves_to(owner, RepositoryKind::Repository, repo_name, Some(repo_ns))
 }
 
 /// Whether a consumer's [`RepositoryRef`] targets the `ClusterRepository` `name`
-/// (cluster-scoped: namespace is meaningless and ignored).
+/// (namespace is ignored) — [`RepositoryRef::resolves_to`] again.
 pub(crate) fn ref_targets_cluster(r: &RepositoryRef, name: &str) -> bool {
-    matches!(r.kind, RepositoryKind::ClusterRepository) && r.name == name
+    r.resolves_to("", RepositoryKind::ClusterRepository, name, None)
 }
 
 /// Whether a consumer's [`PolicyRef`] (in `consumer_ns`) targets the namespaced
