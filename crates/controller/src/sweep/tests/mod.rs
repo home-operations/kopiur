@@ -1,4 +1,20 @@
 use super::*;
+
+// Formerly in scope via the flat `sweep.rs`.
+use std::collections::HashSet;
+
+use k8s_openapi::api::batch::v1::Job;
+use k8s_openapi::api::core::v1::ConfigMap;
+use kube::ResourceExt;
+
+use kopiur_api::restore::Restore;
+use kopiur_api::snapshot::{Snapshot, SnapshotPhase};
+use kopiur_mover::bootstrap::RESULT_CONFIGMAP_KEY;
+
+use crate::consts::{
+    MANAGED_BY_LABEL, MANAGED_BY_VALUE, PROJECTED_AT_ANNOTATION, SNAPSHOT_CLEANUP_FINALIZER,
+};
+use crate::jobs::WORK_SPEC_FILE;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{OwnerReference, Time};
 use kube::core::ObjectMeta;
 use std::collections::BTreeMap;
