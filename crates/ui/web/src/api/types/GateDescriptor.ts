@@ -24,8 +24,9 @@ blockedStatus: string,
  */
 reason: string,
 /**
- * How serious the gate is. The same type [`GateHit::severity`] carries, so
- * the registry a gate is *documented* by and the hit it *produces* cannot
+ * How serious the gate is. The same type
+ * [`GateHit::severity`](crate::graph::GateHit::severity) carries, so the
+ * registry a gate is *documented* by and the hit it *produces* cannot
  * describe it differently.
  */
 severity: GateSeverityView, };
