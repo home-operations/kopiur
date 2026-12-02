@@ -197,7 +197,6 @@ impl KopiaClient {
     ///
     /// Callers that genuinely only want stdout keep using `run_ok`; the two
     /// that need to reason about a silent success use this.
-
     pub(super) async fn run_ok_full(
         &self,
         args: &[String],

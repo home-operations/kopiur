@@ -168,7 +168,6 @@ pub struct KopiaClient {
 }
 
 /// The raw outcome of running a kopia subprocess.
-
 struct RawOutput {
     code: Option<i32>,
     stdout: String,
