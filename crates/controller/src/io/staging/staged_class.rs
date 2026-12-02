@@ -222,7 +222,7 @@ pub(super) fn mark_staged_class_inferred(staged: &mut PersistentVolumeClaim, inf
 }
 
 /// `staging` with `storageClassName` set to `class` — the inferred class then flows
-/// through [`build_staged_pvc`] exactly like a user override (other fields kept).
+/// through [`build_staged_pvc`](super::build_staged_pvc) exactly like a user override (other fields kept).
 pub(super) fn with_staged_class(staging: Option<&StagingSpec>, class: String) -> StagingSpec {
     StagingSpec {
         storage_class_name: Some(class),

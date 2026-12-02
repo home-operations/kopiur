@@ -11,7 +11,7 @@ use super::DEFAULT_CLASS_ANNOTATION;
 const COPY_METHOD_DEFAULTED_NOTE: &str = "copyMethod defaulted to Snapshot as of this \
     release; set spec.copyMethod: Direct on the SnapshotPolicy to read the live PVC instead";
 
-/// Message for [`REASON_STACK_MISSING`]: no `VolumeSnapshotClass` API at all — the CSI
+/// Message for [`REASON_STACK_MISSING`](super::REASON_STACK_MISSING): no `VolumeSnapshotClass` API at all — the CSI
 /// external-snapshotter stack (snapshot-controller + CRDs) isn't installed. This is the
 /// failure most likely to hit a user who never set `copyMethod` and has no CSI snapshot
 /// support in their cluster, so it carries the full default-changed explanation.
@@ -43,7 +43,7 @@ pub(super) fn namespaced_install_cannot_stage_message() -> String {
     )
 }
 
-/// Message for [`REASON_SOURCE_NOT_CSI`] when no CSI driver can be found for the source
+/// Message for [`REASON_SOURCE_NOT_CSI`](super::REASON_SOURCE_NOT_CSI) when no CSI driver can be found for the source
 /// PVC: no `storageClassName` (or a missing class) AND a bound PV that is not a CSI volume
 /// (hostPath, local, NFS, …) — the other common "no CSI available" failure a
 /// default-`Snapshot` user can hit blindly.
@@ -55,7 +55,7 @@ pub(super) fn source_not_csi_message(ns: &str, source_name: &str) -> String {
     )
 }
 
-/// Message for [`REASON_SOURCE_NOT_CSI`] when the source PVC is not bound yet, so its
+/// Message for [`REASON_SOURCE_NOT_CSI`](super::REASON_SOURCE_NOT_CSI) when the source PVC is not bound yet, so its
 /// PV (and with it the CSI driver of a statically-provisioned volume) is unknown.
 pub(super) fn source_unbound_message(ns: &str, source_name: &str) -> String {
     format!(
@@ -65,7 +65,7 @@ pub(super) fn source_unbound_message(ns: &str, source_name: &str) -> String {
     )
 }
 
-/// Message for [`REASON_NO_STAGED_CLASS`] under `copyMethod: Clone`: CSI volume cloning
+/// Message for [`REASON_NO_STAGED_CLASS`](super::REASON_NO_STAGED_CLASS) under `copyMethod: Clone`: CSI volume cloning
 /// requires the clone in the source's own StorageClass, and that class can't provision
 /// the driver (absent, missing, or a placeholder).
 pub(super) fn clone_needs_source_class_message(
@@ -80,7 +80,7 @@ pub(super) fn clone_needs_source_class_message(
     )
 }
 
-/// Message for [`REASON_NO_STAGED_CLASS`] when no StorageClass uses the driver.
+/// Message for [`REASON_NO_STAGED_CLASS`](super::REASON_NO_STAGED_CLASS) when no StorageClass uses the driver.
 pub(super) fn no_staged_class_for_driver_message(
     ns: &str,
     source_name: &str,
@@ -94,7 +94,7 @@ pub(super) fn no_staged_class_for_driver_message(
     )
 }
 
-/// Message for [`REASON_NO_STAGED_CLASS`] when several StorageClasses use the driver.
+/// Message for [`REASON_NO_STAGED_CLASS`](super::REASON_NO_STAGED_CLASS) when several StorageClasses use the driver.
 pub(super) fn ambiguous_staged_class_message(
     ns: &str,
     source_name: &str,
@@ -109,7 +109,7 @@ pub(super) fn ambiguous_staged_class_message(
     )
 }
 
-/// Message for [`REASON_SOURCE_NOT_CSI`] when the source PVC itself doesn't exist yet.
+/// Message for [`REASON_SOURCE_NOT_CSI`](super::REASON_SOURCE_NOT_CSI) when the source PVC itself doesn't exist yet.
 /// Not strictly a "no CSI stack" failure, but `copyMethod: Direct` is still a valid
 /// workaround while the PVC is created, so it carries the same pointer.
 pub(super) fn source_pvc_not_found_message(
@@ -123,7 +123,7 @@ pub(super) fn source_pvc_not_found_message(
     )
 }
 
-/// Message for [`REASON_NO_CLASS`] / [`ClassDecision::ExplicitNotFound`]: an explicit
+/// Message for [`REASON_NO_CLASS`](super::REASON_NO_CLASS) / [`ClassDecision::ExplicitNotFound`](super::ClassDecision::ExplicitNotFound): an explicit
 /// `volumeSnapshotClassName` names a class that doesn't exist.
 pub(super) fn explicit_class_not_found_message(name: &str, provisioner: &str) -> String {
     format!(
@@ -132,7 +132,7 @@ pub(super) fn explicit_class_not_found_message(name: &str, provisioner: &str) ->
     )
 }
 
-/// Message for [`REASON_NO_CLASS`] / [`ClassDecision::NoneForDriver`]: the CSI stack is
+/// Message for [`REASON_NO_CLASS`](super::REASON_NO_CLASS) / [`ClassDecision::NoneForDriver`](super::ClassDecision::NoneForDriver): the CSI stack is
 /// installed but no `VolumeSnapshotClass` matches the source's driver.
 pub(super) fn no_class_for_driver_message(driver: &str) -> String {
     format!(

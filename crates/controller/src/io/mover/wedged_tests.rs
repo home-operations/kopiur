@@ -1,8 +1,10 @@
 use super::*;
+use k8s_openapi::api::core::v1::Pod;
 use k8s_openapi::api::core::v1::{
     ContainerState, ContainerStateWaiting, ContainerStatus, PodCondition, PodStatus,
 };
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
+use kube::core::ObjectMeta;
 
 /// A pod created `age_secs` ago whose `mover` container is waiting on `reason`.
 fn waiting_pod(reason: &str, created_unix: i64) -> Pod {

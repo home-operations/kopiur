@@ -1,4 +1,6 @@
 use super::*;
+use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 
 #[test]
 fn cache_pvc_is_rwo_sized_classed_and_owned() {

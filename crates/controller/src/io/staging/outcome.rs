@@ -30,7 +30,7 @@ pub struct StagedSource {
     pub staging_timeout_seconds: i64,
 }
 
-/// What [`resolve_staging`] decided. The reconciler maps this to status/conditions/
+/// What [`resolve_staging`](super::resolve_staging) decided. The reconciler maps this to status/conditions/
 /// events — this module performs **no** status side effects.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StagingOutcome {

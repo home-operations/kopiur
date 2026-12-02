@@ -1,5 +1,8 @@
 use super::*;
+use k8s_openapi::api::batch::v1::Job;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
+use kube::core::ObjectMeta;
 
 const REPO_UID: &str = "repo-uid-1234";
 

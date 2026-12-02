@@ -15,7 +15,7 @@ use crate::error::{Error, Result};
 use crate::io::apply::apply;
 use crate::io::central::{CentralSite, MoverSite};
 
-/// Everything the staged-PVC tail of [`resolve_staging`] shares across the
+/// Everything the staged-PVC tail of [`resolve_staging`](super::resolve_staging) shares across the
 /// group, `Snapshot` and `Clone` paths: where the claim goes, what it is
 /// shaped from, and the deadline budget pinned to status.
 pub(super) struct StageContext<'a> {

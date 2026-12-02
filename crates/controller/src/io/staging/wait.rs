@@ -165,7 +165,7 @@ pub(crate) struct StagedPvcObservation {
     /// idempotent SSA re-applies each reconcile performs.
     pub created_at: Option<chrono::DateTime<chrono::Utc>>,
     /// Whether Kopiur inferred the PVC's StorageClass
-    /// ([`STAGED_CLASS_INFERRED_ANNOTATION`]) — a bind timeout then names the override.
+    /// ([`STAGED_CLASS_INFERRED_ANNOTATION`](super::STAGED_CLASS_INFERRED_ANNOTATION)) — a bind timeout then names the override.
     pub class_inferred: bool,
 }
 
