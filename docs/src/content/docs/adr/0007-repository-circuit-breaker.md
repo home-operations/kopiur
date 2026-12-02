@@ -55,7 +55,7 @@ plus one dead Job per schedule tick per consumer kind".
 ### 1. The probe is ON by default, and its default action is to pause
 
 `spec.health.probe.enabled` now schema-defaults to `true`
-(`crates/api/src/repository.rs::default_health_probe_enabled`): every
+(`crates/api/src/repository/health.rs::default_health_probe_enabled`): every
 `Repository`/`ClusterRepository` re-connects its backend on the probe cadence
 (default `interval: 30m`, min `30s`; `failureThreshold` default `3`) unless
 explicitly opted out with `enabled: false`. A new field,
