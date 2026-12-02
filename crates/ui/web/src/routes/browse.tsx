@@ -423,7 +423,7 @@ function Listing({
     return <LoadingState what={path.length > 0 ? path : "the snapshot root"} rows={6} />;
   }
 
-  const window = pageWindow({
+  const page = pageWindow({
     offset: listing.offset,
     limit: listing.limit,
     shown: listing.entries.length,
@@ -433,15 +433,15 @@ function Listing({
     return (
       <EmptyState
         title={
-          window.total === 0
+          page.total === 0
             ? `${path.length > 0 ? path : "The snapshot root"} is empty`
             : "Nothing on this page"
         }
         icon={FolderX}
       >
-        {window.total === 0
+        {page.total === 0
           ? "This directory was empty (or excluded) when the backup ran."
-          : `This directory holds ${window.total} entries, but this page starts past the last one. Go back to the first page.`}
+          : `This directory holds ${page.total} entries, but this page starts past the last one. Go back to the first page.`}
       </EmptyState>
     );
   }
@@ -451,7 +451,7 @@ function Listing({
       <DirTable namespace={namespace} name={name} listing={listing} scope={scope} />
       <Pager
         label="Directory pages"
-        window={window}
+        page={page}
         pending={pending}
         step={(offset, children) => (
           <Link

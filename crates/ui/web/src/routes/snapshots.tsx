@@ -241,7 +241,7 @@ function Snapshots() {
   const pager = (
     <Pager
       label="Snapshot pages"
-      window={pageWindow({ ...serverWindow, shown: items.length, total })}
+      page={pageWindow({ ...serverWindow, shown: items.length, total })}
       step={(to, children) => (
         <Link
           className="button"

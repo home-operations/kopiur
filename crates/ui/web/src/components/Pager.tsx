@@ -6,7 +6,8 @@ import type { PageWindow } from "../util/pagination";
 export interface PagerProps {
   /** Names the landmark: "Snapshot pages", "Directory pages". */
   label: string;
-  window: PageWindow;
+  /** The slice on screen and its neighbours (named `page`, not `window`, so it never shadows the global). */
+  page: PageWindow;
   /** A request for this listing is in flight: the window line says so. */
   pending?: boolean | undefined;
   /**
@@ -25,12 +26,12 @@ export interface PagerProps {
  * there is more. The line is a polite live region, so a screen-reader user
  * hears where a step landed. A step that does not exist is not drawn.
  */
-export function Pager({ label, window, pending = false, step }: PagerProps) {
-  const { previousOffset, nextOffset } = window;
+export function Pager({ label, page, pending = false, step }: PagerProps) {
+  const { previousOffset, nextOffset } = page;
   return (
     <nav className="pager" aria-label={label}>
       <p className="pager__window" aria-live="polite">
-        {pending ? "Loading…" : `Showing ${window.first}–${window.last} of ${window.total}`}
+        {pending ? "Loading…" : `Showing ${page.first}–${page.last} of ${page.total}`}
       </p>
       <div className="pager__steps">
         {previousOffset !== null

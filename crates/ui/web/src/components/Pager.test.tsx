@@ -12,7 +12,7 @@ describe("Pager", () => {
     render(
       <Pager
         label="Snapshot pages"
-        window={{ first: 21, last: 40, total: 137, previousOffset: 0, nextOffset: 40 }}
+        page={{ first: 21, last: 40, total: 137, previousOffset: 0, nextOffset: 40 }}
         step={step}
       />,
     );
@@ -30,7 +30,7 @@ describe("Pager", () => {
     render(
       <Pager
         label="Directory pages"
-        window={{ first: 1, last: 3, total: 3, previousOffset: null, nextOffset: null }}
+        page={{ first: 1, last: 3, total: 3, previousOffset: null, nextOffset: null }}
         pending
         step={step}
       />,

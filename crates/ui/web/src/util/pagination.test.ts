@@ -4,11 +4,11 @@ import { pageWindow } from "./pagination";
 
 describe("pageWindow", () => {
   it("reads an empty page as 0–0 with no next page", () => {
-    const window = pageWindow({ offset: 0, limit: 20, shown: 0, total: 0 });
-    expect(window.first).toBe(0);
-    expect(window.last).toBe(0);
-    expect(window.nextOffset).toBeNull();
-    expect(window.previousOffset).toBeNull();
+    const page = pageWindow({ offset: 0, limit: 20, shown: 0, total: 0 });
+    expect(page.first).toBe(0);
+    expect(page.last).toBe(0);
+    expect(page.nextOffset).toBeNull();
+    expect(page.previousOffset).toBeNull();
   });
 
   it("reads a past-end offset as 0–0, stepping back by limit from the end", () => {
@@ -35,10 +35,10 @@ describe("pageWindow", () => {
   it("steps by what arrived on a server-clamped page, not by the limit asked for", () => {
     // The browse tree clamps `limit` to MAX_TREE_LIMIT, so stepping by the
     // request could skip entries that were never shown.
-    const window = pageWindow({ offset: 4, limit: 9000, shown: 3, total: 10 });
-    expect(window.nextOffset).toBe(7);
-    expect(window.first).toBe(5);
-    expect(window.last).toBe(7);
+    const page = pageWindow({ offset: 4, limit: 9000, shown: 3, total: 10 });
+    expect(page.nextOffset).toBe(7);
+    expect(page.first).toBe(5);
+    expect(page.last).toBe(7);
   });
 
   it("describes the first page of a directory with more to come", () => {
@@ -79,10 +79,10 @@ describe("pageWindow", () => {
     // Past the end with limit <= 0 and nothing shown: a step of `shown` (0)
     // would make Previous point at `total`, another empty page.
     for (const limit of [0, -1]) {
-      const window = pageWindow({ offset: 60, limit, shown: 0, total: 50 });
-      expect(window.previousOffset).toBe(49);
-      expect(window.first).toBe(0);
-      expect(window.nextOffset).toBeNull();
+      const page = pageWindow({ offset: 60, limit, shown: 0, total: 50 });
+      expect(page.previousOffset).toBe(49);
+      expect(page.first).toBe(0);
+      expect(page.nextOffset).toBeNull();
     }
     expect(pageWindow({ offset: 5, limit: 0, shown: 0, total: 0 }).previousOffset).toBe(0);
   });
