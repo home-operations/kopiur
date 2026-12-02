@@ -247,18 +247,14 @@ pub fn build_projected_secret(
 ) -> Secret {
     let src_ns = src.metadata.namespace.clone().unwrap_or_default();
     let src_name = src.metadata.name.clone().unwrap_or_default();
-    let labels = BTreeMap::from([
+    let labels = super::finalizer::child_labels(&[
         (
-            crate::consts::MANAGED_BY_LABEL.to_string(),
-            crate::consts::MANAGED_BY_VALUE.to_string(),
+            crate::consts::COMPONENT_LABEL,
+            crate::consts::CREDS_COMPONENT,
         ),
         (
-            crate::consts::COMPONENT_LABEL.to_string(),
-            crate::consts::CREDS_COMPONENT.to_string(),
-        ),
-        (
-            crate::consts::CREDS_SCOPE_LABEL.to_string(),
-            crate::consts::CREDS_SCOPE_CR.to_string(),
+            crate::consts::CREDS_SCOPE_LABEL,
+            crate::consts::CREDS_SCOPE_CR,
         ),
     ]);
     let annotations = BTreeMap::from([

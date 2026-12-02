@@ -299,16 +299,7 @@ fn build_tls_secret(name: &str, namespace: &str, ca: &Ca, leaf: &Leaf) -> Secret
         WEBHOOK_CERT_NOT_AFTER_ANNOTATION.to_string(),
         leaf.not_after_unix.to_string(),
     )]);
-    let labels = BTreeMap::from([
-        (
-            "app.kubernetes.io/managed-by".to_string(),
-            "kopiur".to_string(),
-        ),
-        (
-            "app.kubernetes.io/component".to_string(),
-            "webhook".to_string(),
-        ),
-    ]);
+    let labels = crate::io::child_labels(&[(crate::consts::COMPONENT_LABEL, "webhook")]);
     Secret {
         metadata: ObjectMeta {
             name: Some(name.to_string()),

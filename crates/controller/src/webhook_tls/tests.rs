@@ -177,6 +177,20 @@ fn build_tls_secret_is_a_well_formed_tls_secret() {
             .map(String::as_str),
         Some(leaf.not_after_unix.to_string().as_str())
     );
+    // Built via `child_labels`: the managed-by marker plus the webhook component.
+    assert_eq!(
+        s.metadata.labels.expect("labels"),
+        std::collections::BTreeMap::from([
+            (
+                "app.kubernetes.io/managed-by".to_string(),
+                "kopiur".to_string()
+            ),
+            (
+                "app.kubernetes.io/component".to_string(),
+                "webhook".to_string()
+            ),
+        ])
+    );
 }
 
 #[test]

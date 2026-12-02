@@ -203,16 +203,7 @@ pub async fn legacy_bootstrap_cleared(
 
 /// Labels marking the per-namespace mover RBAC objects as kopiur-managed.
 fn mover_managed_labels() -> BTreeMap<String, String> {
-    BTreeMap::from([
-        (
-            "app.kubernetes.io/managed-by".to_string(),
-            "kopiur".to_string(),
-        ),
-        (
-            "app.kubernetes.io/component".to_string(),
-            "mover".to_string(),
-        ),
-    ])
+    super::finalizer::child_labels(&[(crate::consts::COMPONENT_LABEL, "mover")])
 }
 
 /// Build the least-privilege mover `ServiceAccount` for namespace `ns`. Pure (no
