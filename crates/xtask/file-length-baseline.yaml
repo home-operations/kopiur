@@ -39,7 +39,7 @@ files:
   crates/controller/src/adoption.rs: 521
   crates/controller/src/cache.rs: 598
   crates/controller/src/cache_sweep.rs: 795
-  crates/controller/src/catalog.rs: 2089
+  crates/controller/src/catalog.rs: 2085
   crates/controller/src/cluster_repository.rs: 542
   crates/controller/src/config.rs: 1123
   crates/controller/src/consts.rs: 951
@@ -88,9 +88,9 @@ files:
   crates/mover/src/bootstrap.rs: 1333
   crates/mover/src/error.rs: 599
   crates/mover/src/jobs.rs: 986
-  crates/mover/src/main.rs: 4665
-  crates/mover/src/replicate.rs: 793
-  crates/mover/src/status.rs: 1165
+  crates/mover/src/main.rs: 4657
+  crates/mover/src/replicate.rs: 782
+  crates/mover/src/status.rs: 1162
   crates/mover/src/stream.rs: 756
   crates/mover/src/workspec/mod.rs: 2906
   crates/ops/src/browse/resolve.rs: 680
