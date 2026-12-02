@@ -300,14 +300,14 @@ allow:
       manual-run block when it already reads `Running` for this exact request.
 
   # --- CLI ------------------------------------------------------------------
-  - file: crates/ops/src/doctor.rs
+  - file: crates/ops/src/doctor/failures.rs
     snippet: "s.status.as_ref().and_then(|st| st.phase.as_ref()) == Some(&SnapshotPhase::Failed)"
     reason: >-
       `check_recent_failures` is DEFINED as the terminally-`Failed` window.
       `is_terminal()` is the wrong set here — `Succeeded`, `Unchanged` and
       `Discovered` are terminal too — and a phase added later must not join a
       "recent failures" report by inheriting an `else`.
-  - file: crates/ops/src/doctor.rs
+  - file: crates/ops/src/doctor/failures.rs
     snippet: "r.status.as_ref().and_then(|st| st.phase.as_ref()) == Some(&RestorePhase::Failed)"
     reason: >-
       The `Restore` half of the same `check_recent_failures` window, same
@@ -328,7 +328,7 @@ allow:
   # else" is the correct answer — a canonical phase added later is by definition
   # not an unparseable string. That is the same contract
   # `SnapshotPhase::is_unknown` states, and the two `matches!` probes in
-  # `doctor.rs` were converted to it in this PR.
+  # `doctor/stuck.rs` were converted to it in this PR.
   #
   # These four are NOT converted, because each binds the payload it exists to
   # report — `p` for `PhaseLabel::label()`, `raw` for the log field — so a

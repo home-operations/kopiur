@@ -1,5 +1,21 @@
 use super::*;
 
+use std::collections::BTreeSet;
+
+use chrono::{DateTime, Utc};
+use k8s_openapi::api::events::v1::Event;
+use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
+use kopiur_api::common::PhaseLabel;
+use kopiur_api::gates::{GateScope, GateSeverity};
+use kopiur_api::{
+    ClusterRepository, Repository, Restore, RestorePhase, Snapshot, SnapshotPhase, SnapshotPolicy,
+    SnapshotSchedule,
+};
+use kube::core::CustomResourceExt as KubeCustomResourceExt;
+
+use crate::ctx::{OpsCtx, Scope};
+
 fn report(outcomes: Vec<Outcome>) -> DoctorReport {
     DoctorReport {
         checks: outcomes
