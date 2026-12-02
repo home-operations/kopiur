@@ -181,7 +181,9 @@ async fn maintenance_run_repository_lists_all_namespaces_with_namespaced_fallbac
         ])
     });
     let found = resolve(&run_ctx(client), &target).await.expect("found");
-    assert_eq!(found.name_any(), "ops-nas");
+    assert_eq!(found.maintenance.name_any(), "ops-nas");
+    assert_eq!(found.search, CandidateSearch::AllNamespaces);
+    assert_eq!(found.search.incomplete_warning(), None);
     assert_eq!(log.lock().unwrap().len(), 1);
 
     // Cluster-wide list Forbidden: fall back to `-n media`.
@@ -192,7 +194,22 @@ async fn maintenance_run_repository_lists_all_namespaces_with_namespaced_fallbac
         other => panic!("unexpected request to {other}"),
     });
     let found = resolve(&run_ctx(client), &target).await.expect("fallback");
-    assert_eq!(found.name_any(), "local");
+    assert_eq!(found.maintenance.name_any(), "local");
+    // A single local match is NOT certain: the search could not see other
+    // namespaces, so the caller is handed a warning to show before the run.
+    assert_eq!(
+        found.search,
+        CandidateSearch::NamespaceOnly {
+            namespace: "media".into(),
+            covering: "Repository/nas".into(),
+        }
+    );
+    let warning = found.search.incomplete_warning().expect("warns");
+    assert!(
+        warning.contains("only namespace media was searched"),
+        "{warning}"
+    );
+    assert!(warning.contains("Repository/nas"), "{warning}");
     let seen = log.lock().unwrap().clone();
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert!(seen[0].starts_with(&format!("GET {ALL}")), "{seen:?}");
