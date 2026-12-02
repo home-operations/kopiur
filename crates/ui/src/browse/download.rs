@@ -40,20 +40,18 @@
 
 use std::future::Future;
 use std::io;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::body::Body;
-use tokio::io::AsyncWrite;
 use tokio_util::io::ReaderStream;
 
 use kopiur_kopia::{ObjectId, SessionCmd};
 use kopiur_ops::browse::session::ExecSession;
 use kopiur_ops::error::OpsError;
 
+use crate::browse::limited::{LimitedSink, Overrun};
 use crate::browse::session_pool::ExecPermit;
 use crate::metrics::{DownloadIncomplete, UiMetrics};
 
@@ -325,7 +323,7 @@ where
 
 // --- the sink ---------------------------------------------------------------
 
-/// An [`AsyncWrite`] that accepts exactly `expected` bytes and refuses the
+/// An [`AsyncWrite`](tokio::io::AsyncWrite) that accepts exactly `expected` bytes and refuses the
 /// first one past it.
 ///
 /// **Overrun** is the failure it exists to catch: kopia produced more than the
@@ -338,77 +336,31 @@ where
 /// caller compares. A *stall* is not the sink's either: it is
 /// [`under_watchdog`]'s, reading the same count through
 /// [`ExactSink::progress`].
-pub struct ExactSink<W> {
-    inner: W,
-    expected: u64,
-    /// Published as well as stored, so the watchdog can observe progress while
-    /// the copy holds `&mut self`.
-    written: Arc<AtomicU64>,
-    overran: bool,
+pub type ExactSink<W> = LimitedSink<W, Exact>;
+
+/// The [`Overrun`] policy of [`ExactSink`]: the `download-overrun` IO error,
+/// worded for the log line it ends up in.
+pub struct Exact;
+
+impl Overrun for Exact {
+    fn error(expected: u64) -> io::Error {
+        io::Error::other(format!(
+            "download-overrun: kopia produced more than the {expected} bytes the snapshot \
+             records for this file, so the copy was stopped"
+        ))
+    }
 }
 
 impl<W> ExactSink<W> {
     /// Wrap `inner`, accepting at most `expected` bytes.
     pub fn new(inner: W, expected: u64) -> Self {
-        Self {
-            inner,
-            expected,
-            written: Arc::new(AtomicU64::new(0)),
-            overran: false,
-        }
-    }
-
-    /// A handle on the running byte count, for [`under_watchdog`].
-    pub fn progress(&self) -> Arc<AtomicU64> {
-        self.written.clone()
-    }
-
-    /// Bytes accepted so far. Compared against the promised size once the copy
-    /// ends, which is the only place a short read can be seen.
-    pub fn written(&self) -> u64 {
-        self.written.load(Ordering::Relaxed)
+        Self::limited(inner, expected)
     }
 
     /// Whether a write was refused for exceeding the promised size.
     pub fn overran(&self) -> bool {
-        self.overran
+        self.refused()
     }
-}
-
-impl<W: AsyncWrite + Unpin> AsyncWrite for ExactSink<W> {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        if self.written().saturating_add(buf.len() as u64) > self.expected {
-            self.overran = true;
-            return Poll::Ready(Err(overrun_error(self.expected)));
-        }
-        match Pin::new(&mut self.inner).poll_write(cx, buf) {
-            Poll::Ready(Ok(n)) => {
-                self.written.fetch_add(n as u64, Ordering::Relaxed);
-                Poll::Ready(Ok(n))
-            }
-            other => other,
-        }
-    }
-
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.inner).poll_flush(cx)
-    }
-
-    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.inner).poll_shutdown(cx)
-    }
-}
-
-/// The `download-overrun` IO error, worded for the log line it ends up in.
-fn overrun_error(expected: u64) -> io::Error {
-    io::Error::other(format!(
-        "download-overrun: kopia produced more than the {expected} bytes the snapshot records \
-         for this file, so the copy was stopped"
-    ))
 }
 
 #[cfg(test)]

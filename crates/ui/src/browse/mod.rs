@@ -33,6 +33,7 @@
 //! writes it.
 
 pub mod download;
+pub mod limited;
 pub mod session_pool;
 
 use std::time::Duration;
@@ -753,72 +754,28 @@ impl SnapshotAccess for CappedAccess {
 /// Unlike [`download::ExactSink`], which enforces a size the snapshot promised,
 /// this enforces a size the *operator* chose: it is a memory bound on buffering
 /// untrusted kopia output, not a correctness check on a transfer.
-pub struct CappedSink<W> {
-    inner: W,
-    cap: u64,
-    written: u64,
-    exceeded: bool,
+pub type CappedSink<W> = limited::LimitedSink<W, Capped>;
+
+/// The [`limited::Overrun`] policy of [`CappedSink`]: name the knob.
+pub struct Capped;
+
+impl limited::Overrun for Capped {
+    fn error(cap: u64) -> std::io::Error {
+        std::io::Error::other(format!(
+            "the kopia output exceeded KOPIUR_UI_MAX_MANIFEST_BYTES ({cap} bytes)"
+        ))
+    }
 }
 
 impl<W> CappedSink<W> {
     /// Wrap `inner`, accepting at most `cap` bytes.
     pub fn new(inner: W, cap: u64) -> Self {
-        Self {
-            inner,
-            cap,
-            written: 0,
-            exceeded: false,
-        }
+        Self::limited(inner, cap)
     }
 
     /// Whether a write was refused for exceeding the cap.
     pub fn exceeded(&self) -> bool {
-        self.exceeded
-    }
-
-    /// Bytes accepted so far.
-    pub fn written(&self) -> u64 {
-        self.written
-    }
-
-    /// Unwrap the buffer that was written into.
-    pub fn into_inner(self) -> W {
-        self.inner
-    }
-}
-
-impl<W: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for CappedSink<W> {
-    fn poll_write(
-        mut self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-        buf: &[u8],
-    ) -> std::task::Poll<std::io::Result<usize>> {
-        if self.written.saturating_add(buf.len() as u64) > self.cap {
-            self.exceeded = true;
-            return std::task::Poll::Ready(Err(std::io::Error::other(format!(
-                "the kopia output exceeded KOPIUR_UI_MAX_MANIFEST_BYTES ({} bytes)",
-                self.cap
-            ))));
-        }
-        let result = std::pin::Pin::new(&mut self.inner).poll_write(cx, buf);
-        if let std::task::Poll::Ready(Ok(n)) = &result {
-            self.written += *n as u64;
-        }
-        result
-    }
-
-    fn poll_flush(
-        mut self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<std::io::Result<()>> {
-        std::pin::Pin::new(&mut self.inner).poll_flush(cx)
-    }
-
-    fn poll_shutdown(
-        mut self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<std::io::Result<()>> {
-        std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
+        self.refused()
     }
 }
 
