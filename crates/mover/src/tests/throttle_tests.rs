@@ -155,12 +155,14 @@ async fn writer_operations_connect_read_write_through_the_generic_arm() {
     }
 }
 
-/// Every source file of the mover BINARY — `main.rs` plus the `flow` modules
-/// its operation handlers live in — for the source-level ratchet below.
-/// `include_str!` is relative to this file, so `../<path>` is exactly the
-/// module whose flows are being policed. `binary_sources_lists_every_flow_file`
-/// fails when a new flow file is added without being listed here, so the
-/// ratchet cannot be dodged by putting a connect in a new module.
+/// Every source file of the mover BINARY — `main.rs` plus every module it
+/// declares (today only `flow`, where the operation handlers live) — for the
+/// source-level ratchet below. `include_str!` is relative to this file, so
+/// `../<path>` is exactly the module whose flows are being policed.
+/// `binary_sources_lists_every_flow_file` fails when a new file is added to any
+/// module `main.rs` declares (or a new `src/<x>.rs` module is declared) without
+/// being listed here, so the ratchet cannot be dodged by putting a connect in a
+/// new module.
 const BINARY_SOURCES: &[(&str, &str)] = &[
     ("flow.rs", include_str!("../flow.rs")),
     ("flow/bootstrap.rs", include_str!("../flow/bootstrap.rs")),
@@ -298,12 +300,38 @@ fn connect_funnel_is_the_only_way_flows_connect() {
     );
 }
 
-/// [`BINARY_SOURCES`] must list every `.rs` file under `src/flow/`, so the
-/// connect ratchet above scans every module a flow can live in.
-#[test]
-fn binary_sources_lists_every_flow_file() {
+/// The non-test modules `main.rs` declares (`mod x;` / `pub(crate) mod x;`), in
+/// source order. A `#[cfg(test)]` declaration is skipped: test code is not a
+/// flow, and its own fixtures would otherwise trip the ratchet.
+fn binary_module_decls(main_rs: &str) -> Vec<String> {
+    let mut decls = Vec::new();
+    let mut prev = "";
+    for line in main_rs.lines().map(str::trim) {
+        if line.is_empty() {
+            continue;
+        }
+        let decl = line
+            .strip_prefix("pub(crate) ")
+            .or_else(|| line.strip_prefix("pub "))
+            .unwrap_or(line)
+            .strip_prefix("mod ")
+            .and_then(|rest| rest.strip_suffix(';'));
+        if let Some(name) = decl
+            && prev != "#[cfg(test)]"
+        {
+            decls.push(name.to_string());
+        }
+        prev = line;
+    }
+    decls
+}
+
+/// Every `.rs` file of the mover binary on disk: `main.rs`, plus, for each
+/// module `main.rs` declares, its `src/<x>.rs` and everything under `src/<x>/`,
+/// as paths relative to `src/`.
+fn binary_source_files_on_disk(src: &std::path::Path, main_rs: &str) -> Vec<String> {
     fn walk(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<String>) {
-        for entry in std::fs::read_dir(dir).expect("read src/flow") {
+        for entry in std::fs::read_dir(dir).expect("read a binary module dir") {
             let path = entry.expect("dir entry").path();
             if path.is_dir() {
                 walk(&path, root, out);
@@ -313,19 +341,50 @@ fn binary_sources_lists_every_flow_file() {
             }
         }
     }
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut on_disk = Vec::new();
-    walk(&src.join("flow"), &src, &mut on_disk);
+    let mut on_disk = vec!["main.rs".to_string()];
+    for module in binary_module_decls(main_rs) {
+        let file = src.join(format!("{module}.rs"));
+        if file.is_file() {
+            on_disk.push(format!("{module}.rs"));
+        }
+        let dir = src.join(&module);
+        if dir.is_dir() {
+            walk(&dir, src, &mut on_disk);
+        }
+    }
     on_disk.sort();
+    on_disk
+}
+
+#[test]
+fn binary_module_decls_skips_test_only_modules() {
+    let main_rs = "mod flow;\npub(crate) mod extra;\n\n#[cfg(test)]\nmod tests;\n";
+    assert_eq!(binary_module_decls(main_rs), ["flow", "extra"]);
+}
+
+/// [`BINARY_SOURCES`] must list every `.rs` file of every module `main.rs`
+/// declares (not just `src/flow/`), so the connect ratchet above scans every
+/// module a flow can live in — a connect in a new `src/<x>.rs` the binary
+/// declares cannot dodge it either.
+#[test]
+fn binary_sources_lists_every_flow_file() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let main_rs = include_str!("../main.rs");
+    let decls = binary_module_decls(main_rs);
+    assert!(
+        decls.iter().any(|m| m == "flow"),
+        "the main.rs module scan found no `mod flow;` — the parser is broken: {decls:?}"
+    );
+    let on_disk = binary_source_files_on_disk(&src, main_rs);
     let mut listed: Vec<String> = BINARY_SOURCES
         .iter()
         .map(|(path, _)| path.to_string())
-        .filter(|path| path.starts_with("flow/"))
         .collect();
     listed.sort();
     assert_eq!(
         listed, on_disk,
-        "BINARY_SOURCES must list every file under src/flow/ so the connect ratchet scans it"
+        "BINARY_SOURCES must list every source file of every module main.rs declares \
+         (and main.rs itself) so the connect ratchet scans it"
     );
 }
 
