@@ -138,18 +138,18 @@ preload() {
     && echo "   preloaded $img" || echo "   warn: could not preload $img (will pull in-cluster)"
 }
 # pgsty fork, tag + digest pinned: upstream MinIO withdrew Docker Hub (404) and
-# then quay.io (401). Lockstep with crates/e2e/src/consts.rs MINIO_IMAGE / MC_IMAGE.
+# then quay.io (401). Lockstep with crates/e2e/src/consts/minio.rs MINIO_IMAGE / MC_IMAGE.
 preload docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
 preload docker.io/pgsty/mc:RELEASE.2026-09-13T00-00-00Z@sha256:aa5cc1401b3e1ab482d215d5717e9e69b4f14970a3656f330ed20a549fe19020
-# Backend servers for the SFTP/WebDAV e2e (mirror crates/e2e/src/consts.rs).
+# Backend servers for the SFTP/WebDAV e2e (mirror crates/e2e/src/consts/backends.rs).
 # atmoz/sftp:debian (OpenSSH 9.x) — NOT :alpine (OpenSSH 10.2 hangs kopia's go-ssh).
 preload atmoz/sftp:debian
 preload bytemark/webdav:2.4
 # HTTP header-echo receiver for the httpRequest-hook headers e2e (#290, mirror
-# crates/e2e/src/consts.rs HTTP_ECHO_IMAGE). Preloaded so the http-echo Deployment
+# crates/e2e/src/consts/backends.rs HTTP_ECHO_IMAGE). Preloaded so the http-echo Deployment
 # doesn't miss its 180s readiness window on GitHub runners pulling in-cluster.
 preload mendhak/http-https-echo:37
-# Userspace NFS-Ganesha (digest-pinned; mirror crates/e2e/src/consts.rs NFS_IMAGE).
+# Userspace NFS-Ganesha (digest-pinned; mirror crates/e2e/src/consts/backends.rs NFS_IMAGE).
 # Preloading avoids an in-cluster pull that previously made the nfs Deployment miss
 # its 180s readiness window on GitHub runners.
 preload janeczku/nfs-ganesha@sha256:17fe1813fd20d9fdfa497a26c8a2e39dd49748cd39dbb0559df7627d9bcf4c53
@@ -166,7 +166,7 @@ docker exec "$NODE" sh -c '
   set -e
   # Pin every NFS mount on the node to NFSv4.0. The kubelet mounts inline nfs
   # volumes with the RUNNER kernel NFS client, which negotiates the highest minor
-  # version. The e2e server (crates/e2e/src/consts.rs NFS_IMAGE, Ganesha 2.3.2)
+  # version. The e2e server (crates/e2e/src/consts/backends.rs NFS_IMAGE, Ganesha 2.3.2)
   # mishandles v4.1+ against newer kernels (ubuntu-26.04 runners, 7.x): READDIR
   # and GETATTR on the export root return "Remote I/O error", so the NFS repo
   # never bootstraps. v4.0 works on every kernel. That Ganesha does not know
@@ -179,7 +179,7 @@ docker exec "$NODE" sh -c '
   # filesystem repo PVC at backend.path AND runs kopia --path=backend.path, so the
   # PVC ROOT is the kopia repo — a subdir under one shared PVC gives no isolation.
   # Each scenario binds its own PVC over one of these dirs. KEEP IN LOCKSTEP with
-  # crates/e2e/src/consts.rs::REPO_SUBPATHS.
+  # crates/e2e/src/consts/volumes.rs::REPO_SUBPATHS.
   for s in stream stream-fail moverdefaults scc-shadow recmeta nsdel-orphan nsdel-delete pin pinrestore populator populator2 popempty popempty2 readonly kstatus verify vfydeep vfyinh vfygate vfycache repl-src repl-dst repl-s3-src repl-run-src repl-run-dst projgate hooks gfs errh colocation colocation-off colocation-missing copymethod copymethod-csi copymethod-explicit copymethod-detach idxhealth epochparams epochparams-default staging-recover staging-timeout staging-override staging-mismatch massdel-cascade massdel-breaker massdel-prune massdel-single massdel-nooverlap massdel-throttle massdel-outage massdel-cap2 massdel-heldprune massdel-cache adopt-prune adopt-ignore adopt-quiet polcasc-retain polcasc-delete polcasc-simul recrestore partial waitanchor waitref multipvc-fanout multipvc-group vfyfanout populator-fanout unchanged-dedup unchanged-default srepl-src srepl-dst srepl-coex-src srepl-coex-dst srepl-sel-src srepl-sel-dst srepl-susp-src srepl-susp-dst srepl-run-src srepl-run-dst mrepo-a mrepo-b mrepo-ret-a mrepo-ret-b mrepo-down-a mrepo-down-b mrepo-rest-a mrepo-rest-b seed-primary seed-mirror seed-blob seed-mig-src seed-mig-dst seed-empty-src seed-empty-dst conc-cap conc-counted conc-restore conc-uncapped conc-env-a conc-env-b conc-replace ui ui-cluster privroot cachebudget cachegrow pwkey central central-refuse central-cache central-sweep cachescrub cachereset; do
     mkdir -p "/kopiur-e2e/repos/$s"
   done
@@ -205,7 +205,7 @@ docker exec "$NODE" sh -c '
   chmod 0555 /kopiur-e2e/ro-repo
 '
 # Tiny helper image for hook workloads / sentinel reader pods (mirror
-# crates/e2e/src/consts.rs::BUSYBOX_IMAGE). Preloaded HERE (not minio-preload)
+# crates/e2e/src/consts/backends.rs::BUSYBOX_IMAGE). Preloaded HERE (not minio-preload)
 # because Filesystem-only shards skip the backend preload. Best-effort: pods
 # fall back to an in-cluster pull (IfNotPresent) if this fails.
 BUSYBOX="busybox@sha256:9532d8c39891ca2ecde4d30d7710e01fb739c87a8b9299685c63704296b16028"
