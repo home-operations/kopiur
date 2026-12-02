@@ -45,10 +45,6 @@ files:
   crates/controller/src/consts.rs: 951
   crates/controller/src/controllers.rs: 944
   crates/controller/src/health.rs: 1780
-  crates/controller/src/io/cached.rs: 530
-  crates/controller/src/io/group_staging.rs: 920
-  crates/controller/src/io/mover.rs: 2671
-  crates/controller/src/io/staging.rs: 2139
   crates/controller/src/leader.rs: 821
   crates/controller/src/maintenance/mod.rs: 1335
   crates/controller/src/metrics.rs: 2376
