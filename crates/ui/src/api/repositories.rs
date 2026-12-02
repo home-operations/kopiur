@@ -19,12 +19,11 @@ use kopiur_api::cluster_repository::AllowedNamespaces;
 use kopiur_api::common::{RepositoryKind, RepositoryMode, repo_key};
 use kopiur_api::expand::label_selector_string;
 use kopiur_api::gates::GateScope;
-use kopiur_api::repository::CatalogCoverage;
+use kopiur_api::repository::{AnyRepository, CatalogCoverage};
 use kopiur_api::{
-    ClusterRepository, Maintenance, Repository, RepositoryPhase, RepositoryReplication,
-    SnapshotPolicy, SnapshotReplication, SnapshotSchedule,
+    ClusterRepository, Maintenance, Repository, RepositoryReplication, SnapshotPolicy,
+    SnapshotReplication, SnapshotSchedule,
 };
-use kopiur_ui_model::graph::GateHit;
 use kopiur_ui_model::views::{
     AdmittedNamespacesView, CatalogCoverageView, CatalogView, HealthProbeView, PolicyRef,
     ReplicationKind, ReplicationRef, RepositoryDetail, RepositorySummary, ScheduleRow, SeedView,
@@ -52,26 +51,6 @@ pub fn router() -> Router<AppState> {
         .route("/repositories/{kind}/{name}", get(detail))
 }
 
-/// The fields of a repository the two CRDs share, gathered so one projection can
-/// serve both without a trait.
-struct RepoFacts<'a> {
-    kind: RepositoryKind,
-    name: String,
-    namespace: Option<String>,
-    phase: Option<&'a RepositoryPhase>,
-    backend: Option<String>,
-    mode: RepositoryMode,
-    server_configured: bool,
-    suspended: bool,
-    snapshot_count: Option<i64>,
-    total_size_bytes: Option<i64>,
-    index_blob_count: Option<i64>,
-    last_observed_at: Option<String>,
-    server_endpoint: Option<String>,
-    admits: Option<AdmittedNamespacesView>,
-    failing_since: Option<String>,
-}
-
 /// **Pure.** `spec.mode` as the string every other kopiur front end prints.
 ///
 /// An exhaustive `match` rather than `format!("{mode:?}")`, producing the same
@@ -96,92 +75,56 @@ fn mode_label(mode: RepositoryMode) -> String {
     .to_string()
 }
 
-/// **Pure.** The shared projection.
+/// **Pure.** One repository of either kind as a table row.
 ///
-/// `kind` and `kind_path` are both derived from the one [`RepositoryKind`] on
-/// [`RepoFacts`], never written out side by side: the display kind and the URL
-/// segment differ in case and punctuation, and a row whose link disagreed with
-/// its own label is exactly the mismatch `RepositoryKindPath` exists to end.
-fn summary_from(facts: &RepoFacts<'_>, gates: &[GateHit]) -> RepositorySummary {
+/// Every shared fact is read through [`AnyRepository`]; the one kind-only fact,
+/// a ClusterRepository's `admits`, is matched here. `kind` and `kind_path` are
+/// both derived from the one [`RepositoryKind`], never written out side by
+/// side: the display kind and the URL segment differ in case and punctuation,
+/// and a row whose link disagreed with its own label is exactly the mismatch
+/// `RepositoryKindPath` exists to end.
+pub fn view_any_repository(repo: AnyRepository<'_>) -> RepositorySummary {
+    let conditions = repo.conditions();
+    let stats = repo.storage_stats();
+    let gates = gate_hits(conditions, GateScope::covers_repository);
+    let phase = repo.phase();
+    let kind = repo.kind();
     RepositorySummary {
-        kind: facts.kind.kind_str().to_string(),
-        kind_path: RepositoryKindPath::from_kind(facts.kind)
-            .as_path()
-            .to_string(),
-        name: facts.name.clone(),
-        namespace: facts.namespace.clone(),
-        phase: facts.phase.map(repo_phase_view),
-        health: repository_health(facts.phase, facts.suspended, gates),
-        backend: facts.backend.clone(),
-        mode: mode_label(facts.mode),
-        server_backed: facts.server_configured,
-        suspended: facts.suspended,
-        snapshot_count: facts.snapshot_count,
-        total_size_bytes: facts.total_size_bytes,
-        index_blob_count: facts.index_blob_count,
-        last_observed_at: facts.last_observed_at.clone(),
-        server_endpoint: facts.server_endpoint.clone(),
-        admits: facts.admits.clone(),
-        failing_since: facts.failing_since.clone(),
+        kind: kind.kind_str().to_string(),
+        kind_path: RepositoryKindPath::from_kind(kind).as_path().to_string(),
+        name: repo.name().to_string(),
+        namespace: repo.namespace().map(str::to_string),
+        phase: phase.map(repo_phase_view),
+        health: repository_health(phase, repo.suspend(), &gates),
+        backend: Some(
+            repo.backend_status()
+                .unwrap_or_else(|| repo.spec_backend().kind_str())
+                .to_string(),
+        ),
+        mode: mode_label(repo.mode()),
+        server_backed: repo.server_configured(),
+        suspended: repo.suspend(),
+        snapshot_count: stats.and_then(|s| s.snapshot_count),
+        total_size_bytes: stats.and_then(|s| s.total_size_bytes),
+        index_blob_count: stats.and_then(|s| s.index_blob_count),
+        last_observed_at: stats.and_then(|s| s.last_observed_at.clone()),
+        server_endpoint: repo.server_status().and_then(|s| s.endpoint.clone()),
+        admits: match repo {
+            AnyRepository::Namespaced(_) => None,
+            AnyRepository::Cluster(c) => Some(admits(&c.spec.allowed_namespaces)),
+        },
+        failing_since: failing_since(conditions),
     }
 }
 
 /// **Pure.** One namespaced `Repository` as a table row.
 pub fn view_repository(repo: &Repository) -> RepositorySummary {
-    let status = repo.status.as_ref();
-    let conditions = status.map(|s| s.conditions.as_slice()).unwrap_or_default();
-    let stats = status.and_then(|s| s.storage_stats.as_ref());
-    let facts = RepoFacts {
-        kind: RepositoryKind::Repository,
-        name: repo.metadata.name.clone().unwrap_or_default(),
-        namespace: repo.metadata.namespace.clone(),
-        phase: status.and_then(|s| s.phase.as_ref()),
-        backend: status
-            .and_then(|s| s.backend.clone())
-            .or_else(|| Some(repo.spec.backend.kind_str().to_string())),
-        mode: repo.spec.mode,
-        server_configured: repo.spec.server.is_some(),
-        suspended: repo.spec.suspend,
-        snapshot_count: stats.and_then(|s| s.snapshot_count),
-        total_size_bytes: stats.and_then(|s| s.total_size_bytes),
-        index_blob_count: stats.and_then(|s| s.index_blob_count),
-        last_observed_at: stats.and_then(|s| s.last_observed_at.clone()),
-        server_endpoint: status
-            .and_then(|s| s.server.as_ref())
-            .and_then(|s| s.endpoint.clone()),
-        admits: None,
-        failing_since: failing_since(conditions),
-    };
-    summary_from(&facts, &gate_hits(conditions, GateScope::covers_repository))
+    view_any_repository(repo.into())
 }
 
 /// **Pure.** One `ClusterRepository` as a table row.
 pub fn view_cluster_repository(repo: &ClusterRepository) -> RepositorySummary {
-    let status = repo.status.as_ref();
-    let conditions = status.map(|s| s.conditions.as_slice()).unwrap_or_default();
-    let stats = status.and_then(|s| s.storage_stats.as_ref());
-    let facts = RepoFacts {
-        kind: RepositoryKind::ClusterRepository,
-        name: repo.metadata.name.clone().unwrap_or_default(),
-        namespace: None,
-        phase: status.and_then(|s| s.phase.as_ref()),
-        backend: status
-            .and_then(|s| s.backend.clone())
-            .or_else(|| Some(repo.spec.backend.kind_str().to_string())),
-        mode: repo.spec.mode,
-        server_configured: repo.spec.server.is_some(),
-        suspended: repo.spec.suspend,
-        snapshot_count: stats.and_then(|s| s.snapshot_count),
-        total_size_bytes: stats.and_then(|s| s.total_size_bytes),
-        index_blob_count: stats.and_then(|s| s.index_blob_count),
-        last_observed_at: stats.and_then(|s| s.last_observed_at.clone()),
-        server_endpoint: status
-            .and_then(|s| s.server.as_ref())
-            .and_then(|s| s.endpoint.clone()),
-        admits: Some(admits(&repo.spec.allowed_namespaces)),
-        failing_since: failing_since(conditions),
-    };
-    summary_from(&facts, &gate_hits(conditions, GateScope::covers_repository))
+    view_any_repository(repo.into())
 }
 
 /// **Pure.** Which namespaces the spec admits — exact, unlike the status
@@ -393,72 +336,25 @@ async fn detail(
     let client = client_for(&app, &id)?;
     let namespace = q.namespace.as_deref();
 
-    let (summary, key, identity_cluster, catalog, health, server, seed, conditions, repo_ns) =
-        match kind {
-            RepositoryKindPath::Repository => {
-                let ns = namespace.ok_or_else(missing_namespace)?;
-                let repo = app
-                    .source
-                    .get::<Repository>(&id, &client, Some(ns), &name)
-                    .await?
-                    .ok_or_else(|| not_found("Repository", Some(ns), &name))?;
-                let status = repo.status.clone();
-                (
-                    view_repository(&repo),
-                    format!("Repository/{ns}/{name}"),
-                    repo.spec
-                        .identity_defaults
-                        .as_ref()
-                        .and_then(|d| d.cluster.clone()),
-                    status
-                        .as_ref()
-                        .and_then(|s| s.catalog.as_ref())
-                        .map(catalog_view),
-                    status
-                        .as_ref()
-                        .and_then(|s| s.health.as_ref())
-                        .map(health_view),
-                    status
-                        .as_ref()
-                        .and_then(|s| s.server.as_ref())
-                        .map(server_view),
-                    status.as_ref().and_then(|s| s.seed.as_ref()).map(seed_view),
-                    status.map(|s| s.conditions).unwrap_or_default(),
-                    Some(ns.to_string()),
-                )
-            }
-            RepositoryKindPath::ClusterRepository => {
-                let repo = app
-                    .source
-                    .get::<ClusterRepository>(&id, &client, None, &name)
-                    .await?
-                    .ok_or_else(|| not_found("ClusterRepository", None, &name))?;
-                let status = repo.status.clone();
-                (
-                    view_cluster_repository(&repo),
-                    format!("ClusterRepository/{name}"),
-                    repo.spec
-                        .identity_defaults
-                        .as_ref()
-                        .and_then(|d| d.cluster.clone()),
-                    status
-                        .as_ref()
-                        .and_then(|s| s.catalog.as_ref())
-                        .map(catalog_view),
-                    status
-                        .as_ref()
-                        .and_then(|s| s.health.as_ref())
-                        .map(health_view),
-                    status
-                        .as_ref()
-                        .and_then(|s| s.server.as_ref())
-                        .map(server_view),
-                    status.as_ref().and_then(|s| s.seed.as_ref()).map(seed_view),
-                    status.map(|s| s.conditions).unwrap_or_default(),
-                    None,
-                )
-            }
-        };
+    let parts = match kind {
+        RepositoryKindPath::Repository => {
+            let ns = namespace.ok_or_else(missing_namespace)?;
+            let repo = app
+                .source
+                .get::<Repository>(&id, &client, Some(ns), &name)
+                .await?
+                .ok_or_else(|| not_found("Repository", Some(ns), &name))?;
+            DetailParts::of(AnyRepository::from(&*repo))
+        }
+        RepositoryKindPath::ClusterRepository => {
+            let repo = app
+                .source
+                .get::<ClusterRepository>(&id, &client, None, &name)
+                .await?
+                .ok_or_else(|| not_found("ClusterRepository", None, &name))?;
+            DetailParts::of(AnyRepository::from(&*repo))
+        }
+    };
 
     // The referents are read cluster-wide: a policy in another namespace can
     // legitimately write into a `ClusterRepository`, and a caller who may not
@@ -481,18 +377,19 @@ async fn detail(
         .list::<SnapshotSchedule>(&id, &client, None)
         .await?;
 
-    let sessions = load_sessions(&app, client, kind.kind(), repo_ns.as_deref(), &name).await?;
+    let sessions =
+        load_sessions(&app, client, kind.kind(), parts.repo_ns.as_deref(), &name).await?;
 
     Ok(Json(view_detail(
-        summary,
-        &key,
+        parts.summary,
+        &parts.key,
         kind.kind(),
-        identity_cluster,
-        catalog,
-        health,
-        server,
-        seed,
-        &conditions,
+        parts.identity_cluster,
+        parts.catalog,
+        parts.health,
+        parts.server,
+        parts.seed,
+        &parts.conditions,
         &policies,
         &snapshot_replications,
         &repository_replications,
@@ -500,6 +397,37 @@ async fn detail(
         &schedules,
         sessions,
     )))
+}
+
+/// The per-repository half of the detail screen, read off either kind.
+struct DetailParts {
+    summary: RepositorySummary,
+    /// The repository's [`repo_key`](kopiur_api::common::repo_key).
+    key: String,
+    identity_cluster: Option<String>,
+    catalog: Option<CatalogView>,
+    health: Option<HealthProbeView>,
+    server: Option<ServerView>,
+    seed: Option<SeedView>,
+    conditions: Vec<k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition>,
+    repo_ns: Option<String>,
+}
+
+impl DetailParts {
+    /// **Pure.** Project one fetched repository.
+    fn of(repo: AnyRepository<'_>) -> Self {
+        Self {
+            summary: view_any_repository(repo),
+            key: repo.key(),
+            identity_cluster: repo.identity_cluster().map(str::to_string),
+            catalog: repo.catalog().map(catalog_view),
+            health: repo.health().map(health_view),
+            server: repo.server_status().map(server_view),
+            seed: repo.seed().map(seed_view),
+            conditions: repo.conditions().to_vec(),
+            repo_ns: repo.namespace().map(str::to_string),
+        }
+    }
 }
 
 /// Look for a warm browse session against this repository, under the caller's

@@ -34,6 +34,7 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
 use kopiur_api::common::{PhaseLabel, RepositoryKind};
 use kopiur_api::creds::mover_creds_secret_refs;
 use kopiur_api::gates::{GateScope, GateSeverity, STRUCTURAL_GATES, StructuralGate};
+use kopiur_api::repository::AnyRepository;
 use kopiur_api::{
     ClusterRepository, Repository, Restore, RestorePhase, Snapshot, SnapshotPhase, SnapshotPolicy,
     SnapshotSchedule,
@@ -1051,67 +1052,26 @@ fn ready_message(conditions: &[Condition]) -> Option<String> {
         .map(|c| c.message.clone())
 }
 
-/// Summarize a namespaced `Repository`. Pure (so the gate arm of
-/// [`check_repos_ready`] is unit-testable from a JSON fixture).
-fn summarize_repository(r: &Repository) -> RepoSummary {
-    let conditions = r
-        .status
-        .as_ref()
-        .map(|s| s.conditions.clone())
-        .unwrap_or_default();
+/// Summarize a `Repository` or `ClusterRepository` (anything that converts
+/// into an [`AnyRepository`]). Pure (so the gate arm of [`check_repos_ready`]
+/// is unit-testable from a JSON fixture).
+fn summarize_repository<'a>(r: impl Into<AnyRepository<'a>>) -> RepoSummary {
+    let r = r.into();
+    let conditions = r.conditions().to_vec();
     RepoSummary {
-        kind: RepositoryKind::Repository,
+        kind: r.kind(),
         name: r.name_any(),
-        namespace: r.metadata.namespace.clone(),
-        phase: r
-            .status
-            .as_ref()
-            .and_then(|s| s.phase.as_ref())
-            .map(|p| p.label().to_string()),
+        namespace: r.namespace().map(str::to_string),
+        phase: r.phase().map(|p| p.label().to_string()),
         ready_message: ready_message(&conditions),
         conditions,
-        backend: r.spec.backend.clone(),
-        encryption: r.spec.encryption.clone(),
+        backend: r.spec_backend().clone(),
+        encryption: r.encryption().clone(),
         connect: ConnectRecord {
-            generation: r.metadata.generation,
-            observed_generation: r.status.as_ref().and_then(|s| s.observed_generation),
-            resolved_credential_version: r
-                .status
-                .as_ref()
-                .and_then(|s| s.resolved_credential_version.clone()),
-            suspended: r.spec.suspend,
-        },
-    }
-}
-
-/// Summarize a cluster-scoped `ClusterRepository`. Pure.
-fn summarize_cluster_repository(r: &ClusterRepository) -> RepoSummary {
-    let conditions = r
-        .status
-        .as_ref()
-        .map(|s| s.conditions.clone())
-        .unwrap_or_default();
-    RepoSummary {
-        kind: RepositoryKind::ClusterRepository,
-        name: r.name_any(),
-        namespace: None,
-        phase: r
-            .status
-            .as_ref()
-            .and_then(|s| s.phase.as_ref())
-            .map(|p| p.label().to_string()),
-        ready_message: ready_message(&conditions),
-        conditions,
-        backend: r.spec.backend.clone(),
-        encryption: r.spec.encryption.clone(),
-        connect: ConnectRecord {
-            generation: r.metadata.generation,
-            observed_generation: r.status.as_ref().and_then(|s| s.observed_generation),
-            resolved_credential_version: r
-                .status
-                .as_ref()
-                .and_then(|s| s.resolved_credential_version.clone()),
-            suspended: r.spec.suspend,
+            generation: r.meta().generation,
+            observed_generation: r.observed_generation(),
+            resolved_credential_version: r.resolved_credential_version().map(str::to_string),
+            suspended: r.suspend(),
         },
     }
 }
@@ -1129,7 +1089,7 @@ pub async fn list_repos(ctx: &OpsCtx) -> Result<Vec<RepoSummary>, Outcome> {
     };
     let api: Api<ClusterRepository> = Api::all(ctx.client.clone());
     match api.list(&ListParams::default()).await {
-        Ok(listed) => repos.extend(listed.items.iter().map(summarize_cluster_repository)),
+        Ok(listed) => repos.extend(listed.items.iter().map(summarize_repository)),
         Err(e) => return Err(degraded_for("list", "clusterrepositories", None, &e)),
     }
     Ok(repos)

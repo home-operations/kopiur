@@ -9,7 +9,7 @@
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
 use kopiur_api::common::{PhaseLabel, RepositoryKind, repo_key};
 use kopiur_api::consts::{MAINTENANCE_CONFIGURED_CONDITION, READY_CONDITION, STALLED_CONDITION};
-use kopiur_api::repository::CatalogCoverage;
+use kopiur_api::repository::{AnyRepository, CatalogCoverage};
 use kopiur_api::{
     ClusterRepository, Repository, Restore, RestorePhase, Snapshot, SnapshotPhase, SnapshotPolicy,
     SnapshotReplication, SnapshotReplicationRunStats, SnapshotSchedule,
@@ -364,23 +364,13 @@ fn restore_matches(
     false
 }
 
-/// Build the repository row from a typed object's pieces. Pure.
-#[allow(clippy::too_many_arguments)]
-fn repo_row(
-    kind: &'static str,
-    name: String,
-    namespace: Option<String>,
-    phase: Option<String>,
-    backend: Option<String>,
-    mode: String,
-    suspended: bool,
-    conditions: &[Condition],
-    cluster: Option<String>,
-    foreign_snapshots: Option<i64>,
-    discovered: Option<i64>,
-    coverage: Option<CatalogCoverage>,
-) -> RepoRow {
-    let phase = phase.unwrap_or_else(|| EMPTY_CELL.into());
+/// Build the repository row for either kind. Pure.
+fn repo_row(repo: AnyRepository<'_>) -> RepoRow {
+    let conditions = repo.conditions();
+    let phase = repo
+        .phase()
+        .map(|p| p.label().to_string())
+        .unwrap_or_else(|| EMPTY_CELL.into());
     let maintenance = condition(conditions, MAINTENANCE_CONFIGURED_CONDITION)
         .map(|c| {
             if c.status == "True" {
@@ -396,19 +386,22 @@ fn repo_row(
             .filter(|c| c.status != "True")
             .map(|c| c.message.clone()),
     };
+    let catalog = repo.catalog();
     RepoRow {
-        kind: kind.to_string(),
-        name,
-        namespace,
+        kind: repo.kind().kind_str().to_string(),
+        name: repo.name_any(),
+        namespace: repo.namespace().map(str::to_string),
         phase,
-        backend: backend.unwrap_or_else(|| EMPTY_CELL.into()),
-        mode,
-        suspended,
+        backend: repo
+            .backend_status()
+            .map_or_else(|| EMPTY_CELL.into(), str::to_string),
+        mode: format!("{:?}", repo.mode()),
+        suspended: repo.suspend(),
         maintenance,
-        cluster,
-        foreign_snapshots,
-        discovered,
-        coverage,
+        cluster: repo.identity_cluster().map(str::to_string),
+        foreign_snapshots: catalog.and_then(|c| c.foreign_snapshot_count),
+        discovered: catalog.and_then(|c| c.discovered_backup_count),
+        coverage: catalog.and_then(|c| c.coverage.clone()),
         problem,
     }
 }
@@ -493,77 +486,12 @@ pub fn build_report(inputs: &StatusInputs, repo_filter: Option<&RepoFilter>) -> 
     let mut report = StatusReport::default();
 
     // Repositories (namespaced) + ClusterRepositories (always cluster-scoped).
-    for repo in &inputs.repositories {
-        if !repo_matches(
-            repo_filter,
-            RepositoryKind::Repository,
-            &repo.name_any(),
-            repo.metadata.namespace.as_deref(),
-        ) {
-            continue;
+    let repos = inputs.repositories.iter().map(AnyRepository::from);
+    let cluster = inputs.cluster_repositories.iter().map(AnyRepository::from);
+    for repo in repos.chain(cluster) {
+        if repo_matches(repo_filter, repo.kind(), &repo.name_any(), repo.namespace()) {
+            report.repositories.push(repo_row(repo));
         }
-        let status = repo.status.as_ref();
-        report.repositories.push(repo_row(
-            "Repository",
-            repo.name_any(),
-            repo.metadata.namespace.clone(),
-            status
-                .and_then(|s| s.phase.as_ref())
-                .map(|p| p.label().to_string()),
-            status.and_then(|s| s.backend.clone()),
-            format!("{:?}", repo.spec.mode),
-            repo.spec.suspend,
-            status.map(|s| s.conditions.as_slice()).unwrap_or_default(),
-            repo.spec
-                .identity_defaults
-                .as_ref()
-                .and_then(|d| d.cluster.clone()),
-            status
-                .and_then(|s| s.catalog.as_ref())
-                .and_then(|c| c.foreign_snapshot_count),
-            status
-                .and_then(|s| s.catalog.as_ref())
-                .and_then(|c| c.discovered_backup_count),
-            status
-                .and_then(|s| s.catalog.as_ref())
-                .and_then(|c| c.coverage.clone()),
-        ));
-    }
-    for repo in &inputs.cluster_repositories {
-        if !repo_matches(
-            repo_filter,
-            RepositoryKind::ClusterRepository,
-            &repo.name_any(),
-            None,
-        ) {
-            continue;
-        }
-        let status = repo.status.as_ref();
-        report.repositories.push(repo_row(
-            "ClusterRepository",
-            repo.name_any(),
-            None,
-            status
-                .and_then(|s| s.phase.as_ref())
-                .map(|p| p.label().to_string()),
-            status.and_then(|s| s.backend.clone()),
-            format!("{:?}", repo.spec.mode),
-            repo.spec.suspend,
-            status.map(|s| s.conditions.as_slice()).unwrap_or_default(),
-            repo.spec
-                .identity_defaults
-                .as_ref()
-                .and_then(|d| d.cluster.clone()),
-            status
-                .and_then(|s| s.catalog.as_ref())
-                .and_then(|c| c.foreign_snapshot_count),
-            status
-                .and_then(|s| s.catalog.as_ref())
-                .and_then(|c| c.discovered_backup_count),
-            status
-                .and_then(|s| s.catalog.as_ref())
-                .and_then(|c| c.coverage.clone()),
-        ));
     }
 
     // Policies + their schedules.

@@ -30,6 +30,7 @@ use kopiur_api::cluster_repository::AllowedNamespaces;
 use kopiur_api::common::{RepositoryKind, RepositoryRef, repo_key};
 use kopiur_api::expand::label_selector_string;
 use kopiur_api::gates::GateScope;
+use kopiur_api::repository::AnyRepository;
 use kopiur_api::seed::seed_repository_ref;
 use kopiur_api::snapshot_policy::repository_refs;
 use kopiur_api::{
@@ -85,12 +86,8 @@ pub fn build(inputs: &GraphInputs) -> RepositoryGraph {
     let mut nodes: BTreeMap<String, GraphNode> = BTreeMap::new();
     let mut edges: Vec<GraphEdge> = Vec::new();
 
-    for repo in inputs.repositories {
+    for repo in any_repositories(inputs) {
         let node = repository_node(repo, inputs.maintenances);
-        nodes.insert(node.id.clone(), node);
-    }
-    for repo in inputs.cluster_repositories {
-        let node = cluster_repository_node(repo, inputs.maintenances);
         nodes.insert(node.id.clone(), node);
     }
     for policy in inputs.policies {
@@ -104,28 +101,12 @@ pub fn build(inputs: &GraphInputs) -> RepositoryGraph {
     for policy in inputs.policies {
         policy_membership_edges(policy, &mut nodes, &mut edges);
     }
-    for repo in inputs.repositories {
+    for repo in any_repositories(inputs) {
         seed_edge(
-            repo.spec.seed.as_ref().and_then(seed_repository_ref),
-            repo.metadata.namespace.as_deref().unwrap_or_default(),
-            &repository_id(repo),
-            repo.status
-                .as_ref()
-                .and_then(|s| s.seed.as_ref())
-                .is_some_and(|s| s.seeded_at.is_some()),
-            &mut nodes,
-            &mut edges,
-        );
-    }
-    for repo in inputs.cluster_repositories {
-        seed_edge(
-            repo.spec.seed.as_ref().and_then(seed_repository_ref),
-            "",
-            &cluster_repository_id(repo),
-            repo.status
-                .as_ref()
-                .and_then(|s| s.seed.as_ref())
-                .is_some_and(|s| s.seeded_at.is_some()),
+            repo.spec_seed().and_then(seed_repository_ref),
+            repo.namespace().unwrap_or_default(),
+            &repo.key(),
+            repo.seed().is_some_and(|s| s.seeded_at.is_some()),
             &mut nodes,
             &mut edges,
         );
@@ -200,21 +181,18 @@ fn replication_edge_health(
     }
 }
 
-/// The node id of a namespaced repository — its [`repo_key`].
-fn repository_id(repo: &Repository) -> String {
-    format!(
-        "Repository/{}/{}",
-        repo.metadata.namespace.as_deref().unwrap_or_default(),
-        repo.metadata.name.as_deref().unwrap_or_default()
-    )
-}
-
-/// The node id of a cluster repository.
-fn cluster_repository_id(repo: &ClusterRepository) -> String {
-    format!(
-        "ClusterRepository/{}",
-        repo.metadata.name.as_deref().unwrap_or_default()
-    )
+/// Every repository of either kind, namespaced first. A node's id is the
+/// repository's [`AnyRepository::key`] — its [`repo_key`].
+fn any_repositories<'a>(inputs: &GraphInputs<'a>) -> impl Iterator<Item = AnyRepository<'a>> {
+    let repos = inputs
+        .repositories
+        .iter()
+        .map(|r| AnyRepository::from(&**r));
+    let cluster = inputs
+        .cluster_repositories
+        .iter()
+        .map(|r| AnyRepository::from(&**r));
+    repos.chain(cluster)
 }
 
 /// The node id of a policy.
@@ -259,73 +237,39 @@ fn with_maintenance(health: Health, failing: bool) -> Health {
     }
 }
 
-/// The graph node for one namespaced repository.
-fn repository_node(repo: &Repository, maintenances: &[Arc<Maintenance>]) -> GraphNode {
-    let name = repo.metadata.name.clone().unwrap_or_default();
-    let namespace = repo.metadata.namespace.clone();
-    let status = repo.status.as_ref();
-    let gates = gate_hits(
-        status.map(|s| s.conditions.as_slice()).unwrap_or_default(),
-        GateScope::covers_repository,
-    );
+/// The graph node for one repository of either kind.
+fn repository_node(repo: AnyRepository<'_>, maintenances: &[Arc<Maintenance>]) -> GraphNode {
+    let name = repo.name().to_string();
+    let namespace = repo.namespace();
+    let gates = gate_hits(repo.conditions(), GateScope::covers_repository);
     let health = with_maintenance(
-        repository_health(
-            status.and_then(|s| s.phase.as_ref()),
-            repo.spec.suspend,
-            &gates,
-        ),
-        maintenance_failing(
-            maintenances,
-            RepositoryKind::Repository,
-            &name,
-            namespace.as_deref(),
-        ),
+        repository_health(repo.phase(), repo.suspend(), &gates),
+        // A cluster repository has no namespace of its own, and its
+        // `Maintenance` is placed wherever the operator was told to put it.
+        maintenance_failing(maintenances, repo.kind(), &name, namespace),
     );
+    let (kind, label, allows_all_namespaces) = match repo {
+        AnyRepository::Namespaced(_) => (
+            NodeKind::Repository,
+            format!("{}/{name}", namespace.unwrap_or_default()),
+            false,
+        ),
+        AnyRepository::Cluster(c) => (
+            NodeKind::ClusterRepository,
+            name.clone(),
+            allows_all(&c.spec.allowed_namespaces),
+        ),
+    };
     GraphNode {
-        id: repository_id(repo),
-        kind: NodeKind::Repository,
-        label: format!("{}/{name}", namespace.as_deref().unwrap_or_default()),
+        id: repo.key(),
+        kind,
+        label,
         name,
-        namespace,
+        namespace: namespace.map(str::to_string),
         health,
         missing: false,
-        allows_all_namespaces: false,
-        backend_kind: Some(repo.spec.backend.kind_str().to_string()),
-        gates,
-    }
-}
-
-/// The graph node for one cluster repository.
-fn cluster_repository_node(
-    repo: &ClusterRepository,
-    maintenances: &[Arc<Maintenance>],
-) -> GraphNode {
-    let name = repo.metadata.name.clone().unwrap_or_default();
-    let status = repo.status.as_ref();
-    let gates = gate_hits(
-        status.map(|s| s.conditions.as_slice()).unwrap_or_default(),
-        GateScope::covers_repository,
-    );
-    let health = with_maintenance(
-        repository_health(
-            status.and_then(|s| s.phase.as_ref()),
-            repo.spec.suspend,
-            &gates,
-        ),
-        // A cluster repository has no namespace of its own, and its `Maintenance`
-        // is placed wherever the operator was told to put it.
-        maintenance_failing(maintenances, RepositoryKind::ClusterRepository, &name, None),
-    );
-    GraphNode {
-        id: cluster_repository_id(repo),
-        kind: NodeKind::ClusterRepository,
-        label: name.clone(),
-        name,
-        namespace: None,
-        health,
-        missing: false,
-        allows_all_namespaces: allows_all(&repo.spec.allowed_namespaces),
-        backend_kind: Some(repo.spec.backend.kind_str().to_string()),
+        allows_all_namespaces,
+        backend_kind: Some(repo.spec_backend().kind_str().to_string()),
         gates,
     }
 }
@@ -474,7 +418,7 @@ fn allowed_namespace_edges(
     nodes: &mut BTreeMap<String, GraphNode>,
     edges: &mut Vec<GraphEdge>,
 ) {
-    let from = cluster_repository_id(repo);
+    let from = AnyRepository::from(repo).key();
     let cr_name = repo.metadata.name.clone().unwrap_or_default();
     match &repo.spec.allowed_namespaces {
         AllowedNamespaces::List(names) => {

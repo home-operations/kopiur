@@ -13,6 +13,8 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
 use kube::CustomResource;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+mod any;
+pub use any::AnyRepository;
 
 /// A kopia repository owned by one namespace, referenced by `SnapshotPolicy`s and `Restore`s.
 #[derive(CustomResource, Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
@@ -30,18 +32,16 @@ use serde::{Deserialize, Serialize};
     printcolumn = r#"{"name":"IndexBlobs","type":"integer","jsonPath":".status.storageStats.indexBlobCount","priority":1}"#,
     printcolumn = r#"{"name":"Age","type":"date","jsonPath":".metadata.creationTimestamp"}"#
 )]
-// §7/§15: create-time-immutability transition rules in the CRD schema (apiserver +
-// CI), complementing the webhook checks. The `create.*` rules only bite when `create`
-// is present on both sides. `encryption` (the password Secret reference) is deliberately
-// NOT locked: kopia fixes only the resolved password value in the repo format, never the
-// Secret name/key, and the reference is not a reliable proxy (a rename with identical
-// content must not be rejected — that broke GitOps). See `validate::diff_immutable_repo_fields`.
-// Each leaf is `has()`-guarded: CEL field access on an absent optional key raises a
-// "no such key" error (which fails the WHOLE rule → 422 on *every* update, blocking
-// the controller's finalizer/status writes), so we compare presence first and only
-// dereference when set — the common `create: {enabled: true}` case (no splitter/
-// hash/encryption/ecc) must reconcile, not wedge. Mirrors the webhook's None-vs-Some
-// semantics in `validate::diff_immutable_repo_fields`.
+// §7/§15: create-time-immutability transition rules in the CRD schema (apiserver + CI),
+// complementing the webhook checks. The `create.*` rules only bite when `create` is present on both
+// sides. `encryption` (the password Secret reference) is deliberately NOT locked: kopia fixes only
+// the resolved password value in the repo format, never the Secret name/key, and the reference is
+// not a reliable proxy (a rename with identical content must not be rejected — that broke GitOps).
+// Each leaf is `has()`-guarded: CEL field access on an absent optional key raises a "no such key"
+// error (which fails the WHOLE rule → 422 on *every* update, blocking the controller's
+// finalizer/status writes), so we compare presence first and only dereference when set — the common
+// `create: {enabled: true}` case (no splitter/hash/encryption/ecc) must reconcile, not wedge.
+// Mirrors the webhook's None-vs-Some semantics in `validate::diff_immutable_repo_fields`.
 #[schemars(extend("x-kubernetes-validations" = [
     {"rule": "!has(self.create) || !has(oldSelf.create) || (has(self.create.splitter) == has(oldSelf.create.splitter) && (!has(self.create.splitter) || self.create.splitter == oldSelf.create.splitter))", "message": "create.splitter is immutable after creation"},
     {"rule": "!has(self.create) || !has(oldSelf.create) || (has(self.create.hash) == has(oldSelf.create.hash) && (!has(self.create.hash) || self.create.hash == oldSelf.create.hash))", "message": "create.hash is immutable after creation"},

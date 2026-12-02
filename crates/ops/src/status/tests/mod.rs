@@ -224,42 +224,14 @@ fn the_discovered_count_comes_off_the_catalog_status_of_either_kind() {
     }))
     .expect("repository fixture");
 
-    // The accessor chain `build_report` uses, per kind.
-    let ns_discovered = repo
-        .status
-        .as_ref()
-        .and_then(|s| s.catalog.as_ref())
-        .and_then(|c| c.discovered_backup_count);
-    let cluster_discovered = cluster_repo
-        .status
-        .as_ref()
-        .and_then(|s| s.catalog.as_ref())
-        .and_then(|c| c.discovered_backup_count);
-    let unscanned_discovered = unscanned
-        .status
-        .as_ref()
-        .and_then(|s| s.catalog.as_ref())
-        .and_then(|c| c.discovered_backup_count);
+    // The row `build_report` renders, per kind.
+    let ns_discovered = repo_row(AnyRepository::from(&repo)).discovered;
+    let cluster_discovered = repo_row(AnyRepository::from(&cluster_repo)).discovered;
+    let unscanned_discovered = repo_row(AnyRepository::from(&unscanned)).discovered;
     assert_eq!(ns_discovered, Some(4));
     // A scanned-but-empty repository reports `0`, distinct from never-scanned.
     assert_eq!(cluster_discovered, Some(0));
     assert_eq!(unscanned_discovered, None);
-
-    let row = repo_row(
-        "Repository",
-        "nas".into(),
-        Some("media".into()),
-        Some("Ready".into()),
-        Some("Filesystem".into()),
-        "ReadWrite".into(),
-        false,
-        &[],
-        None,
-        None,
-        ns_discovered,
-        None,
-    );
-    assert_eq!(row.discovered, Some(4));
 }
 
 #[test]

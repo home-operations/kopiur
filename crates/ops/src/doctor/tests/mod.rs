@@ -268,7 +268,7 @@ fn s3_cluster_repo(password_ns: Option<&str>, auth_ns: Option<&str>) -> RepoSumm
         "status": ready_status(),
     }))
     .expect("cluster repository fixture");
-    summarize_cluster_repository(&repo)
+    summarize_repository(&repo)
 }
 
 /// A namespaced S3 `Repository` in `media`, Ready on a recorded connect.
