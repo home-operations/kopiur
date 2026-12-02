@@ -5172,7 +5172,9 @@ async fn run_restore_mover(
                 RestoreDestination::Pvc(_) => None,
                 RestoreDestination::Stream(t) => Some(kopiur_mover::workspec::StreamExecSpec {
                     namespace: namespace.to_string(),
-                    pod_selector: io::label_selector_to_string(&t.workload_exec.pod_selector),
+                    pod_selector: kopiur_api::expand::label_selector_string(
+                        &t.workload_exec.pod_selector,
+                    ),
                     container: t.workload_exec.container.clone(),
                     command: t.workload_exec.command.clone(),
                     file_name: t.file_name.clone(),

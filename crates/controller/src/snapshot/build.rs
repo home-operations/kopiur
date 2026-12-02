@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use kopiur_api::common::ResolvedIdentity as ApiResolvedIdentity;
-use kopiur_api::{Origin, Snapshot, SnapshotPolicy};
+use kopiur_api::{Origin, Snapshot, SnapshotPolicy, expand::label_selector_string};
 use kopiur_mover::workspec::{
     MoverOptions, MoverWorkSpec, Operation, RepositoryConnect, ResolvedIdentity as MoverIdentity,
     SnapshotAnchor, SnapshotOp, TargetRef,
@@ -74,7 +74,7 @@ pub(super) fn build_backup_run(
                 .source_path_override
                 .clone()
                 .unwrap_or_else(|| kopiur_api::stream_source_path(stream));
-            let selector = io::label_selector_to_string(&stream.workload_exec.pod_selector);
+            let selector = label_selector_string(&stream.workload_exec.pod_selector);
             (
                 path,
                 None,

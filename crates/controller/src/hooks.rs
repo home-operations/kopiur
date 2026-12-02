@@ -208,7 +208,7 @@ async fn run_workload_exec(
         pod_selector,
         container,
     } = &hook.selector;
-    let query = io::label_selector_to_string(pod_selector);
+    let query = kopiur_api::expand::label_selector_string(pod_selector);
     if query.is_empty() {
         return Ok(Err(
             "the hook podSelector is empty. Fix: set matchLabels or matchExpressions that \

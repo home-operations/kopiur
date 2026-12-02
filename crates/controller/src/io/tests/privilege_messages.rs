@@ -193,8 +193,11 @@ fn mover_defaults_privilege_reads_both_contexts() {
 }
 
 #[test]
-fn label_selector_to_string_covers_labels_and_expressions() {
+fn label_selector_string_covers_labels_and_expressions() {
+    // The controller renders every pod/PVC selector query through the one api
+    // fn (the `io::label_selector_to_string` copy is gone, WI-14).
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::{LabelSelector, LabelSelectorRequirement};
+    use kopiur_api::expand::label_selector_string;
 
     // matchLabels render as comma-joined key=value (BTreeMap → deterministic order).
     let mut match_labels = BTreeMap::new();
@@ -226,10 +229,10 @@ fn label_selector_to_string_covers_labels_and_expressions() {
         ]),
     };
     assert_eq!(
-        label_selector_to_string(&sel),
+        label_selector_string(&sel),
         "app=postgres,tier=db,role in (primary,replica),!canary,env notin (dev),managed"
     );
 
     // An empty selector renders to "" (the resolver treats this as a config error).
-    assert_eq!(label_selector_to_string(&LabelSelector::default()), "");
+    assert_eq!(label_selector_string(&LabelSelector::default()), "");
 }

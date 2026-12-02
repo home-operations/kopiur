@@ -9,7 +9,7 @@ use k8s_openapi::api::core::v1::{
 };
 use k8s_openapi::api::rbac::v1::{RoleBinding, RoleRef, Subject};
 use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, LabelSelector, OwnerReference};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, OwnerReference};
 use kube::api::{DeleteParams, ListParams, PostParams};
 use kube::core::ObjectMeta;
 use kube::{Api, ResourceExt};
@@ -992,40 +992,6 @@ pub fn privileged_mover_message(
     )
 }
 
-/// Render a k8s [`LabelSelector`] as a kube list-query string
-/// (`k1=v1,k2=v2,key in (a,b),!key`). kube 3.1 has no built-in `LabelSelector` →
-/// query conversion, so this fills the gap for [`resolve_inherited_security_context`].
-/// Pure + unit-tested. An empty selector renders to `""` (matches everything — the
-/// caller treats a `matchNothing` selector as a config error before calling).
-pub fn label_selector_to_string(sel: &LabelSelector) -> String {
-    use k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelectorRequirement;
-    let mut terms: Vec<String> = Vec::new();
-    if let Some(labels) = &sel.match_labels {
-        for (k, v) in labels {
-            terms.push(format!("{k}={v}"));
-        }
-    }
-    if let Some(exprs) = &sel.match_expressions {
-        for LabelSelectorRequirement {
-            key,
-            operator,
-            values,
-        } in exprs
-        {
-            let vals = values.clone().unwrap_or_default().join(",");
-            match operator.as_str() {
-                "In" => terms.push(format!("{key} in ({vals})")),
-                "NotIn" => terms.push(format!("{key} notin ({vals})")),
-                "Exists" => terms.push(key.clone()),
-                "DoesNotExist" => terms.push(format!("!{key}")),
-                // Unknown operator: skip (the webhook/schema constrain the set).
-                _ => {}
-            }
-        }
-    }
-    terms.join(",")
-}
-
 /// A (container, pod) security-context pair.
 ///
 /// Both are `Option` and **either may be `None`** — including both, for a recipe with no
@@ -1197,7 +1163,7 @@ pub async fn resolve_inherited_security_context(
     ns: &str,
     selector: &PodSelector,
 ) -> Result<InheritSource> {
-    let query = label_selector_to_string(&selector.pod_selector);
+    let query = kopiur_api::expand::label_selector_string(&selector.pod_selector);
     if query.is_empty() {
         return Err(Error::MissingDependency(format!(
             "mover.inheritSecurityContextFrom.podSelector is empty in namespace `{ns}`. Fix: \
@@ -1982,7 +1948,7 @@ pub(crate) fn live_inherit_source_label(
     // leave-it-alone behavior.
     match inherit? {
         InheritSecurityContextFrom::WorkloadSelector(sel) => {
-            let query = label_selector_to_string(&sel.pod_selector);
+            let query = kopiur_api::expand::label_selector_string(&sel.pod_selector);
             Some(if query.is_empty() {
                 "workloadSelector with an empty podSelector".to_string()
             } else {
