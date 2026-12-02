@@ -102,8 +102,12 @@ describe("tables with row links opt in to the row click", () => {
   }));
 
   it("every ColumnLedger with a row link passes rowLinks", () => {
+    // `ObjectCell` renders the identity cell's `row-link`, so a ledger using
+    // it has a row link without spelling the class itself.
     const ledgers = files.filter(
-      (f) => f.text.includes("<ColumnLedger") && f.text.includes("row-link"),
+      (f) =>
+        f.text.includes("<ColumnLedger") &&
+        (f.text.includes("row-link") || f.text.includes("<ObjectCell")),
     );
     expect(ledgers.length).toBeGreaterThan(5);
     for (const file of ledgers) {

@@ -3,13 +3,12 @@ import type { ReactNode } from "react";
 import type { RepositorySummary } from "../api/types";
 import { EMPTY_CELL, humanBytes, relativeTime } from "../util/format";
 import { ColumnLedger } from "./ColumnLedger";
+import { ObjectCell } from "./ObjectCell";
 import { HealthBadge } from "./HealthBadge";
 import { accessLabel, repositoryPhaseLabel } from "./repository";
 import { NotReported } from "./NotReported";
 import { admitsText } from "./admits";
-import { KindChip, KindName } from "./KindMark";
 import { KIND_META } from "./kind";
-import { InspectLink } from "./InspectLink";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
 import { REPOSITORY_COLUMNS, type RepositoryColumn } from "./listColumns";
 import { healthLamp, healthRank } from "./health";
@@ -89,34 +88,17 @@ function repositoryCell(repository: RepositorySummary, id: RepositoryColumn): Re
   switch (id) {
     case "repository":
       return (
-        <div className="table__object">
-          <KindChip kind={repoKind(repository)} size="sm" />
-          <div className="repo-table__object">
-            <span className="label-strip">
-              <KindName kind={repoKind(repository)} />
-              <span className="label-strip__name">
-                <InspectLink
-                  className="row-link"
-                  target={{
-                    kind: repoKind(repository),
-                    namespace: repository.namespace ?? undefined,
-                    name: repository.name,
-                  }}
-                >
-                  {repository.name}
-                </InspectLink>
-              </span>
-            </span>
-            {repository.namespace !== null &&
-            repository.namespace !== undefined &&
-            repository.namespace.length > 0 ? (
-              <span className="repo-table__namespace mono">{repository.namespace}</span>
-            ) : null}
-            {repository.admits !== null && repository.admits !== undefined ? (
-              <span className="repo-table__namespace">{admitsText(repository.admits)}</span>
-            ) : null}
-          </div>
-        </div>
+        <ObjectCell
+          kind={repoKind(repository)}
+          name={repository.name}
+          namespace={repository.namespace}
+          showKindName
+          className="repo-table__object"
+        >
+          {repository.admits !== null && repository.admits !== undefined ? (
+            <span className="table__note">{admitsText(repository.admits)}</span>
+          ) : null}
+        </ObjectCell>
       );
     case "health":
       return <HealthBadge health={repository.health} />;
@@ -126,11 +108,11 @@ function repositoryCell(repository: RepositorySummary, id: RepositoryColumn): Re
       return (
         <div className="repo-table__access">
           <span>{repository.mode}</span>
-          <span className="repo-table__note">{accessLabel(repository)}</span>
+          <span className="table__note">{accessLabel(repository)}</span>
           {repository.serverEndpoint !== null &&
           repository.serverEndpoint !== undefined &&
           repository.serverEndpoint.length > 0 ? (
-            <span className="repo-table__note mono">{repository.serverEndpoint}</span>
+            <span className="table__note mono">{repository.serverEndpoint}</span>
           ) : null}
         </div>
       );

@@ -96,7 +96,7 @@ describe("Overview", () => {
     expect(blocked.querySelector(".attention-row__what")).toHaveTextContent(
       "blocked on MoverPermitted=False",
     );
-    expect(blocked.querySelector(".finding__fix")).toHaveTextContent("annotate namespace media");
+    expect(blocked.querySelector(".fix-plate")).toHaveTextContent("annotate namespace media");
     expect(within(attention).getAllByText("nightly-1")).toHaveLength(1);
     expect(nth(rows, 1).querySelector(".health")).toHaveTextContent("Failed");
     expect(nth(rows, 2)).toHaveTextContent("2 quick maintenance runs in a row failed.");

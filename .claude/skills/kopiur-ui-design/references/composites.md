@@ -103,7 +103,7 @@ fired gates, a snapshot's failure.
   <div class="finding__body">
     <p class="finding__what">Repository <code>media/nas-offsite</code> cannot reach its bucket.</p>
     <p class="finding__why">kopia returned <code>403 AccessDenied</code> …</p>
-    <p class="finding__fix"><span class="finding__fix-label">Fix</span>Give the keys in Secret …</p>
+    <p class="fix-plate"><span class="fix-plate__label">Fix</span>Give the keys in Secret …</p>
     <p class="finding__meta">repository-unreachable · 2026-10-07 22:41:03Z</p>
   </div>
 </article>

@@ -132,16 +132,6 @@ const INK_ON_TEXT: ReadonlyMap<string, Exception> = new Map<string, Exception>([
     },
   ],
   [
-    ".replication-table__never",
-    {
-      reason:
-        "A lag cell reading `never`, on a row whose State column already carries " +
-        "a real `HealthBadge` for the same copy. Lamping it would say the same " +
-        "thing twice in one row. Left deliberately; see task-10's audit.",
-      callSites: 1,
-    },
-  ],
-  [
     ".browse-session__lapsed",
     {
       reason:
@@ -171,20 +161,18 @@ const INK_ON_TEXT: ReadonlyMap<string, Exception> = new Map<string, Exception>([
     },
   ],
   [
-    ".policy-table__never",
+    ".table__never",
     {
       reason:
-        "`names no repository` — a whole clause naming a configuration defect. " +
-        "The absences that were only a word (`never verified`, `never " +
-        "succeeded`) are lamps now.",
-      callSites: 1,
-    },
-  ],
-  [
-    ".schedule-table__never",
-    {
-      reason: "`nothing — it names no policy and sets no selector`, on the same terms.",
-      callSites: 1,
+        "Three ledger cells, each a whole clause or a word beside a lamp: the " +
+        "policy ledger's `names no repository` (a configuration defect, worded); " +
+        "the schedule ledger's `nothing — it names no policy and sets no " +
+        "selector`; and the replication ledger's lag cell reading `never`, on a " +
+        "row whose State column already carries a real `HealthBadge` for the " +
+        "same copy (lamping it would say the same thing twice in one row). The " +
+        "absences that were only a word (`never verified`, `never succeeded`) " +
+        "are lamps now.",
+      callSites: 3,
     },
   ],
 ]);

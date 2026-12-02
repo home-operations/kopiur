@@ -279,7 +279,7 @@ function SnapshotPhase({ phase, pinned }: { phase: SnapshotRow["phase"]; pinned:
   return (
     <>
       <LampBadge lamp={snapshotPhaseLamp(phase)} />
-      {pinned ? <span className="policy-table__note"> pinned</span> : null}
+      {pinned ? <span className="table__note"> pinned</span> : null}
     </>
   );
 }

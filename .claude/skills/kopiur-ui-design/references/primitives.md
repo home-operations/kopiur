@@ -6,7 +6,7 @@ same sections) rather than styling one-off markup in a route.
 
 Markup is given as the HTML the component renders, CSS as the rules that belong
 in `styles.css`. Class names follow the SPA's existing `block__element` style.
-Where a test already pins markup (`.health[data-health]`, `.finding__fix`,
+Where a test already pins markup (`.health[data-health]`, `.fix-plate`,
 `[data-state="not-permitted"]`, `.skeleton-ledger__row`, `.chart__plot`), the
 markup below keeps it.
 
@@ -478,7 +478,7 @@ check" for the kind and the check's title linking to the doctor page.
   </span>
   <div class="attention-row__body">
     <p class="attention-row__what">blocked on MoverPermitted=False …</p>
-    <p class="finding__fix"><span class="finding__fix-label">Fix</span>…</p>
+    <p class="fix-plate"><span class="fix-plate__label">Fix</span>…</p>
   </div>
 </li>
 ```

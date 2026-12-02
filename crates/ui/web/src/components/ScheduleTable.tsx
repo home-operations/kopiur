@@ -3,12 +3,11 @@ import type { ReactNode } from "react";
 import type { ScheduleRow } from "../api/types";
 import { relativeTime } from "../util/format";
 import { ColumnLedger } from "./ColumnLedger";
+import { ObjectCell } from "./ObjectCell";
 import { LampBadge } from "./HealthBadge";
 import { healthLamp, healthRank, loudLamp } from "./health";
 import { firesBySelector, scheduleCron, scheduleFires } from "./schedule";
-import { KindChip } from "./KindMark";
 import { ObjectRef } from "./ObjectRef";
-import { InspectLink } from "./InspectLink";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
 import { SCHEDULE_COLUMNS, SCHEDULE_COLUMNS_WITH_ACTION, type ScheduleColumn } from "./listColumns";
 
@@ -79,26 +78,12 @@ function scheduleCell(
   switch (id) {
     case "schedule":
       return (
-        <div className="table__object">
-          <KindChip kind="snapshotSchedule" size="sm" />
-          <div className="schedule-table__object">
-            <span className="label-strip">
-              <span className="label-strip__name">
-                <InspectLink
-                  className="row-link"
-                  target={{
-                    kind: "snapshotSchedule",
-                    namespace: schedule.namespace,
-                    name: schedule.name,
-                  }}
-                >
-                  {schedule.name}
-                </InspectLink>
-              </span>
-            </span>
-            <span className="schedule-table__namespace mono">{schedule.namespace}</span>
-          </div>
-        </div>
+        <ObjectCell
+          kind="snapshotSchedule"
+          name={schedule.name}
+          namespace={schedule.namespace}
+          className="schedule-table__object"
+        />
       );
     case "cron":
       return scheduleCron(schedule);
@@ -131,12 +116,12 @@ function Fires({ schedule }: { schedule: ScheduleRow }) {
   const fires = scheduleFires(schedule);
   if (named === null || named === undefined || named.length === 0) {
     if (!bySelector) {
-      return <span className="schedule-table__never">{fires}</span>;
+      return <span className="table__never">{fires}</span>;
     }
     return (
       <div className="schedule-table__fires">
         <span className="mono">{fires}</span>
-        <span className="schedule-table__note">
+        <span className="table__note">
           by selector — membership follows the policies&apos; labels
         </span>
       </div>

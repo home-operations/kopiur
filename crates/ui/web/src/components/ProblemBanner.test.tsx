@@ -26,7 +26,7 @@ describe("ProblemBanner", () => {
     expect(alert).toHaveTextContent(forbidden.why);
     expect(alert).toHaveTextContent(forbidden.fix);
     expect(alert).toHaveTextContent("Suspend policy nightly");
-    const fix = screen.getByText(forbidden.fix).closest(".problem__fix");
+    const fix = screen.getByText(forbidden.fix).closest(".fix-plate");
     expect(fix).not.toBeNull();
     expect(fix).toHaveTextContent(/^Fix/);
   });

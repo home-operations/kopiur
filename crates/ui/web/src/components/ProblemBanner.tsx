@@ -71,8 +71,8 @@ export function ProblemBody({
     <div className="problem__body">
       <div className="problem__what">{problem.what}</div>
       <div className="problem__why">{problem.why}</div>
-      <div className="problem__fix">
-        <span className="problem__fix-label">Fix</span>
+      <div className="fix-plate">
+        <span className="fix-plate__label">Fix</span>
         <span>{problem.fix}</span>
       </div>
       <div className="problem__meta">
