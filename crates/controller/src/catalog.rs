@@ -897,7 +897,9 @@ pub fn rows_for(repo_uid: &str, snapshots: &[Snapshot]) -> Vec<CatalogRow> {
         .iter()
         .filter_map(|s| {
             let labels = s.labels();
-            if labels.get(ORIGIN_LABEL).map(String::as_str) != Some("discovered") {
+            if labels.get(ORIGIN_LABEL).map(String::as_str)
+                != Some(kopiur_api::Origin::Discovered.label_value())
+            {
                 return None;
             }
             if labels.get(REPOSITORY_UID_LABEL).map(String::as_str) != Some(repo_uid) {
@@ -2033,7 +2035,10 @@ fn discovered_snapshot(
     let cr_name = format!("{repo_name}-disc-{short}");
 
     let mut labels = BTreeMap::new();
-    labels.insert(ORIGIN_LABEL.to_string(), "discovered".to_string());
+    labels.insert(
+        ORIGIN_LABEL.to_string(),
+        Origin::Discovered.label_value().to_string(),
+    );
     labels.insert(REPOSITORY_UID_LABEL.to_string(), repo_uid.to_string());
     labels.insert(SNAPSHOT_ID_LABEL.to_string(), entry.id.clone());
 

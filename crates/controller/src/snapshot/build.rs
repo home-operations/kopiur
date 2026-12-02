@@ -585,7 +585,7 @@ pub(super) fn policy_args_for(config: &SnapshotPolicy) -> kopiur_mover::workspec
 /// Labels applied to the mover Job/ConfigMap and any child objects.
 pub(super) fn run_labels(config: &SnapshotPolicy, origin: Origin) -> BTreeMap<String, String> {
     let mut labels = BTreeMap::new();
-    labels.insert(ORIGIN_LABEL.to_string(), origin_str(origin).to_string());
+    labels.insert(ORIGIN_LABEL.to_string(), origin.label_value().to_string());
     labels.insert(CONFIG_LABEL.to_string(), config.name_any());
     labels
 }
@@ -638,16 +638,6 @@ pub(super) fn batch_job_labels(
             crate::naming::repo_label(repo_ref),
         ),
     ])
-}
-
-pub(super) fn origin_str(origin: Origin) -> &'static str {
-    match origin {
-        Origin::Scheduled => "scheduled",
-        Origin::Manual => "manual",
-        Origin::Discovered => "discovered",
-        Origin::Adopted => "adopted",
-        Origin::Replicated => "replicated",
-    }
 }
 
 /// Job limits from the backup's `failurePolicy`, falling back to ADR defaults.

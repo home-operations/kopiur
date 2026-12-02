@@ -188,81 +188,48 @@ async fn pin_discovered_row(backup: &Snapshot, api: &Api<Snapshot>, name: &str) 
             "Discovered",
             "snapshot found in the repository",
         );
-        status["origin"] = serde_json::json!("discovered");
+        status["origin"] = serde_json::json!(Origin::Discovered.label_value());
         io::patch_status(api, name, status).await?;
     }
     Ok(Action::requeue(TERMINAL_SNAPSHOT_STEADY_REQUEUE))
 }
 
-/// `Origin::Adopted` steady-state pin: a row the catalog scan / auto-adoption
-/// re-attached to a live `SnapshotPolicy` without the operator itself producing
-/// the underlying kopia snapshot. It is retention-visible HISTORY — like
-/// `Discovered`, it must never enter the backup-run machinery — but unlike a
-/// plain `Discovered` row it IS retention-governed (ADR: adopted rows are
-/// managed like any produced backup), so it pins `phase: Succeeded`, not
-/// `Discovered`. Mirrors [`pin_discovered_row`]'s idempotent guard: the status
-/// patch (phase + terminal kstatus Ready + `status.origin`) only fires when the
-/// phase hasn't already converged, so a repeat reconcile is a no-op.
+/// Steady-state pin for a CATALOG row that is retention-governed history, never
+/// a run: `Origin::Adopted` (a row the catalog scan / auto-adoption re-attached
+/// to a live `SnapshotPolicy`) and `Origin::Replicated` (a dest-side copy CR a
+/// `SnapshotReplication` run minted for a kopia snapshot it `snapshot migrate`d).
+/// Like `Discovered` neither may ever enter the backup-run machinery or mint a
+/// mover Job; unlike it both ARE retention-governed, so they pin
+/// `phase: Succeeded`, not `Discovered`. Mirrors [`pin_discovered_row`]'s
+/// idempotent guard: the status patch (phase + terminal kstatus Ready +
+/// `status.origin`) only fires when the phase hasn't already converged.
 ///
-/// Belt-and-braces: an adopted row is normally stamped with the
-/// snapshot-cleanup finalizer by the mutating webhook at admission (same as
-/// every other `Snapshot`), but this arm returns before `reconcile_inner`'s main
-/// `ensure_finalizer` call below, so self-heal it here too — a no-op cluster
-/// call when the finalizer is already present.
-async fn pin_adopted_row(backup: &Snapshot, api: &Api<Snapshot>, name: &str) -> Result<Action> {
-    io::ensure_finalizer(api, backup, SNAPSHOT_CLEANUP_FINALIZER).await?;
-    // PROVENANCE GATE: pin `Succeeded`/terminal-kstatus ONLY for a
-    // CONTROLLER-WRITTEN adopted row — one whose `status.snapshot` was set by
-    // `adopt_one`'s create→status-patch flow. A user-applied BARE `origin: adopted`
-    // label with no `status.snapshot` resolves `Adopted` (via the label fallback in
-    // `resolve_origin`) but must stay PHASE-LESS: a phantom `Succeeded` row would
-    // enter `retention_view` (creationTimestamp fallback), claim a GFS bucket, and
-    // displace a REAL snapshot into the breaker-exempt retention delete set — and it
-    // would set `has_history`, suppressing a recreated policy's on-demand scan. The
-    // genuine adopt flow converges within a pass (create → status patch → next
-    // reconcile pins), so an interim row is only transiently phase-less and invisible
-    // to retention.
-    if plan::adopted_row_has_provenance(backup)
-        && needs_terminal_pin(
-            backup.status.as_ref().and_then(|s| s.phase.as_ref()),
-            &SnapshotPhase::Succeeded,
-        )
-    {
-        let mut status = snapshot_ready_status(
-            backup,
-            SnapshotPhase::Succeeded,
-            "Adopted",
-            "existing snapshot adopted by a SnapshotPolicy",
-        );
-        status["origin"] = serde_json::json!("adopted");
-        io::patch_status(api, name, status).await?;
-    }
-    Ok(Action::requeue(TERMINAL_SNAPSHOT_STEADY_REQUEUE))
-}
-
-/// `Origin::Replicated` steady-state pin, modeled on [`pin_adopted_row`]: a
-/// dest-side copy CR a `SnapshotReplication` run minted for a kopia snapshot it
-/// `snapshot migrate`d — catalog history, NEVER a run, so like
-/// `Discovered`/`Adopted` it must never enter the backup-run machinery or mint
-/// a mover Job. It gets exactly what an adopted row gets: cleanup-finalizer
-/// upkeep (its CR deletion cascades to the dest manifest via the normal batched
-/// snapdel path) plus an idempotent, PROVENANCE-GATED terminal pin.
+/// Belt-and-braces: such a row is normally stamped with the snapshot-cleanup
+/// finalizer by the mutating webhook at admission (its CR deletion cascades to
+/// the kopia manifest via the normal batched snapdel path), but this arm returns
+/// before `reconcile_inner`'s main `ensure_finalizer` call, so self-heal it here
+/// too — a no-op cluster call when the finalizer is already present.
 ///
-/// The provenance gate is the same one `pin_adopted_row` uses
-/// ([`plan::adopted_row_has_provenance`]: controller/mover-written
-/// `status.snapshot`): the replication mover stamps the copy's status (phase
-/// `Succeeded` + `snapshot` + `resolved.repository`) in ONE atomic body right
-/// after CREATE, so a genuine copy is only transiently phase-less and this pin
-/// is a heal for a mover that died between its status patch landing and the
-/// phase converging. A user-applied BARE `origin: replicated` label with no
-/// `status.snapshot` must stay phase-less — a phantom `Succeeded` row would
-/// otherwise claim history it does not have (the same forgery shape
-/// `pin_adopted_row` guards against).
-///
-/// Nothing produces `replicated` rows yet (#368 shared-foundations milestone);
-/// this arm exists so the reconciler is total over `Origin` the moment the
-/// first copy CR appears.
-async fn pin_replicated_row(backup: &Snapshot, api: &Api<Snapshot>, name: &str) -> Result<Action> {
+/// PROVENANCE GATE ([`plan::adopted_row_has_provenance`]): pin
+/// `Succeeded`/terminal-kstatus ONLY for a CONTROLLER/MOVER-WRITTEN row — one
+/// whose `status.snapshot` was set by `adopt_one`'s create→status-patch flow or
+/// by the replication mover's atomic post-CREATE status body. A user-applied
+/// BARE `origin: adopted|replicated` label with no `status.snapshot` resolves
+/// the origin (via the label fallback in `resolve_origin`) but must stay
+/// PHASE-LESS: a phantom `Succeeded` row would enter `retention_view`
+/// (creationTimestamp fallback), claim a GFS bucket, and displace a REAL
+/// snapshot into the breaker-exempt retention delete set — and it would set
+/// `has_history`, suppressing a recreated policy's on-demand scan. The genuine
+/// flows converge within a pass, so an interim row is only transiently
+/// phase-less and invisible to retention.
+async fn pin_catalog_row(
+    backup: &Snapshot,
+    api: &Api<Snapshot>,
+    name: &str,
+    origin: Origin,
+    reason: &str,
+    message: &str,
+) -> Result<Action> {
     io::ensure_finalizer(api, backup, SNAPSHOT_CLEANUP_FINALIZER).await?;
     if plan::adopted_row_has_provenance(backup)
         && needs_terminal_pin(
@@ -270,13 +237,8 @@ async fn pin_replicated_row(backup: &Snapshot, api: &Api<Snapshot>, name: &str) 
             &SnapshotPhase::Succeeded,
         )
     {
-        let mut status = snapshot_ready_status(
-            backup,
-            SnapshotPhase::Succeeded,
-            "Replicated",
-            "copy created by a SnapshotReplication run",
-        );
-        status["origin"] = serde_json::json!("replicated");
+        let mut status = snapshot_ready_status(backup, SnapshotPhase::Succeeded, reason, message);
+        status["origin"] = serde_json::json!(origin.label_value());
         io::patch_status(api, name, status).await?;
     }
     Ok(Action::requeue(TERMINAL_SNAPSHOT_STEADY_REQUEUE))
@@ -338,8 +300,28 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
     // ever mint a mover Job, so they fall through to it.
     match origin {
         Origin::Discovered => return pin_discovered_row(backup, &api, &name).await,
-        Origin::Adopted => return pin_adopted_row(backup, &api, &name).await,
-        Origin::Replicated => return pin_replicated_row(backup, &api, &name).await,
+        Origin::Adopted => {
+            return pin_catalog_row(
+                backup,
+                &api,
+                &name,
+                origin,
+                "Adopted",
+                "existing snapshot adopted by a SnapshotPolicy",
+            )
+            .await;
+        }
+        Origin::Replicated => {
+            return pin_catalog_row(
+                backup,
+                &api,
+                &name,
+                origin,
+                "Replicated",
+                "copy created by a SnapshotReplication run",
+            )
+            .await;
+        }
         Origin::Scheduled | Origin::Manual => {}
     }
 
@@ -2084,7 +2066,7 @@ async fn reconcile_inner(backup: &Snapshot, ctx: &Context) -> Result<Action> {
 
     let mut status = serde_json::json!({
         "phase": "Running",
-        "origin": origin_str(origin),
+        "origin": origin.label_value(),
         // Freeze the run's resolved values (ADR §3.4). The deletion path
         // reads `resolved.repository` so cleanup still works once the
         // recipe is gone — the namespace-deletion cascade usually reaps the
