@@ -1,5 +1,17 @@
 use super::*;
 
+use k8s_openapi::api::core::v1::PersistentVolumeClaim;
+use kube::ResourceExt;
+
+use kopiur_api::common::RepositoryKind;
+use kopiur_api::{ClusterRepository, SnapshotPolicy};
+
+use crate::io::{
+    CACHE_PVC_COMPONENT, CACHE_PVC_COMPONENT_LABEL, CACHE_REPOSITORY_ANNOTATION,
+    CENTRAL_POLICY_ANNOTATION, CENTRAL_POLICY_UID_LABEL, CENTRAL_RESTORE_ANNOTATION,
+    CENTRAL_RESTORE_UID_LABEL,
+};
+
 fn claim(labels: serde_json::Value, annotations: serde_json::Value) -> PersistentVolumeClaim {
     serde_json::from_value(serde_json::json!({
         "apiVersion": "v1", "kind": "PersistentVolumeClaim",
