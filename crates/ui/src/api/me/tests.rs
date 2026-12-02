@@ -174,7 +174,9 @@ const GATED_ROUTES: &[(&str, &[&Probe])] = &[
     ),
 ];
 
-/// Every module that builds a `Router`, as source text.
+/// Every module that builds a `Router`, as source text — and every file of
+/// a module that was split into submodules, so a router that moves into one
+/// of them is still read.
 ///
 /// `include_str!` rather than a reflective walk because axum's `Router` does
 /// not expose its routing table. The scan below reads the `fn router*`
@@ -199,6 +201,20 @@ const ROUTER_SOURCES: &[(&str, &str)] = &[
     ("api/status.rs", include_str!("../status.rs")),
     ("actions/mod.rs", include_str!("../../actions/mod.rs")),
     ("browse/mod.rs", include_str!("../../browse/mod.rs")),
+    ("browse/capped.rs", include_str!("../../browse/capped.rs")),
+    (
+        "browse/contents.rs",
+        include_str!("../../browse/contents.rs"),
+    ),
+    ("browse/live.rs", include_str!("../../browse/live.rs")),
+    (
+        "browse/problems.rs",
+        include_str!("../../browse/problems.rs"),
+    ),
+    (
+        "browse/sessions.rs",
+        include_str!("../../browse/sessions.rs"),
+    ),
 ];
 
 /// The marker every router this crate mounts is declared with. Anchored at

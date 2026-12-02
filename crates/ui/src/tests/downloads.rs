@@ -100,11 +100,11 @@ fn the_real_download_header_is_what_the_predicate_refuses() {
 /// rest of them.
 #[test]
 fn the_browse_exec_permit_is_taken_after_the_readiness_wait_and_before_the_exec() {
-    let source = include_str!("../browse/mod.rs");
+    let source = include_str!("../browse/contents.rs");
     let body = source
         .split("#[cfg(test)]")
         .next()
-        .expect("the non-test half of browse/mod.rs");
+        .expect("the non-test half of browse/contents.rs");
 
     for handler in ["async fn tree(", "async fn download("] {
         let start = body
