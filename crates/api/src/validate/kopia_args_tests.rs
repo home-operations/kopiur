@@ -2,6 +2,7 @@
 //! escape hatch, and the admission-only check on the legacy `spec.extraArgs`.
 
 use super::*;
+use crate::error::ValidationError;
 use crate::snapshot_policy::SnapshotPolicySpec;
 use crate::testutil::from_yaml;
 

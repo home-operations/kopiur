@@ -1,9 +1,11 @@
 use super::*;
+use crate::backend::NfsVolume;
 use crate::cluster_repository::{AllowedNamespaces, ClusterRepositorySpec};
 use crate::common::{
     DeletionPolicy, FailurePolicy, Identity, RepositoryKind, RepositoryMode, RepositoryRef,
     Retention, ScheduleDeletePolicy,
 };
+use crate::error::ValidationError;
 use crate::maintenance::RepositoryMaintenanceSpec;
 use crate::repository::{RepositoryHealthSpec, RepositorySpec};
 use crate::repository_replication::RepositoryReplicationSpec;

@@ -162,7 +162,7 @@ allow:
   # ==========================================================================
   - path: "*.server.auth.insecure.acknowledgeInsecure"
     reason: >-
-      Acknowledgment gate read only by validate/mod.rs — its whole purpose is to
+      Acknowledgment gate read only by validate/server.rs — its whole purpose is to
       make an unauthenticated repository server a deliberate admission-time
       choice. There is nothing for a reconciler to do with it.
   - path: SnapshotPolicy.spec.sources.acknowledgeLiveMutation

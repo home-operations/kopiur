@@ -9,6 +9,7 @@
 
 use super::*;
 use crate::cluster_repository::ClusterRepositorySpec;
+use crate::error::ValidationError;
 use crate::maintenance::MaintenanceSpec;
 use crate::repository::RepositorySpec;
 use crate::restore::RestoreSpec;

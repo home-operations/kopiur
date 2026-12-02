@@ -1,6 +1,7 @@
 //! #707 review follow-ups (#613) for the admission-side cache rules.
 
 use super::*;
+use crate::error::ValidationError;
 use crate::maintenance::MaintenanceSpec;
 use crate::snapshot_policy::SnapshotPolicySpec;
 use crate::testutil::from_yaml;
