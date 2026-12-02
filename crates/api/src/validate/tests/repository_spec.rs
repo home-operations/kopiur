@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::{IdentityError, RepositoryError, ScheduleError};
 
 // --- validate_repository_maintenance / validate_repository ---
 
@@ -57,9 +58,12 @@ fn repository_maintenance_namespace_rejected_on_namespaced_repo() {
     let errs = validate_repository(&repo_spec_with_maintenance(Some(m)));
     assert_eq!(
         errs,
-        vec![ValidationError::MaintenanceNamespaceOnNamespacedRepo {
-            namespace: "kopia-system".into()
-        }]
+        vec![
+            RepositoryError::MaintenanceNamespaceOnNamespacedRepo {
+                namespace: "kopia-system".into()
+            }
+            .into()
+        ]
     );
 }
 
@@ -94,10 +98,10 @@ fn repository_maintenance_bad_override_cron_is_rejected() {
         ..Default::default()
     };
     let errs = validate_repository_maintenance(&m, false);
-    assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::InvalidCron { .. }))
-    );
+    assert!(errs.iter().any(|e| matches!(
+        e,
+        ValidationError::Schedule(ScheduleError::InvalidCron { .. })
+    )));
 }
 
 #[test]
@@ -183,8 +187,10 @@ fn cluster_repository_rejects_bad_identity_expr() {
     };
     let errs = validate_cluster_repository(&spec);
     assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::IdentityExprEval { .. })),
+        errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Identity(IdentityError::IdentityExprEval { .. })
+        )),
         "expected IdentityExprEval, got {errs:?}"
     );
 }
@@ -207,8 +213,10 @@ scheduleDefaults:
     );
     let errs = validate_repository(&repo);
     assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::InvalidTimezone { .. })),
+        errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Schedule(ScheduleError::InvalidTimezone { .. })
+        )),
         "a typo'd scheduleDefaults.timezone must be rejected at admission: {errs:?}"
     );
 }
@@ -249,8 +257,10 @@ scheduleDefaults:
     );
     let errs = validate_cluster_repository(&crepo);
     assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::InvalidTimezone { .. })),
+        errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Schedule(ScheduleError::InvalidTimezone { .. })
+        )),
         "a typo'd scheduleDefaults.timezone must be rejected at admission: {errs:?}"
     );
 }

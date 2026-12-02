@@ -2,7 +2,7 @@
 
 use super::mover::validate_resources;
 use crate::common::RepositoryMode;
-use crate::error::ValidationError;
+use crate::error::{RepositoryError, ValidationError};
 use crate::server::{ServerAuth, ServerSpec};
 
 /// The shared `spec.server` rules the type system can't express (server addendum):
@@ -22,12 +22,12 @@ pub fn validate_server(server: &ServerSpec, mode: RepositoryMode) -> Vec<Validat
     if let Some(ServerAuth::Insecure(ack)) = &server.auth
         && !ack.acknowledge_insecure
     {
-        errs.push(ValidationError::InsecureServerNotAcknowledged);
+        errs.push(RepositoryError::InsecureServerNotAcknowledged.into());
     }
     if let Some(service) = &server.service
         && service.port == Some(0)
     {
-        errs.push(ValidationError::InvalidServerPort { port: 0 });
+        errs.push(RepositoryError::InvalidServerPort { port: 0 }.into());
     }
     if server.read_only == Some(false) && !mode.allows_writes() {
         errs.push(ValidationError::InvalidFieldValue {

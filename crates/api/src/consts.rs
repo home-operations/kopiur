@@ -135,11 +135,11 @@ pub const RUN_MODE_ANNOTATION: &str = "kopiur.home-operations.com/run-mode";
 /// Acknowledges an intentional identity-affecting change on UPDATE. Two surfaces
 /// share it:
 /// - a `SnapshotPolicy`'s own resolved kopia identity (`username@hostname`, or a
-///   source's path) — see `ValidationError::IdentityWouldFork`;
+///   source's path) — see `IdentityError::IdentityWouldFork`;
 /// - a `Repository`/`ClusterRepository`'s `identityDefaults` (`cluster`,
 ///   `hostnameExpr`, `usernameExpr`), which every consumer policy relying on
 ///   those defaults re-resolves against on its next reconcile/backup — see
-///   `ValidationError::RepositoryIdentityWouldFork`.
+///   `IdentityError::RepositoryIdentityWouldFork`.
 ///
 /// Without it, the webhook **rejects** the edit when it would re-identify
 /// (a) policy/(consumer policies) with existing snapshot history, because new

@@ -151,7 +151,9 @@ pub(super) async fn backfill_projection_pin(
     let repo_ref =
         match kopiur_api::snapshot::effective_repository_ref(backup, &config.spec, cfg_ns) {
             Ok(r) => Some(r),
-            Err(kopiur_api::error::ValidationError::MultiRepoSnapshotUnpinned { .. }) => None,
+            Err(kopiur_api::error::ValidationError::Snapshot(
+                kopiur_api::error::SnapshotError::MultiRepoSnapshotUnpinned { .. },
+            )) => None,
             Err(other) => return Err(Error::Validation(other.to_string())),
         };
     let Some(body) = plan::backfill_patch_body(

@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::{ExprError, ValidationError};
 
 fn inputs(files: i64, errors: i64) -> SuccessExprInputs<'static> {
     SuccessExprInputs {
@@ -70,13 +71,19 @@ fn tier_is_available_for_branching() {
 #[test]
 fn non_bool_result_is_an_error() {
     let err = eval_success_expr("stats.files", &inputs(1, 0)).unwrap_err();
-    assert!(matches!(err, ValidationError::SuccessExprType { .. }));
+    assert!(matches!(
+        err,
+        ValidationError::Expr(ExprError::SuccessExprType { .. })
+    ));
 }
 
 #[test]
 fn typo_is_an_error() {
     let err = eval_success_expr("statss.files > 0", &inputs(1, 0)).unwrap_err();
-    assert!(matches!(err, ValidationError::SuccessExprEval { .. }));
+    assert!(matches!(
+        err,
+        ValidationError::Expr(ExprError::SuccessExprEval { .. })
+    ));
 }
 
 // --- validate_success_expr (admission) ---
@@ -98,24 +105,36 @@ fn validate_accepts_valid_bool_exprs() {
 #[test]
 fn validate_rejects_syntax_error() {
     let err = validate_success_expr("stats.files >").unwrap_err();
-    assert!(matches!(err, ValidationError::SuccessExprCompile { .. }));
+    assert!(matches!(
+        err,
+        ValidationError::Expr(ExprError::SuccessExprCompile { .. })
+    ));
 }
 
 #[test]
 fn validate_rejects_out_of_scope_variable() {
     let err = validate_success_expr("bogus > 0").unwrap_err();
-    assert!(matches!(err, ValidationError::SuccessExprEval { .. }));
+    assert!(matches!(
+        err,
+        ValidationError::Expr(ExprError::SuccessExprEval { .. })
+    ));
 }
 
 #[test]
 fn validate_rejects_non_bool_result() {
     let err = validate_success_expr("stats.files + 1").unwrap_err();
-    assert!(matches!(err, ValidationError::SuccessExprType { .. }));
+    assert!(matches!(
+        err,
+        ValidationError::Expr(ExprError::SuccessExprType { .. })
+    ));
 }
 
 #[test]
 fn validate_rejects_over_length_expr() {
     let long = format!("stats.files == {} ", "1".repeat(MAX_EXPR_LEN));
     let err = validate_success_expr(&long).unwrap_err();
-    assert!(matches!(err, ValidationError::SuccessExprCompile { .. }));
+    assert!(matches!(
+        err,
+        ValidationError::Expr(ExprError::SuccessExprCompile { .. })
+    ));
 }

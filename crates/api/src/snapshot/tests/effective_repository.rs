@@ -3,7 +3,7 @@
 //! #368). Specs are constructed directly, the same shapes admission
 //! accepts now that the M7 feature gate is lifted.
 use super::super::effective_repository_ref;
-use crate::error::ValidationError;
+use crate::error::{SnapshotError, ValidationError};
 use crate::{Snapshot, SnapshotPolicySpec};
 
 fn snap(v: serde_json::Value) -> Snapshot {
@@ -48,7 +48,7 @@ fn no_policy_ref_short_circuits_to_the_rows_own_derivation() {
     }));
     assert!(matches!(
         effective_repository_ref(&bare, &multi_policy(), "media").unwrap_err(),
-        ValidationError::SnapshotRepositoryUnresolvable { snapshot } if snapshot == "bare"
+        ValidationError::Snapshot(SnapshotError::SnapshotRepositoryUnresolvable { snapshot }) if snapshot == "bare"
     ));
 }
 
@@ -83,7 +83,7 @@ fn pin_edited_out_of_the_policy_is_terminal() {
     }));
     let err = effective_repository_ref(&s, &multi_policy(), "media").unwrap_err();
     match err {
-        ValidationError::SnapshotPinNotInPolicy { pin, policy, valid } => {
+        ValidationError::Snapshot(SnapshotError::SnapshotPinNotInPolicy { pin, policy, valid }) => {
             assert_eq!(pin, "Repository/media/gone");
             assert_eq!(policy, "pol");
             assert_eq!(valid, "Repository/media/a, ClusterRepository/b");
@@ -121,7 +121,7 @@ fn unpinned_multi_repo_child_is_refused_never_guessed() {
     }));
     assert!(matches!(
         effective_repository_ref(&s, &multi_policy(), "media").unwrap_err(),
-        ValidationError::MultiRepoSnapshotUnpinned { policy } if policy == "pol"
+        ValidationError::Snapshot(SnapshotError::MultiRepoSnapshotUnpinned { policy }) if policy == "pol"
     ));
 }
 
@@ -145,7 +145,7 @@ fn pin_against_a_single_repo_policy_still_checks_membership() {
     }));
     assert!(matches!(
         effective_repository_ref(&s, &single, "media").unwrap_err(),
-        ValidationError::SnapshotPinNotInPolicy { .. }
+        ValidationError::Snapshot(SnapshotError::SnapshotPinNotInPolicy { .. })
     ));
     // …while a pin that matches the single ref proceeds.
     let matching = snap(serde_json::json!({

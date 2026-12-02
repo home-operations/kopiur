@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::RestoreError;
 
 #[test]
 fn restore_pvc_target_rejects_unknown_and_rwop_combo_access_modes() {
@@ -102,7 +103,10 @@ fn restore_selection_rejects_unsafe_or_unnormalized_paths() {
         assert!(
             matches!(
                 err,
-                ValidationError::RestoreSelectionPathInvalid { index: 0, .. }
+                ValidationError::Restore(RestoreError::RestoreSelectionPathInvalid {
+                    index: 0,
+                    ..
+                })
             ),
             "path {path:?} -> {err:?}"
         );
@@ -121,7 +125,7 @@ fn restore_selection_rejects_duplicates_and_nested_paths() {
     assert!(
         matches!(
             err,
-            ValidationError::RestoreSelectionPathInvalid { index: 2, .. }
+            ValidationError::Restore(RestoreError::RestoreSelectionPathInvalid { index: 2, .. })
         ),
         "{err:?}"
     );
@@ -134,7 +138,7 @@ fn restore_selection_rejects_duplicates_and_nested_paths() {
     assert!(
         matches!(
             err,
-            ValidationError::RestoreSelectionPathInvalid { index: 0, .. }
+            ValidationError::Restore(RestoreError::RestoreSelectionPathInvalid { index: 0, .. })
         ),
         "{err:?}"
     );

@@ -1,7 +1,7 @@
 //! Maintenance validators: a repository's projected `spec.maintenance` block and the
 //! standalone `Maintenance` CR.
 
-use crate::error::ValidationError;
+use crate::error::{RepositoryError, ValidationError};
 use crate::maintenance::{MaintenanceSpec, RepositoryMaintenanceSpec};
 use crate::validate::*;
 
@@ -37,9 +37,11 @@ pub fn validate_repository_maintenance(
         }
     }
     if !cluster_scoped && let Some(ns) = &maintenance.namespace {
-        errs.push(ValidationError::MaintenanceNamespaceOnNamespacedRepo {
-            namespace: ns.clone(),
-        });
+        errs.push(ValidationError::Repository(
+            RepositoryError::MaintenanceNamespaceOnNamespacedRepo {
+                namespace: ns.clone(),
+            },
+        ));
     }
     errs
 }

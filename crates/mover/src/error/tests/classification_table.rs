@@ -156,10 +156,10 @@ fn verify_leaves() -> Vec<fn() -> VerifyError> {
             expr: "false".into(),
         },
         || VerifyError::SuccessExprEval {
-            source: kopiur_api::ValidationError::SuccessExprEval {
+            source: kopiur_api::ValidationError::Expr(kopiur_api::ExprError::SuccessExprEval {
                 expr: "x".into(),
                 reason: "undeclared".into(),
-            },
+            }),
         },
     ]
 }

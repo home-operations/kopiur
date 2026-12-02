@@ -1,5 +1,5 @@
 use super::*;
-use crate::error::{ValidationError, ValidationResult};
+use crate::error::{ReplicationError, SeedError, ValidationError, ValidationResult};
 
 /// A DNS-1123 subdomain (the shape of every Kubernetes object name): non-empty,
 /// ≤253 chars, lowercase alphanumerics / `-` / `.`, starting and ending
@@ -234,25 +234,31 @@ pub fn backend_pair(
         let backend = b.kind_str().to_string();
         errs.push(match &kind {
             PairKind::RepositoryReplication => {
-                ValidationError::ReplicationDestinationSameAsSource { backend }
+                ValidationError::Replication(ReplicationError::ReplicationDestinationSameAsSource {
+                    backend,
+                })
             }
             PairKind::SnapshotReplication {
                 source_ref,
                 destination_ref,
-            } => ValidationError::SnapshotReplicationSameStorage {
+            } => ValidationError::Replication(ReplicationError::SnapshotReplicationSameStorage {
                 source_ref: source_ref.clone(),
                 destination_ref: destination_ref.clone(),
                 backend,
-            },
-            PairKind::Seed => ValidationError::SeedSourceSameAsRepository { backend },
+            }),
+            PairKind::Seed => {
+                ValidationError::Seed(SeedError::SeedSourceSameAsRepository { backend })
+            }
         });
     }
     if let Some(path) = replication_filesystem_mount_collision(a, b) {
         errs.push(match &kind {
             PairKind::RepositoryReplication | PairKind::SnapshotReplication { .. } => {
-                ValidationError::ReplicationMountPathCollision { path }
+                ValidationError::Replication(ReplicationError::ReplicationMountPathCollision {
+                    path,
+                })
             }
-            PairKind::Seed => ValidationError::SeedMountPathCollision { path },
+            PairKind::Seed => ValidationError::Seed(SeedError::SeedMountPathCollision { path }),
         });
     }
     if let Err(e) = validate_replication_auth(a, b, auth_kind) {

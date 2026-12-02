@@ -2,7 +2,7 @@
 
 use crate::backend::Backend;
 use crate::common::{CreateBehavior, RepositoryKind, RepositoryMode, RepositoryRef};
-use crate::error::{ValidationError, ValidationResult};
+use crate::error::{SeedError, ValidationError, ValidationResult};
 use crate::seed::{SeedSource, SeedSpec, SeedSyncOptions};
 use crate::validate::*;
 
@@ -46,12 +46,14 @@ pub fn validate_repository_seed(
     if let Backend::Filesystem(fs) = repo_backend
         && fs.volume.is_none()
     {
-        errs.push(ValidationError::SeedRequiresMountableRepository {
-            path: fs.path.clone(),
-        });
+        errs.push(ValidationError::Seed(
+            SeedError::SeedRequiresMountableRepository {
+                path: fs.path.clone(),
+            },
+        ));
     }
     if !mode.allows_writes() {
-        errs.push(ValidationError::SeedOnReadOnlyRepository);
+        errs.push(SeedError::SeedOnReadOnlyRepository.into());
     }
     errs.extend(seed_tuning_pairing(seed));
     if let Some(fp) = &seed.failure_policy
@@ -127,13 +129,13 @@ fn seed_tuning_pairing(seed: &SeedSpec) -> Vec<ValidationError> {
     ];
     rows.into_iter()
         .filter(|(_, expected, present)| *present && *expected != actual)
-        .map(
-            |(field, expected, _)| ValidationError::SeedTuningNotApplicable {
+        .map(|(field, expected, _)| {
+            ValidationError::Seed(SeedError::SeedTuningNotApplicable {
                 field: field.to_string(),
                 expected_source: expected.to_string(),
                 actual_source: actual.to_string(),
-            },
-        )
+            })
+        })
         .collect()
 }
 
@@ -162,9 +164,11 @@ fn validate_seed_blob_source(
     if let Backend::Filesystem(fs) = source
         && fs.volume.is_none()
     {
-        errs.push(ValidationError::SeedSourceRequiresMountableBackend {
-            path: fs.path.clone(),
-        });
+        errs.push(ValidationError::Seed(
+            SeedError::SeedSourceRequiresMountableBackend {
+                path: fs.path.clone(),
+            },
+        ));
     }
     // A ClusterRepository's movers resolve credentials in the operator's own
     // namespace, which a cluster-scoped spec cannot name — so the seed Secret
@@ -174,10 +178,12 @@ fn validate_seed_blob_source(
         && let Some(secret) = crate::creds::backend_auth_secret_ref(source)
         && let Some(ns) = secret.namespace.as_deref()
     {
-        errs.push(ValidationError::SeedSourceSecretNamespaceForbidden {
-            secret: secret.name.clone(),
-            namespace: ns.to_string(),
-        });
+        errs.push(ValidationError::Seed(
+            SeedError::SeedSourceSecretNamespaceForbidden {
+                secret: secret.name.clone(),
+                namespace: ns.to_string(),
+            },
+        ));
     }
     // One pod carries both credential sets and both mounts, so the shared pair
     // rules apply verbatim. `PairKind::Seed` only changes what each rejection
@@ -186,7 +192,7 @@ fn validate_seed_blob_source(
     errs.extend(backend_pair(repo_backend, source, PairKind::Seed));
     let inert = inert_create_fields(create);
     if !inert.is_empty() {
-        errs.push(ValidationError::SeedCreateOptionsInert { fields: inert });
+        errs.push(SeedError::SeedCreateOptionsInert { fields: inert }.into());
     }
     errs
 }
@@ -283,11 +289,12 @@ pub fn validate_seed_secret_namespace(
     };
     match secret.namespace.as_deref() {
         Some(ns) if ns != repository_namespace => {
-            Err(ValidationError::SeedSourceSecretNamespaceMismatch {
+            Err(SeedError::SeedSourceSecretNamespaceMismatch {
                 secret: secret.name.clone(),
                 namespace: ns.to_string(),
                 repository_namespace: repository_namespace.to_string(),
-            })
+            }
+            .into())
         }
         _ => Ok(()),
     }
@@ -334,10 +341,11 @@ pub fn validate_seed_not_self(
     if crate::common::repo_key(source, self_namespace)
         == crate::common::repo_key(&own, self_namespace)
     {
-        return Err(ValidationError::SeedSourceSelfReference {
+        return Err(SeedError::SeedSourceSelfReference {
             kind: source.kind.kind_str().to_string(),
             name: source.name.clone(),
-        });
+        }
+        .into());
     }
     Ok(())
 }

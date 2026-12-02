@@ -1,4 +1,5 @@
 use super::*;
+use api::error::ScheduleError;
 
 // --- replication run-now annotation ------------------------------------------
 
@@ -60,7 +61,9 @@ fn a_malformed_run_request_is_refused_with_this_kinds_fix_hint() {
         assert!(
             matches!(
                 errs.as_slice(),
-                [ValidationError::InvalidRunAnnotation { .. }]
+                [ValidationError::Schedule(
+                    ScheduleError::InvalidRunAnnotation { .. }
+                )]
             ),
             "{errs:?}"
         );

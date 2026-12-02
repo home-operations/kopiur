@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::IdentityError;
 
 // --- validate_identity_expr (admission-time check, ADR-0004 §5) ---
 
@@ -14,28 +15,40 @@ fn validate_accepts_valid_string_exprs() {
 #[test]
 fn validate_rejects_syntax_error() {
     let err = validate_identity_expr("namespace +").unwrap_err();
-    assert!(matches!(err, ValidationError::IdentityExprCompile { .. }));
+    assert!(matches!(
+        err,
+        ValidationError::Identity(IdentityError::IdentityExprCompile { .. })
+    ));
 }
 
 #[test]
 fn validate_rejects_out_of_scope_variable() {
     // `namspace` is a typo — an undeclared reference, caught at trial-eval.
     let err = validate_identity_expr("namspace").unwrap_err();
-    assert!(matches!(err, ValidationError::IdentityExprEval { .. }));
+    assert!(matches!(
+        err,
+        ValidationError::Identity(IdentityError::IdentityExprEval { .. })
+    ));
 }
 
 #[test]
 fn validate_rejects_non_string_result() {
     // A bool/int result is not a valid hostname/username.
     let err = validate_identity_expr("1 + 1").unwrap_err();
-    assert!(matches!(err, ValidationError::IdentityExprType { .. }));
+    assert!(matches!(
+        err,
+        ValidationError::Identity(IdentityError::IdentityExprType { .. })
+    ));
 }
 
 #[test]
 fn validate_rejects_over_length_expr() {
     let long = format!("'{}'", "a".repeat(MAX_EXPR_LEN));
     let err = validate_identity_expr(&long).unwrap_err();
-    assert!(matches!(err, ValidationError::IdentityExprCompile { .. }));
+    assert!(matches!(
+        err,
+        ValidationError::Identity(IdentityError::IdentityExprCompile { .. })
+    ));
 }
 
 /// `namespace` is a CEL reserved word (enforced from `cel` 0.14.5); only its

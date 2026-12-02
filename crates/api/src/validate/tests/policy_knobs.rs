@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::{ExprError, ScheduleError};
 
 // --- staging validation ---
 
@@ -99,9 +100,10 @@ fn backup_config_validates_preflight() {
          preflight:\n  checks: [ { name: a, expr: \"bogus > 0\" } ]\n",
     );
     assert!(
-        validate_backup_config(&bad_expr)
-            .iter()
-            .any(|e| matches!(e, ValidationError::PreflightExprEval { .. })),
+        validate_backup_config(&bad_expr).iter().any(|e| matches!(
+            e,
+            ValidationError::Expr(ExprError::PreflightExprEval { .. })
+        )),
         "{:?}",
         validate_backup_config(&bad_expr)
     );
@@ -154,9 +156,10 @@ fn backup_config_validates_verification() {
          verification:\n  quick:\n    schedule: { cron: \"not a cron\" }\n",
     );
     assert!(
-        validate_backup_config(&bad_cron)
-            .iter()
-            .any(|e| matches!(e, ValidationError::InvalidCron { .. })),
+        validate_backup_config(&bad_cron).iter().any(|e| matches!(
+            e,
+            ValidationError::Schedule(ScheduleError::InvalidCron { .. })
+        )),
         "{:?}",
         validate_backup_config(&bad_cron)
     );

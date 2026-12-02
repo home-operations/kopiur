@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::{RepositoryError, SeedError};
 
 #[test]
 fn a_cluster_repository_seed_secret_must_not_pin_a_namespace() {
@@ -18,7 +19,7 @@ fn a_cluster_repository_seed_secret_must_not_pin_a_namespace() {
         .find(|e| {
             matches!(
                 e,
-                ValidationError::SeedSourceSecretNamespaceForbidden { .. }
+                ValidationError::Seed(SeedError::SeedSourceSecretNamespaceForbidden { .. })
             )
         })
         .unwrap_or_else(|| panic!("{errs:?}"));
@@ -34,9 +35,10 @@ fn a_cluster_repository_seed_secret_must_not_pin_a_namespace() {
 
     // The namespaced arm is the OPPOSITE rule and must not fire here.
     assert!(
-        !errs
-            .iter()
-            .any(|e| matches!(e, ValidationError::SeedSourceSecretNamespaceMismatch { .. })),
+        !errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Seed(SeedError::SeedSourceSecretNamespaceMismatch { .. })
+        )),
         "{errs:?}"
     );
 }
@@ -61,11 +63,11 @@ fn a_namespaced_seed_secret_must_be_co_resident() {
         .expect_err("a cross-namespace seed Secret is unreadable from the Job");
     assert_eq!(
         err,
-        ValidationError::SeedSourceSecretNamespaceMismatch {
+        ValidationError::Seed(SeedError::SeedSourceSecretNamespaceMismatch {
             secret: "mirror-creds".to_string(),
             namespace: "elsewhere".to_string(),
             repository_namespace: "backups".to_string(),
-        }
+        })
     );
     let msg = err.to_string();
     assert!(msg.contains("can only read Secrets there"), "{msg}");
@@ -220,7 +222,7 @@ fn a_seed_migrate_throttle_is_rejected_per_side_and_names_the_knob() {
     assert!(
         errs.iter().any(|e| matches!(
             e,
-            ValidationError::SeedTuningNotApplicable { field, .. } if field == "migrate"
+            ValidationError::Seed(SeedError::SeedTuningNotApplicable { field, .. }) if field == "migrate"
         )),
         "{errs:?}"
     );
@@ -233,8 +235,10 @@ fn a_cluster_repository_seed_ref_must_not_carry_a_namespace() {
         "  from:\n    repository: { kind: ClusterRepository, name: offsite, namespace: oops }\n",
     ));
     assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::ClusterRepoNamespaceForbidden { .. })),
+        errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Repository(RepositoryError::ClusterRepoNamespaceForbidden { .. })
+        )),
         "{errs:?}"
     );
 }

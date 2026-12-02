@@ -2,7 +2,7 @@
 //! origin-gated `onScheduleDelete` rule.
 
 use crate::common::ScheduleDeletePolicy;
-use crate::error::{ValidationError, ValidationResult};
+use crate::error::{SnapshotError, ValidationError, ValidationResult};
 use crate::snapshot::{Origin, SnapshotSpec};
 use crate::validate::*;
 
@@ -159,9 +159,10 @@ pub fn validate_backup_deletion_policy(
     match origin {
         Origin::Discovered => match policy {
             None | Some(DeletionPolicy::Retain) => Ok(()),
-            Some(other) => Err(ValidationError::DiscoveredMustRetain {
+            Some(other) => Err(SnapshotError::DiscoveredMustRetain {
                 got: format!("{other:?}"),
-            }),
+            }
+            .into()),
         },
         Origin::Adopted | Origin::Scheduled | Origin::Manual | Origin::Replicated => Ok(()),
     }
@@ -181,10 +182,11 @@ pub fn validate_backup_on_schedule_delete(
     match origin {
         Origin::Discovered | Origin::Adopted | Origin::Replicated => match value {
             None => Ok(()),
-            Some(v) => Err(ValidationError::DiscoveredCannotSetOnScheduleDelete {
+            Some(v) => Err(SnapshotError::DiscoveredCannotSetOnScheduleDelete {
                 origin: origin.label_value(),
                 got: format!("{v:?}"),
-            }),
+            }
+            .into()),
         },
         Origin::Scheduled | Origin::Manual => Ok(()),
     }

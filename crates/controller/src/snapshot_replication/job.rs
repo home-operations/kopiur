@@ -48,7 +48,7 @@ pub(super) async fn spawn_snapshot_replication_job(
             _ => format!("{} {}", r.kind.kind_str(), r.name),
         };
         return Err(Error::Validation(
-            kopiur_api::ValidationError::SnapshotReplicationSameStorage {
+            kopiur_api::ReplicationError::SnapshotReplicationSameStorage {
                 source_ref: label(&repl.spec.source_ref),
                 destination_ref: label(&repl.spec.destination_ref),
                 backend: dest.backend.kind_str().to_string(),
@@ -73,7 +73,7 @@ pub(super) async fn spawn_snapshot_replication_job(
         kopiur_api::validate::replication_filesystem_mount_collision(&source.backend, &dest.backend)
     {
         return Err(Error::Validation(
-            kopiur_api::ValidationError::ReplicationMountPathCollision { path }.to_string(),
+            kopiur_api::ReplicationError::ReplicationMountPathCollision { path }.to_string(),
         ));
     }
     let work_spec = build_snapshot_replication_work_spec(repl, source, dest, namespace, cr_name)?;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::{RepositoryError, RestoreError, ScheduleError, SnapshotError};
 
 // --- Message-shape lint: the structural guard that keeps the what/why/fix,
 // lead-with-specific contract from rotting. `message_shape_issue` flags a
@@ -36,13 +37,13 @@ fn representative_validation_error_messages_are_well_formed() {
         ValidationError::MissingRequiredField {
             field: "spec.backend".into(),
         },
-        ValidationError::InvalidCron {
+        ValidationError::Schedule(ScheduleError::InvalidCron {
             expr: "* *".into(),
             reason: "expected 5 fields".into(),
-        },
-        ValidationError::DiscoveredMustRetain {
+        }),
+        ValidationError::Snapshot(SnapshotError::DiscoveredMustRetain {
             got: "Delete".into(),
-        },
+        }),
         ValidationError::Immutable {
             field: "spec.backend.s3.bucket".into(),
         },
@@ -51,8 +52,8 @@ fn representative_validation_error_messages_are_well_formed() {
             b: "pvcSelector".into(),
             context: "snapshot source".into(),
         },
-        ValidationError::InsecureServerNotAcknowledged,
-        ValidationError::RestoreSourceRepositoryRequired,
+        ValidationError::Repository(RepositoryError::InsecureServerNotAcknowledged),
+        ValidationError::Restore(RestoreError::RestoreSourceRepositoryRequired),
         ValidationError::InvalidFieldValue {
             field: "snapshot source nfs.path".into(),
             reason: "must be an absolute export path beginning with '/'".into(),

@@ -31,7 +31,7 @@ use cel::{Context, Program, Value};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{ValidationError, ValidationResult};
+use crate::error::{ExprError, ValidationResult};
 use crate::identity::MAX_EXPR_LEN;
 
 /// Sentinel for an unknown/never integer input, so a freshness guard fails closed.
@@ -135,20 +135,24 @@ impl Default for PreflightInputs {
 
 /// Compile a preflight expression, enforcing the [`MAX_EXPR_LEN`] budget first
 /// (shared with identity / `successExpr`). Maps a parse failure to
-/// [`ValidationError::PreflightExprCompile`].
+/// [`ExprError::PreflightExprCompile`](crate::error::ExprError::PreflightExprCompile).
 fn compile(expr: &str) -> ValidationResult<Program> {
     if expr.len() > MAX_EXPR_LEN {
-        return Err(ValidationError::PreflightExprCompile {
+        return Err(ExprError::PreflightExprCompile {
             expr: expr.to_string(),
             reason: format!(
                 "expression is {} bytes; the maximum is {MAX_EXPR_LEN}",
                 expr.len()
             ),
-        });
+        }
+        .into());
     }
-    Program::compile(expr).map_err(|e| ValidationError::PreflightExprCompile {
-        expr: expr.to_string(),
-        reason: e.to_string(),
+    Program::compile(expr).map_err(|e| {
+        ExprError::PreflightExprCompile {
+            expr: expr.to_string(),
+            reason: e.to_string(),
+        }
+        .into()
     })
 }
 
@@ -182,21 +186,23 @@ fn context<'a>(inputs: &PreflightInputs) -> Context<'a> {
 }
 
 /// Evaluate a preflight expression against `inputs`, requiring a bool result. Maps
-/// an evaluation failure to [`ValidationError::PreflightExprEval`] and a non-bool
-/// result to [`ValidationError::PreflightExprType`].
+/// an evaluation failure to [`ExprError::PreflightExprEval`](crate::error::ExprError::PreflightExprEval) and a non-bool
+/// result to [`ExprError::PreflightExprType`](crate::error::ExprError::PreflightExprType).
 pub fn eval_preflight_expr(expr: &str, inputs: &PreflightInputs) -> ValidationResult<bool> {
     let program = compile(expr)?;
     let ctx = context(inputs);
     match program.execute(&ctx) {
         Ok(Value::Bool(b)) => Ok(b),
-        Ok(other) => Err(ValidationError::PreflightExprType {
+        Ok(other) => Err(ExprError::PreflightExprType {
             expr: expr.to_string(),
             got: other.type_of().to_string(),
-        }),
-        Err(e) => Err(ValidationError::PreflightExprEval {
+        }
+        .into()),
+        Err(e) => Err(ExprError::PreflightExprEval {
             expr: expr.to_string(),
             reason: e.to_string(),
-        }),
+        }
+        .into()),
     }
 }
 
@@ -230,18 +236,18 @@ pub fn validate_preflight_expr(expr: &str) -> ValidationResult {
     let ctx = context(&inputs);
     match program.execute(&ctx) {
         Ok(Value::Bool(_)) => Ok(()),
-        Ok(other) => Err(ValidationError::PreflightExprType {
+        Ok(other) => Err(ExprError::PreflightExprType {
             expr: expr.to_string(),
             got: other.type_of().to_string(),
-        }),
+        }
+        .into()),
         // An undeclared-variable reference (typo / out-of-scope) is a hard reject;
         // other runtime errors (NoSuchKey on a data-dependent map index) tolerated.
-        Err(cel::ExecutionError::UndeclaredReference(name)) => {
-            Err(ValidationError::PreflightExprEval {
-                expr: expr.to_string(),
-                reason: format!("undeclared reference to '{name}'"),
-            })
+        Err(cel::ExecutionError::UndeclaredReference(name)) => Err(ExprError::PreflightExprEval {
+            expr: expr.to_string(),
+            reason: format!("undeclared reference to '{name}'"),
         }
+        .into()),
         Err(_) => Ok(()),
     }
 }

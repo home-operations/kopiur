@@ -2,7 +2,7 @@
 
 use crate::cluster_repository::AllowedNamespaces;
 use crate::common::{RepositoryKind, RepositoryRef};
-use crate::error::{ValidationError, ValidationResult};
+use crate::error::{RepositoryError, ValidationResult};
 use std::collections::BTreeMap;
 
 /// A `RepositoryRef` is well-formed: a `ClusterRepository` reference is by name
@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 /// ```
 /// use kopiur_api::common::RepositoryRef;
 /// use kopiur_api::validate::validate_repository_ref;
-/// use kopiur_api::ValidationError;
+/// use kopiur_api::{RepositoryError, ValidationError};
 ///
 /// // OK: a namespaced Repository reference may name a namespace.
 /// let ok: RepositoryRef = serde_json::from_value(serde_json::json!({
@@ -28,15 +28,18 @@ use std::collections::BTreeMap;
 /// .unwrap();
 /// assert_eq!(
 ///     validate_repository_ref(&bad).unwrap_err(),
-///     ValidationError::ClusterRepoNamespaceForbidden { namespace: "oops".to_string() },
+///     ValidationError::Repository(RepositoryError::ClusterRepoNamespaceForbidden {
+///         namespace: "oops".to_string(),
+///     }),
 /// );
 /// ```
 pub fn validate_repository_ref(r: &RepositoryRef) -> ValidationResult {
     match r.kind {
         RepositoryKind::ClusterRepository => match &r.namespace {
-            Some(ns) => Err(ValidationError::ClusterRepoNamespaceForbidden {
+            Some(ns) => Err(RepositoryError::ClusterRepoNamespaceForbidden {
                 namespace: ns.clone(),
-            }),
+            }
+            .into()),
             None => Ok(()),
         },
         RepositoryKind::Repository => Ok(()),
@@ -51,7 +54,7 @@ pub fn validate_repository_ref(r: &RepositoryRef) -> ValidationResult {
 /// - `Selector` → matched against `labels` (the consumer namespace's labels). The
 ///   `crates/api` crate cannot fetch a `Namespace` object, so the caller (webhook)
 ///   must supply the labels. **If `labels` is `None` we fail closed** with
-///   [`ValidationError::SelectorLabelsUnavailable`] rather than guess — the webhook
+///   [`RepositoryError::SelectorLabelsUnavailable`](crate::error::RepositoryError::SelectorLabelsUnavailable) rather than guess — the webhook
 ///   never trusts unfiltered input (ADR §3.2). `matchLabels` must all be present
 ///   with the required values, and every `matchExpressions` term
 ///   (`In`/`NotIn`/`Exists`/`DoesNotExist`) must hold. **An unknown operator
@@ -68,26 +71,29 @@ pub fn validate_consumer_against_cluster_repo(
 ) -> ValidationResult {
     match allowed {
         AllowedNamespaces::All(true) => Ok(()),
-        AllowedNamespaces::All(false) => Err(ValidationError::ConsumerNamespaceNotAllowed {
+        AllowedNamespaces::All(false) => Err(RepositoryError::ConsumerNamespaceNotAllowed {
             namespace: consumer_namespace.to_string(),
             repo: repo_name.to_string(),
-        }),
+        }
+        .into()),
         AllowedNamespaces::List(names) => {
             if names.iter().any(|n| n == consumer_namespace) {
                 Ok(())
             } else {
-                Err(ValidationError::ConsumerNamespaceNotAllowed {
+                Err(RepositoryError::ConsumerNamespaceNotAllowed {
                     namespace: consumer_namespace.to_string(),
                     repo: repo_name.to_string(),
-                })
+                }
+                .into())
             }
         }
         AllowedNamespaces::Selector(sel) => {
             let Some(labels) = labels else {
-                return Err(ValidationError::SelectorLabelsUnavailable {
+                return Err(RepositoryError::SelectorLabelsUnavailable {
                     namespace: consumer_namespace.to_string(),
                     repo: repo_name.to_string(),
-                });
+                }
+                .into());
             };
             let match_labels = sel.match_labels.clone().unwrap_or_default();
             // Every required label must be present with the required value.
@@ -103,10 +109,11 @@ pub fn validate_consumer_against_cluster_repo(
             if labels_ok && expressions_ok {
                 Ok(())
             } else {
-                Err(ValidationError::ConsumerNamespaceNotAllowed {
+                Err(RepositoryError::ConsumerNamespaceNotAllowed {
                     namespace: consumer_namespace.to_string(),
                     repo: repo_name.to_string(),
-                })
+                }
+                .into())
             }
         }
     }

@@ -19,7 +19,7 @@ pub enum PolicyRepositories<'a> {
 ///
 /// Never panics: a stored CR can carry garbage (both set, or neither — e.g. a
 /// write that raced an old CRD schema), so the invalid shapes come back as
-/// [`ValidationError::PolicyRepositoryExactlyOne`] for the caller's defensive
+/// [`PolicyError::PolicyRepositoryExactlyOne`](crate::error::PolicyError::PolicyRepositoryExactlyOne) for the caller's defensive
 /// error path rather than as an `unwrap` in a reconciler.
 ///
 /// ```
@@ -42,10 +42,10 @@ pub fn policy_repositories(
         (Some(single), true) => Ok(PolicyRepositories::Single(single)),
         (None, false) => Ok(PolicyRepositories::Multi(&spec.repositories)),
         (Some(_), false) => {
-            Err(crate::error::ValidationError::PolicyRepositoryExactlyOne { got: "both" })
+            Err(crate::error::PolicyError::PolicyRepositoryExactlyOne { got: "both" }.into())
         }
         (None, true) => {
-            Err(crate::error::ValidationError::PolicyRepositoryExactlyOne { got: "neither" })
+            Err(crate::error::PolicyError::PolicyRepositoryExactlyOne { got: "neither" }.into())
         }
     }
 }
@@ -54,7 +54,7 @@ pub fn policy_repositories(
 /// a multi-repository policy.
 ///
 /// The multi-repo arm returns
-/// [`ValidationError::PolicySingleRepositoryRequired`](crate::error::ValidationError::PolicySingleRepositoryRequired)
+/// [`PolicyError::PolicySingleRepositoryRequired`](crate::error::PolicyError::PolicySingleRepositoryRequired)
 /// so a consumer that needs "the one repository" fails LOUDLY instead of silently
 /// picking repository #1. Multi-repo policies address per-repository work through each
 /// child `Snapshot`'s `spec.repository` pin ([`crate::snapshot::effective_repository_ref`]);
@@ -67,7 +67,7 @@ pub fn single_repository_ref(
     match policy_repositories(spec)? {
         PolicyRepositories::Single(r) => Ok(r),
         PolicyRepositories::Multi(_) => {
-            Err(crate::error::ValidationError::PolicySingleRepositoryRequired)
+            Err(crate::error::PolicyError::PolicySingleRepositoryRequired.into())
         }
     }
 }
@@ -93,13 +93,13 @@ pub fn is_multi_repo(spec: &SnapshotPolicySpec) -> bool {
 ///   set (compared by normalized [`repo_key`](crate::common::repo_key); the
 ///   explicit ref resolves relative to `restore_ns`, the members relative to
 ///   `policy_ns`), else
-///   [`ValidationError`](crate::error::ValidationError::RestoreRepositoryNotInPolicy):
+///   [`ValidationError`](crate::error::RestoreError::RestoreRepositoryNotInPolicy):
 ///   a typo'd ref must not silently read a repository the recipe never wrote
 ///   to. A member ref is returned verbatim (the caller resolves it in the
 ///   restore's namespace, exactly as an explicit ref always has been).
 /// - **No selection, single-repo** — the policy's one repository, verbatim.
 /// - **No selection, multi-repo** —
-///   [`ValidationError::RestoreRepositorySelectionRequired`](crate::error::ValidationError::RestoreRepositorySelectionRequired),
+///   [`RestoreError::RestoreRepositorySelectionRequired`](crate::error::RestoreError::RestoreRepositorySelectionRequired),
 ///   naming every valid choice; repository #1 is never guessed (the N
 ///   repositories are independent captures that can diverge).
 pub fn select_restore_repository(
@@ -128,22 +128,22 @@ pub fn select_restore_repository(
             if members.iter().any(|m| repo_key(m, policy_ns) == given_key) {
                 Ok(given.clone())
             } else {
-                Err(
-                    crate::error::ValidationError::RestoreRepositoryNotInPolicy {
-                        given: given_key,
-                        policy: policy_name.to_string(),
-                        valid: valid(),
-                    },
-                )
+                Err(crate::error::RestoreError::RestoreRepositoryNotInPolicy {
+                    given: given_key,
+                    policy: policy_name.to_string(),
+                    valid: valid(),
+                }
+                .into())
             }
         }
         None => match repos {
             PolicyRepositories::Single(r) => Ok(r.clone()),
             PolicyRepositories::Multi(_) => Err(
-                crate::error::ValidationError::RestoreRepositorySelectionRequired {
+                crate::error::RestoreError::RestoreRepositorySelectionRequired {
                     policy: policy_name.to_string(),
                     valid: valid(),
-                },
+                }
+                .into(),
             ),
         },
     }

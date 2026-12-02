@@ -10,7 +10,7 @@
 //! `identityDefaults` — **not** a value pinned once and frozen. `status.resolved.identity`
 //! mirrors the most recent resolution for observability; it is not the source of
 //! truth a later run reads back. What actually keeps an already-snapshotted policy
-//! stable is the fork guard (`ValidationError::IdentityWouldFork`/
+//! stable is the fork guard (`IdentityError::IdentityWouldFork`/
 //! `RepositoryIdentityWouldFork`): an edit that would change the resolved identity
 //! on a policy (or repository) with existing history is rejected at admission
 //! unless acknowledged with the `allow-identity-change` annotation.
@@ -28,7 +28,7 @@
 //! via [`validate_identity_expr`]) at admission, then actually rendered against the
 //! LIVE consumer + LIVE repository on every reconcile (ADR-0004 §5) — so editing
 //! `identityDefaults` re-renders every consumer that resolves through it on its
-//! next backup (guarded by [`ValidationError::RepositoryIdentityWouldFork`], see
+//! next backup (guarded by [`IdentityError::RepositoryIdentityWouldFork`](crate::error::IdentityError::RepositoryIdentityWouldFork), see
 //! the module intro above). A consumer's explicit [`Identity`] override **always
 //! wins** over the expression.
 //!
@@ -130,7 +130,7 @@ pub struct IdentityInputs<'a> {
 /// explicit override, `hostnameExpr`, `<namespace>.<cluster>` (cluster set),
 /// `namespace`. `username` is unaffected — `cluster` is not part of its default.
 /// Returns a
-/// [`ValidationError::IdentityExprCompile`]/`IdentityExprEval`/`IdentityExprType` if a
+/// [`IdentityError::IdentityExprCompile`](crate::error::IdentityError::IdentityExprCompile)/`IdentityExprEval`/`IdentityExprType` if a
 /// supplied expression fails (so the webhook rejects it at admission rather than
 /// pinning garbage).
 ///

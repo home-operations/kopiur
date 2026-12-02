@@ -4,7 +4,7 @@
 use kopiur_api as api;
 
 use api::common::{RepositoryKind, RepositoryRef};
-use api::error::ValidationError;
+use api::error::{ReplicationError, ScheduleError};
 use api::repository_replication::RepositoryReplicationSpec;
 use api::snapshot_replication::SnapshotReplicationSpec;
 
@@ -41,7 +41,9 @@ pub(super) fn refuse_malformed_run_annotation(
     run_command: &str,
 ) -> Result<(), AdmissionError> {
     api::common::parse_run_requested_at(obj.metadata.annotations.as_ref(), run_command).map_err(
-        |message| AdmissionError::Invalid(vec![ValidationError::InvalidRunAnnotation { message }]),
+        |message| {
+            AdmissionError::Invalid(vec![ScheduleError::InvalidRunAnnotation { message }.into()])
+        },
     )?;
     Ok(())
 }
@@ -226,9 +228,10 @@ pub(super) async fn handle_snapshot_replication(
     // `mirrors_source` is exhaustive over Pruning (a new mode decides its rule there).
     if spec.mirrors_source() {
         return Err(AdmissionError::Invalid(vec![
-            ValidationError::SnapshotReplicationOverlapMirrorSource {
+            ReplicationError::SnapshotReplicationOverlapMirrorSource {
                 identities: overlapping,
-            },
+            }
+            .into(),
         ]));
     }
     warnings.push(format!(

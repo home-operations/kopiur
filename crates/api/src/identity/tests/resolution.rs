@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::IdentityError;
 
 #[test]
 fn nfs_source_uses_default_source_path() {
@@ -160,7 +161,7 @@ fn resolve_rejects_override_with_kopia_delimiter() {
     let err = resolve_identity(&inputs("c", "n", Some(&ovr), None, Some("p"))).unwrap_err();
     assert!(matches!(
         err,
-        ValidationError::IdentityComponentInvalid { .. }
+        ValidationError::Identity(IdentityError::IdentityComponentInvalid { .. })
     ));
 }
 
@@ -172,7 +173,7 @@ fn resolve_rejects_cel_result_with_delimiter() {
     let err = resolve_identity(&inputs("c", "n", None, Some(&d), Some("p"))).unwrap_err();
     assert!(matches!(
         err,
-        ValidationError::IdentityComponentInvalid { .. }
+        ValidationError::Identity(IdentityError::IdentityComponentInvalid { .. })
     ));
 }
 
@@ -180,7 +181,10 @@ fn resolve_rejects_cel_result_with_delimiter() {
 fn malformed_expr_is_rejected_at_resolve() {
     let d = defaults(Some("namespace +"), None); // syntax error
     let err = resolve_identity(&inputs("c", "n", None, Some(&d), Some("p"))).unwrap_err();
-    assert!(matches!(err, ValidationError::IdentityExprCompile { .. }));
+    assert!(matches!(
+        err,
+        ValidationError::Identity(IdentityError::IdentityExprCompile { .. })
+    ));
 }
 
 /// X-5 golden: the SnapshotPolicy front door resolves exactly what the inline

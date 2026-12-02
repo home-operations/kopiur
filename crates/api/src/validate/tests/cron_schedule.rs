@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::ScheduleError;
 
 // --- validate_cron ---
 
@@ -22,7 +23,7 @@ fn malformed_cron_is_rejected() {
         assert!(
             matches!(
                 validate_cron(expr),
-                Err(ValidationError::InvalidCron { .. })
+                Err(ValidationError::Schedule(ScheduleError::InvalidCron { .. }))
             ),
             "{expr} should be rejected"
         );
@@ -39,7 +40,7 @@ fn six_and_seven_field_crons_stay_rejected() {
         assert!(
             matches!(
                 validate_cron(expr),
-                Err(ValidationError::InvalidCron { .. })
+                Err(ValidationError::Schedule(ScheduleError::InvalidCron { .. }))
             ),
             "{expr} (6/7-field) should be rejected"
         );
@@ -69,10 +70,10 @@ fn backup_schedule_aggregate_rejects_bad_cron() {
         deletion: None,
     };
     let errs = validate_backup_schedule(&spec);
-    assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::InvalidCron { .. }))
-    );
+    assert!(errs.iter().any(|e| matches!(
+        e,
+        ValidationError::Schedule(ScheduleError::InvalidCron { .. })
+    )));
 }
 
 #[test]
@@ -99,8 +100,10 @@ fn backup_schedule_aggregate_rejects_bad_timezone() {
     };
     let errs = validate_backup_schedule(&spec);
     assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::InvalidTimezone { .. })),
+        errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Schedule(ScheduleError::InvalidTimezone { .. })
+        )),
         "a typo'd timezone must be rejected at admission: {errs:?}"
     );
 }

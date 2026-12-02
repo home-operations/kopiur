@@ -94,7 +94,7 @@ pub(super) async fn spawn_replication_job(
     if !kopiur_api::validate::replication_destination_differs(&repo.backend, &repl.spec.destination)
     {
         return Err(Error::Validation(
-            kopiur_api::ValidationError::ReplicationDestinationSameAsSource {
+            kopiur_api::ReplicationError::ReplicationDestinationSameAsSource {
                 backend: repl.spec.destination.kind_str().to_string(),
             }
             .to_string(),
@@ -112,7 +112,7 @@ pub(super) async fn spawn_replication_job(
         &repl.spec.destination,
     ) {
         return Err(Error::Validation(
-            kopiur_api::ValidationError::ReplicationMountPathCollision { path }.to_string(),
+            kopiur_api::ReplicationError::ReplicationMountPathCollision { path }.to_string(),
         ));
     }
     if let Err(e) = kopiur_api::validate::validate_replication_destination_secret_namespace(

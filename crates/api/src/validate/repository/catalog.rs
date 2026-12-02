@@ -1,6 +1,6 @@
 //! `spec.catalog` bounds and its coupling with `identityDefaults.cluster`.
 
-use crate::error::ValidationError;
+use crate::error::{RepositoryError, ValidationError};
 
 /// Validate `spec.catalog` (ADR §3.1/§3.2): the refresh interval must parse and
 /// respect the floor, the retain bounds must be enforceable, and
@@ -110,10 +110,10 @@ pub fn validate_foreign_snapshots_cluster_coupling(
     let mut errs = Vec::new();
     let has_cluster = cluster.is_some_and(|c| !c.is_empty());
     if catalog.foreign_snapshots.is_some() && !has_cluster {
-        errs.push(ValidationError::ForeignSnapshotsRequiresCluster);
+        errs.push(RepositoryError::ForeignSnapshotsRequiresCluster.into());
     }
     if has_cluster && catalog.fallback_namespace.is_some() && catalog.foreign_snapshots.is_none() {
-        errs.push(ValidationError::ForeignSnapshotsChoiceRequired);
+        errs.push(RepositoryError::ForeignSnapshotsChoiceRequired.into());
     }
     errs
 }

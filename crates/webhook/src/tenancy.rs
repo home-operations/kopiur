@@ -168,7 +168,7 @@ pub fn evaluate_tenancy(
     allowed: &AllowedNamespaces,
     labels: Option<&BTreeMap<String, String>>,
 ) -> TenancyDecision {
-    use api::error::ValidationError;
+    use api::error::{RepositoryError, ValidationError};
     match api::validate::validate_consumer_against_cluster_repo(
         consumer_namespace,
         repo_name,
@@ -176,7 +176,7 @@ pub fn evaluate_tenancy(
         labels,
     ) {
         Ok(()) => TenancyDecision::Allow,
-        Err(ValidationError::SelectorLabelsUnavailable { .. }) => {
+        Err(ValidationError::Repository(RepositoryError::SelectorLabelsUnavailable { .. })) => {
             TenancyDecision::Deny(TenancyDenial::SelectorLabelsUnresolved {
                 consumer_namespace: consumer_namespace.to_string(),
                 repo_name: repo_name.to_string(),

@@ -1,5 +1,5 @@
 use super::*;
-use crate::error::{ValidationError, ValidationResult};
+use crate::error::{RestoreError, ValidationError, ValidationResult};
 use crate::restore::{PathSelection, RestoreSource, RestoreSpec, RestoreTarget};
 
 /// A `Restore` spec is internally consistent (ADR §3.6/§4.6 / ADR-0005 §9).
@@ -17,7 +17,7 @@ pub fn validate_restore(spec: &RestoreSpec) -> ValidationResult {
     // Exactly-one-variant on `source`/`target` is guaranteed by the enums; see
     // RestoreSource / RestoreTarget (both required, externally tagged).
     if matches!(spec.source, RestoreSource::Identity(_)) && spec.repository.is_none() {
-        return Err(ValidationError::RestoreSourceRepositoryRequired);
+        return Err(RestoreError::RestoreSourceRepositoryRequired.into());
     }
     // `asOf` / `waitTimeout` are parsed at reconcile time with the SAME parsers
     // used here, so a value the webhook admits can never fail to parse later.
@@ -255,11 +255,12 @@ pub fn validate_path_selection(sel: &PathSelection) -> ValidationResult {
     }
     for (index, path) in sel.paths.iter().enumerate() {
         if let Some(reason) = selection_path_problem(path) {
-            return Err(ValidationError::RestoreSelectionPathInvalid {
+            return Err(RestoreError::RestoreSelectionPathInvalid {
                 index,
                 path: path.clone(),
                 reason,
-            });
+            }
+            .into());
         }
     }
     for (index, path) in sel.paths.iter().enumerate() {
@@ -268,26 +269,28 @@ pub fn validate_path_selection(sel: &PathSelection) -> ValidationResult {
                 continue;
             }
             if path == other && other_index < index {
-                return Err(ValidationError::RestoreSelectionPathInvalid {
+                return Err(RestoreError::RestoreSelectionPathInvalid {
                     index,
                     path: path.clone(),
                     reason: format!(
                         "duplicates spec.selection.paths[{other_index}]. Fix: list each path once"
                     ),
-                });
+                }
+                .into());
             }
             if path.len() > other.len()
                 && path.starts_with(other.as_str())
                 && path.as_bytes()[other.len()] == b'/'
             {
-                return Err(ValidationError::RestoreSelectionPathInvalid {
+                return Err(RestoreError::RestoreSelectionPathInvalid {
                     index,
                     path: path.clone(),
                     reason: format!(
                         "is inside spec.selection.paths[{other_index}] = {other:?}, which \
                          already restores it. Fix: drop the nested path"
                     ),
-                });
+                }
+                .into());
             }
         }
     }

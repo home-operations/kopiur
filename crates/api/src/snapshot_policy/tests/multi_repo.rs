@@ -51,7 +51,7 @@ fn repositories_roundtrip_and_absent_stays_off_the_wire() {
 
 #[test]
 fn policy_repositories_accessors_cover_all_four_shapes() {
-    use crate::error::ValidationError;
+    use crate::error::{PolicyError, ValidationError};
 
     let single: SnapshotPolicySpec =
         from_yaml("repository: { kind: Repository, name: r }\nsources: [ { pvc: { name: d } } ]\n");
@@ -81,7 +81,7 @@ fn policy_repositories_accessors_cover_all_four_shapes() {
     // silent repository #1.
     assert_eq!(
         single_repository_ref(&multi).unwrap_err(),
-        ValidationError::PolicySingleRepositoryRequired
+        ValidationError::Policy(PolicyError::PolicySingleRepositoryRequired)
     );
 
     // Neither / both: named errors, never a panic — a stored CR can be
@@ -89,7 +89,7 @@ fn policy_repositories_accessors_cover_all_four_shapes() {
     let neither: SnapshotPolicySpec = from_yaml("sources: [ { pvc: { name: d } } ]\n");
     assert_eq!(
         policy_repositories(&neither).unwrap_err(),
-        ValidationError::PolicyRepositoryExactlyOne { got: "neither" }
+        ValidationError::Policy(PolicyError::PolicyRepositoryExactlyOne { got: "neither" })
     );
     assert_eq!(repository_refs(&neither).count(), 0);
 
@@ -99,7 +99,7 @@ fn policy_repositories_accessors_cover_all_four_shapes() {
     );
     assert_eq!(
         policy_repositories(&both).unwrap_err(),
-        ValidationError::PolicyRepositoryExactlyOne { got: "both" }
+        ValidationError::Policy(PolicyError::PolicyRepositoryExactlyOne { got: "both" })
     );
     // Tolerant iterator yields whatever exists, in repository-then-list order.
     assert_eq!(
@@ -114,7 +114,7 @@ fn policy_repositories_accessors_cover_all_four_shapes() {
 fn select_restore_repository_covers_every_selection_shape() {
     use super::select_restore_repository;
     use crate::common::{RepositoryKind, RepositoryRef};
-    use crate::error::ValidationError;
+    use crate::error::{RestoreError, ValidationError};
     let single: SnapshotPolicySpec =
         from_yaml("repository: { kind: Repository, name: r }\nsources: [ { pvc: { name: d } } ]\n");
     let multi: SnapshotPolicySpec = from_yaml(
@@ -133,7 +133,10 @@ fn select_restore_repository_covers_every_selection_shape() {
 
     // No selection, multi-repo → refusal naming every valid choice.
     match select_restore_repository(&multi, "pol", "backups", None, "apps").unwrap_err() {
-        ValidationError::RestoreRepositorySelectionRequired { policy, valid } => {
+        ValidationError::Restore(RestoreError::RestoreRepositorySelectionRequired {
+            policy,
+            valid,
+        }) => {
             assert_eq!(policy, "pol");
             assert_eq!(valid, "Repository/backups/a, ClusterRepository/b");
         }
@@ -155,11 +158,11 @@ fn select_restore_repository_covers_every_selection_shape() {
     // namespace — `apps/a` is not the policy's `backups/a`.)
     let typo = rref(RepositoryKind::Repository, "a", None);
     match select_restore_repository(&multi, "pol", "backups", Some(&typo), "apps").unwrap_err() {
-        ValidationError::RestoreRepositoryNotInPolicy {
+        ValidationError::Restore(RestoreError::RestoreRepositoryNotInPolicy {
             given,
             policy,
             valid,
-        } => {
+        }) => {
             assert_eq!(given, "Repository/apps/a");
             assert_eq!(policy, "pol");
             assert_eq!(valid, "Repository/backups/a, ClusterRepository/b");
@@ -172,7 +175,7 @@ fn select_restore_repository_covers_every_selection_shape() {
     let elsewhere = rref(RepositoryKind::ClusterRepository, "offsite", None);
     assert!(matches!(
         select_restore_repository(&single, "pol", "backups", Some(&elsewhere), "apps").unwrap_err(),
-        ValidationError::RestoreRepositoryNotInPolicy { .. }
+        ValidationError::Restore(RestoreError::RestoreRepositoryNotInPolicy { .. })
     ));
 }
 

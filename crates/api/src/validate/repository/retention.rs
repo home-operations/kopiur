@@ -32,6 +32,6 @@ pub(crate) fn retention_keeps_nothing(r: &Retention) -> bool {
 /// do not invent a field to reject.
 pub fn validate_repository_no_inline_retention(_spec: &RepositorySpec) -> ValidationResult {
     // No inline-retention field exists on RepositorySpec. If one is added later,
-    // return Err(ValidationError::InlineRetentionForbidden { field: "<name>" }) here.
+    // return Err(RepositoryError::InlineRetentionForbidden { field: "<name>" }) here.
     Ok(())
 }

@@ -7,24 +7,27 @@ use cel::{Context, Program, Value};
 
 use super::{IdentityInputs, MAX_EXPR_LEN};
 use crate::common::IdentityDefaults;
-use crate::error::{ValidationError, ValidationResult};
+use crate::error::{IdentityError, ValidationError, ValidationResult};
 
 /// Compile a CEL identity expression, enforcing the [`MAX_EXPR_LEN`] budget first.
-/// Maps a parse failure to [`ValidationError::IdentityExprCompile`].
+/// Maps a parse failure to [`IdentityError::IdentityExprCompile`](crate::error::IdentityError::IdentityExprCompile).
 fn compile_expr(expr: &str) -> ValidationResult<Program> {
     if expr.len() > MAX_EXPR_LEN {
-        return Err(ValidationError::IdentityExprCompile {
+        return Err(IdentityError::IdentityExprCompile {
             expr: expr.to_string(),
             reason: format!(
                 "expression is {} bytes; the maximum is {MAX_EXPR_LEN}",
                 expr.len()
             ),
-        });
+        }
+        .into());
     }
     let aliased = alias_namespace_ident(expr);
-    Program::compile(&aliased).map_err(|e| ValidationError::IdentityExprCompile {
-        expr: expr.to_string(),
-        reason: restore_source(&e.to_string(), expr, &aliased),
+    Program::compile(&aliased).map_err(|e| {
+        ValidationError::Identity(IdentityError::IdentityExprCompile {
+            expr: expr.to_string(),
+            reason: restore_source(&e.to_string(), expr, &aliased),
+        })
     })
 }
 
@@ -197,8 +200,8 @@ pub(super) fn identity_context<'a>(inputs: &IdentityInputs<'_>) -> Context<'a> {
 }
 
 /// Evaluate a compiled identity [`Program`] against `inputs`, requiring a string
-/// result. Maps evaluation failure to [`ValidationError::IdentityExprEval`] and a
-/// non-string result to [`ValidationError::IdentityExprType`].
+/// result. Maps evaluation failure to [`IdentityError::IdentityExprEval`](crate::error::IdentityError::IdentityExprEval) and a
+/// non-string result to [`IdentityError::IdentityExprType`](crate::error::IdentityError::IdentityExprType).
 fn eval_expr(
     expr: &str,
     program: &Program,
@@ -207,14 +210,16 @@ fn eval_expr(
     let ctx = identity_context(inputs);
     match program.execute(&ctx) {
         Ok(Value::String(s)) => Ok(s.to_string()),
-        Ok(other) => Err(ValidationError::IdentityExprType {
+        Ok(other) => Err(IdentityError::IdentityExprType {
             expr: expr.to_string(),
             got: other.type_of().to_string(),
-        }),
-        Err(e) => Err(ValidationError::IdentityExprEval {
+        }
+        .into()),
+        Err(e) => Err(IdentityError::IdentityExprEval {
             expr: expr.to_string(),
             reason: restore_source(&e.to_string(), expr, &alias_namespace_ident(expr)),
-        }),
+        }
+        .into()),
     }
 }
 
@@ -258,18 +263,20 @@ pub fn validate_identity_expr(expr: &str) -> ValidationResult {
     let ctx = identity_context(&inputs);
     match program.execute(&ctx) {
         Ok(Value::String(_)) => Ok(()),
-        Ok(other) => Err(ValidationError::IdentityExprType {
+        Ok(other) => Err(IdentityError::IdentityExprType {
             expr: expr.to_string(),
             got: other.type_of().to_string(),
-        }),
+        }
+        .into()),
         // An undeclared-variable reference (a typo / out-of-scope var) is a hard
         // rejection. Other runtime errors (e.g. NoSuchKey on a label the trial data
         // lacks) are data-dependent and tolerated — the real object may supply them.
         Err(cel::ExecutionError::UndeclaredReference(name)) => {
-            Err(ValidationError::IdentityExprEval {
+            Err(IdentityError::IdentityExprEval {
                 expr: expr.to_string(),
                 reason: format!("undeclared reference to '{name}'"),
-            })
+            }
+            .into())
         }
         Err(_) => Ok(()),
     }

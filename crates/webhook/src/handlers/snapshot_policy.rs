@@ -3,7 +3,7 @@
 
 use kopiur_api as api;
 
-use api::error::ValidationError;
+use api::error::IdentityError;
 use api::snapshot_policy::SnapshotPolicySpec;
 
 use super::decode::{
@@ -87,11 +87,12 @@ pub(super) async fn handle_snapshot_policy(
         .await
         {
             return Err(AdmissionError::Invalid(vec![
-                ValidationError::IdentityCollision {
+                IdentityError::IdentityCollision {
                     identity: collision.identity,
                     conflict: collision.conflict,
                     repo: collision.repo_key,
-                },
+                }
+                .into(),
             ]));
         }
     }

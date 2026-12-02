@@ -33,7 +33,7 @@ use std::collections::BTreeMap;
 
 use cel::{Context, Program, Value};
 
-use crate::error::{ValidationError, ValidationResult};
+use crate::error::{ExprError, ValidationResult};
 use crate::identity::MAX_EXPR_LEN;
 
 /// The integer stats a verification reports, exposed to `successExpr` as `stats`.
@@ -76,20 +76,24 @@ pub struct SuccessExprInputs<'a> {
 
 /// Compile a `successExpr`, enforcing the [`MAX_EXPR_LEN`] budget first (shared with
 /// identity expressions). Maps a parse failure to
-/// [`ValidationError::SuccessExprCompile`].
+/// [`ExprError::SuccessExprCompile`](crate::error::ExprError::SuccessExprCompile).
 fn compile(expr: &str) -> ValidationResult<Program> {
     if expr.len() > MAX_EXPR_LEN {
-        return Err(ValidationError::SuccessExprCompile {
+        return Err(ExprError::SuccessExprCompile {
             expr: expr.to_string(),
             reason: format!(
                 "expression is {} bytes; the maximum is {MAX_EXPR_LEN}",
                 expr.len()
             ),
-        });
+        }
+        .into());
     }
-    Program::compile(expr).map_err(|e| ValidationError::SuccessExprCompile {
-        expr: expr.to_string(),
-        reason: e.to_string(),
+    Program::compile(expr).map_err(|e| {
+        ExprError::SuccessExprCompile {
+            expr: expr.to_string(),
+            reason: e.to_string(),
+        }
+        .into()
     })
 }
 
@@ -126,21 +130,23 @@ fn context<'a>(inputs: &SuccessExprInputs<'_>) -> Context<'a> {
 }
 
 /// Evaluate a compiled `successExpr` [`Program`] against `inputs`, requiring a bool
-/// result. Maps an evaluation failure to [`ValidationError::SuccessExprEval`] and a
-/// non-bool result to [`ValidationError::SuccessExprType`].
+/// result. Maps an evaluation failure to [`ExprError::SuccessExprEval`](crate::error::ExprError::SuccessExprEval) and a
+/// non-bool result to [`ExprError::SuccessExprType`](crate::error::ExprError::SuccessExprType).
 pub fn eval_success_expr(expr: &str, inputs: &SuccessExprInputs<'_>) -> ValidationResult<bool> {
     let program = compile(expr)?;
     let ctx = context(inputs);
     match program.execute(&ctx) {
         Ok(Value::Bool(b)) => Ok(b),
-        Ok(other) => Err(ValidationError::SuccessExprType {
+        Ok(other) => Err(ExprError::SuccessExprType {
             expr: expr.to_string(),
             got: other.type_of().to_string(),
-        }),
-        Err(e) => Err(ValidationError::SuccessExprEval {
+        }
+        .into()),
+        Err(e) => Err(ExprError::SuccessExprEval {
             expr: expr.to_string(),
             reason: e.to_string(),
-        }),
+        }
+        .into()),
     }
 }
 
@@ -171,18 +177,18 @@ pub fn validate_success_expr(expr: &str) -> ValidationResult {
     let ctx = context(&inputs);
     match program.execute(&ctx) {
         Ok(Value::Bool(_)) => Ok(()),
-        Ok(other) => Err(ValidationError::SuccessExprType {
+        Ok(other) => Err(ExprError::SuccessExprType {
             expr: expr.to_string(),
             got: other.type_of().to_string(),
-        }),
+        }
+        .into()),
         // An undeclared-variable reference (typo / out-of-scope) is a hard reject.
         // Other runtime errors (NoSuchKey on a data-dependent map index) are tolerated.
-        Err(cel::ExecutionError::UndeclaredReference(name)) => {
-            Err(ValidationError::SuccessExprEval {
-                expr: expr.to_string(),
-                reason: format!("undeclared reference to '{name}'"),
-            })
+        Err(cel::ExecutionError::UndeclaredReference(name)) => Err(ExprError::SuccessExprEval {
+            expr: expr.to_string(),
+            reason: format!("undeclared reference to '{name}'"),
         }
+        .into()),
         Err(_) => Ok(()),
     }
 }

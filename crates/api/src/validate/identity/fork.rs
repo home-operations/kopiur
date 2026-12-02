@@ -2,7 +2,7 @@
 //! already-snapshotted policy or repository unless it is acknowledged.
 
 use crate::common::IdentityDefaults;
-use crate::error::ValidationError;
+use crate::error::{IdentityError, ValidationError};
 use crate::snapshot_policy::{SnapshotPolicySpec, Source};
 use std::collections::BTreeMap;
 
@@ -31,10 +31,10 @@ pub fn detect_identity_fork(
     acknowledged: bool,
 ) -> Option<ValidationError> {
     (has_history && !acknowledged && old_identity != new_identity).then(|| {
-        ValidationError::IdentityWouldFork {
+        ValidationError::Identity(IdentityError::IdentityWouldFork {
             old: old_identity.to_string(),
             new: new_identity.to_string(),
-        }
+        })
     })
 }
 
@@ -54,7 +54,7 @@ pub fn detect_identity_fork(
 ///
 /// ```
 /// use std::collections::BTreeMap;
-/// use kopiur_api::error::ValidationError;
+/// use kopiur_api::error::{IdentityError, ValidationError};
 /// use kopiur_api::validate::detect_identity_fork_multi;
 ///
 /// let old: BTreeMap<String, String> = [
@@ -70,7 +70,7 @@ pub fn detect_identity_fork(
 /// new.insert("Repository/billing/b".to_string(), "pg@flipped".to_string());
 /// assert!(matches!(
 ///     detect_identity_fork_multi(&old, &new, true, false),
-///     Some(ValidationError::IdentityWouldForkInRepository { repo, .. })
+///     Some(ValidationError::Identity(IdentityError::IdentityWouldForkInRepository { repo, .. }))
 ///         if repo == "Repository/billing/b"
 /// ));
 /// // No history / acknowledged → allowed.
@@ -95,10 +95,12 @@ pub fn detect_identity_fork_multi(
         old_baselines
             .get(repo_key)
             .filter(|old_uh| *old_uh != new_uh)
-            .map(|old_uh| ValidationError::IdentityWouldForkInRepository {
-                repo: repo_key.clone(),
-                old: old_uh.clone(),
-                new: new_uh.clone(),
+            .map(|old_uh| {
+                ValidationError::Identity(IdentityError::IdentityWouldForkInRepository {
+                    repo: repo_key.clone(),
+                    old: old_uh.clone(),
+                    new: new_uh.clone(),
+                })
             })
     })
 }
@@ -227,10 +229,12 @@ pub fn detect_source_path_fork(
             && let Some(old_path) = old_paths.get(&name)
             && *old_path != new_path
         {
-            return Some(ValidationError::IdentityWouldFork {
-                old: old_path.clone(),
-                new: new_path,
-            });
+            return Some(ValidationError::Identity(
+                IdentityError::IdentityWouldFork {
+                    old: old_path.clone(),
+                    new: new_path,
+                },
+            ));
         }
     }
     // Same guard for selector sources: a `sourcePathStrategy` flip rewrites
@@ -241,10 +245,13 @@ pub fn detect_source_path_fork(
         if let Some(old_shape) = old_strategies.get(&index)
             && *old_shape != new_shape
         {
-            return Some(ValidationError::IdentityWouldFork {
-                old: (*old_shape).to_string(),
-                new: new_shape.to_string(),
-            });
+            return Some(
+                IdentityError::IdentityWouldFork {
+                    old: (*old_shape).to_string(),
+                    new: new_shape.to_string(),
+                }
+                .into(),
+            );
         }
     }
     // And for `stream` sources, where the path IS the identity: renaming
@@ -257,10 +264,12 @@ pub fn detect_source_path_fork(
         if let Some(old_path) = old_streams.get(&index)
             && *old_path != new_path
         {
-            return Some(ValidationError::IdentityWouldFork {
-                old: old_path.clone(),
-                new: new_path,
-            });
+            return Some(ValidationError::Identity(
+                IdentityError::IdentityWouldFork {
+                    old: old_path.clone(),
+                    new: new_path,
+                },
+            ));
         }
     }
     // Backstop: ANY source kind, keyed by position. Catches a source that changed
@@ -273,10 +282,12 @@ pub fn detect_source_path_fork(
         if let Some(old_path) = old_by_index.get(&index)
             && *old_path != new_path
         {
-            return Some(ValidationError::IdentityWouldFork {
-                old: old_path.clone(),
-                new: new_path,
-            });
+            return Some(ValidationError::Identity(
+                IdentityError::IdentityWouldFork {
+                    old: old_path.clone(),
+                    new: new_path,
+                },
+            ));
         }
     }
     None
@@ -290,7 +301,7 @@ pub fn detect_source_path_fork(
 /// `SnapshotPolicy` relying on those defaults resolves to — silently, with no
 /// per-policy edit to acknowledge it (unlike [`detect_identity_fork`], which
 /// guards a policy's own edit). Returns
-/// `Some(`[`ValidationError::RepositoryIdentityWouldFork`]`)` iff
+/// `Some(`[`IdentityError::RepositoryIdentityWouldFork`](crate::error::IdentityError::RepositoryIdentityWouldFork)`)` iff
 /// `identityDefaults` actually changed, at least one consumer has snapshot
 /// history, and the change is not acknowledged. The webhook does the IO (list
 /// consumer `SnapshotPolicy`s, read the ack annotation) and calls this.
@@ -321,7 +332,10 @@ pub fn detect_repository_identity_change(
     if acknowledged || consumers_with_history.is_empty() || old == new {
         return None;
     }
-    Some(ValidationError::RepositoryIdentityWouldFork {
-        consumers: consumers_with_history.to_vec(),
-    })
+    Some(
+        IdentityError::RepositoryIdentityWouldFork {
+            consumers: consumers_with_history.to_vec(),
+        }
+        .into(),
+    )
 }

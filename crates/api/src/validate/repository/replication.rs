@@ -1,7 +1,7 @@
 //! `RepositoryReplication` / `SnapshotReplication` validators and the destination
 //! collision checks they share.
 
-use crate::error::ValidationError;
+use crate::error::{ReplicationError, ValidationError};
 use crate::repository_replication::RepositoryReplicationSpec;
 use crate::snapshot_replication::{Pruning, SnapshotReplicationSpec, validate_component_glob};
 use crate::validate::*;
@@ -101,10 +101,13 @@ pub fn validate_snapshot_replication(spec: &SnapshotReplicationSpec) -> Vec<Vali
         && spec.source_ref.name == spec.destination_ref.name
         && spec.source_ref.namespace == spec.destination_ref.namespace
     {
-        errs.push(ValidationError::SnapshotReplicationSelfTarget {
-            kind: spec.source_ref.kind.kind_str().to_string(),
-            name: spec.source_ref.name.clone(),
-        });
+        errs.push(
+            ReplicationError::SnapshotReplicationSelfTarget {
+                kind: spec.source_ref.kind.kind_str().to_string(),
+                name: spec.source_ref.name.clone(),
+            }
+            .into(),
+        );
     }
     if let Err(e) = validate_cron(&spec.schedule.cron) {
         errs.push(e);
@@ -142,7 +145,7 @@ pub fn validate_snapshot_replication(spec: &SnapshotReplicationSpec) -> Vec<Vali
                 let field =
                     format!("SnapshotReplication spec.selection.identities.{list_name}[{i}]");
                 if m.username.is_none() && m.hostname.is_none() && m.source_path.is_none() {
-                    errs.push(ValidationError::EmptyIdentityMatcher { field });
+                    errs.push(ReplicationError::EmptyIdentityMatcher { field }.into());
                     continue;
                 }
                 for (comp, val) in [
@@ -206,7 +209,7 @@ pub fn validate_snapshot_replication(spec: &SnapshotReplicationSpec) -> Vec<Vali
                 .iter()
                 .any(Option::is_some);
                 if !keeps_any {
-                    errs.push(ValidationError::RetentionKeepsNothing);
+                    errs.push(ReplicationError::RetentionKeepsNothing.into());
                 }
             }
         }

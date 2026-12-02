@@ -7,7 +7,7 @@ use super::hooks::validate_policy_hooks;
 use super::kopia_knobs::validate_kopia_knobs;
 use super::staging::validate_staging;
 use super::verification::validate_verification;
-use crate::error::ValidationError;
+use crate::error::{PolicyError, ValidationError};
 use crate::snapshot_policy::SnapshotPolicySpec;
 use crate::validate::*;
 
@@ -26,7 +26,7 @@ use crate::validate::*;
 ///      same-namespace ref to one repository are not caught here; the webhook
 ///      guards that identity-level collision separately.)
 ///   4. `hooks` × `repositories` mutual exclusion
-///      ([`ValidationError::PolicyHooksWithRepositories`]) — hooks quiesce a
+///      ([`PolicyError::PolicyHooksWithRepositories`](crate::error::PolicyError::PolicyHooksWithRepositories)) — hooks quiesce a
 ///      workload around ONE capture; N concurrent fan-out children void that
 ///      contract (use a single-repo policy + `SnapshotReplication` instead).
 ///
@@ -47,17 +47,19 @@ fn validate_policy_repositories(spec: &SnapshotPolicySpec) -> Vec<ValidationErro
     for (i, r) in spec.repositories.iter().enumerate() {
         let key = crate::common::repo_key(r, "");
         if let Some(&first) = seen.get(&key) {
-            errs.push(ValidationError::PolicyRepositoriesDuplicate {
-                key,
-                first,
-                second: i,
-            });
+            errs.push(ValidationError::Policy(
+                PolicyError::PolicyRepositoriesDuplicate {
+                    key,
+                    first,
+                    second: i,
+                },
+            ));
         } else {
             seen.insert(key, i);
         }
     }
     if crate::snapshot_policy::is_multi_repo(spec) && spec.hooks.is_some() {
-        errs.push(ValidationError::PolicyHooksWithRepositories);
+        errs.push(PolicyError::PolicyHooksWithRepositories.into());
     }
     errs
 }

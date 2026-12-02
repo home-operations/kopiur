@@ -4,7 +4,7 @@
 use kopiur_api as api;
 
 use api::common::RepositoryKind;
-use api::error::ValidationError;
+use api::error::ScheduleError;
 use api::maintenance::MaintenanceSpec;
 
 use super::decode::{decode_object_spec, decode_old_spec, raw_object};
@@ -51,7 +51,7 @@ pub(super) async fn handle_maintenance(
     if let Err(message) = api::maintenance::parse_run_annotations(obj.metadata.annotations.as_ref())
     {
         return Err(AdmissionError::Invalid(vec![
-            ValidationError::InvalidRunAnnotation { message },
+            ScheduleError::InvalidRunAnnotation { message }.into(),
         ]));
     }
 

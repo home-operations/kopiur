@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::ReplicationError;
 
 #[test]
 fn srepl_empty_matcher_is_rejected_in_both_lists_with_indexed_paths() {
@@ -26,7 +27,9 @@ fn srepl_empty_matcher_is_rejected_in_both_lists_with_indexed_paths() {
     let fields: Vec<&str> = errs
         .iter()
         .filter_map(|e| match e {
-            ValidationError::EmptyIdentityMatcher { field } => Some(field.as_str()),
+            ValidationError::Replication(ReplicationError::EmptyIdentityMatcher { field }) => {
+                Some(field.as_str())
+            }
             _ => None,
         })
         .collect();
@@ -238,7 +241,7 @@ fn srepl_retention_that_keeps_nothing_is_rejected() {
     let errs = validate_snapshot_replication(&spec);
     assert_eq!(
         errs,
-        vec![ValidationError::RetentionKeepsNothing],
+        vec![ReplicationError::RetentionKeepsNothing.into()],
         "an all-absent retention keeps nothing"
     );
 
@@ -271,13 +274,17 @@ pruning: { retention: {} }
     );
     let errs = validate_snapshot_replication(&bad);
     assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::SnapshotReplicationSelfTarget { .. })),
+        errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Replication(ReplicationError::SnapshotReplicationSelfTarget { .. })
+        )),
         "{errs:?}"
     );
     assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::RetentionKeepsNothing)),
+        errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Replication(ReplicationError::RetentionKeepsNothing)
+        )),
         "{errs:?}"
     );
 

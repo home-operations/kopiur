@@ -1,7 +1,7 @@
 //! Schedule surfaces: cron shape, jitter (parse + bounds), timezone, and the
 //! non-blocking cadence / Job-name-length admission warnings.
 
-use crate::error::{ValidationError, ValidationResult};
+use crate::error::{ScheduleError, ValidationError, ValidationResult};
 
 /// A cron expression parses with the same parser the controller uses at runtime, so
 /// bad expressions are rejected at apply time, not at first reconcile (ADR §4.1).
@@ -13,7 +13,7 @@ use crate::error::{ValidationError, ValidationResult};
 ///
 /// ```
 /// use kopiur_api::validate::validate_cron;
-/// use kopiur_api::ValidationError;
+/// use kopiur_api::{ScheduleError, ValidationError};
 ///
 /// // Valid 5-field crons pass — including Jenkins-style `H` (resolved later).
 /// assert!(validate_cron("0 2 * * *").is_ok());
@@ -22,7 +22,7 @@ use crate::error::{ValidationError, ValidationResult};
 /// // Garbage is rejected at apply time, not at first reconcile (ADR §4.1).
 /// assert!(matches!(
 ///     validate_cron("not a cron"),
-///     Err(ValidationError::InvalidCron { .. }),
+///     Err(ValidationError::Schedule(ScheduleError::InvalidCron { .. })),
 /// ));
 /// ```
 pub fn validate_cron(expr: &str) -> ValidationResult {
@@ -33,10 +33,11 @@ pub fn validate_cron(expr: &str) -> ValidationResult {
         .join(" ");
     match crate::jitter::cron_parser().parse(&probe) {
         Ok(_) => Ok(()),
-        Err(e) => Err(ValidationError::InvalidCron {
+        Err(e) => Err(ScheduleError::InvalidCron {
             expr: expr.to_string(),
             reason: e.to_string(),
-        }),
+        }
+        .into()),
     }
 }
 
@@ -227,8 +228,9 @@ pub fn validate_timezone(name: Option<&str>) -> ValidationResult {
     match name {
         None => Ok(()),
         Some(tz) if tz.parse::<chrono_tz::Tz>().is_ok() => Ok(()),
-        Some(tz) => Err(ValidationError::InvalidTimezone {
+        Some(tz) => Err(ScheduleError::InvalidTimezone {
             name: tz.to_string(),
-        }),
+        }
+        .into()),
     }
 }

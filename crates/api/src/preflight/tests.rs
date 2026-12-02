@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::{ExprError, ValidationError};
 
 fn ready_inputs() -> PreflightInputs {
     PreflightInputs {
@@ -90,14 +91,20 @@ fn known_bools_are_available() {
 #[test]
 fn non_bool_result_is_an_error() {
     let err = eval_preflight_expr("repository.snapshotCount", &ready_inputs()).unwrap_err();
-    assert!(matches!(err, ValidationError::PreflightExprType { .. }));
+    assert!(matches!(
+        err,
+        ValidationError::Expr(ExprError::PreflightExprType { .. })
+    ));
 }
 
 #[test]
 fn typo_is_an_error() {
     // An undeclared top-level variable (typo) fails at evaluation.
     let err = eval_preflight_expr("repositoryy.ready", &ready_inputs()).unwrap_err();
-    assert!(matches!(err, ValidationError::PreflightExprEval { .. }));
+    assert!(matches!(
+        err,
+        ValidationError::Expr(ExprError::PreflightExprEval { .. })
+    ));
 }
 
 // --- validate_preflight_expr (admission) ---
@@ -119,25 +126,37 @@ fn validate_accepts_valid_bool_exprs() {
 #[test]
 fn validate_rejects_syntax_error() {
     let err = validate_preflight_expr("repository.ready &&").unwrap_err();
-    assert!(matches!(err, ValidationError::PreflightExprCompile { .. }));
+    assert!(matches!(
+        err,
+        ValidationError::Expr(ExprError::PreflightExprCompile { .. })
+    ));
 }
 
 #[test]
 fn validate_rejects_out_of_scope_variable() {
     let err = validate_preflight_expr("bogus > 0").unwrap_err();
-    assert!(matches!(err, ValidationError::PreflightExprEval { .. }));
+    assert!(matches!(
+        err,
+        ValidationError::Expr(ExprError::PreflightExprEval { .. })
+    ));
 }
 
 #[test]
 fn validate_rejects_non_bool_result() {
     // A string-valued expression is not a pass/fail predicate.
     let err = validate_preflight_expr("repository.phase").unwrap_err();
-    assert!(matches!(err, ValidationError::PreflightExprType { .. }));
+    assert!(matches!(
+        err,
+        ValidationError::Expr(ExprError::PreflightExprType { .. })
+    ));
 }
 
 #[test]
 fn validate_rejects_over_length_expr() {
     let long = format!("repository.snapshotCount == {} ", "1".repeat(MAX_EXPR_LEN));
     let err = validate_preflight_expr(&long).unwrap_err();
-    assert!(matches!(err, ValidationError::PreflightExprCompile { .. }));
+    assert!(matches!(
+        err,
+        ValidationError::Expr(ExprError::PreflightExprCompile { .. })
+    ));
 }

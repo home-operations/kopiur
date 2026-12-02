@@ -211,7 +211,7 @@ impl PolicyArgsSpec {
 /// inherits it when unset there) makes kopia's own create-time retention
 /// effectively a no-op, restoring that invariant. This is NOT
 /// user-configurable — kopia-side retention stays forbidden
-/// (`crates/api/src/error.rs`'s `InlineRetentionForbidden`) — so it is
+/// (`crates/api/src/error/repository.rs`'s `InlineRetentionForbidden`) — so it is
 /// hardcoded here rather than exposed on `PolicyArgsSpec`/any CRD.
 ///
 /// The value itself is kopia's largest safely round-tripping retention count:

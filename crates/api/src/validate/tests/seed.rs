@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::SeedError;
 
 #[test]
 fn a_plain_blob_and_migrate_seed_are_accepted() {
@@ -29,7 +30,12 @@ seed:
     let errs = validate_repository(&spec);
     let e = errs
         .iter()
-        .find(|e| matches!(e, ValidationError::SeedRequiresMountableRepository { .. }))
+        .find(|e| {
+            matches!(
+                e,
+                ValidationError::Seed(SeedError::SeedRequiresMountableRepository { .. })
+            )
+        })
         .unwrap_or_else(|| panic!("{errs:?}"));
     let msg = e.to_string();
     assert!(msg.contains("\"/repo\""), "{msg}");
@@ -46,7 +52,7 @@ fn a_bare_path_filesystem_seed_source_is_rejected() {
         .find(|e| {
             matches!(
                 e,
-                ValidationError::SeedSourceRequiresMountableBackend { .. }
+                ValidationError::Seed(SeedError::SeedSourceRequiresMountableBackend { .. })
             )
         })
         .unwrap_or_else(|| panic!("{errs:?}"));
@@ -62,7 +68,12 @@ fn seed_on_a_read_only_repository_is_rejected() {
     let errs = validate_repository(&spec);
     let e = errs
         .iter()
-        .find(|e| matches!(e, ValidationError::SeedOnReadOnlyRepository))
+        .find(|e| {
+            matches!(
+                e,
+                ValidationError::Seed(SeedError::SeedOnReadOnlyRepository)
+            )
+        })
         .unwrap_or_else(|| panic!("{errs:?}"));
     let msg = e.to_string();
     assert!(msg.contains("ReadOnly"), "{msg}");
@@ -84,7 +95,12 @@ fn blob_seed_with_explicit_create_format_knobs_is_rejected() {
     let errs = validate_repository(&spec);
     let e = errs
         .iter()
-        .find(|e| matches!(e, ValidationError::SeedCreateOptionsInert { .. }))
+        .find(|e| {
+            matches!(
+                e,
+                ValidationError::Seed(SeedError::SeedCreateOptionsInert { .. })
+            )
+        })
         .unwrap_or_else(|| panic!("{errs:?}"));
     let msg = e.to_string();
     assert!(msg.contains("create.splitter"), "{msg}");
@@ -127,7 +143,7 @@ fn mode_specific_seed_tuning_must_match_its_source() {
     let e = errs
         .iter()
         .find(|e| {
-            matches!(e, ValidationError::SeedTuningNotApplicable { field, .. } if field == "sync")
+            matches!(e, ValidationError::Seed(SeedError::SeedTuningNotApplicable { field, .. }) if field == "sync")
         })
         .unwrap_or_else(|| panic!("{errs:?}"));
     let msg = e.to_string();
@@ -142,7 +158,7 @@ fn mode_specific_seed_tuning_must_match_its_source() {
         assert!(
             errs.iter().any(|e| matches!(
                 e,
-                ValidationError::SeedTuningNotApplicable { field: f, .. } if f == field
+                ValidationError::Seed(SeedError::SeedTuningNotApplicable { field: f, .. }) if f == field
             )),
             "expected {field} to be refused: {errs:?}"
         );
@@ -171,7 +187,12 @@ fn a_blob_seed_from_this_repositorys_own_storage_is_rejected() {
     ));
     let e = errs
         .iter()
-        .find(|e| matches!(e, ValidationError::SeedSourceSameAsRepository { .. }))
+        .find(|e| {
+            matches!(
+                e,
+                ValidationError::Seed(SeedError::SeedSourceSameAsRepository { .. })
+            )
+        })
         .unwrap_or_else(|| panic!("{errs:?}"));
     assert!(e.to_string().contains("seeded from itself"), "{e}");
 }
@@ -192,7 +213,12 @@ seed:
     let errs = validate_repository(&spec);
     let e = errs
         .iter()
-        .find(|e| matches!(e, ValidationError::SeedMountPathCollision { .. }))
+        .find(|e| {
+            matches!(
+                e,
+                ValidationError::Seed(SeedError::SeedMountPathCollision { .. })
+            )
+        })
         .unwrap_or_else(|| panic!("{errs:?}"));
     let msg = e.to_string();
     assert!(msg.contains("\"/repo\""), "{msg}");

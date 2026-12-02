@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::{ReplicationError, RepositoryError, ScheduleError};
 
 #[test]
 fn srepl_valid_full_spec_has_no_errors() {
@@ -62,7 +63,12 @@ fn srepl_rejects_bad_refs_on_both_sides() {
     let errs = validate_snapshot_replication(&spec);
     let forbidden: Vec<_> = errs
         .iter()
-        .filter(|e| matches!(e, ValidationError::ClusterRepoNamespaceForbidden { .. }))
+        .filter(|e| {
+            matches!(
+                e,
+                ValidationError::Repository(RepositoryError::ClusterRepoNamespaceForbidden { .. })
+            )
+        })
         .collect();
     assert_eq!(
         forbidden.len(),
@@ -82,7 +88,12 @@ fn srepl_rejects_literal_self_target() {
     );
     let errs = validate_snapshot_replication(&spec);
     match errs.as_slice() {
-        [ValidationError::SnapshotReplicationSelfTarget { kind, name }] => {
+        [
+            ValidationError::Replication(ReplicationError::SnapshotReplicationSelfTarget {
+                kind,
+                name,
+            }),
+        ] => {
             assert_eq!(kind, "Repository");
             assert_eq!(name, "nas-primary");
         }
@@ -102,7 +113,12 @@ fn srepl_rejects_literal_self_target() {
     assert!(
         validate_snapshot_replication(&spec)
             .iter()
-            .any(|e| matches!(e, ValidationError::SnapshotReplicationSelfTarget { .. }))
+            .any(|e| matches!(
+                e,
+                ValidationError::Replication(
+                    ReplicationError::SnapshotReplicationSelfTarget { .. }
+                )
+            ))
     );
     // Same kind+name with an explicit equal namespace on both sides.
     let spec = srepl_spec(
@@ -113,7 +129,12 @@ fn srepl_rejects_literal_self_target() {
     assert!(
         validate_snapshot_replication(&spec)
             .iter()
-            .any(|e| matches!(e, ValidationError::SnapshotReplicationSelfTarget { .. }))
+            .any(|e| matches!(
+                e,
+                ValidationError::Replication(
+                    ReplicationError::SnapshotReplicationSelfTarget { .. }
+                )
+            ))
     );
 }
 
@@ -156,13 +177,17 @@ fn srepl_rejects_bad_cron_timezone_and_jitter_together() {
     spec.schedule.jitter = Some("30 parsecs".into());
     let errs = validate_snapshot_replication(&spec);
     assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::InvalidCron { .. })),
+        errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Schedule(ScheduleError::InvalidCron { .. })
+        )),
         "{errs:?}"
     );
     assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::InvalidTimezone { .. })),
+        errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Schedule(ScheduleError::InvalidTimezone { .. })
+        )),
         "{errs:?}"
     );
     assert!(

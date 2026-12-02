@@ -1,7 +1,7 @@
 //! The shape of identity components, cluster names, and source paths (kopia's
 //! `username@hostname:path` contract).
 
-use crate::error::{ValidationError, ValidationResult};
+use crate::error::{IdentityError, ValidationResult};
 
 /// Generous byte cap for a single identity component. kopia imposes none; this only
 /// bounds adversarial input (a hostname mirrors DNS's 253 here).
@@ -47,11 +47,12 @@ fn identity_char_problem(value: &str) -> Option<String> {
 pub fn validate_identity_component(field: &str, value: &str) -> ValidationResult {
     match identity_char_problem(value) {
         None => Ok(()),
-        Some(reason) => Err(ValidationError::IdentityComponentInvalid {
+        Some(reason) => Err(IdentityError::IdentityComponentInvalid {
             field: field.to_string(),
             value: value.to_string(),
             reason,
-        }),
+        }
+        .into()),
     }
 }
 
@@ -72,27 +73,30 @@ pub const CLUSTER_NAME_MAX_LEN: usize = 32;
 /// `cluster` would make that split ambiguous.
 pub fn validate_cluster_name(value: &str) -> ValidationResult {
     if value.is_empty() {
-        return Err(ValidationError::ClusterNameInvalid {
+        return Err(IdentityError::ClusterNameInvalid {
             value: value.to_string(),
             reason: "must not be empty".to_string(),
-        });
+        }
+        .into());
     }
     if value.len() > CLUSTER_NAME_MAX_LEN {
-        return Err(ValidationError::ClusterNameInvalid {
+        return Err(IdentityError::ClusterNameInvalid {
             value: value.to_string(),
             reason: format!(
                 "is {} characters; the maximum is {CLUSTER_NAME_MAX_LEN}",
                 value.len()
             ),
-        });
+        }
+        .into());
     }
     if value.contains('.') {
-        return Err(ValidationError::ClusterNameInvalid {
+        return Err(IdentityError::ClusterNameInvalid {
             value: value.to_string(),
             reason: "must not contain '.' — the first '.' in a hostname is the \
                      namespace/cluster delimiter"
                 .to_string(),
-        });
+        }
+        .into());
     }
     let is_rfc1123_label = value
         .bytes()
@@ -106,13 +110,14 @@ pub fn validate_cluster_name(value: &str) -> ValidationResult {
             .last()
             .is_some_and(u8::is_ascii_alphanumeric);
     if !is_rfc1123_label {
-        return Err(ValidationError::ClusterNameInvalid {
+        return Err(IdentityError::ClusterNameInvalid {
             value: value.to_string(),
             reason: "must be a lowercase RFC 1123 label: lowercase alphanumeric \
                      characters or '-', starting and ending with an alphanumeric \
                      character"
                 .to_string(),
-        });
+        }
+        .into());
     }
     Ok(())
 }
@@ -132,11 +137,12 @@ pub fn validate_source_path(field: &str, value: &str) -> ValidationResult {
     };
     match reason {
         None => Ok(()),
-        Some(reason) => Err(ValidationError::IdentitySourcePathInvalid {
+        Some(reason) => Err(IdentityError::IdentitySourcePathInvalid {
             field: field.to_string(),
             value: value.to_string(),
             reason,
-        }),
+        }
+        .into()),
     }
 }
 

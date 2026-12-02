@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::RepositoryError;
 
 #[test]
 fn catalog_bounds_valid_passes_both_scopes() {
@@ -198,7 +199,7 @@ fn foreign_snapshots_requires_a_cluster_identity_on_both_kinds() {
     assert_eq!(errs.len(), 1);
     assert!(matches!(
         errs[0],
-        ValidationError::ForeignSnapshotsRequiresCluster
+        ValidationError::Repository(RepositoryError::ForeignSnapshotsRequiresCluster)
     ));
     let msg = errs[0].to_string();
     assert!(msg.contains("needs identityDefaults.cluster"), "{msg}");
@@ -234,7 +235,7 @@ fn foreign_snapshots_choice_required_when_cluster_and_fallback_namespace_both_se
     assert_eq!(errs.len(), 1);
     assert!(matches!(
         errs[0],
-        ValidationError::ForeignSnapshotsChoiceRequired
+        ValidationError::Repository(RepositoryError::ForeignSnapshotsChoiceRequired)
     ));
 
     // Explicit Ignore accepted.
@@ -278,8 +279,10 @@ catalog:
     );
     let errs = validate_repository(&repo);
     assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::ForeignSnapshotsRequiresCluster)),
+        errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Repository(RepositoryError::ForeignSnapshotsRequiresCluster)
+        )),
         "{errs:?}"
     );
 
@@ -301,9 +304,10 @@ catalog:
     );
     let errs = validate_repository(&repo);
     assert!(
-        !errs
-            .iter()
-            .any(|e| matches!(e, ValidationError::ForeignSnapshotsRequiresCluster)),
+        !errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Repository(RepositoryError::ForeignSnapshotsRequiresCluster)
+        )),
         "{errs:?}"
     );
 
@@ -325,8 +329,10 @@ catalog:
     );
     let errs = validate_cluster_repository(&crepo);
     assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::ForeignSnapshotsRequiresCluster)),
+        errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Repository(RepositoryError::ForeignSnapshotsRequiresCluster)
+        )),
         "{errs:?}"
     );
 
@@ -350,9 +356,10 @@ catalog:
     );
     let errs = validate_cluster_repository(&crepo);
     assert!(
-        !errs
-            .iter()
-            .any(|e| matches!(e, ValidationError::ForeignSnapshotsRequiresCluster)),
+        !errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Repository(RepositoryError::ForeignSnapshotsRequiresCluster)
+        )),
         "{errs:?}"
     );
 
@@ -377,8 +384,10 @@ catalog:
     );
     let errs = validate_cluster_repository(&crepo);
     assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::ForeignSnapshotsChoiceRequired)),
+        errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Repository(RepositoryError::ForeignSnapshotsChoiceRequired)
+        )),
         "{errs:?}"
     );
 
@@ -399,8 +408,10 @@ catalog:
     );
     let errs = validate_repository(&repo);
     assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::ForeignSnapshotsRequiresCluster)),
+        errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Repository(RepositoryError::ForeignSnapshotsRequiresCluster)
+        )),
         "{errs:?}"
     );
     assert!(
@@ -429,9 +440,10 @@ catalog:
     );
     let errs = validate_repository(&repo);
     assert!(
-        !errs
-            .iter()
-            .any(|e| matches!(e, ValidationError::ForeignSnapshotsRequiresCluster)),
+        !errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Repository(RepositoryError::ForeignSnapshotsRequiresCluster)
+        )),
         "rule (a) must not fire once a cluster identity is set: {errs:?}"
     );
     assert!(

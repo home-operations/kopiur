@@ -84,21 +84,21 @@ pub fn effective_backup_mover(
 ///    copy CR, or a discovered row): the `policy` argument is not this row's
 ///    recipe and is ignored; the row's own derivation
 ///    ([`repository_ref_for`]: status pin → spec pin → owner ref) answers, or
-///    [`ValidationError::SnapshotRepositoryUnresolvable`] when it has none.
+///    [`SnapshotError::SnapshotRepositoryUnresolvable`](crate::error::SnapshotError::SnapshotRepositoryUnresolvable) when it has none.
 /// 2. **Pin present** (`spec.repository`) — the pin wins, but it must still be
 ///    a member of the policy's CURRENT repository set (compared by normalized
 ///    [`repo_key`](crate::common::repo_key) against `policy_ns`); a pin the
 ///    recipe no longer lists is the terminal
-///    [`ValidationError::SnapshotPinNotInPolicy`] ("the recipe was edited out
+///    [`SnapshotError::SnapshotPinNotInPolicy`](crate::error::SnapshotError::SnapshotPinNotInPolicy) ("the recipe was edited out
 ///    from under this Snapshot's pin"), never a silent re-target.
 /// 3. **No pin, single-repo policy** — the policy's one `spec.repository`,
 ///    verbatim (byte-identical to the pre-multi-repo behavior).
 /// 4. **No pin, multi-repo policy** —
-///    [`ValidationError::MultiRepoSnapshotUnpinned`]: the controller-side
+///    [`SnapshotError::MultiRepoSnapshotUnpinned`](crate::error::SnapshotError::MultiRepoSnapshotUnpinned): the controller-side
 ///    backstop of the admission rule; repository #1 is never guessed.
 ///
 /// A malformed policy (neither/both repository shapes) surfaces as its
-/// [`ValidationError::PolicyRepositoryExactlyOne`].
+/// [`PolicyError::PolicyRepositoryExactlyOne`](crate::error::PolicyError::PolicyRepositoryExactlyOne).
 pub fn effective_repository_ref(
     snap: &Snapshot,
     policy: &crate::snapshot_policy::SnapshotPolicySpec,
@@ -110,9 +110,10 @@ pub fn effective_repository_ref(
 
     if snap.spec.policy_ref.is_none() {
         return repository_ref_for(snap).ok_or_else(|| {
-            crate::error::ValidationError::SnapshotRepositoryUnresolvable {
+            crate::error::SnapshotError::SnapshotRepositoryUnresolvable {
                 snapshot: snap.name_any(),
             }
+            .into()
         });
     }
     let repos = policy_repositories(policy)?;
@@ -127,7 +128,7 @@ pub fn effective_repository_ref(
         };
         return match members.iter().find(|m| repo_key(m, policy_ns) == pin_key) {
             Some(_) => Ok(pin.clone()),
-            None => Err(crate::error::ValidationError::SnapshotPinNotInPolicy {
+            None => Err(crate::error::SnapshotError::SnapshotPinNotInPolicy {
                 pin: pin_key,
                 policy: snap
                     .spec
@@ -140,20 +141,22 @@ pub fn effective_repository_ref(
                     .map(|m| repo_key(m, policy_ns))
                     .collect::<Vec<_>>()
                     .join(", "),
-            }),
+            }
+            .into()),
         };
     }
     match repos {
         PolicyRepositories::Single(r) => Ok(r.clone()),
         PolicyRepositories::Multi(_) => {
-            Err(crate::error::ValidationError::MultiRepoSnapshotUnpinned {
+            Err(crate::error::SnapshotError::MultiRepoSnapshotUnpinned {
                 policy: snap
                     .spec
                     .policy_ref
                     .as_ref()
                     .map(|p| p.name.clone())
                     .unwrap_or_default(),
-            })
+            }
+            .into())
         }
     }
 }

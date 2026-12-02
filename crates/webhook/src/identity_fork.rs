@@ -48,7 +48,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use kopiur_api as api;
 
 use api::consts::ALLOW_IDENTITY_CHANGE_ANNOTATION;
-use api::error::ValidationError;
+use api::error::{IdentityError, ValidationError};
 use api::snapshot_policy::{PolicyRepositories, SnapshotPolicySpec, SnapshotPolicyStatus};
 use kube::Client;
 
@@ -164,8 +164,8 @@ fn removed_repo_warning(
 
 /// Check whether an UPDATE to a `SnapshotPolicy` would fork its kopia identity while it
 /// already has snapshot history. Returns a [`ForkOutcome`]: the
-/// [`ValidationError::IdentityWouldFork`] /
-/// [`ValidationError::IdentityWouldForkInRepository`] to reject with (or `None` to
+/// [`IdentityError::IdentityWouldFork`](api::error::IdentityError::IdentityWouldFork) /
+/// [`IdentityError::IdentityWouldForkInRepository`](api::error::IdentityError::IdentityWouldForkInRepository) to reject with (or `None` to
 /// allow), plus any non-blocking warnings.
 ///
 /// `old_spec`/`old_status` come from the admission request's `oldObject`. The guard:
@@ -259,12 +259,13 @@ pub async fn check_identity_fork(
                         api::validate::detect_identity_fork(&old, &new, has_history, acked)
                     }
                     ForkCheck::Degrade => None,
-                    ForkCheck::Uncheckable { old } => {
-                        Some(ValidationError::IdentityForkUncheckable {
+                    ForkCheck::Uncheckable { old } => Some(
+                        IdentityError::IdentityForkUncheckable {
                             repo: repo_key(repo, namespace),
                             old,
-                        })
-                    }
+                        }
+                        .into(),
+                    ),
                 },
             }
         }
@@ -301,7 +302,7 @@ async fn multi_repo_fork(
             }
             ForkCheck::Degrade => {}
             ForkCheck::Uncheckable { old } => {
-                return Some(ValidationError::IdentityForkUncheckable { repo: key, old });
+                return Some(IdentityError::IdentityForkUncheckable { repo: key, old }.into());
             }
         }
     }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::RepositoryError;
 
 // --- validate_server (spec.server) ---
 
@@ -12,7 +13,7 @@ fn server_insecure_without_ack_is_rejected() {
     };
     assert_eq!(
         validate_server(&server, RepositoryMode::ReadWrite),
-        vec![ValidationError::InsecureServerNotAcknowledged]
+        vec![RepositoryError::InsecureServerNotAcknowledged.into()]
     );
 }
 
@@ -53,7 +54,7 @@ fn server_port_zero_is_rejected() {
     };
     assert_eq!(
         validate_server(&server, RepositoryMode::ReadWrite),
-        vec![ValidationError::InvalidServerPort { port: 0 }]
+        vec![RepositoryError::InvalidServerPort { port: 0 }.into()]
     );
 }
 
@@ -101,5 +102,7 @@ server:
 "#,
     );
     let errs = validate_cluster_repository(&spec);
-    assert!(errs.contains(&ValidationError::ServerNamespaceRequired));
+    assert!(errs.contains(&ValidationError::Repository(
+        RepositoryError::ServerNamespaceRequired
+    )));
 }

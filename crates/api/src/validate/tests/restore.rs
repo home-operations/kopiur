@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::RestoreError;
 
 #[test]
 fn restore_identity_requires_repository() {
@@ -16,7 +17,7 @@ fn restore_identity_requires_repository() {
     );
     assert_eq!(
         validate_restore(&spec).unwrap_err(),
-        ValidationError::RestoreSourceRepositoryRequired
+        ValidationError::Restore(RestoreError::RestoreSourceRepositoryRequired)
     );
 }
 

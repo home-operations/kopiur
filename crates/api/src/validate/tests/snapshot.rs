@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::SnapshotError;
 
 // --- validate_backup_deletion_policy ---
 
@@ -15,13 +16,15 @@ fn discovered_rejects_delete_and_orphan() {
     assert_eq!(
         validate_backup_deletion_policy(Origin::Discovered, Some(DeletionPolicy::Delete))
             .unwrap_err(),
-        ValidationError::DiscoveredMustRetain {
+        ValidationError::Snapshot(SnapshotError::DiscoveredMustRetain {
             got: "Delete".to_string()
-        }
+        })
     );
     assert!(matches!(
         validate_backup_deletion_policy(Origin::Discovered, Some(DeletionPolicy::Orphan)),
-        Err(ValidationError::DiscoveredMustRetain { .. })
+        Err(ValidationError::Snapshot(
+            SnapshotError::DiscoveredMustRetain { .. }
+        ))
     ));
 }
 
@@ -76,7 +79,7 @@ fn backup_aggregate_rejects_discovered_delete() {
     assert_eq!(errs.len(), 1);
     assert!(matches!(
         errs[0],
-        ValidationError::DiscoveredMustRetain { .. }
+        ValidationError::Snapshot(SnapshotError::DiscoveredMustRetain { .. })
     ));
 }
 
@@ -88,7 +91,10 @@ fn discovered_and_adopted_on_schedule_delete_is_rejected_for_either_variant() {
         for v in [ScheduleDeletePolicy::Retain, ScheduleDeletePolicy::Delete] {
             let err = validate_backup_on_schedule_delete(origin, Some(v)).unwrap_err();
             match &err {
-                ValidationError::DiscoveredCannotSetOnScheduleDelete { origin: o, got } => {
+                ValidationError::Snapshot(SnapshotError::DiscoveredCannotSetOnScheduleDelete {
+                    origin: o,
+                    got,
+                }) => {
                     assert_eq!(*o, origin.label_value());
                     assert_eq!(got, &format!("{v:?}"));
                 }
@@ -138,7 +144,7 @@ fn backup_aggregate_rejects_discovered_on_schedule_delete() {
     let errs = validate_backup(&spec, Some(Origin::Discovered));
     assert!(errs.iter().any(|e| matches!(
         e,
-        ValidationError::DiscoveredCannotSetOnScheduleDelete { .. }
+        ValidationError::Snapshot(SnapshotError::DiscoveredCannotSetOnScheduleDelete { .. })
     )));
 }
 

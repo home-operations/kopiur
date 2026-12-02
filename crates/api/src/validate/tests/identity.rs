@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::IdentityError;
 
 // --- identity-collision detection (ADR-0005 §6) -------------------------
 
@@ -110,7 +111,10 @@ fn identity_component_rejects_kopia_delimiters_and_blanks() {
     ] {
         let err = validate_identity_component("spec.identity.username", v).unwrap_err();
         assert!(
-            matches!(err, ValidationError::IdentityComponentInvalid { .. }),
+            matches!(
+                err,
+                ValidationError::Identity(IdentityError::IdentityComponentInvalid { .. })
+            ),
             "{v:?} ({why}) should be rejected, got {err:?}"
         );
     }
@@ -151,7 +155,10 @@ fn cluster_name_rejects_over_length() {
     let too_long = "a".repeat(CLUSTER_NAME_MAX_LEN + 1);
     let err = validate_cluster_name(&too_long).unwrap_err();
     assert!(
-        matches!(err, ValidationError::ClusterNameInvalid { .. }),
+        matches!(
+            err,
+            ValidationError::Identity(IdentityError::ClusterNameInvalid { .. })
+        ),
         "{err:?}"
     );
 }
@@ -159,13 +166,19 @@ fn cluster_name_rejects_over_length() {
 #[test]
 fn cluster_name_rejects_empty() {
     let err = validate_cluster_name("").unwrap_err();
-    assert!(matches!(err, ValidationError::ClusterNameInvalid { .. }));
+    assert!(matches!(
+        err,
+        ValidationError::Identity(IdentityError::ClusterNameInvalid { .. })
+    ));
 }
 
 #[test]
 fn cluster_name_rejects_uppercase() {
     let err = validate_cluster_name("East").unwrap_err();
-    assert!(matches!(err, ValidationError::ClusterNameInvalid { .. }));
+    assert!(matches!(
+        err,
+        ValidationError::Identity(IdentityError::ClusterNameInvalid { .. })
+    ));
 }
 
 #[test]
@@ -173,7 +186,10 @@ fn cluster_name_rejects_leading_and_trailing_dash() {
     for v in ["-east", "east-"] {
         let err = validate_cluster_name(v).unwrap_err();
         assert!(
-            matches!(err, ValidationError::ClusterNameInvalid { .. }),
+            matches!(
+                err,
+                ValidationError::Identity(IdentityError::ClusterNameInvalid { .. })
+            ),
             "{v:?} should be rejected"
         );
     }
@@ -186,7 +202,7 @@ fn cluster_name_rejects_dot_with_delimiter_message() {
     // would silently disagree with intent rather than error).
     let err = validate_cluster_name("ea.st").unwrap_err();
     match &err {
-        ValidationError::ClusterNameInvalid { reason, .. } => {
+        ValidationError::Identity(IdentityError::ClusterNameInvalid { reason, .. }) => {
             assert!(
                 reason.contains("delimiter"),
                 "message should explain the namespace/cluster delimiter rule: {reason}"
@@ -239,8 +255,10 @@ fn cluster_repository_rejects_bad_cluster_name() {
     };
     let errs = validate_cluster_repository(&spec);
     assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::ClusterNameInvalid { .. })),
+        errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Identity(IdentityError::ClusterNameInvalid { .. })
+        )),
         "{errs:?}"
     );
 }
@@ -263,8 +281,10 @@ identityDefaults:
     );
     let errs = validate_repository(&repo);
     assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::ClusterNameInvalid { .. })),
+        errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Identity(IdentityError::ClusterNameInvalid { .. })
+        )),
         "{errs:?}"
     );
 }
@@ -282,8 +302,10 @@ fn repository_rejects_bad_identity_expr() {
     );
     let errs = validate_repository(&repo);
     assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::IdentityExprEval { .. })),
+        errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Identity(IdentityError::IdentityExprEval { .. })
+        )),
         "{errs:?}"
     );
 }
@@ -301,12 +323,12 @@ fn backup_config_rejects_bad_identity_override_and_path() {
     let errs = validate_backup_config(&spec);
     assert!(
             errs.iter()
-                .any(|e| matches!(e, ValidationError::IdentityComponentInvalid { field, .. } if field == "spec.identity.username")),
+                .any(|e| matches!(e, ValidationError::Identity(IdentityError::IdentityComponentInvalid { field, .. }) if field == "spec.identity.username")),
             "{errs:?}"
         );
     assert!(
             errs.iter()
-                .any(|e| matches!(e, ValidationError::IdentitySourcePathInvalid { field, .. } if field == "spec.sources[0].sourcePathOverride")),
+                .any(|e| matches!(e, ValidationError::Identity(IdentityError::IdentitySourcePathInvalid { field, .. }) if field == "spec.sources[0].sourcePathOverride")),
             "{errs:?}"
         );
 }
@@ -372,7 +394,7 @@ fn repository_identity_change_decision_table() {
     // Change + consumers + not acked ⇒ Some, naming the consumer.
     let err = detect_repository_identity_change(Some(&east), Some(&west), false, &consumers);
     assert!(
-        matches!(&err, Some(ValidationError::RepositoryIdentityWouldFork { consumers: c }) if c == &consumers),
+        matches!(&err, Some(ValidationError::Identity(IdentityError::RepositoryIdentityWouldFork { consumers: c })) if c == &consumers),
         "{err:?}"
     );
 

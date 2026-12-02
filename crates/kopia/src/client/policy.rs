@@ -57,7 +57,7 @@ pub struct PolicyArgs {
     /// identity scope — see `kopiur_mover::workspec::KOPIA_KEEP_MAX`'s doc
     /// comment for the full hazard. There is deliberately no CRD/workspec
     /// surface that lets a user set these: kopia-side retention stays
-    /// forbidden (`crates/api/src/error.rs`'s `InlineRetentionForbidden`),
+    /// forbidden (`crates/api/src/error/repository.rs`'s `InlineRetentionForbidden`),
     /// and `PolicyArgsSpec::to_kopia` never populates them.
     pub keep_latest: Option<i64>,
     /// `--keep-hourly`. See [`Self::keep_latest`].

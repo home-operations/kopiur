@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::IdentityError;
 
 // --- stream sources -------------------------------------------------------
 //
@@ -165,7 +166,7 @@ sources:
     let err = detect_source_path_fork(&old, &new, true, false)
         .expect("renaming a stream fileName must trip IdentityWouldFork");
     match &err {
-        ValidationError::IdentityWouldFork { old, new } => {
+        ValidationError::Identity(IdentityError::IdentityWouldFork { old, new }) => {
             assert_eq!(old, "/stream/postgres.sql");
             assert_eq!(new, "/stream/pg.sql");
         }
@@ -280,7 +281,7 @@ sources:
     let err = detect_source_path_fork(&stream, &pvc, true, false)
         .expect("stream -> pvc at index 0 re-identifies the source");
     match &err {
-        ValidationError::IdentityWouldFork { old, new } => {
+        ValidationError::Identity(IdentityError::IdentityWouldFork { old, new }) => {
             assert_eq!(old, "/stream/dump.sql");
             assert_eq!(new, "/pvc/data");
         }
@@ -320,7 +321,7 @@ fn reordering_plain_pvc_sources_needs_the_ack() {
     let err = detect_source_path_fork(&order("a", "b"), &order("b", "a"), true, false)
         .expect("swapping sources[0] changes what the policy backs up");
     match &err {
-        ValidationError::IdentityWouldFork { old, new } => {
+        ValidationError::Identity(IdentityError::IdentityWouldFork { old, new }) => {
             assert_eq!(old, "/pvc/a");
             assert_eq!(new, "/pvc/b");
         }

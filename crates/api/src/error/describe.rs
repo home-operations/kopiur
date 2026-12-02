@@ -2,7 +2,7 @@
 //! [`ValidationError`](super::ValidationError) variants, shared verbatim with the
 //! webhook's admission warnings.
 
-/// Render the consumer list for [`ValidationError::RepositoryIdentityWouldFork`](super::ValidationError::RepositoryIdentityWouldFork):
+/// Render the consumer list for [`IdentityError::RepositoryIdentityWouldFork`](super::IdentityError::RepositoryIdentityWouldFork):
 /// the count, then up to [`CONSUMER_LIST_SHOWN`] `namespace/name`s, then
 /// `"and N more"` for the rest. Also reused verbatim by the webhook to build the
 /// admission WARNING when the same change is acknowledged, so the deny message
@@ -39,7 +39,7 @@ pub fn describe_identity_change_consumers(consumers: &[String]) -> String {
 const CONSUMER_LIST_SHOWN: usize = 5;
 
 /// Render the overlap list for
-/// [`ValidationError::SnapshotReplicationOverlapMirrorSource`](super::ValidationError::SnapshotReplicationOverlapMirrorSource): the count, then
+/// [`ReplicationError::SnapshotReplicationOverlapMirrorSource`](super::ReplicationError::SnapshotReplicationOverlapMirrorSource): the count, then
 /// up to [`CONSUMER_LIST_SHOWN`] identities, then `"and N more"`. Also reused
 /// verbatim by the webhook to build the non-blocking admission WARNING for the
 /// same overlap without `mirrorSource`, so the deny message and the warning

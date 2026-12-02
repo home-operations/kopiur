@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::{RepositoryError, ScheduleError};
 
 #[test]
 fn replication_auth_same_kind_static_wi_mix_is_rejected() {
@@ -163,14 +164,14 @@ fn replication_rejects_bad_cron_and_bad_clusterrepo_ref() {
         "not a cron",
     );
     let errs = validate_repository_replication(&spec);
-    assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::ClusterRepoNamespaceForbidden { .. }))
-    );
-    assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::InvalidCron { .. }))
-    );
+    assert!(errs.iter().any(|e| matches!(
+        e,
+        ValidationError::Repository(RepositoryError::ClusterRepoNamespaceForbidden { .. })
+    )));
+    assert!(errs.iter().any(|e| matches!(
+        e,
+        ValidationError::Schedule(ScheduleError::InvalidCron { .. })
+    )));
 }
 
 #[test]

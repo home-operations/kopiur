@@ -62,7 +62,7 @@ logic is pure and runs without a cluster. Here is the cron check that backs the
 
 ```rust
 use kopiur_api::validate::validate_cron;
-use kopiur_api::ValidationError;
+use kopiur_api::{ScheduleError, ValidationError};
 
 // Valid 5-field crons pass — including Jenkins-style `H` (jitter resolved later).
 assert!(validate_cron("0 2 * * *").is_ok());
@@ -71,7 +71,7 @@ assert!(validate_cron("H 2 * * *").is_ok());
 // Garbage is rejected at apply time, not at first reconcile (ADR §4.1).
 assert!(matches!(
     validate_cron("not a cron"),
-    Err(ValidationError::InvalidCron { .. }),
+    Err(ValidationError::Schedule(ScheduleError::InvalidCron { .. })),
 ));
 ```
 

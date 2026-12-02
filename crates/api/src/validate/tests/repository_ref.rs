@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::RepositoryError;
 
 // --- validate_repository_ref ---
 
@@ -8,9 +9,9 @@ fn cluster_repo_ref_forbids_namespace() {
         .unwrap_err();
     assert_eq!(
         err,
-        ValidationError::ClusterRepoNamespaceForbidden {
+        ValidationError::Repository(RepositoryError::ClusterRepoNamespaceForbidden {
             namespace: "x".to_string()
-        }
+        })
     );
 }
 
@@ -39,10 +40,10 @@ fn consumer_denied_via_list() {
     let err = validate_consumer_against_cluster_repo("evil", "repo", &allowed, None).unwrap_err();
     assert_eq!(
         err,
-        ValidationError::ConsumerNamespaceNotAllowed {
+        ValidationError::Repository(RepositoryError::ConsumerNamespaceNotAllowed {
             namespace: "evil".to_string(),
             repo: "repo".to_string()
-        }
+        })
     );
 }
 
@@ -98,10 +99,10 @@ fn selector_without_labels_fails_closed() {
     let err = validate_consumer_against_cluster_repo("ns", "repo", &allowed, None).unwrap_err();
     assert_eq!(
         err,
-        ValidationError::SelectorLabelsUnavailable {
+        ValidationError::Repository(RepositoryError::SelectorLabelsUnavailable {
             namespace: "ns".to_string(),
             repo: "repo".to_string()
-        }
+        })
     );
 }
 

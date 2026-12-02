@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::{PolicyError, RepositoryError};
 
 // --- validate_repository_no_inline_retention ---
 
@@ -74,10 +75,10 @@ fn backup_config_aggregate_collects_multiple_errors() {
     let errs = validate_backup_config(&spec);
     // Both: ClusterRepo namespace forbidden + missing sources.
     assert_eq!(errs.len(), 2);
-    assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::ClusterRepoNamespaceForbidden { .. }))
-    );
+    assert!(errs.iter().any(|e| matches!(
+        e,
+        ValidationError::Repository(RepositoryError::ClusterRepoNamespaceForbidden { .. })
+    )));
     assert!(
         errs.iter()
             .any(|e| matches!(e, ValidationError::MissingRequiredField { .. }))
@@ -106,7 +107,7 @@ fn policy_repository_exactly_one_matrix() {
     assert!(
         errs.iter().any(|e| matches!(
             e,
-            ValidationError::PolicyRepositoryExactlyOne { got: "neither" }
+            ValidationError::Policy(PolicyError::PolicyRepositoryExactlyOne { got: "neither" })
         )),
         "{errs:?}"
     );
@@ -120,7 +121,7 @@ fn policy_repository_exactly_one_matrix() {
     assert!(
         errs.iter().any(|e| matches!(
             e,
-            ValidationError::PolicyRepositoryExactlyOne { got: "both" }
+            ValidationError::Policy(PolicyError::PolicyRepositoryExactlyOne { got: "both" })
         )),
         "{errs:?}"
     );
@@ -141,7 +142,7 @@ fn policy_repositories_well_formed_multi_repo_is_accepted() {
 
     // The single-repo-only accessor still refuses multi loudly, with a message
     // that points at per-child/per-operation repository selection.
-    let msg = ValidationError::PolicySingleRepositoryRequired.to_string();
+    let msg = PolicyError::PolicySingleRepositoryRequired.to_string();
     assert!(msg.contains("spec.repositories"), "{msg}");
     assert!(msg.contains("spec.repository"), "{msg}");
 }
@@ -158,9 +159,11 @@ fn policy_repositories_duplicate_key_is_refused() {
     let dup_err = errs
         .iter()
         .find_map(|e| match e {
-            ValidationError::PolicyRepositoriesDuplicate { key, first, second } => {
-                Some((key.clone(), *first, *second))
-            }
+            ValidationError::Policy(PolicyError::PolicyRepositoriesDuplicate {
+                key,
+                first,
+                second,
+            }) => Some((key.clone(), *first, *second)),
             _ => None,
         })
         .unwrap_or_else(|| panic!("expected PolicyRepositoriesDuplicate, got {errs:?}"));
@@ -171,11 +174,10 @@ fn policy_repositories_duplicate_key_is_refused() {
         "repositories: [ { name: a }, { kind: ClusterRepository, name: a } ]\n",
         "",
     );
-    assert!(
-        !validate_backup_config(&distinct)
-            .iter()
-            .any(|e| matches!(e, ValidationError::PolicyRepositoriesDuplicate { .. }))
-    );
+    assert!(!validate_backup_config(&distinct).iter().any(|e| matches!(
+        e,
+        ValidationError::Policy(PolicyError::PolicyRepositoriesDuplicate { .. })
+    )));
 }
 
 #[test]
@@ -188,12 +190,14 @@ fn policy_hooks_with_repositories_is_refused() {
     );
     let errs = validate_backup_config(&hooked);
     assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::PolicyHooksWithRepositories)),
+        errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Policy(PolicyError::PolicyHooksWithRepositories)
+        )),
         "{errs:?}"
     );
     // The refusal points at the supported alternative.
-    let msg = ValidationError::PolicyHooksWithRepositories.to_string();
+    let msg = PolicyError::PolicyHooksWithRepositories.to_string();
     assert!(msg.contains("SnapshotReplication"), "{msg}");
 
     // Hooks with a SINGLE repository stay perfectly legal.
@@ -214,8 +218,10 @@ fn policy_repositories_each_ref_is_shape_validated() {
     );
     let errs = validate_backup_config(&bad);
     assert!(
-        errs.iter()
-            .any(|e| matches!(e, ValidationError::ClusterRepoNamespaceForbidden { .. })),
+        errs.iter().any(|e| matches!(
+            e,
+            ValidationError::Repository(RepositoryError::ClusterRepoNamespaceForbidden { .. })
+        )),
         "{errs:?}"
     );
 }

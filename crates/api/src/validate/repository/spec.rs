@@ -4,7 +4,7 @@
 use crate::backend::Backend;
 use crate::cluster_repository::{AllowedNamespaces, ClusterRepositorySpec};
 use crate::common::{CreateBehavior, MoverDefaults, RepositoryKind, RepositoryMode};
-use crate::error::ValidationError;
+use crate::error::{RepositoryError, ValidationError};
 use crate::maintenance::RepositoryMaintenanceSpec;
 use crate::repository::{RepositoryHealthSpec, RepositorySpec};
 use crate::seed::SeedSpec;
@@ -212,7 +212,7 @@ pub fn validate_cluster_repository(spec: &ClusterRepositorySpec) -> Vec<Validati
     let mut server_errs = Vec::new();
     if let Some(server) = &spec.server {
         if server.namespace.trim().is_empty() {
-            server_errs.push(ValidationError::ServerNamespaceRequired);
+            server_errs.push(RepositoryError::ServerNamespaceRequired.into());
         }
         server_errs.extend(validate_server(&server.server, spec.mode));
     }

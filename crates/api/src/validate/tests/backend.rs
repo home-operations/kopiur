@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::{ReplicationError, SeedError};
 
 // --- validate_backend (filesystem inline-NFS repo content) ---
 
@@ -300,36 +301,39 @@ fn backend_pair_reports_variant_per_kind() {
     assert_eq!(
         backend_pair(&fs(), &fs(), PairKind::RepositoryReplication),
         vec![
-            ValidationError::ReplicationDestinationSameAsSource {
+            ReplicationError::ReplicationDestinationSameAsSource {
                 backend: fs_backend.clone()
-            },
-            ValidationError::ReplicationMountPathCollision {
+            }
+            .into(),
+            ValidationError::Replication(ReplicationError::ReplicationMountPathCollision {
                 path: "/repo".into()
-            },
+            }),
         ]
     );
     assert_eq!(
         backend_pair(&fs(), &fs(), sr()),
         vec![
-            ValidationError::SnapshotReplicationSameStorage {
+            ReplicationError::SnapshotReplicationSameStorage {
                 source_ref: "Repository src".into(),
                 destination_ref: "Repository dst".into(),
                 backend: fs_backend.clone(),
-            },
-            ValidationError::ReplicationMountPathCollision {
+            }
+            .into(),
+            ValidationError::Replication(ReplicationError::ReplicationMountPathCollision {
                 path: "/repo".into()
-            },
+            }),
         ]
     );
     assert_eq!(
         backend_pair(&fs(), &fs(), PairKind::Seed),
         vec![
-            ValidationError::SeedSourceSameAsRepository {
+            SeedError::SeedSourceSameAsRepository {
                 backend: fs_backend
-            },
-            ValidationError::SeedMountPathCollision {
+            }
+            .into(),
+            ValidationError::Seed(SeedError::SeedMountPathCollision {
                 path: "/repo".into()
-            },
+            }),
         ]
     );
 
@@ -361,7 +365,7 @@ fn backend_pair_reports_variant_per_kind() {
     assert_eq!(errs.len(), 2, "{errs:?}");
     assert!(matches!(
         errs[0],
-        ValidationError::ReplicationDestinationSameAsSource { .. }
+        ValidationError::Replication(ReplicationError::ReplicationDestinationSameAsSource { .. })
     ));
     assert!(matches!(errs[1], ValidationError::InvalidFieldValue { .. }));
 

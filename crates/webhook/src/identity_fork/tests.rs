@@ -1,4 +1,5 @@
 use super::*;
+use api::error::IdentityError;
 use serde_json::{Value, json};
 
 fn spec(v: Value) -> SnapshotPolicySpec {
@@ -78,7 +79,11 @@ async fn multi_repo_unacked_identity_change_with_history_is_denied() {
     )
     .await;
     match outcome.error {
-        Some(ValidationError::IdentityWouldForkInRepository { repo, old, new }) => {
+        Some(ValidationError::Identity(IdentityError::IdentityWouldForkInRepository {
+            repo,
+            old,
+            new,
+        })) => {
             assert_eq!(repo, "Repository/billing/a", "first differing member named");
             assert_eq!(old, "pg@billing");
             assert_eq!(new, "pg@payments");
@@ -200,7 +205,10 @@ async fn single_to_multi_edit_with_identity_change_is_denied() {
     )
     .await;
     match outcome.error {
-        Some(ValidationError::IdentityWouldForkInRepository { repo, .. }) => {
+        Some(ValidationError::Identity(IdentityError::IdentityWouldForkInRepository {
+            repo,
+            ..
+        })) => {
             assert_eq!(repo, "Repository/billing/a");
         }
         other => panic!("expected IdentityWouldForkInRepository, got {other:?}"),
@@ -302,7 +310,7 @@ async fn multi_to_single_edit_with_identity_change_is_denied() {
     )
     .await;
     match outcome.error {
-        Some(ValidationError::IdentityWouldFork { old, new }) => {
+        Some(ValidationError::Identity(IdentityError::IdentityWouldFork { old, new })) => {
             assert_eq!(old, "pg@billing");
             assert_eq!(new, "pg@payments");
         }

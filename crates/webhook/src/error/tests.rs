@@ -1,4 +1,5 @@
 use super::*;
+use kopiur_api::error::ScheduleError;
 
 #[test]
 fn spec_decode_renders_the_historical_deny_text() {
@@ -19,10 +20,10 @@ fn invalid_joins_all_errors_with_semicolons() {
             field: "spec.retention.daily".into(),
             reason: "must be >= 1".into(),
         },
-        ValidationError::InvalidCron {
+        ValidationError::Schedule(ScheduleError::InvalidCron {
             expr: "* *".into(),
             reason: "expected five fields".into(),
-        },
+        }),
     ];
     let joined = AdmissionError::Invalid(errs.clone()).to_string();
     assert!(joined.contains("; "), "{joined}");
@@ -31,10 +32,10 @@ fn invalid_joins_all_errors_with_semicolons() {
 
     // A single-element vec renders exactly as the bare ValidationError —
     // the identity-collision / self-mirror denials must not gain a prefix.
-    let one = ValidationError::InvalidCron {
+    let one = ValidationError::Schedule(ScheduleError::InvalidCron {
         expr: "* *".into(),
         reason: "expected five fields".into(),
-    };
+    });
     assert_eq!(
         AdmissionError::Invalid(vec![one.clone()]).to_string(),
         one.to_string()
