@@ -12,19 +12,21 @@
 //! caller might try to escalate — is a unit test with no cluster and no server in
 //! it.
 
-use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 
-use base64::Engine as _;
-use base64::alphabet;
-use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
-
-use http::header::{HeaderMap, HeaderName, HeaderValue};
-
+use http::header::{HeaderMap, HeaderName};
 use kopiur_ui_model::identity::IdentitySource;
 
-use crate::config::{AnonymousIdentity, AuthConfig, AuthMode, GroupsFormat};
+use crate::config::{AnonymousIdentity, AuthConfig, AuthMode};
+
+mod error;
+mod groups;
+mod principal;
+
+pub use error::AuthError;
+use groups::{asserted_groups, check_group_bound};
+pub use principal::is_forbidden_principal;
+use principal::{check_principal, header_str, reject_forbidden};
 
 /// The group every authenticated caller carries, and the one `system:` principal
 /// that is not forbidden. Kubernetes adds it to every authenticated request and
@@ -57,25 +59,6 @@ pub const MAX_GROUPS: usize = 64;
 /// [`MAX_PRINCIPAL_BYTES`] each, doubled for JSON quoting and base64's 4/3.
 pub const MAX_GROUPS_HEADER_BYTES: usize = MAX_GROUPS * MAX_PRINCIPAL_BYTES * 2;
 
-/// Base64 decoders for [`GroupsFormat::Base64Json`]: standard first (what Envoy
-/// emits), then URL-safe, each indifferent to padding — the encoding is the
-/// proxy's choice, and being strict about `=` would refuse a correct list.
-const BASE64_ENGINES: [GeneralPurpose; 2] = [
-    GeneralPurpose::new(
-        &alphabet::STANDARD,
-        GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
-    ),
-    GeneralPurpose::new(
-        &alphabet::URL_SAFE,
-        GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
-    ),
-];
-
-/// Set once the "your groups header looks base64-encoded" warning has been
-/// logged, so a misconfigured proxy produces one actionable line, not one per
-/// request.
-static ENCODED_GROUPS_WARNED: AtomicBool = AtomicBool::new(false);
-
 /// The authenticated caller, as kopiur-ui will assert them to the apiserver.
 ///
 /// `Eq` + `Hash` are load-bearing, not conveniences: the impersonating client
@@ -105,126 +88,6 @@ pub struct Identity {
     /// anonymous one. Reported on `kopiur_ui_requests_total{identity_source}` so
     /// a fallback to anonymous is visible rather than silent.
     pub source: IdentitySource,
-}
-
-/// Everything that can go wrong establishing who a caller is.
-///
-/// Each variant maps to exactly one status code in [`crate::api::problem`], and
-/// each message states what happened, why, and what to do — an operator reading a
-/// 401 in the browser's network tab should not have to read this source.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum AuthError {
-    /// No identity was presented, and none is configured as a fallback.
-    #[error(
-        "no caller identity was presented{}. \
-         Fix: open the UI through the authenticating proxy, or set KOPIUR_UI_ANONYMOUS_USER \
-         with KOPIUR_UI_ANONYMOUS_FALLBACK=true to give such requests a fixed identity",
-        .expected_header.as_ref().map(|h| format!(" in the {h} header")).unwrap_or_default()
-    )]
-    NoIdentity {
-        /// The header the proxy was expected to set, when header mode is active.
-        expected_header: Option<String>,
-    },
-
-    /// A configured identity header carried something that cannot be a
-    /// Kubernetes principal.
-    #[error(
-        "the {header} header is not a usable identity: {reason}. \
-         Fix: correct what the authenticating proxy puts in {header}"
-    )]
-    InvalidHeaderValue {
-        /// The header whose value was refused.
-        header: String,
-        /// What is wrong with it.
-        reason: String,
-    },
-
-    /// A user or group the UI refuses to impersonate.
-    #[error(
-        "refusing to impersonate {principal:?}: {why}. \
-         Fix: have the proxy send the caller's real user and groups, and bind kopiur-ui-user \
-         to them"
-    )]
-    ForbiddenPrincipal {
-        /// The offending user or group.
-        principal: String,
-        /// Why it is refused.
-        why: &'static str,
-    },
-
-    /// The groups header's value is not in the configured [`GroupsFormat`].
-    #[error(
-        "the {header} header is not a {format} groups list: {reason}. \
-         Fix: set ui.auth.groupsFormat (KOPIUR_UI_GROUPS_FORMAT) to the encoding your proxy \
-         sends — delimited for oauth2-proxy, base64Json for Envoy Gateway claimToHeaders, json \
-         for a plain JSON array"
-    )]
-    MalformedGroupsHeader {
-        /// The groups header.
-        header: String,
-        /// The format it was read as.
-        format: GroupsFormat,
-        /// What is wrong with it.
-        reason: String,
-    },
-
-    /// More groups than the UI will impersonate on one request.
-    #[error(
-        "the caller sent {count} groups; kopiur-ui accepts at most {max}. \
-         Fix: send fewer groups from the proxy, or set KOPIUR_UI_ALLOWED_GROUPS to the groups \
-         that grant kopiur access"
-    )]
-    TooManyGroups {
-        /// How many groups were asserted.
-        count: usize,
-        /// The bound.
-        max: usize,
-    },
-
-    /// Header mode is configured with a shared secret and the request had none.
-    #[error(
-        "the request carried no proxy shared secret. \
-         Fix: have the proxy send the secret in X-Kopiur-Proxy-Token, matching \
-         KOPIUR_UI_PROXY_SECRET_FILE"
-    )]
-    ProxySecretMissing,
-
-    /// The process is running on the placeholder
-    /// [`super::AuthState::unconfigured`] — nothing resolved a real
-    /// configuration into it.
-    ///
-    /// A build bug, never a caller error, and deliberately not a fallback: the
-    /// alternative to refusing is serving requests as *some* identity nobody
-    /// chose.
-    #[error(
-        "kopiur-ui was started without wiring its authentication state, so it refuses every \
-         request. \
-         Fix: this is a kopiur-ui bug; report it at \
-         https://github.com/home-operations/kopiur/issues"
-    )]
-    NotWired,
-
-    /// The presented shared secret is not the configured one.
-    #[error(
-        "the proxy shared secret in X-Kopiur-Proxy-Token is wrong. \
-         Fix: give the proxy and kopiur-ui the same Secret, and restart both after rotating it"
-    )]
-    ProxySecretMismatch,
-}
-
-/// Whether a principal is one kopiur-ui refuses to impersonate.
-///
-/// Everything in the `system:` namespace is reserved for Kubernetes' own
-/// principals and is a privilege escalation to assert — `system:masters` bypasses
-/// RBAC entirely, and the rest name components rather than people. The single
-/// exception is [`SYSTEM_AUTHENTICATED`], which every authenticated request
-/// already carries and which many bindings target.
-///
-/// Deliberately case-sensitive: Kubernetes principals are, so `System:masters`
-/// is a different (and unprivileged) subject than `system:masters` — treating
-/// them alike would refuse a legitimate name without protecting anything.
-pub fn is_forbidden_principal(principal: &str) -> bool {
-    principal.starts_with("system:") && principal != SYSTEM_AUTHENTICATED
 }
 
 /// Resolve the caller's identity from the request headers.
@@ -294,140 +157,6 @@ fn header_identity(
         IdentitySource::TrustedHeaders,
         cfg,
     )
-}
-
-/// Collect the groups from *every* occurrence of the groups header.
-///
-/// A proxy is free to send one header with a list, several headers with one
-/// list each, or any mixture; all of them mean the same thing and all are read.
-/// Whatever the [`GroupsFormat`], every decoded group then passes the same
-/// checks, so an encoded format can never smuggle in what a delimited one
-/// could not.
-fn asserted_groups(
-    headers: &HeaderMap,
-    cfg: &AuthConfig,
-    header: &HeaderName,
-) -> Result<Vec<String>, AuthError> {
-    let mut groups = Vec::new();
-    for value in headers.get_all(header) {
-        let raw = value_str(header.as_str(), value)?.trim();
-        for group in decode_groups(raw, cfg, header)? {
-            let group = group.trim();
-            if group.is_empty() {
-                continue;
-            }
-            // Bound the *raw* count as we go, not only the deduped set at the
-            // end: a proxy sending a hundred thousand repeats of one group would
-            // otherwise be validated and allocated in full before the check that
-            // was supposed to stop it.
-            check_group_bound(&groups)?;
-            check_principal(header.as_str(), group)?;
-            reject_forbidden(group)?;
-            groups.push(group.to_string());
-        }
-    }
-    Ok(groups)
-}
-
-/// Turn one groups-header value into its list of (unchecked) groups, per the
-/// configured [`GroupsFormat`].
-///
-/// The delimited path borrows from the header: only groups that pass the checks
-/// in [`asserted_groups`] are copied, so a flood of repeats is refused at the
-/// group bound without allocating each one first. The encoded paths must own
-/// their decoded strings, and are bounded instead by
-/// [`MAX_GROUPS_HEADER_BYTES`] before they decode anything.
-fn decode_groups<'a>(
-    raw: &'a str,
-    cfg: &AuthConfig,
-    header: &HeaderName,
-) -> Result<Vec<Cow<'a, str>>, AuthError> {
-    let malformed = |reason: String| AuthError::MalformedGroupsHeader {
-        header: header.as_str().to_string(),
-        format: cfg.groups_format,
-        reason,
-    };
-    match cfg.groups_format {
-        GroupsFormat::Delimited => {
-            let groups = split_groups(raw, &cfg.groups_separator);
-            warn_if_encoded(header, &groups);
-            Ok(groups.into_iter().map(Cow::Borrowed).collect())
-        }
-        GroupsFormat::Json => {
-            check_encoded_len(raw).map_err(malformed)?;
-            owned(parse_json_groups(raw.as_bytes())).map_err(malformed)
-        }
-        GroupsFormat::Base64Json => {
-            check_encoded_len(raw).map_err(malformed)?;
-            let bytes = decode_base64(raw).ok_or_else(|| {
-                malformed("the value is not base64 (standard or URL-safe)".to_string())
-            })?;
-            owned(parse_json_groups(&bytes)).map_err(malformed)
-        }
-    }
-}
-
-/// Lift decoded (owned) groups into the borrowed-or-owned shape the delimited
-/// path shares.
-fn owned<'a>(groups: Result<Vec<String>, String>) -> Result<Vec<Cow<'a, str>>, String> {
-    groups.map(|gs| gs.into_iter().map(Cow::Owned).collect())
-}
-
-/// Refuse an encoded groups value before decoding it if it is implausibly big.
-fn check_encoded_len(raw: &str) -> Result<(), String> {
-    if raw.len() > MAX_GROUPS_HEADER_BYTES {
-        return Err(format!(
-            "{} bytes is longer than the {MAX_GROUPS_HEADER_BYTES}-byte limit",
-            raw.len()
-        ));
-    }
-    Ok(())
-}
-
-/// Decode base64 in either alphabet, padded or not.
-fn decode_base64(raw: &str) -> Option<Vec<u8>> {
-    BASE64_ENGINES
-        .iter()
-        .find_map(|engine| engine.decode(raw).ok())
-}
-
-/// Parse a JSON array of strings. Anything else — an object, a bare string, an
-/// array holding a number — is refused rather than coerced.
-fn parse_json_groups(bytes: &[u8]) -> Result<Vec<String>, String> {
-    serde_json::from_slice::<Vec<String>>(bytes)
-        .map_err(|e| format!("it is not a JSON array of strings ({e})"))
-}
-
-/// Whether a single delimited "group" is really Envoy's base64-encoded JSON
-/// array — the signature of `groupsFormat` left at `delimited` behind Envoy
-/// Gateway. `W` is base64 for a leading `[`, so the cheap prefix test keeps the
-/// decode off every ordinary request.
-pub(crate) fn looks_like_base64_json_array(group: &str) -> bool {
-    group.starts_with('W')
-        && decode_base64(group).is_some_and(|bytes| parse_json_groups(&bytes).is_ok())
-}
-
-/// Log, once per process, that the groups header looks base64-encoded while
-/// the format is `delimited`. Behaviour is unchanged — the format is never
-/// guessed — but the misconfiguration stops being silent: the only other
-/// symptom is one long unreadable group that matches no RoleBinding.
-fn warn_if_encoded(header: &HeaderName, groups: &[&str]) {
-    if ENCODED_GROUPS_WARNED.load(Ordering::Relaxed) {
-        return;
-    }
-    if groups
-        .iter()
-        .any(|g| looks_like_base64_json_array(g.trim()))
-        && !ENCODED_GROUPS_WARNED.swap(true, Ordering::Relaxed)
-    {
-        tracing::warn!(
-            header = header.as_str(),
-            "the groups header looks like a base64-encoded JSON array (what Envoy Gateway's \
-             claimToHeaders sends for a list claim), but it is being read as a delimited list, \
-             so the whole value is treated as one group. Fix: set ui.auth.groupsFormat to \
-             base64Json (KOPIUR_UI_GROUPS_FORMAT=base64Json)"
-        );
-    }
 }
 
 /// Build the identity from the operator-chosen anonymous configuration.
@@ -502,112 +231,6 @@ fn finish(
         extra,
         source,
     })
-}
-
-/// Bound the group count once the final set is known.
-///
-/// Checked on the emitted set rather than on the raw header, so a proxy that
-/// repeats a group is not a 400 — what matters is how many `Impersonate-Group`
-/// headers the identity turns into.
-fn check_group_bound(groups: &[String]) -> Result<(), AuthError> {
-    if groups.len() > MAX_GROUPS {
-        return Err(AuthError::TooManyGroups {
-            count: groups.len(),
-            max: MAX_GROUPS,
-        });
-    }
-    Ok(())
-}
-
-/// Split one groups-header value on the configured separator, trimming and
-/// dropping empties.
-///
-/// An empty separator means "the whole value is one group": splitting on an empty
-/// pattern would otherwise explode the value into single characters.
-fn split_groups<'a>(value: &'a str, separator: &str) -> Vec<&'a str> {
-    let parts: Vec<&str> = if separator.is_empty() {
-        vec![value]
-    } else {
-        value.split(separator).collect()
-    };
-    parts
-        .into_iter()
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .collect()
-}
-
-/// Read a single-valued header as a trimmed string, or `None` when it is absent
-/// or blank.
-///
-/// Blank is treated as absent because a proxy that did not authenticate anyone
-/// commonly forwards the header with an empty value, and "" is not an identity.
-fn header_str<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Result<Option<&'a str>, AuthError> {
-    match headers.get(name) {
-        Some(value) => {
-            let text = value_str(name.as_str(), value)?.trim();
-            Ok((!text.is_empty()).then_some(text))
-        }
-        None => Ok(None),
-    }
-}
-
-/// Decode a header value, refusing anything that is not ASCII text.
-fn value_str<'a>(header: &str, value: &'a HeaderValue) -> Result<&'a str, AuthError> {
-    value.to_str().map_err(|_| AuthError::InvalidHeaderValue {
-        header: header.to_string(),
-        reason: "the value is not valid ASCII text".to_string(),
-    })
-}
-
-/// Validate one principal: printable ASCII, non-empty, within
-/// [`MAX_PRINCIPAL_BYTES`].
-///
-/// Visible ASCII (`!` through `~`) plus the space, and nothing else. That
-/// excludes CR, LF, NUL, tab and DEL — the bytes a header-smuggling attempt
-/// needs. The space is allowed because directory groups like `Domain Users`
-/// are ordinary and Kubernetes accepts them; callers trim first, so it is only
-/// ever interior.
-fn check_principal(header: &str, value: &str) -> Result<(), AuthError> {
-    if value.is_empty() {
-        return Err(AuthError::InvalidHeaderValue {
-            header: header.to_string(),
-            reason: "the value is empty".to_string(),
-        });
-    }
-    if value.len() > MAX_PRINCIPAL_BYTES {
-        return Err(AuthError::InvalidHeaderValue {
-            header: header.to_string(),
-            reason: format!(
-                "{} bytes is longer than the {MAX_PRINCIPAL_BYTES}-byte limit",
-                value.len()
-            ),
-        });
-    }
-    match value
-        .bytes()
-        .find(|&b| !(b.is_ascii_graphic() || b == b' '))
-    {
-        Some(bad) => Err(AuthError::InvalidHeaderValue {
-            header: header.to_string(),
-            reason: format!(
-                "it contains the byte 0x{bad:02x}; only printable ASCII (space through ~) is \
-                 allowed"
-            ),
-        }),
-        None => Ok(()),
-    }
-}
-
-/// Refuse a `system:` principal asserted by a proxy.
-fn reject_forbidden(principal: &str) -> Result<(), AuthError> {
-    if is_forbidden_principal(principal) {
-        return Err(AuthError::ForbiddenPrincipal {
-            principal: principal.to_string(),
-            why: "system: names are reserved for Kubernetes",
-        });
-    }
-    Ok(())
 }
 
 #[cfg(test)]
