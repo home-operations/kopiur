@@ -348,11 +348,11 @@ fn hook_plan_for(config: &SnapshotPolicy) -> kopiur_mover::workspec::HookPlanSum
 
 /// Resolve identity from a `SnapshotPolicy` (overrides + the repository's CEL
 /// `identityDefaults`) into the mover wire identity. Reuses
-/// `api::identity::resolve_identity` (the tested kernel). `defaults` is the
+/// `api::identity::resolve_policy_identity` (the tested kernel). `defaults` is the
 /// referenced repository's `identityDefaults` (ADR-0004 §5) — `Repository` or
 /// `ClusterRepository`, whichever `config.spec.repository` targets; `None` when
 /// it has none set.
-pub(super) fn resolve_identity_for(
+pub(crate) fn resolve_identity_for(
     config: &SnapshotPolicy,
     namespace: &str,
     defaults: Option<&kopiur_api::IdentityDefaults>,
@@ -370,20 +370,20 @@ pub(super) fn resolve_identity_for(
     // cannot disagree.
     let source_path = crate::expand::identity_source_path(config, pin)
         .map_err(|e| Error::Validation(e.to_string()))?;
-    let inputs = kopiur_api::IdentityInputs {
-        object_name: &config.name_any(),
+    let resolved: ApiResolvedIdentity = kopiur_api::identity::resolve_policy_identity(
+        &config.name_any(),
         namespace,
-        overrides: config.spec.identity.as_ref(),
+        &config.spec,
+        config.metadata.labels.as_ref(),
+        config.metadata.annotations.as_ref(),
         defaults,
-        labels: config.metadata.labels.as_ref(),
-        annotations: config.metadata.annotations.as_ref(),
-        source_path: source_path.as_deref(),
-    };
-    let resolved: ApiResolvedIdentity =
-        kopiur_api::resolve_identity(&inputs).map_err(|e| Error::Validation(e.to_string()))?;
+        source_path.as_deref(),
+    )
+    .map_err(|e| Error::Validation(e.to_string()))?;
     Ok(MoverIdentity {
         username: resolved.username,
         hostname: resolved.hostname,
+        // Path rule (X-5): the backup records a pathless resolution under `/data`.
         source_path: resolved.source_path.unwrap_or_else(|| "/data".to_string()),
     })
 }

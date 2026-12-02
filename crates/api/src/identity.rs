@@ -34,14 +34,12 @@
 //!
 //! ### CEL environment
 //!
-//! Each expression returns a **string** and is evaluated against:
-//! `namespace` (the consumer's namespace), `policyName` (the `SnapshotPolicy`'s
-//! name), `labels` and `annotations` (its metadata maps), and `cluster`
-//! ([`IdentityDefaults::cluster`], or `""` when unset — see [`identity_context`]).
-//! Examples: `hostnameExpr: "namespace"`,
-//! `usernameExpr: "namespace + '-' + policyName"`,
-//! `"'team' in labels ? labels['team'] : namespace"`,
-//! `"namespace + '.' + cluster"`. CEL is sandboxed (no I/O, no arbitrary code); a
+//! Each expression returns a **string** and is evaluated against: `namespace` (the
+//! consumer's namespace), `policyName` (the `SnapshotPolicy`'s name), `labels` and
+//! `annotations` (its metadata maps), and `cluster` ([`IdentityDefaults::cluster`],
+//! or `""` when unset — see [`identity_context`]). Examples: `hostnameExpr: "namespace"`,
+//! `usernameExpr: "namespace + '-' + policyName"`, `"namespace + '.' + cluster"`,
+//! `"'team' in labels ? labels['team'] : namespace"`. CEL is sandboxed (no I/O, no arbitrary code); a
 //! syntax error or out-of-scope variable is rejected at `kubectl apply` via
 //! [`validate_identity_expr`], and a non-string result is a typed error.
 //! Expressions are length-capped ([`MAX_EXPR_LEN`]) as the cost-budget surrogate.
@@ -62,9 +60,11 @@ use cel::{Context, Program, Value};
 use crate::common::{Identity, IdentityDefaults, ResolvedIdentity};
 use crate::error::{ValidationError, ValidationResult};
 
-/// Maximum CEL expression length accepted at admission (the cost-budget surrogate;
-/// `cel` 0.13 has no built-in cost API). 1 KiB is far beyond any real identity
-/// expression and bounds parse/eval work on adversarial input.
+mod policy;
+pub use policy::resolve_policy_identity;
+
+/// Maximum CEL expression length accepted at admission: the cost-budget surrogate
+/// (`cel` has no cost API); 1 KiB bounds parse/eval work on adversarial input.
 pub const MAX_EXPR_LEN: usize = 1024;
 
 /// Inputs to identity resolution. Grouped into a struct so call sites are readable

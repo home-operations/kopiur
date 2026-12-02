@@ -28,7 +28,7 @@ use kopiur_api as api;
 
 use api::common::{IdentityDefaults, RepositoryKind, RepositoryRef};
 use api::validate::ExistingIdentity;
-use api::{ClusterRepository, IdentityInputs, Repository, SnapshotPolicy, SnapshotPolicySpec};
+use api::{ClusterRepository, Repository, SnapshotPolicy, SnapshotPolicySpec};
 use kube::{Api, Client, ResourceExt};
 
 use crate::referent::{self, Referent};
@@ -39,7 +39,7 @@ use crate::referent::{self, Referent};
 pub use api::common::repo_key;
 
 /// Resolve a `SnapshotPolicy`'s kopia identity string (`username@hostname[:path]`),
-/// reusing the api-crate kernel ([`api::resolve_identity`] + [`api::identity_string`]).
+/// reusing the api-crate kernel ([`api::identity::resolve_policy_identity`]).
 /// `defaults` is the referenced repository's `identityDefaults` (CEL `*Expr`) —
 /// `Repository` or `ClusterRepository`, whichever the policy targets; `None` if it
 /// has none set (or the lookup failed). Returns `None` if an expression fails to
@@ -59,19 +59,35 @@ pub fn resolve_policy_identity(
     // both raised collisions that were not real (two stream policies backing up
     // different files) and missed ones that were (a stream policy colliding with
     // a PVC policy at the same `username@hostname`).
-    let source_path = api::expand::identity_source_path_in(&spec.sources, namespace, name, None)
-        .ok()
-        .flatten();
-    let inputs = IdentityInputs {
-        object_name: name,
+    //
+    // Path rule (X-5 verdict): a derivation ERROR resolves PATHLESS — it does not
+    // skip the check. A pathless identity collides with more, so the guard errs
+    // toward checking; skipping would let a real collision through. No `/data`
+    // fallback here either (a pathless identity stays pathless).
+    let source_path = pathless_on_derivation_error(api::expand::identity_source_path_in(
+        &spec.sources,
         namespace,
-        overrides: spec.identity.as_ref(),
-        defaults,
+        name,
+        None,
+    ));
+    api::identity::resolve_policy_identity(
+        name,
+        namespace,
+        spec,
         labels,
         annotations,
-        source_path: source_path.as_deref(),
-    };
-    api::resolve_identity(&inputs).ok()
+        defaults,
+        source_path.as_deref(),
+    )
+    .ok()
+}
+
+/// The collision guard's path rule: a path-derivation error is a PATHLESS
+/// identity (`None`), never a reason to skip the check. Pure.
+fn pathless_on_derivation_error(
+    derived: Result<Option<String>, api::ValidationError>,
+) -> Option<String> {
+    derived.ok().flatten()
 }
 
 /// As [`resolve_policy_identity`], formatted as kopia's `username@hostname[:path]`
@@ -305,3 +321,8 @@ pub async fn check_identity_collision(
 
 #[cfg(test)]
 mod tests;
+
+/// The X-5 path rule pinned at this site (a separate file: `tests.rs` is owned
+/// by another change this wave).
+#[cfg(test)]
+mod path_rule_tests;

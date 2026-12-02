@@ -2693,16 +2693,29 @@ pub fn config_identity(
     // identity the old inline `pvc`/`nfs` derivation produced.
     let source_path = kopiur_api::expand::identity_source_path(config, None)
         .map_err(|e| Error::Validation(e.to_string()))?;
-    let inputs = kopiur_api::IdentityInputs {
-        object_name: &config.name_any(),
+    // Path rule (X-5): none — a pathless resolution stays pathless.
+    policy_identity(config, namespace, defaults, source_path.as_deref())
+}
+
+/// [`kopiur_api::identity::resolve_policy_identity`] over a whole
+/// `SnapshotPolicy` (its name, spec and metadata maps), with the error mapped to
+/// [`Error::Validation`]. No path fallback — each caller states its own rule.
+fn policy_identity(
+    config: &SnapshotPolicy,
+    namespace: &str,
+    defaults: Option<&kopiur_api::IdentityDefaults>,
+    source_path: Option<&str>,
+) -> Result<kopiur_api::common::ResolvedIdentity> {
+    kopiur_api::identity::resolve_policy_identity(
+        &config.name_any(),
         namespace,
-        overrides: config.spec.identity.as_ref(),
+        &config.spec,
+        config.metadata.labels.as_ref(),
+        config.metadata.annotations.as_ref(),
         defaults,
-        labels: config.metadata.labels.as_ref(),
-        annotations: config.metadata.annotations.as_ref(),
-        source_path: source_path.as_deref(),
-    };
-    kopiur_api::resolve_identity(&inputs).map_err(|e| Error::Validation(e.to_string()))
+        source_path,
+    )
+    .map_err(|e| Error::Validation(e.to_string()))
 }
 
 /// [`config_identity`] with the kopia source path chosen by the CALLER (#443).
@@ -2755,17 +2768,7 @@ pub fn config_identity_for_path(
         None => kopiur_api::expand::identity_source_path(config, None)
             .map_err(|e| Error::Validation(e.to_string()))?,
     };
-    let inputs = kopiur_api::IdentityInputs {
-        object_name: &config.name_any(),
-        namespace,
-        overrides: config.spec.identity.as_ref(),
-        defaults,
-        labels: config.metadata.labels.as_ref(),
-        annotations: config.metadata.annotations.as_ref(),
-        source_path: resolved_path.as_deref(),
-    };
-    let mut resolved =
-        kopiur_api::resolve_identity(&inputs).map_err(|e| Error::Validation(e.to_string()))?;
+    let mut resolved = policy_identity(config, namespace, defaults, resolved_path.as_deref())?;
     if resolved.source_path.is_none() && !config.spec.sources.is_empty() {
         // Mirrors `resolve_identity_for`'s `/data` fallback: a policy that HAS a
         // source but yields no path was backed up under `/data`, so a restore has
@@ -2823,17 +2826,8 @@ fn resolve_config_identity(
     // THE shared derivation (#451).
     let source_path = kopiur_api::expand::identity_source_path(config, None)
         .map_err(|e| Error::Validation(e.to_string()))?;
-    let inputs = kopiur_api::IdentityInputs {
-        object_name: &config.name_any(),
-        namespace,
-        overrides: config.spec.identity.as_ref(),
-        defaults,
-        labels: config.metadata.labels.as_ref(),
-        annotations: config.metadata.annotations.as_ref(),
-        source_path: source_path.as_deref(),
-    };
-    let identity =
-        kopiur_api::resolve_identity(&inputs).map_err(|e| Error::Validation(e.to_string()))?;
+    // Path rule (X-5): none — the `status.resolved.identity` mirror stays pathless.
+    let identity = policy_identity(config, namespace, defaults, source_path.as_deref())?;
     // Per-source `status.resolved.sources[]` rows, also through the shared
     // derivation (#451): the mirror a human reads must show the path kopia
     // actually records, `/stream/<fileName>` included — the old inline

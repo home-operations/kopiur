@@ -98,3 +98,64 @@ fn a_stream_policys_identity_matches_a_discovered_stream_row() {
         "an unadoptable stream snapshot is exactly a source_path mismatch here"
     );
 }
+
+// --- X-5: each identity site keeps its own pathless rule ---------------------
+//
+// All four sites go through `kopiur_api::identity::resolve_policy_identity`,
+// which adds NO fallback; the rule each one applies to a pathless resolution is
+// written at the call site and pinned here (the webhook's in
+// `crates/webhook/src/identity_collision/path_rule_tests.rs`).
+
+/// A policy whose only source is a `pvcSelector`: with no fan-out pin the shared
+/// derivation yields NO path, so every site sees a pathless resolution.
+fn selector_config() -> SnapshotPolicy {
+    serde_json::from_value(serde_json::json!({
+        "apiVersion": "kopiur.home-operations.com/v1alpha1",
+        "kind": "SnapshotPolicy",
+        "metadata": { "name": "fleet", "namespace": "apps" },
+        "spec": {
+            "repository": { "kind": "Repository", "name": "nas" },
+            "sources": [{ "pvcSelector": { "matchLabels": { "backup": "yes" } } }],
+        },
+    }))
+    .expect("a valid selector SnapshotPolicy")
+}
+
+/// A hand-patched zero-source legacy policy (admission forbids it).
+fn zero_source_config() -> SnapshotPolicy {
+    let mut config = selector_config();
+    config.spec.sources.clear();
+    config
+}
+
+#[test]
+fn backup_identity_records_a_pathless_resolution_under_data() {
+    let id = crate::snapshot::resolve_identity_for(&selector_config(), "apps", None, None)
+        .expect("resolves");
+    assert_eq!(id.source_path, "/data");
+    assert_eq!(
+        (id.username.as_str(), id.hostname.as_str()),
+        ("fleet", "apps")
+    );
+}
+
+#[test]
+fn restore_for_path_applies_data_only_when_the_policy_has_sources() {
+    let with_sources =
+        config_identity_for_path(&selector_config(), "apps", None, None).expect("resolves");
+    assert_eq!(with_sources.source_path.as_deref(), Some("/data"));
+    let zero =
+        config_identity_for_path(&zero_source_config(), "apps", None, None).expect("resolves");
+    assert_eq!(
+        zero.source_path, None,
+        "a zero-source policy stays pathless"
+    );
+}
+
+#[test]
+fn config_identity_and_status_mirror_stay_pathless() {
+    let id = config_identity(&selector_config(), "apps", None).expect("resolves");
+    assert_eq!(id.source_path, None);
+    let mirror = resolve_config_identity(&selector_config(), "apps", None).expect("resolves");
+    assert_eq!(mirror.identity.and_then(|i| i.source_path), None);
+}

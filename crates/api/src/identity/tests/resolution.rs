@@ -182,3 +182,52 @@ fn malformed_expr_is_rejected_at_resolve() {
     let err = resolve_identity(&inputs("c", "n", None, Some(&d), Some("p"))).unwrap_err();
     assert!(matches!(err, ValidationError::IdentityExprCompile { .. }));
 }
+
+/// X-5 golden: the SnapshotPolicy front door resolves exactly what the inline
+/// `IdentityInputs { .. }` + `resolve_identity` literal (formerly built at five
+/// sites) resolves — overrides, CEL defaults over labels/annotations, and the
+/// caller's path — and adds NO path fallback of its own.
+#[test]
+fn resolve_policy_identity_matches_inline_kernel() {
+    use crate::snapshot_policy::SnapshotPolicySpec;
+    let spec: SnapshotPolicySpec = crate::testutil::from_yaml(
+        "repository: {kind: Repository, name: nas}\n\
+         identity: {hostname: pinned-host}\n\
+         sources: [{pvc: {name: data}}]\n",
+    );
+    let defaults: IdentityDefaults = crate::testutil::from_yaml(
+        "usernameExpr: \"labels['team'] + '-' + policyName\"\nhostnameExpr: namespace\n",
+    );
+    let labels = BTreeMap::from([("team".to_string(), "core".to_string())]);
+    let annotations = BTreeMap::from([("a".to_string(), "b".to_string())]);
+    for source_path in [Some("/pvc/data"), None] {
+        let inline = resolve_identity(&IdentityInputs {
+            object_name: "pg",
+            namespace: "db",
+            overrides: spec.identity.as_ref(),
+            defaults: Some(&defaults),
+            labels: Some(&labels),
+            annotations: Some(&annotations),
+            source_path,
+        })
+        .unwrap();
+        let merged = resolve_policy_identity(
+            "pg",
+            "db",
+            &spec,
+            Some(&labels),
+            Some(&annotations),
+            Some(&defaults),
+            source_path,
+        )
+        .unwrap();
+        assert_eq!(merged, inline);
+        assert_eq!(merged.username, "core-pg");
+        assert_eq!(
+            merged.hostname, "pinned-host",
+            "the override beats hostnameExpr"
+        );
+        // No fallback: a pathless input stays pathless (no `/data`).
+        assert_eq!(merged.source_path.as_deref(), source_path);
+    }
+}
