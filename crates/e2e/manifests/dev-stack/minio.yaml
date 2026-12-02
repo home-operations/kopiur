@@ -3,9 +3,9 @@
 # Applied by `mise run //crates/e2e:ui-dev-stack` BEFORE seed.yaml, so the
 # S3-backed repositories and the blob replication in the seed have somewhere to
 # write. A YAML translation of the e2e harness's own MinIO
-# (crates/e2e/src/builders.rs `minio_deployment` / `minio_service` /
+# (crates/e2e/src/builders/minio.rs `minio_deployment` / `minio_service` /
 # `mc_bucket_pod`), with the same digest-pinned images as
-# crates/e2e/src/consts.rs `MINIO_IMAGE` / `MC_IMAGE` — keep them in lockstep.
+# crates/e2e/src/consts/minio.rs `MINIO_IMAGE` / `MC_IMAGE` — keep them in lockstep.
 # It lives in `kopiur-dev`, not the operator namespace, so a test run against
 # this cluster never meets these buckets.
 ---
