@@ -54,7 +54,8 @@
 //!   not a wildcard and is deliberately not charged.
 //! * **Rule C** — a `pub const …_CONDITION` still defined in
 //!   [`CONTROLLER_CONSTS_REL`], i.e. not hoisted into `kopiur_api` where both
-//!   the controller and the CLI can share it.
+//!   the controller and the CLI can share it. Its [`CONTROLLER_CONSTS_DIR_REL`]
+//!   submodules are read too.
 //! * **Rule D** — an `==` / `!=` comparison against a phase-enum variant.
 //! * **Rule E** — a `let` pattern (`if let` / `while let` / `let … else`) naming
 //!   a phase-enum variant. Rule A's question in a spelling A, B and D all miss.
@@ -174,8 +175,20 @@ pub const SCAN_CRATES: &[&str] = &[
 ];
 
 /// The one file Rule C reads: condition-type constants still defined
-/// controller-side instead of in `kopiur_api::consts`.
+/// controller-side instead of in `kopiur_api::consts` (plus its
+/// [`CONTROLLER_CONSTS_DIR_REL`] submodules).
 pub const CONTROLLER_CONSTS_REL: &str = "crates/controller/src/consts.rs";
+
+/// The directory holding [`CONTROLLER_CONSTS_REL`]'s submodules (one per
+/// vocabulary family), which Rule C reads too: a condition const moved into a
+/// submodule is still controller-side.
+pub const CONTROLLER_CONSTS_DIR_REL: &str = "crates/controller/src/consts/";
+
+/// Whether `file` (workspace-relative) is part of the controller's `consts`
+/// module — the root or any of its submodules.
+fn is_controller_consts(file: &str) -> bool {
+    file == CONTROLLER_CONSTS_REL || file.starts_with(CONTROLLER_CONSTS_DIR_REL)
+}
 
 /// Where the reviewed exemptions live, relative to the workspace root.
 const ALLOWLIST_REL: &str = "crates/xtask/phase-allowlist.yaml";

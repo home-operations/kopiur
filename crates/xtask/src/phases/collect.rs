@@ -9,7 +9,7 @@ use super::allowlist::normalize_ws;
 use super::probes::{compares, condition_consts, let_patterns, matches_calls};
 use super::text::{line_of, mentions_enum};
 use super::wildcard::{mask_nested, match_blocks, wildcard_arm_heads};
-use super::{CONTROLLER_CONSTS_REL, Finding, Rule, SCAN_CRATES, phase_enums};
+use super::{Finding, Rule, SCAN_CRATES, is_controller_consts, phase_enums};
 use crate::scan;
 
 // --- scanning --------------------------------------------------------------
@@ -119,7 +119,7 @@ pub fn collect() -> Result<Vec<Finding>> {
         let file = scan::rel_display(&path);
         let scrubbed = scan::scrub_lines(&scan::strip_cfg_test_lines(&raw));
         out.extend(scan_source(&file, &scrubbed, &enums));
-        if file == CONTROLLER_CONSTS_REL {
+        if is_controller_consts(&file) {
             let chars: Vec<char> = scrubbed.chars().collect();
             for (at, name) in condition_consts(&scrubbed) {
                 out.push(Finding {
