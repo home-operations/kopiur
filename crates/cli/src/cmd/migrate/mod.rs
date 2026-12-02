@@ -122,6 +122,14 @@ async fn read_volsync(
     Ok(all)
 }
 
+/// The VolSync objects one run translates.
+struct Selected {
+    /// ReplicationSources (narrowed by `--name`), in deterministic order.
+    sources: Vec<RawVolsync>,
+    /// ReplicationDestinations — empty unless `--include-destinations`.
+    destinations: Vec<RawVolsync>,
+}
+
 /// Pick the sources (narrowed by `--name`) and, with
 /// `--include-destinations`, the destinations to translate. `Ok(None)` when
 /// there is no source at all — nothing to migrate.
@@ -130,7 +138,7 @@ fn select_volsync(
     args: &MigrateVolsyncArgs,
     offline: bool,
     fallback_ns: &str,
-) -> Result<Option<(Vec<RawVolsync>, Vec<RawVolsync>)>, CliError> {
+) -> Result<Option<Selected>, CliError> {
     let of_kind = |kind: VolsyncKind| -> Vec<RawVolsync> {
         all.iter().filter(|o| o.kind == kind).cloned().collect()
     };
@@ -159,7 +167,10 @@ fn select_volsync(
     } else {
         Vec::new()
     };
-    Ok(Some((sources, destinations)))
+    Ok(Some(Selected {
+        sources,
+        destinations,
+    }))
 }
 
 /// How repository Secrets resolve.
@@ -205,7 +216,11 @@ pub async fn run(global: &GlobalArgs, args: &MigrateVolsyncArgs) -> Result<CmdOu
 
     // --- gather VolSync objects (cluster or files), in a deterministic order ---
     let all = read_volsync(ctx.as_ref(), args, offline, &fallback_ns).await?;
-    let Some((sources, destinations)) = select_volsync(&all, args, offline, &fallback_ns)? else {
+    let Some(Selected {
+        sources,
+        destinations,
+    }) = select_volsync(&all, args, offline, &fallback_ns)?
+    else {
         let location = if offline {
             "the supplied files".to_string()
         } else {
