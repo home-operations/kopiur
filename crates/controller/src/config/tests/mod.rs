@@ -1,5 +1,10 @@
 use super::*;
 
+// Formerly in scope via the flat `config.rs`.
+use super::args::{parse_max_concurrent_jobs, parse_or_default};
+use clap::Parser;
+use kopiur_api::env::flag_bool;
+
 use serial_test::serial;
 
 // Every test that PARSES is `#[serial]`, not only the two that mutate the
