@@ -314,9 +314,11 @@ fn no_production_mover_work_spec_drops_the_repository_throttle() {
             "repository/bootstrap/launch_job.rs",
             include_str!("../../repository/bootstrap/launch_job.rs"),
         ),
+        // `repository_replication.rs` is a module root; its work spec is
+        // assembled in this submodule.
         (
-            "repository_replication.rs",
-            include_str!("../../repository_replication.rs"),
+            "repository_replication/work_spec.rs",
+            include_str!("../../repository_replication/work_spec.rs"),
         ),
         // `snapshot_replication.rs` is a module root; its work spec is
         // assembled in this submodule.

@@ -21,8 +21,6 @@ const GATED_DISPATCHERS: &[&str] = &[
     // Retention prunes + verification (`verification::verify_step` is only
     // ever driven over this module's ready subset, which `readiness` computes).
     "snapshot_policy/readiness.rs",
-    // `sync-to` runs (source repository).
-    "repository_replication.rs",
     // Seeding a repository FROM another repository.
     "repo_seed.rs",
 ];
@@ -47,6 +45,12 @@ const GATED_VIA: &[(&str, &str)] = &[
     (
         "snapshot_replication/job.rs",
         "snapshot_replication/reconcile.rs",
+    ),
+    // `sync-to` runs (source repository): `reconcile_inner` consults the gate
+    // before `drive_schedule`, whose driver spawns the Job.
+    (
+        "repository_replication/job.rs",
+        "repository_replication/reconcile.rs",
     ),
 ];
 
@@ -259,6 +263,14 @@ const GATE_BEFORE_BUILD: &[(&str, &str, &[&str])] = &[
         "snapshot_replication/reconcile.rs",
         include_str!("../../../snapshot_replication/reconcile.rs"),
         &["endpoint_hold(ctx", "drive_schedule(&pass"],
+    ),
+    (
+        "repository_replication/reconcile.rs",
+        include_str!("../../../repository_replication/reconcile.rs"),
+        &[
+            "io::repository_availability_cached(ctx",
+            "drive_schedule(&pass",
+        ],
     ),
 ];
 
