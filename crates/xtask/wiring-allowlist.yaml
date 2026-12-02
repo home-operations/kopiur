@@ -93,12 +93,13 @@ allow:
   # ==========================================================================
   - path: "*.identityDefaults.hostnameExpr"
     reason: >-
-      Consumed by kopiur_api::identity (identity.rs:270), the CEL resolver the
-      Snapshot/Restore/verification reconcilers call to build a kopia identity.
+      Consumed by kopiur_api::identity::resolve_identity (identity.rs, rendering
+      through identity/expr.rs), the CEL resolver the Snapshot/Restore/
+      verification reconcilers call to build a kopia identity.
   - path: "*.identityDefaults.usernameExpr"
     reason: >-
-      Consumed by kopiur_api::identity (identity.rs:278), same CEL resolver as
-      hostnameExpr.
+      Consumed by kopiur_api::identity::resolve_identity (identity.rs), same CEL
+      resolver as hostnameExpr.
   - path: "*.health.indexBlobWarnThreshold"
     reason: >-
       Consumed by kopiur_api::repository::resolve_index_blob_warn_threshold,

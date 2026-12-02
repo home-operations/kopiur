@@ -1,4 +1,6 @@
 use super::*;
+use crate::error::ValidationError;
+use cel::Program;
 
 mod classify_hostname;
 mod cluster_hostname;
