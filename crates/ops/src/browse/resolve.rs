@@ -3,16 +3,20 @@
 //! where (and with which Secrets) a session pod may run. The decisions are pure
 //! functions over the fetched CRs; the IO fns just fetch and delegate.
 
+mod ca;
+mod creds;
+
+pub use ca::*;
+pub use creds::*;
+
 use kopiur_api::backend::Backend;
 use kopiur_api::common::{Encryption, MoverDefaults, RepositoryKind};
-use kopiur_api::consts::DEFAULT_CA_BUNDLE_KEY;
-use kopiur_api::creds::mover_creds_secret_refs;
 use kopiur_api::{ClusterRepository, Repository, Snapshot};
 use kube::Api;
 use kube::ResourceExt;
 
 use crate::ctx::OpsCtx;
-use crate::error::{OpsError, ProjectionBlock, classify_kube};
+use crate::error::{OpsError, classify_kube};
 
 /// Everything the browse data-plane needs about one repository: identity (for
 /// the session Job's name/labels/owner), backend + encryption (for the work
@@ -93,133 +97,6 @@ pub fn kopia_id_of(snap: &Snapshot) -> Result<String, OpsError> {
                 reason: format!("{phase} and no kopia snapshot id is recorded"),
             })
         }
-    }
-}
-
-/// Whether the operator may copy a credential Secret from another namespace into
-/// a browse session's: the two gates a backup's projection passes, read off the
-/// objects the session resolved. The operator re-checks both before it copies
-/// anything; these only decide what the session Job asks for.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SessionProjection {
-    /// The `ClusterRepository`'s `spec.credentialProjection.allowed`. Always
-    /// false for a namespaced `Repository`.
-    pub allowed: bool,
-    /// The browsed `Snapshot`'s pinned `status.resolved.credentialProjection`:
-    /// whether the run that took it opted in. Absent reads as no.
-    pub opted_in: bool,
-}
-
-/// One credential Secret a session pod loads via `envFrom`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SessionCreds {
-    /// The Secret is already in the session's namespace.
-    Direct(String),
-    /// The Secret lives elsewhere; the operator copies it to `copy_name` in the
-    /// session's namespace for as long as the session Job exists.
-    Projected {
-        /// Where the original lives.
-        source_namespace: String,
-        /// The original's name.
-        source_name: String,
-        /// The copy the pod loads.
-        copy_name: String,
-    },
-}
-
-impl SessionCreds {
-    /// The name the pod's `envFrom` loads.
-    pub fn env_from_name(&self) -> &str {
-        match self {
-            SessionCreds::Direct(name) => name,
-            SessionCreds::Projected { copy_name, .. } => copy_name,
-        }
-    }
-}
-
-/// The credential Secrets the session Job `job_name` loads via `envFrom`. One in
-/// the session's namespace loads directly. One elsewhere is a copy the operator
-/// writes, when the repository is a `ClusterRepository` that allows it and the
-/// snapshot's run opted in, the same gates a backup passes; otherwise it is
-/// refused, naming the gate. Pure.
-pub fn session_creds(target: &BrowseTarget, job_name: &str) -> Result<Vec<SessionCreds>, OpsError> {
-    let repo = &target.repo;
-    let session_namespace = target.session_namespace.as_str();
-    let refs = mover_creds_secret_refs(&repo.backend, &repo.encryption, repo.namespace.as_deref());
-    let mut creds = Vec::with_capacity(refs.len());
-    // Indexed by the ref's position, as the operator's copies are, so a
-    // same-namespace password beside a cross-namespace auth Secret still
-    // names the copy `-creds-1`.
-    for (idx, r) in refs.into_iter().enumerate() {
-        let source_namespace = match r.namespace {
-            Some(ns) if ns == session_namespace => {
-                creds.push(SessionCreds::Direct(r.name));
-                continue;
-            }
-            Some(ns) => ns,
-            // Only reachable for a ClusterRepository reference that pins no
-            // namespace (the webhook normally refuses this).
-            None => {
-                return Err(OpsError::ClusterRepoSecretNamespaceMissing {
-                    secret: r.name,
-                    repository: repo.name.clone(),
-                });
-            }
-        };
-        if let Some(blocked_by) = projection_block(target) {
-            return Err(OpsError::CredsOutsideSessionNamespace {
-                secret: r.name,
-                secret_namespace: source_namespace,
-                session_namespace: session_namespace.to_string(),
-                blocked_by,
-            });
-        }
-        creds.push(SessionCreds::Projected {
-            source_namespace,
-            source_name: r.name,
-            copy_name: kopiur_api::creds::browse_session_copy_name(job_name, idx),
-        });
-    }
-    Ok(creds)
-}
-
-/// Whether the run that took `snap` opted into credential projection, from the
-/// pin it wrote (`status.resolved.credentialProjection`). A snapshot with no pin
-/// (it predates the field, or never ran) reads as no. Pure.
-pub fn snapshot_opted_in(snap: &Snapshot) -> bool {
-    snap.status
-        .as_ref()
-        .and_then(|s| s.resolved.as_ref())
-        .and_then(|r| r.credential_projection.as_ref())
-        .is_some_and(|p| p.enabled)
-}
-
-/// The first gate that keeps the operator from copying a Secret for this
-/// session, or `None` when it may.
-fn projection_block(target: &BrowseTarget) -> Option<ProjectionBlock> {
-    match target.repo.kind {
-        RepositoryKind::Repository => Some(ProjectionBlock::NotAClusterRepository),
-        // A Central repository keeps its credentials in the operator
-        // namespace. The session already runs there, so a Secret that is
-        // somewhere else is a misplaced Secret, never one to copy.
-        RepositoryKind::ClusterRepository
-            if target.repo.execution == kopiur_api::ExecutionMode::Central =>
-        {
-            Some(ProjectionBlock::CentralExecution {
-                repository: target.repo.name.clone(),
-            })
-        }
-        RepositoryKind::ClusterRepository if !target.projection.allowed => {
-            Some(ProjectionBlock::OwnerNotAllowed {
-                repository: target.repo.name.clone(),
-            })
-        }
-        RepositoryKind::ClusterRepository if !target.projection.opted_in => {
-            Some(ProjectionBlock::ConsumerNotOptedIn {
-                snapshot: target.snapshot.clone(),
-            })
-        }
-        RepositoryKind::ClusterRepository => None,
     }
 }
 
@@ -426,189 +303,6 @@ pub fn central_session(repo: &RepoHandle) -> bool {
         (RepositoryKind::ClusterRepository, kopiur_api::ExecutionMode::Central) => true,
         (RepositoryKind::ClusterRepository, kopiur_api::ExecutionMode::InNamespace)
         | (RepositoryKind::Repository, _) => false,
-    }
-}
-
-/// Where a `ClusterRepository`'s `tls.caBundleRef` ConfigMap lives — the
-/// operator's own namespace. Exhaustive: a caller either knows it (a server
-/// reads `KOPIUR_NAMESPACE` from its own pod) or asks for the CLI's discovery.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum OperatorNamespace {
-    /// The namespace, already known to the caller.
-    Known(String),
-    /// Discover it from the single controller Deployment cluster-wide.
-    DiscoverFromControllerDeployment,
-}
-
-/// **Pure.** The operator namespace when the caller already knows it, or `None`
-/// when the cluster must be asked. Split out of [`resolve_ca_bundle`] so the
-/// "does this bypass the cluster lookup?" decision is exhaustive over
-/// [`OperatorNamespace`] and directly testable.
-pub fn known_operator_namespace(source: &OperatorNamespace) -> Option<&str> {
-    match source {
-        OperatorNamespace::Known(ns) => Some(ns.as_str()),
-        OperatorNamespace::DiscoverFromControllerDeployment => None,
-    }
-}
-
-/// Resolve the PEM content of the repository backend's `tls.caBundleRef`
-/// ConfigMap, or `Ok(None)` when the backend declares none — the client-side
-/// twin of the controller's `resolve_backend_ca`, with the same namespace rule:
-/// a namespaced `Repository`'s bundle lives in the repository's own namespace,
-/// a `ClusterRepository`'s in the operator's. A caller that does not know the
-/// operator's namespace passes
-/// [`OperatorNamespace::DiscoverFromControllerDeployment`], which finds it the
-/// same way the mover-image lookup finds the operator: exactly one controller
-/// Deployment cluster-wide (fail closed on zero or several — see
-/// [`super::session::CONTROLLER_DEPLOYMENT_SELECTOR`]).
-pub async fn resolve_ca_bundle(
-    ctx: &OpsCtx,
-    repo: &RepoHandle,
-    operator_ns: &OperatorNamespace,
-) -> Result<Option<String>, OpsError> {
-    use k8s_openapi::api::core::v1::ConfigMap;
-    let Some(key_ref) = kopiur_mover::repo_meta::backend_tls_ca_keyref(&repo.backend) else {
-        return Ok(None);
-    };
-    let Some(cm_name) = key_ref.config_map_name.as_deref() else {
-        // Webhook-rejected normally; surface it rather than silently skipping
-        // TLS trust the repository asked for.
-        return Err(OpsError::CaBundleUnresolvable {
-            repository: repo.name.clone(),
-            detail: "tls.caBundleRef is set but names no ConfigMap".to_string(),
-            fix: "set tls.caBundleRef.configMapName, or remove caBundleRef".to_string(),
-        });
-    };
-    let ns = match &repo.namespace {
-        Some(ns) => ns.clone(),
-        None => match known_operator_namespace(operator_ns) {
-            Some(ns) => ns.to_string(),
-            None => {
-                discover_operator_namespace(
-                    ctx,
-                    &repo.name,
-                    &format!("its tls.caBundleRef ConfigMap {cm_name:?}"),
-                )
-                .await?
-            }
-        },
-    };
-    let key = key_ref.key.as_deref().unwrap_or(DEFAULT_CA_BUNDLE_KEY);
-    let api: Api<ConfigMap> = Api::namespaced(ctx.client.clone(), &ns);
-    let cm = api
-        .get_opt(cm_name)
-        .await
-        .map_err(|e| {
-            classify_kube(
-                "get",
-                "ConfigMap",
-                "configmaps",
-                Some(&ns),
-                Some(cm_name),
-                e,
-            )
-        })?
-        .ok_or_else(|| OpsError::CaBundleUnresolvable {
-            repository: repo.name.clone(),
-            detail: format!("ConfigMap {ns}/{cm_name} not found"),
-            fix: format!("create it with the PEM CA bundle under key {key:?}"),
-        })?;
-    // Text under `data`, bytes under `binaryData` — accept both, like the
-    // controller, so `kubectl create configmap --from-file` works either way.
-    let content = cm
-        .data
-        .as_ref()
-        .and_then(|d| d.get(key))
-        .cloned()
-        .or_else(|| {
-            cm.binary_data
-                .as_ref()
-                .and_then(|d| d.get(key))
-                .and_then(|b| String::from_utf8(b.0.clone()).ok())
-        });
-    let Some(pem) = content else {
-        let available: Vec<_> = cm
-            .data
-            .iter()
-            .flat_map(|d| d.keys())
-            .chain(cm.binary_data.iter().flat_map(|d| d.keys()))
-            .cloned()
-            .collect();
-        return Err(OpsError::CaBundleUnresolvable {
-            repository: repo.name.clone(),
-            detail: format!("ConfigMap {ns}/{cm_name} has no key {key:?} (found: {available:?})"),
-            fix: "add the PEM CA bundle under that key, or set tls.caBundleRef.key to an \
-                  existing key"
-                .to_string(),
-        });
-    };
-    if !pem.contains("BEGIN CERTIFICATE") {
-        return Err(OpsError::CaBundleUnresolvable {
-            repository: repo.name.clone(),
-            detail: format!(
-                "ConfigMap {ns}/{cm_name} key {key:?} is not a PEM certificate bundle \
-                 (no \"BEGIN CERTIFICATE\" block)"
-            ),
-            fix: "store the CA chain PEM-encoded".to_string(),
-        });
-    }
-    Ok(Some(pem))
-}
-
-/// Discover the operator's namespace (where a `ClusterRepository`'s
-/// `tls.caBundleRef` ConfigMap lives, and where a Central repository's browse
-/// sessions run) from the single controller Deployment — the same
-/// exactly-one-cluster-wide convention `resolve_mover_image` uses, so a
-/// spoofed kopiur-labeled Deployment cannot silently redirect the lookup.
-/// `needed_for` says, in the error, what the repository needs it for.
-async fn discover_operator_namespace(
-    ctx: &OpsCtx,
-    repository: &str,
-    needed_for: &str,
-) -> Result<String, OpsError> {
-    use k8s_openapi::api::apps::v1::Deployment;
-    let selector = super::session::CONTROLLER_DEPLOYMENT_SELECTOR;
-    let api: Api<Deployment> = Api::all(ctx.client.clone());
-    let list = api
-        .list(&kube::api::ListParams::default().labels(selector))
-        .await
-        .map_err(|e| classify_kube("list", "Deployment", "deployments", None, None, e))?;
-    match list.items.as_slice() {
-        [] => Err(OpsError::OperatorNamespaceUnresolvable {
-            repository: repository.to_string(),
-            needed_for: needed_for.to_string(),
-            why: format!("no Deployment matches {selector} in any namespace"),
-            fix: "check that the kopiur operator is installed".to_string(),
-        }),
-        [only] => {
-            only.metadata
-                .namespace
-                .clone()
-                .ok_or_else(|| OpsError::OperatorNamespaceUnresolvable {
-                    repository: repository.to_string(),
-                    needed_for: needed_for.to_string(),
-                    why: "the controller Deployment carries no namespace".to_string(),
-                    fix: "check the install; a namespaced Deployment always has one".to_string(),
-                })
-        }
-        many => Err(OpsError::OperatorNamespaceUnresolvable {
-            repository: repository.to_string(),
-            needed_for: needed_for.to_string(),
-            why: format!(
-                "{} Deployments match {selector}: {}, so the operator namespace is ambiguous",
-                many.len(),
-                many.iter()
-                    .map(|d| format!(
-                        "{}/{}",
-                        d.metadata.namespace.clone().unwrap_or_default(),
-                        d.metadata.name.clone().unwrap_or_default()
-                    ))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-            fix: "remove the extra or stale controller Deployment (there should be only one)"
-                .to_string(),
-        }),
     }
 }
 

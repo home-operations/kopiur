@@ -1,5 +1,11 @@
 use super::*;
 
+use kopiur_api::Snapshot;
+use kopiur_api::backend::Backend;
+use kopiur_api::common::{Encryption, RepositoryKind};
+
+use crate::error::{OpsError, ProjectionBlock};
+
 fn snap(v: serde_json::Value) -> Snapshot {
     serde_json::from_value(v).expect("snapshot fixture")
 }
