@@ -6,9 +6,10 @@
 //!
 //! # Why a newtype
 //!
-//! `Problem` lives in the axum-free `kopiur-ui-model` (the SPA's type generator
-//! reads it), so [`ApiError`] is where `IntoResponse` lives; the wire shape is
-//! still exactly `Problem`.
+//! `Problem` lives in `kopiur-ui-model`, which is deliberately free of `axum` (the
+//! SPA's type generator reads it), so `IntoResponse` cannot be implemented on it
+//! here. [`ApiError`] is that implementation's home and nothing more; the wire
+//! shape is still exactly `Problem`.
 //!
 //! # Where the text comes from
 //!
@@ -19,7 +20,8 @@
 //! it comes from an exhaustive `match` over [`OpsErrorKind`], so a new failure
 //! class cannot reach a browser without someone choosing what it means over HTTP.
 //!
-//! A few remediations are rewritten (`ui_fix`): the CLI's names flags.
+//! Two remediations are rewritten rather than reused, because the CLI's wording
+//! names flags a browser has no way to pass.
 
 use axum::body::Body;
 use axum::extract::OriginalUri;
@@ -29,31 +31,32 @@ use axum::response::IntoResponse;
 use kopiur_ops::error::{OpsError, OpsErrorKind, ProjectionBlock};
 use kopiur_ui_model::problem::Problem;
 
-use crate::auth::csrf::CsrfError;
-use crate::auth::identity::AuthError;
-use crate::auth::impersonate::ClientBuildError;
-
-/// Prefix of every `Problem.type` kopiur-ui emits. A URN, not an `https:` URL:
-/// the SPA switches on it and nothing dereferences it.
+/// Prefix of every `Problem.type` kopiur-ui emits. A URN rather than an `https:`
+/// URL because the SPA switches on it and nothing dereferences it — a URL would
+/// promise a page that has to exist forever.
 pub const PROBLEM_TYPE_PREFIX: &str = "urn:kopiur:problem:";
 
 /// The `WWW-Authenticate` challenge on a 401.
 ///
-/// Named after the trust boundary, not an HTTP auth scheme: kopiur-ui
-/// authenticates nobody, so the answer is "come back through the proxy" (a
-/// `Basic` challenge would pop a browser dialog that can never succeed).
+/// Named after the trust boundary rather than a real HTTP auth scheme: kopiur-ui
+/// authenticates nobody itself, so the only honest answer to "how do I
+/// authenticate" is "come back through the proxy". A bare `Basic` challenge would
+/// make browsers pop a credential dialog that can never succeed.
 pub const PROXY_CHALLENGE: &str = "Kopiur-Proxy";
 
 /// The path the CALLER asked for, for a problem's `instance`.
 ///
-/// `uri` alone is not it: axum's `nest` rewrites the URI, so a handler under
-/// `/api/v1` sees `/actions/suspend` where the browser asked for
-/// `/api/v1/actions/suspend`, and an `instance` naming a path the caller never
-/// requested is worse than none. `OriginalUri` is what `nest` leaves for this;
-/// the fallback covers a router that was never nested.
+/// `uri` alone is not it. axum's `nest` rewrites the URI it hands the inner
+/// router, so anything mounted under `/api/v1` sees `/actions/suspend` where the
+/// browser asked for `/api/v1/actions/suspend` — and an `instance` naming a path
+/// the caller never requested is worse than none: it sends whoever reads the
+/// error hunting for an endpoint that does not exist. `OriginalUri` is what
+/// `nest` leaves in the extensions for exactly this; the fallback covers a
+/// router that was never nested, where the two are the same string.
 ///
-/// Takes the two pieces so both an extractor (`Parts`) and a middleware (a
-/// whole `Request`) can ask without taking the other apart.
+/// Takes the two pieces rather than a `Parts` or a `Request` so it serves both:
+/// an extractor has `Parts`, a middleware has a whole `Request`, and neither
+/// should have to take the other apart to ask this question.
 pub fn request_path(extensions: &Extensions, uri: &Uri) -> String {
     extensions.get::<OriginalUri>().map_or_else(
         || uri.path().to_string(),
@@ -66,9 +69,10 @@ pub fn request_path(extensions: &Extensions, uri: &Uri) -> String {
 /// The payload is **boxed**. A [`Problem`] is six owned `String`s, two
 /// `Option<String>`s and a `u16` — around 200 bytes — and every handler in this
 /// crate returns `Result<T, ApiError>`, so an unboxed payload makes the *success*
-/// path of every endpoint carry the error's size (`clippy::result_large_err`).
-/// Boxing fixes it once for the whole crate; `Box<Problem>` serializes exactly
-/// as `Problem`.
+/// path of every endpoint carry the error's size on the stack. That is what
+/// `clippy::result_large_err` objects to, and boxing here fixes it once for the
+/// whole crate rather than scattering an `allow` across thirteen modules. The
+/// wire shape is unchanged: `Box<Problem>` serializes exactly as `Problem`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ApiError(pub Box<Problem>);
 
@@ -128,8 +132,10 @@ pub fn problem(
     }))
 }
 
-/// The 404 for a named object that is not there, worded once for every kind
-/// (`ns: None` is cluster-scoped, via [`kopiur_ops::scope_suffix`]).
+/// The 404 for a named object that is not there, worded the same for every
+/// kind: `There is no {kind} called {name}{scope}.`, where the scope comes from
+/// [`kopiur_ops::scope_suffix`] (so `ns: None` is a cluster-scoped object),
+/// then the kind's own `why`, and "reload the {list} list" as the fix.
 pub fn not_found(kind: &str, ns: Option<&str>, name: &str, why: &str, list: &str) -> ApiError {
     let scope = kopiur_ops::scope_suffix(ns);
     let what = format!("There is no {kind} called {name}{scope}.");
@@ -203,8 +209,10 @@ struct KindMapping {
     force_fix: bool,
 }
 
-/// Map a failure class onto its HTTP meaning. Exhaustive: a new
-/// [`OpsErrorKind`] fails to compile until someone picks a status for it.
+/// Map a failure class onto its HTTP meaning.
+///
+/// Exhaustive by construction: adding an [`OpsErrorKind`] fails to compile until
+/// someone decides what status a browser should see.
 fn mapping(kind: OpsErrorKind) -> KindMapping {
     match kind {
         OpsErrorKind::Forbidden => KindMapping {
@@ -300,7 +308,8 @@ impl From<OpsError> for ApiError {
 /// Remediations the shared `OpsError` text words for the CLI and the UI must
 /// word for a browser.
 ///
-/// Only these (every other `Fix:` is UI-safe; copying them would drift).
+/// Only these: every other `Fix:` in `kopiur_ops` is already UI-safe, and
+/// duplicating them here is how they would drift.
 /// Exhaustive over `OpsError` — no `_` arm — so a new variant whose CLI message
 /// names a flag must be classified here before it compiles.
 fn ui_fix(error: &OpsError) -> Option<&'static str> {
@@ -434,8 +443,8 @@ fn split_fix(detail: &str) -> (&str, Option<&str>) {
 ///
 /// Two shapes cover every `OpsError`: a leading clause and a colon
 /// (`forbidden: cannot list repositories …`), or two sentences. Anything else
-/// keeps the whole text as `what` and takes `why` from the failure's class (a
-/// wrong split is worse than none: the SPA renders the two apart).
+/// keeps the whole text as `what` and takes `why` from the failure's class — a
+/// wrong split is worse than none, because the SPA renders the two separately.
 fn split_what_why<'a>(head: &'a str, kind_why: &'a str) -> (&'a str, &'a str) {
     if let Some((what, why)) = head.split_once(": ")
         && reads_as_a_clause(what)
@@ -458,142 +467,7 @@ fn reads_as_a_clause(text: &str) -> bool {
     !text.is_empty() && text.len() <= 80 && !text.contains(". ")
 }
 
-// --- auth -------------------------------------------------------------------
-
-impl From<AuthError> for ApiError {
-    fn from(error: AuthError) -> Self {
-        // The two proxy-secret variants deliberately share one detail as well as
-        // one problem type: telling a caller *which* of "no token" and "wrong
-        // token" it was hands them a probe for whether a secret is configured.
-        let detail = match &error {
-            AuthError::ProxySecretMissing | AuthError::ProxySecretMismatch => {
-                "the request did not come through the trusted proxy".to_string()
-            }
-            other => other.to_string(),
-        };
-        let api = match &error {
-            AuthError::NoIdentity { expected_header } => problem(
-                401,
-                "no-identity",
-                "kopiur-ui could not tell who you are.",
-                "The request carried no trusted identity.",
-                match expected_header {
-                    Some(header) => format!(
-                        "open the UI through the authenticating proxy, which must set the \
-                         {header} header"
-                    ),
-                    None => "open the UI through the authenticating proxy".to_string(),
-                },
-            ),
-            AuthError::InvalidHeaderValue { header, reason } => problem(
-                400,
-                "invalid-header-value",
-                format!("The {header} header is not a usable identity."),
-                format!("{reason}."),
-                format!("fix what the authenticating proxy puts in {header}"),
-            ),
-            AuthError::MalformedGroupsHeader {
-                header,
-                format,
-                reason,
-            } => problem(
-                400,
-                "invalid-header-value",
-                format!("The {header} header could not be read as a {format} groups list."),
-                format!("{reason}."),
-                "set ui.auth.groupsFormat to the encoding your proxy sends: delimited for \
-                 oauth2-proxy, base64Json for Envoy Gateway claimToHeaders, json for a plain \
-                 JSON array",
-            ),
-            AuthError::ForbiddenPrincipal { principal, why } => problem(
-                403,
-                "forbidden-principal",
-                format!("kopiur-ui refuses to act as {principal}."),
-                format!("{why}."),
-                "have the proxy send your real user and groups, and bind kopiur-ui-user to them",
-            ),
-            AuthError::TooManyGroups { count, max } => problem(
-                400,
-                "too-many-groups",
-                format!("The request asserted {count} groups."),
-                format!("kopiur-ui accepts at most {max}."),
-                "send fewer groups from the proxy, or set KOPIUR_UI_ALLOWED_GROUPS to the \
-                 groups that grant kopiur access",
-            ),
-            AuthError::ProxySecretMissing | AuthError::ProxySecretMismatch => problem(
-                401,
-                "proxy-secret",
-                "This request did not come through the trusted proxy.",
-                "Its X-Kopiur-Proxy-Token was missing or wrong.",
-                "open the UI through its proxy; if you run the proxy, give it and kopiur-ui \
-                 the same Secret",
-            ),
-            AuthError::NotWired => problem(
-                500,
-                "not-wired",
-                "kopiur-ui was started without wiring its authentication state.",
-                "It cannot tell who any caller is, so it refuses every request.",
-                "this is a kopiur-ui bug; report it at \
-                 https://github.com/home-operations/kopiur/issues",
-            ),
-        };
-        api.with_detail(detail)
-    }
-}
-
-impl From<ClientBuildError> for ApiError {
-    fn from(error: ClientBuildError) -> Self {
-        let detail = error.to_string();
-        let api = match &error {
-            ClientBuildError::InvalidIdentity(inner) => problem(
-                500,
-                "client-build",
-                "kopiur-ui could not build a Kubernetes client for this caller's identity.",
-                format!(
-                    "The caller's {} is not a valid impersonation header, so the request was \
-                     refused rather than run as the UI's ServiceAccount.",
-                    inner.what
-                ),
-                "this is a bug in kopiur-ui; report it at \
-                 https://github.com/home-operations/kopiur/issues",
-            ),
-            ClientBuildError::Kube(_) => problem(
-                500,
-                "client-build",
-                "kopiur-ui could not build a Kubernetes client from its own configuration.",
-                "Its TLS, proxy, or cluster URL settings are not usable.",
-                "check the UI's ServiceAccount token mount and any KUBECONFIG or proxy \
-                 settings, then restart it",
-            ),
-        };
-        api.with_detail(detail)
-    }
-}
-
-impl From<CsrfError> for ApiError {
-    fn from(error: CsrfError) -> Self {
-        let detail = error.to_string();
-        // Same discipline as the `OpsError` path: the remediation belongs in
-        // `fix`, so it must not be repeated inside `why`.
-        let (why, _) = split_fix(&detail);
-        problem(
-            403,
-            "csrf",
-            "kopiur-ui refused a change that did not come from its own pages.",
-            why,
-            match &error {
-                CsrfError::MissingRequestHeader => {
-                    "use the kopiur UI; scripts must send X-Kopiur-Request: 1"
-                }
-                CsrfError::WrongContentType { .. } => "send the request body as application/json",
-                CsrfError::CrossSite { .. } | CsrfError::OriginMismatch { .. } => {
-                    "make the change from the kopiur UI itself"
-                }
-            },
-        )
-        .with_detail(error.to_string())
-    }
-}
+mod auth;
 
 #[cfg(test)]
 mod tests;

@@ -170,3 +170,21 @@ async fn download_verifies_the_byte_count_and_removes_partials() {
     assert_eq!(std::fs::read(&dest).unwrap(), b"hello kopiur e2e");
     let _ = std::fs::remove_file(&dest);
 }
+
+#[test]
+fn ls_yaml_routes_through_a_json_value_so_keys_are_sorted() {
+    let m = fake().dirs["kroot"].clone();
+    let yaml = render_manifest(&m, OutputFormat::Yaml).unwrap();
+    // The same bytes as the `serde_json::Value` route every `-o yaml` takes.
+    let via_value = crate::output::to_yaml(&serde_json::to_value(&m).unwrap()).unwrap();
+    assert_eq!(yaml, via_value);
+    // Which pins the order: mapping keys sorted, not struct declaration order
+    // (`stream` is declared before `entries`; `name` before `obj`).
+    let at = |needle: &str| {
+        yaml.find(needle)
+            .unwrap_or_else(|| panic!("{needle}: {yaml}"))
+    };
+    assert!(at("entries:") < at("stream:"), "{yaml}");
+    assert!(at("mtime:") < at("name: a.txt"), "{yaml}");
+    assert!(at("name: a.txt") < at("obj: kfile-a"), "{yaml}");
+}

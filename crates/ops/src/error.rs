@@ -81,7 +81,8 @@ impl std::fmt::Display for ProjectionBlock {
 /// is a new variant, never a stringly-typed catch-all.
 #[derive(Debug, thiserror::Error)]
 pub enum OpsError {
-    /// A `pvcSelector` recipe matched no PVCs, so there is nothing to snapshot.
+    /// A `pvcSelector` recipe matched no PersistentVolumeClaims, so there is
+    /// nothing to snapshot.
     #[error(
         "SnapshotPolicy {policy}: pvcSelector matches no PVCs in namespace {namespace}, \
          so there is nothing to back up. Fix: compare the selector with \
@@ -95,8 +96,12 @@ pub enum OpsError {
     },
 
     /// `--repository` named a repository that is not one of the policy's
-    /// targets (multi-repo fan-out, #368), refused rather than backing up nothing.
-    #[error("--repository {given} is not a repository of SnapshotPolicy {policy}; valid: {valid}")]
+    /// targets (multi-repo fan-out, #368) — refused rather than silently
+    /// backing up into nothing.
+    #[error(
+        "--repository {given} is not a repository of SnapshotPolicy {policy}; \
+         valid: {valid}"
+    )]
     UnknownPolicyRepository {
         /// The `--repository` value given.
         given: String,
@@ -183,15 +188,23 @@ pub enum OpsError {
         message: String,
     },
 
-    /// The `SnapshotPolicy` fails the operator's shared validation when run (no
-    /// webhook involved); the validation message carries the why and `Fix:`.
-    #[error("SnapshotPolicy {policy} in namespace {namespace} cannot be run: {source}")]
+    /// The named `SnapshotPolicy` fails kopiur's own validation when it is run
+    /// (e.g. a `pvcSelector` asking for a foreign namespace). It is refused
+    /// here, before anything is created, by the same shared rule the operator
+    /// applies. Not an admission denial: no webhook was consulted. The
+    /// validation message carries the field, the why and (normally) its `Fix:`;
+    /// [`policy_fix_fallback`] supplies a remediation when it does not.
+    #[error(
+        "SnapshotPolicy {policy} in namespace {namespace} cannot be run: {source}{}",
+        policy_fix_fallback(source)
+    )]
     PolicyInvalid {
         /// The policy's name.
         policy: String,
         /// The policy's namespace.
         namespace: String,
-        /// The shared validator's refusal (what/why/fix); boxed to keep the enum small.
+        /// The shared validator's refusal; boxed to keep `OpsError` small
+        /// (`clippy::result_large_err`).
         #[source]
         source: Box<kopiur_api::error::ValidationError>,
     },
@@ -254,8 +267,10 @@ pub enum OpsError {
         fix: String,
     },
 
-    /// The operator namespace (home of a ClusterRepository's `tls.caBundleRef`
-    /// and Central browse sessions) could not be discovered.
+    /// A ClusterRepository keeps its `tls.caBundleRef` ConfigMap, and runs a
+    /// Central repository's browse sessions, in the operator's namespace,
+    /// which could not be discovered (zero or several controller Deployments
+    /// matched the chart labels).
     #[error(
         "cannot find the operator namespace, which ClusterRepository {repository:?} needs \
          for {needed_for}: {why}. It is the controller's namespace (KOPIUR_NAMESPACE). \
@@ -336,8 +351,9 @@ pub enum OpsError {
         snapshot: String,
     },
 
-    /// The credential Secret is outside the session pod's namespace (no
-    /// cross-namespace `envFrom`) and the operator may not copy it there.
+    /// The repository's credential Secret lives outside the namespace the
+    /// session pod would run in (a pod cannot `envFrom` across namespaces), and
+    /// the operator may not copy it there for the session.
     #[error(
         "credential Secret {secret:?} is in namespace {secret_namespace}, but the \
          browse session runs in {session_namespace}, and a pod cannot load a Secret \
@@ -525,8 +541,21 @@ pub enum OpsError {
     },
 }
 
-/// Coarse class of a failure, for a server's HTTP status mapping and retry
-/// decisions (the message text is for humans, this is for the protocol).
+/// The remediation [`OpsError::PolicyInvalid`] appends when the validation
+/// message carries no `Fix:` of its own, so the message always ends in one.
+/// Empty when the validator already said what to do.
+pub fn policy_fix_fallback(source: &kopiur_api::error::ValidationError) -> &'static str {
+    if source.to_string().contains("Fix: ") {
+        ""
+    } else {
+        ". Fix: correct the SnapshotPolicy's sources (its pvcSelector or source \
+         paths) so they validate, then run it again"
+    }
+}
+
+/// Coarse class of a failure, for HTTP status mapping and retry decisions.
+/// The CLI never needs this (it prints the message); a server does — the
+/// message text is for humans, this is for the protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpsErrorKind {
     /// RBAC refused the caller (403).
@@ -553,8 +582,9 @@ pub enum OpsErrorKind {
 }
 
 impl OpsError {
-    /// This failure's coarse class. Exhaustive: a new variant must pick a kind
-    /// before it compiles, so every status code is a deliberate decision.
+    /// This failure's coarse class. Exhaustive — a new variant must pick a
+    /// kind here before it compiles, so no failure can reach a server without
+    /// a deliberate status-code decision.
     pub fn kind(&self) -> OpsErrorKind {
         match self {
             OpsError::Forbidden { .. } => OpsErrorKind::Forbidden,
@@ -595,78 +625,8 @@ impl OpsError {
     }
 }
 
-/// Human-readable scope suffix for error messages: `" in namespace x"` for a
-/// namespaced call, `""` for a cluster-scoped one.
-pub fn scope_suffix(namespace: Option<&str>) -> String {
-    match namespace {
-        Some(ns) => format!(" in namespace {ns}"),
-        None => String::new(),
-    }
-}
-
-/// The API server's NotFoundHandler message when the URL's resource *type* is
-/// unknown (the CRD is absent); an object-level 404 names the object instead.
-/// kube's `Status` has no structured discriminator, so this match is the signal.
-pub const KIND_NOT_FOUND_NEEDLE: &str = "could not find the requested resource";
-
-/// Classify a `kube::Error` from a `{verb} {resource}` call into the matching
-/// [`OpsError`], one mapping for every command. Pass `name` for object-level
-/// calls so their 404 maps to [`OpsError::NotFound`]; an unknown-*type* 404 maps
-/// to [`OpsError::KindNotInstalled`] either way.
-pub fn classify_kube(
-    verb: &'static str,
-    kind: &'static str,
-    resource: &'static str,
-    namespace: Option<&str>,
-    name: Option<&str>,
-    source: kube::Error,
-) -> OpsError {
-    let scope = scope_suffix(namespace);
-    match &source {
-        // An admission-webhook denial (apiserver relays it as 400/403 with the
-        // webhook's message). Checked before the RBAC arm — a denial can be 403.
-        kube::Error::Api(ae) if ae.message.contains("denied the request") => {
-            OpsError::AdmissionDenied {
-                message: ae.message.clone(),
-            }
-        }
-        kube::Error::Api(ae) if ae.code == 403 => OpsError::Forbidden {
-            verb,
-            resource,
-            scope,
-            source: Box::new(source),
-        },
-        kube::Error::Api(ae) if ae.code == 404 && ae.message.contains(KIND_NOT_FOUND_NEEDLE) => {
-            OpsError::KindNotInstalled {
-                kind,
-                source: Box::new(source),
-            }
-        }
-        kube::Error::Api(ae) if ae.code == 404 => match name {
-            Some(n) => OpsError::NotFound {
-                kind,
-                plural: resource,
-                name: n.to_string(),
-                scope,
-                scope_flag: namespace.map(|ns| format!(" -n {ns}")).unwrap_or_default(),
-            },
-            // A collection-level 404 that doesn't carry the unknown-type
-            // message: don't guess, surface it as a plain API failure.
-            None => OpsError::Api {
-                verb,
-                resource,
-                scope,
-                source: Box::new(source),
-            },
-        },
-        _ => OpsError::Api {
-            verb,
-            resource,
-            scope,
-            source: Box::new(source),
-        },
-    }
-}
+mod classify;
+pub use classify::{KIND_NOT_FOUND_NEEDLE, classify_kube, scope_suffix};
 
 #[cfg(test)]
 mod tests;

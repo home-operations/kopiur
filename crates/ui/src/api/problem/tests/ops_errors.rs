@@ -198,3 +198,50 @@ fn a_non_apiserver_failure_carries_no_kube_reason() {
         Some("NotFound")
     );
 }
+
+/// The X-2 refusal is a validation error, not an admission denial: a 400
+/// `invalid`, with the validator's own `Fix:` split into `fix`.
+#[test]
+fn a_policy_validation_refusal_is_a_400_with_its_own_fix() {
+    let source = kopiur_api::error::ValidationError::InvalidFieldValue {
+        field: "pvcSelector.namespaceSelector.matchNames".to_string(),
+        reason: "asks for namespace(s) [\"other\"], but a mover Pod can only mount PVCs in \
+                 its own namespace. Fix: use one SnapshotPolicy per namespace"
+            .to_string(),
+    };
+    let api = ApiError::from(OpsError::PolicyInvalid {
+        policy: "nightly".to_string(),
+        namespace: "media".to_string(),
+        source: Box::new(source),
+    });
+    assert_eq!(api.0.status, 400);
+    assert_eq!(api.0.r#type, "urn:kopiur:problem:invalid");
+    assert_eq!(api.0.fix, "use one SnapshotPolicy per namespace");
+    assert!(
+        api.0
+            .what
+            .contains("SnapshotPolicy nightly in namespace media"),
+        "{}",
+        api.0.what
+    );
+    assert!(
+        !api.0.detail.contains("admission webhook"),
+        "{}",
+        api.0.detail
+    );
+
+    // A validation message without a `Fix:` still gets a remediation.
+    let bare = ApiError::from(OpsError::PolicyInvalid {
+        policy: "nightly".to_string(),
+        namespace: "media".to_string(),
+        source: Box::new(kopiur_api::error::ValidationError::InvalidFieldValue {
+            field: "spec.sources[].pvcSelector".to_string(),
+            reason: "is malformed".to_string(),
+        }),
+    });
+    assert!(
+        bare.0.fix.contains("correct the SnapshotPolicy's sources"),
+        "{}",
+        bare.0.fix
+    );
+}

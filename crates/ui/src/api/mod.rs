@@ -30,6 +30,7 @@ pub mod doctor;
 pub mod events;
 pub mod gates;
 pub mod graph;
+mod kind_path;
 pub mod maintenance;
 pub mod me;
 pub mod namespaces;
@@ -65,6 +66,8 @@ use kopiur_ui_model::views::{
     SnapshotPhaseView,
 };
 
+pub use self::kind_path::{REPOSITORY_KIND_PATHS, RepositoryKindPath};
+
 use crate::AppState;
 use crate::api::problem::{ApiError, problem, request_path};
 use crate::auth::identity::Identity;
@@ -73,15 +76,16 @@ use crate::config::{FIELD_MANAGER, UiConfig};
 /// The namespace fallback for a request that named none and a deployment that
 /// configured no operator namespace.
 ///
-/// Only reaches `OpsCtx.namespace` (single-object operations the read API does
-/// not perform; every list is namespaced or [`Scope::All`]), so the field is
-/// never a lie.
+/// Only ever reaches an `OpsCtx.namespace`, which is used for *single-object*
+/// operations the read API does not perform — every list here is either
+/// explicitly namespaced or [`Scope::All`]. It exists so the field is never a
+/// lie rather than because anything reads it.
 const DEFAULT_NAMESPACE: &str = "default";
 
 /// The whole read API, relative to its mount point.
 ///
-/// Mounted under `/api/v1` behind the identity middleware: nothing here is
-/// reachable without an [`Identity`] in the request extensions.
+/// Task 8 mounts this under `/api/v1` behind the identity middleware; nothing
+/// here is reachable without an [`Identity`] in the request extensions.
 pub fn router() -> Router<AppState> {
     Router::new()
         .merge(me::router())
@@ -119,121 +123,13 @@ pub struct NamespaceQuery {
     pub namespace: Option<String>,
 }
 
-/// Which repository CRD a path or query names.
-///
-/// A closed enum rather than a bare string so a handler cannot forget the
-/// cluster-scoped case, and kebab-case on the wire because it is a URL path
-/// segment.
-///
-/// # One vocabulary for every route that takes this segment
-///
-/// `GET /repositories/{kind}/{name}` and
-/// `DELETE /repositories/{kind}/{name}/session` are the *same* segment in the
-/// same URL shape, and they used to parse it two different ways: the read route
-/// took kebab-case `cluster-repository` case-**sensitively**, the browse route
-/// took `clusterrepository` case-insensitively and rejected the hyphen. The
-/// segment that linked one screen was a 400 on the other, from the same row.
-///
-/// So there is one parser — [`RepositoryKindPath::parse`] — accepting every
-/// spelling in [`REPOSITORY_KIND_PATHS`] in any case. What the API *produces* is
-/// always the canonical [`RepositoryKindPath::as_path`] (`repository` /
-/// `cluster-repository`), which is what `RepositorySummary.kindPath` hands the
-/// SPA so it never builds the segment from `kind` itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RepositoryKindPath {
-    /// The namespaced `Repository` CRD.
-    Repository,
-    /// The cluster-scoped `ClusterRepository` CRD.
-    ClusterRepository,
-}
-
-/// Every accepted spelling of the `{kind}` path segment, lower-cased.
-///
-/// The FIRST entry for a kind is its canonical segment — the one
-/// [`RepositoryKindPath::as_path`] returns and the one every link the API mints
-/// carries. The rest are tolerated because a caller round-tripping
-/// `RepositorySummary.kind` (`ClusterRepository`) or hand-writing the CRD kind
-/// should not earn a 400 over a hyphen.
-pub const REPOSITORY_KIND_PATHS: &[(&str, RepositoryKindPath)] = &[
-    ("repository", RepositoryKindPath::Repository),
-    ("cluster-repository", RepositoryKindPath::ClusterRepository),
-    ("clusterrepository", RepositoryKindPath::ClusterRepository),
-];
-
-impl RepositoryKindPath {
-    /// The `kopiur_api` kind this path segment names. Exhaustive.
-    pub fn kind(self) -> RepositoryKind {
-        match self {
-            Self::Repository => RepositoryKind::Repository,
-            Self::ClusterRepository => RepositoryKind::ClusterRepository,
-        }
-    }
-
-    /// The path segment for a `kopiur_api` kind. Exhaustive, and the inverse of
-    /// [`Self::kind`], so a third repository CRD cannot compile until both
-    /// directions name it.
-    pub fn from_kind(kind: RepositoryKind) -> Self {
-        match kind {
-            RepositoryKind::Repository => Self::Repository,
-            RepositoryKind::ClusterRepository => Self::ClusterRepository,
-        }
-    }
-
-    /// The canonical path segment for this kind. Exhaustive.
-    pub fn as_path(self) -> &'static str {
-        match self {
-            Self::Repository => "repository",
-            Self::ClusterRepository => "cluster-repository",
-        }
-    }
-
-    /// Parse one `{kind}` path segment, case-insensitively over every spelling
-    /// in [`REPOSITORY_KIND_PATHS`]. `None` for anything else — never a default,
-    /// because guessing `Repository` for an unreadable segment would answer
-    /// about a namespaced object when the caller named the cluster-scoped one.
-    pub fn parse(segment: &str) -> Option<Self> {
-        let want = segment.trim().to_ascii_lowercase();
-        REPOSITORY_KIND_PATHS
-            .iter()
-            .find(|(spelling, _)| *spelling == want)
-            .map(|(_, kind)| *kind)
-    }
-
-    /// The accepted spellings, comma-separated, for a refusal. One list, so a
-    /// spelling the parser accepts cannot be left out of the error that names
-    /// them.
-    pub fn accepted_spellings() -> String {
-        REPOSITORY_KIND_PATHS
-            .iter()
-            .map(|(spelling, _)| *spelling)
-            .collect::<Vec<_>>()
-            .join(", ")
-    }
-}
-
-/// Hand-written rather than derived, so `{kind}` is read by [`parse`] — the one
-/// parser both routes share — instead of by serde's kebab-case rename, which is
-/// exact-match and case-sensitive.
-///
-/// [`parse`]: RepositoryKindPath::parse
-impl<'de> Deserialize<'de> for RepositoryKindPath {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let raw = String::deserialize(d)?;
-        Self::parse(&raw).ok_or_else(|| {
-            serde::de::Error::custom(format!(
-                "`{raw}` is not a repository kind; expected one of {}",
-                Self::accepted_spellings()
-            ))
-        })
-    }
-}
-
 /// Build the impersonating client for `id`.
 ///
-/// [`ClientBuildError`](crate::auth::impersonate::ClientBuildError) already
-/// classifies both failures (an identity impersonation headers cannot express;
-/// a `kube::Config` the UI cannot turn into a client) and `problem.rs` maps
-/// them, so this is a `?`-shaped wrapper, not a second opinion.
+/// The two ways this fails are already classified by
+/// [`ClientBuildError`](crate::auth::impersonate::ClientBuildError) — an identity
+/// that cannot be expressed as impersonation headers, and a `kube::Config` the
+/// UI itself cannot turn into a client — and `problem.rs` maps both, so this is
+/// a `?`-shaped wrapper rather than a second opinion about what went wrong.
 ///
 /// # Errors
 ///
@@ -244,10 +140,11 @@ pub fn client_for(app: &AppState, id: &Identity) -> Result<kube::Client, ApiErro
 
 /// The per-request [`OpsCtx`] the `kopiur_ops` helpers are threaded through.
 ///
-/// `client` impersonates the caller, so `kopiur_ops` is authorized against the
-/// human, not the UI. The namespace is the request's, else the operator's, else
-/// [`DEFAULT_NAMESPACE`]; the scope follows, so `?namespace=` narrows lists and
-/// its absence means the whole fleet.
+/// `client` impersonates the caller, so anything `kopiur_ops` does with this
+/// context is authorized against the human rather than against the UI. The
+/// namespace is the request's when it named one, else the operator's, else
+/// [`DEFAULT_NAMESPACE`]; the scope follows the same choice, so a `?namespace=`
+/// narrows lists and its absence means the whole fleet.
 pub fn ops_ctx(cfg: &UiConfig, client: kube::Client, namespace: Option<&str>) -> OpsCtx {
     let scope = match namespace {
         Some(ns) => Scope::Namespace(ns.to_string()),
@@ -265,14 +162,24 @@ pub fn ops_ctx(cfg: &UiConfig, client: kube::Client, namespace: Option<&str>) ->
     }
 }
 
-/// [`ops_ctx`] for the one namespace a request names, as the caller. Actions
-/// and browse share it, so a client that cannot be built is the same
-/// `client-build` problem (via [`client_for`]) on every surface.
+/// [`ops_ctx`] for the one namespace a request names, speaking as the caller.
+///
+/// The one namespaced builder every surface (actions, browse) shares, so a
+/// client that cannot be built reports the same `client-build` problem
+/// everywhere: [`client_for`] routes it through `From<ClientBuildError>`.
+///
+/// Built per request and never held in [`AppState`]: the client it carries
+/// impersonates the caller, so a cached or shared one would act as a
+/// different person.
 ///
 /// # Errors
 ///
 /// [`ApiError`] when the caller's client cannot be built.
-pub fn ops_ctx_in(app: &AppState, id: &Identity, namespace: &str) -> Result<OpsCtx, ApiError> {
+pub(crate) fn ops_ctx_in(
+    app: &AppState,
+    id: &Identity,
+    namespace: &str,
+) -> Result<OpsCtx, ApiError> {
     Ok(ops_ctx(&app.cfg, client_for(app, id)?, Some(namespace)))
 }
 
@@ -317,9 +224,12 @@ where
 
 /// A `Path<T>` whose rejection is an [`ApiError`]. See [`UiQuery`].
 ///
-/// Without it a path rejection (e.g. a genuinely unknown repository kind
-/// segment; see [`RepositoryKindPath`] for the tolerated spellings) reached the
-/// client as `text/plain`.
+/// The case that made this necessary: `/repositories/{kind}` takes the kebab
+/// `cluster-repository`, but `RepositorySummary.kind` hands the SPA
+/// `ClusterRepository`. A client that round-trips the field it was given gets a
+/// path rejection, and it got one as `text/plain`. (The segment itself is now
+/// parsed tolerantly — see [`RepositoryKindPath`] — so that particular
+/// round-trip resolves; a genuinely unknown kind still lands here.)
 #[derive(Debug, Clone, Copy, Default)]
 pub struct UiPath<T>(pub T);
 
@@ -424,8 +334,9 @@ pub fn snapshot_replication_phase_view(p: &SnapshotReplicationPhase) -> Replicat
 
 /// **Pure.** The display string for a `Maintenance` manual-run phase.
 ///
-/// `ManualRunView.phase` is a wire `String`, so this is
-/// [`kopiur_api::common::PhaseLabel::label`]: the operator's string verbatim.
+/// `ManualRunView.phase` is a `String` on the wire rather than a view enum, so
+/// the projection is [`kopiur_api::common::PhaseLabel::label`] — the same string
+/// the operator wrote, `Unknown` included.
 pub fn manual_run_phase_label(p: &ManualRunPhase) -> String {
     use kopiur_api::common::PhaseLabel as _;
     p.label().to_string()
@@ -494,10 +405,11 @@ pub fn failing_since(conditions: &[Condition]) -> Option<String> {
 /// **Pure.** The stable display key for a repository reference —
 /// `Repository/<namespace>/<name>` or `ClusterRepository/<name>`.
 ///
-/// This is [`repo_key`], not a second format: the graph's node id and every
-/// "same repository?" comparison use it, so what a user sees and what the code
-/// joins on are one value. `owner_ns` resolves an absent `ref.namespace` (the
-/// referring object's own).
+/// This is [`repo_key`], not a second format: it is what the graph uses as a
+/// node id and what every "same repository?" comparison in this crate compares,
+/// so the string a user sees and the string the code joins on are one value.
+/// `owner_ns` is the namespace an absent `ref.namespace` resolves against — the
+/// referring object's own.
 pub fn repo_ref_display(r: &RepositoryRef, owner_ns: Option<&str>) -> String {
     repo_key(r, owner_ns.unwrap_or_default())
 }
@@ -528,7 +440,8 @@ pub fn gate_severity_view(severity: GateSeverity) -> GateSeverityView {
 /// regression), and an explicit `spec.repository.namespace` covers that
 /// namespace's repository wherever the Maintenance lives.
 ///
-/// One helper, read by the repository detail screen and the fleet graph alike.
+/// One helper rather than a rule written twice: the repository detail screen and
+/// the fleet graph both read it, so they cannot disagree.
 pub fn covering_maintenances<'a>(
     maintenances: &'a [std::sync::Arc<kopiur_api::Maintenance>],
     kind: RepositoryKind,
@@ -581,8 +494,9 @@ pub fn gate_hits(conditions: &[Condition], covers: fn(GateScope) -> bool) -> Vec
 /// **Pure.** Cut `items` down to the `offset`/`limit` window, keeping the totals
 /// the SPA needs to render "showing 21-40 of 137".
 ///
-/// `offset` past the end yields an empty page, not a 400: a deep link to page 9
-/// of a list that has since shrunk shows an empty table.
+/// `offset` past the end yields an empty page rather than an error: a user who
+/// deep-links page 9 of a list that has since shrunk should see an empty table,
+/// not a 400.
 pub fn paginate<T>(items: Vec<T>, offset: usize, limit: usize) -> Page<T> {
     let total = items.len();
     let page = items.into_iter().skip(offset).take(limit).collect();
@@ -597,7 +511,8 @@ pub fn paginate<T>(items: Vec<T>, offset: usize, limit: usize) -> Page<T> {
 /// The 422 a listing answers when the caller's filter selected more rows than
 /// the deployment will assemble.
 ///
-/// A cap, not a silent truncation a user would read as "all my backups".
+/// A cap rather than a silent truncation: a snapshot table that quietly dropped
+/// rows would be read as "these are all my backups".
 pub fn list_too_large(kind: &str, matched: usize, cap: usize) -> ApiError {
     problem(
         422,

@@ -487,3 +487,5 @@ fn kind_classifies_one_representative_of_every_class() {
         assert_eq!(err.kind(), want, "{err}");
     }
 }
+
+mod policy_invalid;

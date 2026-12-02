@@ -2,7 +2,9 @@ use super::*;
 use axum::body::to_bytes;
 use kube::core::Status;
 
-use crate::auth::impersonate::{IdentityHeaderKind, InvalidIdentityHeader};
+use crate::auth::csrf::CsrfError;
+use crate::auth::identity::AuthError;
+use crate::auth::impersonate::{ClientBuildError, IdentityHeaderKind, InvalidIdentityHeader};
 
 async fn parse(api: ApiError) -> (StatusCode, axum::http::HeaderMap, Problem) {
     let response = api.into_response();
