@@ -28,3 +28,40 @@ fn human_age_matches_kubectl_style() {
     // A clock-skewed future timestamp clamps to 0s rather than going negative.
     assert_eq!(human_age(now + chrono::Duration::seconds(30), now), "0s");
 }
+
+/// An externally-tagged enum like the CRDs' `backend: { s3: {...} }` unions.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Backend {
+    S3 { bucket: String },
+}
+
+#[derive(serde::Serialize)]
+struct Holder {
+    backend: Backend,
+}
+
+#[test]
+fn structured_yaml_uses_cluster_encoding_for_externally_tagged_enum() {
+    let holder = Holder {
+        backend: Backend::S3 { bucket: "b".into() },
+    };
+    let got = structured(&holder, Structured::Yaml, "test").unwrap();
+    let via_value = to_yaml(&serde_json::to_value(&holder).unwrap()).unwrap();
+    assert_eq!(got, via_value);
+    // The plain-mapping encoding, never a YAML `!tag`.
+    assert!(got.contains("s3:"), "{got}");
+    assert!(!got.contains('!'), "{got}");
+}
+
+#[test]
+fn structured_json_ends_with_newline() {
+    let got = structured(&serde_json::json!({"a": 1}), Structured::Json, "test").unwrap();
+    assert_eq!(got, "{\n  \"a\": 1\n}\n");
+}
+
+#[test]
+fn not_a_resource_names_the_report() {
+    let msg = not_a_resource("status report as -o name (use -o json)").to_string();
+    assert!(msg.contains("status report as -o name"), "{msg}");
+}

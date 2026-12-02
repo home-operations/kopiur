@@ -14,7 +14,6 @@
 
 use chrono::{DateTime, Utc};
 use kopiur_api::Restore;
-use kopiur_ops::OpsError;
 use kopiur_ops::actions::restore::{
     RestoreRequest, build_restore, create_restore, failure_detail, success_summary, terminal,
 };
@@ -24,7 +23,7 @@ use crate::CmdOutput;
 use crate::cli::RestoreArgs;
 use crate::context::KubeCtx;
 use crate::error::CliError;
-use crate::output::OutputFormat;
+use crate::output::{OutputFormat, Structured, structured};
 use crate::wait::{DEFAULT_WAIT_TIMEOUT, wait_for};
 
 /// Run `restore`.
@@ -51,33 +50,10 @@ pub async fn run(
     if !wait {
         let text = match output {
             OutputFormat::Table | OutputFormat::Wide => created_line,
-            OutputFormat::Yaml => {
-                // Through a JSON Value first, so the externally-tagged enums
-                // (source/target) are emitted in the cluster's plain-mapping
-                // encoding whatever the YAML emitter's enum style (convention #5).
-                let value = serde_json::to_value(&created).map_err(|e| {
-                    CliError::Ops(OpsError::Serialization {
-                        what: "created Restore",
-                        source: e.into(),
-                    })
-                })?;
-                crate::output::to_yaml(&value).map_err(|e| {
-                    CliError::Ops(OpsError::Serialization {
-                        what: "created Restore",
-                        source: e.into(),
-                    })
-                })?
-            }
-            OutputFormat::Json => {
-                let mut s = serde_json::to_string_pretty(&created).map_err(|e| {
-                    CliError::Ops(OpsError::Serialization {
-                        what: "created Restore",
-                        source: e.into(),
-                    })
-                })?;
-                s.push('\n');
-                s
-            }
+            // `structured` routes YAML through a JSON Value, so any
+            // externally-tagged enum keeps the cluster's encoding.
+            OutputFormat::Yaml => structured(&created, Structured::Yaml, "created Restore")?,
+            OutputFormat::Json => structured(&created, Structured::Json, "created Restore")?,
             OutputFormat::Name => format!("restore.{}/{}\n", kopiur_api::GROUP, name),
         };
         return Ok(CmdOutput { text, exit: 0 });

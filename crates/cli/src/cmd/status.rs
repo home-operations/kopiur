@@ -8,14 +8,15 @@
 use chrono::{DateTime, Utc};
 use kopiur_api::common::PhaseLabel;
 use kopiur_api::repository::CatalogCoverage;
-use kopiur_ops::OpsError;
 use kopiur_ops::snapshots::resolve_repo_filter_for;
 use kopiur_ops::status::{StatusReport, build_report, gather};
 
 use crate::cli::StatusArgs;
 use crate::context::KubeCtx;
 use crate::error::CliError;
-use crate::output::{EMPTY_CELL, OutputFormat, Table, human_age};
+use crate::output::{
+    EMPTY_CELL, OutputFormat, Structured, Table, human_age, not_a_resource, structured,
+};
 
 /// The DISCOVERED cell: the catalog count, followed by the scan's coverage when
 /// it is anything but `Complete` (e.g. `7836 (partial)`), so a capped or
@@ -231,35 +232,12 @@ pub async fn run(
     let report = build_report(&inputs, repo_filter.as_ref());
     match output {
         OutputFormat::Table | OutputFormat::Wide => Ok(render(&report, now)),
-        OutputFormat::Yaml => {
-            let value = serde_json::to_value(&report).map_err(|e| {
-                CliError::Ops(OpsError::Serialization {
-                    what: "status report",
-                    source: e.into(),
-                })
-            })?;
-            crate::output::to_yaml(&value).map_err(|e| {
-                CliError::Ops(OpsError::Serialization {
-                    what: "status report",
-                    source: e.into(),
-                })
-            })
-        }
-        OutputFormat::Json => {
-            let mut s = serde_json::to_string_pretty(&report).map_err(|e| {
-                CliError::Ops(OpsError::Serialization {
-                    what: "status report",
-                    source: e.into(),
-                })
-            })?;
-            s.push('\n');
-            Ok(s)
-        }
+        OutputFormat::Yaml => structured(&report, Structured::Yaml, "status report"),
+        OutputFormat::Json => structured(&report, Structured::Json, "status report"),
         // There is no single resource to name; the report is the output.
-        OutputFormat::Name => Err(CliError::Ops(OpsError::Serialization {
-            what: "status report as -o name (status is a report, not a resource; use -o json)",
-            source: Box::new(std::io::Error::other("unsupported output format")),
-        })),
+        OutputFormat::Name => Err(not_a_resource(
+            "status report as -o name (status is a report, not a resource; use -o json)",
+        )),
     }
 }
 

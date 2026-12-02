@@ -31,7 +31,7 @@ use crate::CmdOutput;
 use crate::cli::{BrowseArgs, BrowseCommonArgs, CatArgs, DownloadArgs, LsArgs, SessionEndArgs};
 use crate::context::{KubeCtx, Scope};
 use crate::error::CliError;
-use crate::output::{EMPTY_CELL, OutputFormat, Table, human_bytes};
+use crate::output::{EMPTY_CELL, OutputFormat, Structured, Table, human_bytes, structured};
 
 impl SnapshotAccess for local::LocalSession {
     type Error = CliError;
@@ -198,22 +198,8 @@ pub fn render_manifest(manifest: &DirManifest, format: OutputFormat) -> Result<S
             Ok(table.render())
         }
         // The manifest verbatim — what `kopia show` emitted, machine-readable.
-        OutputFormat::Json => serde_json::to_string_pretty(manifest)
-            .map(|s| s + "\n")
-            .map_err(|e| {
-                OpsError::Serialization {
-                    what: "directory manifest",
-                    source: e.into(),
-                }
-                .into()
-            }),
-        OutputFormat::Yaml => crate::output::to_yaml(manifest).map_err(|e| {
-            OpsError::Serialization {
-                what: "directory manifest",
-                source: e.into(),
-            }
-            .into()
-        }),
+        OutputFormat::Json => structured(manifest, Structured::Json, "directory manifest"),
+        OutputFormat::Yaml => structured(manifest, Structured::Yaml, "directory manifest"),
         // `-o name`: bare entry names, one per line (dirs keep the `/` marker).
         OutputFormat::Name => Ok(manifest
             .entries

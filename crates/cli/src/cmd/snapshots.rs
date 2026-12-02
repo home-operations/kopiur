@@ -8,7 +8,6 @@
 use chrono::{DateTime, Utc};
 use kopiur_api::common::{PhaseLabel, repo_key};
 use kopiur_api::{Origin, Snapshot, SnapshotPhase};
-use kopiur_ops::OpsError;
 use kopiur_ops::snapshots::{
     RepoFilter, SnapshotListFilter, label_selector, list_snapshots, matches_repository, meta_time,
     resolve_repo_filter_for,
@@ -18,7 +17,9 @@ use kube::ResourceExt;
 use crate::cli::SnapshotsListArgs;
 use crate::context::{KubeCtx, Scope};
 use crate::error::CliError;
-use crate::output::{EMPTY_CELL, OutputFormat, Table, human_age, human_bytes};
+use crate::output::{
+    EMPTY_CELL, OutputFormat, Structured, Table, human_age, human_bytes, structured,
+};
 
 /// The table headers, in render order. `namespaced` adds the NAMESPACE column
 /// (for `-A`), `wide` appends the detail columns.
@@ -247,6 +248,15 @@ pub async fn list(
     render_list(&snaps, &ctx.scope, output, now)
 }
 
+/// The snapshots wrapped as a `v1/List`, like `kubectl get -o yaml|json`.
+fn v1_list(snaps: &[Snapshot]) -> serde_json::Value {
+    serde_json::json!({
+        "apiVersion": "v1",
+        "kind": "List",
+        "items": snaps,
+    })
+}
+
 /// Render the filtered, sorted list. Pure.
 pub fn render_list(
     snaps: &[Snapshot],
@@ -270,31 +280,8 @@ pub fn render_list(
             }
             Ok(table.render())
         }
-        OutputFormat::Yaml | OutputFormat::Json => {
-            let list = serde_json::json!({
-                "apiVersion": "v1",
-                "kind": "List",
-                "items": snaps,
-            });
-            match output {
-                OutputFormat::Yaml => crate::output::to_yaml(&list).map_err(|e| {
-                    CliError::Ops(OpsError::Serialization {
-                        what: "snapshot list",
-                        source: e.into(),
-                    })
-                }),
-                _ => {
-                    let mut s = serde_json::to_string_pretty(&list).map_err(|e| {
-                        CliError::Ops(OpsError::Serialization {
-                            what: "snapshot list",
-                            source: e.into(),
-                        })
-                    })?;
-                    s.push('\n');
-                    Ok(s)
-                }
-            }
-        }
+        OutputFormat::Yaml => structured(&v1_list(snaps), Structured::Yaml, "snapshot list"),
+        OutputFormat::Json => structured(&v1_list(snaps), Structured::Json, "snapshot list"),
         OutputFormat::Name => Ok(snaps
             .iter()
             .map(|s| format!("snapshot.{}/{}\n", kopiur_api::GROUP, s.name_any()))

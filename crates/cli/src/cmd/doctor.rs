@@ -8,7 +8,6 @@
 //! report rendered as text/JSON/YAML with the exit code it implies.
 
 use chrono::{DateTime, Utc};
-use kopiur_ops::OpsError;
 use kopiur_ops::doctor::{
     CheckResult, Denial, DoctorParams, DoctorReport, Outcome, Severity, doctor_scope, run_all,
 };
@@ -16,7 +15,7 @@ use kopiur_ops::doctor::{
 use crate::cli::DoctorArgs;
 use crate::context::{KubeCtx, Scope};
 use crate::error::CliError;
-use crate::output::OutputFormat;
+use crate::output::{OutputFormat, Structured, not_a_resource, structured};
 
 /// The word the text report prints for one severity. Exhaustive over the
 /// shared [`Severity`] the console's lamp also reads, so the two surfaces
@@ -151,31 +150,12 @@ pub async fn run(
     let exit = report.exit_code();
     let text = match output {
         OutputFormat::Table | OutputFormat::Wide => render(&report, &ctx.scope),
-        OutputFormat::Yaml => {
-            let value = serde_json::to_value(&report).map_err(|e| OpsError::Serialization {
-                what: "doctor report",
-                source: e.into(),
-            })?;
-            crate::output::to_yaml(&value).map_err(|e| OpsError::Serialization {
-                what: "doctor report",
-                source: e.into(),
-            })?
-        }
-        OutputFormat::Json => {
-            let mut s =
-                serde_json::to_string_pretty(&report).map_err(|e| OpsError::Serialization {
-                    what: "doctor report",
-                    source: e.into(),
-                })?;
-            s.push('\n');
-            s
-        }
+        OutputFormat::Yaml => structured(&report, Structured::Yaml, "doctor report")?,
+        OutputFormat::Json => structured(&report, Structured::Json, "doctor report")?,
         OutputFormat::Name => {
-            return Err(OpsError::Serialization {
-                what: "doctor report as -o name (doctor is a report, not a resource; use -o json)",
-                source: Box::new(std::io::Error::other("unsupported output format")),
-            }
-            .into());
+            return Err(not_a_resource(
+                "doctor report as -o name (doctor is a report, not a resource; use -o json)",
+            ));
         }
     };
     Ok(crate::CmdOutput { text, exit })
