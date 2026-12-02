@@ -1,0 +1,26 @@
+[package]
+name = "kopiur-testkit"
+description = "Dev-only test fixtures shared across kopiur crates: hermetic mock kube clients"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+# Dev-dependency ONLY. Never add this crate to a `[dependencies]` table: it builds
+# `kube::Client`s over `tower::service_fn` mocks, which production code must not see.
+[dependencies]
+kube = { workspace = true, features = ["client"] }
+# k8s-openapi needs exactly one version feature selected in any build graph;
+# pinned here (as every consumer does) so the crate also builds/tests alone.
+k8s-openapi = { workspace = true, features = ["v1_33"] }
+# `service_fn` lives behind `util`; spelled out so the crate builds on its own
+# rather than through feature unification with kube-client.
+tower = { workspace = true, features = ["util"] }
+http = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }

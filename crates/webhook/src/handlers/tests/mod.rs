@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::Review;
 use serde_json::json;
 
 mod admission_extras;
@@ -25,28 +26,7 @@ mod missing_referents;
 /// server would. No cluster needed — Repository/ClusterRepository validation is
 /// pure, and `dispatch` only touches a `Client` for the tenancy-gated kinds.
 fn admission_request(kind: &str, spec: Value) -> AdmissionRequest<DynamicObject> {
-    let review = json!({
-        "apiVersion": "admission.k8s.io/v1",
-        "kind": "AdmissionReview",
-        "request": {
-            "uid": "test-uid",
-            "kind": { "group": "kopiur.home-operations.com", "version": "v1alpha1", "kind": kind },
-            "resource": { "group": "kopiur.home-operations.com", "version": "v1alpha1", "resource": "repositories" },
-            "name": "repo",
-            "namespace": "kopiur-system",
-            "operation": "CREATE",
-            "userInfo": { "username": "tester" },
-            "object": {
-                "apiVersion": "kopiur.home-operations.com/v1alpha1",
-                "kind": kind,
-                "metadata": { "name": "repo", "namespace": "kopiur-system" },
-                "spec": spec,
-            }
-        }
-    });
-    let review: kube::core::admission::AdmissionReview<DynamicObject> =
-        serde_json::from_value(review).unwrap();
-    review.try_into().unwrap()
+    Review::create(kind, "repo", Some("kopiur-system"), spec).request()
 }
 
 fn labels(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -62,18 +42,7 @@ fn labels(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 /// stand-in for `Api::list`, mirroring `kopiur-controller::leader`'s
 /// `tower::service_fn` mock-client pattern.
 fn mock_list_client(list_body: Value) -> Client {
-    let svc = tower::service_fn(move |_req: http::Request<kube::client::Body>| {
-        let body = list_body.clone();
-        async move {
-            let resp = http::Response::builder()
-                .status(http::StatusCode::OK)
-                .header("content-type", "application/json")
-                .body(kube::client::Body::from(serde_json::to_vec(&body).unwrap()))
-                .unwrap();
-            Ok::<_, std::convert::Infallible>(resp)
-        }
-    });
-    Client::new(svc, "test-ns")
+    kopiur_testkit::json_client(list_body, "test-ns")
 }
 
 /// A `Client` that routes by URI-path substring: the first route whose
@@ -81,23 +50,7 @@ fn mock_list_client(list_body: Value) -> Client {
 /// empty list body. Extends `mock_list_client` for checks that must serve
 /// DIFFERENT objects per request (two repositories + a policy LIST).
 fn mock_path_client(routes: Vec<(&'static str, Value)>) -> Client {
-    let svc = tower::service_fn(move |req: http::Request<kube::client::Body>| {
-        let path = req.uri().path().to_string();
-        let body = routes
-            .iter()
-            .find(|(fragment, _)| path.contains(fragment))
-            .map(|(_, b)| b.clone())
-            .unwrap_or_else(|| json!({ "items": [] }));
-        async move {
-            let resp = http::Response::builder()
-                .status(http::StatusCode::OK)
-                .header("content-type", "application/json")
-                .body(kube::client::Body::from(serde_json::to_vec(&body).unwrap()))
-                .unwrap();
-            Ok::<_, std::convert::Infallible>(resp)
-        }
-    });
-    Client::new(svc, "test-ns")
+    kopiur_testkit::path_client(routes, "test-ns")
 }
 
 /// Build an UPDATE `AdmissionRequest` for a `SnapshotPolicy`, with the new object
@@ -109,35 +62,11 @@ fn update_policy_request(
     old_spec: Value,
     old_status: Value,
 ) -> AdmissionRequest<DynamicObject> {
-    let review = json!({
-        "apiVersion": "admission.k8s.io/v1",
-        "kind": "AdmissionReview",
-        "request": {
-            "uid": "test-uid",
-            "kind": { "group": "kopiur.home-operations.com", "version": "v1alpha1", "kind": "SnapshotPolicy" },
-            "resource": { "group": "kopiur.home-operations.com", "version": "v1alpha1", "resource": "snapshotpolicies" },
-            "name": "pg",
-            "namespace": "billing",
-            "operation": "UPDATE",
-            "userInfo": { "username": "tester" },
-            "object": {
-                "apiVersion": "kopiur.home-operations.com/v1alpha1",
-                "kind": "SnapshotPolicy",
-                "metadata": { "name": "pg", "namespace": "billing", "annotations": new_annotations },
-                "spec": new_spec,
-            },
-            "oldObject": {
-                "apiVersion": "kopiur.home-operations.com/v1alpha1",
-                "kind": "SnapshotPolicy",
-                "metadata": { "name": "pg", "namespace": "billing" },
-                "spec": old_spec,
-                "status": old_status,
-            }
-        }
-    });
-    let review: kube::core::admission::AdmissionReview<DynamicObject> =
-        serde_json::from_value(review).unwrap();
-    review.try_into().unwrap()
+    Review::update("SnapshotPolicy", "pg", Some("billing"), new_spec, old_spec)
+        .resource("snapshotpolicies")
+        .annotations(new_annotations)
+        .old_status(old_status)
+        .request()
 }
 
 /// A stored MULTI-repository `SnapshotPolicy` object body, as a policy GET
@@ -181,55 +110,18 @@ fn repo_spec_with_seed(seed: Value) -> Value {
 /// A CREATE `AdmissionRequest` for a `Restore` in `billing` with the given
 /// spec.
 fn restore_create_request(spec: Value) -> AdmissionRequest<DynamicObject> {
-    let review = json!({
-        "apiVersion": "admission.k8s.io/v1",
-        "kind": "AdmissionReview",
-        "request": {
-            "uid": "test-uid",
-            "kind": { "group": "kopiur.home-operations.com", "version": "v1alpha1", "kind": "Restore" },
-            "resource": { "group": "kopiur.home-operations.com", "version": "v1alpha1", "resource": "restores" },
-            "name": "r1",
-            "namespace": "billing",
-            "operation": "CREATE",
-            "userInfo": { "username": "tester" },
-            "object": {
-                "apiVersion": "kopiur.home-operations.com/v1alpha1",
-                "kind": "Restore",
-                "metadata": { "name": "r1", "namespace": "billing" },
-                "spec": spec,
-            }
-        }
-    });
-    let review: kube::core::admission::AdmissionReview<DynamicObject> =
-        serde_json::from_value(review).unwrap();
-    review.try_into().unwrap()
+    Review::create("Restore", "r1", Some("billing"), spec)
+        .resource("restores")
+        .request()
 }
 
 /// A CREATE `AdmissionRequest` for a `Snapshot` with the given labels+spec,
 /// the way the API server sends it.
 fn snapshot_create_request(labels: Value, spec: Value) -> AdmissionRequest<DynamicObject> {
-    let review = json!({
-        "apiVersion": "admission.k8s.io/v1",
-        "kind": "AdmissionReview",
-        "request": {
-            "uid": "test-uid",
-            "kind": { "group": "kopiur.home-operations.com", "version": "v1alpha1", "kind": "Snapshot" },
-            "resource": { "group": "kopiur.home-operations.com", "version": "v1alpha1", "resource": "snapshots" },
-            "name": "copy-1",
-            "namespace": "billing",
-            "operation": "CREATE",
-            "userInfo": { "username": "tester" },
-            "object": {
-                "apiVersion": "kopiur.home-operations.com/v1alpha1",
-                "kind": "Snapshot",
-                "metadata": { "name": "copy-1", "namespace": "billing", "labels": labels },
-                "spec": spec,
-            }
-        }
-    });
-    let review: kube::core::admission::AdmissionReview<DynamicObject> =
-        serde_json::from_value(review).unwrap();
-    review.try_into().unwrap()
+    Review::create("Snapshot", "copy-1", Some("billing"), spec)
+        .resource("snapshots")
+        .labels(labels)
+        .request()
 }
 
 /// A minimal valid `SnapshotReplication` spec between two namespaced

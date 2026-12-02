@@ -55,18 +55,7 @@ fn mock_repo_client() -> Client {
             "encryption": { "passwordSecretRef": { "name": "s" } },
         }
     });
-    let svc = tower::service_fn(move |_req: http::Request<kube::client::Body>| {
-        let body = body.clone();
-        async move {
-            let resp = http::Response::builder()
-                .status(http::StatusCode::OK)
-                .header("content-type", "application/json")
-                .body(kube::client::Body::from(serde_json::to_vec(&body).unwrap()))
-                .unwrap();
-            Ok::<_, std::convert::Infallible>(resp)
-        }
-    });
-    Client::new(svc, "billing")
+    kopiur_testkit::json_client(body, "billing")
 }
 
 /// The audit's must-have: a multi-repo policy with history and an unacked

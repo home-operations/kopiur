@@ -14,6 +14,7 @@ members = [
     "crates/mover",
     "crates/xtask",
     "crates/e2e",
+    "crates/testkit",
 ]
 
 [workspace.package]
@@ -32,6 +33,7 @@ kopiur-migrate = { path = "crates/migrate" }
 kopiur-mover = { path = "crates/mover" }
 kopiur-ops = { path = "crates/ops" }
 kopiur-telemetry = { path = "crates/telemetry" }
+kopiur-testkit = { path = "crates/testkit" }
 kopiur-ui = { path = "crates/ui" }
 kopiur-ui-model = { path = "crates/ui-model" }
 

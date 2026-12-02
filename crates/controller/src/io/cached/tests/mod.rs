@@ -2,46 +2,24 @@ use super::*;
 
 use std::sync::{Arc, Mutex};
 
-use http::{Request, Response, StatusCode};
-
-use kube::client::Body;
+use http::StatusCode;
 
 use kube::runtime::watcher;
 
 use kube::{Client, ResourceExt};
 
+use kopiur_testkit::{LogFormat, not_found_body};
+
 // --- fetch_* kernel: zero HTTP on a primed hit; live GET on miss/cold ---
 
 /// A mock client that logs every request path and answers with `status` +
-/// `body` (the `tower::service_fn` harness, as in `Context::test_context`).
+/// `body` (the shared `kopiur_testkit` harness).
 fn logging_client(
     log: Arc<Mutex<Vec<String>>>,
     status: StatusCode,
     body: serde_json::Value,
 ) -> Client {
-    let body = Arc::new(body);
-    let svc = tower::service_fn(move |req: Request<Body>| {
-        let log = log.clone();
-        let body = body.clone();
-        async move {
-            log.lock().unwrap().push(req.uri().path().to_string());
-            Ok::<_, std::convert::Infallible>(
-                Response::builder()
-                    .status(status)
-                    .header("content-type", "application/json")
-                    .body(Body::from(serde_json::to_vec(&*body).unwrap()))
-                    .unwrap(),
-            )
-        }
-    });
-    Client::new(svc, "default")
-}
-
-fn not_found_body() -> serde_json::Value {
-    serde_json::json!({
-        "kind": "Status", "apiVersion": "v1", "status": "Failure",
-        "reason": "NotFound", "code": 404,
-    })
+    kopiur_testkit::logging_client(log, status, body, "default", LogFormat::Path)
 }
 
 fn policy_json(ns: &str, name: &str) -> serde_json::Value {

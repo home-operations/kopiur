@@ -11,33 +11,10 @@ fn update_cluster_repository_request(
     new_annotations: Value,
     old_spec: Value,
 ) -> AdmissionRequest<DynamicObject> {
-    let review = json!({
-        "apiVersion": "admission.k8s.io/v1",
-        "kind": "AdmissionReview",
-        "request": {
-            "uid": "test-uid",
-            "kind": { "group": "kopiur.home-operations.com", "version": "v1alpha1", "kind": "ClusterRepository" },
-            "resource": { "group": "kopiur.home-operations.com", "version": "v1alpha1", "resource": "clusterrepositories" },
-            "name": name,
-            "operation": "UPDATE",
-            "userInfo": { "username": "tester" },
-            "object": {
-                "apiVersion": "kopiur.home-operations.com/v1alpha1",
-                "kind": "ClusterRepository",
-                "metadata": { "name": name, "annotations": new_annotations },
-                "spec": new_spec,
-            },
-            "oldObject": {
-                "apiVersion": "kopiur.home-operations.com/v1alpha1",
-                "kind": "ClusterRepository",
-                "metadata": { "name": name },
-                "spec": old_spec,
-            }
-        }
-    });
-    let review: kube::core::admission::AdmissionReview<DynamicObject> =
-        serde_json::from_value(review).unwrap();
-    review.try_into().unwrap()
+    Review::update("ClusterRepository", name, None, new_spec, old_spec)
+        .resource("clusterrepositories")
+        .annotations(new_annotations)
+        .request()
 }
 
 fn cluster_repository_spec(cluster: &str) -> Value {
@@ -68,34 +45,10 @@ fn update_repository_request(
     new_annotations: Value,
     old_spec: Value,
 ) -> AdmissionRequest<DynamicObject> {
-    let review = json!({
-        "apiVersion": "admission.k8s.io/v1",
-        "kind": "AdmissionReview",
-        "request": {
-            "uid": "test-uid",
-            "kind": { "group": "kopiur.home-operations.com", "version": "v1alpha1", "kind": "Repository" },
-            "resource": { "group": "kopiur.home-operations.com", "version": "v1alpha1", "resource": "repositories" },
-            "name": name,
-            "namespace": namespace,
-            "operation": "UPDATE",
-            "userInfo": { "username": "tester" },
-            "object": {
-                "apiVersion": "kopiur.home-operations.com/v1alpha1",
-                "kind": "Repository",
-                "metadata": { "name": name, "namespace": namespace, "annotations": new_annotations },
-                "spec": new_spec,
-            },
-            "oldObject": {
-                "apiVersion": "kopiur.home-operations.com/v1alpha1",
-                "kind": "Repository",
-                "metadata": { "name": name, "namespace": namespace },
-                "spec": old_spec,
-            }
-        }
-    });
-    let review: kube::core::admission::AdmissionReview<DynamicObject> =
-        serde_json::from_value(review).unwrap();
-    review.try_into().unwrap()
+    Review::update("Repository", name, Some(namespace), new_spec, old_spec)
+        .resource("repositories")
+        .annotations(new_annotations)
+        .request()
 }
 
 /// A `SnapshotPolicyList` LIST response with a single consumer referencing

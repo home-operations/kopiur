@@ -1,5 +1,7 @@
 use super::*;
 
+use kopiur_testkit::{LogFormat, not_found_body};
+
 /// Logs `"<METHOD> <path>"` per request and answers every one with
 /// `status` + `body`.
 fn logging_client(
@@ -7,31 +9,7 @@ fn logging_client(
     status: StatusCode,
     body: serde_json::Value,
 ) -> kube::Client {
-    let body = std::sync::Arc::new(body);
-    let svc = tower::service_fn(move |req: Request<Body>| {
-        let log = log.clone();
-        let body = body.clone();
-        async move {
-            log.lock()
-                .unwrap()
-                .push(format!("{} {}", req.method(), req.uri().path()));
-            Ok::<_, std::convert::Infallible>(
-                Response::builder()
-                    .status(status)
-                    .header("content-type", "application/json")
-                    .body(Body::from(serde_json::to_vec(&*body).unwrap()))
-                    .unwrap(),
-            )
-        }
-    });
-    kube::Client::new(svc, "default")
-}
-
-fn not_found_body() -> serde_json::Value {
-    serde_json::json!({
-        "kind": "Status", "apiVersion": "v1", "status": "Failure",
-        "reason": "NotFound", "code": 404,
-    })
+    kopiur_testkit::logging_client(log, status, body, "default", LogFormat::MethodPath)
 }
 
 fn prime_snapshot_store(ctx: &Context, objs: Vec<Snapshot>, synced: bool) {

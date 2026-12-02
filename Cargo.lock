@@ -1795,6 +1795,7 @@ dependencies = [
  "kopiur-kopia",
  "kopiur-mover",
  "kopiur-telemetry",
+ "kopiur-testkit",
  "kube",
  "kube_quantity",
  "libc",
@@ -1873,6 +1874,7 @@ dependencies = [
  "kopiur-api",
  "kopiur-kopia",
  "kopiur-telemetry",
+ "kopiur-testkit",
  "kube",
  "opentelemetry",
  "rustls",
@@ -1923,6 +1925,18 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "url",
+]
+
+[[package]]
+name = "kopiur-testkit"
+version = "0.1.0"
+dependencies = [
+ "http",
+ "k8s-openapi",
+ "kube",
+ "serde_json",
+ "tokio",
+ "tower",
 ]
 
 [[package]]
@@ -1989,6 +2003,7 @@ dependencies = [
  "k8s-openapi",
  "kopiur-api",
  "kopiur-telemetry",
+ "kopiur-testkit",
  "kube",
  "opentelemetry",
  "rustls",

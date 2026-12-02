@@ -8,25 +8,7 @@ mod referent_lookups;
 /// `Status` body, the way the API server answers a GET of an absent
 /// object (404) or an RBAC/apiserver fault (403/500).
 fn status_client(status: u16, reason: &'static str) -> Client {
-    let svc = tower::service_fn(move |req: http::Request<kube::client::Body>| {
-        let body = json!({
-            "apiVersion": "v1",
-            "kind": "Status",
-            "status": "Failure",
-            "message": format!("{} {reason}", req.uri().path()),
-            "reason": reason,
-            "code": status,
-        });
-        async move {
-            let resp = http::Response::builder()
-                .status(status)
-                .header("content-type", "application/json")
-                .body(kube::client::Body::from(serde_json::to_vec(&body).unwrap()))
-                .unwrap();
-            Ok::<_, std::convert::Infallible>(resp)
-        }
-    });
-    Client::new(svc, "test-ns")
+    kopiur_testkit::status_client(status, reason, "test-ns")
 }
 
 fn not_found_client() -> Client {

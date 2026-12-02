@@ -179,20 +179,7 @@ async fn resolve_without_client_fails_closed() {
 /// A `Client` answering every request with `code`/`reason` as a Kubernetes
 /// `Status` body.
 fn status_client(code: u16, reason: &'static str) -> Client {
-    let svc = tower::service_fn(move |_req: http::Request<kube::client::Body>| async move {
-        let body = serde_json::json!({
-            "apiVersion": "v1", "kind": "Status", "status": "Failure",
-            "message": reason, "reason": reason, "code": code,
-        });
-        Ok::<_, std::convert::Infallible>(
-            http::Response::builder()
-                .status(code)
-                .header("content-type", "application/json")
-                .body(kube::client::Body::from(serde_json::to_vec(&body).unwrap()))
-                .unwrap(),
-        )
-    });
-    Client::new(svc, "test-ns")
+    kopiur_testkit::status_client(code, reason, "test-ns")
 }
 
 /// Issue #677: a ClusterRepository that does not exist yet is NOT a denial —

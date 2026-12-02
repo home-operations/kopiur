@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::Review;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
@@ -14,25 +15,10 @@ mod snapshot_defaults;
 mod snapshot_origin;
 
 fn review_body(kind: &str, namespace: &str, uid: &str, spec: Value) -> Value {
-    json!({
-        "apiVersion": "admission.k8s.io/v1",
-        "kind": "AdmissionReview",
-        "request": {
-            "uid": uid,
-            "kind": { "group": "kopiur.home-operations.com", "version": "v1alpha1", "kind": kind },
-            "resource": { "group": "kopiur.home-operations.com", "version": "v1alpha1", "resource": "x" },
-            "name": "obj",
-            "namespace": namespace,
-            "operation": "CREATE",
-            "userInfo": { "username": "tester" },
-            "object": {
-                "apiVersion": "kopiur.home-operations.com/v1alpha1",
-                "kind": kind,
-                "metadata": { "name": "obj", "namespace": namespace },
-                "spec": spec
-            }
-        }
-    })
+    Review::create(kind, "obj", Some(namespace), spec)
+        .uid(uid)
+        .resource("x")
+        .json()
 }
 
 async fn post_review(body: Value) -> (StatusCode, Value) {

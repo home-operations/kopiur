@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
-use http::{Request, Response, StatusCode};
-use kube::client::Body;
+use http::StatusCode;
+use kopiur_testkit::{LogFormat, not_found_body};
 
 use super::super::KubeStatusReporter;
 use crate::workspec::TargetRef;
@@ -17,35 +17,13 @@ fn target(kind: &str) -> TargetRef {
 }
 
 /// A mock client that logs every request path and answers with
-/// `status` + `body` (mirrors `controller::io::cached`'s harness).
+/// `status` + `body` (the shared `kopiur_testkit` harness).
 fn logging_client(
     log: Arc<Mutex<Vec<String>>>,
     status: StatusCode,
     body: serde_json::Value,
 ) -> kube::Client {
-    let body = Arc::new(body);
-    let svc = tower::service_fn(move |req: Request<Body>| {
-        let log = log.clone();
-        let body = body.clone();
-        async move {
-            log.lock().unwrap().push(req.uri().path().to_string());
-            Ok::<_, std::convert::Infallible>(
-                Response::builder()
-                    .status(status)
-                    .header("content-type", "application/json")
-                    .body(Body::from(serde_json::to_vec(&*body).unwrap()))
-                    .unwrap(),
-            )
-        }
-    });
-    kube::Client::new(svc, "test-ns")
-}
-
-fn not_found_body() -> serde_json::Value {
-    serde_json::json!({
-        "kind": "Status", "apiVersion": "v1", "status": "Failure",
-        "reason": "NotFound", "code": 404,
-    })
+    kopiur_testkit::logging_client(log, status, body, "test-ns", LogFormat::Path)
 }
 
 fn restore_with_resolved() -> serde_json::Value {

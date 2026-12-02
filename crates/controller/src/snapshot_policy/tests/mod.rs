@@ -5,10 +5,9 @@ use kopiur_api::snapshot::{SnapshotInfo, SnapshotSpec, SnapshotStatus, SnapshotT
 use kopiur_api::{Origin, SnapshotPhase};
 use std::collections::{BTreeMap, BTreeSet};
 
-// -- mock-client harness (tower::service_fn, as in io/cached.rs tests) ---
+// -- mock-client harness (the shared `kopiur_testkit` clients) ---
 
-use http::{Request, Response, StatusCode};
-use kube::client::Body;
+use http::StatusCode;
 mod adoption;
 mod cache_reset;
 mod failure_history;

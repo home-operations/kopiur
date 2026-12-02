@@ -50,18 +50,7 @@ fn owner_repo_client() -> Client {
             },
         },
     });
-    let svc = tower::service_fn(move |_req: http::Request<kube::client::Body>| {
-        let body = body.clone();
-        async move {
-            let resp = http::Response::builder()
-                .status(200)
-                .header("content-type", "application/json")
-                .body(kube::client::Body::from(serde_json::to_vec(&body).unwrap()))
-                .unwrap();
-            Ok::<_, std::convert::Infallible>(resp)
-        }
-    });
-    Client::new(svc, "test-ns")
+    kopiur_testkit::json_client(body, "test-ns")
 }
 
 /// #714's exemption still applies through `referent::fetch` when the

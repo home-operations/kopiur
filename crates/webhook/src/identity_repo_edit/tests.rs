@@ -84,18 +84,7 @@ async fn multi_repo_consumer_is_flagged_when_any_ref_matches() {
             },
             "status": { "lastSuccessfulSnapshot": "2026-06-19T00:00:00Z" }
         }] });
-    let svc = tower::service_fn(move |_req: http::Request<kube::client::Body>| {
-        let body = list.clone();
-        async move {
-            let resp = http::Response::builder()
-                .status(http::StatusCode::OK)
-                .header("content-type", "application/json")
-                .body(kube::client::Body::from(serde_json::to_vec(&body).unwrap()))
-                .unwrap();
-            Ok::<_, std::convert::Infallible>(resp)
-        }
-    });
-    let client = Client::new(svc, "test-ns");
+    let client = kopiur_testkit::json_client(list, "test-ns");
 
     // Editing the SECOND-listed member flags the policy…
     let consumers = affected_consumers(&client, "Repository/billing/edited").await;
@@ -145,33 +134,25 @@ async fn affected_consumers_lists_cluster_wide() {
     // consumer. This mirrors `check_identity_collision`'s unconditional
     // `Api::all`; the fail-open handling in `affected_consumers` already
     // degrades a 403 (e.g. under a namespaced Role install) to allow.
-    use std::sync::{Arc, Mutex};
-    let captured_path: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
-    let captured = captured_path.clone();
-    let svc = tower::service_fn(move |req: http::Request<kube::client::Body>| {
-        let captured = captured.clone();
-        async move {
-            *captured.lock().unwrap() = req.uri().path().to_string();
-            let body = serde_json::json!({ "items": [] });
-            let resp = http::Response::builder()
-                .status(http::StatusCode::OK)
-                .header("content-type", "application/json")
-                .body(kube::client::Body::from(serde_json::to_vec(&body).unwrap()))
-                .unwrap();
-            Ok::<_, std::convert::Infallible>(resp)
-        }
-    });
-    let client = Client::new(svc, "test-ns");
+    let log = kopiur_testkit::RequestLog::default();
+    let client = kopiur_testkit::logging_client(
+        log.clone(),
+        http::StatusCode::OK,
+        serde_json::json!({ "items": [] }),
+        "test-ns",
+        kopiur_testkit::LogFormat::Path,
+    );
+    let captured_path = || log.lock().unwrap().last().cloned().unwrap_or_default();
 
     let _ = affected_consumers(&client, "Repository/billing/nas").await;
-    let path = captured_path.lock().unwrap().clone();
+    let path = captured_path();
     assert!(
         !path.contains("/namespaces/"),
         "expected a cluster-wide LIST for a Repository, got {path:?}"
     );
 
     let _ = affected_consumers(&client, "ClusterRepository/shared").await;
-    let path = captured_path.lock().unwrap().clone();
+    let path = captured_path();
     assert!(
         !path.contains("/namespaces/"),
         "expected a cluster-wide LIST for a ClusterRepository, got {path:?}"

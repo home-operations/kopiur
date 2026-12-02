@@ -28,6 +28,8 @@ chrono = { workspace = true }
 clap = { workspace = true }
 
 [dev-dependencies]
+# Shared hermetic mock kube clients (`logging_client`, `json_client`, …).
+kopiur-testkit = { workspace = true }
 serial_test = { workspace = true }
 # Race-free fake-kopia shim writing for the KopiaClient-backed tests.
 kopiur-kopia = { workspace = true, features = ["testutil"] }

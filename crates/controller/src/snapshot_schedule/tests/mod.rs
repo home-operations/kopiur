@@ -5,6 +5,7 @@ use kopiur_api::SnapshotPhase;
 // --- #382 M3: store-served schedule children ----------------------------
 
 use http::{Request, Response, StatusCode};
+use kopiur_testkit::LogFormat;
 use kube::client::Body;
 mod concurrency_gate;
 mod degraded_pins;
@@ -166,24 +167,7 @@ fn logging_client(
     status: StatusCode,
     body: serde_json::Value,
 ) -> kube::Client {
-    let body = Arc::new(body);
-    let svc = tower::service_fn(move |req: Request<Body>| {
-        let log = log.clone();
-        let body = body.clone();
-        async move {
-            log.lock()
-                .unwrap()
-                .push(format!("{} {}", req.method(), req.uri().path()));
-            Ok::<_, std::convert::Infallible>(
-                Response::builder()
-                    .status(status)
-                    .header("content-type", "application/json")
-                    .body(Body::from(serde_json::to_vec(&*body).unwrap()))
-                    .unwrap(),
-            )
-        }
-    });
-    kube::Client::new(svc, "default")
+    kopiur_testkit::logging_client(log, status, body, "default", LogFormat::MethodPath)
 }
 
 fn prime_snapshot_store(ctx: &Context, objs: Vec<Snapshot>, synced: bool) {

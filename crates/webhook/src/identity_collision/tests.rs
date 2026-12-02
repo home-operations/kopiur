@@ -102,41 +102,14 @@ fn policy_identity_honors_explicit_override() {
 /// hermetic, no-cluster stand-in for `Api::get_opt`, mirroring
 /// `handlers::tests::mock_list_client`.
 fn mock_get_client(body: Value) -> Client {
-    let svc = tower::service_fn(move |_req: http::Request<kube::client::Body>| {
-        let body = body.clone();
-        async move {
-            let resp = http::Response::builder()
-                .status(http::StatusCode::OK)
-                .header("content-type", "application/json")
-                .body(kube::client::Body::from(serde_json::to_vec(&body).unwrap()))
-                .unwrap();
-            Ok::<_, std::convert::Infallible>(resp)
-        }
-    });
-    Client::new(svc, "test-ns")
+    kopiur_testkit::json_client(body, "test-ns")
 }
 
 /// A `Client` that routes by URI-path substring (first matching fragment
 /// wins; unmatched paths get an empty list body). Mirrors
 /// `handlers::tests::mock_path_client`.
 fn mock_path_client(routes: Vec<(&'static str, Value)>) -> Client {
-    let svc = tower::service_fn(move |req: http::Request<kube::client::Body>| {
-        let path = req.uri().path().to_string();
-        let body = routes
-            .iter()
-            .find(|(fragment, _)| path.contains(fragment))
-            .map(|(_, b)| b.clone())
-            .unwrap_or_else(|| json!({ "items": [] }));
-        async move {
-            let resp = http::Response::builder()
-                .status(http::StatusCode::OK)
-                .header("content-type", "application/json")
-                .body(kube::client::Body::from(serde_json::to_vec(&body).unwrap()))
-                .unwrap();
-            Ok::<_, std::convert::Infallible>(resp)
-        }
-    });
-    Client::new(svc, "test-ns")
+    kopiur_testkit::path_client(routes, "test-ns")
 }
 
 /// Routes serving both referenced repositories (no `identityDefaults`) and

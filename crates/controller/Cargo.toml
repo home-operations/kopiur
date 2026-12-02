@@ -58,6 +58,8 @@ rand = "0.10"
 json-patch = { workspace = true }
 
 [dev-dependencies]
+# Shared hermetic mock kube clients (`logging_client`, `json_client`, …).
+kopiur-testkit = { workspace = true }
 serial_test = { workspace = true }
 # Collect mock request bodies in the leader-election protocol tests.
 http-body-util = "0.1"
