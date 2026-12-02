@@ -4,7 +4,7 @@ title: "Watches & reconcile triggers"
 
 How a change to _anything a CR depends on_ turns into a reconcile of that CR —
 and how a terminally-failed object un-sticks. The implementation lives in
-`crates/controller/src/watch.rs` (mappers) and `crates/controller/src/lib.rs::run`
+`crates/controller/src/watch/` (mappers) and `crates/controller/src/lib.rs::run`
 (wiring); the terminal gate is `crates/controller/src/io/apply.rs::terminal_gate_holds`.
 
 ## Why referent watches exist
@@ -24,7 +24,7 @@ answers "which referrers care about this referent event?". Two rules:
 
 1. **Scan a shared reflector `Store`, never `Api::list`.** Every mapper reads the
    referrer controller's own store (shared via `Controller::store()`) and does one
-   in-memory pass (`select()` in `watch.rs`). A per-event API list would hammer the
+   in-memory pass (`select()` in `watch/predicates.rs`). A per-event API list would hammer the
    API server on every Secret change in the cluster; the store scan is free, and a
    non-matching event (most Secrets) maps to the empty set.
 2. **Matching is pure and unit-tested.** The predicates
