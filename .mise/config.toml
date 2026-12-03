@@ -36,7 +36,7 @@ config_roots = ["crates/e2e"]
 rust = { version = "1.100.0", components = "rustfmt,clippy,llvm-tools" }
 lefthook = "2.2.4"
 # Runtime for the web UI SPA (`crates/ui/web`), which pnpm builds and tests.
-node = "26.13.1"
+node = "26.14.0"
 # Package manager for the web UI SPA (`crates/ui/web`). Resolved from the `aqua`
 # backend (`mise registry pnpm` → `aqua:pnpm/pnpm npm:pnpm`), i.e. a standalone
 # signed binary rather than an npm install into the node above — so `ui-install`
