@@ -57,7 +57,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Mise
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           experimental: true
           install_args: --locked
@@ -115,7 +115,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Mise
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           experimental: true
           install_args: --locked
@@ -517,7 +517,7 @@ jobs:
       # browse runs it on the host. No Rust toolchain — `Rust Build` compiled
       # every shard's test binaries once, and `E2E Image` every image binary.
       - name: Setup Mise
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           experimental: true
           install_args: kind kubectl helm vendir kopia aqua:nextest-rs/nextest/cargo-nextest lefthook
@@ -665,7 +665,7 @@ jobs:
       # step needs it to fingerprint and prune the target dir. node + pnpm
       # build the SPA that kopiur-ui embeds.
       - name: Setup Mise
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           experimental: true
           install_args: rust node pnpm lefthook
@@ -906,7 +906,7 @@ jobs:
 
       # Chart tooling only — no Rust or node to restore.
       - name: Setup Mise
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           experimental: true
           install_args: helm yq lefthook
@@ -974,7 +974,7 @@ jobs:
 
       # Chart tooling only — no Rust or node to restore.
       - name: Setup Mise
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           experimental: true
           install_args: helm helm-docs aqua:dadav/helm-schema lefthook
@@ -1001,7 +1001,7 @@ jobs:
 
       # Chart tooling only — no Rust or node to restore.
       - name: Setup Mise
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           experimental: true
           install_args: helm promtool yq lefthook
@@ -1030,7 +1030,7 @@ jobs:
       # The integration tests shell out to kopia and kubectl; nextest runs them,
       # and kind is their cluster.
       - name: Setup Mise
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           experimental: true
           install_args: kind kopia kubectl aqua:nextest-rs/nextest/cargo-nextest lefthook
@@ -1078,7 +1078,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Mise
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           experimental: true
           install_args: --locked
@@ -1170,7 +1170,7 @@ jobs:
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
 
       - name: Setup Mise
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           experimental: true
           install_args: rust aqua:nextest-rs/nextest/cargo-nextest lefthook
@@ -1227,7 +1227,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Mise
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           experimental: true
           install_args: aqua:nextest-rs/nextest/cargo-nextest lefthook
@@ -1256,7 +1256,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Mise
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           experimental: true
           install_args: --locked
