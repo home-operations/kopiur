@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Per-recipe mover overrides (resources, cache, security context).
+/// Per-recipe mover overrides (resources, cache, security context, placement).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MoverSpec {
@@ -49,6 +49,19 @@ pub struct MoverSpec {
     /// Per-recipe override of `Job.spec.ttlSecondsAfterFinished` so finished Jobs self-GC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ttl_seconds_after_finished: Option<i64>,
+    /// Pod `nodeSelector` for this recipe's movers. Replaces `moverDefaults.nodeSelector`
+    /// as a whole value; keys are not merged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_selector: Option<BTreeMap<String, String>>,
+    /// Pod tolerations for this recipe's movers. Replaces `moverDefaults.tolerations` as a
+    /// whole value. RWO co-location still adds the holder pod's tolerations on top.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tolerations: Option<Vec<Toleration>>,
+    /// Pod affinity for this recipe's movers. Replaces `moverDefaults.affinity` as a whole
+    /// value. RWO co-location still AND-merges its node pin into it, so a recipe affinity
+    /// that excludes the node a bound volume lives on leaves the mover unschedulable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub affinity: Option<Affinity>,
 }
 
 impl MoverSpec {
@@ -130,6 +143,9 @@ impl MoverSpec {
     /// - `privilegedMode`, `ttlSecondsAfterFinished` and `inheritSecurityContextFrom`
     ///   are whole-value knobs with no inner structure to merge, so the higher layer's
     ///   value wins outright and `None` falls through to `base`.
+    /// - `nodeSelector`, `tolerations` and `affinity` are whole-value too: a layer that
+    ///   sets one says exactly where its mover goes, so blending in selector keys or
+    ///   tolerations from a lower layer would place it somewhere neither layer asked for.
     ///
     /// `base: None` is the identity: the result is `self` unchanged. Because the layer
     /// order is fixed by this signature, a caller cannot accidentally invert it.
@@ -162,6 +178,15 @@ impl MoverSpec {
             ttl_seconds_after_finished: self
                 .ttl_seconds_after_finished
                 .or(base.ttl_seconds_after_finished),
+            node_selector: self
+                .node_selector
+                .clone()
+                .or_else(|| base.node_selector.clone()),
+            tolerations: self
+                .tolerations
+                .clone()
+                .or_else(|| base.tolerations.clone()),
+            affinity: self.affinity.clone().or_else(|| base.affinity.clone()),
         }
     }
 }
@@ -273,11 +298,12 @@ pub struct ResolvedMover {
     pub resources: Option<ResourceRequirements>,
     /// Merged cache config, if any layer set it.
     pub cache: Option<CacheDefaults>,
-    /// Pod node selector from `moverDefaults` (no per-recipe override surface today).
+    /// Pod node selector: the recipe's `mover.nodeSelector` when set, else
+    /// `moverDefaults.nodeSelector` (whole value, see [`ResolvedMover::with_placement`]).
     pub node_selector: Option<BTreeMap<String, String>>,
-    /// Pod tolerations from `moverDefaults`.
+    /// Pod tolerations: the recipe's `mover.tolerations` when set, else `moverDefaults`'.
     pub tolerations: Option<Vec<Toleration>>,
-    /// Pod affinity from `moverDefaults`.
+    /// Pod affinity: the recipe's `mover.affinity` when set, else `moverDefaults`'.
     pub affinity: Option<Affinity>,
     /// Resolved RWO source/destination co-location mode (`moverDefaults.sourceColocation.mode`),
     /// defaulting to [`SourceColocationMode::Auto`]. Always `Some` so the reconciler
@@ -317,8 +343,10 @@ pub struct ResolvedMover {
 /// - `recipe_resources`/`recipe_cache`: from `mover.resources` / `mover.cache`.
 ///
 /// `node_selector`/`tolerations`/`affinity`/`pod_labels`/`pod_annotations`/`ttl` flow from
-/// `moverDefaults` (no per-recipe surface for the first five today; TTL is overridable by
-/// the caller post-resolve).
+/// `moverDefaults`. A recipe's placement (`nodeSelector`/`tolerations`/`affinity`) is
+/// overlaid post-resolve by [`ResolvedMover::with_placement`], which
+/// [`resolve_mover_spec_with_contexts`] applies; `podLabels`/`podAnnotations` have no
+/// per-recipe surface, and TTL is passed in here.
 pub fn resolve_mover(
     defaults: Option<&MoverDefaults>,
     recipe_sc: Option<&SecurityContext>,

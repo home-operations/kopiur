@@ -10,6 +10,7 @@ mod manual_run;
 mod merge_over;
 mod mover_defaults_flow;
 mod mover_merge;
+mod placement;
 mod privileged;
 mod repository_ref;
 mod rfc3339;
