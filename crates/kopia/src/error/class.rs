@@ -218,6 +218,19 @@ impl KopiaErrorClass {
             || s.contains("dial tcp")
             || s.contains("no route to host")
             || s.contains("timeout")
+            // `kopia repository connect`'s wrapper for a backend it could not
+            // reach (`can't connect to storage: error retrieving storage
+            // config …`), and the connection drops behind it: an S3 endpoint
+            // closing or resetting the connection mid-request (issue #830).
+            // Without these the connect path's phrasing fell through to
+            // `Unknown`, which parks a once-`Ready` repository at terminal
+            // `Failed` instead of `Degraded`. AFTER the AuthFailure through
+            // NotFound arms, so a connect failure with a specific cause
+            // (`… Access Denied`, a missing path) keeps its specific class.
+            || s.contains("can't connect to storage")
+            || s.contains("connection closed")
+            || s.contains("connection reset")
+            || s.contains("broken pipe")
             // DNS resolution failure (Go's net resolver: `lookup <host> …: no
             // such host`). Deliberately AFTER the NotFound arm above: none of
             // its substrings ("no such file or directory", "not found", …)

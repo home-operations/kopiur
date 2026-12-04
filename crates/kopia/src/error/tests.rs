@@ -77,6 +77,54 @@ fn classify_index_load_failures_as_repository_unavailable() {
     );
 }
 
+/// Issue #830, verbatim (bucket and endpoint redacted): an S3 backend closing
+/// the connection during `kopia repository connect`. A transient backend
+/// fault, so it must be retryable. As `Unknown` the re-verify of a
+/// once-`Ready` repository parked it at terminal `Failed`, and every backup
+/// behind it stalled until a spec edit.
+#[test]
+fn classify_connect_path_connection_drops_as_repository_unavailable() {
+    let issue_830 = "can't connect to storage: error retrieving storage config from bucket \
+             \"bucket\": Get \"https://s3.example.com:9000/bucket/?location=\": Connection \
+             closed by foreign host https://s3.example.com:9000/bucket/?location=. Retry again.";
+    assert_eq!(
+        KopiaErrorClass::classify(issue_830),
+        KopiaErrorClass::RepositoryUnavailable
+    );
+    assert!(KopiaErrorClass::classify(issue_830).is_retryable());
+    for dropped in [
+        "can't connect to storage: error retrieving storage config from bucket \"bucket\": EOF",
+        "read tcp 10.0.0.1:41234->10.0.0.2:9000: read: connection reset by peer",
+        "write tcp 10.0.0.1:41234->10.0.0.2:9000: write: broken pipe",
+    ] {
+        assert_eq!(
+            KopiaErrorClass::classify(dropped),
+            KopiaErrorClass::RepositoryUnavailable,
+            "{dropped}"
+        );
+    }
+    // The earlier arms still win on a connect failure with a specific cause.
+    assert_eq!(
+        KopiaErrorClass::classify(
+            "can't connect to storage: error retrieving storage config from bucket \
+                 \"bucket\": Access Denied"
+        ),
+        KopiaErrorClass::AccessDenied
+    );
+    assert_eq!(
+        KopiaErrorClass::classify(
+            "can't connect to storage: invalid repository password: connection closed"
+        ),
+        KopiaErrorClass::AuthFailure
+    );
+    assert_eq!(
+        KopiaErrorClass::classify(
+            "can't connect to storage: unable to open /repo: no such file or directory"
+        ),
+        KopiaErrorClass::NotFound
+    );
+}
+
 #[test]
 fn classify_dns_and_tls_failures_as_repository_unavailable() {
     // DNS resolution failure (Go's net resolver phrasing): the backend
