@@ -58,7 +58,7 @@ kopia = "v0.23.1"
 # Runs the e2e suite (crates/e2e `run` task) so individual flaky tests retry
 # in-process-tree instead of failing the whole CI shard; see .config/nextest.toml.
 "aqua:nextest-rs/nextest/cargo-nextest" = "0.9.140"
-helm-docs = "1.15.0"
+helm-docs = "1.15.1"
 "aqua:dadav/helm-schema" = "0.24.0"
 yq = "4.54.3"
 # `promtool` (the Prometheus rule/query test runner) ships inside the
