@@ -295,7 +295,7 @@ helm template kopiur deploy/helm/kopiur --set installScope=cluster --set webhook
 
 ## Maintainers
 
-| Name | Email | Url |
+| Name | Email | URL |
 | ---- | ------ | --- |
 | kopiur maintainers |  |  |
 
