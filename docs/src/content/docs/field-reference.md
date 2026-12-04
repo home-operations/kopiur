@@ -421,7 +421,7 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc`.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `affinity` | core/v1 Affinity | — | Pod affinity for this recipe's movers. Replaces `moverDefaults.affinity` as a whole value. RWO co-location still AND-merges its node pin into it, so a recipe affinity that excludes the node a bound volume lives on leaves the mover unschedulable. |
+| `affinity` | core/v1 Affinity | — | Pod affinity for this recipe's movers. Replaces `moverDefaults.affinity` as a whole value. When RWO co-location finds the node the volume is held or attached on (and its mode is not `Disabled`), it AND-merges that node pin into this affinity, so a recipe affinity that excludes the node leaves the mover unschedulable. |
 | `cache` | [object](#repository-specmaintenancemovercache) | — | Override the repository's `CacheDefaults` for this recipe's movers. |
 | `inheritSecurityContextFrom` | [union](#repository-specmaintenancemoverinheritsecuritycontextfrom) | — | Copy the UID/GID security context from a live workload rather than hard-coding it.<br>Requires the workload to pin `runAsUser` (container or pod level): a UID that comes from the container image's `USER` line is invisible in the pod spec and cannot be inherited — the mover would silently run as its own image's UID instead.<br>May be combined with `securityContext`/`podSecurityContext`, which override it field-wise and act as the fallback when no workload pod can be resolved. |
 | `nodeSelector` | map[string]string | — | Pod `nodeSelector` for this recipe's movers. Replaces `moverDefaults.nodeSelector` as a whole value; keys are not merged. |
@@ -1542,7 +1542,7 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc`.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `affinity` | core/v1 Affinity | — | Pod affinity for this recipe's movers. Replaces `moverDefaults.affinity` as a whole value. RWO co-location still AND-merges its node pin into it, so a recipe affinity that excludes the node a bound volume lives on leaves the mover unschedulable. |
+| `affinity` | core/v1 Affinity | — | Pod affinity for this recipe's movers. Replaces `moverDefaults.affinity` as a whole value. When RWO co-location finds the node the volume is held or attached on (and its mode is not `Disabled`), it AND-merges that node pin into this affinity, so a recipe affinity that excludes the node leaves the mover unschedulable. |
 | `cache` | [object](#clusterrepository-specmaintenancemovercache) | — | Override the repository's `CacheDefaults` for this recipe's movers. |
 | `inheritSecurityContextFrom` | [union](#clusterrepository-specmaintenancemoverinheritsecuritycontextfrom) | — | Copy the UID/GID security context from a live workload rather than hard-coding it.<br>Requires the workload to pin `runAsUser` (container or pod level): a UID that comes from the container image's `USER` line is invisible in the pod spec and cannot be inherited — the mover would silently run as its own image's UID instead.<br>May be combined with `securityContext`/`podSecurityContext`, which override it field-wise and act as the fallback when no workload pod can be resolved. |
 | `nodeSelector` | map[string]string | — | Pod `nodeSelector` for this recipe's movers. Replaces `moverDefaults.nodeSelector` as a whole value; keys are not merged. |
@@ -2430,7 +2430,7 @@ Externally tagged — set **exactly one** of: `httpRequest` · `runJob` · `work
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `affinity` | core/v1 Affinity | — | Pod affinity for this recipe's movers. Replaces `moverDefaults.affinity` as a whole value. RWO co-location still AND-merges its node pin into it, so a recipe affinity that excludes the node a bound volume lives on leaves the mover unschedulable. |
+| `affinity` | core/v1 Affinity | — | Pod affinity for this recipe's movers. Replaces `moverDefaults.affinity` as a whole value. When RWO co-location finds the node the volume is held or attached on (and its mode is not `Disabled`), it AND-merges that node pin into this affinity, so a recipe affinity that excludes the node leaves the mover unschedulable. |
 | `cache` | [object](#snapshotpolicy-specmovercache) | — | Override the repository's `CacheDefaults` for this recipe's movers. |
 | `inheritSecurityContextFrom` | [union](#snapshotpolicy-specmoverinheritsecuritycontextfrom) | — | Copy the UID/GID security context from a live workload rather than hard-coding it.<br>Requires the workload to pin `runAsUser` (container or pod level): a UID that comes from the container image's `USER` line is invisible in the pod spec and cannot be inherited — the mover would silently run as its own image's UID instead.<br>May be combined with `securityContext`/`podSecurityContext`, which override it field-wise and act as the fallback when no workload pod can be resolved. |
 | `nodeSelector` | map[string]string | — | Pod `nodeSelector` for this recipe's movers. Replaces `moverDefaults.nodeSelector` as a whole value; keys are not merged. |
@@ -2802,7 +2802,7 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc` · `pvcSelector` ·
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `affinity` | core/v1 Affinity | — | Pod affinity for this recipe's movers. Replaces `moverDefaults.affinity` as a whole value. RWO co-location still AND-merges its node pin into it, so a recipe affinity that excludes the node a bound volume lives on leaves the mover unschedulable. |
+| `affinity` | core/v1 Affinity | — | Pod affinity for this recipe's movers. Replaces `moverDefaults.affinity` as a whole value. When RWO co-location finds the node the volume is held or attached on (and its mode is not `Disabled`), it AND-merges that node pin into this affinity, so a recipe affinity that excludes the node leaves the mover unschedulable. |
 | `cache` | [object](#snapshot-specmovercache) | — | Override the repository's `CacheDefaults` for this recipe's movers. |
 | `inheritSecurityContextFrom` | [union](#snapshot-specmoverinheritsecuritycontextfrom) | — | Copy the UID/GID security context from a live workload rather than hard-coding it.<br>Requires the workload to pin `runAsUser` (container or pod level): a UID that comes from the container image's `USER` line is invisible in the pod spec and cannot be inherited — the mover would silently run as its own image's UID instead.<br>May be combined with `securityContext`/`podSecurityContext`, which override it field-wise and act as the fallback when no workload pod can be resolved. |
 | `nodeSelector` | map[string]string | — | Pod `nodeSelector` for this recipe's movers. Replaces `moverDefaults.nodeSelector` as a whole value; keys are not merged. |
@@ -3334,7 +3334,7 @@ Externally tagged — set **exactly one** of: `populator` · `pvc` · `pvcRef` �
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `affinity` | core/v1 Affinity | — | Pod affinity for this recipe's movers. Replaces `moverDefaults.affinity` as a whole value. RWO co-location still AND-merges its node pin into it, so a recipe affinity that excludes the node a bound volume lives on leaves the mover unschedulable. |
+| `affinity` | core/v1 Affinity | — | Pod affinity for this recipe's movers. Replaces `moverDefaults.affinity` as a whole value. When RWO co-location finds the node the volume is held or attached on (and its mode is not `Disabled`), it AND-merges that node pin into this affinity, so a recipe affinity that excludes the node leaves the mover unschedulable. |
 | `cache` | [object](#restore-specmovercache) | — | Override the repository's `CacheDefaults` for this recipe's movers. |
 | `inheritSecurityContextFrom` | [union](#restore-specmoverinheritsecuritycontextfrom) | — | Copy the UID/GID security context from a live workload rather than hard-coding it.<br>Requires the workload to pin `runAsUser` (container or pod level): a UID that comes from the container image's `USER` line is invisible in the pod spec and cannot be inherited — the mover would silently run as its own image's UID instead.<br>May be combined with `securityContext`/`podSecurityContext`, which override it field-wise and act as the fallback when no workload pod can be resolved. |
 | `nodeSelector` | map[string]string | — | Pod `nodeSelector` for this recipe's movers. Replaces `moverDefaults.nodeSelector` as a whole value; keys are not merged. |
@@ -3664,7 +3664,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `affinity` | core/v1 Affinity | — | Pod affinity for this recipe's movers. Replaces `moverDefaults.affinity` as a whole value. RWO co-location still AND-merges its node pin into it, so a recipe affinity that excludes the node a bound volume lives on leaves the mover unschedulable. |
+| `affinity` | core/v1 Affinity | — | Pod affinity for this recipe's movers. Replaces `moverDefaults.affinity` as a whole value. When RWO co-location finds the node the volume is held or attached on (and its mode is not `Disabled`), it AND-merges that node pin into this affinity, so a recipe affinity that excludes the node leaves the mover unschedulable. |
 | `cache` | [object](#maintenance-specmovercache) | — | Override the repository's `CacheDefaults` for this recipe's movers. |
 | `inheritSecurityContextFrom` | [union](#maintenance-specmoverinheritsecuritycontextfrom) | — | Copy the UID/GID security context from a live workload rather than hard-coding it.<br>Requires the workload to pin `runAsUser` (container or pod level): a UID that comes from the container image's `USER` line is invisible in the pod spec and cannot be inherited — the mover would silently run as its own image's UID instead.<br>May be combined with `securityContext`/`podSecurityContext`, which override it field-wise and act as the fallback when no workload pod can be resolved. |
 | `nodeSelector` | map[string]string | — | Pod `nodeSelector` for this recipe's movers. Replaces `moverDefaults.nodeSelector` as a whole value; keys are not merged. |
@@ -4072,7 +4072,7 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc`.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `affinity` | core/v1 Affinity | — | Pod affinity for this recipe's movers. Replaces `moverDefaults.affinity` as a whole value. RWO co-location still AND-merges its node pin into it, so a recipe affinity that excludes the node a bound volume lives on leaves the mover unschedulable. |
+| `affinity` | core/v1 Affinity | — | Pod affinity for this recipe's movers. Replaces `moverDefaults.affinity` as a whole value. When RWO co-location finds the node the volume is held or attached on (and its mode is not `Disabled`), it AND-merges that node pin into this affinity, so a recipe affinity that excludes the node leaves the mover unschedulable. |
 | `cache` | [object](#repositoryreplication-specmovercache) | — | Override the repository's `CacheDefaults` for this recipe's movers. |
 | `inheritSecurityContextFrom` | [union](#repositoryreplication-specmoverinheritsecuritycontextfrom) | — | Copy the UID/GID security context from a live workload rather than hard-coding it.<br>Requires the workload to pin `runAsUser` (container or pod level): a UID that comes from the container image's `USER` line is invisible in the pod spec and cannot be inherited — the mover would silently run as its own image's UID instead.<br>May be combined with `securityContext`/`podSecurityContext`, which override it field-wise and act as the fallback when no workload pod can be resolved. |
 | `nodeSelector` | map[string]string | — | Pod `nodeSelector` for this recipe's movers. Replaces `moverDefaults.nodeSelector` as a whole value; keys are not merged. |
@@ -4268,7 +4268,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `affinity` | core/v1 Affinity | — | Pod affinity for this recipe's movers. Replaces `moverDefaults.affinity` as a whole value. RWO co-location still AND-merges its node pin into it, so a recipe affinity that excludes the node a bound volume lives on leaves the mover unschedulable. |
+| `affinity` | core/v1 Affinity | — | Pod affinity for this recipe's movers. Replaces `moverDefaults.affinity` as a whole value. When RWO co-location finds the node the volume is held or attached on (and its mode is not `Disabled`), it AND-merges that node pin into this affinity, so a recipe affinity that excludes the node leaves the mover unschedulable. |
 | `cache` | [object](#snapshotreplication-specmovercache) | — | Override the repository's `CacheDefaults` for this recipe's movers. |
 | `inheritSecurityContextFrom` | [union](#snapshotreplication-specmoverinheritsecuritycontextfrom) | — | Copy the UID/GID security context from a live workload rather than hard-coding it.<br>Requires the workload to pin `runAsUser` (container or pod level): a UID that comes from the container image's `USER` line is invisible in the pod spec and cannot be inherited — the mover would silently run as its own image's UID instead.<br>May be combined with `securityContext`/`podSecurityContext`, which override it field-wise and act as the fallback when no workload pod can be resolved. |
 | `nodeSelector` | map[string]string | — | Pod `nodeSelector` for this recipe's movers. Replaces `moverDefaults.nodeSelector` as a whole value; keys are not merged. |

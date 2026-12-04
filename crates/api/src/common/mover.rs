@@ -58,8 +58,9 @@ pub struct MoverSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tolerations: Option<Vec<Toleration>>,
     /// Pod affinity for this recipe's movers. Replaces `moverDefaults.affinity` as a whole
-    /// value. RWO co-location still AND-merges its node pin into it, so a recipe affinity
-    /// that excludes the node a bound volume lives on leaves the mover unschedulable.
+    /// value. When RWO co-location finds the node the volume is held or attached on (and
+    /// its mode is not `Disabled`), it AND-merges that node pin into this affinity, so a
+    /// recipe affinity that excludes the node leaves the mover unschedulable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub affinity: Option<Affinity>,
 }
