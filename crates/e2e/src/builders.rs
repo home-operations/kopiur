@@ -22,7 +22,9 @@ pub use minio::{
     MinioTlsCerts, mc_bucket_pod, mc_tls_bucket_pod, minio_deployment, minio_service,
     minio_tls_deployment, minio_tls_san_names, minio_tls_service, mint_minio_tls_certs,
 };
-pub use pods::{SeedStep, foreign_kopia_pod, one_shot_pod, sleeper_pod};
+pub use pods::{
+    MinioUserOp, SeedStep, foreign_kopia_pod, minio_user_script, one_shot_pod, sleeper_pod,
+};
 pub use rbac::{cluster_role_binding_for_user, role_binding_for_user};
 pub use services::{
     http_echo_deployment, http_echo_service, nfs_deployment, nfs_service, sftp_deployment,

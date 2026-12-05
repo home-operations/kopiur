@@ -460,3 +460,24 @@ fn mc_bucket_pod_creates_every_bucket_and_never_restarts() {
         "anonymous access must apply to ONE bucket only"
     );
 }
+
+#[test]
+fn minio_user_steps_revoke_and_grant_only_the_named_user() {
+    let create = minio_user_script("u1", MinioUserOp::Create { secret: "s1" });
+    assert!(create.contains("mc admin user add local u1 s1"), "{create}");
+    assert!(
+        create.contains("policy attach local readwrite --user u1"),
+        "{create}"
+    );
+    let revoke = minio_user_script("u1", MinioUserOp::Revoke);
+    assert!(
+        revoke.ends_with("mc admin policy detach local readwrite --user u1"),
+        "{revoke}"
+    );
+    // Re-granting an already-attached policy is the goal state, not an error.
+    let grant = minio_user_script("u1", MinioUserOp::Grant);
+    assert!(grant.contains("readwrite --user u1 || true"), "{grant}");
+    for script in [&create, &revoke, &grant] {
+        assert!(script.starts_with("mc alias set local http://"), "{script}");
+    }
+}

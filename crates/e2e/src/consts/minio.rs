@@ -58,6 +58,9 @@ pub const BUCKETS: &[&str] = &[
     "kopiur-proj-crepo",
     "kopiur-proj-off",
     "kopiur-proj-restore",
+    // #830: a once-Ready repository parked terminal `Failed` by an out-of-band
+    // backend fault, recovered by a fresh `reverify-requested-at` token alone.
+    "kopiur-reverify-retry",
     "kopiur-proj-maint",
     "kopiur-proj-stable",
     // A browse session reads through the operator's copy, which goes with it.

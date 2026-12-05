@@ -92,6 +92,14 @@ pub(crate) async fn reconcile_filesystem<R: RepoObject>(
     );
     // Create permission is the PHASE-GATED decision, never the raw gate.
     let effective_create = health::effective_create(create_gate, reinit_requested);
+    // #830: a fresh reverify token on a terminally-`Failed` repository is the
+    // human's retry button (see `catalog::reverify_request`).
+    let retry_requested = catalog::reverify_request(
+        repo.reverify_token(),
+        repo.status_last_reverify_at(),
+        repo.any().phase(),
+        catalog::stalled_since(repo.any().conditions()).as_deref(),
+    ) == catalog::ReverifyRequest::RetryTerminal;
     if io::terminal_gate_holds(
         repo.any().phase(),
         repo.any().observed_generation(),
@@ -99,6 +107,7 @@ pub(crate) async fn reconcile_filesystem<R: RepoObject>(
         repo.any().resolved_credential_version(),
         &cred_version,
         reinit_requested,
+        retry_requested,
     ) {
         return Ok(Action::requeue(TERMINAL_HEARTBEAT));
     }
@@ -331,21 +340,21 @@ async fn write_connect_failure<R: RepoObject>(
         &message,
     );
     let current = repo.status_json();
-    let wrote = io::patch_status_if_changed(
-        api,
-        name,
-        current.as_ref(),
-        serde_json::json!({
-            "phase": phase,
-            "backend": "Filesystem",
-            "observedGeneration": repo.meta().generation,
-            // Pin the Secret revision we just failed with, so a later content
-            // fix (same generation) reopens the hard-stop gate.
-            "resolvedCredentialVersion": cred_version,
-            "conditions": conditions,
-        }),
-    )
-    .await?;
+    let mut failure_patch = serde_json::json!({
+        "phase": phase,
+        "backend": "Filesystem",
+        "observedGeneration": repo.meta().generation,
+        // Pin the Secret revision we just failed with, so a later content
+        // fix (same generation) reopens the hard-stop gate.
+        "resolvedCredentialVersion": cred_version,
+        "conditions": conditions,
+    });
+    // Retire a reverify token this connect consumed (#830): a failed retry is
+    // still an honored request, or the reopened gate would retry every pass.
+    if let Some(token) = repo.reverify_token() {
+        failure_patch["lastReverifyAt"] = serde_json::Value::String(token.to_string());
+    }
+    let wrote = io::patch_status_if_changed(api, name, current.as_ref(), failure_patch).await?;
     // Fire the Warning Event only on a real transition (not on every requeue) —
     // it carries the full stderr for `kubectl describe`.
     if wrote {
