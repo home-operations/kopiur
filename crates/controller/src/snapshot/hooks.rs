@@ -29,7 +29,7 @@ pub(super) async fn run_pre_hooks_once(
     owner: &OwnerReference,
 ) -> Result<Option<Action>> {
     let (ctx, backup, api, namespace, name) = pass.parts();
-    arm_post_hooks_once(backup, api, name, config).await?;
+    pin_hook_plan_once(backup, api, name, config).await?;
     let hook_spec = config.spec.hooks.clone().unwrap_or_default();
     let pre_done = backup
         .status
@@ -78,16 +78,25 @@ pub(super) async fn run_pre_hooks_once(
     }
 }
 
-/// Pin the run's [`PostHookPlan`] (#829) — whether it owes the policy's
-/// `afterSnapshot` hooks — exactly once, at the launch commit point and BEFORE
-/// any `beforeSnapshot` hook runs. From here on the end-of-run gate reads this
-/// pin instead of the live policy's shape, so a policy that gains hooks later
-/// never fires them for this run (and an older terminal Snapshot, which never
-/// reached this point with hooks, is never armed retroactively).
+/// Pin the run's hook plan (#829) exactly once, at the launch commit point and
+/// BEFORE any `beforeSnapshot` hook runs, deciding BOTH halves of the
+/// quiesce/resume pair from the same policy read:
+///
+/// - `postPlan` ([`PostHookPlan`]): whether the run owes `afterSnapshot` hooks.
+///   The end-of-run gate reads this pin instead of the live policy's shape, so
+///   a policy that gains hooks later never fires them for this run (and an
+///   older terminal Snapshot, which never reached this point, is never armed
+///   retroactively).
+/// - When the policy has NO `beforeSnapshot` hooks, the `beforeSnapshot` gate
+///   is closed in the same patch (`preCompletedAt`). A run can wait across
+///   several launch passes (CSI staging) before its mover Job exists; without
+///   this, a scale-down hook added during that wait would run on a later pass
+///   while the pinned `NotArmed` plan skipped its paired resume, leaving the
+///   workload stopped.
 ///
 /// Stamped before the pre-hooks so a pre-hook failure — which ends the run
 /// `Failed` — still owes the paired resume.
-pub(super) async fn arm_post_hooks_once(
+pub(super) async fn pin_hook_plan_once(
     backup: &Snapshot,
     api: &Api<Snapshot>,
     name: &str,
@@ -101,13 +110,23 @@ pub(super) async fn arm_post_hooks_once(
     if pinned.is_some() {
         return Ok(());
     }
-    let plan = PostHookPlan::for_hooks(config.spec.hooks.as_ref());
-    io::patch_status(
-        api,
-        name,
-        serde_json::json!({ "hooks": { "postPlan": plan } }),
-    )
-    .await
+    let patch = hook_plan_patch(config.spec.hooks.as_ref(), &chrono::Utc::now().to_rfc3339());
+    io::patch_status(api, name, patch).await
+}
+
+/// The status patch [`pin_hook_plan_once`] writes. **Pure.** `now` stamps the
+/// vacuously-complete `beforeSnapshot` gate of a policy that has none.
+pub(super) fn hook_plan_patch(
+    hooks: Option<&kopiur_api::snapshot_policy::Hooks>,
+    now: &str,
+) -> serde_json::Value {
+    let plan = PostHookPlan::for_hooks(hooks);
+    let no_pre_hooks = hooks.is_none_or(|h| h.before_snapshot.is_empty());
+    if no_pre_hooks {
+        serde_json::json!({ "hooks": { "postPlan": plan, "preCompletedAt": now } })
+    } else {
+        serde_json::json!({ "hooks": { "postPlan": plan } })
+    }
 }
 
 /// Run the policy's `afterSnapshot` hooks exactly once — and only for a run

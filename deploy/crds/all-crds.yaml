@@ -11765,7 +11765,11 @@ spec:
                     nullable: true
                     type: string
                   preCompletedAt:
-                    description: When the `beforeSnapshot` list completed (RFC3339); absent until it has.
+                    description: |-
+                      When the `beforeSnapshot` list completed (RFC3339); absent until it has.
+                      Stamped at launch, together with `postPlan`, when the policy had no
+                      `beforeSnapshot` hooks then: the gate closes so a hook added while the run
+                      waits (for example on CSI staging) cannot run without its paired resume.
                     nullable: true
                     type: string
                 type: object

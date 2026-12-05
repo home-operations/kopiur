@@ -2972,7 +2972,7 @@ Externally tagged — set **exactly one** of: `pvc`.
 | --- | --- | --- | --- |
 | `postCompletedAt` | string | — | When the `afterSnapshot` list completed (RFC3339); absent until it has. Also stamped when an `Armed` run ends and its policy no longer has any `afterSnapshot` hooks (or is gone): there is nothing left to run, and the stamp keeps a later re-added hook from firing for this finished run. |
 | `postPlan` | enum: Armed \| NotArmed | — | The run's launch-time commitment to `afterSnapshot` hooks, pinned in `status.hooks.postPlan` before the first `beforeSnapshot` hook runs. |
-| `preCompletedAt` | string | — | When the `beforeSnapshot` list completed (RFC3339); absent until it has. |
+| `preCompletedAt` | string | — | When the `beforeSnapshot` list completed (RFC3339); absent until it has. Stamped at launch, together with `postPlan`, when the policy had no `beforeSnapshot` hooks then: the gate closes so a hook added while the run waits (for example on CSI staging) cannot run without its paired resume. |
 
 #### Snapshot `status.job`
 

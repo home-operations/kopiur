@@ -162,6 +162,9 @@ pub struct HookExecutionStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_plan: Option<crate::snapshot::PostHookPlan>,
     /// When the `beforeSnapshot` list completed (RFC3339); absent until it has.
+    /// Stamped at launch, together with `postPlan`, when the policy had no
+    /// `beforeSnapshot` hooks then: the gate closes so a hook added while the run
+    /// waits (for example on CSI staging) cannot run without its paired resume.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_completed_at: Option<String>,
     /// When the `afterSnapshot` list completed (RFC3339); absent until it has.
