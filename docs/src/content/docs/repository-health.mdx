@@ -30,7 +30,7 @@ The mental model: Kopiur separates the **repository** from the **work**. The rep
 | **Security-context resolution**                            | `Snapshot`/`Restore` reconcile                                               | `SecurityContextResolved=False` (reason `InheritSourceMissing`)                                                                                                  | A genuine hold, not advisory: `inheritSecurityContextFrom` resolved no securityContext and no fallback `runAsUser` is pinned — parks at `Pending` and clears once the workload returns                                                                                                                                                                |
 | **Index-blob health**                                      | Repository reconcile (post-`Ready`)                                          | `IndexBlobHealth` condition + Warning Event                                                                                                                      | Advisory: flags maintenance falling behind; non-blocking                                                                                                                                                                                                                                                                                              |
 | **Scratch writability** (`/scratch`)                       | Mover, **deep verify only**                                                  | `ScratchNotWritable` error                                                                                                                                       | The restore-test, before kopia runs; it turns a cryptic `mkdir` failure into an actionable one                                                                                                                                                                                                                                                        |
-| **Terminal gate**                                          | Repository reconcile                                                         | stays `Failed`, long heartbeat                                                                                                                                   | Stops hammering the backend after a non-retryable failure until an input (spec/Secret) changes                                                                                                                                                                                                                                                        |
+| **Terminal gate** | Repository reconcile | stays `Failed`, long heartbeat | Stops hammering the backend after a non-retryable failure until an input changes: the spec, the credential Secret, or a fresh [`reverify-requested-at` retry](#retry-a-failed-repository) |
 
 ### The fail-fast gate (the headline behavior)
 
@@ -55,6 +55,25 @@ This is the same gate `Maintenance`, `SnapshotPolicy`, and `RepositoryReplicatio
 ### Reactive re-probe (closing most of the latency window)
 
 When a backup mover Job fails, the `Snapshot` stamps a rate-limited `reverify-requested-at` annotation on its repository, asking it to re-probe connectivity **now** rather than waiting for the next probe interval. The repository honors a fresh token once, loop-guarded on `status.lastReverifyAt`. What the re-probe's verdict does depends on its class. A **retryable outage**, meaning connection refused, a timeout, or DNS, which is the `RepositoryUnavailable` class, on an already-bootstrapped repository lands `Degraded`. In kstatus terms that is `Reconciling`, so it is self-healing and `flux wait` keeps waiting, and the repository enters the retry loop above. A **terminal** verdict, meaning bad credentials, locked, or vanished-and-confirmed, lands `Failed`. In kstatus terms that is `Stalled`, so a human is needed. Either way the gate then suppresses further Jobs.
+
+### Retry a `Failed` repository
+
+`Failed` is sticky on purpose: an unrecognised or non-retryable error stays visible instead of looping quietly. It reopens on a spec edit or a change to the credential Secret. A mover-backed repository (an object store, or a filesystem behind a volume) also retries once its finished `<repository>-discovery` Job ages out of its TTL, `ttlSecondsAfterFinished`, which defaults to one hour.
+
+When the backend fault has already cleared, for example an S3 endpoint that dropped a connection once, you don't need to edit anything or wait out the TTL. Stamp a fresh `reverify-requested-at` annotation, and the repository runs one strict re-connect straight away:
+
+```console
+$ kubectl annotate repository <name> -n <ns> --overwrite \
+    kopiur.home-operations.com/reverify-requested-at="$(date -u +%FT%TZ)"
+# a ClusterRepository has no namespace:
+$ kubectl annotate clusterrepository <name> --overwrite \
+    kopiur.home-operations.com/reverify-requested-at="$(date -u +%FT%TZ)"
+```
+
+- **One retry per stamp.** `status.lastReverifyAt` records the token when the retry launches. If the backend is still broken, the repository parks `Failed` again with the new verdict. Stamp again to retry again.
+- **The timestamp must be newer than the failure.** A token older than the `Stalled=True` transition is ignored, so a nudge a `Snapshot` left behind while the repository was still `Ready` never fires a retry nobody asked for. A value that is not an RFC 3339 timestamp counts as fresh.
+- **It never bypasses the breaker.** On a `Degraded` repository the token is ignored, because the breaker is already retrying on its backoff.
+
 
 :::note[The detection window is one Job, and only the first]
 

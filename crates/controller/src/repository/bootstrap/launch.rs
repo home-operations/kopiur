@@ -56,16 +56,30 @@ pub(crate) async fn bootstrap_via_mover<R: RepoObject>(
     let job_name = io::discovery_job_name_in_use(&ctx.client, job_ns, name).await?;
     let job_api: Api<Job> = Api::namespaced(ctx.client.clone(), job_ns);
 
-    // Honor a `Snapshot`'s reverify nudge: force a re-probe (ORs into the
-    // recycle/create gates below), stamping the token at create time as the loop guard.
+    // Honor a reverify request (ORs into the recycle/create gates below),
+    // stamping the token at create time as the loop guard: on a `Ready`
+    // repository a `Snapshot`'s nudge forces a strict re-connect; on a terminally
+    // `Failed` one a token stamped after the failure is the human's retry button
+    // (#830) — the parked terminal Job is recycled below and one fresh STRICT
+    // bootstrap runs (`probe_run`/`probe_style_launch` are false off `Ready`), so
+    // a repeat failure parks `Failed` again, visibly.
     let reverify_token = repo.reverify_token();
     let prior_phase = repo.any().phase();
     let already_ready = prior_phase == Some(&RepositoryPhase::Ready);
-    let reverify = catalog::reverify_due(
+    let reverify_request = catalog::reverify_request(
         reverify_token,
         repo.status_last_reverify_at(),
-        already_ready,
+        prior_phase,
+        catalog::stalled_since(repo.any().conditions()).as_deref(),
     );
+    if reverify_request == catalog::ReverifyRequest::RetryTerminal {
+        tracing::info!(
+            repo = %name,
+            repo_kind = R::KIND_STR,
+            "retrying a terminally-Failed repository on a fresh reverify-requested-at token"
+        );
+    }
+    let reverify = reverify_request.forces_run();
 
     // Backend health probe (`spec.health.probe`, default-on). A repo that has
     // reached `Ready` carries a pinned `uniqueId`; a probe re-runs the bootstrap as

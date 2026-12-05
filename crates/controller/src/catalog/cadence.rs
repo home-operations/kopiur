@@ -24,11 +24,97 @@ pub fn refresh_due(
     last.with_timezone(&Utc) + interval <= now
 }
 
-/// Whether a fresh reverify request should force a re-probe now, bypassing the
-/// refresh timer. Gated on the repo being `Ready` and the token differing from the
-/// last one honored (`status.lastReverifyAt`) — that comparison is the loop guard.
-pub fn reverify_due(token: Option<&str>, honored: Option<&str>, phase_ready: bool) -> bool {
-    phase_ready && token.is_some() && token != honored
+/// What a `reverify-requested-at` token asks of the repository on this pass.
+/// See [`reverify_request`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReverifyRequest {
+    /// Nothing to do: no token, an already-honored one, or a phase where a
+    /// forced re-run would bypass a gate that must hold (see [`reverify_request`]).
+    None,
+    /// A `Ready` repository: force a STRICT re-connect now, bypassing the
+    /// refresh timer and the gentle health probe (a `Snapshot`'s nudge, #345).
+    ReProbe,
+    /// A terminally-`Failed` repository: the human's explicit "try again"
+    /// (#830). Replace the parked terminal result with one fresh STRICT
+    /// bootstrap; a repeat failure parks `Failed` again, visibly.
+    RetryTerminal,
+}
+
+impl ReverifyRequest {
+    /// Whether this request forces a bootstrap re-run this pass.
+    pub fn forces_run(self) -> bool {
+        match self {
+            ReverifyRequest::ReProbe | ReverifyRequest::RetryTerminal => true,
+            ReverifyRequest::None => false,
+        }
+    }
+}
+
+/// Decide what a `reverify-requested-at` token asks for. **Pure.**
+///
+/// The loop guard is token equality with the last one honored
+/// (`status.lastReverifyAt`, stamped when a Job launches for it, or by the
+/// in-process connect that consumed it): an honored token is inert forever.
+///
+/// Exhaustive over the phase:
+/// - `Ready` → [`ReverifyRequest::ReProbe`].
+/// - `Failed` → [`ReverifyRequest::RetryTerminal`], but only for a token stamped
+///   AFTER the repository went terminal (`failed_since`, the `Stalled=True`
+///   transition). A terminal failure is deliberately sticky so it stays visible
+///   (an `Unknown`/`Locked` verdict must not loop silently), and only a spec or
+///   credential edit used to reopen it — leaving a repository whose failure was
+///   a transient the classifier did not recognise stuck until the Job TTL (issue
+///   #830). The token is the human's explicit retry button; the freshness check
+///   keeps an older, never-honored automated nudge (the `Snapshot` reconciler
+///   only writes while `Ready`) from firing a retry nobody asked for. A token that
+///   is not an RFC3339 stamp can only have been written by hand, so it counts as
+///   fresh.
+/// - `Degraded` → `None`: the breaker already retries on its backoff, and a
+///   token must not bypass that backoff.
+/// - `Pending`/`Initializing`/unknown → `None`: a bootstrap is already due or
+///   in flight.
+pub fn reverify_request(
+    token: Option<&str>,
+    honored: Option<&str>,
+    phase: Option<&kopiur_api::RepositoryPhase>,
+    failed_since: Option<&str>,
+) -> ReverifyRequest {
+    use kopiur_api::RepositoryPhase as P;
+    let Some(token) = token.filter(|t| !t.is_empty()) else {
+        return ReverifyRequest::None;
+    };
+    if Some(token) == honored {
+        return ReverifyRequest::None;
+    }
+    match phase {
+        Some(P::Ready) => ReverifyRequest::ReProbe,
+        Some(P::Failed) if token_after(token, failed_since) => ReverifyRequest::RetryTerminal,
+        Some(P::Failed | P::Degraded | P::Pending | P::Initializing | P::Unknown(_)) | None => {
+            ReverifyRequest::None
+        }
+    }
+}
+
+/// When the repository went terminal: the `Stalled=True` condition's
+/// `lastTransitionTime` (RFC3339), the `failed_since` [`reverify_request`] reads.
+/// `None` when no such condition is recorded. **Pure.**
+pub fn stalled_since(
+    conditions: &[k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition],
+) -> Option<String> {
+    conditions
+        .iter()
+        .find(|c| c.type_ == kopiur_api::consts::STALLED_CONDITION && c.status == "True")
+        .map(|c| c.last_transition_time.0.to_string())
+}
+
+/// Whether `token` was stamped after `since`. Either side unparseable (a
+/// hand-written token, a missing transition time) counts as "after".
+fn token_after(token: &str, since: Option<&str>) -> bool {
+    let parse = |raw: &str| DateTime::parse_from_rfc3339(raw).ok();
+    match (parse(token), since.and_then(parse)) {
+        (Some(token), Some(since)) => token > since,
+        (Some(_) | None, _) => true,
+    }
 }
 
 /// Whether a `catalog-scan-requested-at` token is still PENDING: present,

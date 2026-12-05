@@ -1005,7 +1005,7 @@ Externally tagged — set **exactly one** of: `generate` · `insecure` · `secre
 | `catalog` | [object](#repository-statuscatalog) | — | Catalog-materialization status (how many discovered `Snapshot`s, last refresh). |
 | `conditions` | [][object](#repository-statusconditions) | — | Standard Kubernetes conditions (e.g. `Connected`, `MaintenanceOwned`). |
 | `health` | [object](#repository-statushealth) | — | Backend health-probe state (`spec.health.probe`), when enabled. |
-| `lastReverifyAt` | string | — | Last reverify-request token honored from a `Snapshot`'s re-probe nudge (RFC3339); the loop guard that keeps each request a one-shot. |
+| `lastReverifyAt` | string | — | Last `reverify-requested-at` token honored (RFC3339): a `Snapshot`'s re-probe nudge on a `Ready` repository, or a user's retry of a terminally `Failed` one. The loop guard that keeps each request a one-shot. |
 | `observedGeneration` | integer | — | `metadata.generation` of the `spec` last reconciled; drives staleness detection. |
 | `parameters` | [object](#repository-statusparameters) | — | The kopia repository parameters actually observed at the last bootstrap. Compare against `spec.parameters` to see whether a declared value landed. |
 | `phase` | enum: Pending \| Initializing \| Ready \| Degraded \| Failed | — | Lifecycle phase of a repository. A freshly admitted CR starts in `Pending`. |
@@ -2125,7 +2125,7 @@ Externally tagged — set **exactly one** of: `generate` · `insecure` · `secre
 | `catalog` | [object](#clusterrepository-statuscatalog) | — | Catalog-materialization status (discovered-backup count, last refresh). |
 | `conditions` | [][object](#clusterrepository-statusconditions) | — | Standard Kubernetes conditions (e.g. `Connected`, `MaintenanceOwned`). |
 | `health` | [object](#clusterrepository-statushealth) | — | Backend health-probe state (`spec.health.probe`), when enabled. |
-| `lastReverifyAt` | string | — | Last reverify-request token honored from a `Snapshot`'s re-probe nudge (RFC3339); the loop guard that keeps each request a one-shot. |
+| `lastReverifyAt` | string | — | Last `reverify-requested-at` token honored (RFC3339): a `Snapshot`'s re-probe nudge on a `Ready` repository, or a user's retry of a terminally `Failed` one. The loop guard that keeps each request a one-shot. |
 | `observedGeneration` | integer | — | `metadata.generation` of the `spec` last reconciled; drives staleness detection. |
 | `parameters` | [object](#clusterrepository-statusparameters) | — | The kopia repository parameters actually observed at the last bootstrap. Compare against `spec.parameters` to see whether a declared value landed. |
 | `phase` | enum: Pending \| Initializing \| Ready \| Degraded \| Failed | — | Lifecycle phase of a repository. A freshly admitted CR starts in `Pending`. |

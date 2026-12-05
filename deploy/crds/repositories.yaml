@@ -4043,8 +4043,9 @@ spec:
                 type: object
               lastReverifyAt:
                 description: |-
-                  Last reverify-request token honored from a `Snapshot`'s re-probe nudge
-                  (RFC3339); the loop guard that keeps each request a one-shot.
+                  Last `reverify-requested-at` token honored (RFC3339): a `Snapshot`'s
+                  re-probe nudge on a `Ready` repository, or a user's retry of a terminally
+                  `Failed` one. The loop guard that keeps each request a one-shot.
                 nullable: true
                 type: string
               observedGeneration:

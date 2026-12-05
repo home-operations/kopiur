@@ -212,6 +212,7 @@ fn terminal_gate_reopens_when_credential_secret_changes() {
             recorded,
             current,
             false,
+            false,
         )
     };
     // Same Secret revision → gate HOLDS (quiet heartbeat, don't re-hit the backend).
@@ -229,6 +230,7 @@ fn terminal_gate_reopens_when_credential_secret_changes() {
         Some(5),
         Some("100"),
         "100",
+        false,
         false
     ));
     // A spec change (gen bumped) reopens regardless of the version match.
@@ -238,6 +240,7 @@ fn terminal_gate_reopens_when_credential_secret_changes() {
         Some(6),
         Some("100"),
         "100",
+        false,
         false
     ));
     // #435: a live valid `allow-reinitialize` ack is the THIRD opener. Nothing
@@ -250,6 +253,18 @@ fn terminal_gate_reopens_when_credential_secret_changes() {
         Some(5),
         Some("100"),
         "100",
+        true,
+        false
+    ));
+    // #830: a fresh reverify token on the terminal repository is the FOURTH
+    // opener — the human's retry for a failure no spec/credential edit changes.
+    assert!(!terminal_gate_holds(
+        Some(&RepositoryPhase::Failed),
+        Some(5),
+        Some(5),
+        Some("100"),
+        "100",
+        false,
         true
     ));
 }

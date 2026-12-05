@@ -268,10 +268,17 @@ pub fn credential_backfill_due(
 /// standing ack must be a complete no-op, never a nudge that re-opens the
 /// backend.
 ///
-/// Holds (skip the backend) only when ALL THREE are unchanged: terminal for this
-/// generation, the credential is byte-for-byte the same Secret revision, and no
-/// re-initialize was requested. Any difference (including a first failure that
-/// recorded no version) reopens it.
+/// A fourth opener, for the same reason (issue #830): a fresh
+/// `reverify-requested-at` token on the terminal repository
+/// ([`crate::catalog::ReverifyRequest::RetryTerminal`]) — the human's explicit
+/// "try again" for a failure that no spec or credential edit would change (a
+/// transient the classifier did not recognise). One-shot: the connect it reopens
+/// stamps `lastReverifyAt`, whichever way it ends.
+///
+/// Holds (skip the backend) only when ALL FOUR are unchanged: terminal for this
+/// generation, the credential is byte-for-byte the same Secret revision, and
+/// neither a re-initialize nor a retry was requested. Any difference (including a
+/// first failure that recorded no version) reopens it.
 pub fn terminal_gate_holds(
     phase: Option<&kopiur_api::RepositoryPhase>,
     observed_generation: Option<i64>,
@@ -279,8 +286,10 @@ pub fn terminal_gate_holds(
     recorded_version: Option<&str>,
     current_version: &str,
     reinit_requested: bool,
+    retry_requested: bool,
 ) -> bool {
     !reinit_requested
+        && !retry_requested
         && is_terminal_for_generation(phase, observed_generation, generation)
         && recorded_version == Some(current_version)
 }

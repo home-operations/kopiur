@@ -1,4 +1,5 @@
 use super::*;
+use kopiur_api::RepositoryPhase;
 
 #[test]
 fn refresh_due_gates_on_the_stamp() {
@@ -17,17 +18,127 @@ fn refresh_due_gates_on_the_stamp() {
 }
 
 #[test]
-fn reverify_due_honors_once_and_only_while_ready() {
+fn reverify_request_on_a_ready_repository_reprobes_once() {
+    let ready = Some(&RepositoryPhase::Ready);
     // No request → never.
-    assert!(!reverify_due(None, None, true));
+    assert_eq!(
+        reverify_request(None, None, ready, None),
+        ReverifyRequest::None
+    );
+    assert_eq!(
+        reverify_request(Some(""), None, ready, None),
+        ReverifyRequest::None
+    );
     // Fresh request, Ready, never honored → force the re-probe.
-    assert!(reverify_due(Some("t1"), None, true));
+    assert_eq!(
+        reverify_request(Some("t1"), None, ready, None),
+        ReverifyRequest::ReProbe
+    );
     // Already honored this exact token → no-op (the loop guard).
-    assert!(!reverify_due(Some("t1"), Some("t1"), true));
+    assert_eq!(
+        reverify_request(Some("t1"), Some("t1"), ready, None),
+        ReverifyRequest::None
+    );
     // A genuinely newer token re-fires.
-    assert!(reverify_due(Some("t2"), Some("t1"), true));
-    // Not Ready (already re-probing / Failed) → never force; the gate holds.
-    assert!(!reverify_due(Some("t2"), Some("t1"), false));
+    assert_eq!(
+        reverify_request(Some("t2"), Some("t1"), ready, None),
+        ReverifyRequest::ReProbe
+    );
+}
+
+#[test]
+fn issue_830_a_fresh_token_retries_a_terminally_failed_repository() {
+    // Exactly the reported shape: parked `Failed` (Stalled=True since 10:30) on an
+    // unrecognised transient; the user stamps the annotation at 10:45. Before the
+    // fix this was ignored, and only a spec edit (or the Job TTL) recovered it.
+    let failed = Some(&RepositoryPhase::Failed);
+    let since = Some("2026-12-04T10:30:00Z");
+    let req = reverify_request(Some("2026-12-04T10:45:00Z"), Some("t0"), failed, since);
+    assert_eq!(req, ReverifyRequest::RetryTerminal);
+    assert!(req.forces_run());
+    // One-shot: once the retry's launch stamps `lastReverifyAt`, the same token
+    // is inert — a repeat failure parks `Failed` again instead of looping.
+    let honored = Some("2026-12-04T10:45:00Z");
+    assert_eq!(
+        reverify_request(honored, honored, failed, since),
+        ReverifyRequest::None
+    );
+}
+
+#[test]
+fn a_token_older_than_the_terminal_failure_does_not_retry_it() {
+    // A nudge stamped while the repository was still Ready, never honored, must
+    // not fire a retry nobody asked for once the repository went terminal.
+    let failed = Some(&RepositoryPhase::Failed);
+    assert_eq!(
+        reverify_request(
+            Some("2026-12-04T10:00:00Z"),
+            None,
+            failed,
+            Some("2026-12-04T10:30:00Z")
+        ),
+        ReverifyRequest::None
+    );
+    // Same instant is not "after".
+    assert_eq!(
+        reverify_request(
+            Some("2026-12-04T10:30:00Z"),
+            None,
+            failed,
+            Some("2026-12-04T10:30:00Z")
+        ),
+        ReverifyRequest::None
+    );
+    // A hand-written non-timestamp token, or no recorded transition, counts as fresh.
+    assert_eq!(
+        reverify_request(Some("please"), None, failed, Some("2026-12-04T10:30:00Z")),
+        ReverifyRequest::RetryTerminal
+    );
+    assert_eq!(
+        reverify_request(Some("2026-12-04T10:00:00Z"), None, failed, None),
+        ReverifyRequest::RetryTerminal
+    );
+}
+
+#[test]
+fn reverify_never_bypasses_the_breaker_or_an_in_flight_bootstrap() {
+    for phase in [
+        RepositoryPhase::Degraded,
+        RepositoryPhase::Pending,
+        RepositoryPhase::Initializing,
+        RepositoryPhase::Unknown("Upgrading".into()),
+    ] {
+        let req = reverify_request(Some("2026-12-04T10:45:00Z"), None, Some(&phase), None);
+        assert_eq!(req, ReverifyRequest::None, "{phase:?}");
+        assert!(!req.forces_run());
+    }
+    assert_eq!(
+        reverify_request(Some("2026-12-04T10:45:00Z"), None, None, None),
+        ReverifyRequest::None
+    );
+}
+
+#[test]
+fn stalled_since_reads_the_stalled_true_transition() {
+    use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
+    let at: Time = Time("2026-12-04T10:30:00Z".parse().expect("timestamp parses"));
+    let cond = |type_: &str, status: &str| Condition {
+        type_: type_.into(),
+        status: status.into(),
+        last_transition_time: at.clone(),
+        message: String::new(),
+        reason: "Unknown".into(),
+        observed_generation: None,
+    };
+    assert_eq!(stalled_since(&[]), None);
+    assert_eq!(stalled_since(&[cond("Stalled", "False")]), None);
+    assert_eq!(stalled_since(&[cond("Ready", "False")]), None);
+    let since =
+        stalled_since(&[cond("Ready", "False"), cond("Stalled", "True")]).expect("stalled since");
+    assert!(
+        chrono::DateTime::parse_from_rfc3339(&since).is_ok(),
+        "must round-trip as RFC3339 for reverify_request: {since}"
+    );
 }
 
 #[test]
