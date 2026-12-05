@@ -163,15 +163,15 @@ fn full_kopia_source_emits_schedule() {
 #[test]
 fn full_kopia_source_accounts_for_unmappable_fork_knobs() {
     let t = full_kopia_source();
-    // Accounting: mover-pod actions / policyConfig / SA / labels / affinity
-    // are unmappable with reasons; cleanupCachePVC is merely ignored.
+    // Accounting: mover-pod actions / policyConfig / SA / labels are
+    // unmappable with reasons; cleanupCachePVC is merely ignored. (moverAffinity
+    // maps onto the policy's own `mover.affinity`, #832.)
     assert!(t.has_unmappable);
     for field in [
         "spec.kopia.actions.beforeSnapshot",
         "spec.kopia.policyConfig",
         "spec.kopia.moverServiceAccount",
         "spec.kopia.moverPodLabels",
-        "spec.kopia.moverAffinity",
     ] {
         assert!(
             matches!(

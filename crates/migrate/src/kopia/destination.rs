@@ -3,7 +3,8 @@
 use super::cache::{ForkCache, map_mover_cache};
 use super::identity::{FORK_DEFAULT_SOURCE_PATH, sanitize_hostname, sanitize_username};
 use crate::translate::{
-    CUSTOM_CA_REASON, TargetKnobs, Translation, map_from_policy, map_restore_target,
+    CUSTOM_CA_REASON, MoverPod, TargetKnobs, Translation, map_from_policy, map_mover_pod,
+    map_restore_target, note_mover_pod_labels, note_mover_service_account,
 };
 use crate::volsync_types::ReplicationDestinationSpec;
 
@@ -181,8 +182,26 @@ pub fn translate_destination(
             content_mb: kopia.content_cache_size_limit_mb,
         },
     );
+    let mut mover = serde_json::Map::new();
     if !cache.is_empty() {
-        restore_spec["mover"] = serde_json::json!({ "cache": serde_json::Value::Object(cache) });
+        mover.insert("cache".into(), serde_json::Value::Object(cache));
+    }
+    // VolSync `MoverConfig` on the destination → the Restore's own mover.
+    map_mover_pod(
+        &mut t,
+        "spec.kopia",
+        "Restore",
+        MoverPod {
+            resources: kopia.mover_resources.as_ref(),
+            security_context: kopia.mover_security_context.as_ref(),
+            affinity: kopia.mover_affinity.as_ref(),
+        },
+        &mut mover,
+    );
+    note_mover_service_account(&mut t, "spec.kopia", kopia.mover_service_account.is_some());
+    note_mover_pod_labels(&mut t, "spec.kopia", kopia.mover_pod_labels.is_some());
+    if !mover.is_empty() {
+        restore_spec["mover"] = serde_json::Value::Object(mover);
     }
     if kopia.cleanup_cache_pvc.is_some() {
         t.ignored(

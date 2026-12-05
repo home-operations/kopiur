@@ -88,26 +88,53 @@ pub(crate) fn map_retention(
     (!retention.is_empty()).then_some(serde_json::Value::Object(retention))
 }
 
-/// Carry `moverResources` / `moverSecurityContext` into the policy's mover.
+/// The VolSync `MoverConfig` pod knobs kopiur's per-recipe `mover` can carry.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct MoverPod<'a> {
+    /// `moverResources` → `mover.resources`.
+    pub resources: Option<&'a serde_json::Value>,
+    /// `moverSecurityContext` (pod-level) → `mover.podSecurityContext`.
+    pub security_context: Option<&'a serde_json::Value>,
+    /// `moverAffinity` → `mover.affinity` (a whole value, like VolSync's).
+    pub affinity: Option<&'a serde_json::Value>,
+}
+
+/// Carry `moverResources` / `moverSecurityContext` / `moverAffinity` into the
+/// translated `target` kind's (`SnapshotPolicy` or `Restore`) `spec.mover`.
 pub(crate) fn map_mover_pod(
     t: &mut Translation,
     prefix: &str,
-    resources: Option<&serde_json::Value>,
-    security_context: Option<&serde_json::Value>,
+    target: &str,
+    pod: MoverPod<'_>,
     mover: &mut serde_json::Map<String, serde_json::Value>,
 ) {
-    if let Some(resources) = resources {
-        mover.insert("resources".into(), resources.clone());
-        t.mapped(
-            &format!("{prefix}.moverResources"),
-            "SnapshotPolicy.spec.mover.resources",
-        );
+    for (field, key, value) in [
+        ("moverResources", "resources", pod.resources),
+        (
+            "moverSecurityContext",
+            "podSecurityContext",
+            pod.security_context,
+        ),
+        ("moverAffinity", "affinity", pod.affinity),
+    ] {
+        if let Some(value) = value {
+            mover.insert(key.into(), value.clone());
+            t.mapped(
+                &format!("{prefix}.{field}"),
+                &format!("{target}.spec.mover.{key}"),
+            );
+        }
     }
-    if let Some(sc) = security_context {
-        mover.insert("podSecurityContext".into(), sc.clone());
-        t.mapped(
-            &format!("{prefix}.moverSecurityContext"),
-            "SnapshotPolicy.spec.mover.podSecurityContext",
+}
+
+/// `moverPodLabels` has no per-recipe kopiur equivalent (`moverDefaults.podLabels`
+/// is repository-wide).
+pub(crate) fn note_mover_pod_labels(t: &mut Translation, prefix: &str, present: bool) {
+    if present {
+        t.unmappable(
+            &format!("{prefix}.moverPodLabels"),
+            "kopiur has no per-recipe mover pod labels; set them repository-wide on the \
+             Repository's spec.moverDefaults.podLabels",
         );
     }
 }

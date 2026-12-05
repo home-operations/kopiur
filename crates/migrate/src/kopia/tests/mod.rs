@@ -7,6 +7,7 @@ use crate::volsync_types::{MoverVolume, ReplicationDestinationSpec, ReplicationS
 
 mod backend_parsing;
 mod identity_parity;
+mod mover_placement;
 mod translate_destination;
 mod translate_source;
 

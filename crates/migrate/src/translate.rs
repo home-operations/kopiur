@@ -204,8 +204,12 @@ pub fn translate_source(
     map_mover_pod(
         &mut t,
         P,
-        restic.mover_resources.as_ref(),
-        restic.mover_security_context.as_ref(),
+        "SnapshotPolicy",
+        MoverPod {
+            resources: restic.mover_resources.as_ref(),
+            security_context: restic.mover_security_context.as_ref(),
+            affinity: restic.mover_affinity.as_ref(),
+        },
         &mut mover,
     );
     if !mover.is_empty() {
@@ -227,6 +231,7 @@ pub fn translate_source(
         );
     }
     note_mover_service_account(&mut t, P, restic.mover_service_account.is_some());
+    note_mover_pod_labels(&mut t, P, restic.mover_pod_labels.is_some());
     note_shared_unmappables(
         &mut t,
         P,
@@ -302,6 +307,22 @@ pub fn translate_destination(
         );
     }
 
+    // VolSync `MoverConfig` on the destination → the Restore's own mover.
+    let mut mover = serde_json::Map::new();
+    map_mover_pod(
+        &mut t,
+        P,
+        "Restore",
+        MoverPod {
+            resources: restic.mover_resources.as_ref(),
+            security_context: restic.mover_security_context.as_ref(),
+            affinity: restic.mover_affinity.as_ref(),
+        },
+        &mut mover,
+    );
+    note_mover_service_account(&mut t, P, restic.mover_service_account.is_some());
+    note_mover_pod_labels(&mut t, P, restic.mover_pod_labels.is_some());
+
     let mut restore_spec = serde_json::json!({
         "source": source,
         "target": target,
@@ -309,6 +330,9 @@ pub fn translate_destination(
     });
     if let Some(options) = options {
         restore_spec["options"] = options;
+    }
+    if !mover.is_empty() {
+        restore_spec["mover"] = serde_json::Value::Object(mover);
     }
     t.objects.push(serde_json::json!({
         "apiVersion": kopiur_api::consts::API_VERSION,

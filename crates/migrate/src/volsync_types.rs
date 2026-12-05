@@ -199,6 +199,12 @@ pub struct ResticSourceSpec {
     /// Custom ServiceAccount for the mover.
     #[serde(default)]
     pub mover_service_account: Option<String>,
+    /// Extra labels on the mover pod.
+    #[serde(default)]
+    pub mover_pod_labels: Option<serde_json::Value>,
+    /// Mover pod affinity.
+    #[serde(default)]
+    pub mover_affinity: Option<serde_json::Value>,
     /// Unlock token (restic repo lock removal).
     #[serde(default)]
     pub unlock: Option<String>,
@@ -239,6 +245,21 @@ pub struct ResticDestinationSpec {
     /// `options.enableFileDeletion`).
     #[serde(default)]
     pub enable_file_deletion: Option<bool>,
+    /// VolSync `MoverConfig`: mover pod resources.
+    #[serde(default)]
+    pub mover_resources: Option<serde_json::Value>,
+    /// VolSync `MoverConfig`: mover pod-level security context.
+    #[serde(default)]
+    pub mover_security_context: Option<serde_json::Value>,
+    /// VolSync `MoverConfig`: custom ServiceAccount for the mover.
+    #[serde(default)]
+    pub mover_service_account: Option<String>,
+    /// VolSync `MoverConfig`: extra labels on the mover pod.
+    #[serde(default)]
+    pub mover_pod_labels: Option<serde_json::Value>,
+    /// VolSync `MoverConfig`: mover pod affinity.
+    #[serde(default)]
+    pub mover_affinity: Option<serde_json::Value>,
 }
 
 /// restic `forget` retention counts.
