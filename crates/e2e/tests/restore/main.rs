@@ -40,6 +40,7 @@ mod mover_security;
 mod parking;
 mod partial;
 mod recorded_identity;
+mod unbound_placement;
 mod wait_window;
 
 /// Wait until the restore mover `Job` named `name` exists, returning it. The Job is

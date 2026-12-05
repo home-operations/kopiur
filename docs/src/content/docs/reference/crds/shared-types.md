@@ -100,7 +100,7 @@ Controls how a mover co-locates with the node its `ReadWriteOnce` (RWO) source o
 The `mode` is one of:
 
 - **`Auto`**, the default, pins the mover to the attached node when Kopiur can discover it, and otherwise schedules freely. `ReadWriteMany` and `ReadOnlyMany` volumes are never pinned. This fixes the Multi-Attach error with no configuration.
-- **`Required`** behaves like `Auto`, but **fails** the run with an actionable error when an RWO PVC's node cannot be determined.
+- **`Required`** behaves like `Auto`, but **fails** the run with an actionable error when an RWO PVC's node cannot be determined. An unbound claim no pod holds is the exception: it has no volume to Multi-Attach, so the mover schedules by its placement and the volume is provisioned where it lands.
 - **`Disabled`** never computes a node pin. The mover uses only the explicit `nodeSelector`, `affinity` and `tolerations`.
 
 ## MoverSpec
@@ -114,7 +114,10 @@ Per-recipe mover overrides, set on a recipe's `mover` field. Each field overlays
 - **`privilegedMode`** is opt-in and gated per namespace. It never changes the UID; for a root mover (`runAsUser: 0`) it adds the capabilities the operation needs, which lets a restore preserve UID and GID.
 - **`inheritSecurityContextFrom`** is described below.
 - **`ttlSecondsAfterFinished`** overrides the Job TTL for this recipe.
-- **`nodeSelector`**, **`tolerations`** and **`affinity`** set pod scheduling for this recipe's movers. Unlike the fields above, each **replaces** the repository's value as a whole rather than merging into it, so a recipe says exactly where its mover goes. One you leave out keeps the repository's value. [`sourceColocation`](#sourcecolocation) still applies on top: an RWO volume's node pin is added to your affinity, and the holder pod's tolerations to yours.
+- **`nodeSelector`**, **`tolerations`** and **`affinity`** set pod scheduling for this recipe's movers. Unlike the fields above, each **replaces** the repository's value as a whole rather than merging into it, so a recipe says exactly where its mover goes. One you leave out keeps the repository's value. [`sourceColocation`](#sourcecolocation) still applies on top: an RWO volume's node pin is added to your affinity, and the holder pod's tolerations to yours. Where a recipe's placement lands:
+  - on a `SnapshotPolicy`, it places the policy's backup movers **and** its [verification](/backups/#verification--prove-the-snapshots-are-restorable) pods;
+  - on a `Snapshot`, it places that run's backup mover only. The Jobs that later pin or delete its kopia snapshot are batched per repository, so they follow `moverDefaults` alone;
+  - under `execution.mode: Central` the mover is a pod in the operator namespace, so a recipe's `tolerations` are **refused** (the run stops with an actionable message) rather than letting a namespace widen where that pod may run. `nodeSelector` and `affinity` only narrow placement and still apply; set tolerations on the `ClusterRepository`'s `moverDefaults` instead.
 
 A pod-level `runAsUser: 0` or `runAsNonRoot: false` counts as privileged, exactly like the container-level setting.
 

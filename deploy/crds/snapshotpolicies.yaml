@@ -473,7 +473,11 @@ spec:
                     type: array
                 type: object
               mover:
-                description: Per-recipe mover overrides (resources, cache, security context).
+                description: |-
+                  Per-recipe mover overrides (resources, cache, security context, placement).
+                  Placement (`nodeSelector`/`tolerations`/`affinity`) applies to this
+                  policy's backup movers AND its verification pods; under
+                  `execution.mode: Central` recipe `tolerations` are refused.
                 nullable: true
                 properties:
                   affinity:

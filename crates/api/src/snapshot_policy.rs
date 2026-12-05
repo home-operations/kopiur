@@ -122,7 +122,10 @@ pub struct SnapshotPolicySpec {
     /// Pre/post snapshot hooks that run in the workload, not the mover.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hooks: Option<Hooks>,
-    /// Per-recipe mover overrides (resources, cache, security context).
+    /// Per-recipe mover overrides (resources, cache, security context, placement).
+    /// Placement (`nodeSelector`/`tolerations`/`affinity`) applies to this
+    /// policy's backup movers AND its verification pods; under
+    /// `execution.mode: Central` recipe `tolerations` are refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mover: Option<MoverSpec>,
     /// Opt-in credential-Secret projection into each backup mover's namespace (default off).

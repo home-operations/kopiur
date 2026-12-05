@@ -10373,7 +10373,11 @@ spec:
                     type: array
                 type: object
               mover:
-                description: Per-recipe mover overrides (resources, cache, security context).
+                description: |-
+                  Per-recipe mover overrides (resources, cache, security context, placement).
+                  Placement (`nodeSelector`/`tolerations`/`affinity`) applies to this
+                  policy's backup movers AND its verification pods; under
+                  `execution.mode: Central` recipe `tolerations` are refused.
                 nullable: true
                 properties:
                   affinity:
@@ -12526,6 +12530,12 @@ spec:
                   An elevated mover assembled here is gated by the namespace's
                   `privileged-movers` opt-in just like a policy-level one — the gate runs on
                   the merged result.
+                  
+                  Placement (`nodeSelector`/`tolerations`/`affinity`) here places THIS
+                  run's backup mover only. The Jobs that later pin or delete this
+                  Snapshot's kopia snapshot are batched per repository and follow the
+                  repository's `moverDefaults` alone. Under `execution.mode: Central` recipe
+                  `tolerations` are refused (the mover is an operator-namespace pod).
                 nullable: true
                 properties:
                   affinity:
