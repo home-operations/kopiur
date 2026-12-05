@@ -44,6 +44,9 @@ fn full_mover(tag: i64) -> MoverSpec {
             },
         )),
         ttl_seconds_after_finished: Some(tag * 100),
+        node_selector: Some(placement::selector(tag)),
+        tolerations: Some(placement::tolerations(tag)),
+        affinity: Some(placement::affinity(tag)),
     }
 }
 
@@ -94,6 +97,9 @@ fn merge_over_lets_the_higher_layer_win_every_field() {
     // whole-value knobs: the over layer replaces.
     assert_eq!(merged.privileged_mode, Some(false));
     assert_eq!(merged.ttl_seconds_after_finished, Some(200));
+    assert_eq!(merged.node_selector, Some(placement::selector(2)));
+    assert_eq!(merged.tolerations, Some(placement::tolerations(2)));
+    assert_eq!(merged.affinity, Some(placement::affinity(2)));
     match merged.inherit_security_context_from.as_ref() {
         Some(InheritSecurityContextFrom::WorkloadSelector(p)) => assert_eq!(
             p.pod_selector
@@ -160,6 +166,9 @@ fn merge_over_falls_through_to_the_base_per_field() {
     assert_eq!(merged.privileged_mode, Some(true));
     assert_eq!(merged.ttl_seconds_after_finished, Some(100));
     assert!(merged.inherit_security_context_from.is_some());
+    assert_eq!(merged.node_selector, Some(placement::selector(1)));
+    assert_eq!(merged.tolerations, Some(placement::tolerations(1)));
+    assert_eq!(merged.affinity, Some(placement::affinity(1)));
 }
 
 #[test]
@@ -269,7 +278,7 @@ fn merge_over_covers_every_mover_spec_field() {
     // CHANGE DETECTOR (two ways) for `MoverSpec::merge_over`.
     //
     // 1. Compile-time: this destructuring has no `..` rest pattern, so adding an
-    //    eighth field to `MoverSpec` fails to build here until someone looks at
+    //    new field to `MoverSpec` fails to build here until someone looks at
     //    `merge_over` and decides how the new field layers.
     let MoverSpec {
         resources,
@@ -279,6 +288,9 @@ fn merge_over_covers_every_mover_spec_field() {
         privileged_mode,
         inherit_security_context_from,
         ttl_seconds_after_finished,
+        node_selector,
+        tolerations,
+        affinity,
     } = full_mover(1);
     let named = [
         resources.is_some(),
@@ -288,6 +300,9 @@ fn merge_over_covers_every_mover_spec_field() {
         privileged_mode.is_some(),
         inherit_security_context_from.is_some(),
         ttl_seconds_after_finished.is_some(),
+        node_selector.is_some(),
+        tolerations.is_some(),
+        affinity.is_some(),
     ];
     assert!(
         named.iter().all(|set| *set),

@@ -105,7 +105,7 @@ The `mode` is one of:
 
 ## MoverSpec
 
-Per-recipe mover overrides, set on a recipe's `mover` field. Each field overlays the repository's [MoverDefaults](#moverdefaults) one field at a time: the recipe wins, the repository default fills the gaps, and the hardened base sits underneath.
+Per-recipe mover overrides, set on a recipe's `mover` field. Each field overlays the repository's [MoverDefaults](#moverdefaults) one field at a time (placement as a whole value, see below): the recipe wins, the repository default fills the gaps, and the hardened base sits underneath.
 
 - **`resources`** sets resource requests and limits for the mover container.
 - **`cache`** overrides the repository's [CacheDefaults](#cachedefaults).
@@ -114,6 +114,7 @@ Per-recipe mover overrides, set on a recipe's `mover` field. Each field overlays
 - **`privilegedMode`** is opt-in and gated per namespace. It never changes the UID; for a root mover (`runAsUser: 0`) it adds the capabilities the operation needs, which lets a restore preserve UID and GID.
 - **`inheritSecurityContextFrom`** is described below.
 - **`ttlSecondsAfterFinished`** overrides the Job TTL for this recipe.
+- **`nodeSelector`**, **`tolerations`** and **`affinity`** set pod scheduling for this recipe's movers. Unlike the fields above, each **replaces** the repository's value as a whole rather than merging into it, so a recipe says exactly where its mover goes. One you leave out keeps the repository's value. [`sourceColocation`](#sourcecolocation) still applies on top: an RWO volume's node pin is added to your affinity, and the holder pod's tolerations to yours.
 
 A pod-level `runAsUser: 0` or `runAsNonRoot: false` counts as privileged, exactly like the container-level setting.
 
