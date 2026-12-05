@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.11.4](https://github.com/home-operations/kopiur/compare/0.11.3...0.11.4) (2026-12-05)
+
+
+### Bug Fixes
+
+* **ops:** warn when a maintenance run's target search was namespace-only ([#820](https://github.com/home-operations/kopiur/issues/820)) ([160a962](https://github.com/home-operations/kopiur/commit/160a962fbc98b098a5c66d1143441e956045ab58))
+
+
+### Miscellaneous Chores
+
+* **github-action:** update action jdx/packslip (v1.11.5 → v1.11.6) ([#826](https://github.com/home-operations/kopiur/issues/826)) ([a7e9d66](https://github.com/home-operations/kopiur/commit/a7e9d66506e7e0f1bba88074260bdea1d8fbd436))
+* **github-action:** update github-actions ([#836](https://github.com/home-operations/kopiur/issues/836)) ([55ddf5c](https://github.com/home-operations/kopiur/commit/55ddf5cad707ed06b1d5cf49c9e7af6ef94441d0))
+* **mise:** update tool helm-docs (1.14.2 → 1.15.0) ([#827](https://github.com/home-operations/kopiur/issues/827)) ([b5da1e4](https://github.com/home-operations/kopiur/commit/b5da1e4ff43dddbea5447cde7de25927b6a27f7c))
+* **mise:** update tool helm-docs (1.15.0 → 1.15.1) ([#834](https://github.com/home-operations/kopiur/issues/834)) ([0361389](https://github.com/home-operations/kopiur/commit/0361389bc138ef25b18b5a72f78a5e4cbb7bc7ed))
+* **mise:** update tool node (26.13.1 → v26.14.0) ([#824](https://github.com/home-operations/kopiur/issues/824)) ([77d02bd](https://github.com/home-operations/kopiur/commit/77d02bda97d27c1478de1d177856a2d85c2451e4))
+* **mise:** update tool pnpm (12.23.0 → 12.25.0) ([#814](https://github.com/home-operations/kopiur/issues/814)) ([dd80309](https://github.com/home-operations/kopiur/commit/dd803094f04dfd4a89a77e8f447188261ef9921c))
+* **mise:** update tool pnpm (12.25.0 → 12.25.1) ([#823](https://github.com/home-operations/kopiur/issues/823)) ([8f6bb1e](https://github.com/home-operations/kopiur/commit/8f6bb1ecfb3da0eb951902c5c3c8a760ca3b4688))
+* **mise:** update tool pnpm (12.25.1 → 12.26.0) ([#837](https://github.com/home-operations/kopiur/issues/837)) ([ac4803f](https://github.com/home-operations/kopiur/commit/ac4803f6ccf805de1cf4a7cd2bb593696a13ab76))
+* **npm:** update dependency lucide-react (1.86.0 → 1.87.0) ([#828](https://github.com/home-operations/kopiur/issues/828)) ([cb1ac3b](https://github.com/home-operations/kopiur/commit/cb1ac3b99ad7d4340fba5d709e3eb06508eb528d))
+* **npm:** update web ui dependencies ([#811](https://github.com/home-operations/kopiur/issues/811)) ([395665e](https://github.com/home-operations/kopiur/commit/395665e5a48f1d807af829e82fa908db4b649e82))
+* **npm:** update web ui dependencies ([#825](https://github.com/home-operations/kopiur/issues/825)) ([469ef07](https://github.com/home-operations/kopiur/commit/469ef07a59647c0b508105548556cead2cad6bd4))
+* **rust:** update crate rcgen (0.14.10 → 0.14.11) ([#835](https://github.com/home-operations/kopiur/issues/835)) ([dd6bc5e](https://github.com/home-operations/kopiur/commit/dd6bc5e694381e4ba1ff233d878846683edf08a4))
+
 ## [0.11.3](https://github.com/home-operations/kopiur/compare/0.11.2...0.11.3) (2026-12-02)
 
 
