@@ -26,4 +26,5 @@ use kopiur_e2e::{
 mod access_and_credentials;
 mod continue_empty;
 mod populator;
+mod reverify_retry;
 mod status_and_parameters;

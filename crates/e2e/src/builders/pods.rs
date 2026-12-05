@@ -105,6 +105,50 @@ pub enum SeedStep<'a> {
         /// kopia snapshot manifest ids to delete.
         ids: &'a [String],
     },
+    /// Change a MinIO user's access with `mc admin` — an out-of-band backend
+    /// change no Kubernetes object sees (issue #830: a backend fault the
+    /// operator must recover from without any spec or Secret edit).
+    MinioUser {
+        /// The MinIO user (the S3 access key).
+        user: &'a str,
+        /// What to do to it.
+        op: MinioUserOp<'a>,
+    },
+}
+
+/// A [`SeedStep::MinioUser`] operation.
+#[derive(Debug, Clone, Copy)]
+pub enum MinioUserOp<'a> {
+    /// Create (or reset) the user with this secret key and grant it `readwrite`.
+    Create {
+        /// The S3 secret key.
+        secret: &'a str,
+    },
+    /// Detach `readwrite`: every S3 request now answers `Access Denied`.
+    Revoke,
+    /// Re-attach `readwrite`: the backend works again.
+    Grant,
+}
+
+/// The `mc` script for one [`SeedStep::MinioUser`] step.
+pub fn minio_user_script(user: &str, op: MinioUserOp<'_>) -> String {
+    let alias = format!(
+        "mc alias set local http://{} {} {}",
+        consts::MINIO_ENDPOINT,
+        consts::MINIO_USER,
+        consts::MINIO_PASS
+    );
+    // `attach` fails when the policy is already attached; that is the goal state.
+    let grant = format!("(mc admin policy attach local readwrite --user {user} || true)");
+    match op {
+        MinioUserOp::Create { secret } => {
+            format!("{alias} && mc admin user add local {user} {secret} && {grant}")
+        }
+        MinioUserOp::Revoke => {
+            format!("{alias} && mc admin policy detach local readwrite --user {user}")
+        }
+        MinioUserOp::Grant => format!("{alias} && {grant}"),
+    }
 }
 
 /// A one-shot Pod (`restartPolicy: Never`) that drives RAW kopia against the
@@ -223,6 +267,12 @@ pub fn foreign_kopia_pod(ns: &str, name: &str, steps: &[SeedStep<'_>]) -> Pod {
                     "volumeMounts": kopia_mounts.clone(),
                 })
             }
+            SeedStep::MinioUser { user, op } => json!({
+                "name": format!("step-{i}-minio-user"),
+                "image": consts::MC_IMAGE,
+                "imagePullPolicy": "IfNotPresent",
+                "command": ["/bin/sh", "-c", minio_user_script(user, *op)],
+            }),
             SeedStep::ClaimMaintenance => json!({
                 "name": format!("step-{i}-claim-maint"),
                 "image": consts::MOVER_IMAGE,
