@@ -6,9 +6,13 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 use kube::runtime::controller::Action;
 use kube::{Api, Resource, ResourceExt};
 
+use kopiur_api::snapshot::{PostHookDecision, PostHookPlan, post_hook_decision};
 use kopiur_api::{Snapshot, SnapshotPolicy};
 
-use crate::consts::{FIX_HOOK_ACTION, HOOKS_SUCCEEDED_CONDITION};
+use crate::consts::{
+    CHECK_QUIESCED_WORKLOAD_ACTION, FIX_HOOK_ACTION, HOOKS_SUCCEEDED_CONDITION,
+    POST_HOOKS_ABANDONED_REASON,
+};
 use crate::context::Context;
 use crate::error::Result;
 use crate::io;
@@ -25,6 +29,7 @@ pub(super) async fn run_pre_hooks_once(
     owner: &OwnerReference,
 ) -> Result<Option<Action>> {
     let (ctx, backup, api, namespace, name) = pass.parts();
+    arm_post_hooks_once(backup, api, name, config).await?;
     let hook_spec = config.spec.hooks.clone().unwrap_or_default();
     let pre_done = backup
         .status
@@ -73,11 +78,45 @@ pub(super) async fn run_pre_hooks_once(
     }
 }
 
-/// Fetch the Snapshot's recipe and run its `afterSnapshot` hooks exactly once,
-/// gated by `status.hooks.postCompletedAt`. The stamp is written AFTER the run
-/// **whatever the outcome** — the hooks executed, and their side effects
-/// (resume, notify) must not repeat on the next requeue. Returns the aborting
-/// failure (and the policy name, for the message), if any.
+/// Pin the run's [`PostHookPlan`] (#829) — whether it owes the policy's
+/// `afterSnapshot` hooks — exactly once, at the launch commit point and BEFORE
+/// any `beforeSnapshot` hook runs. From here on the end-of-run gate reads this
+/// pin instead of the live policy's shape, so a policy that gains hooks later
+/// never fires them for this run (and an older terminal Snapshot, which never
+/// reached this point with hooks, is never armed retroactively).
+///
+/// Stamped before the pre-hooks so a pre-hook failure — which ends the run
+/// `Failed` — still owes the paired resume.
+pub(super) async fn arm_post_hooks_once(
+    backup: &Snapshot,
+    api: &Api<Snapshot>,
+    name: &str,
+    config: &SnapshotPolicy,
+) -> Result<()> {
+    let pinned = backup
+        .status
+        .as_ref()
+        .and_then(|s| s.hooks.as_ref())
+        .and_then(|h| h.post_plan);
+    if pinned.is_some() {
+        return Ok(());
+    }
+    let plan = PostHookPlan::for_hooks(config.spec.hooks.as_ref());
+    io::patch_status(
+        api,
+        name,
+        serde_json::json!({ "hooks": { "postPlan": plan } }),
+    )
+    .await
+}
+
+/// Run the policy's `afterSnapshot` hooks exactly once — and only for a run
+/// that owes them ([`post_hook_decision`], #829): the run pinned
+/// [`PostHookPlan::Armed`] at launch, and `status.hooks.postCompletedAt` is not
+/// yet stamped. The stamp is written AFTER the run **whatever the outcome** —
+/// the hooks executed, and their side effects (resume, notify) must not repeat
+/// on the next requeue. Returns the aborting failure (and the policy name, for
+/// the message), if any.
 pub(super) async fn run_post_hooks_once(
     backup: &Snapshot,
     ctx: &Context,
@@ -85,32 +124,40 @@ pub(super) async fn run_post_hooks_once(
     namespace: &str,
     name: &str,
 ) -> Result<Option<(crate::hooks::HookFailure, String)>> {
-    if backup
-        .status
-        .as_ref()
-        .and_then(|s| s.hooks.as_ref())
-        .and_then(|h| h.post_completed_at.as_ref())
-        .is_some()
-    {
-        return Ok(None);
+    let status = backup.status.as_ref().and_then(|s| s.hooks.as_ref());
+    match post_hook_decision(status) {
+        PostHookDecision::Done | PostHookDecision::NotOwed => return Ok(None),
+        PostHookDecision::Run => {}
     }
     let Some(policy_ref) = backup.spec.policy_ref.as_ref() else {
-        // Discovered snapshots have no recipe (and never reach this path).
+        // Discovered snapshots have no recipe (and never arm, so never reach here).
         return Ok(None);
     };
     let cfg_ns = policy_ref.namespace.as_deref().unwrap_or(namespace);
     let cfg_api: Api<SnapshotPolicy> = Api::namespaced(ctx.client.clone(), cfg_ns);
-    let Some(config) = cfg_api.get_opt(&policy_ref.name).await? else {
-        // The recipe is gone (namespace teardown, manual delete) — nothing to run.
-        tracing::warn!(
-            backup = %name,
-            policy = %policy_ref.name,
-            "skipping afterSnapshot hooks: the SnapshotPolicy no longer exists"
-        );
-        return Ok(None);
-    };
-    let hooks = config.spec.hooks.clone().unwrap_or_default();
-    if hooks.after_snapshot.is_empty() {
+    let config = cfg_api.get_opt(&policy_ref.name).await?;
+    let after = config
+        .as_ref()
+        .and_then(|c| c.spec.hooks.as_ref())
+        .map(|h| h.after_snapshot.as_slice())
+        .unwrap_or_default();
+    if after.is_empty() {
+        // Armed at launch, but the hooks were removed from the policy (or the
+        // policy deleted) mid-run. Nothing is left to run — but the run's
+        // beforeSnapshot hooks may have quiesced the workload expecting a
+        // resume, so say so loudly once, and close the gate so a hook re-added
+        // later cannot fire for this long-finished run.
+        let msg = abandoned_post_hooks_message(&policy_ref.name, config.is_some());
+        tracing::warn!(backup = %name, policy = %policy_ref.name, %msg);
+        io::publish_warning_event(
+            ctx,
+            backup,
+            POST_HOOKS_ABANDONED_REASON,
+            CHECK_QUIESCED_WORKLOAD_ACTION,
+            &msg,
+        )
+        .await;
+        stamp_post_completed(api, name).await?;
         return Ok(None);
     }
     let owner = io::owner_ref_for(backup, "Snapshot")?;
@@ -119,10 +166,16 @@ pub(super) async fn run_post_hooks_once(
         namespace,
         &owner,
         name,
-        &hooks.after_snapshot,
+        after,
         crate::hooks::HookPhase::After,
     )
     .await?;
+    stamp_post_completed(api, name).await?;
+    Ok(failure.map(|f| (f, policy_ref.name.clone())))
+}
+
+/// Close the `afterSnapshot` gate for good.
+async fn stamp_post_completed(api: &Api<Snapshot>, name: &str) -> Result<()> {
     io::patch_status(
         api,
         name,
@@ -130,8 +183,22 @@ pub(super) async fn run_post_hooks_once(
             "hooks": { "postCompletedAt": chrono::Utc::now().to_rfc3339() }
         }),
     )
-    .await?;
-    Ok(failure.map(|f| (f, config.name_any())))
+    .await
+}
+
+/// The Warning message for an armed run whose `afterSnapshot` hooks vanished
+/// mid-run (what happened / why it matters / what to check).
+pub(super) fn abandoned_post_hooks_message(policy: &str, policy_exists: bool) -> String {
+    let what = if policy_exists {
+        format!("SnapshotPolicy {policy} no longer has afterSnapshot hooks")
+    } else {
+        format!("SnapshotPolicy {policy} no longer exists")
+    };
+    format!(
+        "this run launched with afterSnapshot hooks, but {what}, so none ran; \
+         if the policy's beforeSnapshot hooks quiesced or scaled down a workload \
+         for this run, resume it by hand"
+    )
 }
 
 /// Surface an aborting hook failure on the Snapshot: `HooksSucceeded=False` with

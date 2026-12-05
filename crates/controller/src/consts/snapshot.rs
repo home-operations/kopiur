@@ -213,6 +213,12 @@ pub const RESTORE_SECURITY_CONTEXT_COMPATIBLE_CONDITION: &str = "RestoreSecurity
 pub const HOOKS_SUCCEEDED_CONDITION: &str = "HooksSucceeded";
 /// Event `action` (remediation hint) for an aborting hook failure.
 pub const FIX_HOOK_ACTION: &str = "FixHookOrSetContinueOnFailure";
+/// Event reason (#829): a run launched with `afterSnapshot` hooks ended after
+/// the policy lost them (edited or deleted mid-run), so none ran.
+pub const POST_HOOKS_ABANDONED_REASON: &str = "PostHooksAbandoned";
+/// Event `action` for [`POST_HOOKS_ABANDONED_REASON`]: the run's
+/// `beforeSnapshot` hooks may have left a workload quiesced.
+pub const CHECK_QUIESCED_WORKLOAD_ACTION: &str = "CheckForQuiescedWorkload";
 
 /// `SnapshotPolicy` warn-only condition: the deep-verify scratch `storageClassName`
 /// (set on `verification.deep` or inherited from `moverDefaults.scratch`) is a silent

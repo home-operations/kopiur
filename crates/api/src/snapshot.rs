@@ -132,12 +132,14 @@ pub struct SnapshotSpec {
     pub mover: Option<MoverSpec>,
 }
 
+mod hook_plan;
 mod phase;
 mod provenance;
 mod resolve;
 mod source;
 mod status;
 
+pub use hook_plan::{PostHookDecision, PostHookPlan, post_hook_decision};
 pub use phase::SnapshotPhase;
 pub use provenance::{Origin, PrunedBy};
 pub use resolve::{effective_backup_mover, effective_repository_ref, repository_ref_for};

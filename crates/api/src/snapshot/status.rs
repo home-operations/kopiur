@@ -153,10 +153,21 @@ pub struct StagedSources {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HookExecutionStatus {
+    /// Whether this run owes the policy's `afterSnapshot` hooks, pinned once at
+    /// launch before any `beforeSnapshot` hook runs (#829): `Armed` when the policy
+    /// had `afterSnapshot` hooks then, `NotArmed` when it did not. A policy that
+    /// gains hooks after launch therefore never fires them for this run. Absent on
+    /// a Snapshot that never launched, or one created by an older controller
+    /// (see [`crate::snapshot::post_hook_decision`] for how those are treated).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_plan: Option<crate::snapshot::PostHookPlan>,
     /// When the `beforeSnapshot` list completed (RFC3339); absent until it has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_completed_at: Option<String>,
     /// When the `afterSnapshot` list completed (RFC3339); absent until it has.
+    /// Also stamped when an `Armed` run ends and its policy no longer has any
+    /// `afterSnapshot` hooks (or is gone): there is nothing left to run, and the
+    /// stamp keeps a later re-added hook from firing for this finished run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_completed_at: Option<String>,
 }
