@@ -55,6 +55,7 @@ mod plan_deletion_intents;
 mod plan_deletion_table;
 mod plan_prune;
 mod pool_gate;
+mod post_hook_gate;
 mod production_sources;
 mod recorded_meta_tests;
 mod repository_shaped_failure_gate;

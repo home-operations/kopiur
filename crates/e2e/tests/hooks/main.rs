@@ -35,6 +35,7 @@ use kopiur_e2e::{
 };
 
 mod http_hooks;
+mod post_hook_arming;
 mod pre_hooks;
 
 const SUBPATH: &str = "hooks";

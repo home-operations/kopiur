@@ -955,11 +955,28 @@ spec:
                 nullable: true
                 properties:
                   postCompletedAt:
-                    description: When the `afterSnapshot` list completed (RFC3339); absent until it has.
+                    description: |-
+                      When the `afterSnapshot` list completed (RFC3339); absent until it has.
+                      Also stamped when an `Armed` run ends and its policy no longer has any
+                      `afterSnapshot` hooks (or is gone): there is nothing left to run, and the
+                      stamp keeps a later re-added hook from firing for this finished run.
+                    nullable: true
+                    type: string
+                  postPlan:
+                    description: |-
+                      The run's launch-time commitment to `afterSnapshot` hooks, pinned in
+                      `status.hooks.postPlan` before the first `beforeSnapshot` hook runs.
+                    enum:
+                    - Armed
+                    - NotArmed
                     nullable: true
                     type: string
                   preCompletedAt:
-                    description: When the `beforeSnapshot` list completed (RFC3339); absent until it has.
+                    description: |-
+                      When the `beforeSnapshot` list completed (RFC3339); absent until it has.
+                      Stamped at launch, together with `postPlan`, when the policy had no
+                      `beforeSnapshot` hooks then: the gate closes so a hook added while the run
+                      waits (for example on CSI staging) cannot run without its paired resume.
                     nullable: true
                     type: string
                 type: object

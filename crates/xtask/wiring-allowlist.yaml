@@ -135,6 +135,13 @@ allow:
     reason: >-
       Consumed by kopiur_api::snapshot_policy::effective_on_policy_delete,
       called from controller/src/snapshot_policy/cascade.rs.
+  - path: Snapshot.status.hooks.postCompletedAt
+    reason: >-
+      Consumed by kopiur_api::snapshot::post_hook_decision (#829), the one place
+      the afterSnapshot gate is decided (it also reads the launch-time postPlan
+      pin); called from controller/src/snapshot/hooks.rs::run_post_hooks_once,
+      which writes the stamp. Kept in the API crate so the whole decision table
+      is unit-tested without a kube client.
   - path: SnapshotPolicy.spec.groupBy
     reason: >-
       Consumed by kopiur_api::expand::expand_sources, which decides whether an
