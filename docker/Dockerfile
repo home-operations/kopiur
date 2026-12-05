@@ -27,8 +27,16 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 # Build only the requested binary, release profile, locked deps.
+# `touch` the copied workspace sources first. The target cache mount is shared
+# by EVERY build on this host (every checkout, every git worktree), and cargo
+# decides freshness by mtime: a tree whose edits predate another tree's last
+# build would otherwise be judged "fresh" and ship THAT tree's binary, silently
+# (a local e2e run once tested the wrong controller this way). Bumping the
+# mtimes always rebuilds the workspace crates from exactly the sources in this
+# image; registry dependencies are fingerprinted by version, so they stay cached.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=cargo-registry-${TARGETARCH},sharing=locked \
     --mount=type=cache,target=/src/target,id=cargo-target-${BIN}-${TARGETARCH},sharing=locked \
+    find crates -type f -exec touch {} + && \
     cargo build --release --locked --bin "${BIN}" && \
     cp "target/release/${BIN}" "/${BIN}"
 
