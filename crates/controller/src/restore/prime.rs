@@ -3,9 +3,7 @@
 
 use super::*;
 
-/// The selected-node annotation a late-binding (`WaitForFirstConsumer`) PVC carries
-/// once the scheduler picks a node for its first consuming pod.
-pub(super) const SELECTED_NODE_ANNOTATION: &str = "volume.kubernetes.io/selected-node";
+pub(super) use crate::io::SELECTED_NODE_ANNOTATION;
 /// Annotation kopiur stamps on a prime PV while it is temporarily forced to `Retain`
 /// during the rebind — carries the PV's ORIGINAL reclaim policy so
 /// [`finalize_populator`] can restore it once the consumer binds.

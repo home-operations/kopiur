@@ -162,6 +162,21 @@ pub struct KopiaDestinationSpec {
     /// reaches a `filesystem://` repository (same as the source spec).
     #[serde(default)]
     pub mover_volumes: Option<Vec<MoverVolume>>,
+    /// VolSync `MoverConfig`: mover pod resources.
+    #[serde(default)]
+    pub mover_resources: Option<serde_json::Value>,
+    /// VolSync `MoverConfig`: mover pod-level security context.
+    #[serde(default)]
+    pub mover_security_context: Option<serde_json::Value>,
+    /// VolSync `MoverConfig`: custom ServiceAccount for the mover.
+    #[serde(default)]
+    pub mover_service_account: Option<String>,
+    /// VolSync `MoverConfig`: extra labels on the mover pod.
+    #[serde(default)]
+    pub mover_pod_labels: Option<serde_json::Value>,
+    /// VolSync `MoverConfig`: mover pod affinity.
+    #[serde(default)]
+    pub mover_affinity: Option<serde_json::Value>,
 }
 
 /// kopia retention counts (fork `KopiaRetainPolicy`). NOTE: the fork's

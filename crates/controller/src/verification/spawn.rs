@@ -295,6 +295,12 @@ async fn central_privilege_gate(
     let io::RepoJobSite::Central { namespace: central } = site else {
         return Ok(());
     };
+    // #832: a recipe's tolerations cannot widen where an operator-namespace pod runs.
+    io::refuse_central_recipe_tolerations(
+        config.spec.mover.as_ref(),
+        &format!("SnapshotPolicy `{namespace}/{}`", config.name_any()),
+        Some(central),
+    )?;
     let privileged_mode = config.spec.mover.as_ref().and_then(|m| m.privileged_mode);
     if !kopiur_api::common::requires_privilege_resolved(
         Some(&resolved_mover.security_context),

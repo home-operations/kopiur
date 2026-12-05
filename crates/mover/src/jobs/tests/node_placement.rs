@@ -99,6 +99,52 @@ fn pin_affinity_preserves_pod_affinity() {
 }
 
 #[test]
+fn a_name_pin_matches_the_node_name_field_not_the_hostname_label() {
+    // A Node's name need not equal its `kubernetes.io/hostname` label, so a pin
+    // from a node name goes through `matchFields` on `metadata.name`.
+    let a = pin_affinity(None, &NodePin::Name("node-a".into()));
+    let terms = required_terms(&a);
+    assert_eq!(terms.len(), 1);
+    assert_eq!(terms[0].match_expressions, None);
+    assert_eq!(
+        terms[0].match_fields,
+        Some(vec![NodeSelectorRequirement {
+            key: NODE_NAME_FIELD.to_string(),
+            operator: "In".to_string(),
+            values: Some(vec!["node-a".to_string()]),
+        }])
+    );
+}
+
+#[test]
+fn a_name_pin_is_anded_into_every_existing_term() {
+    let existing = pin_affinity_to_node(None, "zone-host");
+    let a = pin_affinity(Some(existing), &NodePin::Name("node-a".into()));
+    let terms = required_terms(&a);
+    assert_eq!(
+        terms.len(),
+        1,
+        "AND-merged into the term, not OR'd as a new one"
+    );
+    assert_eq!(
+        terms[0].match_expressions,
+        Some(vec![hostname_req("zone-host")])
+    );
+    assert_eq!(
+        terms[0].match_fields.as_ref().map(|f| f[0].values.clone()),
+        Some(Some(vec!["node-a".to_string()]))
+    );
+}
+
+#[test]
+fn a_hostname_pin_is_the_same_as_pin_affinity_to_node() {
+    assert_eq!(
+        pin_affinity(None, &NodePin::Hostname("node-a".into())),
+        pin_affinity_to_node(None, "node-a")
+    );
+}
+
+#[test]
 fn node_selector_tolerations_and_affinity_flow_to_the_pod() {
     // moverDefaults pod placement (nodeSelector/tolerations/affinity) reaches the
     // mover pod spec (ADR-0004 §1).

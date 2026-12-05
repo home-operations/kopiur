@@ -57,6 +57,7 @@ mod plan_prune;
 mod pool_gate;
 mod post_hook_gate;
 mod production_sources;
+mod recipe_placement;
 mod recorded_meta_tests;
 mod repository_shaped_failure_gate;
 mod run_decisions;

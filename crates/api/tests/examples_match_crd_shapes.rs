@@ -237,6 +237,37 @@ fn the_partial_restore_example_keeps_its_selection_and_admits() {
     assert_eq!(kopiur_api::validate::validate_restore(&spec), Ok(()));
 }
 
+/// Example 51 (#832) documents per-recipe placement for a restore into an
+/// unbound `WaitForFirstConsumer` claim: the placement must survive the round
+/// trip (a misspelled `nodeSelector` would drop silently and provision the
+/// node-local volume on whatever node the mover happened to get — permanently)
+/// AND pass the shared admission validator.
+#[test]
+fn the_unbound_wffc_restore_example_keeps_its_placement_and_admits() {
+    let text =
+        std::fs::read_to_string(examples_dir().join("51-restore-unbound-wffc-placement.yaml"))
+            .expect("read example 51");
+    let docs: Vec<serde_json::Value> = serde_saphyr::from_multiple(&text).expect("yaml docs");
+    let restore = docs
+        .iter()
+        .find(|d| d.get("kind").and_then(|k| k.as_str()) == Some("Restore"))
+        .expect("example 51 has a Restore");
+    let spec: RestoreSpec =
+        serde_json::from_value(restore["spec"].clone()).expect("RestoreSpec shape");
+    let mover = spec.mover.as_ref().expect("spec.mover must survive");
+    assert_eq!(
+        mover
+            .node_selector
+            .as_ref()
+            .and_then(|s| s.get("kubernetes.io/hostname"))
+            .map(String::as_str),
+        Some("node-a")
+    );
+    assert_eq!(mover.tolerations.as_ref().map(Vec::len), Some(1));
+    assert_eq!(spec.target.kind_str(), "PvcRef");
+    assert_eq!(kopiur_api::validate::validate_restore(&spec), Ok(()));
+}
+
 /// Example 48 (#708) documents `upload.forceHashPercent: 100` and an unmodeled
 /// `kopiaArgs.snapshotCreate` flag: both must survive the round trip (a
 /// misspelled key would drop silently and leave the database backed up stale)

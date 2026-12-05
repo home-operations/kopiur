@@ -8,15 +8,15 @@
 //!   (replication, verification — no workload inheritance).
 //! - [`resolve_mover_spec_with_contexts`]: an already-resolved EFFECTIVE pair
 //!   (explicit overlaid on `inheritSecurityContextFrom`; backup, restore,
-//!   maintenance). The spec still supplies resources/cache/TTL.
+//!   maintenance). The spec still supplies resources/cache/TTL/placement.
 
 use k8s_openapi::api::core::v1::{PodSecurityContext, SecurityContext};
 
 use super::{MoverDefaults, MoverSpec, ResolvedMover, resolve_mover};
 
 /// [`resolve_mover`] with the recipe layer read wholly from `spec`: its own
-/// container/pod security context, resources, cache and
-/// `ttlSecondsAfterFinished`. `None` means the CR sets no `mover` block, so only
+/// container/pod security context, resources, cache, `ttlSecondsAfterFinished`
+/// and placement (`nodeSelector`/`tolerations`/`affinity`). `None` means the CR sets no `mover` block, so only
 /// the hardened base and `moverDefaults` apply.
 ///
 /// ```
@@ -43,7 +43,8 @@ pub fn resolve_mover_spec(
 /// [`resolve_mover`] with the recipe's EFFECTIVE container/pod context passed
 /// explicitly (`sc`/`psc` — the caller's resolution of the explicit
 /// `spec.mover` contexts overlaid on any `inheritSecurityContextFrom`
-/// inheritance), and resources/cache/`ttlSecondsAfterFinished` from `spec`.
+/// inheritance), and resources/cache/`ttlSecondsAfterFinished` from `spec`, with
+/// the spec's placement overlaid by [`ResolvedMover::with_placement`].
 /// The spec's own `securityContext`/`podSecurityContext` are NOT read here:
 /// they are already folded into `sc`/`psc`.
 pub fn resolve_mover_spec_with_contexts(
@@ -60,4 +61,38 @@ pub fn resolve_mover_spec_with_contexts(
         spec.and_then(|m| m.cache.as_ref()),
         spec.and_then(|m| m.ttl_seconds_after_finished),
     )
+    .with_placement(spec)
+}
+
+impl ResolvedMover {
+    /// Overlay a recipe's placement onto this resolved mover. Each of
+    /// `nodeSelector`, `tolerations` and `affinity` that `spec` sets replaces the
+    /// `moverDefaults` value as a whole; an unset one keeps it. Whole-value, so a
+    /// recipe can say exactly where its mover goes without inheriting selector keys
+    /// or tolerations it never asked for. `None` (no `mover` block) is the identity.
+    ///
+    /// RWO co-location runs later, on the result: its node pin is AND-merged into
+    /// this affinity and the holder pod's tolerations are added to these.
+    ///
+    /// ```
+    /// use std::collections::BTreeMap;
+    /// use kopiur_api::common::{MoverDefaults, MoverSpec, resolve_mover_spec};
+    ///
+    /// let zone = |z: &str| Some(BTreeMap::from([("zone".to_string(), z.to_string())]));
+    /// let defaults = MoverDefaults { node_selector: zone("a"), ..Default::default() };
+    /// let spec = MoverSpec { node_selector: zone("b"), ..Default::default() };
+    /// assert_eq!(resolve_mover_spec(Some(&defaults), Some(&spec)).node_selector, zone("b"));
+    /// assert_eq!(resolve_mover_spec(Some(&defaults), None).node_selector, zone("a"));
+    /// ```
+    pub fn with_placement(self, spec: Option<&MoverSpec>) -> Self {
+        let Some(spec) = spec else {
+            return self;
+        };
+        Self {
+            node_selector: spec.node_selector.clone().or(self.node_selector),
+            tolerations: spec.tolerations.clone().or(self.tolerations),
+            affinity: spec.affinity.clone().or(self.affinity),
+            ..self
+        }
+    }
 }

@@ -332,8 +332,8 @@ fn resolve_mover_passes_pod_metadata_through_from_defaults() {
         pod_annotations: Some(annotations.clone()),
         ..Default::default()
     };
-    // moverDefaults-only, like node_selector/tolerations/affinity: there is no
-    // recipe layer for these, so the repository's values pass through verbatim.
+    // moverDefaults-only: there is no recipe layer for these, so the repository's
+    // values pass through verbatim.
     let m = resolve_mover(Some(&defaults), None, None, None, None, None);
     assert_eq!(m.pod_labels.as_ref(), Some(&labels));
     assert_eq!(m.pod_annotations.as_ref(), Some(&annotations));

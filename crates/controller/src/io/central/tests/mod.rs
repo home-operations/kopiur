@@ -47,6 +47,7 @@ fn claim(
 }
 
 mod central_restore;
+mod placement;
 mod policy_jobs;
 mod provisioner_finalizer;
 mod refusals;

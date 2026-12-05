@@ -373,6 +373,15 @@ Without that access, read the recorded log tail: `status.logTail` on a
   namespace, so that namespace needs the annotation too. The pod must also pass
   the Pod Security level of the operator namespace. This applies to backups,
   restores, and verification.
+- **A recipe cannot set `mover.tolerations`.** A `SnapshotPolicy`, `Snapshot`
+  or `Restore` may still choose its mover's node with `mover.nodeSelector` or
+  `mover.affinity`, because those only narrow where the pod may go. Tolerations
+  widen it, onto tainted nodes, and the pod is in the operator namespace with
+  the repository's credentials, which a workload namespace cannot consent to.
+  So a recipe that sets them stops with an actionable message rather than have
+  them silently dropped. Put tolerations on the `ClusterRepository`'s
+  `spec.moverDefaults.tolerations` instead, which only its owner controls. An
+  explicit `tolerations: []` is allowed: it only removes those.
 - **A `ClusterRepository` only.** A central mover takes the credential Secrets,
   and the PVC of a filesystem backend, from the operator namespace by name. Only
   a `ClusterRepository` can name them. If you point a central backup or restore

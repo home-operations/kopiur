@@ -1,0 +1,68 @@
+# Example 51 — restore into a NEW node-local volume, and choose its node.
+#
+# The use case (#832): you are rebuilding an app's data from a backup into a
+# fresh claim on a node-local StorageClass (Rancher `local-path`, OpenEBS
+# LocalPV, TopoLVM, …). Those classes are `volumeBindingMode: WaitForFirstConsumer`:
+# the volume is not created until the first pod that mounts the claim schedules,
+# and it is created ON THAT POD'S NODE, for good. For a restore, that first pod is
+# the restore mover — so wherever the mover lands is where your app must run from
+# then on. `mover.nodeSelector` (or `mover.affinity`) decides it.
+#
+# Maps to `Restore.spec.mover.{nodeSelector,tolerations,affinity}` (MoverSpec,
+# crates/api/src/common/mover.rs). Each one you set REPLACES the repository's
+# `moverDefaults` value as a whole; each one you leave out keeps it.
+#
+# How it combines with RWO co-location (`moverDefaults.sourceColocation`):
+#   - an UNBOUND claim that no pod holds has no volume to collide with, so there is
+#     nothing to co-locate with: the mover follows the placement below, under both
+#     `mode: Auto` and `mode: Required`;
+#   - once the scheduler has picked a node for the claim (its
+#     `volume.kubernetes.io/selected-node` annotation), or the claim is bound, or a
+#     pod holds it, Kopiur pins the mover to THAT node as well. A placement that
+#     excludes it leaves the mover unschedulable until `podStartupDeadlineSeconds`
+#     fails the Restore — the honest outcome, since the volume cannot move.
+#
+# Under `execution.mode: Central` (a ClusterRepository running movers in the
+# operator namespace) `nodeSelector` and `affinity` still apply, but recipe
+# `tolerations` are refused: ask the ClusterRepository's owner to set
+# `moverDefaults.tolerations` instead.
+---
+# region claim
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: app-data
+  namespace: app
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path # WaitForFirstConsumer: nothing is provisioned yet
+  resources:
+    requests:
+      storage: 10Gi # at least the size of the data you are restoring
+# endregion claim
+---
+# region restore
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Restore
+metadata:
+  name: app-data-rebuild
+  namespace: app
+spec:
+  source:
+    # The newest backup the app's policy made.
+    fromPolicy:
+      name: app
+  target:
+    pvcRef:
+      name: app-data # the unbound claim above
+  mover:
+    nodeSelector:
+      kubernetes.io/hostname: node-a # REPLACE_ME: the node the volume should live on
+    # Only needed when that node is tainted (and the repository runs movers
+    # in-namespace; see the Central note above).
+    tolerations:
+      - key: dedicated
+        operator: Equal
+        value: storage
+        effect: NoSchedule
+# endregion restore

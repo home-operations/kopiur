@@ -3,8 +3,9 @@
 use super::cache::{ForkCache, map_mover_cache};
 use super::identity::{FORK_DEFAULT_SOURCE_PATH, fork_identity};
 use crate::translate::{
-    SharedKnobs, Translation, emit_policy_and_schedule, map_copy_method, map_mover_pod,
-    map_retention, map_volume_snapshot_class, note_mover_service_account, note_shared_unmappables,
+    MoverPod, SharedKnobs, Translation, emit_policy_and_schedule, map_copy_method, map_mover_pod,
+    map_retention, map_volume_snapshot_class, note_mover_pod_labels, note_mover_service_account,
+    note_shared_unmappables,
 };
 use crate::volsync_types::ReplicationSourceSpec;
 
@@ -161,8 +162,12 @@ pub fn translate_source(
     map_mover_pod(
         &mut t,
         P,
-        kopia.mover_resources.as_ref(),
-        kopia.mover_security_context.as_ref(),
+        "SnapshotPolicy",
+        MoverPod {
+            resources: kopia.mover_resources.as_ref(),
+            security_context: kopia.mover_security_context.as_ref(),
+            affinity: kopia.mover_affinity.as_ref(),
+        },
         &mut mover,
     );
     if !mover.is_empty() {
@@ -192,19 +197,7 @@ pub fn translate_source(
         );
     }
     note_mover_service_account(&mut t, P, kopia.mover_service_account.is_some());
-    if kopia.mover_pod_labels.is_some() {
-        t.unmappable(
-            "spec.kopia.moverPodLabels",
-            "kopiur has no per-policy mover pod labels",
-        );
-    }
-    if kopia.mover_affinity.is_some() {
-        t.unmappable(
-            "spec.kopia.moverAffinity",
-            "set mover affinity on the Repository's spec.moverDefaults instead (it is \
-             repository-wide)",
-        );
-    }
+    note_mover_pod_labels(&mut t, P, kopia.mover_pod_labels.is_some());
     if kopia.mover_volumes.is_some() {
         t.ignored(
             "spec.kopia.moverVolumes",
