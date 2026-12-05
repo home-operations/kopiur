@@ -226,6 +226,17 @@ pub(super) async fn gate_privileged_mover(
     let (ctx, backup, api, namespace, _) = pass.parts();
     let (resolved_mover, privileged_mode) = (&mover.resolved_mover, mover.privileged_mode);
     let site = &admitted.site;
+    // #832: a recipe's tolerations cannot widen where an operator-namespace pod runs.
+    let central_ns = match site {
+        io::MoverSite::InNamespace => None,
+        io::MoverSite::Central(central) => Some(central.namespace.as_str()),
+    };
+    io::refuse_central_recipe_tolerations(
+        kopiur_api::snapshot::effective_backup_mover(&backup.spec, &admitted.recipe.config.spec)
+            .as_ref(),
+        &format!("Snapshot `{namespace}/{}`", backup.name_any()),
+        central_ns,
+    )?;
     let unpermitted = if kopiur_api::common::requires_privilege_resolved(
         Some(&resolved_mover.security_context),
         resolved_mover.pod_security_context.as_ref(),

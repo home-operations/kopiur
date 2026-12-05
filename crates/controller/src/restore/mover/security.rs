@@ -18,6 +18,16 @@ pub(super) async fn admit_mover_security(
 ) -> Result<kopiur_api::common::ResolvedMover> {
     let (recorded_source, mover_security) = resolve_security_contexts(l).await?;
     let resolved_mover = merged_mover(l, repo, &mover_security).await;
+    // #832: a recipe's tolerations cannot widen where an operator-namespace pod runs.
+    let central_ns = match &l.dispatch.site {
+        io::RestoreSite::InNamespace => None,
+        io::RestoreSite::Central { namespace } => Some(namespace.as_str()),
+    };
+    io::refuse_central_recipe_tolerations(
+        l.restore.spec.mover.as_ref(),
+        &format!("Restore `{}/{}`", l.namespace, l.name),
+        central_ns,
+    )?;
     refuse_unpermitted_privileged(l, repo, &resolved_mover).await?;
     // Permitted: clear any stale `MoverPermitted=False` from a prior reconcile.
     // Live-based (see `io::clear_work_condition_if_stale`) — the #464 heal ran

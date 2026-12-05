@@ -32,6 +32,7 @@ use crate::error::{Error, Result};
 
 mod grant;
 mod identity;
+mod placement;
 mod policy;
 mod protection;
 mod restore;
@@ -40,6 +41,7 @@ mod source;
 
 pub use grant::*;
 pub use identity::*;
+pub use placement::*;
 pub use policy::*;
 pub use protection::*;
 pub use restore::*;
