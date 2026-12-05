@@ -60,6 +60,32 @@ pub fn classify_access(modes: &[String]) -> AccessClass {
     }
 }
 
+/// Whether the claim is bound to a `PersistentVolume` yet (`spec.volumeName`).
+///
+/// Separates the two very different "no node found" cases (#832): a BOUND RWO
+/// volume whose node Kopiur could not discover (it exists somewhere, and a
+/// mover on the wrong node would hit Multi-Attach), and an UNBOUND
+/// `WaitForFirstConsumer` claim that has no volume yet — nothing is attached
+/// anywhere, so there is nothing to collide with, and the mover, as its first
+/// consumer, is what decides where the volume is provisioned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaimBinding {
+    /// `spec.volumeName` is set: a volume exists and may be attached to a node.
+    Bound,
+    /// No volume yet (late binding): the claim's first consumer picks the node.
+    Unbound,
+}
+
+impl ClaimBinding {
+    /// Read the binding from a claim's `spec.volumeName`.
+    pub fn of(pvc: &PersistentVolumeClaim) -> Self {
+        match pvc.spec.as_ref().and_then(|s| s.volume_name.as_deref()) {
+            Some(v) if !v.is_empty() => ClaimBinding::Bound,
+            Some(_) | None => ClaimBinding::Unbound,
+        }
+    }
+}
+
 /// What the cluster reads told us about the source PVC — the pure input to
 /// [`decide_colocation`]. Not `Eq`: embeds `k8s-openapi` `Toleration` (`PartialEq` only).
 #[derive(Debug, Clone, PartialEq)]
@@ -74,6 +100,9 @@ pub struct SourceFacts {
     pub tolerations: Vec<Toleration>,
     /// Whether a live pod currently mounts the PVC (drives the held-RWOP failure).
     pub held_by_pod: bool,
+    /// Whether the claim has a volume yet (decides what `Required` does when no
+    /// node was found).
+    pub binding: ClaimBinding,
 }
 
 /// The co-location outcome the reconciler acts on. Not `Eq`: a `Pin` carries
@@ -88,10 +117,12 @@ pub enum ColocationDecision {
         tolerations: Vec<Toleration>,
     },
     /// No pin needed: `Shareable`, an unheld RWO/RWOP volume (the mover can attach it),
-    /// or `Disabled`.
+    /// an unbound unheld claim (the mover is its first consumer), or `Disabled`. The
+    /// mover follows its resolved placement (recipe `mover`, else `moverDefaults`).
     Free,
-    /// RWO node could not be determined and `mode: Required`. Transient — the workload
-    /// may start. The `String` is an actionable message.
+    /// A bound (or pod-held) RWO volume's node could not be determined and
+    /// `mode: Required`. Transient — the workload may start. The `String` is an
+    /// actionable message.
     MissingNode(String),
     /// A `ReadWriteOncePod` volume is held by a live pod — co-mount is impossible.
     /// Structural — the user must scale the workload down or change the access mode.
@@ -150,18 +181,37 @@ pub fn decide_colocation(
                     node: node.clone(),
                     tolerations: facts.tolerations.clone(),
                 },
-                // No node found. Nothing holds the volume, so under `Auto` the mover can
-                // attach it anywhere; under `Required` we refuse rather than guess.
-                None => match mode {
-                    SourceColocationMode::Required => ColocationDecision::MissingNode(format!(
-                        "PVC `{pvc}` is ReadWriteOnce and kopiur could not determine which node \
-                         it is attached to (sourceColocation.mode is Required). Fix: start the \
-                         workload that uses it, switch the PVC to ReadWriteMany, or set \
-                         moverDefaults.sourceColocation.mode=Disabled"
-                    )),
-                    _ => ColocationDecision::Free,
-                },
+                None => rwo_without_node(mode, facts, pvc),
             },
+        },
+    }
+}
+
+/// An RWO claim whose node Kopiur could not find. Under `Auto` (and `Disabled`,
+/// which [`decide_colocation`] short-circuits before reaching here) the mover can
+/// attach it anywhere. Under `Required` Kopiur refuses rather than guess — EXCEPT
+/// for an unbound claim nothing holds (#832): there is no volume to Multi-Attach,
+/// and refusing would requeue forever, because the mover is the claim's first
+/// consumer and no node can appear until it runs. Exhaustive over both enums.
+fn rwo_without_node(
+    mode: SourceColocationMode,
+    facts: &SourceFacts,
+    pvc: &str,
+) -> ColocationDecision {
+    match mode {
+        SourceColocationMode::Disabled | SourceColocationMode::Auto => ColocationDecision::Free,
+        SourceColocationMode::Required => match (facts.binding, facts.held_by_pod) {
+            (ClaimBinding::Unbound, false) => ColocationDecision::Free,
+            // A volume exists (or a pod is about to claim one) on a node we could
+            // not see: guessing could Multi-Attach.
+            (ClaimBinding::Bound, _) | (ClaimBinding::Unbound, true) => {
+                ColocationDecision::MissingNode(format!(
+                    "PVC `{pvc}` is ReadWriteOnce and kopiur could not determine which node \
+                     it is attached to (sourceColocation.mode is Required). Fix: start the \
+                     workload that uses it, switch the PVC to ReadWriteMany, or set \
+                     moverDefaults.sourceColocation.mode=Disabled"
+                ))
+            }
         },
     }
 }
@@ -270,6 +320,7 @@ pub async fn resolve_source_colocation(
         .or_else(|| pvc.spec.as_ref().and_then(|s| s.access_modes.clone()))
         .unwrap_or_default();
     let access = classify_access(&modes);
+    let binding = ClaimBinding::of(&pvc);
 
     // Shareable volumes never need a node — skip the pod/PV/VA reads entirely.
     if access == AccessClass::Shareable {
@@ -280,6 +331,7 @@ pub async fn resolve_source_colocation(
                 node: None,
                 tolerations: Vec::new(),
                 held_by_pod: false,
+                binding,
             },
             &id,
         )));
@@ -296,6 +348,13 @@ pub async fn resolve_source_colocation(
     let tolerations = holder
         .and_then(|p| p.spec.as_ref().and_then(|s| s.tolerations.clone()))
         .unwrap_or_default();
+
+    // An unbound late-binding claim the scheduler already placed (its first
+    // consumer was scheduled, or the populator stamped its prime) is provisioned
+    // on `selected-node`: put the mover there, where the volume will appear.
+    if node.is_none() && access == AccessClass::Rwo && binding == ClaimBinding::Unbound {
+        node = selected_node(&pvc);
+    }
 
     // Fallbacks (RWO only — RWOP's outcome is decided by `held_by_pod`): the bound PV's
     // nodeAffinity, then the CSI VolumeAttachment ground truth.
@@ -344,10 +403,27 @@ pub async fn resolve_source_colocation(
             node,
             tolerations,
             held_by_pod,
+            binding,
         },
         &id,
     )))
 }
+
+/// The node a late-binding claim's provisioning was scheduled to
+/// (`volume.kubernetes.io/selected-node`), if the scheduler (or the populator)
+/// set one.
+pub fn selected_node(pvc: &PersistentVolumeClaim) -> Option<String> {
+    pvc.metadata
+        .annotations
+        .as_ref()?
+        .get(SELECTED_NODE_ANNOTATION)
+        .filter(|n| !n.is_empty())
+        .cloned()
+}
+
+/// The annotation a late-binding (`WaitForFirstConsumer`) PVC carries once the
+/// scheduler picks a node for its first consuming pod.
+pub const SELECTED_NODE_ANNOTATION: &str = "volume.kubernetes.io/selected-node";
 
 /// Convert a [`ColocationDecision`] into the merged `(affinity, tolerations)` for the
 /// mover pod, or an actionable error. On [`ColocationDecision::Pin`] the hostname pin is

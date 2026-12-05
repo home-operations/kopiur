@@ -9,12 +9,15 @@ use k8s_openapi::api::storage::v1::{
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kube::ResourceExt;
 
+mod unbound;
+
 fn facts(access: AccessClass, node: Option<&str>, held: bool) -> SourceFacts {
     SourceFacts {
         access,
         node: node.map(str::to_string),
         tolerations: Vec::new(),
         held_by_pod: held,
+        binding: ClaimBinding::Bound,
     }
 }
 
