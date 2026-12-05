@@ -45,14 +45,14 @@ fn required_still_refuses_what_could_multi_attach() {
 #[test]
 fn an_unbound_claim_with_a_known_node_still_pins() {
     let f = SourceFacts {
-        node: Some("node-b".into()),
+        node: Some(NodePin::Hostname("node-b".into())),
         ..unbound(false)
     };
     for mode in [SourceColocationMode::Auto, SourceColocationMode::Required] {
         assert_eq!(
             decide_colocation(mode, &f, "ns/p"),
             ColocationDecision::Pin {
-                node: "node-b".into(),
+                node: NodePin::Hostname("node-b".into()),
                 tolerations: Vec::new()
             }
         );
@@ -131,7 +131,7 @@ async fn an_unbound_claim_already_scheduled_pins_to_its_selected_node() {
         assert_eq!(
             resolve(claim(None, Some("node-c")), mode).await,
             ColocationOutcome::Resolved(ColocationDecision::Pin {
-                node: "node-c".into(),
+                node: NodePin::Name("node-c".into()),
                 tolerations: Vec::new()
             }),
             "{mode:?}"

@@ -120,7 +120,7 @@ fn a_backup_recipe_affinity_is_and_merged_with_the_rwo_pin() {
     let pod = render(
         &resolved,
         io::ColocationDecision::Pin {
-            node: "node-b".into(),
+            node: crate::jobs::NodePin::Hostname("node-b".into()),
             tolerations: vec![Toleration {
                 key: Some("holder".into()),
                 operator: Some("Exists".into()),

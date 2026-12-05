@@ -14,7 +14,7 @@ mod unbound;
 fn facts(access: AccessClass, node: Option<&str>, held: bool) -> SourceFacts {
     SourceFacts {
         access,
-        node: node.map(str::to_string),
+        node: node.map(|n| NodePin::Hostname(n.to_string())),
         tolerations: Vec::new(),
         held_by_pod: held,
         binding: ClaimBinding::Bound,
@@ -86,7 +86,7 @@ fn decide_rwo_with_node_pins() {
     assert_eq!(
         d,
         ColocationDecision::Pin {
-            node: "node-a".into(),
+            node: NodePin::Hostname("node-a".into()),
             tolerations: f.tolerations.clone(),
         }
     );
@@ -274,7 +274,7 @@ fn apply_pin_merges_affinity_and_tolerations() {
     };
     let (affinity, tolerations) = apply_colocation(
         ColocationDecision::Pin {
-            node: "node-a".into(),
+            node: NodePin::Hostname("node-a".into()),
             tolerations: vec![holder_tol.clone()],
         },
         None,

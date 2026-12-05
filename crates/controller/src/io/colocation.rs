@@ -29,7 +29,7 @@ use kopiur_api::common::SourceColocationMode;
 
 use super::detach::{AttachmentList, AttachmentListRead};
 use crate::error::{Error, Result};
-use crate::jobs::HOSTNAME_LABEL;
+use crate::jobs::{HOSTNAME_LABEL, NodePin};
 
 /// How a PVC's access modes affect node co-location.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,9 +92,9 @@ impl ClaimBinding {
 pub struct SourceFacts {
     /// The PVC's access-mode class.
     pub access: AccessClass,
-    /// The node the volume is attached to (consumer pod `nodeName`, PV `nodeAffinity`,
-    /// or `VolumeAttachment`), if discoverable.
-    pub node: Option<String>,
+    /// The node the volume is attached to (consumer pod `nodeName`, the claim's
+    /// `selected-node`, PV `nodeAffinity`, or `VolumeAttachment`), if discoverable.
+    pub node: Option<NodePin>,
     /// Tolerations copied from the holder pod, so a hostname pin can land on the same
     /// tainted node. Empty when no holder pod was found.
     pub tolerations: Vec<Toleration>,
@@ -112,7 +112,7 @@ pub enum ColocationDecision {
     /// Pin the mover to `node` and union `tolerations` (from the holder) into the pod.
     Pin {
         /// The node the RWO volume is attached to.
-        node: String,
+        node: NodePin,
         /// Tolerations inherited from the holder pod.
         tolerations: Vec<Toleration>,
     },
@@ -344,16 +344,20 @@ pub async fn resolve_source_colocation(
         .items;
     let holder = pick_holder_pod(&pods, pvc_name);
     let held_by_pod = holder.is_some();
-    let mut node = holder.and_then(|p| p.spec.as_ref().and_then(|s| s.node_name.clone()));
+    // The holder's `nodeName` keeps the hostname-label pin it has always had.
+    let mut node = holder
+        .and_then(|p| p.spec.as_ref().and_then(|s| s.node_name.clone()))
+        .map(NodePin::Hostname);
     let tolerations = holder
         .and_then(|p| p.spec.as_ref().and_then(|s| s.tolerations.clone()))
         .unwrap_or_default();
 
     // An unbound late-binding claim the scheduler already placed (its first
     // consumer was scheduled, or the populator stamped its prime) is provisioned
-    // on `selected-node`: put the mover there, where the volume will appear.
+    // on `selected-node`: put the mover there, where the volume will appear. The
+    // annotation holds a Node's name, which need not match its hostname label.
     if node.is_none() && access == AccessClass::Rwo && binding == ClaimBinding::Unbound {
-        node = selected_node(&pvc);
+        node = selected_node(&pvc).map(NodePin::Name);
     }
 
     // Fallbacks (RWO only — RWOP's outcome is decided by `held_by_pod`): the bound PV's
@@ -368,7 +372,7 @@ pub async fn resolve_source_colocation(
             .get(&pv_name)
             .await
         {
-            node = pv_hostname_from_affinity(&pv);
+            node = pv_hostname_from_affinity(&pv).map(NodePin::Hostname);
         }
         // VolumeAttachment (volume still attached though the pod is gone).
         // Cluster-scoped: a namespaced install's Role RBAC can never grant it,
@@ -383,7 +387,7 @@ pub async fn resolve_source_colocation(
                 .map_err(Error::Kube)?
             {
                 AttachmentList::Listed(attachments) => {
-                    node = attached_node_from_list(&attachments, &pv_name);
+                    node = attached_node_from_list(&attachments, &pv_name).map(NodePin::Hostname);
                 }
                 AttachmentList::Forbidden => {
                     tracing::debug!(
@@ -426,8 +430,8 @@ pub fn selected_node(pvc: &PersistentVolumeClaim) -> Option<String> {
 pub const SELECTED_NODE_ANNOTATION: &str = "volume.kubernetes.io/selected-node";
 
 /// Convert a [`ColocationDecision`] into the merged `(affinity, tolerations)` for the
-/// mover pod, or an actionable error. On [`ColocationDecision::Pin`] the hostname pin is
-/// AND-merged into `base_affinity` ([`crate::jobs::pin_affinity_to_node`]) and the
+/// mover pod, or an actionable error. On [`ColocationDecision::Pin`] the node pin is
+/// AND-merged into `base_affinity` ([`crate::jobs::pin_affinity`]) and the
 /// holder's tolerations are unioned onto `base_tolerations`. `Free` passes the base
 /// through unchanged. `MissingNode`/`RwopHeld` become the classified errors.
 pub fn apply_colocation(
@@ -441,7 +445,7 @@ pub fn apply_colocation(
     match decision {
         ColocationDecision::Free => Ok((base_affinity, base_tolerations)),
         ColocationDecision::Pin { node, tolerations } => {
-            let affinity = Some(crate::jobs::pin_affinity_to_node(base_affinity, &node));
+            let affinity = Some(crate::jobs::pin_affinity(base_affinity, &node));
             let merged = union_tolerations(base_tolerations, tolerations);
             Ok((affinity, merged))
         }
