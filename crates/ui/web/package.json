@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@tanstack/react-query": "5.108.5",
-    "@tanstack/react-router": "1.170.46",
+    "@tanstack/react-router": "1.171.0",
     "elkjs": "0.12.2",
     "lucide-react": "1.88.0",
     "react": "19.3.1",
@@ -25,7 +25,7 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@tanstack/router-plugin": "1.170.0",
+    "@tanstack/router-plugin": "1.170.1",
     "@testing-library/jest-dom": "7.0.1",
     "@testing-library/react": "16.3.3",
     "@testing-library/user-event": "14.6.14",
