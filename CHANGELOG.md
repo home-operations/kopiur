@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.11.5](https://github.com/home-operations/kopiur/compare/0.11.4...0.11.5) (2026-12-06)
+
+
+### Miscellaneous Chores
+
+* **npm:** update dependency @tanstack/react-query (5.108.4 → 5.108.5) ([#843](https://github.com/home-operations/kopiur/issues/843)) ([adbfacc](https://github.com/home-operations/kopiur/commit/adbfacce17358acf58942647913f1a0716e3c8ec))
+* **npm:** update dependency lucide-react (1.87.0 → 1.88.0) ([#841](https://github.com/home-operations/kopiur/issues/841)) ([88997d4](https://github.com/home-operations/kopiur/commit/88997d4bff8ca157135d31f432d6fcebb8033ec1))
+
 ## [0.11.4](https://github.com/home-operations/kopiur/compare/0.11.3...0.11.4) (2026-12-05)
 
 
