@@ -1225,6 +1225,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "granit-parser"
+version = "3.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5881e6505660c4aed7f51996c1de13aa09c1e9a61a09ab30132ed870bb26368"
+dependencies = [
+ "arraydeque",
+ "smallvec",
+]
+
+[[package]]
 name = "h2"
 version = "0.4.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1750,7 +1760,7 @@ dependencies = [
  "kube_quantity",
  "schemars",
  "serde",
- "serde-saphyr",
+ "serde-saphyr 3.0.0",
  "serde_json",
  "thiserror 2.0.21",
 ]
@@ -1771,7 +1781,7 @@ dependencies = [
  "kube",
  "rustls",
  "serde",
- "serde-saphyr",
+ "serde-saphyr 3.0.0",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
@@ -1905,7 +1915,7 @@ dependencies = [
  "kopiur-mover",
  "kube",
  "serde",
- "serde-saphyr",
+ "serde-saphyr 3.0.0",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
@@ -1982,7 +1992,7 @@ dependencies = [
  "rust-embed",
  "rustls",
  "serde",
- "serde-saphyr",
+ "serde-saphyr 3.0.0",
  "serde_json",
  "serial_test",
  "thiserror 2.0.21",
@@ -2072,7 +2082,7 @@ dependencies = [
  "rustls-platform-verifier",
  "secrecy",
  "serde",
- "serde-saphyr",
+ "serde-saphyr 2.0.0",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
@@ -3302,7 +3312,24 @@ dependencies = [
  "annotate-snippets",
  "base64 0.23.1",
  "encoding_rs_io",
- "granit-parser",
+ "granit-parser 2.0.0",
+ "nohash-hasher",
+ "num-traits",
+ "serde_core",
+ "smallvec",
+ "zmij",
+]
+
+[[package]]
+name = "serde-saphyr"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc57e92db721674b093ae5f4381b58270e51703cb03c967c9b9cbb3a3195fe58"
+dependencies = [
+ "annotate-snippets",
+ "base64 0.23.1",
+ "encoding_rs_io",
+ "granit-parser 3.0.1",
  "nohash-hasher",
  "num-traits",
  "serde_core",
@@ -4516,7 +4543,7 @@ dependencies = [
  "kopiur-ui-model",
  "kube",
  "serde",
- "serde-saphyr",
+ "serde-saphyr 3.0.0",
  "serde_json",
 ]
 
