@@ -16,7 +16,7 @@
     "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test"
   },
   "dependencies": {
-    "@tanstack/react-query": "5.108.5",
+    "@tanstack/react-query": "5.108.6",
     "@tanstack/react-router": "1.171.0",
     "elkjs": "0.12.2",
     "lucide-react": "1.88.0",
