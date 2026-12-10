@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.11.5](https://github.com/home-operations/kopiur/compare/0.11.4...0.11.5) (2026-12-10)
+
+
+### Bug Fixes
+
+* **observability:** bind per-object metric series to their object's lifetime ([#862](https://github.com/home-operations/kopiur/issues/862)) ([5590bf6](https://github.com/home-operations/kopiur/commit/5590bf68a4d3a88197120d3ee036930071d37e9b))
+
+
+### Miscellaneous Chores
+
+* **mise:** update mise tools ([#858](https://github.com/home-operations/kopiur/issues/858)) ([8122b8f](https://github.com/home-operations/kopiur/commit/8122b8f5e21813bf1f18506ff0be9014fd93c513))
+* **mise:** update tool aqua:taiki-e/cargo-llvm-cov (0.9.2 → 0.9.3) ([#847](https://github.com/home-operations/kopiur/issues/847)) ([a156ca1](https://github.com/home-operations/kopiur/commit/a156ca11a3b6966c9be5c6bf0df81ce839ca8da1))
+* **mise:** update tool lefthook (2.2.4 → 2.3.1) ([#852](https://github.com/home-operations/kopiur/issues/852)) ([9716dc3](https://github.com/home-operations/kopiur/commit/9716dc3a8bc0009a2be5c21bed0b64d0276b84af))
+* **mise:** update tool lefthook (2.3.1 → 2.3.2) ([#863](https://github.com/home-operations/kopiur/issues/863)) ([29d4c84](https://github.com/home-operations/kopiur/commit/29d4c844518fa1159446a964e9b006b957d3bbe6))
+* **mise:** update tool node (26.14.0 → v26.15.0) ([#860](https://github.com/home-operations/kopiur/issues/860)) ([67db15d](https://github.com/home-operations/kopiur/commit/67db15dae05b453a7cc63df88dd64ef134d47e47))
+* **mise:** update tool pnpm (12.26.0 → 12.27.0) ([#855](https://github.com/home-operations/kopiur/issues/855)) ([0ce85ca](https://github.com/home-operations/kopiur/commit/0ce85ca2634c42d647addef42a9f0c6e469668bc))
+* **mise:** update tool rust (1.100.0 → 1.100.1) ([#810](https://github.com/home-operations/kopiur/issues/810)) ([19b2e9c](https://github.com/home-operations/kopiur/commit/19b2e9c05b6aaf34ab0413d0e97f26296c209745))
+* **npm:** update dependency @tanstack/react-query (5.108.4 → 5.108.5) ([#843](https://github.com/home-operations/kopiur/issues/843)) ([adbfacc](https://github.com/home-operations/kopiur/commit/adbfacce17358acf58942647913f1a0716e3c8ec))
+* **npm:** update dependency lucide-react (1.87.0 → 1.88.0) ([#841](https://github.com/home-operations/kopiur/issues/841)) ([88997d4](https://github.com/home-operations/kopiur/commit/88997d4bff8ca157135d31f432d6fcebb8033ec1))
+* **npm:** update dependency pnpm (12.26.0 → 12.28.0) ([#856](https://github.com/home-operations/kopiur/issues/856)) ([88faee2](https://github.com/home-operations/kopiur/commit/88faee2ce719f1cc0915f2b0be17054535cfea1c))
+* **npm:** update dependency starlight-links-validator (0.27.1 → 0.27.2) ([#864](https://github.com/home-operations/kopiur/issues/864)) ([203ea67](https://github.com/home-operations/kopiur/commit/203ea675af79bed8c91cd27536e18924bf69724c))
+* **npm:** update dependency typescript-eslint (8.74.0 → 8.75.0) ([#853](https://github.com/home-operations/kopiur/issues/853)) ([3bf4727](https://github.com/home-operations/kopiur/commit/3bf47279b0581783612484e7c77a9941c5a68851))
+* **npm:** update web ui dependencies ([#846](https://github.com/home-operations/kopiur/issues/846)) ([150fae2](https://github.com/home-operations/kopiur/commit/150fae276bad45516c23597d22ed064a217dd147))
+* **npm:** update web ui dependencies ([#850](https://github.com/home-operations/kopiur/issues/850)) ([65dd85f](https://github.com/home-operations/kopiur/commit/65dd85f77caf6e27c8cfdd5098d5ab520c3574c2))
+* **npm:** update web ui dependencies ([#857](https://github.com/home-operations/kopiur/issues/857)) ([3a11f03](https://github.com/home-operations/kopiur/commit/3a11f033507380cd183426df8857afd20a282b42))
+* **rust:** update crate chrono (0.4.45 → 0.4.46) ([#865](https://github.com/home-operations/kopiur/issues/865)) ([c926e9d](https://github.com/home-operations/kopiur/commit/c926e9d0966811335d7996c274da3e6d275c77c8))
+* **rust:** update crate rand (0.10.4 → 0.10.5) ([#859](https://github.com/home-operations/kopiur/issues/859)) ([340e244](https://github.com/home-operations/kopiur/commit/340e2445bc8851054eb27c269543be58ab70051a))
+* **rust:** update crate rcgen (0.14.11 → 0.14.12) ([#851](https://github.com/home-operations/kopiur/issues/851)) ([671a950](https://github.com/home-operations/kopiur/commit/671a950a35b6b06e3a71e187e7109cad79608690))
+* **rust:** update crate serde (1.0.229 → 1.0.230) ([#854](https://github.com/home-operations/kopiur/issues/854)) ([06197ea](https://github.com/home-operations/kopiur/commit/06197ea8c01308943d9c16c2a833ed16ca478a48))
+* **rust:** update crate serde_json (1.0.154 → 1.0.155) ([#844](https://github.com/home-operations/kopiur/issues/844)) ([1260c58](https://github.com/home-operations/kopiur/commit/1260c5877c81a6314d0c923bcd34789d103c4d8c))
+* **rust:** update crate serde_json (1.0.155 → 1.0.156) ([#845](https://github.com/home-operations/kopiur/issues/845)) ([5193e31](https://github.com/home-operations/kopiur/commit/5193e313b26aaffd55041085df3fe393ba2a16a6))
+* **rust:** update crate serde_json (1.0.156 → 1.0.157) ([#848](https://github.com/home-operations/kopiur/issues/848)) ([4b0e8e0](https://github.com/home-operations/kopiur/commit/4b0e8e036b212967a14fc364c3dc1667c965c1d9))
+
 ## [0.11.4](https://github.com/home-operations/kopiur/compare/0.11.3...0.11.4) (2026-12-05)
 
 
