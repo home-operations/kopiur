@@ -79,8 +79,15 @@ pub(super) fn register_policy_verified_timestamp(
              (quick or deep), from status.lastVerified.",
         )
         .with_callback(move |o| {
-            let live = policies.state();
+            // Lock BEFORE reading the store. The reflector writes a policy
+            // into the store before it can trigger the reconcile that records
+            // for it, so every record already in the map has its policy in a
+            // store read taken after the lock, and a record written after the
+            // lock waits for this prune. Reading the store first would let a
+            // record land between the two and be pruned against the older
+            // snapshot, hiding a live policy's series until its next reconcile.
             let mut records = lock_records(&records);
+            let live = policies.state();
             for v in live_verified(&live, &mut records) {
                 o.observe(v.verified_unix, &ns_name(&v.namespace, &v.name));
             }
