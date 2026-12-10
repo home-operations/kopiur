@@ -115,6 +115,13 @@ fn cluster_repository_cr_with_status(name: &str, status: serde_json::Value) -> C
     .expect("valid ClusterRepository")
 }
 
+/// `obj` with a server-assigned UID, as every object read from the apiserver
+/// has one. The bound series ([`super::bound`]) key on it.
+fn with_uid<K: kube::Resource>(mut obj: K, uid: &str) -> K {
+    obj.meta_mut().uid = Some(uid.to_string());
+    obj
+}
+
 /// Register the observers over four stores, defaulting the three we don't care
 /// about to empty. Returns the gathered exposition text.
 fn gather_with(m: &Metrics, stores: ResourceStores) -> String {
@@ -136,6 +143,7 @@ fn series_value(text: &str, metric: &str, contains: &[&str]) -> Option<String> {
 
 mod admission_queue;
 mod backend_health;
+mod bound;
 mod deletion_protection;
 mod migrated_policy_gauges;
 mod policy_health;

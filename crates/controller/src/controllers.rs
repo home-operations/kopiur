@@ -93,14 +93,15 @@ pub(crate) async fn spawn_all(
     let crepo = repos::cluster_repository_controller(&w);
     let config_ctrl = backup::policy_controller(&w);
     let (restore_store, restore_ctrl) = runs::restore_controller(&w);
-    let maint_ctrl = runs::maintenance_controller(&w);
+    let (maint_store, maint_ctrl) = runs::maintenance_controller(&w);
     let repl_ctrl = runs::repository_replication_controller(&w);
     let crepo_ref_store = crepo.as_ref().map(|(s, _)| s.clone());
     let srepl_ctrl = runs::snapshot_replication_controller(&w, &repo_store, crepo_ref_store);
     let ctx = &w.ctx;
 
     // Register the store-backed observable gauges (kopiur_resource_phase, the
-    // per-Snapshot stat series, and the per-policy "latest" family). Their callbacks
+    // per-Snapshot stat series, the per-policy "latest" family) and the
+    // object-bound series (`metrics::bound`). Their callbacks
     // read these reflector caches at scrape time, so each series exists only while
     // its CR does. The reader handles are `Clone`d out of the controllers' own
     // stores; the watch closures above already hold their own clones. In
@@ -110,11 +111,26 @@ pub(crate) async fn spawn_all(
         .as_ref()
         .map(|(store, _)| store.clone())
         .unwrap_or_else(|| reflector::store::<ClusterRepository>().0);
+    // The SnapshotPolicy and SnapshotSchedule stores were published into the
+    // context by their constructors above. A missing one degrades to an empty
+    // store (its bound series are then never exported) rather than panicking.
+    //
+    // Every bound kind must read the store of the CONTROLLER that reconciles
+    // it, never another informer over the same kind. A reflector writes an
+    // object into its store before that store's controller can reconcile it,
+    // so a value a reconcile records always finds its object live. A second
+    // informer (e.g. the shared `ctx.maintenance_store`) can lag at startup,
+    // and a scrape in that window would prune a live object's value until its
+    // next reconcile.
+    let empty = ResourceStores::empty();
     ctx.metrics.register_resource_observers(ResourceStores {
         snapshots: snapshot_store.clone(),
         repositories: repo_store.clone(),
         cluster_repositories: crepo_metrics_store,
         restores: restore_store.clone(),
+        policies: ctx.config_store.get().cloned().unwrap_or(empty.policies),
+        schedules: ctx.schedule_store.get().cloned().unwrap_or(empty.schedules),
+        maintenances: maint_store,
     });
 
     let crepo_ctrl = async move {

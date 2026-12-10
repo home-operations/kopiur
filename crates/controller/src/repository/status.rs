@@ -41,7 +41,7 @@ pub(crate) async fn record_status_metrics<R: RepoObject>(repo: &R, ctx: &Context
         let foreign = any.catalog().and_then(|c| c.foreign_snapshot_count);
         if snapshots.is_some() || discovered.is_some() || foreign.is_some() {
             ctx.metrics
-                .set_repo_catalog(repo.metric_ns(), &name, snapshots, discovered, foreign);
+                .set_repo_catalog(&latest, snapshots, discovered, foreign);
         }
     }
 }

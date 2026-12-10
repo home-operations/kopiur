@@ -3,8 +3,9 @@ use super::*;
 #[test]
 fn repo_catalog_sets_snapshot_discovered_and_foreign_gauges() {
     let m = Metrics::new();
-    m.set_repo_catalog("apps", "nas", Some(42), Some(7), Some(3));
-    let text = String::from_utf8(m.gather()).unwrap();
+    let repo = with_uid(repository_cr("apps", "nas", "Ready"), "u");
+    m.set_repo_catalog(&repo, Some(42), Some(7), Some(3));
+    let text = gather_with(&m, coverage_stores(vec![repo], vec![]));
     let find = |metric: &str| -> String {
         text.lines()
             .find(|l| l.starts_with(&format!("{metric}{{")) && l.contains("name=\"nas\""))
@@ -33,8 +34,9 @@ fn repo_catalog_omits_the_foreign_gauge_series_when_unset() {
     // A `None` foreign count (e.g. a repository predating this metric, or one
     // with no cluster identity) must not fabricate a 0-valued series.
     let m = Metrics::new();
-    m.set_repo_catalog("apps", "nas", Some(1), Some(0), None);
-    let text = String::from_utf8(m.gather()).unwrap();
+    let repo = with_uid(repository_cr("apps", "nas", "Ready"), "u");
+    m.set_repo_catalog(&repo, Some(1), Some(0), None);
+    let text = gather_with(&m, coverage_stores(vec![repo], vec![]));
     assert!(
         !text
             .lines()
@@ -77,6 +79,7 @@ fn coverage_stores(repos: Vec<Repository>, crepos: Vec<ClusterRepository>) -> Re
         repositories: make_store(repos).0,
         cluster_repositories: make_store(crepos).0,
         restores: restores.0,
+        ..ResourceStores::empty()
     }
 }
 

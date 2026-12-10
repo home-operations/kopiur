@@ -7,7 +7,10 @@ use opentelemetry::KeyValue;
 use opentelemetry::metrics::Meter;
 
 use kopiur_api::repository::CatalogCoverage;
-use kopiur_api::{ClusterRepository, PhaseLabel, Repository, Restore, Snapshot};
+use kopiur_api::{
+    ClusterRepository, Maintenance, PhaseLabel, Repository, Restore, Snapshot, SnapshotPolicy,
+    SnapshotSchedule,
+};
 
 use super::Metrics;
 
@@ -27,6 +30,30 @@ pub struct ResourceStores {
     pub cluster_repositories: Store<ClusterRepository>,
     /// The `Restore` controller's reflector cache.
     pub restores: Store<Restore>,
+    /// The `SnapshotPolicy` controller's reflector cache.
+    pub policies: Store<SnapshotPolicy>,
+    /// The `SnapshotSchedule` controller's reflector cache.
+    pub schedules: Store<SnapshotSchedule>,
+    /// The `Maintenance` controller's reflector cache (not the shared
+    /// informer: see `controllers::spawn_all`).
+    pub maintenances: Store<Maintenance>,
+}
+
+impl ResourceStores {
+    /// Seven writer-less, permanently empty stores: the starting point for a
+    /// caller (or a test) that only has some of them. A series bound to a kind
+    /// whose store is empty is never exported.
+    pub fn empty() -> Self {
+        ResourceStores {
+            snapshots: kube::runtime::reflector::store().0,
+            repositories: kube::runtime::reflector::store().0,
+            cluster_repositories: kube::runtime::reflector::store().0,
+            restores: kube::runtime::reflector::store().0,
+            policies: kube::runtime::reflector::store().0,
+            schedules: kube::runtime::reflector::store().0,
+            maintenances: kube::runtime::reflector::store().0,
+        }
+    }
 }
 
 impl Metrics {
@@ -77,6 +104,9 @@ impl Metrics {
         repository::register_repository_consecutive_failures(m, &stores);
         repository::register_breaker_open_since(m, &stores);
         repository::register_breaker_open(m, &stores);
+        // The object-bound series (`metrics::bound`): every bound instrument
+        // enrolled itself in this registry when it was built.
+        self.bound.register_all(m, &std::sync::Arc::new(stores));
     }
 }
 

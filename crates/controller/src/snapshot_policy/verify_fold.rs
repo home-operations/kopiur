@@ -165,13 +165,7 @@ pub(super) fn fold_multi_verification(
 /// AGES — which is exactly what staleness alerting fires on. Clearing it
 /// instead would delete the series and make "nothing is being verified"
 /// unalertable (review S1).
-pub(super) fn record_verified_gauge(
-    ctx: &Context,
-    config: &SnapshotPolicy,
-    folded: &VerifyFold,
-    namespace: &str,
-    name: &str,
-) {
+pub(super) fn record_verified_gauge(ctx: &Context, config: &SnapshotPolicy, folded: &VerifyFold) {
     let flat_verified = match folded {
         VerifyFold::Grid(f) => f.folded.flat.clone(),
         VerifyFold::Flat | VerifyFold::Undecided => {
@@ -179,6 +173,6 @@ pub(super) fn record_verified_gauge(
         }
     };
     if let Some(ts) = flat_verified.as_deref().and_then(super::rfc3339_unix_secs) {
-        ctx.metrics.set_snapshot_verified(namespace, name, ts);
+        ctx.metrics.set_snapshot_verified(config, ts);
     }
 }

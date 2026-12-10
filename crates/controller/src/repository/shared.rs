@@ -55,6 +55,7 @@ pub(crate) enum CredsStep {
 /// offers) plus every per-kind scope hook. See the module docs.
 pub(crate) trait RepoObject:
     Resource<DynamicType = ()>
+    + crate::metrics::Owned
     + Clone
     + std::fmt::Debug
     + serde::de::DeserializeOwned

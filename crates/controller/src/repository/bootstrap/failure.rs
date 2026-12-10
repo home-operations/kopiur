@@ -163,9 +163,7 @@ pub(crate) async fn recycle_failed_bootstrap<R: RepoObject>(
         crate::repo_seed::record_seed_failure(
             &ctx.metrics,
             repo.any().spec_seed(),
-            R::KIND_STR,
-            repo.metric_ns(),
-            name,
+            repo,
             seed_armed,
         );
         tracing::warn!(
@@ -225,9 +223,7 @@ pub(crate) async fn park_terminal_bootstrap<R: RepoObject>(
         crate::repo_seed::record_seed_failure(
             &ctx.metrics,
             repo.any().spec_seed(),
-            R::KIND_STR,
-            repo.metric_ns(),
-            name,
+            repo,
             seed_armed,
         );
         tracing::warn!(repo = %name, repo_kind = R::KIND_STR, reason, "repository bootstrap failed");

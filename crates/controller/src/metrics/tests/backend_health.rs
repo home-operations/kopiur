@@ -53,6 +53,7 @@ fn repository_backend_failure_gauges_cover_both_kinds_and_close_with_recovery() 
         repositories: repo_reader,
         cluster_repositories: crepos.0,
         restores: restores.0,
+        ..ResourceStores::empty()
     });
 
     let text = String::from_utf8(m.gather()).unwrap();

@@ -139,8 +139,7 @@ pub(crate) async fn run_catalog_scan<R: RepoObject>(
     // human `total_size`), which backup preflight reads as `repository.sizeBytes`.
     let size_bytes =
         logical_bytes.unwrap_or_else(|| super::logical_bytes_under_management(listing));
-    ctx.metrics
-        .set_repo_size_bytes(repo.metric_ns(), name, size_bytes);
+    ctx.metrics.set_repo_size_bytes(repo, size_bytes);
 
     let patch = scan_status_patch(
         outcome.discovered,

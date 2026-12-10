@@ -245,6 +245,25 @@ set -eu
 cargo xtask check-phases
 '''
 
+[tasks.metric-lifetime-check]
+description = "Fail if a metric series can outlive the Kubernetes object it names"
+run = '''
+set -eu
+# A SYNC OpenTelemetry instrument never drops a series: the Prometheus reader
+# re-exports every label set it has ever seen, so a series labelled with an
+# object's identity keeps that object's last value until the controller
+# restarts. It shipped three times: #172/#175 (deleted Snapshots' phase and stat
+# series), #861 (a deleted SnapshotPolicy's verified timestamp kept firing
+# staleness alerts), and the audit after it (seven more gauges, five counters).
+#
+# Object-labelled series go through crates/controller/src/metrics/observers
+# (derived from a reflector store) or crates/controller/src/metrics/bound
+# (recorded by the reconcile, exported only while the object exists). Every
+# sync gauge and every object-identity label elsewhere needs a reviewed reason
+# in crates/xtask/metric-lifetime-allowlist.yaml; stale entries fail too.
+cargo xtask check-metric-lifetimes
+'''
+
 [tasks.file-length-check]
 description = "Hard gate: fail if a source file is over 500 lines or has inline tests"
 run = '''
@@ -559,6 +578,7 @@ depends = [
   "gen-check",
   "wiring-check",
   "phase-check",
+  "metric-lifetime-check",
   "ui-check",
   "ui-build",
 ]

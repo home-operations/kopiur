@@ -301,7 +301,7 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
     )?;
     pass.patch_guarded(status).await?;
 
-    record_verified_gauge(ctx, config, &folded, &pass.namespace, &pass.name);
+    record_verified_gauge(ctx, config, &folded);
 
     // §4: first-class verification scheduling. When `spec.verification` is set, the
     // policy reconciler doubles as the verify scheduler (mirroring the Maintenance

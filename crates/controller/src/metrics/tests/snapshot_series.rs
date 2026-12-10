@@ -111,6 +111,7 @@ fn succeeded_snapshot_emits_single_active_phase_and_stats() {
             repositories: repos.0,
             cluster_repositories: crepos.0,
             restores: restores.0,
+            ..ResourceStores::empty()
         },
     );
 
@@ -175,6 +176,7 @@ fn deleted_snapshot_series_disappear() {
         repositories: repos.0,
         cluster_repositories: crepos.0,
         restores: restores.0,
+        ..ResourceStores::empty()
     });
 
     let before = String::from_utf8(m.gather()).unwrap();
@@ -211,6 +213,7 @@ fn snapshot_without_policyref_omits_policy_label() {
             repositories: repos.0,
             cluster_repositories: crepos.0,
             restores: restores.0,
+            ..ResourceStores::empty()
         },
     );
     let phase_line = text
@@ -243,6 +246,7 @@ fn repo_cluster_restore_emit_phase_without_policy() {
             repositories: repos.0,
             cluster_repositories: crepos.0,
             restores: restores.0,
+            ..ResourceStores::empty()
         },
     );
     for (kind, name) in [

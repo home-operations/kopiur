@@ -2,35 +2,41 @@
 //! gauges) plus restore and maintenance outcomes, and their recording methods
 //! on [`Metrics`].
 
-use opentelemetry::KeyValue;
-use opentelemetry::metrics::{Counter, Gauge, Meter};
+use opentelemetry::metrics::{Counter, Meter};
 
-use super::{Metrics, SeedOutcomeLabel, ns_name};
+use kopiur_api::{Maintenance, Restore};
+
+use super::bound::{BoundCounter, BoundGauge, Identity, Owned, Registry};
+use super::{Metrics, SeedOutcomeLabel};
 
 /// Repository business metrics (health probe, breaker, seed, catalog gauges)
 /// plus the restore and maintenance outcomes.
+///
+/// Every per-object series here is bound to its object's lifetime by
+/// [`super::bound`]: a deleted repository, Restore or Maintenance takes its
+/// series with it instead of exporting its last value until a restart.
 #[derive(Clone)]
 pub(super) struct RepositoryInstruments {
-    health_probe_failures: Counter<u64>,
-    breaker_trips: Counter<u64>,
-    repository_seeds: Counter<u64>,
+    health_probe_failures: BoundCounter,
+    breaker_trips: BoundCounter,
+    repository_seeds: BoundCounter,
 
     // Repository business metrics.
-    repo_size_bytes: Gauge<i64>,
-    repo_snapshot_count: Gauge<i64>,
-    repo_discovered_backups: Gauge<i64>,
-    repo_foreign_snapshots: Gauge<i64>,
-    repo_maintenance_configured: Gauge<i64>,
+    repo_size_bytes: BoundGauge,
+    repo_snapshot_count: BoundGauge,
+    repo_discovered_backups: BoundGauge,
+    repo_foreign_snapshots: BoundGauge,
+    repo_maintenance_configured: BoundGauge,
 
     // Restore + maintenance.
-    restore_duration_seconds: Gauge<i64>,
+    restore_duration_seconds: BoundGauge,
     restore_repository_retries: Counter<u64>,
-    maintenance_reclaimed_bytes: Gauge<i64>,
+    maintenance_reclaimed_bytes: BoundGauge,
 }
 
 impl RepositoryInstruments {
     /// Build every instrument of this family on the shared meter.
-    pub(super) fn new(m: &Meter) -> Self {
+    pub(super) fn new(m: &Meter, bound: &Registry) -> Self {
         let restore_repository_retries = m
             .u64_counter("kopiur_restore_repository_retries")
             .with_description(
@@ -38,66 +44,74 @@ impl RepositoryInstruments {
                  were scheduled to run again.",
             )
             .build();
-        let health_probe_failures = m
-            .u64_counter("kopiur_repository_health_probe_failures")
-            .with_description(
-                "Backend health-probe alerts, by kind and outcome (vanished = backend reachable \
-                 but repository missing; unreachable = backend, mount or auth failure; \
-                 timed_out = probe Job hit its deadline).",
-            )
-            .build();
-        let breaker_trips = m
-            .u64_counter("kopiur_repository_breaker_trips")
-            .with_description(
-                "Times a repository went Degraded after exceeding \
-                 spec.health.probe.failureThreshold, by kind, namespace, name, and probe_kind \
-                 (vanished|unreachable|timed_out). Backups and replication pause until it \
-                 recovers.",
-            )
-            .build();
-        let repository_seeds = m
-            .u64_counter("kopiur_repository_seed")
-            .with_description(
-                "spec.seed outcomes, by mode (blob = copy from a mirror backend; migrate = \
-                 copy from another repository) and outcome (seeded|already_initialized|failed).",
-            )
-            .build();
-        let repo_size_bytes = m
-            .i64_gauge("kopiur_repo_size_bytes")
-            .with_description(
-                "Logical bytes under management (sum of the latest snapshot per source).",
-            )
-            .build();
-        let repo_snapshot_count = m
-            .i64_gauge("kopiur_repo_snapshot_count")
-            .with_description("Number of snapshots in the repository.")
-            .build();
-        let repo_discovered_backups = m
-            .i64_gauge("kopiur_repo_discovered_snapshots")
-            .with_description("Number of backups discovered in the repository catalog.")
-            .build();
-        let repo_foreign_snapshots = m
-            .i64_gauge("kopiur_repo_foreign_snapshots")
-            .with_description(
-                "Snapshots in the repository that belong to another cluster \
-                 (identityDefaults.cluster).",
-            )
-            .build();
-        let repo_maintenance_configured = m
-            .i64_gauge("kopiur_repository_maintenance_configured")
-            .with_description(
-                "1 if a Maintenance CR covers the repository, 0 otherwise. Without \
-                 maintenance, storage is never reclaimed.",
-            )
-            .build();
-        let restore_duration_seconds = m
-            .i64_gauge("kopiur_restore_duration_seconds")
-            .with_description("Wall-clock duration in seconds of the last restore Job.")
-            .build();
-        let maintenance_reclaimed_bytes = m
-            .i64_gauge("kopiur_maintenance_last_reclaimed_bytes")
-            .with_description("Bytes reclaimed by the last full maintenance run.")
-            .build();
+        let health_probe_failures = BoundCounter::new(
+            bound,
+            "kopiur_repository_health_probe_failures",
+            "Backend health-probe alerts, by kind and outcome (vanished = backend reachable \
+             but repository missing; unreachable = backend, mount or auth failure; \
+             timed_out = probe Job hit its deadline).",
+            Identity::KindNamespaceName,
+        );
+        let breaker_trips = BoundCounter::new(
+            bound,
+            "kopiur_repository_breaker_trips",
+            "Times a repository went Degraded after exceeding \
+             spec.health.probe.failureThreshold, by kind, namespace, name, and probe_kind \
+             (vanished|unreachable|timed_out). Backups and replication pause until it \
+             recovers.",
+            Identity::KindNamespaceName,
+        );
+        let repository_seeds = BoundCounter::new(
+            bound,
+            "kopiur_repository_seed",
+            "spec.seed outcomes, by mode (blob = copy from a mirror backend; migrate = \
+             copy from another repository) and outcome (seeded|already_initialized|failed).",
+            Identity::KindNamespaceName,
+        );
+        let repo_size_bytes = BoundGauge::new(
+            bound,
+            "kopiur_repo_size_bytes",
+            "Logical bytes under management (sum of the latest snapshot per source).",
+            Identity::NamespaceName,
+        );
+        let repo_snapshot_count = BoundGauge::new(
+            bound,
+            "kopiur_repo_snapshot_count",
+            "Number of snapshots in the repository.",
+            Identity::NamespaceName,
+        );
+        let repo_discovered_backups = BoundGauge::new(
+            bound,
+            "kopiur_repo_discovered_snapshots",
+            "Number of backups discovered in the repository catalog.",
+            Identity::NamespaceName,
+        );
+        let repo_foreign_snapshots = BoundGauge::new(
+            bound,
+            "kopiur_repo_foreign_snapshots",
+            "Snapshots in the repository that belong to another cluster \
+             (identityDefaults.cluster).",
+            Identity::NamespaceName,
+        );
+        let repo_maintenance_configured = BoundGauge::new(
+            bound,
+            "kopiur_repository_maintenance_configured",
+            "1 if a Maintenance CR covers the repository, 0 otherwise. Without \
+             maintenance, storage is never reclaimed.",
+            Identity::KindNamespaceName,
+        );
+        let restore_duration_seconds = BoundGauge::new(
+            bound,
+            "kopiur_restore_duration_seconds",
+            "Wall-clock duration in seconds of the last restore Job.",
+            Identity::NamespaceName,
+        );
+        let maintenance_reclaimed_bytes = BoundGauge::new(
+            bound,
+            "kopiur_maintenance_last_reclaimed_bytes",
+            "Bytes reclaimed by the last full maintenance run.",
+            Identity::NamespaceName,
+        );
         Self {
             health_probe_failures,
             breaker_trips,
@@ -129,127 +143,100 @@ impl Metrics {
         );
     }
 
-    /// Count a backend health-probe alert (raised only after the debounce). `kind`
-    /// is the repository kind (`Repository`/`ClusterRepository`); `outcome` is
-    /// `vanished` or `unreachable`. Mirrors the `BackendReachable` condition reason.
-    pub fn inc_health_probe_failure(&self, ns: &str, name: &str, kind: &str, outcome: &str) {
-        self.repository.health_probe_failures.add(
-            1,
-            &[
-                KeyValue::new("namespace", ns.to_string()),
-                KeyValue::new("name", name.to_string()),
-                KeyValue::new("kind", kind.to_string()),
-                KeyValue::new("outcome", outcome.to_string()),
-            ],
-        );
+    /// Count a backend health-probe alert (raised only after the debounce) on
+    /// `repo` (`Repository`/`ClusterRepository`, the `kind` label). `outcome` is
+    /// `vanished` or `unreachable`. Mirrors the `BackendReachable` condition
+    /// reason. Bound to the repository's lifetime.
+    pub fn inc_health_probe_failure<K: Owned>(&self, repo: &K, outcome: &str) {
+        self.repository
+            .health_probe_failures
+            .add(repo, 1, vec![("outcome", outcome.to_string())]);
     }
 
-    /// Count a circuit-breaker opening (#345 M4): the repository transitioned to
+    /// Count a circuit-breaker opening (#345 M4): `repo` transitioned to
     /// `Degraded` because the backend probe exceeded `failureThreshold` under
     /// `onFailure: Degrade`. Fired on the TRANSITION only (never on re-confirmed
-    /// failures while already open). `kind` is `Repository`/`ClusterRepository`
-    /// (`ns` empty for the latter); `probe_kind` is `vanished`/`unreachable`
+    /// failures while already open). `probe_kind` is `vanished`/`unreachable`
     /// ([`crate::health::ProbeFailureKind::label`]), matching the
-    /// health-probe-failure `outcome` label so the two counters join.
-    pub fn inc_breaker_trip(&self, kind: &str, ns: &str, name: &str, probe_kind: &str) {
-        self.repository.breaker_trips.add(
-            1,
-            &[
-                KeyValue::new("kind", kind.to_string()),
-                KeyValue::new("namespace", ns.to_string()),
-                KeyValue::new("name", name.to_string()),
-                KeyValue::new("probe_kind", probe_kind.to_string()),
-            ],
-        );
+    /// health-probe-failure `outcome` label so the two counters join. Bound to
+    /// the repository's lifetime.
+    pub fn inc_breaker_trip<K: Owned>(&self, repo: &K, probe_kind: &str) {
+        self.repository
+            .breaker_trips
+            .add(repo, 1, vec![("probe_kind", probe_kind.to_string())]);
     }
 
-    /// Count one `spec.seed` outcome on a repository bootstrap (#380). `kind` is
-    /// `Repository`/`ClusterRepository` (`ns` empty for the latter); `mode` and
+    /// Count one `spec.seed` outcome on `repo`'s bootstrap (#380). `mode` and
     /// `outcome` are closed sets — [`kopiur_api::seed::SeedMode::as_str`] and
     /// [`SeedOutcomeLabel::as_str`] — so neither label can grow an unbounded
-    /// cardinality from a free string.
-    pub fn inc_repository_seed(
+    /// cardinality from a free string. Bound to the repository's lifetime.
+    pub fn inc_repository_seed<K: Owned>(
         &self,
-        kind: &str,
-        ns: &str,
-        name: &str,
+        repo: &K,
         mode: kopiur_api::seed::SeedMode,
         outcome: SeedOutcomeLabel,
     ) {
         self.repository.repository_seeds.add(
+            repo,
             1,
-            &[
-                KeyValue::new("kind", kind.to_string()),
-                KeyValue::new("namespace", ns.to_string()),
-                KeyValue::new("name", name.to_string()),
-                KeyValue::new("mode", mode.as_str()),
-                KeyValue::new("outcome", outcome.as_str()),
+            vec![
+                ("mode", mode.as_str().to_string()),
+                ("outcome", outcome.as_str().to_string()),
             ],
         );
     }
 
     // ---- repository / restore / maintenance --------------------------------
 
-    /// Set the repository size gauge.
-    pub fn set_repo_size_bytes(&self, ns: &str, name: &str, bytes: i64) {
-        self.repository
-            .repo_size_bytes
-            .record(bytes, &ns_name(ns, name));
+    /// Set `repo`'s size gauge.
+    pub fn set_repo_size_bytes<K: Owned>(&self, repo: &K, bytes: i64) {
+        self.repository.repo_size_bytes.record(repo, bytes);
     }
 
-    /// Set the repository snapshot-count, discovered-backup, and foreign-snapshot
-    /// gauges (`foreign`: multi-cluster shared repo, `status.catalog.foreignSnapshotCount`).
-    pub fn set_repo_catalog(
+    /// Set `repo`'s snapshot-count, discovered-backup, and foreign-snapshot
+    /// gauges (`foreign`: multi-cluster shared repo,
+    /// `status.catalog.foreignSnapshotCount`). A `None` leaves that gauge as it
+    /// was.
+    pub fn set_repo_catalog<K: Owned>(
         &self,
-        ns: &str,
-        name: &str,
+        repo: &K,
         snapshot_count: Option<i64>,
         discovered: Option<i64>,
         foreign: Option<i64>,
     ) {
-        let labels = ns_name(ns, name);
-        if let Some(v) = snapshot_count {
-            self.repository.repo_snapshot_count.record(v, &labels);
-        }
-        if let Some(v) = discovered {
-            self.repository.repo_discovered_backups.record(v, &labels);
-        }
-        if let Some(v) = foreign {
-            self.repository.repo_foreign_snapshots.record(v, &labels);
+        let r = &self.repository;
+        for (gauge, value) in [
+            (&r.repo_snapshot_count, snapshot_count),
+            (&r.repo_discovered_backups, discovered),
+            (&r.repo_foreign_snapshots, foreign),
+        ] {
+            if let Some(v) = value {
+                gauge.record(repo, v);
+            }
         }
     }
 
-    /// Set the maintenance-configured gauge for a repository: 1 if a `Maintenance`
-    /// CR references it, 0 otherwise. `kind` is `Repository`/`ClusterRepository`;
-    /// `ns` is empty for a cluster-scoped `ClusterRepository`.
-    pub fn set_repository_maintenance_configured(
-        &self,
-        kind: &str,
-        ns: &str,
-        name: &str,
-        configured: bool,
-    ) {
-        self.repository.repo_maintenance_configured.record(
-            configured as i64,
-            &[
-                KeyValue::new("kind", kind.to_string()),
-                KeyValue::new("namespace", ns.to_string()),
-                KeyValue::new("name", name.to_string()),
-            ],
-        );
+    /// Set `repo`'s maintenance-configured gauge: 1 if a `Maintenance` CR
+    /// covers it, 0 otherwise. Labelled `{kind, namespace, name}`; `namespace`
+    /// is empty for a cluster-scoped `ClusterRepository`.
+    pub fn set_repository_maintenance_configured<K: Owned>(&self, repo: &K, configured: bool) {
+        self.repository
+            .repo_maintenance_configured
+            .record(repo, configured as i64);
     }
 
-    /// Set the last restore's duration gauge.
-    pub fn set_restore_duration(&self, ns: &str, name: &str, seconds: i64) {
+    /// Set `restore`'s last-run duration gauge. Bound to the Restore's
+    /// lifetime (a per-run object).
+    pub fn set_restore_duration(&self, restore: &Restore, seconds: i64) {
         self.repository
             .restore_duration_seconds
-            .record(seconds, &ns_name(ns, name));
+            .record(restore, seconds);
     }
 
-    /// Set the last full-maintenance reclaimed-bytes gauge.
-    pub fn set_maintenance_reclaimed_bytes(&self, ns: &str, name: &str, bytes: i64) {
+    /// Set the last full-maintenance reclaimed-bytes gauge for `maintenance`.
+    pub fn set_maintenance_reclaimed_bytes(&self, maintenance: &Maintenance, bytes: i64) {
         self.repository
             .maintenance_reclaimed_bytes
-            .record(bytes, &ns_name(ns, name));
+            .record(maintenance, bytes);
     }
 }

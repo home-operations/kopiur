@@ -1,0 +1,71 @@
+# Reviewed exemptions for `cargo xtask check-metric-lifetimes`
+# (crates/xtask/src/metric_lifetimes.rs).
+#
+# The defect: a SYNC OpenTelemetry instrument never drops a series. The
+# Prometheus reader re-exports every label set it has ever seen, so a series
+# labelled with an object's identity outlives the object, holding its last value
+# until the controller restarts (#172/#175, #861).
+#
+#   sync-gauge      every `.i64_gauge(` / `.u64_gauge(` / `.f64_gauge(` builder,
+#                   keyed by metric name. Allowed only when its labels can never
+#                   name an object. Object-labelled gauges go through
+#                   `metrics::bound::BoundGauge` or a store-backed observer.
+#   identity-label  a `KeyValue::new("<name|policy|schedule|repository|…>", …)`
+#                   outside metrics/observers and metrics/bound, keyed by label
+#                   key. Allowed only where a lingering series is harmless.
+#
+# An entry is `{rule, file, key, reason}`, and covers every construct with that
+# key in that file — so a reason must hold for all of them (today each key has
+# exactly one site). The reason must stay true of the code;
+# when it stops being true, convert the site rather than re-wording the reason.
+# A stale entry (matching nothing) and a duplicate entry both fail the check.
+
+allow:
+  - rule: sync-gauge
+    file: crates/controller/src/metrics/leader.rs
+    key: kopiur_leader_is_leader
+    reason: >-
+      Unlabelled, one series per process: whether THIS replica holds the
+      leader Lease. Nothing to outlive.
+  - rule: sync-gauge
+    file: crates/controller/src/metrics/credentials.rs
+    key: kopiur_projected_secrets_live
+    reason: >-
+      Unlabelled fleet count, re-recorded by every sweep pass. Its last value
+      is the current one.
+  - rule: sync-gauge
+    file: crates/controller/src/metrics/credentials.rs
+    key: kopiur_volume_group_snapshots_live
+    reason: >-
+      Unlabelled fleet count, re-recorded by every sweep pass. Its last value
+      is the current one.
+  - rule: sync-gauge
+    file: crates/ui/src/metrics.rs
+    key: kopiur_ui_identity_cache_size
+    reason: Unlabelled process-local cache size.
+  - rule: sync-gauge
+    file: crates/ui/src/metrics.rs
+    key: kopiur_ui_exec_inflight
+    reason: Unlabelled process-local in-flight count.
+  - rule: sync-gauge
+    file: crates/ui/src/metrics.rs
+    key: kopiur_ui_cache_objects
+    reason: >-
+      Labelled only by `kind`, a closed set of Kopiur kinds; each kind's count
+      is re-read from its store on every watch event (crates/ui/src/cache/stores.rs),
+      deletions included, so no series goes stale.
+  - rule: sync-gauge
+    file: crates/ui/src/metrics.rs
+    key: kopiur_ui_sar_cache_size
+    reason: Unlabelled process-local cache size.
+  - rule: identity-label
+    file: crates/controller/src/metrics/snapshot.rs
+    key: policy
+    reason: >-
+      `kopiur_snapshots_completed_total{result, namespace, policy}`. A counter,
+      not a gauge: after its policy is deleted the series only flatlines, so
+      rate()/increase() read 0 and no alert can fire on it. It is recorded by
+      the SNAPSHOT reconcile from `spec.policyRef` — the policy may not exist
+      (or not be in the store yet at startup), so binding it to the policy
+      store would silently drop real completions. Bounded by policy churn,
+      not by run count.

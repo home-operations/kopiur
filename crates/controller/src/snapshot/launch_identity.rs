@@ -92,11 +92,8 @@ async fn refuse_stream_exec(
     )
     .await?;
     if wrote {
-        ctx.metrics.inc_backup_refused(
-            namespace,
-            name,
-            kopiur_api::consts::STREAM_EXEC_NOT_PERMITTED_REASON,
-        );
+        ctx.metrics
+            .inc_backup_refused(backup, kopiur_api::consts::STREAM_EXEC_NOT_PERMITTED_REASON);
         io::publish_warning_event(
             ctx,
             backup,

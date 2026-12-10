@@ -186,9 +186,7 @@ pub(crate) async fn finalize_bootstrap<R: RepoObject>(
         && wrote
     {
         ctx.metrics.inc_repository_seed(
-            R::KIND_STR,
-            repo.metric_ns(),
-            name,
+            repo,
             crate::repo_seed::seed_mode_of(
                 result.seed.as_ref().expect("seed_fold implies result.seed"),
             ),
