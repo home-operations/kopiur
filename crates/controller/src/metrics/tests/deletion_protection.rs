@@ -107,7 +107,7 @@ fn mass_deletion_metrics_register_and_export_under_kopiur_namespace() {
     m.inc_snapshot_delete_batch_job(BatchJobOutcome::Succeeded);
     m.inc_snapshot_delete_batch_members(BatchMemberOutcome::Deleted, 3);
 
-    let (_, repos, crepos, restores) = empty_stores();
+    let (_, repos, crepos, restores, policies) = empty_stores();
     let snaps = make_store(vec![
         // Held: counts toward both the pending and the held gauge.
         deleting_snapshot("held-1", true, true),
@@ -121,6 +121,7 @@ fn mass_deletion_metrics_register_and_export_under_kopiur_namespace() {
             repositories: repos.0,
             cluster_repositories: crepos.0,
             restores: restores.0,
+            policies: policies.0,
         },
     );
     assert!(text.contains("kopiur_snapshot_deletions_total"), "{text}");

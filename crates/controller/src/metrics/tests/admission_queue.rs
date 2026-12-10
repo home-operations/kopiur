@@ -129,12 +129,13 @@ fn a_succeeded_snapshot_with_a_stale_park_emits_no_series() {
     let mut stranded = queued_snapshot("apps", "stranded", "nas");
     stranded.status.as_mut().unwrap().phase = Some(SnapshotPhase::Succeeded);
     writer.apply_watcher_event(&watcher::Event::Apply(stranded));
-    let (_, repos, crepos, restores) = empty_stores();
+    let (_, repos, crepos, restores, policies) = empty_stores();
     m.register_resource_observers(ResourceStores {
         snapshots: reader,
         repositories: repos.0,
         cluster_repositories: crepos.0,
         restores: restores.0,
+        policies: policies.0,
     });
     let text = String::from_utf8(m.gather()).unwrap();
     assert!(
@@ -155,12 +156,13 @@ fn waiting_for_slot_emits_one_series_per_queued_snapshot() {
     ] {
         writer.apply_watcher_event(&watcher::Event::Apply(cr));
     }
-    let (_, repos, crepos, restores) = empty_stores();
+    let (_, repos, crepos, restores, policies) = empty_stores();
     m.register_resource_observers(ResourceStores {
         snapshots: reader,
         repositories: repos.0,
         cluster_repositories: crepos.0,
         restores: restores.0,
+        policies: policies.0,
     });
 
     let text = String::from_utf8(m.gather()).unwrap();
@@ -186,12 +188,13 @@ fn waiting_for_slot_series_disappear_once_admitted() {
     let (reader, mut writer) = reflector::store::<Snapshot>();
     let cr = queued_snapshot("apps", "q1", "nas");
     writer.apply_watcher_event(&watcher::Event::Apply(cr.clone()));
-    let (_, repos, crepos, restores) = empty_stores();
+    let (_, repos, crepos, restores, policies) = empty_stores();
     m.register_resource_observers(ResourceStores {
         snapshots: reader,
         repositories: repos.0,
         cluster_repositories: crepos.0,
         restores: restores.0,
+        policies: policies.0,
     });
     assert!(
         String::from_utf8(m.gather())
@@ -272,12 +275,13 @@ fn gated_gauge_counts_per_policy_and_omits_the_policy_label_when_unset() {
     for cr in [&g1, &g2, &adhoc] {
         writer.apply_watcher_event(&watcher::Event::Apply(cr.clone()));
     }
-    let (_, repos, crepos, restores) = empty_stores();
+    let (_, repos, crepos, restores, policies) = empty_stores();
     m.register_resource_observers(ResourceStores {
         snapshots: reader,
         repositories: repos.0,
         cluster_repositories: crepos.0,
         restores: restores.0,
+        policies: policies.0,
     });
 
     let text = String::from_utf8(m.gather()).unwrap();

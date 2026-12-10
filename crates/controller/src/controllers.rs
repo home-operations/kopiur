@@ -91,7 +91,7 @@ pub(crate) async fn spawn_all(
     let sched_ctrl = backup::schedule_controller(&w);
     let (repo_store, repo_ctrl) = repos::repository_controller(&w);
     let crepo = repos::cluster_repository_controller(&w);
-    let config_ctrl = backup::policy_controller(&w);
+    let (policy_store, config_ctrl) = backup::policy_controller(&w);
     let (restore_store, restore_ctrl) = runs::restore_controller(&w);
     let maint_ctrl = runs::maintenance_controller(&w);
     let repl_ctrl = runs::repository_replication_controller(&w);
@@ -100,10 +100,11 @@ pub(crate) async fn spawn_all(
     let ctx = &w.ctx;
 
     // Register the store-backed observable gauges (kopiur_resource_phase, the
-    // per-Snapshot stat series, and the per-policy "latest" family). Their callbacks
-    // read these reflector caches at scrape time, so each series exists only while
-    // its CR does. The reader handles are `Clone`d out of the controllers' own
-    // stores; the watch closures above already hold their own clones. In
+    // per-Snapshot stat series, the per-policy "latest" family, and the
+    // per-policy verification timestamp). Their callbacks read these reflector
+    // caches at scrape time, so each series exists only while its CR does. The
+    // reader handles are `Clone`d out of the controllers' own stores; the watch
+    // closures above already hold their own clones. In
     // namespaced scope there is no ClusterRepository controller, so its gauge
     // reads a writer-less (permanently empty) store — no series, never panics.
     let crepo_metrics_store = crepo
@@ -115,6 +116,7 @@ pub(crate) async fn spawn_all(
         repositories: repo_store.clone(),
         cluster_repositories: crepo_metrics_store,
         restores: restore_store.clone(),
+        policies: policy_store,
     });
 
     let crepo_ctrl = async move {

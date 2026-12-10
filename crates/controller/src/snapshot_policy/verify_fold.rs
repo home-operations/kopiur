@@ -165,6 +165,11 @@ pub(super) fn fold_multi_verification(
 /// AGES — which is exactly what staleness alerting fires on. Clearing it
 /// instead would delete the series and make "nothing is being verified"
 /// unalertable (review S1).
+///
+/// The value is recorded against the policy's UID and exported only while
+/// that policy is in the SnapshotPolicy store
+/// (`metrics/observers/policy_status.rs`), so deleting the policy removes the
+/// series rather than leaving it to fire staleness alerts until a restart.
 pub(super) fn record_verified_gauge(
     ctx: &Context,
     config: &SnapshotPolicy,
@@ -179,6 +184,7 @@ pub(super) fn record_verified_gauge(
         }
     };
     if let Some(ts) = flat_verified.as_deref().and_then(super::rfc3339_unix_secs) {
-        ctx.metrics.set_snapshot_verified(namespace, name, ts);
+        let uid = config.metadata.uid.as_deref().unwrap_or_default();
+        ctx.metrics.set_snapshot_verified(namespace, name, uid, ts);
     }
 }

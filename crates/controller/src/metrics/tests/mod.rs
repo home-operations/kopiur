@@ -5,12 +5,13 @@ use super::*;
 use kube::runtime::reflector::Store;
 
 use kopiur_api::common::RepositoryRef;
-use kopiur_api::{ClusterRepository, Repository, Restore, Snapshot, SnapshotPhase};
+use kopiur_api::{ClusterRepository, Repository, Restore, Snapshot, SnapshotPhase, SnapshotPolicy};
 
 use super::observers::policy::{
     PolicyHealth, PolicyLatest, PolicySnapshots, latest_per_policy, policy_attrs,
     policy_backup_health, policy_population_attrs, policy_snapshot_counts,
 };
+use super::observers::policy_status::{PolicyVerified, VerifiedRecords, live_verified};
 use super::observers::repository::{
     breaker_open_reason, breaker_open_since, repo_consecutive_backend_failures,
 };
@@ -44,13 +45,18 @@ where
 
 type StorePair<K> = (Store<K>, Writer<K>);
 
-fn empty_stores() -> (
+/// One empty store per [`ResourceStores`] field, in field order.
+type EmptyStores = (
     StorePair<Snapshot>,
     StorePair<Repository>,
     StorePair<ClusterRepository>,
     StorePair<Restore>,
-) {
+    StorePair<SnapshotPolicy>,
+);
+
+fn empty_stores() -> EmptyStores {
     (
+        make_store(vec![]),
         make_store(vec![]),
         make_store(vec![]),
         make_store(vec![]),
@@ -71,6 +77,19 @@ fn snapshot_cr(ns: &str, name: &str, policy: Option<&str>, status: serde_json::V
         "status": status,
     }))
     .expect("valid Snapshot")
+}
+
+/// A SnapshotPolicy carrying `status` verbatim (`Value::Null` = no status), with
+/// uid `uid-<name>`.
+fn policy_cr(ns: &str, name: &str, status: serde_json::Value) -> SnapshotPolicy {
+    serde_json::from_value(serde_json::json!({
+        "apiVersion": "kopiur.home-operations.com/v1alpha1",
+        "kind": "SnapshotPolicy",
+        "metadata": { "name": name, "namespace": ns, "uid": format!("uid-{name}") },
+        "spec": { "repository": { "name": "nas" } },
+        "status": status,
+    }))
+    .expect("valid SnapshotPolicy")
 }
 
 /// A Succeeded status with stats + timing.
@@ -139,6 +158,7 @@ mod backend_health;
 mod deletion_protection;
 mod migrated_policy_gauges;
 mod policy_health;
+mod policy_verified;
 mod pure_functions;
 mod registration;
 mod repo_catalog;

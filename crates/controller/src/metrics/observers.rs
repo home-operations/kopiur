@@ -7,11 +7,12 @@ use opentelemetry::KeyValue;
 use opentelemetry::metrics::Meter;
 
 use kopiur_api::repository::CatalogCoverage;
-use kopiur_api::{ClusterRepository, PhaseLabel, Repository, Restore, Snapshot};
+use kopiur_api::{ClusterRepository, PhaseLabel, Repository, Restore, Snapshot, SnapshotPolicy};
 
 use super::Metrics;
 
 pub(super) mod policy;
+pub(super) mod policy_status;
 pub(super) mod repository;
 pub(super) mod snapshot;
 
@@ -27,6 +28,8 @@ pub struct ResourceStores {
     pub cluster_repositories: Store<ClusterRepository>,
     /// The `Restore` controller's reflector cache.
     pub restores: Store<Restore>,
+    /// The `SnapshotPolicy` controller's reflector cache.
+    pub policies: Store<SnapshotPolicy>,
 }
 
 impl Metrics {
@@ -72,6 +75,11 @@ impl Metrics {
         snapshot::register_deletions_held(m, &stores);
         policy::register_policy_consecutive_failures(m, &stores);
         policy::register_policy_snapshots_live(m, &stores);
+        policy_status::register_policy_verified_timestamp(
+            m,
+            &stores,
+            self.snapshot.verified_records(),
+        );
         snapshot::register_snapshot_gated(m, &stores);
         snapshot::register_snapshot_waiting_for_slot(m, &stores);
         repository::register_repository_consecutive_failures(m, &stores);

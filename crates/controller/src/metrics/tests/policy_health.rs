@@ -28,7 +28,7 @@ fn policy_last_backup_reflects_newest_succeeded() {
             "stats": { "sizeBytes": 999 },
         }),
     );
-    let (_, repos, crepos, restores) = empty_stores();
+    let (_, repos, crepos, restores, policies) = empty_stores();
     let snaps = make_store(vec![older, newer, failed_newer]);
     let text = gather_with(
         &m,
@@ -37,6 +37,7 @@ fn policy_last_backup_reflects_newest_succeeded() {
             repositories: repos.0,
             cluster_repositories: crepos.0,
             restores: restores.0,
+            policies: policies.0,
         },
     );
 
@@ -280,7 +281,7 @@ fn pinned_rows_gain_repository_label_and_unpinned_series_stay_unlabeled() {
             END_TIME,
         ),
     ]);
-    let (_, repos, crepos, restores) = empty_stores();
+    let (_, repos, crepos, restores, policies) = empty_stores();
     let text = gather_with(
         &m,
         ResourceStores {
@@ -288,6 +289,7 @@ fn pinned_rows_gain_repository_label_and_unpinned_series_stay_unlabeled() {
             repositories: repos.0,
             cluster_repositories: crepos.0,
             restores: restores.0,
+            policies: policies.0,
         },
     );
     let line = |policy: &str| -> &str {
@@ -317,7 +319,7 @@ fn policy_backup_health_gauge_exports_zero_and_one_per_policy() {
         snap_created("ok-1", "ok", "Succeeded", "2026-05-01T00:00:00Z"),
         snap_created("bad-1", "bad", "Failed", "2026-05-01T00:00:00Z"),
     ]);
-    let (_, repos, crepos, restores) = empty_stores();
+    let (_, repos, crepos, restores, policies) = empty_stores();
     let text = gather_with(
         &m,
         ResourceStores {
@@ -325,6 +327,7 @@ fn policy_backup_health_gauge_exports_zero_and_one_per_policy() {
             repositories: repos.0,
             cluster_repositories: crepos.0,
             restores: restores.0,
+            policies: policies.0,
         },
     );
     let line = |policy: &str| -> String {

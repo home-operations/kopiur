@@ -71,12 +71,13 @@ fn expect_states(text: &str, want: &[(&str, &str)]) {
 }
 
 fn coverage_stores(repos: Vec<Repository>, crepos: Vec<ClusterRepository>) -> ResourceStores {
-    let (snaps, _, _, restores) = empty_stores();
+    let (snaps, _, _, restores, policies) = empty_stores();
     ResourceStores {
         snapshots: snaps.0,
         repositories: make_store(repos).0,
         cluster_repositories: make_store(crepos).0,
         restores: restores.0,
+        policies: policies.0,
     }
 }
 

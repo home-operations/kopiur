@@ -198,8 +198,11 @@ pub(super) fn schedule_controller(w: &Wiring) -> impl Future<Output = ()> + use<
         })
 }
 
-/// Register the `SnapshotPolicy` controller; returns its run future.
-pub(super) fn policy_controller(w: &Wiring) -> impl Future<Output = ()> + use<> {
+/// Register the `SnapshotPolicy` controller; returns its reflector store (shared
+/// with the metrics observers) and its run future.
+pub(super) fn policy_controller(
+    w: &Wiring,
+) -> (Store<SnapshotPolicy>, impl Future<Output = ()> + use<>) {
     let Wiring {
         client,
         ctx,
@@ -254,7 +257,7 @@ pub(super) fn policy_controller(w: &Wiring) -> impl Future<Output = ()> + use<> 
         );
     }
 
-    config_ctrl
+    let config_ctrl = config_ctrl
         .run(
             snapshot_policy::reconcile,
             snapshot_policy::error_policy,
@@ -264,5 +267,6 @@ pub(super) fn policy_controller(w: &Wiring) -> impl Future<Output = ()> + use<> 
             if let Err(e) = res {
                 tracing::debug!(error = %e, "snapshot_policy reconcile error");
             }
-        })
+        });
+    (config_store, config_ctrl)
 }

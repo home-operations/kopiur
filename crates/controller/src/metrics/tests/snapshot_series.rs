@@ -97,7 +97,7 @@ fn unchanged_keeps_the_policy_healthy() {
 #[test]
 fn succeeded_snapshot_emits_single_active_phase_and_stats() {
     let m = Metrics::new();
-    let (_, repos, crepos, restores) = empty_stores();
+    let (_, repos, crepos, restores, policies) = empty_stores();
     let snaps = make_store(vec![snapshot_cr(
         "apps",
         "db",
@@ -111,6 +111,7 @@ fn succeeded_snapshot_emits_single_active_phase_and_stats() {
             repositories: repos.0,
             cluster_repositories: crepos.0,
             restores: restores.0,
+            policies: policies.0,
         },
     );
 
@@ -169,12 +170,13 @@ fn deleted_snapshot_series_disappear() {
     );
     let (reader, mut writer) = reflector::store::<Snapshot>();
     writer.apply_watcher_event(&watcher::Event::Apply(cr.clone()));
-    let (_, repos, crepos, restores) = empty_stores();
+    let (_, repos, crepos, restores, policies) = empty_stores();
     m.register_resource_observers(ResourceStores {
         snapshots: reader,
         repositories: repos.0,
         cluster_repositories: crepos.0,
         restores: restores.0,
+        policies: policies.0,
     });
 
     let before = String::from_utf8(m.gather()).unwrap();
@@ -197,7 +199,7 @@ fn deleted_snapshot_series_disappear() {
 #[test]
 fn snapshot_without_policyref_omits_policy_label() {
     let m = Metrics::new();
-    let (_, repos, crepos, restores) = empty_stores();
+    let (_, repos, crepos, restores, policies) = empty_stores();
     let snaps = make_store(vec![snapshot_cr(
         "apps",
         "orphan",
@@ -211,6 +213,7 @@ fn snapshot_without_policyref_omits_policy_label() {
             repositories: repos.0,
             cluster_repositories: crepos.0,
             restores: restores.0,
+            policies: policies.0,
         },
     );
     let phase_line = text
@@ -236,6 +239,7 @@ fn repo_cluster_restore_emit_phase_without_policy() {
     let repos = make_store(vec![repository_cr("ns", "nas", "Ready")]);
     let crepos = make_store(vec![cluster_repository_cr("shared", "Ready")]);
     let restores = make_store(vec![restore_cr("ns", "rst", "Restoring")]);
+    let policies: StorePair<SnapshotPolicy> = make_store(vec![]);
     let text = gather_with(
         &m,
         ResourceStores {
@@ -243,6 +247,7 @@ fn repo_cluster_restore_emit_phase_without_policy() {
             repositories: repos.0,
             cluster_repositories: crepos.0,
             restores: restores.0,
+            policies: policies.0,
         },
     );
     for (kind, name) in [

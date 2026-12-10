@@ -41,12 +41,13 @@ fn migrated_policy_gauges_derive_from_store_and_disappear() {
     for cr in [&succeeded, &failed, &running, &discovered] {
         writer.apply_watcher_event(&watcher::Event::Apply(cr.clone()));
     }
-    let (_, repos, crepos, restores) = empty_stores();
+    let (_, repos, crepos, restores, policies) = empty_stores();
     m.register_resource_observers(ResourceStores {
         snapshots: reader,
         repositories: repos.0,
         cluster_repositories: crepos.0,
         restores: restores.0,
+        policies: policies.0,
     });
 
     let text = String::from_utf8(m.gather()).unwrap();

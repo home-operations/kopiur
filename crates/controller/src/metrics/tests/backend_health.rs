@@ -47,12 +47,13 @@ fn repository_backend_failure_gauges_cover_both_kinds_and_close_with_recovery() 
     repo_writer.apply_watcher_event(&watcher::Event::Apply(degraded.clone()));
     repo_writer.apply_watcher_event(&watcher::Event::Apply(unprobed));
     let crepos = make_store(vec![recovered]);
-    let (snaps, _, _, restores) = empty_stores();
+    let (snaps, _, _, restores, policies) = empty_stores();
     m.register_resource_observers(ResourceStores {
         snapshots: snaps.0,
         repositories: repo_reader,
         cluster_repositories: crepos.0,
         restores: restores.0,
+        policies: policies.0,
     });
 
     let text = String::from_utf8(m.gather()).unwrap();

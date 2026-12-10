@@ -2,9 +2,12 @@
 //! batch deletes, replication runs, adoption, refusals) and their recording
 //! methods on [`Metrics`].
 
-use opentelemetry::KeyValue;
-use opentelemetry::metrics::{Counter, Gauge, Meter};
+use std::sync::{Arc, Mutex};
 
+use opentelemetry::KeyValue;
+use opentelemetry::metrics::{Counter, Meter};
+
+use super::observers::policy_status::{VerifiedRecords, lock_records};
 use super::{
     BatchJobOutcome, BatchMemberOutcome, Metrics, PolicyCascadeMode, ReplicationKind,
     ReplicationRunOutcome, ReplicationRunTrigger, SnapshotDeletionOutcome, ns_name,
@@ -23,9 +26,15 @@ use super::{
 /// attribute set it doesn't observe is simply absent from that cycle's point
 /// set, and a deleted CR's series genuinely disappears from `/metrics` (the
 /// #172/#175 fix; a sync gauge could only zero a series, never remove it).
+///
+/// `kopiur_snapshot_verified_timestamp_seconds` is split: its VALUE is
+/// recorded here by the SnapshotPolicy reconcile ([`Metrics::set_snapshot_verified`]),
+/// but it is exported by an observable gauge that emits a record only while
+/// its policy is in the SnapshotPolicy store, so it too disappears with its CR.
 #[derive(Clone)]
 pub(super) struct SnapshotInstruments {
-    backup_verified_timestamp: Gauge<i64>,
+    /// Shared with the verified-timestamp observer (clones share the map).
+    verified_records: Arc<Mutex<VerifiedRecords>>,
     snapshots_completed: Counter<u64>,
     snapshot_deletion_failures: Counter<u64>,
     orphaned_snapshots: Counter<u64>,
@@ -44,13 +53,6 @@ pub(super) struct SnapshotInstruments {
 impl SnapshotInstruments {
     /// Build every instrument of this family on the shared meter.
     pub(super) fn new(m: &Meter) -> Self {
-        let backup_verified_timestamp = m
-            .i64_gauge("kopiur_snapshot_verified_timestamp_seconds")
-            .with_description(
-                "Unix timestamp of the most recent successful SnapshotPolicy verification \
-                 (quick or deep), from status.lastVerified.",
-            )
-            .build();
         let snapshots_completed = m
             .u64_counter("kopiur_snapshots_completed")
             .with_description(
@@ -137,7 +139,7 @@ impl SnapshotInstruments {
             )
             .build();
         Self {
-            backup_verified_timestamp,
+            verified_records: Arc::new(Mutex::new(VerifiedRecords::new())),
             snapshots_completed,
             snapshot_deletion_failures,
             orphaned_snapshots,
@@ -152,6 +154,12 @@ impl SnapshotInstruments {
             schedule_backups_created,
             backups_refused,
         }
+    }
+
+    /// The map behind `kopiur_snapshot_verified_timestamp_seconds`, for its
+    /// store-filtered observer.
+    pub(super) fn verified_records(&self) -> Arc<Mutex<VerifiedRecords>> {
+        Arc::clone(&self.verified_records)
     }
 }
 
@@ -178,10 +186,13 @@ impl Metrics {
     /// Stamp the Unix timestamp of a SnapshotPolicy's most recent successful
     /// verification (from `status.lastVerified`) for staleness alerting (ADR-0005 §4):
     /// `time() - kopiur_snapshot_verified_timestamp_seconds` is the verify age.
-    pub fn set_snapshot_verified(&self, ns: &str, name: &str, ts: i64) {
-        self.snapshot
-            .backup_verified_timestamp
-            .record(ts, &ns_name(ns, name));
+    ///
+    /// `uid` is the policy object's UID. The value is exported only while that
+    /// object is in the SnapshotPolicy store, so a deleted policy's series
+    /// disappears, and a policy recreated under the same name does not inherit it.
+    pub fn set_snapshot_verified(&self, ns: &str, name: &str, uid: &str, ts: i64) {
+        lock_records(&self.snapshot.verified_records)
+            .insert((ns.to_string(), name.to_string(), uid.to_string()), ts);
     }
 
     /// Count a snapshot-deletion (finalizer) failure in `namespace`.

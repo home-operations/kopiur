@@ -8,17 +8,19 @@ fn metrics_register_and_export_under_kopiur_namespace() {
     m.inc_orphaned_snapshot("ns");
     m.inc_work_spec_cms_swept(1);
     m.inc_projected_secrets_swept(1);
-    m.set_snapshot_verified("ns", "db", 1_700_000_000);
+    m.set_snapshot_verified("ns", "daily", "uid-daily", 1_700_000_000);
     m.set_repository_maintenance_configured("Repository", "ns", "nas", false);
 
-    // The per-Snapshot series now come from a store, not a setter.
-    let (_, repos, crepos, restores) = empty_stores();
+    // The per-Snapshot series now come from a store, not a setter; the
+    // verified timestamp is exported only while its policy is in the store.
+    let (_, repos, crepos, restores, _) = empty_stores();
     let snaps = make_store(vec![snapshot_cr(
         "ns",
         "db",
         Some("daily"),
         succeeded_status(1234, 5, END_TIME),
     )]);
+    let policies = make_store(vec![policy_cr("ns", "daily", serde_json::Value::Null)]);
     let text = gather_with(
         &m,
         ResourceStores {
@@ -26,6 +28,7 @@ fn metrics_register_and_export_under_kopiur_namespace() {
             repositories: repos.0,
             cluster_repositories: crepos.0,
             restores: restores.0,
+            policies: policies.0,
         },
     );
     // The Prometheus exporter appends `_total` to counters.
