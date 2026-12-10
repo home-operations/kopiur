@@ -8,7 +8,7 @@
 #      blob-level `kopia snapshot verify` (quick) and a rarer scratch-restore test
 #      (deep) into an ephemeral PVC. An optional CEL `successExpr` asserts the
 #      result is good (killing the silent "0 files" success). Surfaces
-#      `status.lastVerified` + the kopiur_snapshot_verified_timestamp_seconds metric.
+#      `status.lastVerified` + the kopiur_snapshot_verified_timestamp metric.
 #   A/B) DIY DRILL. If you want full control of the drill, a tiny CronJob that
 #      creates Restore CRs works too (shown below) — restore into a THROWAWAY PVC,
 #      assert Completed, clean up.

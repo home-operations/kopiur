@@ -47,7 +47,7 @@ spec:
 - **`successExpr`** is a CEL predicate over the result. It sees `stats{files,bytes,errors}`, `snapshot`, and for deep verification only, `restored{files,checksumMatches}`. It kills the silent "0 files" success. It is validated at admission, so a typo is rejected on `kubectl apply`.
 - **`verifyFilesPercent`** sets how much of each file `quick` reads in full. The rest is checked at the index and blob level.
 
-The most recent successful verify lands in `status.lastVerified`, shows in the `LAST-VERIFIED` printer column, and exports the `kopiur_snapshot_verified_timestamp_seconds` metric. Alert on its staleness exactly like `kopiur_snapshot_last_success_timestamp_seconds`. The full field reference is in [Backups → verification](/backups/#verification--prove-the-snapshots-are-restorable).
+The most recent successful verify lands in `status.lastVerified`, shows in the `LAST-VERIFIED` printer column, and exports the `kopiur_snapshot_verified_timestamp` metric. Alert on its staleness exactly like `kopiur_snapshot_last_success_timestamp_seconds`. The full field reference is in [Backups → verification](/backups/#verification--prove-the-snapshots-are-restorable).
 
 ## The full-restore drill
 
@@ -89,7 +89,7 @@ time() - kopiur_snapshot_last_success_timestamp_seconds > 26 * 3600
 kopiur_snapshot_consecutive_failures > 2
 
 # Built-in `verification` hasn't passed in over a week (deep verify is weekly + margin).
-time() - kopiur_snapshot_verified_timestamp_seconds > 8 * 24 * 3600
+time() - kopiur_snapshot_verified_timestamp > 8 * 24 * 3600
 ```
 
 Alert on the drill itself by watching the `CronJob`'s Job failures. With kube-state-metrics that is `kube_job_status_failed{job_name=~"kopiur-restore-drill.*"} > 0`. You can also alert on the drill restore's duration via `kopiur_restore_duration_seconds`.
