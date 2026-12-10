@@ -263,9 +263,6 @@ version = "26.15.0"
 backend = "core:node"
 specifiers = ["26.15.0"]
 
-[tools.node.options]
-compile = "false"
-
 [tools.node."platforms.linux-arm64"]
 checksum = "sha256:7fee839b2ac4e5f1ed4cf56c2e484b317e9ca8e06b7829fa10ba465a98251e67"
 url = "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-arm64.tar.gz"
