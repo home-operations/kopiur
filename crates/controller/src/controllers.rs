@@ -100,7 +100,8 @@ pub(crate) async fn spawn_all(
     let ctx = &w.ctx;
 
     // Register the store-backed observable gauges (kopiur_resource_phase, the
-    // per-Snapshot stat series, and the per-policy "latest" family). Their callbacks
+    // per-Snapshot stat series, the per-policy "latest" family) and the
+    // object-bound series (`metrics::bound`). Their callbacks
     // read these reflector caches at scrape time, so each series exists only while
     // its CR does. The reader handles are `Clone`d out of the controllers' own
     // stores; the watch closures above already hold their own clones. In
@@ -110,11 +111,19 @@ pub(crate) async fn spawn_all(
         .as_ref()
         .map(|(store, _)| store.clone())
         .unwrap_or_else(|| reflector::store::<ClusterRepository>().0);
+    // The SnapshotPolicy and SnapshotSchedule stores were published into the
+    // context by their constructors above; the Maintenance store is the shared
+    // informer's. A missing one degrades to an empty store (its bound series
+    // are then never exported) rather than panicking.
+    let empty = ResourceStores::empty();
     ctx.metrics.register_resource_observers(ResourceStores {
         snapshots: snapshot_store.clone(),
         repositories: repo_store.clone(),
         cluster_repositories: crepo_metrics_store,
         restores: restore_store.clone(),
+        policies: ctx.config_store.get().cloned().unwrap_or(empty.policies),
+        schedules: ctx.schedule_store.get().cloned().unwrap_or(empty.schedules),
+        maintenances: ctx.maintenance_store.clone(),
     });
 
     let crepo_ctrl = async move {

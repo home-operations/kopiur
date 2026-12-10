@@ -276,7 +276,7 @@ async fn refuse_privileged_mover(
     admitted: &Admitted,
     gate_ns: &str,
 ) -> Result<()> {
-    let (ctx, backup, api, namespace, name) = pass.parts();
+    let (ctx, backup, api, _, name) = pass.parts();
     let (config, repo, repo_ref) = (
         &admitted.recipe.config,
         &admitted.recipe.repo,
@@ -350,7 +350,7 @@ async fn refuse_privileged_mover(
     .await?;
     if wrote {
         ctx.metrics
-            .inc_backup_refused(namespace, name, PRIVILEGED_MOVER_NOT_PERMITTED_REASON);
+            .inc_backup_refused(backup, PRIVILEGED_MOVER_NOT_PERMITTED_REASON);
         io::publish_warning_event(
             ctx,
             backup,

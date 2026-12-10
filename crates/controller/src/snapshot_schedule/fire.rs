@@ -206,8 +206,7 @@ async fn create_scheduled_backup(
 
     let api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), namespace);
     io::apply(&api, backup_name, &backup).await?;
-    ctx.metrics
-        .inc_schedule_backup_created(namespace, &schedule.name_any());
+    ctx.metrics.inc_schedule_backup_created(schedule);
     tracing::info!(schedule = %schedule.name_any(), backup = %backup_name, policy = %policy_ref.name, deletion_policy = ?default_deletion_policy, "created scheduled Snapshot");
     Ok(())
 }

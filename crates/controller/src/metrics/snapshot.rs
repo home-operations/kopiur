@@ -3,11 +3,14 @@
 //! methods on [`Metrics`].
 
 use opentelemetry::KeyValue;
-use opentelemetry::metrics::{Counter, Gauge, Meter};
+use opentelemetry::metrics::{Counter, Meter};
 
+use kopiur_api::{Snapshot, SnapshotPolicy, SnapshotSchedule};
+
+use super::bound::{BoundCounter, BoundGauge, Identity, Registry};
 use super::{
     BatchJobOutcome, BatchMemberOutcome, Metrics, PolicyCascadeMode, ReplicationKind,
-    ReplicationRunOutcome, ReplicationRunTrigger, SnapshotDeletionOutcome, ns_name,
+    ReplicationRunOutcome, ReplicationRunTrigger, SnapshotDeletionOutcome,
 };
 
 /// Snapshot business metrics: lifecycle, deletion/cascade outcomes, batch
@@ -23,9 +26,13 @@ use super::{
 /// attribute set it doesn't observe is simply absent from that cycle's point
 /// set, and a deleted CR's series genuinely disappears from `/metrics` (the
 /// #172/#175 fix; a sync gauge could only zero a series, never remove it).
+///
+/// The `Bound*` fields are the per-object series whose VALUE only the
+/// reconcile knows; they are bound to their object's lifetime by
+/// [`super::bound`] and exported once the stores are registered.
 #[derive(Clone)]
 pub(super) struct SnapshotInstruments {
-    backup_verified_timestamp: Gauge<i64>,
+    backup_verified_timestamp: BoundGauge,
     snapshots_completed: Counter<u64>,
     snapshot_deletion_failures: Counter<u64>,
     orphaned_snapshots: Counter<u64>,
@@ -36,21 +43,21 @@ pub(super) struct SnapshotInstruments {
     snapshot_delete_batch_jobs: Counter<u64>,
     replication_runs: Counter<u64>,
     snapshot_delete_batch_members: Counter<u64>,
-    snapshots_adopted: Counter<u64>,
-    schedule_backups_created: Counter<u64>,
-    backups_refused: Counter<u64>,
+    snapshots_adopted: BoundCounter,
+    schedule_backups_created: BoundCounter,
+    backups_refused: BoundCounter,
 }
 
 impl SnapshotInstruments {
     /// Build every instrument of this family on the shared meter.
-    pub(super) fn new(m: &Meter) -> Self {
-        let backup_verified_timestamp = m
-            .i64_gauge("kopiur_snapshot_verified_timestamp_seconds")
-            .with_description(
-                "Unix timestamp of the most recent successful SnapshotPolicy verification \
-                 (quick or deep), from status.lastVerified.",
-            )
-            .build();
+    pub(super) fn new(m: &Meter, bound: &Registry) -> Self {
+        let backup_verified_timestamp = BoundGauge::new(
+            bound,
+            "kopiur_snapshot_verified_timestamp_seconds",
+            "Unix timestamp of the most recent successful SnapshotPolicy verification \
+             (quick or deep), from status.lastVerified.",
+            Identity::NamespaceName,
+        );
         let snapshots_completed = m
             .u64_counter("kopiur_snapshots_completed")
             .with_description(
@@ -118,24 +125,26 @@ impl SnapshotInstruments {
                  Snapshot is counted on its own.",
             )
             .build();
-        let snapshots_adopted = m
-            .u64_counter("kopiur_snapshots_adopted")
-            .with_description(
-                "Discovered Snapshots adopted by a matching SnapshotPolicy, by namespace and \
-                 policy. Adopted Snapshots are pruned by the policy's retention.",
-            )
-            .build();
-        let schedule_backups_created = m
-            .u64_counter("kopiur_schedule_snapshots_created")
-            .with_description("Total Snapshot CRs created by a SnapshotSchedule.")
-            .build();
-        let backups_refused = m
-            .u64_counter("kopiur_snapshot_refusals")
-            .with_description(
-                "Backups refused by policy (e.g. a ReadOnly repository), by reason. Not \
-                 counted as reconcile errors.",
-            )
-            .build();
+        let snapshots_adopted = BoundCounter::new(
+            bound,
+            "kopiur_snapshots_adopted",
+            "Discovered Snapshots adopted by a matching SnapshotPolicy, by namespace and \
+             policy. Adopted Snapshots are pruned by the policy's retention.",
+            Identity::NamespacePolicy,
+        );
+        let schedule_backups_created = BoundCounter::new(
+            bound,
+            "kopiur_schedule_snapshots_created",
+            "Total Snapshot CRs created by a SnapshotSchedule.",
+            Identity::NamespaceName,
+        );
+        let backups_refused = BoundCounter::new(
+            bound,
+            "kopiur_snapshot_refusals",
+            "Backups refused by policy (e.g. a ReadOnly repository), by reason. Not \
+             counted as reconcile errors.",
+            Identity::NamespaceName,
+        );
         Self {
             backup_verified_timestamp,
             snapshots_completed,
@@ -178,10 +187,17 @@ impl Metrics {
     /// Stamp the Unix timestamp of a SnapshotPolicy's most recent successful
     /// verification (from `status.lastVerified`) for staleness alerting (ADR-0005 §4):
     /// `time() - kopiur_snapshot_verified_timestamp_seconds` is the verify age.
-    pub fn set_snapshot_verified(&self, ns: &str, name: &str, ts: i64) {
-        self.snapshot
-            .backup_verified_timestamp
-            .record(ts, &ns_name(ns, name));
+    ///
+    /// Bound to `policy`'s lifetime: deleting the policy removes the series,
+    /// and a same-name recreate does not inherit it.
+    pub fn set_snapshot_verified(&self, policy: &SnapshotPolicy, ts: i64) {
+        self.snapshot.backup_verified_timestamp.record(policy, ts);
+    }
+
+    /// How many refusal points are held, for the bounded-growth test.
+    #[cfg(test)]
+    pub(super) fn refusal_points_for_test(&self) -> usize {
+        self.snapshot.backups_refused.held_points()
     }
 
     /// Count a snapshot-deletion (finalizer) failure in `namespace`.
@@ -286,38 +302,32 @@ impl Metrics {
             .add(n, &[KeyValue::new("outcome", outcome.as_str())]);
     }
 
-    /// Count a Snapshot CR created by a SnapshotSchedule.
-    pub fn inc_schedule_backup_created(&self, ns: &str, name: &str) {
+    /// Count a Snapshot CR created by `schedule`. Bound to the schedule's
+    /// lifetime.
+    pub fn inc_schedule_backup_created(&self, schedule: &SnapshotSchedule) {
         self.snapshot
             .schedule_backups_created
-            .add(1, &ns_name(ns, name));
+            .add(schedule, 1, Vec::new());
     }
 
-    /// Count `n` discovered Snapshots auto-adopted into a `SnapshotPolicy`
-    /// (labels: `namespace`, `policy`). Called once per adoption wave with the
-    /// wave's count.
-    pub fn inc_snapshots_adopted(&self, ns: &str, policy: &str, n: u64) {
-        self.snapshot.snapshots_adopted.add(
-            n,
-            &[
-                KeyValue::new("namespace", ns.to_string()),
-                KeyValue::new("policy", policy.to_string()),
-            ],
-        );
+    /// Count `n` discovered Snapshots auto-adopted into `policy` (labels:
+    /// `namespace`, `policy`). Called once per adoption wave with the wave's
+    /// count. Bound to the policy's lifetime.
+    pub fn inc_snapshots_adopted(&self, policy: &SnapshotPolicy, n: u64) {
+        self.snapshot.snapshots_adopted.add(policy, n, Vec::new());
     }
 
     /// Count a backup refused by policy. `reason` is the same machine-readable
     /// label as the Event/condition reason (e.g. `RepositoryReadOnly`,
     /// `PrivilegedMoverNotPermitted`) so dashboards and `kubectl get events`
     /// agree on the cause.
-    pub fn inc_backup_refused(&self, ns: &str, name: &str, reason: &'static str) {
-        self.snapshot.backups_refused.add(
-            1,
-            &[
-                KeyValue::new("namespace", ns.to_string()),
-                KeyValue::new("name", name.to_string()),
-                KeyValue::new("reason", reason),
-            ],
-        );
+    ///
+    /// Bound to the Snapshot's lifetime. A Snapshot is a per-run object, so a
+    /// series that outlived it would grow one series per backup for the life
+    /// of the process.
+    pub fn inc_backup_refused(&self, snapshot: &Snapshot, reason: &'static str) {
+        self.snapshot
+            .backups_refused
+            .add(snapshot, 1, vec![("reason", reason.to_string())]);
     }
 }

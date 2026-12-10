@@ -34,7 +34,7 @@ pub(super) async fn pre_launch_holds(pass: &Pass<'_>, recipe: &Recipe) -> Result
 /// `kopiur_snapshot_refusals` counter rather than reconcile_errors). Restores
 /// remain allowed (the Restore reconciler does not gate on mode).
 async fn refuse_read_only_repository(pass: &Pass<'_>, recipe: &Recipe) -> Result<Option<Action>> {
-    let (ctx, backup, api, namespace, name) = pass.parts();
+    let (ctx, backup, api, _, name) = pass.parts();
     let (repo, repo_ref) = (&recipe.repo, &recipe.repo_ref);
     if repo.mode.allows_writes() {
         return Ok(None);
@@ -59,7 +59,7 @@ async fn refuse_read_only_repository(pass: &Pass<'_>, recipe: &Recipe) -> Result
     .await?;
     if wrote {
         ctx.metrics
-            .inc_backup_refused(namespace, name, crate::consts::REPOSITORY_READ_ONLY_REASON);
+            .inc_backup_refused(backup, crate::consts::REPOSITORY_READ_ONLY_REASON);
         io::publish_warning_event(
             ctx,
             backup,

@@ -11,7 +11,6 @@ use opentelemetry::metrics::Meter;
 use kopiur_api::{Snapshot, SnapshotPhase, SnapshotStats};
 
 use super::ResourceStores;
-use crate::metrics::ns_name;
 
 // Per-policy "latest successful backup" family: answers "latest per policy",
 // which the per-CR series cannot in PromQL (`max by` returns the max value,
@@ -163,7 +162,10 @@ pub(super) fn register_policy_snapshots_live(m: &Meter, stores: &ResourceStores)
 /// `namespace`/`name` for series continuity with the old sync gauges, plus
 /// `repository` only for a repo-pinned (multi-repo) group.
 pub(in crate::metrics) fn policy_population_attrs(p: &PolicySnapshots) -> Vec<KeyValue> {
-    let mut attrs = ns_name(&p.namespace, &p.policy).to_vec();
+    let mut attrs = vec![
+        KeyValue::new("namespace", p.namespace.clone()),
+        KeyValue::new("name", p.policy.clone()),
+    ];
     if let Some(repo) = &p.repository {
         attrs.push(KeyValue::new("repository", repo.clone()));
     }

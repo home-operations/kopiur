@@ -121,6 +121,7 @@ fn mass_deletion_metrics_register_and_export_under_kopiur_namespace() {
             repositories: repos.0,
             cluster_repositories: crepos.0,
             restores: restores.0,
+            ..ResourceStores::empty()
         },
     );
     assert!(text.contains("kopiur_snapshot_deletions_total"), "{text}");

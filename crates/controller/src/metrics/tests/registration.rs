@@ -8,11 +8,22 @@ fn metrics_register_and_export_under_kopiur_namespace() {
     m.inc_orphaned_snapshot("ns");
     m.inc_work_spec_cms_swept(1);
     m.inc_projected_secrets_swept(1);
-    m.set_snapshot_verified("ns", "db", 1_700_000_000);
-    m.set_repository_maintenance_configured("Repository", "ns", "nas", false);
+    let policy: kopiur_api::SnapshotPolicy = with_uid(
+        serde_json::from_value(serde_json::json!({
+            "apiVersion": "kopiur.home-operations.com/v1alpha1",
+            "kind": "SnapshotPolicy",
+            "metadata": { "name": "db", "namespace": "ns" },
+            "spec": { "repository": { "name": "nas" } },
+        }))
+        .expect("valid SnapshotPolicy"),
+        "u-db",
+    );
+    let repo = with_uid(repository_cr("ns", "nas", "Ready"), "u-nas");
+    m.set_snapshot_verified(&policy, 1_700_000_000);
+    m.set_repository_maintenance_configured(&repo, false);
 
     // The per-Snapshot series now come from a store, not a setter.
-    let (_, repos, crepos, restores) = empty_stores();
+    let (_, _, crepos, restores) = empty_stores();
     let snaps = make_store(vec![snapshot_cr(
         "ns",
         "db",
@@ -23,9 +34,11 @@ fn metrics_register_and_export_under_kopiur_namespace() {
         &m,
         ResourceStores {
             snapshots: snaps.0,
-            repositories: repos.0,
             cluster_repositories: crepos.0,
             restores: restores.0,
+            policies: make_store(vec![policy]).0,
+            repositories: make_store(vec![repo]).0,
+            ..ResourceStores::empty()
         },
     );
     // The Prometheus exporter appends `_total` to counters.
@@ -58,8 +71,18 @@ fn backup_refusals_export_with_the_reason_label() {
     // itself returns Ok, so kopiur_controller_reconcile_errors_total never
     // sees it and this counter is the only aggregate signal.
     let m = Metrics::new();
-    m.inc_backup_refused("apps", "db-daily", "RepositoryReadOnly");
-    let text = String::from_utf8(m.gather()).unwrap();
+    let snap = with_uid(
+        snapshot_cr("apps", "db-daily", None, serde_json::Value::Null),
+        "u",
+    );
+    m.inc_backup_refused(&snap, "RepositoryReadOnly");
+    let text = gather_with(
+        &m,
+        ResourceStores {
+            snapshots: make_store(vec![snap]).0,
+            ..ResourceStores::empty()
+        },
+    );
     assert!(text.contains("kopiur_snapshot_refusals_total"), "{text}");
     assert!(text.contains("reason=\"RepositoryReadOnly\""), "{text}");
     assert!(text.contains("name=\"db-daily\""), "{text}");

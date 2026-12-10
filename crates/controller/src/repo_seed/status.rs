@@ -232,21 +232,17 @@ pub(crate) fn merge_seed_status(status_patch: &mut serde_json::Value, fold: &ser
 ///
 /// Called only from a GUARDED write's `wrote` branch, so a failure that keeps
 /// being re-confirmed counts once per real transition, not once per requeue.
-pub(crate) fn record_seed_failure(
+pub(crate) fn record_seed_failure<K: crate::metrics::Owned>(
     metrics: &crate::metrics::Metrics,
     seed: Option<&SeedSpec>,
-    kind: &str,
-    ns: &str,
-    name: &str,
+    repo: &K,
     armed: bool,
 ) {
     let Some(seed) = seed.filter(|_| armed) else {
         return;
     };
     metrics.inc_repository_seed(
-        kind,
-        ns,
-        name,
+        repo,
         seed.from.mode(),
         crate::metrics::SeedOutcomeLabel::Failed,
     );

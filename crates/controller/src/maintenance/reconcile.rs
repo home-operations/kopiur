@@ -59,8 +59,7 @@ async fn record_maintenance_status_metrics(maint: &Maintenance, ctx: &Context, o
             .and_then(|s| s.full.as_ref())
             .and_then(|f| f.last_content_reclaimed_bytes)
     {
-        ctx.metrics
-            .set_maintenance_reclaimed_bytes(&ns, &name, bytes);
+        ctx.metrics.set_maintenance_reclaimed_bytes(&latest, bytes);
     }
 }
 

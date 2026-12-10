@@ -47,6 +47,7 @@ fn migrated_policy_gauges_derive_from_store_and_disappear() {
         repositories: repos.0,
         cluster_repositories: crepos.0,
         restores: restores.0,
+        ..ResourceStores::empty()
     });
 
     let text = String::from_utf8(m.gather()).unwrap();

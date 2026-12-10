@@ -1123,6 +1123,13 @@ jobs:
       - name: Check phase-handling exhaustiveness
         run: mise run phase-check
 
+      # A sync OpenTelemetry instrument never drops a series, so one labelled
+      # with an object's identity outlives the object and keeps its last value
+      # until a restart — #172/#175 and #861 (a deleted policy's verified
+      # timestamp kept firing staleness alerts).
+      - name: Check metric series lifetimes
+        run: mise run metric-lifetime-check
+
       # Every hand-written source file under crates/ stays at or under 500
       # lines, and tests live in their own file. A hard cap: no baseline.
       - name: Check file length

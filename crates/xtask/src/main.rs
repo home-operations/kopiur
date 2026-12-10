@@ -12,6 +12,8 @@
 //!   * `check-phases`        — fail if a phase branch is non-exhaustive (#359)
 //!   * `check-file-length`   — fail if a source file is over 500 lines or has
 //!     an inline test module (a hard cap; no baseline)
+//!   * `check-metric-lifetimes` — fail if a metric series can outlive the
+//!     object it names (#172/#175, #861)
 //!
 //! `--check` generates everything in memory and compares it against the
 //! checked-in files, writing nothing and exiting non-zero on any drift. This is
@@ -26,6 +28,7 @@ fn usage() {
                 cargo xtask check-wiring\n\
                 cargo xtask check-phases\n\
                 cargo xtask check-file-length\n\
+                cargo xtask check-metric-lifetimes\n\
          \n\
          gen-crds   generate deploy/crds/*.yaml from the kopiur-api CRD types\n\
          gen-rbac   generate deploy/rbac/*.yaml (ClusterRole + Role install modes)\n\
@@ -67,6 +70,13 @@ fn usage() {
          \x20          allowlist: split the file by responsibility.\n\
          \x20          Takes no flags: it never writes anything.\n\
          \n\
+         check-metric-lifetimes\n\
+         \x20          fail if a metric series can outlive the object it names: a\n\
+         \x20          sync gauge, or an object-identity label (name, policy, …)\n\
+         \x20          outside metrics/observers and metrics/bound. Exemptions live\n\
+         \x20          in crates/xtask/metric-lifetime-allowlist.yaml, each with a\n\
+         \x20          reason. Takes no flags: it never writes anything.\n\
+         \n\
          --check    compare generated output against checked-in files; write\n\
                     nothing and exit non-zero if anything differs (CI drift guard)"
     );
@@ -101,6 +111,7 @@ fn main() {
         // Not artifact subcommands: no output files, so no --check mode.
         "check-wiring" => exit_with(xtask::wiring::run()),
         "check-phases" => exit_with(xtask::phases::run()),
+        "check-metric-lifetimes" => exit_with(xtask::metric_lifetimes::run()),
         "check-file-length" => {
             if let Some(other) = args.get(1) {
                 eprintln!("error: check-file-length takes no arguments, got '{other}'\n");

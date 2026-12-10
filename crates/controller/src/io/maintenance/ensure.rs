@@ -146,7 +146,7 @@ pub async fn ensure_maintenance<K>(
     existing_conditions: &[Condition],
     observed_generation: Option<i64>,
 ) where
-    K: Resource<DynamicType = ()> + DeserializeOwned + Clone + std::fmt::Debug,
+    K: crate::metrics::Owned + DeserializeOwned + Clone + std::fmt::Debug,
 {
     if !ctx.maintenance_synced.load(Ordering::Relaxed) {
         return;
@@ -204,7 +204,7 @@ pub async fn ensure_maintenance<K>(
         MaintenanceCoverage::CoveredByForeign | MaintenanceCoverage::CoveredByManaged
     );
     ctx.metrics
-        .set_repository_maintenance_configured(metric_kind, metric_namespace, name, covered);
+        .set_repository_maintenance_configured(obj, covered);
 
     let (status, reason, message, warn) = maintenance_condition(&coverage, metric_kind, name);
 

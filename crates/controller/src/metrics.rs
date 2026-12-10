@@ -18,11 +18,11 @@
 
 use std::sync::Arc;
 
-use opentelemetry::KeyValue;
 use opentelemetry::metrics::Meter;
 
 use kopiur_telemetry::MetricsProvider;
 
+mod bound;
 mod credentials;
 mod labels;
 mod leader;
@@ -31,6 +31,7 @@ mod reconcile;
 mod repository;
 mod snapshot;
 
+pub use bound::{Owned, OwnerKind};
 pub use labels::{
     BatchJobOutcome, BatchMemberOutcome, PolicyCascadeMode, ReplicationKind, ReplicationRunOutcome,
     ReplicationRunTrigger, SeedOutcomeLabel, SnapshotDeletionOutcome,
@@ -63,6 +64,9 @@ pub struct Metrics {
     credentials: credentials::CredentialInstruments,
     repository: repository::RepositoryInstruments,
     leader: leader::LeaderInstruments,
+    /// The object-bound instruments' registry ([`bound`]), registered with
+    /// the reflector stores by [`Metrics::register_resource_observers`].
+    bound: bound::Registry,
 }
 
 impl Default for Metrics {
@@ -81,9 +85,10 @@ impl Metrics {
         let reconcile = reconcile::ReconcileInstruments::new(m);
         register_process_gauges(m);
         let leader = leader::LeaderInstruments::new(m);
-        let snapshot = snapshot::SnapshotInstruments::new(m);
+        let bound = bound::Registry::default();
+        let snapshot = snapshot::SnapshotInstruments::new(m, &bound);
         let credentials = credentials::CredentialInstruments::new(m);
-        let repository = repository::RepositoryInstruments::new(m);
+        let repository = repository::RepositoryInstruments::new(m, &bound);
 
         Metrics {
             provider: Arc::new(provider),
@@ -92,6 +97,7 @@ impl Metrics {
             credentials,
             repository,
             leader,
+            bound,
         }
     }
 
@@ -121,13 +127,6 @@ fn register_process_gauges(m: &Meter) {
             }
         })
         .build();
-}
-
-fn ns_name(ns: &str, name: &str) -> [KeyValue; 2] {
-    [
-        KeyValue::new("namespace", ns.to_string()),
-        KeyValue::new("name", name.to_string()),
-    ]
 }
 
 #[cfg(test)]

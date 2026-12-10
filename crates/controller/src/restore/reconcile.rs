@@ -11,9 +11,9 @@ use super::*;
 /// CR is the durable record, the gauge is just a projection of it. Silent on
 /// anything missing or malformed — an absent series is honest, a wrong one is not.
 pub(super) fn reseed_restore_duration(restore: &Restore, ctx: &Context) {
-    let Some(namespace) = restore.namespace() else {
+    if restore.namespace().is_none() {
         return;
-    };
+    }
     let Some(timing) = restore.status.as_ref().and_then(|s| s.timing.as_ref()) else {
         return;
     };
@@ -30,8 +30,7 @@ pub(super) fn reseed_restore_duration(restore: &Restore, ctx: &Context) {
     // A negative duration means clock skew between the mover pod and whatever
     // wrote startTime; publishing it would be worse than publishing nothing.
     if let Some(secs) = end.checked_sub(start).filter(|s| *s >= 0) {
-        ctx.metrics
-            .set_restore_duration(&namespace, &restore.name_any(), secs);
+        ctx.metrics.set_restore_duration(restore, secs);
     }
 }
 

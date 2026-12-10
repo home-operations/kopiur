@@ -123,7 +123,7 @@ async fn adoption_pass_for_target(
 
     // 7. Adoption-wave observability (metric + Normal event).
     if adopted > 0 {
-        ctx.metrics.inc_snapshots_adopted(namespace, name, adopted);
+        ctx.metrics.inc_snapshots_adopted(config, adopted);
         io::publish_normal_event(
             ctx,
             config,

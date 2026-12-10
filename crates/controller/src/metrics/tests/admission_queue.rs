@@ -135,6 +135,7 @@ fn a_succeeded_snapshot_with_a_stale_park_emits_no_series() {
         repositories: repos.0,
         cluster_repositories: crepos.0,
         restores: restores.0,
+        ..ResourceStores::empty()
     });
     let text = String::from_utf8(m.gather()).unwrap();
     assert!(
@@ -161,6 +162,7 @@ fn waiting_for_slot_emits_one_series_per_queued_snapshot() {
         repositories: repos.0,
         cluster_repositories: crepos.0,
         restores: restores.0,
+        ..ResourceStores::empty()
     });
 
     let text = String::from_utf8(m.gather()).unwrap();
@@ -192,6 +194,7 @@ fn waiting_for_slot_series_disappear_once_admitted() {
         repositories: repos.0,
         cluster_repositories: crepos.0,
         restores: restores.0,
+        ..ResourceStores::empty()
     });
     assert!(
         String::from_utf8(m.gather())
@@ -278,6 +281,7 @@ fn gated_gauge_counts_per_policy_and_omits_the_policy_label_when_unset() {
         repositories: repos.0,
         cluster_repositories: crepos.0,
         restores: restores.0,
+        ..ResourceStores::empty()
     });
 
     let text = String::from_utf8(m.gather()).unwrap();

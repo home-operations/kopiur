@@ -202,7 +202,7 @@ pub(super) async fn drive_direct_restore(
     match run_restore_mover(ctx, restore, api, namespace, name, selection, &dispatch).await? {
         MoverOutcome::Succeeded { duration_secs } => {
             if let Some(secs) = duration_secs {
-                ctx.metrics.set_restore_duration(namespace, name, secs);
+                ctx.metrics.set_restore_duration(restore, secs);
             }
             if phase != Some(&RestorePhase::Completed) {
                 // A fresh read serves two purposes. (1) A deferred

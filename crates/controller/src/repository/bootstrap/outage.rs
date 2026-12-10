@@ -111,8 +111,7 @@ pub(crate) async fn recycle_bootstrap_outage<R: RepoObject>(
     // The unified sensor's own alert (threshold crossing / reason change) is
     // already once-per-episode by construction.
     if let Some(w) = upd.event {
-        ctx.metrics
-            .inc_health_probe_failure(repo.metric_ns(), name, R::KIND_STR, kind.label());
+        ctx.metrics.inc_health_probe_failure(repo, kind.label());
         if wrote {
             io::publish_warning_event(ctx, repo, w.reason, w.action, &w.message).await;
         }
@@ -123,8 +122,7 @@ pub(crate) async fn recycle_bootstrap_outage<R: RepoObject>(
     // cycle for a multi-day outage.
     if p.opened && wrote && repo.any().phase() != Some(&RepositoryPhase::Degraded) {
         failure.publish(ctx, &io::event_ref(repo), name).await;
-        ctx.metrics
-            .inc_breaker_trip(R::KIND_STR, repo.metric_ns(), name, kind.label());
+        ctx.metrics.inc_breaker_trip(repo, kind.label());
         io::publish_warning_event(
             ctx,
             repo,
@@ -238,8 +236,7 @@ pub(crate) async fn finalize_probe_failure<R: RepoObject>(
     )
     .await?;
     if let Some(w) = upd.event {
-        ctx.metrics
-            .inc_health_probe_failure(repo.metric_ns(), name, R::KIND_STR, kind.label());
+        ctx.metrics.inc_health_probe_failure(repo, kind.label());
         if wrote {
             io::publish_warning_event(ctx, repo, w.reason, w.action, &w.message).await;
             tracing::warn!(repo = %name, reason = w.reason, repo_kind = R::KIND_STR, "repository health probe raised an alert");
@@ -251,8 +248,7 @@ pub(crate) async fn finalize_probe_failure<R: RepoObject>(
     // The Event carries the volatile last-error detail the byte-stable
     // condition message deliberately omits.
     if p.opened && wrote && repo.any().phase() != Some(&RepositoryPhase::Degraded) {
-        ctx.metrics
-            .inc_breaker_trip(R::KIND_STR, repo.metric_ns(), name, kind.label());
+        ctx.metrics.inc_breaker_trip(repo, kind.label());
         io::publish_warning_event(
             ctx,
             repo,
