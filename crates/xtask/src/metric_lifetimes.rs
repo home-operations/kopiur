@@ -200,38 +200,50 @@ pub fn scan_source(file: &str, raw: &str, scrubbed: &str) -> Vec<Finding> {
     let mut out = Vec::new();
     for (idx, line) in scrubbed.lines().enumerate() {
         for builder in GAUGE_BUILDERS {
-            if line.contains(builder) {
+            for nth in 0..line.matches(builder).count() {
                 out.push(Finding {
                     rule: Rule::SyncGauge,
                     file: file.to_string(),
                     line: idx + 1,
-                    key: first_literal_after(&raw_lines, idx, builder)
+                    key: nth_literal_after(&raw_lines, idx, builder, nth)
                         .unwrap_or_else(|| "<non-literal name>".to_string()),
                 });
             }
         }
-        if exempt || !line.contains(KEY_VALUE_NEW) {
+        if exempt {
             continue;
         }
-        let Some(key) = first_literal_after(&raw_lines, idx, KEY_VALUE_NEW) else {
-            continue;
-        };
-        if IDENTITY_KEYS.contains(&key.as_str()) {
-            out.push(Finding {
-                rule: Rule::IdentityLabel,
-                file: file.to_string(),
-                line: idx + 1,
-                key,
-            });
+        // Every constructor on the line, not just the first: a label array
+        // is often written on one line, and its identity key is rarely the
+        // first element (`[KeyValue::new("namespace", …), KeyValue::new("name", …)]`).
+        for nth in 0..line.matches(KEY_VALUE_NEW).count() {
+            let Some(key) = nth_literal_after(&raw_lines, idx, KEY_VALUE_NEW, nth) else {
+                continue;
+            };
+            if IDENTITY_KEYS.contains(&key.as_str()) {
+                out.push(Finding {
+                    rule: Rule::IdentityLabel,
+                    file: file.to_string(),
+                    line: idx + 1,
+                    key,
+                });
+            }
         }
     }
     out
 }
 
-/// The first `"…"` literal after `token` on raw line `idx` or the two lines
-/// that follow it (rustfmt puts a long call's first argument on the next
-/// line). `None` when the argument is not a literal.
-pub fn first_literal_after(raw_lines: &[&str], idx: usize, token: &str) -> Option<String> {
+/// The first `"…"` literal after the `nth` (0-based) occurrence of `token`,
+/// searching raw line `idx` and the two lines after it (rustfmt puts a long
+/// call's first argument on the next line). Callers ask only for occurrences
+/// that are on line `idx` itself, so the window never reaches a later line's
+/// constructor first. `None` when the argument is not a literal.
+pub fn nth_literal_after(
+    raw_lines: &[&str],
+    idx: usize,
+    token: &str,
+    nth: usize,
+) -> Option<String> {
     let window = raw_lines
         .iter()
         .skip(idx)
@@ -239,8 +251,8 @@ pub fn first_literal_after(raw_lines: &[&str], idx: usize, token: &str) -> Optio
         .copied()
         .collect::<Vec<_>>()
         .join("\n");
-    let after = &window[window.find(token)? + token.len()..];
-    let arg = after.trim_start();
+    let (at, _) = window.match_indices(token).nth(nth)?;
+    let arg = window[at + token.len()..].trim_start();
     let rest = arg.strip_prefix('"')?;
     Some(rest[..rest.find('"')?].to_string())
 }

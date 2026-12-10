@@ -34,7 +34,8 @@ pub struct ResourceStores {
     pub policies: Store<SnapshotPolicy>,
     /// The `SnapshotSchedule` controller's reflector cache.
     pub schedules: Store<SnapshotSchedule>,
-    /// The shared `Maintenance` informer's cache.
+    /// The `Maintenance` controller's reflector cache (not the shared
+    /// informer: see `controllers::spawn_all`).
     pub maintenances: Store<Maintenance>,
 }
 

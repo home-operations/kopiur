@@ -90,8 +90,11 @@ pub(super) fn restore_controller(w: &Wiring) -> (Store<Restore>, impl Future<Out
     (restore_store, restore_ctrl)
 }
 
-/// Register the `Maintenance` controller; returns its run future.
-pub(super) fn maintenance_controller(w: &Wiring) -> impl Future<Output = ()> + use<> {
+/// Register the `Maintenance` controller; returns its reflector store (read by
+/// the object-bound metrics) and its run future.
+pub(super) fn maintenance_controller(
+    w: &Wiring,
+) -> (Store<Maintenance>, impl Future<Output = ()> + use<>) {
     let Wiring {
         client,
         ctx,
@@ -128,13 +131,14 @@ pub(super) fn maintenance_controller(w: &Wiring) -> impl Future<Output = ()> + u
         );
     }
 
-    maint_ctrl
+    let maint_ctrl = maint_ctrl
         .run(maintenance::reconcile, maintenance::error_policy, maint_ctx)
         .for_each(|res| async move {
             if let Err(e) = res {
                 tracing::debug!(error = %e, "maintenance reconcile error");
             }
-        })
+        });
+    (maint_store, maint_ctrl)
 }
 
 /// Register the `RepositoryReplication` controller; returns its run future.

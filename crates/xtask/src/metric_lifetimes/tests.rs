@@ -51,6 +51,24 @@ fn rule_l_flags_an_identity_label_and_not_a_closed_set_one() {
     assert_eq!(got[0].key, "name");
 }
 
+/// Greptile on #862: only the first constructor on a line used to be read,
+/// so an identity label after a closed-set one slipped through.
+#[test]
+fn rule_l_reads_every_constructor_on_a_line() {
+    let src = r#"fn f() { c.add(1, &[KeyValue::new("namespace", ns), KeyValue::new("name", n), KeyValue::new("policy", p)]); }"#;
+    let got = scan("crates/controller/src/metrics/snapshot.rs", src);
+    let keys: Vec<&str> = got.iter().map(|f| f.key.as_str()).collect();
+    assert_eq!(keys, ["name", "policy"], "{got:?}");
+}
+
+#[test]
+fn rule_g_reads_every_builder_on_a_line() {
+    let src = r#"fn f(m: &Meter) { (m.i64_gauge("kopiur_a").build(), m.i64_gauge("kopiur_b").build()); }"#;
+    let got = scan("crates/controller/src/metrics.rs", src);
+    let keys: Vec<&str> = got.iter().map(|f| f.key.as_str()).collect();
+    assert_eq!(keys, ["kopiur_a", "kopiur_b"], "{got:?}");
+}
+
 #[test]
 fn rule_l_reads_a_key_rustfmt_moved_to_the_next_line() {
     let src = "fn f() {\n    let a = [opentelemetry::KeyValue::new(\n        \"policy\",\n        p.to_string(),\n    )];\n}\n";
