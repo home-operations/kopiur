@@ -45,5 +45,5 @@
     "vitest": "5.1.2",
     "vitest-fetch-mock": "0.4.5"
   },
-  "packageManager": "pnpm@12.28.0"
+  "packageManager": "pnpm@12.29.0"
 }
