@@ -41,10 +41,10 @@ mod outcome_reconcile;
 mod pin_recompute;
 mod pin_reconcile;
 mod policy_selection;
+mod present_children;
 mod reconcile_replace;
 mod replace_active_runs;
 mod replace_plan;
-mod slot_size;
 mod slots_and_specs;
 
 /// The effective cron the pure pin tests compute against. Every `PinnedSlot`
