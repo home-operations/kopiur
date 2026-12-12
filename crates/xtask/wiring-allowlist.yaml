@@ -245,9 +245,6 @@ allow:
   - path: SnapshotPolicy.spec.trigger.onNoSources
     reason: >-
       #871 — read by the policy manual-trigger minting when no cell matches.
-  - path: SnapshotPolicy.status.runOutcome
-    reason: >-
-      #871 — written/read by the policy per-cell run-outcome fold.
   - path: SnapshotPolicy.status.runOutcome.cells.lastTerminalAt
     reason: >-
       #871 — the policy per-cell fold's monotonic watermark and the
