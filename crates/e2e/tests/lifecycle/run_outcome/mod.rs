@@ -6,10 +6,10 @@
 //! hook running `sh -c "exit 1"` aborts the `Snapshot` (`Failed`) before any
 //! mover Job is created. Removing the hook and running again is the fix.
 //!
-//! One file per parent: `policy.rs` (the `SnapshotPolicy` per-cell fold) and
-//! `schedule.rs` (the `SnapshotSchedule` slot streak). The helpers below are
-//! shared, so a further scenario (e.g. `spec.trigger.manual`) slots in as its
-//! own file without touching these. Every scenario runs inside
+//! One file per surface: `policy.rs` (the `SnapshotPolicy` per-cell fold),
+//! `schedule.rs` (the `SnapshotSchedule` slot streak) and `trigger.rs` (the
+//! `spec.trigger.manual` GitOps trigger), sharing the helpers below. Every
+//! scenario runs inside
 //! `cleanup::Scenario::run`, which gives it its own volume-less hook pod and
 //! deletes everything it created, on pass or panic.
 
@@ -21,11 +21,16 @@ use kopiur_e2e::common::{find_condition, snapshot_json};
 mod cleanup;
 mod policy;
 mod schedule;
+mod trigger;
 
 use cleanup::Scenario;
 
 /// The shared filesystem `Repository` the lifecycle scenarios back up into.
 const REPO: &str = "e2e-repo";
+/// A test-owned finalizer that holds an object in `Terminating` so the test
+/// can read what the operator stamped on it before it disappears. Always
+/// released by the test, and by the purge if the test panicked first.
+const HOLD_FINALIZER: &str = "e2e.kopiur.home-operations.com/hold";
 
 /// A per-attempt suffix, so a nextest retry against the same cluster never
 /// reads the previous attempt's recorded outcome off a reused name.

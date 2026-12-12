@@ -51,14 +51,29 @@ impl Scenario {
             client,
             prefix: format!("{PREFIX}{tag}-{}", run_suffix()),
         };
-        purge_run_outcome_objects(&sc.client).await;
+        if let Err(e) = purge_run_outcome_objects(&sc.client).await {
+            panic!("purge leftovers before scenario {}: {e}", sc.prefix);
+        }
         ensure_run_outcome_world(&sc.client, &sc.pod()).await;
         let outcome = tokio::spawn(body(sc.clone())).await;
-        purge_run_outcome_objects(&sc.client).await;
-        match outcome {
-            Ok(()) => {}
-            Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
-            Err(e) => panic!("run-outcome scenario {} was cancelled: {e}", sc.prefix),
+        let purged = purge_run_outcome_objects(&sc.client).await;
+        // A failed body's panic is the finding: a cleanup failure after it is
+        // only logged, never allowed to replace it.
+        match (outcome, purged) {
+            (Ok(()), Ok(())) => {}
+            (Ok(()), Err(e)) => panic!("cleanup after scenario {}: {e}", sc.prefix),
+            (Err(e), purged) => {
+                if let Err(pe) = purged {
+                    eprintln!(
+                        "[run_outcome] cleanup after FAILED scenario {} also failed: {pe}",
+                        sc.prefix
+                    );
+                }
+                match e.try_into_panic() {
+                    Ok(payload) => std::panic::resume_unwind(payload),
+                    Err(e) => panic!("run-outcome scenario {} was cancelled: {e}", sc.prefix),
+                }
+            }
         }
     }
 }
@@ -67,7 +82,7 @@ impl Scenario {
 /// gone: schedules first (so nothing fires mid-cleanup), then Snapshots (by
 /// name, or by a run-outcome policy's config label), then policies, then the
 /// hook pods (grace 0).
-async fn purge_run_outcome_objects(client: &Client) {
+async fn purge_run_outcome_objects(client: &Client) -> anyhow::Result<()> {
     let ns = E2E_NAMESPACE;
     let ours = |n: &str| n.starts_with(PREFIX);
     let snap_ours = |s: &Snapshot| {
@@ -80,22 +95,22 @@ async fn purge_run_outcome_objects(client: &Client) {
         &Api::<SnapshotSchedule>::namespaced(client.clone(), ns),
         |o| ours(&o.name_any()),
     )
-    .await;
-    purge(&Api::<Snapshot>::namespaced(client.clone(), ns), snap_ours).await;
+    .await?;
+    purge(&Api::<Snapshot>::namespaced(client.clone(), ns), snap_ours).await?;
     purge(
         &Api::<SnapshotPolicy>::namespaced(client.clone(), ns),
         |o| ours(&o.name_any()),
     )
-    .await;
+    .await?;
     purge(&Api::<Pod>::namespaced(client.clone(), ns), |o| {
         ours(&o.name_any())
     })
-    .await;
+    .await
 }
 
 /// Delete (grace 0) every object of `api` matching `pred`, then wait until
-/// none is left.
-async fn purge<K, P>(api: &Api<K>, pred: P)
+/// none is left. An error names the kind and the objects still present.
+async fn purge<K, P>(api: &Api<K>, pred: P) -> anyhow::Result<()>
 where
     K: kube::Resource + Clone + serde::de::DeserializeOwned + std::fmt::Debug,
     <K as kube::Resource>::DynamicType: Default,
@@ -118,6 +133,7 @@ where
         ..DeleteParams::default()
     };
     for n in &names {
+        release_hold(api, n).await;
         let _ = api.delete(n, &dp).await;
     }
     let kind = K::kind(&Default::default()).to_string();
@@ -128,5 +144,34 @@ where
         || async { Ok(matching().await?.is_empty().then_some(())) },
     )
     .await
-    .unwrap_or_else(|e| panic!("run-outcome cleanup of {kind}s {names:?}: {e}"));
+    .map_err(|e| anyhow::anyhow!("run-outcome cleanup of {kind}s {names:?}: {e}"))
+}
+
+/// Drop this suite's [`HOLD_FINALIZER`] from `name` if it carries it, so a
+/// scenario that panicked while holding an object never wedges its cleanup.
+/// The patch pins the read `resourceVersion`; a conflict is retried by the
+/// next purge pass (the wait below then reports the object by name).
+pub(super) async fn release_hold<K>(api: &Api<K>, name: &str)
+where
+    K: kube::Resource + Clone + serde::de::DeserializeOwned + std::fmt::Debug,
+    <K as kube::Resource>::DynamicType: Default,
+{
+    let Ok(Some(obj)) = api.get_opt(name).await else {
+        return;
+    };
+    let finalizers = obj.meta().finalizers.clone().unwrap_or_default();
+    if !finalizers.iter().any(|f| f == HOLD_FINALIZER) {
+        return;
+    }
+    let kept: Vec<&String> = finalizers.iter().filter(|f| *f != HOLD_FINALIZER).collect();
+    let patch = serde_json::json!({ "metadata": {
+        "finalizers": kept,
+        "resourceVersion": obj.meta().resource_version,
+    } });
+    if let Err(e) = api
+        .patch(name, &PatchParams::default(), &Patch::Merge(patch))
+        .await
+    {
+        eprintln!("[run_outcome] could not release {HOLD_FINALIZER} on {name}: {e}");
+    }
 }
