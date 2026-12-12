@@ -105,6 +105,16 @@ pub const PROBE_DEADLINE_EXCEEDED_REASON: &str = "ProbeDeadlineExceeded";
 /// #345 breaker pauses replication).
 pub const WAITING_FOR_REPOSITORY_REASON: &str = "WaitingForRepository";
 
+/// `LeaseOwned=False` reason + Warning Event reason (Maintenance) while a Job
+/// carrying the due cron slot's or the manual request's deterministic name is
+/// NOT owned by this `Maintenance`'s uid — typically left behind by a deleted
+/// namesake (`kubectl delete --cascade=orphan`). That slot/request waits until
+/// the Job is removed (TTL-reaped or deleted by hand).
+pub const FOREIGN_MAINTENANCE_JOB_REASON: &str = "ForeignJobBlocking";
+
+/// `action` for [`FOREIGN_MAINTENANCE_JOB_REASON`]: delete the foreign Job.
+pub const DELETE_FOREIGN_JOB_ACTION: &str = "DeleteForeignJob";
+
 /// Machine-readable `reason` (condition + Warning Event) when a bootstrap connect
 /// found **no** repository at the backend and `spec.create.enabled` is `false`, so
 /// kopiur declined to initialize one. Distinct from a kopia error class so the

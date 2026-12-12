@@ -8,6 +8,7 @@ use kube::Api;
 
 /// Patch the single `LeaseOwned` condition only when its status/reason actually
 /// changes, so the controller does not hot-loop on its own status writes (G6).
+/// Returns whether it wrote — the transition gate for a one-shot Event.
 ///
 /// Never the first condition writer of its pass ([`set_ready_if_changed`] runs
 /// before every call but the held-repository one), so the array it upserts into
@@ -22,20 +23,21 @@ pub(super) async fn patch_condition_if_changed(
     status: &str,
     reason: &str,
     message: &str,
-) -> Result<()> {
+) -> Result<bool> {
     // Cheap pre-check on the snapshot: no GET when nothing changes (G6).
     let snapshot = maint.status.as_ref().map(|s| s.conditions.as_slice());
     if lease_owned_conditions(snapshot.unwrap_or_default(), 0, status, reason, message).is_none() {
-        return Ok(());
+        return Ok(false);
     }
     let observed_gen = maint.metadata.generation.unwrap_or(0);
     let live = io::live_conditions(api, name, maint).await;
     let Some(conditions) = lease_owned_conditions(&live, observed_gen, status, reason, message)
     else {
-        return Ok(());
+        return Ok(false);
     };
     let body = serde_json::json!({ "observedGeneration": observed_gen, "conditions": conditions });
-    io::patch_status(api, name, body).await
+    io::patch_status(api, name, body).await?;
+    Ok(true)
 }
 
 /// **Pure.** The FULL `conditions` array with `LeaseOwned` upserted onto

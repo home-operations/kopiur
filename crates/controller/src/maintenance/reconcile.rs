@@ -17,9 +17,9 @@ use std::time::Duration;
 
 use super::{
     cap, due_mode, ensure_maintenance_tenancy, handle_manual_run, has_active_maintenance_job,
-    held_behind_repository, maintenance_job_name, manual_run_request, next_wakeup, owned_or_logged,
-    patch_condition_if_changed, record_handled_slot, record_job_outcome, settle_completed_jobs,
-    spawn_maintenance_job,
+    held_behind_repository, maintenance_job_name, manual_run_request, next_wakeup,
+    owned_by_maintenance, patch_condition_if_changed, record_handled_slot, record_job_outcome,
+    report_foreign_job, settle_completed_jobs, spawn_maintenance_job,
 };
 
 /// Requeue while waiting for the repository to become `Ready` (G7).
@@ -164,9 +164,6 @@ async fn reconcile_inner(maint: &Maintenance, ctx: &Context) -> Result<Action> {
 
     let job_name = maintenance_job_name(&name, mode, slot);
     match job_api.get_opt(&job_name).await? {
-        // A deleted namesake's Job under this slot's name: it neither marks
-        // the slot handled nor may be overwritten — wait for its GC.
-        Some(job) if !owned_or_logged(&job, maint) => Ok(Action::requeue(REQUEUE_RUNNING)),
         Some(job) => {
             let cron = CronRun {
                 ctx,
@@ -192,19 +189,19 @@ async fn reconcile_inner(maint: &Maintenance, ctx: &Context) -> Result<Action> {
 }
 
 /// Everything the cron Job-observation arm needs from the reconcile pass.
-struct CronRun<'a> {
-    ctx: &'a Context,
-    api: &'a Api<Maintenance>,
-    job_api: &'a Api<Job>,
-    namespace: &'a str,
-    name: &'a str,
-    maint: &'a Maintenance,
+pub(super) struct CronRun<'a> {
+    pub(super) ctx: &'a Context,
+    pub(super) api: &'a Api<Maintenance>,
+    pub(super) job_api: &'a Api<Job>,
+    pub(super) namespace: &'a str,
+    pub(super) name: &'a str,
+    pub(super) maint: &'a Maintenance,
 }
 
 /// The due cron slot's Job exists: settle its terminal state (the re-fire
 /// guard, the failure condition — its #871 outcome is folded from the Job by
 /// `settle_completed_jobs`) or watch it for a wedged start.
-async fn observe_cron_job(
+pub(super) async fn observe_cron_job(
     run: &CronRun<'_>,
     mode: kopiur_kopia::MaintenanceMode,
     slot: chrono::DateTime<Utc>,
@@ -221,6 +218,13 @@ async fn observe_cron_job(
         name,
         maint,
     } = *run;
+    // A Job under this slot's name that this Maintenance does not own (a
+    // deleted namesake's): it neither marks the slot handled, nor fails it,
+    // nor may be reaped or overwritten — surface the block and wait.
+    if !owned_by_maintenance(job, maint) {
+        report_foreign_job(ctx, api, maint, job_name, "cron slot").await?;
+        return Ok(Action::requeue(REQUEUE_RUNNING));
+    }
     match job_terminal_state(job) {
         // Succeeded: the slot was handled (the mover ran maintenance, or
         // yielded the lease and recorded a condition). Record that DURABLY in

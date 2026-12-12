@@ -247,6 +247,7 @@ fn jobs_client(
 }
 
 mod due_slots;
+mod foreign_job;
 mod full_heals_quick;
 mod manual_runs;
 mod run_outcome;

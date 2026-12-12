@@ -19,6 +19,7 @@
 //! status writes so the reconcile does not hot-loop on its own status (G6).
 
 mod conditions;
+mod foreign;
 mod hold;
 mod job;
 mod manual;
@@ -29,6 +30,7 @@ mod settle;
 mod tenancy;
 
 use conditions::*;
+use foreign::*;
 use hold::*;
 pub(crate) use job::*;
 pub use manual::*;

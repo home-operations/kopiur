@@ -92,6 +92,15 @@ pub(super) fn job_run_kind(cr: &str, job: &Job) -> Option<RunKind> {
 /// is asynchronous), and folding those would let an old failure stall the new
 /// resource before its first run, even against a different repository. A
 /// `maint` with no uid (never read back from the apiserver) owns nothing.
+///
+/// A foreign Job is never folded or stamped. When one carries the due cron
+/// slot's or the manual request's deterministic NAME — e.g. left behind by
+/// `kubectl delete --cascade=orphan` of a same-named `Maintenance`, which
+/// strips its ownerReference — it also BLOCKS that slot/request until it is
+/// removed (TTL-reaped, or `kubectl delete job <name>` to clear it at once):
+/// it can neither answer it nor be overwritten. That block is surfaced as
+/// `LeaseOwned=False`/`ForeignJobBlocking` plus a one-shot Warning Event
+/// ([`super::report_foreign_job`]).
 pub(super) fn owned_by_maintenance(job: &Job, maint: &Maintenance) -> bool {
     let Some(uid) = maint.metadata.uid.as_deref() else {
         return false;
