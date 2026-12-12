@@ -49,7 +49,8 @@ pub(super) fn recorded_tz_ambiguous(schedule: &SnapshotSchedule) -> bool {
 /// RunOutcome` — may replace the `Ready=True` this function would otherwise
 /// write with `Stalled`/`LastRunFailed` ([`fold_readiness`]; a schedule has no
 /// manual trigger, so the trigger gate is always clear). Under the default
-/// `Reconciled` mode `Ready` is exactly what it was before.
+/// `Reconciled` mode `Ready` is exactly what it was before. A suspended
+/// schedule is never gated: it stays `Ready=True/Suspended`.
 pub(super) fn schedule_ready_status(
     schedule: &SnapshotSchedule,
     ambiguity: Option<&TimezoneAmbiguity>,
@@ -88,12 +89,19 @@ pub(super) fn schedule_ready_status(
     } else {
         ("Scheduled", "the schedule is reconciled and active")
     };
-    let override_ = fold_readiness(
-        readiness.mode,
-        readiness.failure_threshold,
-        health,
-        &crate::run_outcome::TriggerGate::Clear,
-    );
+    // Suspend wins (controller ruling): a paused schedule cannot run, so it
+    // could never self-clear a run-outcome gate — it stays `Ready=True/Suspended`
+    // while `LastRunSucceeded` below keeps reporting the real verdict.
+    let override_ = if schedule.spec.schedule.suspend {
+        None
+    } else {
+        fold_readiness(
+            readiness.mode,
+            readiness.failure_threshold,
+            health,
+            &crate::run_outcome::TriggerGate::Clear,
+        )
+    };
     let conditions = match &override_ {
         Some(o) => io::set_ready(&existing, Some(generation), o.outcome, o.reason, &o.message),
         None => io::set_ready(

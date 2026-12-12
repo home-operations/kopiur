@@ -1,14 +1,12 @@
 //! #871: the schedule's per-slot run-outcome fold — slot grouping, the
 //! monotonic fold into `status.lastCompletedRun` / `consecutiveFailures`, the
-//! failed-history prune guard, and the opt-in `RunOutcome` readiness.
+//! failed-history prune guard, and the fire status body. Readiness lives in
+//! `outcome_readiness.rs`.
 
 use super::*;
-use crate::run_outcome::RunHealth;
 use crate::snapshot_schedule::outcome::*;
-use kopiur_api::common::{ReadinessMode, ReadinessSpec, RunVerdict};
-use kopiur_api::consts::{
-    LAST_RUN_FAILED_READY_REASON, LAST_RUN_SUCCEEDED_CONDITION, SLOT_ANNOTATION,
-};
+use kopiur_api::common::RunVerdict;
+use kopiur_api::consts::SLOT_ANNOTATION;
 use kopiur_api::snapshot::SnapshotTiming;
 use kopiur_api::snapshot_schedule::{ScheduleRunOutcome, SnapshotScheduleStatus};
 
@@ -88,7 +86,7 @@ fn slot_of_parses_legacy_name_and_fanout_suffix() {
 }
 
 #[test]
-fn latest_completed_slot_skips_running_slot() {
+fn completed_slots_skip_running_slot() {
     let kids = vec![
         kid(
             "",
@@ -98,7 +96,9 @@ fn latest_completed_slot_skips_running_slot() {
         ),
         kid("", t2(), SnapshotPhase::Running, None),
     ];
-    let latest = latest_completed_slot(&kids, SCHED).expect("T1 completed");
+    let latest = completed_slots_since(&kids, SCHED, None)
+        .pop()
+        .expect("T1 completed");
     assert_eq!(latest.at, t1());
     assert_eq!((latest.succeeded, latest.failed), (1, 0));
 }
@@ -125,14 +125,14 @@ fn fanout_slot_fails_if_any_child_failed() {
             Some("2026-12-01T02:15:00Z"),
         ),
     ];
-    let latest = latest_completed_slot(&kids, SCHED).unwrap();
+    let latest = completed_slots_since(&kids, SCHED, None).pop().unwrap();
     assert_eq!((latest.succeeded, latest.failed), (2, 1));
     assert_eq!(
         latest.failed_snapshots,
         vec!["nightly-20261201020000-pvc-b-2"]
     );
     assert_eq!(latest.completed_at, at(2026, 12, 1, 2, 20));
-    let fold = fold_schedule_outcome(None, Some(latest));
+    let fold = fold_schedule_outcome(None, vec![latest]);
     let rec = fold.last_completed_run.unwrap();
     assert_eq!(rec.verdict, RunVerdict::Failed);
     assert_eq!(fold.consecutive_failures, 1);
@@ -150,13 +150,13 @@ fn failed_snapshot_names_are_capped() {
             )
         })
         .collect();
-    let latest = latest_completed_slot(&kids, SCHED).unwrap();
+    let latest = completed_slots_since(&kids, SCHED, None).pop().unwrap();
     assert_eq!(latest.failed, 13);
     assert_eq!(
         latest.failed_snapshots.len(),
         kopiur_api::snapshot_schedule::MAX_RECORDED_FAILED_SNAPSHOTS
     );
-    let health = schedule_run_health(&fold_schedule_outcome(None, Some(latest)));
+    let health = schedule_run_health(&fold_schedule_outcome(None, vec![latest]));
     assert!(health.detail.contains("and 3 more"), "{}", health.detail);
 }
 
@@ -168,7 +168,7 @@ fn unchanged_counts_as_success() {
         SnapshotPhase::Unchanged,
         Some("2026-12-01T02:10:00Z"),
     )];
-    let fold = fold_schedule_outcome(None, latest_completed_slot(&kids, SCHED));
+    let fold = fold_schedule_outcome(None, completed_slots_since(&kids, SCHED, None));
     assert_eq!(
         fold.last_completed_run.unwrap().verdict,
         RunVerdict::Succeeded
@@ -192,7 +192,7 @@ fn running_slot_keeps_previous_verdict() {
         ),
         kid("-pvc-b-2", t2(), SnapshotPhase::Running, None),
     ];
-    let fold = fold_schedule_outcome(Some(&status), latest_completed_slot(&kids, SCHED));
+    let fold = fold_schedule_outcome(Some(&status), completed_slots_since(&kids, SCHED, None));
     assert!(!fold.changed);
     assert_eq!(fold.last_completed_run.unwrap().verdict, RunVerdict::Failed);
     assert_eq!(fold.consecutive_failures, 1);
@@ -202,7 +202,7 @@ fn running_slot_keeps_previous_verdict() {
 fn streak_increments_per_newer_failed_slot_and_resets_on_success() {
     let f1 = fold_schedule_outcome(
         None,
-        latest_completed_slot(
+        completed_slots_since(
             &[kid(
                 "",
                 t1(),
@@ -210,13 +210,14 @@ fn streak_increments_per_newer_failed_slot_and_resets_on_success() {
                 Some("2026-12-01T02:10:00Z"),
             )],
             SCHED,
+            None,
         ),
     );
     assert!(f1.changed);
     assert_eq!(f1.consecutive_failures, 1);
     let f2 = fold_schedule_outcome(
         Some(&status_after(&f1)),
-        latest_completed_slot(
+        completed_slots_since(
             &[kid(
                 "",
                 t2(),
@@ -224,12 +225,13 @@ fn streak_increments_per_newer_failed_slot_and_resets_on_success() {
                 Some("2026-12-02T02:10:00Z"),
             )],
             SCHED,
+            None,
         ),
     );
     assert_eq!(f2.consecutive_failures, 2);
     let f3 = fold_schedule_outcome(
         Some(&status_after(&f2)),
-        latest_completed_slot(
+        completed_slots_since(
             &[kid(
                 "",
                 t3(),
@@ -237,6 +239,7 @@ fn streak_increments_per_newer_failed_slot_and_resets_on_success() {
                 Some("2026-12-03T02:10:00Z"),
             )],
             SCHED,
+            None,
         ),
     );
     assert_eq!(f3.consecutive_failures, 0);
@@ -259,7 +262,7 @@ fn fold_is_monotonic_against_older_slot() {
         SnapshotPhase::Failed,
         Some("2026-12-02T05:00:00Z"),
     )];
-    let fold = fold_schedule_outcome(Some(&status), latest_completed_slot(&kids, SCHED));
+    let fold = fold_schedule_outcome(Some(&status), completed_slots_since(&kids, SCHED, None));
     assert!(!fold.changed);
     assert_eq!(fold.last_completed_run, status.last_completed_run);
     assert_eq!(fold.consecutive_failures, 0);
@@ -293,82 +296,6 @@ fn failed_child_not_pruned_until_folded() {
     assert!(failed_snapshots_to_prune(&rows, 0, &none).is_empty());
 }
 
-fn failed_health() -> RunHealth {
-    RunHealth {
-        verdict: Some(RunVerdict::Failed),
-        streak: 1,
-        detail: "Snapshot nightly-20261201020000 failed".into(),
-    }
-}
-
-fn cond<'a>(conds: &'a serde_json::Value, type_: &str) -> &'a serde_json::Value {
-    conds
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["type"] == type_)
-        .unwrap_or_else(|| panic!("no {type_} condition in {conds}"))
-}
-
-#[test]
-fn ready_status_run_outcome_stalls_on_failed_slot() {
-    let sched = schedule_fixture("apps", SCHED, ConcurrencyPolicy::Forbid);
-    let readiness = ReadinessSpec {
-        mode: ReadinessMode::RunOutcome,
-        failure_threshold: 1,
-    };
-    let (conds, _) = schedule_ready_status(&sched, None, None, None, &failed_health(), readiness);
-    assert_eq!(cond(&conds, "Ready")["status"], "False");
-    assert_eq!(
-        cond(&conds, "Ready")["reason"],
-        LAST_RUN_FAILED_READY_REASON
-    );
-    assert_eq!(
-        cond(&conds, LAST_RUN_SUCCEEDED_CONDITION)["status"],
-        "False"
-    );
-}
-
-#[test]
-fn ready_status_reconciled_mode_stays_ready_on_failed_slot() {
-    let sched = schedule_fixture("apps", SCHED, ConcurrencyPolicy::Forbid);
-    let (conds, _) = schedule_ready_status(
-        &sched,
-        None,
-        None,
-        None,
-        &failed_health(),
-        ReadinessSpec::default(),
-    );
-    assert_eq!(cond(&conds, "Ready")["status"], "True");
-    assert_eq!(cond(&conds, "Ready")["reason"], "Scheduled");
-    assert_eq!(
-        cond(&conds, LAST_RUN_SUCCEEDED_CONDITION)["status"],
-        "False"
-    );
-}
-
-#[test]
-fn wait_path_patches_when_outcome_changed() {
-    let mut sched = schedule_fixture("apps", SCHED, ConcurrencyPolicy::Forbid);
-    sched.metadata.generation = Some(1);
-    sched.status = Some(SnapshotScheduleStatus {
-        observed_generation: Some(1),
-        ..Default::default()
-    });
-    let resolved = resolved("UTC");
-    assert!(!wait_needs_status_patch(
-        &sched,
-        &resolved,
-        WaitFacts::default()
-    ));
-    let changed = WaitFacts {
-        outcome_changed: true,
-        ..Default::default()
-    };
-    assert!(wait_needs_status_patch(&sched, &resolved, changed));
-}
-
 #[test]
 fn fire_patch_no_longer_hardcodes_zero_streak() {
     let status = SnapshotScheduleStatus {
@@ -382,7 +309,7 @@ fn fire_patch_no_longer_hardcodes_zero_streak() {
         SnapshotPhase::Failed,
         Some("2026-12-02T02:10:00Z"),
     )];
-    let fold = fold_schedule_outcome(Some(&status), latest_completed_slot(&kids, SCHED));
+    let fold = fold_schedule_outcome(Some(&status), completed_slots_since(&kids, SCHED, None));
     let body = with_outcome(
         fired_status_body(t3(), None, serde_json::json!({ "at": "x" })),
         &fold,
@@ -400,7 +327,7 @@ fn success_clears_recorded_failed_snapshots_in_merge_patch() {
         SnapshotPhase::Succeeded,
         Some("2026-12-01T02:10:00Z"),
     )];
-    let fold = fold_schedule_outcome(None, latest_completed_slot(&kids, SCHED));
+    let fold = fold_schedule_outcome(None, completed_slots_since(&kids, SCHED, None));
     let body = with_outcome(serde_json::json!({}), &fold);
     // An explicit null, so a merge patch clears the previous run's names.
     assert!(
@@ -409,5 +336,98 @@ fn success_clears_recorded_failed_snapshots_in_merge_patch() {
             .unwrap()
             .get("failedSnapshots")
             .is_some_and(serde_json::Value::is_null)
+    );
+}
+
+/// #871 fix round 1: every slot finishing between two reconciles counts.
+#[test]
+fn two_failed_slots_in_one_pass_count_two() {
+    let kids = vec![
+        kid(
+            "",
+            t1(),
+            SnapshotPhase::Failed,
+            Some("2026-12-01T02:10:00Z"),
+        ),
+        kid(
+            "",
+            t2(),
+            SnapshotPhase::Failed,
+            Some("2026-12-02T02:10:00Z"),
+        ),
+    ];
+    let slots = completed_slots_since(&kids, SCHED, None);
+    assert_eq!(
+        slots.iter().map(|s| s.at).collect::<Vec<_>>(),
+        vec![t1(), t2()]
+    );
+    let fold = fold_schedule_outcome(None, slots);
+    assert_eq!(fold.consecutive_failures, 2);
+    assert_eq!(fold.last_completed_run.unwrap().at, t2().to_rfc3339());
+}
+
+/// Pre-fix the fold saw only T2 and recorded streak 2 + 1 = 3; the true
+/// streak after a success then a failure is 1.
+#[test]
+fn success_then_failure_in_one_pass_streak_is_one() {
+    let status = SnapshotScheduleStatus {
+        consecutive_failures: Some(2),
+        ..Default::default()
+    };
+    let kids = vec![
+        kid(
+            "",
+            t1(),
+            SnapshotPhase::Succeeded,
+            Some("2026-12-01T02:10:00Z"),
+        ),
+        kid(
+            "",
+            t2(),
+            SnapshotPhase::Failed,
+            Some("2026-12-02T02:10:00Z"),
+        ),
+    ];
+    let fold = fold_schedule_outcome(Some(&status), completed_slots_since(&kids, SCHED, None));
+    assert_eq!(fold.consecutive_failures, 1);
+    assert_eq!(fold.last_completed_run.unwrap().verdict, RunVerdict::Failed);
+    assert_eq!(
+        fold.last_successful_schedule.and_then(|r| r.at),
+        Some(t1().to_rfc3339())
+    );
+}
+
+/// A slot finishing AFTER a newer slot was folded is superseded: never folded
+/// (no out-of-order streak rewrite), and its Failed child is kept until a
+/// later fold's `completedAt` passes its terminal time — then prunable.
+#[test]
+fn late_older_slot_is_superseded_then_prunable() {
+    let status = SnapshotScheduleStatus {
+        last_completed_run: Some(run(t2(), RunVerdict::Succeeded, "2026-12-02T02:10:00Z")),
+        consecutive_failures: Some(0),
+        ..Default::default()
+    };
+    let late = kid(
+        "",
+        t1(),
+        SnapshotPhase::Failed,
+        Some("2026-12-02T05:00:00Z"),
+    );
+    let rows = [late];
+    let after = recorded_run_at(Some(&status));
+    assert!(completed_slots_since(&rows, SCHED, after).is_empty());
+    let fold = fold_schedule_outcome(Some(&status), completed_slots_since(&rows, SCHED, after));
+    assert!(!fold.changed);
+    assert_eq!(fold.consecutive_failures, 0);
+    let guard = schedule_folded_through(status.last_completed_run.as_ref(), SCHED);
+    assert!(
+        failed_snapshots_to_prune(&rows, 0, &guard).is_empty(),
+        "kept for now"
+    );
+    let later = run(t3(), RunVerdict::Succeeded, "2026-12-03T02:10:00Z");
+    let guard = schedule_folded_through(Some(&later), SCHED);
+    assert_eq!(
+        failed_snapshots_to_prune(&rows, 0, &guard),
+        vec!["nightly-20261201020000"]
     );
 }

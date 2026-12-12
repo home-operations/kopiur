@@ -17,8 +17,8 @@ use super::first_run::reconcile_first_pin;
 use super::history::{maintain_children, schedule_children};
 use super::next_fire;
 use super::outcome::{
-    ScheduleOutcomeFold, fold_schedule_outcome, latest_completed_slot, schedule_run_health,
-    with_outcome,
+    ScheduleOutcomeFold, completed_slots_since, fold_schedule_outcome, recorded_run_at,
+    schedule_run_health, with_outcome,
 };
 use super::pinned::reconcile_pinned_slot;
 use super::resolve::resolve_effective_schedule;
@@ -131,13 +131,15 @@ pub(super) async fn reconcile_inner(schedule: &SnapshotSchedule, ctx: &Context) 
     let snap_api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), &namespace);
     let children = schedule_children(ctx, &namespace, &sched_name).await;
     maintain_children(schedule, &snap_api, &sched_name, &children).await;
-    // #871: fold the newest fully-finished slot into the recorded outcome.
-    // A list error folds nothing (the recorded outcome stands), never "no runs".
-    let latest = children
+    // #871: fold every fully-finished slot newer than the recorded outcome,
+    // oldest first. A list error folds nothing (the recorded outcome stands),
+    // never "no runs".
+    let recorded_at = recorded_run_at(schedule.status.as_ref());
+    let finished = children
         .as_ref()
-        .ok()
-        .and_then(|c| latest_completed_slot(c, &sched_name));
-    let outcome = fold_schedule_outcome(schedule.status.as_ref(), latest);
+        .map(|c| completed_slots_since(c, &sched_name, recorded_at))
+        .unwrap_or_default();
+    let outcome = fold_schedule_outcome(schedule.status.as_ref(), finished);
     let health = schedule_run_health(&outcome);
 
     let pass = SchedulePass {

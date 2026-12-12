@@ -96,25 +96,44 @@ pub(super) struct CompletedSlot {
     pub failed_snapshots: Vec<String>,
 }
 
-/// The newest slot among `children` whose children are ALL terminal
-/// (`Succeeded` / `Unchanged` / `Failed`). A slot with any child still in
-/// flight — or `Deleting`, or at a phase this build can't read — is skipped,
-/// so an older complete slot may be returned. Children with no derivable slot
-/// are ignored.
-pub(super) fn latest_completed_slot(
+/// EVERY slot among `children` strictly newer than `after` (the recorded
+/// `lastCompletedRun.at`; `None` = nothing recorded) whose children are ALL
+/// terminal (`Succeeded` / `Unchanged` / `Failed`), **oldest first** — the
+/// order [`fold_schedule_outcome`] folds them in, so several slots finishing
+/// between two reconciles each count. A slot with any child still in flight —
+/// or `Deleting`, or at a phase this build can't read — is skipped (a newer
+/// complete slot is still returned). Children with no derivable slot are
+/// ignored.
+///
+/// A slot at or before `after` is never returned, even one that finished only
+/// now (`Allow`/`Replace` overlap): its outcome is **superseded** by the newer
+/// one already recorded. Re-folding it would rewrite the streak out of order.
+/// See [`schedule_folded_through`] for what that means for its Failed children.
+pub(super) fn completed_slots_since(
     children: &[Snapshot],
     schedule: &str,
-) -> Option<CompletedSlot> {
+    after: Option<DateTime<Utc>>,
+) -> Vec<CompletedSlot> {
     let mut slots: BTreeMap<DateTime<Utc>, Vec<&Snapshot>> = BTreeMap::new();
     for child in children {
-        if let Some(at) = slot_of(child, schedule) {
+        if let Some(at) = slot_of(child, schedule)
+            && after.is_none_or(|a| at > a)
+        {
             slots.entry(at).or_default().push(child);
         }
     }
     slots
         .into_iter()
-        .rev()
-        .find_map(|(at, kids)| completed_slot(at, &kids))
+        .filter_map(|(at, kids)| completed_slot(at, &kids))
+        .collect()
+}
+
+/// The recorded `status.lastCompletedRun.at`, parsed — the `after` bound for
+/// [`completed_slots_since`].
+pub(super) fn recorded_run_at(status: Option<&SnapshotScheduleStatus>) -> Option<DateTime<Utc>> {
+    status
+        .and_then(|s| s.last_completed_run.as_ref())
+        .and_then(|r| parse_rfc3339_utc(&r.at))
 }
 
 /// `Some` iff every child of the slot at `at` is terminal.
@@ -156,60 +175,60 @@ pub(super) struct ScheduleOutcomeFold {
     pub changed: bool,
 }
 
-/// Fold `latest` into the recorded outcome. **Monotonic:** only a slot
-/// strictly newer than `status.lastCompletedRun.at` advances it; anything else
-/// returns the recorded values unchanged. A failed slot extends the streak by
-/// one, a successful one resets it to 0 and becomes `lastSuccessfulSchedule`.
+/// Fold `slots` into the recorded outcome, oldest first. **Monotonic:** only
+/// a slot strictly newer than the recorded `lastCompletedRun.at` (and than the
+/// slot folded before it) advances anything; with none, the recorded values
+/// come back unchanged. Each failed slot extends the streak by one, each
+/// successful one resets it to 0; `lastSuccessfulSchedule` is the newest
+/// success and `lastCompletedRun` the newest slot folded.
 pub(super) fn fold_schedule_outcome(
     status: Option<&SnapshotScheduleStatus>,
-    latest: Option<CompletedSlot>,
+    mut slots: Vec<CompletedSlot>,
 ) -> ScheduleOutcomeFold {
-    let prev_run = status.and_then(|s| s.last_completed_run.clone());
-    let prev_streak = status
-        .and_then(|s| s.consecutive_failures)
-        .unwrap_or(0)
-        .max(0);
-    let prev_success = status.and_then(|s| s.last_successful_schedule.clone());
-    let prev_at = prev_run.as_ref().and_then(|r| parse_rfc3339_utc(&r.at));
-    let slot = match latest {
-        Some(slot) if prev_at.is_none_or(|p| slot.at > p) => slot,
-        Some(_) | None => {
-            return ScheduleOutcomeFold {
-                last_completed_run: prev_run,
-                consecutive_failures: prev_streak,
-                last_successful_schedule: prev_success,
-                changed: false,
-            };
-        }
+    let mut fold = ScheduleOutcomeFold {
+        last_completed_run: status.and_then(|s| s.last_completed_run.clone()),
+        consecutive_failures: status
+            .and_then(|s| s.consecutive_failures)
+            .unwrap_or(0)
+            .max(0),
+        last_successful_schedule: status.and_then(|s| s.last_successful_schedule.clone()),
+        changed: false,
     };
+    let mut watermark = recorded_run_at(status);
+    slots.sort_by_key(|s| s.at);
+    for slot in slots {
+        if watermark.is_some_and(|w| slot.at <= w) {
+            continue;
+        }
+        watermark = Some(slot.at);
+        fold_one(&mut fold, slot);
+    }
+    fold
+}
+
+/// Advance `fold` by one completed slot newer than everything folded so far.
+fn fold_one(fold: &mut ScheduleOutcomeFold, slot: CompletedSlot) {
     let at = slot.at.to_rfc3339();
-    let failed = slot.failed > 0;
-    let (verdict, streak, success) = if failed {
-        (
-            RunVerdict::Failed,
-            prev_streak.saturating_add(1),
-            prev_success,
-        )
+    let verdict = if slot.failed > 0 {
+        fold.consecutive_failures = fold.consecutive_failures.saturating_add(1);
+        RunVerdict::Failed
     } else {
-        let success = ScheduleRef {
+        fold.consecutive_failures = 0;
+        fold.last_successful_schedule = Some(ScheduleRef {
             at: Some(at.clone()),
             ..Default::default()
-        };
-        (RunVerdict::Succeeded, 0, Some(success))
+        });
+        RunVerdict::Succeeded
     };
-    ScheduleOutcomeFold {
-        last_completed_run: Some(ScheduleRunOutcome {
-            at,
-            completed_at: slot.completed_at.to_rfc3339(),
-            verdict,
-            succeeded: slot.succeeded,
-            failed: slot.failed,
-            failed_snapshots: slot.failed_snapshots,
-        }),
-        consecutive_failures: streak,
-        last_successful_schedule: success,
-        changed: true,
-    }
+    fold.last_completed_run = Some(ScheduleRunOutcome {
+        at,
+        completed_at: slot.completed_at.to_rfc3339(),
+        verdict,
+        succeeded: slot.succeeded,
+        failed: slot.failed,
+        failed_snapshots: slot.failed_snapshots,
+    });
+    fold.changed = true;
 }
 
 /// The fold as the shared readiness input ([`crate::run_outcome`]). The detail
@@ -292,6 +311,14 @@ pub(super) fn fired_status_body(
 /// `lastCompletedRun.at`. A Failed child not yet folded is kept, so pruning can
 /// never erase a failure before it is counted. Nothing recorded ⇒ nothing is
 /// folded.
+///
+/// **Superseded slots.** A slot that finishes only after a NEWER slot was
+/// already folded is never folded itself ([`completed_slots_since`]): the newer
+/// outcome supersedes it. Its Failed children are kept while they finished
+/// after the recorded `completedAt`, and become prunable once a later fold's
+/// `completedAt` passes their terminal time. That deliberately loses at most a
+/// superseded, out-of-order outcome — never the latest one, which is always
+/// recorded before any of its own children can be pruned.
 pub(super) fn schedule_folded_through<'a>(
     last: Option<&ScheduleRunOutcome>,
     schedule: &'a str,
