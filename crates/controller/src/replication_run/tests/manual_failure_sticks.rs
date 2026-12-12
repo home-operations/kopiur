@@ -116,18 +116,49 @@ fn the_controller_fallback_message_is_one_text() {
 #[test]
 fn lost_outcome_of_a_run_that_actually_succeeded_is_idle() {
     // ManualRunOutcomeLost: the Job was TTL-reaped before its outcome was
-    // read, so the controller recorded Failed with completedAt = now. But the
-    // run SUCCEEDED — the mover stamped lastReplicated after the request and
-    // before that `now`. A genuine failure never stamps lastReplicated, so
-    // this must not stick as a false "failed".
-    let manual = answered(
-        ReplicationManualRunPhase::Failed,
-        Some("2026-06-11T14:00:00+00:00"),
+    // read. The completion instant is unknown, so the controller records
+    // Failed with completedAt = null. If the run actually SUCCEEDED the mover
+    // stamped lastReplicated — before or after the request instant as seen
+    // here — and either way it must not stick as a false "failed".
+    let req = RunRequest {
+        raw: RAW.to_string(),
+        at: RAW.parse().unwrap(),
+    };
+    let lost = lost_outcome_manual_run(&req);
+    for last in ["2026-06-11T11:59:00+00:00", "2026-06-11T12:03:00+00:00"] {
+        let r = idle_ready(Some(&lost), Some(last));
+        assert_eq!(r.outcome, ReadyOutcome::Ready, "{last}");
+        assert_eq!(r.reason, "Idle");
+    }
+    // Nothing ever replicated: the lost outcome cannot be a hidden success.
+    assert_eq!(idle_ready(Some(&lost), None).reason, "ReplicationFailed");
+}
+
+#[test]
+fn the_lost_outcome_path_writes_completed_at_null() {
+    let req = RunRequest {
+        raw: RAW.to_string(),
+        at: RAW.parse().unwrap(),
+    };
+    let lost = lost_outcome_manual_run(&req);
+    assert_eq!(lost.phase, Some(ReplicationManualRunPhase::Failed));
+    assert!(
+        lost.answers(RAW),
+        "a lost outcome still answers the request"
     );
-    let r = idle_ready(Some(&manual), Some("2026-06-11T12:03:00+00:00"));
-    assert_eq!(r.outcome, ReadyOutcome::Ready);
-    assert_eq!(r.reason, "Idle");
-    // A success BEFORE the request still does not clear a real failure.
-    let r = idle_ready(Some(&manual), Some("2026-06-11T11:59:00+00:00"));
+    let wire = serde_json::to_value(&lost).unwrap();
+    // Explicit null, so the merge-patch CLEARS any previous run's stamp.
+    assert_eq!(wire["completedAt"], serde_json::Value::Null);
+    assert!(wire.as_object().unwrap().contains_key("completedAt"));
+}
+
+#[test]
+fn cron_success_between_request_and_genuine_manual_failure_still_stalls() {
+    // Request at T (12:00); single-flight lets a cron run go first and succeed
+    // at T+2, stamping lastReplicated; then the manual Job GENUINELY fails at
+    // T+5. The failure is newer than the last success, so it must stick.
+    let manual = answered(ReplicationManualRunPhase::Failed, Some(FAILED_AT));
+    let r = idle_ready(Some(&manual), Some("2026-06-11T12:02:00+00:00"));
+    assert_eq!(r.outcome, ReadyOutcome::Stalled);
     assert_eq!(r.reason, "ReplicationFailed");
 }

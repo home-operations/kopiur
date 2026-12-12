@@ -20,8 +20,8 @@ use super::cr::{
 use super::{
     REPLICATION_FAILED_REASON, ReplicationPoolGate, RunObservation, RunRequest, RunStall,
     failed_manual_run_message, heal_replication_slot_condition, idle_report,
-    manual_replication_job_name, manual_run_request, manual_run_status, recorded_running,
-    replication_pool_gate, suspended_manual_run, suspended_report,
+    lost_outcome_manual_run, manual_replication_job_name, manual_run_request, manual_run_status,
+    recorded_running, replication_pool_gate, suspended_manual_run, suspended_report,
 };
 use crate::context::Context;
 use crate::error::{Error, Result};
@@ -358,7 +358,11 @@ async fn handle_manual_run<D: ReplicationDriver>(
         None if recorded_running(pass.repl.manual_run(), request) => {
             // The Job was TTL-reaped before its terminal state was observed:
             // be honest rather than silently re-running side-effectful work.
-            pass.manual(request, P::Failed).await?;
+            // No `completedAt`: the completion instant is unknown (see
+            // `lost_outcome_manual_run`), so it cannot pose as a failure newer
+            // than a success the reaped Job may itself have stamped.
+            let lost = lost_outcome_manual_run(request);
+            patch_manual_run(pass.api, pass.repl, pass.name, lost).await?;
             Ok(ManualRunVerdict::Continue(Some(RunStall::new(
                 "ManualRunOutcomeLost",
                 format!(

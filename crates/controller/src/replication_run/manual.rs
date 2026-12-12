@@ -169,6 +169,24 @@ pub fn manual_run_status(
     }
 }
 
+/// `status.manualRun` for a request whose Job was TTL-reaped before its
+/// outcome was read (`ManualRunOutcomeLost`): `Failed` — it answers the request
+/// so it is not silently re-run — but with `completedAt: None` (serialized as
+/// an explicit `null`), because the true completion instant is UNKNOWN.
+///
+/// Stamping `now` would be a lie with teeth: if the run actually succeeded,
+/// the mover already stamped `lastReplicated` EARLIER than `now`, and
+/// [`idle_ready`] would then report a failure newer than the last success —
+/// a sticky false `Stalled`. With no instant, `idle_ready` only holds
+/// `Stalled` when nothing has ever replicated.
+pub fn lost_outcome_manual_run(request: &RunRequest) -> ReplicationManualRunStatus {
+    ReplicationManualRunStatus {
+        requested_at: Some(request.raw.clone()),
+        phase: Some(ReplicationManualRunPhase::Failed),
+        completed_at: None,
+    }
+}
+
 /// Whether `manual` already records THIS request as `Running` — the signal that
 /// a Job existed and was TTL-reaped before its outcome could be observed.
 pub fn recorded_running(manual: Option<&ReplicationManualRunStatus>, request: &RunRequest) -> bool {
@@ -310,14 +328,16 @@ pub fn failed_manual_run_message(requested_at: &str) -> String {
 ///
 /// `Stalled`/[`REPLICATION_FAILED_REASON`] while the recorded requested run is
 /// `Failed` and its `completedAt` is newer than `lastReplicated` (or nothing has
-/// ever replicated), and no success landed at or after the request's
-/// `requestedAt` — so an answered failure no longer reverts to `Ready/Idle`
+/// ever replicated) — so an answered failure no longer reverts to `Ready/Idle`
 /// one reconcile later. A later successful run (scheduled or requested) stamps
 /// a newer `lastReplicated` and clears it. Otherwise `Ready`/`Idle`.
 ///
 /// A `Failed` record with no (or an unparseable) `completedAt` only sticks
 /// when nothing has ever replicated: with a success on record we cannot prove
 /// the failure is the newer of the two, and wedging `Stalled` forever is worse.
+/// That is exactly the shape [`lost_outcome_manual_run`] records: a Job reaped
+/// before its outcome was read may well have SUCCEEDED (stamping
+/// `lastReplicated` itself), so it must not read as a failure newer than that.
 /// Deterministic in its inputs, so the transition-guarded `Ready` write never
 /// flaps between the two answers.
 pub fn idle_ready(
@@ -361,19 +381,6 @@ fn failed_since_last_success(
     let Some(success) = last_replicated.and_then(parse) else {
         return true;
     };
-    // A genuinely failed run never stamps `lastReplicated`, so a success at or
-    // after the REQUEST instant means this request's run actually succeeded —
-    // the `ManualRunOutcomeLost` case, where the Job was TTL-reaped before its
-    // (successful) outcome was read and the controller recorded `Failed` with
-    // `completedAt = now`, i.e. AFTER the mover's own `lastReplicated` stamp.
-    if manual
-        .requested_at
-        .as_deref()
-        .and_then(parse)
-        .is_some_and(|requested| success >= requested)
-    {
-        return false;
-    }
     manual
         .completed_at
         .as_deref()
