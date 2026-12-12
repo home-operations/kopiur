@@ -9,24 +9,23 @@
 //! One file per parent: `policy.rs` (the `SnapshotPolicy` per-cell fold) and
 //! `schedule.rs` (the `SnapshotSchedule` slot streak). The helpers below are
 //! shared, so a further scenario (e.g. `spec.trigger.manual`) slots in as its
-//! own file without touching these.
+//! own file without touching these. Every scenario runs inside
+//! `cleanup::Scenario::run`, which gives it its own volume-less hook pod and
+//! deletes everything it created, on pass or panic.
 
 use super::*;
 
 use k8s_openapi::api::core::v1::Pod;
-use kopiur_e2e::builders;
 use kopiur_e2e::common::{find_condition, snapshot_json};
 
+mod cleanup;
 mod policy;
 mod schedule;
 
+use cleanup::Scenario;
+
 /// The shared filesystem `Repository` the lifecycle scenarios back up into.
 const REPO: &str = "e2e-repo";
-/// The pod the failing hook execs into (one per cluster, shared by every
-/// scenario here — it only ever runs `exit 1`).
-const HOOK_POD: &str = "e2e-runout-wl";
-/// The `app` label [`HOOK_POD`] carries and the hook's `podSelector` matches.
-const HOOK_APP: &str = "e2e-runout-wl";
 
 /// A per-attempt suffix, so a nextest retry against the same cluster never
 /// reads the previous attempt's recorded outcome off a reused name.
@@ -34,9 +33,32 @@ fn run_suffix() -> String {
     format!("{}", chrono::Utc::now().timestamp() % 1_000_000)
 }
 
-/// The shared `e2e-repo` Repository, Ready, plus the Running pod the failing
-/// hook execs into.
-async fn ensure_run_outcome_world(client: &Client) {
+/// The scenario's own hook pod: busybox `sleep`, NO volume. It must not mount
+/// any PVC — a pod mounting the shared `e2e-src` is a consumer of that claim
+/// to the operator's compat/pvcConsumer resolution and would leak into the
+/// other lifecycle scenarios. Labelled `app=<name>`, which the failing hook's
+/// `podSelector` matches.
+fn hook_pod(name: &str) -> Pod {
+    cr(serde_json::json!({
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": { "name": name, "namespace": E2E_NAMESPACE, "labels": { "app": name } },
+        "spec": {
+            "restartPolicy": "Never",
+            "terminationGracePeriodSeconds": 0,
+            "containers": [{
+                "name": "app",
+                "image": kopiur_e2e::consts::BUSYBOX_IMAGE,
+                "imagePullPolicy": "IfNotPresent",
+                "command": ["sleep", "3600"]
+            }]
+        }
+    }))
+}
+
+/// The shared `e2e-repo` Repository, Ready, plus the scenario's own Running
+/// hook pod `pod` (created fresh: [`Scenario::run`] deleted any leftover).
+async fn ensure_run_outcome_world(client: &Client, pod: &str) {
     let repos: Api<Repository> = Api::namespaced(client.clone(), E2E_NAMESPACE);
     let _ = repos
         .create(&PostParams::default(), &cr(repository_json(REPO)))
@@ -46,22 +68,15 @@ async fn ensure_run_outcome_world(client: &Client) {
         .expect("e2e-repo should reach Ready");
 
     let pods: Api<Pod> = Api::namespaced(client.clone(), E2E_NAMESPACE);
-    if pods.get_opt(HOOK_POD).await.ok().flatten().is_none() {
-        let pod = builders::sleeper_pod(
-            E2E_NAMESPACE,
-            HOOK_POD,
-            &[("app", HOOK_APP)],
-            "e2e-src",
-            "/data",
-        );
-        let _ = pods.create(&PostParams::default(), &pod).await;
-    }
+    pods.create(&PostParams::default(), &hook_pod(pod))
+        .await
+        .unwrap_or_else(|e| panic!("create hook pod {pod}: {e}"));
     wait_until(
-        "run-outcome hook pod Running",
+        &format!("hook pod {pod} Running"),
         default_timeout(),
         poll_interval(),
         || async {
-            let p = pods.get_opt(HOOK_POD).await?;
+            let p = pods.get_opt(pod).await?;
             Ok(p.and_then(|p| p.status)
                 .and_then(|s| s.phase)
                 .filter(|ph| ph == "Running"))
@@ -71,11 +86,12 @@ async fn ensure_run_outcome_world(client: &Client) {
     .expect("the hook workload pod should be Running");
 }
 
-/// `spec.hooks` with one `beforeSnapshot` hook that always fails and aborts the
-/// run (`continueOnFailure: false`): every Snapshot of the policy ends `Failed`.
-fn failing_hook() -> serde_json::Value {
+/// `spec.hooks` with one `beforeSnapshot` hook, exec'd into the pod labelled
+/// `app=<pod>`, that always fails and aborts the run (`continueOnFailure:
+/// false`): every Snapshot of the policy ends `Failed`, with no mover Job.
+fn failing_hook(pod: &str) -> serde_json::Value {
     serde_json::json!({ "beforeSnapshot": [ { "workloadExec": {
-        "podSelector": { "matchLabels": { "app": HOOK_APP } },
+        "podSelector": { "matchLabels": { "app": pod } },
         "command": ["sh", "-c", "exit 1"],
         "timeout": "1m",
         "continueOnFailure": false

@@ -35,18 +35,18 @@ async fn policy_run_outcome_gates_ready() {
         .ensure(&[Need::Filesystem])
         .await
         .expect("provision filesystem fixtures");
-    let client = world.client().clone();
-    ensure_run_outcome_world(&client).await;
-    let policies: Api<SnapshotPolicy> = Api::namespaced(client.clone(), E2E_NAMESPACE);
-    let snapshots: Api<Snapshot> = Api::namespaced(client.clone(), E2E_NAMESPACE);
+    Scenario::run(world.client().clone(), "gate", gates_ready_body).await;
+}
 
-    let sfx = run_suffix();
-    let policy = format!("e2e-runout-gate-{sfx}");
+async fn gates_ready_body(sc: Scenario) {
+    let policies: Api<SnapshotPolicy> = Api::namespaced(sc.client.clone(), E2E_NAMESPACE);
+    let snapshots: Api<Snapshot> = Api::namespaced(sc.client.clone(), E2E_NAMESPACE);
+    let policy = sc.name("cfg");
     create_policy(
         &policies,
         &policy,
         serde_json::json!({
-            "hooks": failing_hook(),
+            "hooks": sc.failing_hook(),
             "readiness": { "mode": "RunOutcome" }
         }),
     )
@@ -146,16 +146,17 @@ async fn reconciled_mode_unaffected() {
         .ensure(&[Need::Filesystem])
         .await
         .expect("provision filesystem fixtures");
-    let client = world.client().clone();
-    ensure_run_outcome_world(&client).await;
-    let policies: Api<SnapshotPolicy> = Api::namespaced(client.clone(), E2E_NAMESPACE);
-    let snapshots: Api<Snapshot> = Api::namespaced(client.clone(), E2E_NAMESPACE);
+    Scenario::run(world.client().clone(), "recon", reconciled_body).await;
+}
 
-    let policy = format!("e2e-runout-recon-{}", run_suffix());
+async fn reconciled_body(sc: Scenario) {
+    let policies: Api<SnapshotPolicy> = Api::namespaced(sc.client.clone(), E2E_NAMESPACE);
+    let snapshots: Api<Snapshot> = Api::namespaced(sc.client.clone(), E2E_NAMESPACE);
+    let policy = sc.name("cfg");
     create_policy(
         &policies,
         &policy,
-        serde_json::json!({ "hooks": failing_hook() }),
+        serde_json::json!({ "hooks": sc.failing_hook() }),
     )
     .await;
     let failed = format!("{policy}-fail");
