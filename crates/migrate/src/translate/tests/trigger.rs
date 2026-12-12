@@ -112,3 +112,36 @@ fn volsync_invalid_manual_token_is_unmappable_not_emitted() {
         }
     }
 }
+
+#[test]
+fn invalid_token_message_carries_exactly_one_fix() {
+    for t in both_movers(serde_json::json!({ "manual": "" })) {
+        let Some(Disposition::Unmappable { reason }) = note(&t, "spec.trigger.manual") else {
+            panic!("expected Unmappable");
+        };
+        assert_eq!(reason.matches("Fix:").count(), 1, "{reason}");
+        assert!(!reason.contains("Then add the trigger by hand"), "{reason}");
+        assert!(reason.contains("without spec.trigger"), "{reason}");
+    }
+}
+
+#[test]
+fn a_trigger_with_both_schedule_and_manual_maps_both_halves() {
+    for t in both_movers(serde_json::json!({ "schedule": "0 3 * * *", "manual": "v1" })) {
+        let policy = typed_policy(&t);
+        assert_eq!(
+            policy.trigger.and_then(|tr| tr.manual).as_deref(),
+            Some("v1")
+        );
+        assert_eq!(t.objects.len(), 2, "{:?}", t.objects);
+        assert_eq!(t.objects[1]["kind"], "SnapshotSchedule");
+        assert!(matches!(
+            note(&t, "spec.trigger.schedule"),
+            Some(Disposition::Mapped { .. })
+        ));
+        assert!(matches!(
+            note(&t, "spec.trigger.manual"),
+            Some(Disposition::Mapped { .. })
+        ));
+    }
+}

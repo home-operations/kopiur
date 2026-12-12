@@ -261,18 +261,39 @@ fn map_manual_trigger(t: &mut Translation, token: &str, policy_spec: &mut serde_
                 manual: Some(token.to_string()),
                 ..Default::default()
             };
-            policy_spec["trigger"] =
-                serde_json::to_value(spec).expect("TriggerSpec serializes to JSON");
-            t.mapped(FIELD, "SnapshotPolicy.spec.trigger.manual");
+            match serde_json::to_value(spec) {
+                Ok(trigger) => {
+                    policy_spec["trigger"] = trigger;
+                    t.mapped(FIELD, "SnapshotPolicy.spec.trigger.manual");
+                }
+                // Unreachable for a plain struct of strings/enums, but never a
+                // panic in a translator: report it and emit no trigger.
+                Err(e) => t.unmappable(
+                    FIELD,
+                    &format!(
+                        "could not build spec.trigger ({e}), so the policy is emitted without \
+                         it. Fix: add spec.trigger.manual to the translated policy by hand"
+                    ),
+                ),
+            }
         }
-        Err(err) => t.unmappable(
-            FIELD,
-            &format!(
-                "kopiur's admission would refuse this token, so the policy carries no \
-                 spec.trigger: {err}. Then add the trigger by hand, or request a one-off run \
-                 with `kubectl kopiur snapshot now --policy <name>`"
-            ),
-        ),
+        // The validator's own reason already ends in its single `Fix:`
+        // sentence; wrapping it in a second fix contradicted it (#871).
+        Err(err) => {
+            let reason = match &err {
+                kopiur_api::ValidationError::InvalidFieldValue { reason, .. } => {
+                    format!("the token {reason}")
+                }
+                other => other.to_string(),
+            };
+            t.unmappable(
+                FIELD,
+                &format!(
+                    "kopiur's admission would refuse this token, so the policy is emitted \
+                     without spec.trigger: {reason}"
+                ),
+            )
+        }
     }
 }
 
