@@ -14,7 +14,7 @@ use kube::{Api, ResourceExt};
 
 use super::{
     due_mode, fold_completed_jobs, fold_job_outcome, maintenance_job_name, manual_job_name,
-    manual_run_request, mover_mode, patch_condition_if_changed, patch_manual_run,
+    manual_run_request, mover_mode, owned_or_logged, patch_condition_if_changed, patch_manual_run,
     record_handled_slot,
 };
 use kopiur_api::common::RunVerdict;
@@ -106,6 +106,7 @@ pub(super) async fn observe_settled_runs(
             .get_opt(&maintenance_job_name(name, mode, slot))
             .await?
         && job_terminal_state(&job) == Some(true)
+        && owned_or_logged(&job, maint)
     {
         record_handled_slot(api, name, maint, mode, slot, now).await?;
     }
@@ -141,6 +142,10 @@ pub(super) async fn observe_settled_runs(
     else {
         return Ok(());
     };
+    // A deleted namesake's Job with the same name answers nothing for us.
+    if !owned_or_logged(&job, maint) {
+        return Ok(());
+    }
     let (phase, verdict) = match job_terminal_state(&job) {
         Some(true) => (kopiur_api::ManualRunPhase::Succeeded, RunVerdict::Succeeded),
         Some(false) => (kopiur_api::ManualRunPhase::Failed, RunVerdict::Failed),

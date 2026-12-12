@@ -15,8 +15,8 @@ use kube::runtime::controller::Action;
 use kube::{Api, ResourceExt};
 
 use super::{
-    apply_run_outcome, fold_job_outcome, has_active_maintenance_job, patch_condition_if_changed,
-    refresh_ready_after_outcome, spawn_maintenance_job,
+    apply_run_outcome, fold_job_outcome, has_active_maintenance_job, owned_or_logged,
+    patch_condition_if_changed, refresh_ready_after_outcome, spawn_maintenance_job,
 };
 use kopiur_api::common::RunVerdict;
 
@@ -197,6 +197,10 @@ pub(super) async fn handle_manual_run(
                 && m.phase.as_ref() == Some(&kopiur_api::ManualRunPhase::Running)
         });
     match job_api.get_opt(&job_name).await? {
+        // Same name, but a deleted namesake's Job (not owned by this uid): it
+        // must not answer this request. Wait for its garbage collection, after
+        // which this run's own Job is spawned under the name.
+        Some(job) if !owned_or_logged(&job, maint) => Ok(Some(Action::requeue(REQUEUE_RUNNING))),
         Some(job) => match job_terminal_state(&job) {
             Some(true) => {
                 let done = terminal_manual_run(

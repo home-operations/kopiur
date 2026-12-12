@@ -342,8 +342,15 @@ pub(super) fn maintenance_job_selector(cr_name: &str) -> String {
     format!("{COMPONENT_LABEL}={MAINTENANCE_COMPONENT},{MAINTENANCE_INSTANCE_LABEL}={cr_name}")
 }
 
-/// Whether any non-terminal maintenance Job is owned by this `Maintenance` CR
-/// (the single-flight gate, G3).
+/// Whether any non-terminal maintenance Job carries this `Maintenance` CR's
+/// name label (the single-flight gate, G3).
+///
+/// Deliberately keyed on the NAME, not the owner uid (unlike the outcome
+/// fold, [`super::owned_by_maintenance`]): a still-running Job of a deleted
+/// namesake is still a kopia maintenance run against the repository, holding
+/// its lease and its I/O. Spawning beside it would run two maintenance movers
+/// at once — exactly what G3 forbids — so it keeps blocking until it ends or
+/// is garbage-collected. It never contributes an outcome.
 pub(super) async fn has_active_maintenance_job(job_api: &Api<Job>, cr_name: &str) -> Result<bool> {
     let selector = maintenance_job_selector(cr_name);
     let jobs = job_api

@@ -222,6 +222,69 @@ async fn upgrade_folds_pending_jobs_in_order() {
     );
 }
 
+/// PR #876 review: a `Maintenance` deleted and recreated under the same name
+/// sees its predecessor's Jobs (same name label; ownerRef GC is async). Those
+/// must neither fold an outcome nor be stamped: an old failure would
+/// otherwise stall the new resource before its first run.
+#[tokio::test]
+async fn jobs_of_a_recreated_namesake_are_not_folded() {
+    let now = Utc::now();
+    let slot = hour_slot(now, 1);
+    let m = bumped_maint(slot + chrono::Duration::minutes(1), None);
+    let mut old = quick_job(slot, false);
+    old["metadata"]["ownerReferences"] = serde_json::json!([maint_owner_ref("uid-predecessor")]);
+    let jobs: Jobs = std::sync::Arc::new(std::sync::Mutex::new(vec![old]));
+    let log = PatchLog::default();
+    settle(&m, &jobs, &log).await;
+    assert!(outcome_patches(&log).is_empty(), "{:?}", log.lock());
+    assert!(job_stamps(&log).is_empty(), "{:?}", log.lock());
+    assert_eq!(
+        last_condition(&log, LAST_RUN_SUCCEEDED_CONDITION).0,
+        "Unknown",
+        "no run of THIS Maintenance has completed"
+    );
+
+    // The slot-keyed fold refuses it too (manual settle, hold, wedged paths).
+    let parsed: Job = serde_json::from_value(jobs.lock().expect("jobs")[0].clone()).expect("job");
+    let client = jobs_client(
+        jobs.clone(),
+        log.clone(),
+        serde_json::to_value(&m).expect("json"),
+    );
+    let api: Api<Maintenance> = Api::namespaced(client.clone(), "apps");
+    let job_api: Api<Job> = Api::namespaced(client, "apps");
+    let folded = fold_job_outcome(
+        &api,
+        &job_api,
+        "nas-primary",
+        &m,
+        MaintenanceMode::Quick,
+        &parsed,
+        RunVerdict::Failed,
+    )
+    .await
+    .expect("fold");
+    assert_eq!(folded, None);
+    assert!(job_stamps(&log).is_empty());
+}
+
+#[test]
+fn ownership_is_the_controlling_maintenance_uid() {
+    let m = bumped_maint(Utc::now(), None);
+    assert!(owned_by_maintenance(&owned_job("j", &m), &m));
+    let foreign: Job = serde_json::from_value(serde_json::json!({ "metadata": {
+        "name": "j", "ownerReferences": [maint_owner_ref("uid-other")] } }))
+    .expect("job");
+    assert!(!owned_by_maintenance(&foreign, &m));
+    let mut not_controller = owned_job("j", &m);
+    not_controller.metadata.owner_references.as_mut().unwrap()[0].controller = None;
+    assert!(!owned_by_maintenance(&not_controller, &m));
+    let mut no_uid = m.clone();
+    no_uid.metadata.uid = None;
+    assert!(!owned_by_maintenance(&owned_job("j", &m), &no_uid));
+    assert!(!owned_by_maintenance(&Job::default(), &m));
+}
+
 #[test]
 fn pending_outcomes_are_oldest_first_and_skip_running_and_stamped() {
     let now = Utc::now();
@@ -249,7 +312,7 @@ fn pending_outcomes_are_oldest_first_and_skip_running_and_stamped() {
     .into_iter()
     .map(parse)
     .collect();
-    let pending = pending_outcomes("nas-primary", &jobs);
+    let pending = pending_outcomes(&bumped_maint(now, None), &jobs);
     let got: Vec<_> = pending
         .iter()
         .map(|p| (p.kind, p.verdict.clone()))

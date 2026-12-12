@@ -132,6 +132,23 @@ fn recording_client(
     kube::Client::new(svc, "apps")
 }
 
+/// The controlling `Maintenance` ownerReference [`spawn_maintenance_job`] puts
+/// on its Jobs, for the CR whose uid is `uid`.
+fn maint_owner_ref(uid: &str) -> serde_json::Value {
+    serde_json::json!({ "apiVersion": "kopiur.home-operations.com/v1alpha1",
+        "kind": "Maintenance", "name": "nas-primary", "uid": uid,
+        "controller": true, "blockOwnerDeletion": false })
+}
+
+/// A bare Job named `name` owned (controller ownerRef) by `m`'s uid.
+fn owned_job(name: &str, m: &Maintenance) -> Job {
+    let uid = m.metadata.uid.as_deref().expect("fixture uid");
+    serde_json::from_value(serde_json::json!({
+        "metadata": { "name": name, "ownerReferences": [maint_owner_ref(uid)] }
+    }))
+    .expect("job")
+}
+
 /// A finished maintenance mover Job as the apiserver returns it: labelled and
 /// slot-annotated like [`spawn_maintenance_job`] makes it, `Complete` (with a
 /// `completionTime`) when `succeeded`, else `Failed`, finishing at `finished`.
@@ -151,6 +168,7 @@ fn finished_job(
         "metadata": {
             "name": name, "namespace": "apps",
             "labels": maintenance_job_labels("nas-primary"),
+            "ownerReferences": [maint_owner_ref("uid-maint-1")],
             "annotations": {
                 crate::consts::MAINTENANCE_SLOT_ANNOTATION: slot.to_rfc3339(),
             },

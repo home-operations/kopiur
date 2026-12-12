@@ -173,7 +173,9 @@ pub(super) async fn fold_job_outcome(
     job: &Job,
     verdict: RunVerdict,
 ) -> Result<Option<RunStatus>> {
-    if run_outcome_recorded(job) {
+    // Already folded, or a deleted namesake's Job (not owned by this uid):
+    // neither is folded nor stamped.
+    if run_outcome_recorded(job) || !super::owned_or_logged(job, maint) {
         return Ok(None);
     }
     // A run that YIELDED the lease exits successfully but did no GC/compaction:

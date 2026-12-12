@@ -9,7 +9,7 @@ fn maint_with_annotations(
     let mut m: Maintenance = serde_json::from_value(serde_json::json!({
         "apiVersion": "kopiur.home-operations.com/v1alpha1",
         "kind": "Maintenance",
-        "metadata": { "name": "maint", "namespace": "ns" },
+        "metadata": { "name": "maint", "namespace": "ns", "uid": "uid-maint-1" },
         "spec": {
             "repository": { "kind": "Repository", "name": "repo" },
             "schedule": { "quick": { "cron": "0 */6 * * *" }, "full": { "cron": "0 3 * * *" } },
@@ -202,8 +202,7 @@ async fn settle(
     );
     let api: Api<Maintenance> = Api::namespaced(client.clone(), "apps");
     let job_api: Api<Job> = Api::namespaced(client, "apps");
-    let mut job = Job::default();
-    job.metadata.name = Some("maint-mq-1".into());
+    let job = owned_job("maint-mq-1", &m);
     let ok = settle_manual_job(&api, &job_api, "maint", &m, &job, terminal(phase))
         .await
         .is_ok();

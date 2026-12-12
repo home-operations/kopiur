@@ -85,6 +85,39 @@ pub(super) fn job_run_kind(cr: &str, job: &Job) -> Option<RunKind> {
     .find(|kind| kind.job_name(cr, slot) == name)
 }
 
+/// **Pure.** Whether `job` belongs to THIS `Maintenance` incarnation: one of
+/// its ownerReferences is the controlling `Maintenance` owner with `maint`'s
+/// `metadata.uid`. The name label alone is not enough — a `Maintenance` deleted
+/// and recreated under the same name sees its predecessor's Jobs (ownerRef GC
+/// is asynchronous), and folding those would let an old failure stall the new
+/// resource before its first run, even against a different repository. A
+/// `maint` with no uid (never read back from the apiserver) owns nothing.
+pub(super) fn owned_by_maintenance(job: &Job, maint: &Maintenance) -> bool {
+    let Some(uid) = maint.metadata.uid.as_deref() else {
+        return false;
+    };
+    job.metadata
+        .owner_references
+        .iter()
+        .flatten()
+        .any(|o| o.kind == "Maintenance" && o.uid == uid && o.controller == Some(true))
+}
+
+/// [`owned_by_maintenance`], debug-logging a Job that is skipped as a
+/// predecessor's (or otherwise foreign).
+pub(super) fn owned_or_logged(job: &Job, maint: &Maintenance) -> bool {
+    let owned = owned_by_maintenance(job, maint);
+    if !owned {
+        tracing::debug!(
+            maintenance = %maint.metadata.name.as_deref().unwrap_or_default(),
+            job = job.metadata.name.as_deref().unwrap_or_default(),
+            "skipping a maintenance Job not owned by this Maintenance's uid (a deleted \
+             namesake's Job awaiting garbage collection): no fold, no stamp"
+        );
+    }
+    owned
+}
+
 /// One terminal, not-yet-folded maintenance Job.
 pub(super) struct PendingOutcome {
     pub(super) job: Job,
@@ -93,13 +126,16 @@ pub(super) struct PendingOutcome {
     pub(super) finished_at: Option<DateTime<Utc>>,
 }
 
-/// **Pure.** The terminal Jobs in `jobs` whose outcome is not yet folded,
-/// oldest completion first (an undated one sorts first, then by name, so the
-/// order is total and stable). Running and already-stamped Jobs are skipped.
-pub(super) fn pending_outcomes(cr: &str, jobs: &[Job]) -> Vec<PendingOutcome> {
+/// **Pure.** The terminal Jobs in `jobs` owned by `maint` (by uid,
+/// [`owned_by_maintenance`]) whose outcome is not yet folded, oldest
+/// completion first (an undated one sorts first, then by name, so the order is
+/// total and stable). Running, already-stamped and foreign Jobs are skipped.
+pub(super) fn pending_outcomes(maint: &Maintenance, jobs: &[Job]) -> Vec<PendingOutcome> {
+    let cr = maint.metadata.name.as_deref().unwrap_or_default();
     let mut pending: Vec<PendingOutcome> = jobs
         .iter()
         .filter(|job| !run_outcome_recorded(job))
+        .filter(|job| owned_or_logged(job, maint))
         .filter_map(|job| {
             let verdict = if job_terminal_state(job)? {
                 RunVerdict::Succeeded
@@ -154,7 +190,7 @@ pub(super) async fn fold_completed_jobs(
         .await?;
     let mut current = maint.clone();
     let mut folded = Vec::new();
-    for p in pending_outcomes(name, &jobs.items) {
+    for p in pending_outcomes(maint, &jobs.items) {
         let mode = p.kind.mode();
         let next = fold_job_outcome(api, job_api, name, &current, mode, &p.job, p.verdict).await?;
         if let Some(next) = next {

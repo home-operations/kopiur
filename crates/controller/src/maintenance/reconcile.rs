@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use super::{
     cap, due_mode, ensure_maintenance_tenancy, handle_manual_run, has_active_maintenance_job,
-    held_behind_repository, maintenance_job_name, manual_run_request, next_wakeup,
+    held_behind_repository, maintenance_job_name, manual_run_request, next_wakeup, owned_or_logged,
     patch_condition_if_changed, record_handled_slot, record_job_outcome, settle_completed_jobs,
     spawn_maintenance_job,
 };
@@ -164,6 +164,9 @@ async fn reconcile_inner(maint: &Maintenance, ctx: &Context) -> Result<Action> {
 
     let job_name = maintenance_job_name(&name, mode, slot);
     match job_api.get_opt(&job_name).await? {
+        // A deleted namesake's Job under this slot's name: it neither marks
+        // the slot handled nor may be overwritten — wait for its GC.
+        Some(job) if !owned_or_logged(&job, maint) => Ok(Action::requeue(REQUEUE_RUNNING)),
         Some(job) => {
             let cron = CronRun {
                 ctx,

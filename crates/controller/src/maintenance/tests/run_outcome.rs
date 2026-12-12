@@ -270,8 +270,7 @@ async fn a_failed_job_is_folded_once_then_stamped() {
     let client = recording_client(log.clone(), serde_json::to_value(&m).expect("json"), false);
     let api: Api<Maintenance> = Api::namespaced(client.clone(), "apps");
     let job_api: Api<Job> = Api::namespaced(client, "apps");
-    let mut job = Job::default();
-    job.metadata.name = Some("nas-primary-mf-1".into());
+    let mut job = owned_job("nas-primary-mf-1", &m);
 
     let folded = fold_job_outcome(
         &api,

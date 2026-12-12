@@ -78,8 +78,7 @@ async fn a_real_success_after_the_yield_resumes_folding() {
     let m = failing_maint("True", "LeaseClaimed");
     let log = PatchLog::default();
     let (api, job_api) = apis(&m, &log);
-    let mut job = Job::default();
-    job.metadata.name = Some("nas-primary-q-1".into());
+    let job = owned_job("nas-primary-q-1", &m);
     let folded = fold_job_outcome(
         &api,
         &job_api,
@@ -143,8 +142,7 @@ async fn a_yielded_manual_run_is_stamped_but_not_folded() {
     let m = failing_maint("False", LEASE_HELD_BY_OTHER_REASON);
     let log = PatchLog::default();
     let (api, job_api) = apis(&m, &log);
-    let mut job = Job::default();
-    job.metadata.name = Some("nas-primary-mq-1".into());
+    let job = owned_job("nas-primary-mq-1", &m);
     let folded = fold_job_outcome(
         &api,
         &job_api,
