@@ -14,6 +14,7 @@ import {
 } from "./schedule";
 import { ObjectRef } from "./ObjectRef";
 import { RelativeTime } from "./RelativeTime";
+import { LastRunCell } from "./LastRun";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
 import { SCHEDULE_COLUMNS, SCHEDULE_COLUMNS_WITH_ACTION, type ScheduleColumn } from "./listColumns";
 
@@ -23,7 +24,8 @@ import { SCHEDULE_COLUMNS, SCHEDULE_COLUMNS_WITH_ACTION, type ScheduleColumn } f
  *
  * As on the policies ledger there is no health column, because a schedule
  * publishes none. Its State column is the same pill as its card
- * (`scheduleStateLamp`): Suspended, a loud "N failed runs", or Active.
+ * (`scheduleStateLamp`): Suspended, a loud "N failed runs", or Active — with
+ * the last run's verdict beneath it (`LastRunCell`).
  *
  * Presentation only: the suspend control is built by the route, which owns
  * the hooks, so this table renders with no query client.
@@ -107,7 +109,7 @@ function scheduleCell(
     case "fires":
       return <Fires schedule={schedule} />;
     case "state":
-      return <LampBadge lamp={scheduleStateLamp(scheduleState(schedule))} />;
+      return <State schedule={schedule} />;
     case "lastFire":
       return <Fire at={schedule.lastFire} now={now} never="never fired" />;
     case "nextFire":
@@ -117,6 +119,21 @@ function scheduleCell(
     default:
       return id satisfies never;
   }
+}
+
+/**
+ * The state pill, and under it what the newest completed run did: the failure
+ * in the operator's words, and whether `Ready` waits on it. A failure streak
+ * is already the pill ("N failed runs"), so the verdict is not lit twice.
+ */
+function State({ schedule }: { schedule: ScheduleRow }) {
+  const state = scheduleState(schedule);
+  return (
+    <div className="run-outcome">
+      <LampBadge lamp={scheduleStateLamp(state)} />
+      <LastRunCell row={schedule} verdict="note" failureShown={state.kind === "failing"} />
+    </div>
+  );
 }
 
 /**

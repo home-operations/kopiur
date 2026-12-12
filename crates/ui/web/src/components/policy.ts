@@ -94,10 +94,14 @@ export function policyVerdict(row: PolicyRow): PolicyVerdict {
       : row.repositories.length === 1
         ? `writes into ${row.repositories.join("")}`
         : `fans out into ${row.repositories.length.toString()} repositories`;
+  // The operator's verdict on the newest run outranks the timestamp: a policy
+  // whose last run failed still has a `lastSuccessfulSnapshot` from before.
   const last =
     row.lastSuccessfulSnapshot === null || row.lastSuccessfulSnapshot === undefined
       ? "it has never recorded a successful snapshot"
-      : "its last snapshot succeeded";
+      : row.lastRunSucceeded === false
+        ? "its last run failed"
+        : "its last snapshot succeeded";
   if (row.suspended) {
     return {
       suspended: true,

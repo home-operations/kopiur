@@ -38,6 +38,7 @@ const EXPECTED: [string, readonly ColumnSpec[], Record<string, string>][] = [
     {
       policy: "text",
       state: "state",
+      lastRun: "state",
       lastSnapshot: "time",
       lastVerified: "time",
       snapshots: "number",
@@ -59,6 +60,7 @@ const EXPECTED: [string, readonly ColumnSpec[], Record<string, string>][] = [
     {
       maintenance: "text",
       repository: "text",
+      lastRun: "state",
       quickLast: "time",
       quickNext: "time",
       quickFailures: "number",

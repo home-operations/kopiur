@@ -195,4 +195,50 @@ describe("drawerFacts", () => {
     expect(drawerFacts(card).related).toEqual([]);
     expect(fact(card, "Repository")).toBe("Backend/elsewhere");
   });
+  it("words a schedule's last run and what Ready waits on", () => {
+    const base = {
+      namespace: "media",
+      name: "nightly",
+      cron: "0 2 * * *",
+      suspended: false,
+      consecutiveFailures: 0,
+    };
+    const card = (over: object): CardRow => ({
+      kind: "snapshotSchedule",
+      row: { readinessMode: "reconciled", ...base, ...over },
+    });
+    expect(fact(card({ lastRunSucceeded: true }), "Last run")).toBe("Succeeded");
+    expect(fact(card({ lastRunSucceeded: false }), "Last run")).toBe("Failed");
+    expect(fact(card({ lastRunSucceeded: null }), "Last run")).toBe("no completed run yet");
+    expect(fact(card({}), "Last run")).toBe("no completed run yet");
+    expect(fact(card({}), "Readiness")).toContain("Ready once reconciled");
+    expect(fact(card({ readinessMode: "runOutcome" }), "Readiness")).toContain(
+      "Ready gated on backup health",
+    );
+  });
+
+  it("words a maintenance's last run and each track's last outcome", () => {
+    const card: CardRow = {
+      kind: "maintenance",
+      row: {
+        readinessMode: "runOutcome",
+        namespace: "media",
+        name: "nas-maintenance",
+        repository: "Repository/media/nas",
+        managedByRepository: true,
+        lastRunSucceeded: false,
+        quick: { consecutiveFailures: 0, lastOutcome: "succeeded" },
+        full: { consecutiveFailures: 1, lastOutcome: { unknown: { raw: "Skipped" } } },
+      },
+    };
+    expect(fact(card, "Last run")).toBe("Failed");
+    expect(fact(card, "Readiness")).toContain("Ready gated on backup health");
+    expect(fact(card, "Quick last outcome")).toBe("Succeeded");
+    expect(fact(card, "Full last outcome")).toBe("Skipped");
+    const fresh: CardRow = {
+      kind: "maintenance",
+      row: { ...card.row, lastRunSucceeded: null, quick: { consecutiveFailures: 0 } },
+    };
+    expect(fact(fresh, "Quick last outcome")).toBe("no completed run yet");
+  });
 });

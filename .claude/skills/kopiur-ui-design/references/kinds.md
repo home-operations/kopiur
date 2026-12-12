@@ -61,6 +61,27 @@ Phase → pill state mapping:
 its first full maintenance yet, and that is not something to fix. The overview
 tallies (`/api/v1/overview`) bucket exactly as this table says.
 
+### Last run (SnapshotPolicy, SnapshotSchedule, Maintenance)
+
+These three also carry the operator's verdict on their newest completed run
+(`lastRunSucceeded`, the `LastRunSucceeded` condition). It is a fact beside the
+pill above, never a replacement for it, and it has three answers
+(`components/runOutcome.ts`, `LastRun.tsx`):
+
+| `lastRunSucceeded` | Shown as                                                                                 |
+| ------------------ | ---------------------------------------------------------------------------------------- |
+| `true`             | healthy pill "Succeeded"                                                                 |
+| `false`            | failed pill "Failed" + `lastRunFailure` in the operator's words; a finding in the drawer |
+| absent / `null`    | quiet muted text _no completed run yet_ — not a pill, not loud, never an attention row   |
+
+In the lists it is a **Last run** column (policies, maintenance) or sits under
+the State pill (schedules, whose "N failed runs" pill already is the failure).
+`readinessMode: "runOutcome"` adds the clause **"Ready gated on backup health"**;
+`reconciled` adds nothing in a row. A policy's manual trigger (`trigger`) lives
+in the drawer's **Runs** tab: token (mono), phase pill, whether it is in force.
+A `failed` trigger that is `inForce` is a finding and an attention row whose fix
+is "Change spec.trigger.manual to retry."; one no longer in force is history.
+
 Icon per state: healthy `CircleCheck` · failed `OctagonX` · degraded
 `TriangleAlert` · pending `Clock` (in-flight phases use `CirclePlay`) · suspended
 `CirclePause` · unknown `CircleHelp`.

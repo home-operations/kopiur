@@ -106,7 +106,7 @@ export const DOCTOR_DEFAULTS = { stuckThreshold: "1h", failureLookback: "24h" } 
  * suite.
  *
  * The landing page is the screen an operator opens most, and it re-fetches
- * whenever the tab regains focus. Running all ten there meant, per visit: a
+ * whenever the tab regains focus. Running the whole suite there meant, per visit: a
  * `dryRun` create through the admission chain (a write verb, kopiur's own
  * webhook, an audit entry), a Secret `get` per credential reference across
  * the fleet, and a cluster-wide Events list. `run_all` skips the work behind
@@ -120,7 +120,8 @@ export const DOCTOR_DEFAULTS = { stuckThreshold: "1h", failureLookback: "24h" } 
  * anyway — they are the two expensive reads, `webhook-running` covers the
  * common way the webhook is broken, and an unreadable credential usually
  * shows up as a repository that is not Ready. The full report is one click
- * away and says so.
+ * away and says so. `run-outcomes` is cheap (the work listings the other
+ * checks already read, plus one Maintenance list) and can fail, so it is in.
  *
  * Ids are `check_id` over `DoctorCheck::ALL`
  * (`crates/ui/src/api/doctor.rs`); an id the server does not know is a 400,
@@ -134,4 +135,5 @@ export const OVERVIEW_DOCTOR_CHECKS: readonly string[] = [
   "snapshot-replications",
   "no-stuck-work",
   "recent-failures",
+  "run-outcomes",
 ];

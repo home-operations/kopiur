@@ -122,7 +122,7 @@ describe("Policy drawer", () => {
       within(panel)
         .getAllByRole("tab")
         .map((t) => t.textContent),
-    ).toEqual(["Backs up", "Retention", "Verification", "Snapshots 1", "Conditions"]);
+    ).toEqual(["Backs up", "Runs", "Retention", "Verification", "Snapshots 1", "Conditions"]);
     const tab = within(panel).getByRole("tabpanel");
     expect(within(tab).getByRole("region", { name: "What it backs up" })).toBeInTheDocument();
     expect(within(tab).getByRole("region", { name: "Where it writes" })).toBeInTheDocument();

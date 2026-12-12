@@ -128,6 +128,7 @@ describe("OVERVIEW_DOCTOR_CHECKS", () => {
       "snapshot-replications",
       "no-stuck-work",
       "recent-failures",
+      "run-outcomes",
       "recent-warnings",
     ];
     for (const id of OVERVIEW_DOCTOR_CHECKS) {
@@ -152,6 +153,7 @@ describe("OVERVIEW_DOCTOR_CHECKS", () => {
       "snapshot-replications",
       "no-stuck-work",
       "recent-failures",
+      "run-outcomes",
     ]) {
       expect(OVERVIEW_DOCTOR_CHECKS, id).toContain(id);
     }

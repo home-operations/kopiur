@@ -47,14 +47,20 @@ export type PolicyColumn =
   | "policy"
   | "writesInto"
   | "state"
+  | "lastRun"
   | "lastSnapshot"
   | "lastVerified"
   | "snapshots";
 
 export const POLICY_COLUMNS: readonly ColumnSpec<PolicyColumn>[] = [
-  { id: "policy", label: "Policy", width: 300, min: 220, locked: true, stripe: true, sort: "text" },
-  { id: "writesInto", label: "Writes into", width: 260, min: 220 },
-  { id: "state", label: "State", width: 140, min: 140, sort: "state" },
+  // Floors that add up to less than a desktop card (1150px) with the Last run
+  // column in: the two "never …" pills keep their 180, so the name, the
+  // repository reference and the State word give up the slack they had.
+  { id: "policy", label: "Policy", width: 280, min: 200, locked: true, stripe: true, sort: "text" },
+  { id: "writesInto", label: "Writes into", width: 240, min: 180 },
+  { id: "state", label: "State", width: 130, min: 120, sort: "state" },
+  // A failure message wraps under the pill, three lines of it.
+  { id: "lastRun", label: "Last run", width: 190, min: 150, sort: "state" },
   { id: "lastSnapshot", label: "Last snapshot", width: 180, min: 180, sort: "time" },
   { id: "lastVerified", label: "Last verified", width: 180, min: 180, sort: "time" },
   { id: "snapshots", label: "Snapshots", width: 110, min: 110, numeric: true, sort: "number" },
@@ -81,7 +87,9 @@ export const SCHEDULE_COLUMNS: readonly ColumnSpec<ScheduleColumn>[] = [
   },
   { id: "cron", label: "Cron", width: 200, min: 200, className: "mono schedule-table__cron" },
   { id: "fires", label: "Fires", width: 220, min: 160 },
-  { id: "state", label: "State", width: 150, min: 140, sort: "state" },
+  // State also carries the last run's verdict and the readiness clause
+  // (`LastRunCell`): a column of its own would push the floors past the card.
+  { id: "state", label: "State", width: 190, min: 140, sort: "state" },
   // Floors sized to their longest words ("never fired", "none computed"), not
   // to their declared widths: with the action column the floors must sum to
   // less than a desktop card (1440px viewport, a 1150px card), or the table
@@ -126,6 +134,7 @@ export const RESTORE_COLUMNS: readonly ColumnSpec<RestoreColumn>[] = [
 export type MaintenanceColumn =
   | "maintenance"
   | "repository"
+  | "lastRun"
   | "quickLast"
   | "quickNext"
   | "quickFailures"
@@ -147,6 +156,7 @@ export const MAINTENANCE_COLUMNS: readonly ColumnSpec<MaintenanceColumn>[] = [
     sort: "text",
   },
   { id: "repository", label: "Repository", width: 220, min: 210, sort: "text" },
+  { id: "lastRun", label: "Last run", width: 220, min: 150, sort: "state" },
   { id: "quickLast", label: "Quick last run", width: 140, min: 140, sort: "time" },
   {
     id: "quickNext",

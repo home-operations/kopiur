@@ -65,6 +65,17 @@ describe("policyVerdict", () => {
     );
   });
 
+  it("says the last run failed even though an earlier snapshot succeeded", () => {
+    expect(policyVerdict(row({ lastRunSucceeded: false })).text).toContain("its last run failed");
+    expect(policyVerdict(row({ lastRunSucceeded: true })).text).toContain(
+      "its last snapshot succeeded",
+    );
+    // No completed run is not a failure: the timestamp still speaks.
+    expect(policyVerdict(row({ lastRunSucceeded: null })).text).toContain(
+      "its last snapshot succeeded",
+    );
+  });
+
   it("counts a fan-out and names a single target", () => {
     expect(policyVerdict(row()).text).toContain("writes into Repository/media/nas");
     expect(

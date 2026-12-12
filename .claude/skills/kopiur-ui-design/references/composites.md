@@ -59,7 +59,7 @@ in three bands:
    references with their own pills (`kinds.md` → Relationships) — then three or
    four headline stats, then any gate holding it or the failure that ended it.
 2. **Tabs** for everything else, one tab per question (Storage, Catalog,
-   Maintenance, Sessions, Conditions for a repository; Backs up, Retention,
+   Maintenance, Sessions, Conditions for a repository; Backs up, Runs, Retention,
    Verification, Snapshots, Conditions for a policy; Run, Storage, Retention,
    Lineage, Log, Conditions for a snapshot; Source, Target, Log, Conditions for a
    restore). The panel is the scroller; a tab that reads something (a snapshot's

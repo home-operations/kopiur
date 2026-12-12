@@ -1,0 +1,200 @@
+/**
+ * Reading what the operator recorded about runs: the `LastRunSucceeded`
+ * condition every `SnapshotPolicy`, `SnapshotSchedule` and `Maintenance`
+ * carries, `spec.readiness.mode`, and a policy's GitOps manual trigger.
+ *
+ * # Three answers, never two
+ *
+ * `lastRunSucceeded` is `true`, `false` or absent, and the absent one is not a
+ * quiet `true`: no run has completed yet (or the operator predates the
+ * condition), so the console says exactly that. It is not a failure either —
+ * a brand-new policy that has not fired is nothing to fix — which is why the
+ * absence is worded quietly and never reaches the overview's attention list.
+ *
+ * Every lamp here is the operator's own verdict in the operator's own word. A
+ * phase this bundle has never seen keeps its raw word on the unknown lamp; it
+ * never reads as succeeded.
+ */
+
+import { CircleHelp } from "lucide-react";
+
+import type {
+  ReadinessModeView,
+  RunVerdictView,
+  TriggerPhaseView,
+  TriggerView,
+} from "../api/types";
+import { unknownVariant } from "../util/assertNever";
+import { type Lamp, healthLamp, inFlightLamp } from "./health";
+
+/** The fields the three kinds share, so one reader serves every row. */
+export interface RunOutcomeRow {
+  readinessMode: ReadinessModeView;
+  lastRunSucceeded?: boolean | null;
+  lastRunFailure?: string | null;
+}
+
+/** How the newest completed run turned out; `none` until one completes. */
+export type LastRun = "succeeded" | "failed" | "none";
+
+export function lastRun(row: RunOutcomeRow): LastRun {
+  if (row.lastRunSucceeded === true) return "succeeded";
+  if (row.lastRunSucceeded === false) return "failed";
+  return "none";
+}
+
+/** The worded absence: no run has completed, so there is no verdict to show. */
+export const NO_COMPLETED_RUN = "no completed run yet";
+
+/** What a failed run says when the operator recorded no message with it. */
+export const NO_FAILURE_MESSAGE = "The last run failed; the operator did not say why.";
+
+/** The pill for a completed run's verdict; none before any run completes. */
+export function lastRunLamp(verdict: LastRun): Lamp | null {
+  switch (verdict) {
+    case "succeeded":
+      return { ...healthLamp("healthy"), word: "Succeeded" };
+    case "failed":
+      return healthLamp("failed");
+    case "none":
+      return null;
+    default:
+      return verdict satisfies never;
+  }
+}
+
+/** The verdict as a word, for a facts list. */
+export function lastRunWord(verdict: LastRun): string {
+  return lastRunLamp(verdict)?.word ?? NO_COMPLETED_RUN;
+}
+
+/** The operator's message for a failed run, or the sentence for its absence. */
+export function lastRunFailure(row: RunOutcomeRow): string {
+  const message = row.lastRunFailure;
+  return message !== null && message !== undefined && message.length > 0
+    ? message
+    : NO_FAILURE_MESSAGE;
+}
+
+/** How a "last run" column sorts: failed first, then no run yet, then succeeded. */
+export function lastRunRank(verdict: LastRun): number {
+  switch (verdict) {
+    case "failed":
+      return 0;
+    case "none":
+      return 1;
+    case "succeeded":
+      return 2;
+    default:
+      return verdict satisfies never;
+  }
+}
+
+/** The short form, where a row has room for a clause. */
+export const READY_GATED = "Ready gated on backup health";
+
+/**
+ * Whether `Ready` also waits on the runs succeeding
+ * (`spec.readiness.mode: RunOutcome`). A mode this bundle has never seen is
+ * not claimed to gate anything; `readinessText` shows its raw word.
+ */
+export function readinessGated(mode: ReadinessModeView): boolean {
+  return mode === "runOutcome";
+}
+
+/** `spec.readiness.mode` in a sentence, for a facts list. */
+export function readinessText(mode: ReadinessModeView): string {
+  switch (mode) {
+    case "runOutcome":
+      return `${READY_GATED} — not Ready until the last run succeeded`;
+    case "reconciled":
+      return "Ready once reconciled — a failed run does not change it";
+    default:
+      return unknownVariant(mode, "ReadinessModeView");
+  }
+}
+
+/** One maintenance track's `lastOutcome` as a word; absent until a run completes. */
+export function trackOutcomeWord(outcome: RunVerdictView | null | undefined): string {
+  if (outcome === null || outcome === undefined) return NO_COMPLETED_RUN;
+  if (typeof outcome === "string") {
+    switch (outcome) {
+      case "succeeded":
+        return "Succeeded";
+      case "failed":
+        return "Failed";
+      default:
+        return unknownVariant(outcome, "RunVerdictView");
+    }
+  }
+  return outcome.unknown.raw;
+}
+
+/** The pill for a manual trigger's recorded phase. */
+export function triggerPhaseLamp(phase: TriggerPhaseView | null | undefined): Lamp {
+  if (phase === null || phase === undefined) {
+    return { key: "unknown", word: "Not recorded", icon: CircleHelp };
+  }
+  if (typeof phase === "string") {
+    switch (phase) {
+      case "pending":
+        return healthLamp("pending");
+      case "running":
+        return inFlightLamp("Running");
+      case "succeeded":
+        return { ...healthLamp("healthy"), word: "Succeeded" };
+      case "failed":
+        return healthLamp("failed");
+      default:
+        return {
+          key: "unknown",
+          word: unknownVariant(phase, "TriggerPhaseView"),
+          icon: CircleHelp,
+        };
+    }
+  }
+  return { key: "unknown", word: phase.unknown.raw, icon: CircleHelp };
+}
+
+/** The remedy for a failed trigger: the token is the only retry there is. */
+export const TRIGGER_RETRY_FIX = "Change spec.trigger.manual to retry.";
+
+/**
+ * True when the spec still asks for the token whose run failed — the one
+ * trigger state that needs someone. `inForce` is the server's comparison of
+ * the requested and recorded tokens; a failed run for a token the spec no
+ * longer asks for is history.
+ */
+export function triggerFailedInForce(trigger: TriggerView | null | undefined): boolean {
+  return trigger !== null && trigger !== undefined && trigger.inForce && trigger.phase === "failed";
+}
+
+/** The token a trigger's recorded run belongs to, else the one the spec asks for. */
+export function triggerToken(trigger: TriggerView): string | null {
+  return trigger.observed ?? trigger.requested ?? null;
+}
+
+/** What went wrong with a failed trigger, in one sentence. */
+export function triggerFailure(trigger: TriggerView): string {
+  const token = triggerToken(trigger);
+  const named = token !== null ? `Manual trigger ${token}` : "The manual trigger";
+  const reason = trigger.reason;
+  return reason !== null && reason !== undefined && reason.length > 0
+    ? `${named} failed: ${reason}`
+    : `${named} failed; the operator recorded no reason.`;
+}
+
+/**
+ * Whether the recorded run is the live answer for what the spec asks, in
+ * words. Three cases the wire tells apart: still asked for; the token was
+ * removed (the run is history); the token changed and the new one is not
+ * recorded yet.
+ */
+export function triggerStanding(trigger: TriggerView): string {
+  if (trigger.inForce) return "yes — the spec still asks for this token";
+  const requested = trigger.requested;
+  if (requested === null || requested === undefined || requested.length === 0) {
+    return "no — spec.trigger.manual was removed; this run is history";
+  }
+  return "no — the spec asks for a newer token the operator has not recorded yet";
+}

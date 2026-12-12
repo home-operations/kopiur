@@ -449,7 +449,7 @@ per object, however many reads noticed it (`components/attention.ts`).
 
 Anatomy: **first line** — chip · kind name / mono name (opens the resource
 drawer) / namespace, and on the right the status pill whose word says what is
-wrong ("Stuck", "Failed", "Never succeeded" — never the object's own phase or
+wrong ("Stuck", "Failed", "Run failed", "Trigger failed", "Never succeeded" — never the object's own phase or
 suspend state) with the relative time it went wrong when known: when its
 `Stalled=True` / `Ready=False` condition last changed (the rows' `failingSince`,
 a stalled row's `since`, a doctor finding's `at`), never a last-success time. A
