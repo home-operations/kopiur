@@ -169,7 +169,16 @@ fn failed_trigger_children(trigger: &kopiur_api::snapshot_policy::TriggerStatus)
 /// is one of the token's failed `Snapshot`s. Then the trigger finding says it
 /// all and a second finding for the same Snapshots would be noise. A failing
 /// cell outside the token (a scheduled run) is still reported on its own.
+///
+/// Only when the trigger finding is itself a **Fail** — `readiness.mode:
+/// RunOutcome`. Under `Reconciled` it is a Warn, and letting it replace the
+/// always-Fail `LastRunSucceeded` finding would downgrade the check (and the
+/// exit code) for the same failed run.
 fn trigger_covers_last_run(policy: &kopiur_api::SnapshotPolicy) -> bool {
+    match effective_policy_readiness(policy.spec.readiness.as_ref()).mode {
+        ReadinessMode::RunOutcome => {}
+        ReadinessMode::Reconciled => return false,
+    }
     let Some(trigger) = in_force_trigger(policy) else {
         return false;
     };
@@ -199,8 +208,10 @@ fn trigger_covers_last_run(policy: &kopiur_api::SnapshotPolicy) -> bool {
 ///   operator older than #871) are quiet.
 /// - a policy's in-force manual trigger `Failed` → Fail under `RunOutcome`,
 ///   Warn under `Reconciled` (see [`trigger`]), naming the token's failed
-///   Snapshots. The policy's own `LastRunSucceeded` finding is then dropped
-///   when those Snapshots are all its failing cells (`trigger_covers_last_run`).
+///   Snapshots. Under `RunOutcome` only, the policy's own `LastRunSucceeded`
+///   finding is then dropped when those Snapshots are all its failing cells
+///   (`trigger_covers_last_run`); under `Reconciled` both stay, so the check
+///   never downgrades from Fail.
 /// - One scheduled failure is reported on BOTH the schedule and the policy:
 ///   they are different verdicts (per firing vs per cell) that heal on
 ///   different runs, so each object's finding stays.

@@ -264,3 +264,45 @@ fn a_failing_cell_outside_the_trigger_is_still_reported() {
     let (_, objects) = run_outcomes(&w);
     assert_eq!(objects.len(), 2, "{objects:?}");
 }
+
+/// The regression: under the DEFAULT `Reconciled` mode the trigger finding is
+/// only a Warn, so it must not stand in for (and so downgrade) the policy's
+/// always-Fail `LastRunSucceeded=False` finding.
+#[test]
+fn reconciled_mode_keeps_the_last_run_fail_beside_a_covering_trigger_warn() {
+    let mut policy = failed_trigger_policy(
+        serde_json::json!({ "nightly-trigger-a": "Failed" }),
+        &["nightly-trigger-a"],
+    );
+    policy.spec.readiness = None;
+    let mut w = run_work();
+    w.policies = vec![policy];
+    let (outcome, objects) = run_outcomes(&w);
+    assert!(matches!(outcome, Outcome::Fail { .. }), "{outcome:?}");
+    assert!(
+        objects.iter().any(
+            |o| o.severity == FindingSeverity::Fail && o.message.starts_with("last run failed")
+        ),
+        "{objects:?}"
+    );
+    assert!(
+        objects
+            .iter()
+            .any(|o| o.severity == FindingSeverity::Warn && o.message.contains("manual trigger")),
+        "{objects:?}"
+    );
+}
+
+#[test]
+fn run_outcome_mode_reports_the_covered_failure_once_as_a_trigger_fail() {
+    let mut w = run_work();
+    w.policies = vec![failed_trigger_policy(
+        serde_json::json!({ "nightly-trigger-a": "Failed" }),
+        &["nightly-trigger-a"],
+    )];
+    let (outcome, objects) = run_outcomes(&w);
+    assert!(matches!(outcome, Outcome::Fail { .. }), "{outcome:?}");
+    assert_eq!(objects.len(), 1, "{objects:?}");
+    assert_eq!(objects[0].severity, FindingSeverity::Fail);
+    assert!(objects[0].message.contains("manual trigger"), "{objects:?}");
+}
