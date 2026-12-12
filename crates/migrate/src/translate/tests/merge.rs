@@ -200,3 +200,62 @@ fn single_sources_and_other_pvcs_are_unchanged() {
         assert_eq!(before, after);
     }
 }
+
+#[test]
+fn the_merged_note_names_the_manual_sources_dropped_identity() {
+    let mut units = vec![
+        unit(
+            Mover::Kopia,
+            "app",
+            "data",
+            serde_json::json!({ "schedule": "0 3 * * *" }),
+            serde_json::json!({}),
+        ),
+        unit(
+            Mover::Kopia,
+            "app-manual",
+            "data",
+            serde_json::json!({ "manual": "v1" }),
+            serde_json::json!({ "sourcePathOverride": "/legacy" }),
+        ),
+    ];
+    let manual_spec = units[1].translation.objects[0]["spec"].clone();
+    let username = manual_spec["identity"]["username"]
+        .as_str()
+        .expect("fork pins identity")
+        .to_string();
+    let path = manual_spec["sources"][0]["sourcePathOverride"]
+        .as_str()
+        .expect("fork pins path")
+        .to_string();
+    merge_manual_companions(&mut units);
+    let Some(Disposition::Mapped { to }) = disposition(&units[1], "spec.trigger.manual") else {
+        panic!("expected Mapped");
+    };
+    assert!(to.contains(&username), "{to}");
+    assert!(to.contains(&format!("sourcePathOverride {path}")), "{to}");
+    assert!(to.contains("are dropped"), "{to}");
+    assert!(to.contains("not adopted"), "{to}");
+    // Restic pins no identity: nothing to name.
+    let mut units = vec![
+        unit(
+            Mover::Restic,
+            "app",
+            "data",
+            serde_json::json!({ "schedule": "0 3 * * *" }),
+            serde_json::json!({}),
+        ),
+        unit(
+            Mover::Restic,
+            "app-manual",
+            "data",
+            serde_json::json!({ "manual": "v1" }),
+            serde_json::json!({}),
+        ),
+    ];
+    merge_manual_companions(&mut units);
+    let Some(Disposition::Mapped { to }) = disposition(&units[1], "spec.trigger.manual") else {
+        panic!("expected Mapped");
+    };
+    assert!(!to.contains("identity"), "{to}");
+}

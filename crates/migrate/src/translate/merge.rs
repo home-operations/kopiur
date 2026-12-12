@@ -158,6 +158,7 @@ fn merge_pair<K: PartialEq>(units: &mut [SourceUnit<K>], sched: usize, manual: u
         return;
     }
     let trigger = m_spec["trigger"].clone();
+    let dropped = dropped_identity(&m_spec, &s_spec, &s_name);
     m.objects.clear();
     m.notes.push(FieldNote {
         field: FIELD.into(),
@@ -165,7 +166,7 @@ fn merge_pair<K: PartialEq>(units: &mut [SourceUnit<K>], sched: usize, manual: u
             to: format!(
                 "SnapshotPolicy {s_name}.spec.trigger.manual (merged: {s_name} and {m_name} both \
                  back up PVC {pvc}, so one policy carries the trigger and the schedule; no \
-                 SnapshotPolicy {m_name} is emitted)"
+                 SnapshotPolicy {m_name} is emitted{dropped})"
             ),
         },
     });
@@ -177,4 +178,35 @@ fn merge_pair<K: PartialEq>(units: &mut [SourceUnit<K>], sched: usize, manual: u
         &format!("{FIELD} (from ReplicationSource {m_name})"),
         "SnapshotPolicy.spec.trigger.manual",
     );
+}
+
+/// The merged-away manual source's own `identity` / `sourcePathOverride` (the
+/// fork-kopia mover pins both), when they differ from the merged policy's: a
+/// clause saying they are dropped, so its existing snapshots — recorded under
+/// that identity — are not adopted into the merged policy's history. Empty
+/// when there is nothing to say (restic pins neither).
+fn dropped_identity(manual: &Value, scheduled: &Value, s_name: &str) -> String {
+    let mut parts = Vec::new();
+    let identity = &manual["identity"];
+    if identity.is_object() && *identity != scheduled["identity"] {
+        let user = identity["username"].as_str().unwrap_or("?");
+        let host = identity["hostname"].as_str().unwrap_or("?");
+        parts.push(format!("identity {user}@{host}"));
+    }
+    let path = &manual["sources"][0]["sourcePathOverride"];
+    if let Some(p) = path.as_str()
+        && *path != scheduled["sources"][0]["sourcePathOverride"]
+    {
+        parts.push(format!("sourcePathOverride {p}"));
+    }
+    match parts.is_empty() {
+        true => String::new(),
+        false => format!(
+            "; its own {} {} dropped, so snapshots it took under {} stay in the repository \
+             but are not adopted into SnapshotPolicy {s_name}'s history",
+            parts.join(" and "),
+            if parts.len() == 1 { "is" } else { "are" },
+            if parts.len() == 1 { "it" } else { "them" },
+        ),
+    }
 }
