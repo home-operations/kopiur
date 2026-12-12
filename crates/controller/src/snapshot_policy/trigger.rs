@@ -14,13 +14,20 @@
 //! token: only a never-observed child is applied; an observed one that
 //! vanishes is recorded `Failed`, never re-created.
 //!
+//! **A run is named for its request, not its token value.** `<h8>` is the
+//! head of the run's hash ([`run_hash`]), which covers the token, the policy's
+//! UID and the run recorded before it. A value used before (`v1`, `v2`, then
+//! `v1` again — an image-tag rollback) is therefore a new run with new names;
+//! it can never adopt the Snapshots the earlier `v1` run left behind and read
+//! `Succeeded` without taking a backup. The hash is recorded in
+//! `status.trigger.hash` and read back from there for the rest of the run.
+//!
 //! **Terminal is pinned.** Once `Succeeded` or `Failed`, a token's phase never
 //! changes: the plan is [`TriggerPlan::Idle`] for it, so retention pruning its
 //! children later cannot rewrite history. A new token re-arms.
 
 use chrono::{DateTime, Utc};
 use kube::ResourceExt;
-use sha2::{Digest, Sha256};
 
 use kopiur_api::common::PolicyRef;
 use kopiur_api::consts::{
@@ -33,29 +40,23 @@ use kopiur_api::snapshot_policy::{TriggerPhase, TriggerStatus};
 use kopiur_api::{Origin, Snapshot, SnapshotPolicy};
 
 use super::trigger_fold::{FoldInputs, fold_manifest};
+pub(crate) use super::trigger_run_hash::run_hash;
+#[cfg(test)]
+pub(crate) use super::trigger_run_hash::trigger_hash;
 use crate::consts::{CONFIG_LABEL, ORIGIN_LABEL};
 use crate::snapshot_schedule::fanout_cap_exceeded;
-
-/// The full lowercase hex SHA-256 of `token` — the value of
-/// [`TRIGGER_TOKEN_ANNOTATION`] on every child the token mints.
-pub(crate) fn trigger_hash(token: &str) -> String {
-    Sha256::digest(token.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
 
 /// The marker between the policy name and the token hash in a child name.
 const TRIGGER_MARKER: &str = "-trigger-";
 /// The DNS-subdomain bound on an object name.
 const MAX_OBJECT_NAME: usize = 253;
 
-/// The per-token base name, `<policy>-trigger-<sha256(token)[..8]>` — the
+/// The per-run base name, `<policy>-trigger-<run_hash[..8]>` — the
 /// trigger's counterpart of the schedule's `<schedule>-<slot>`. The policy
 /// segment is clipped so the base stays a valid object name for any policy
 /// name; the hash segment never is.
 pub(super) fn trigger_base_name(policy: &SnapshotPolicy, token: &str) -> String {
-    let hash = trigger_hash(token);
+    let hash = run_hash(policy, token);
     let room = MAX_OBJECT_NAME - TRIGGER_MARKER.len() - 8;
     let name = policy.name_any();
     let head = kopiur_api::recorded::truncate_utf8(&name, room).trim_end_matches('-');
@@ -99,7 +100,7 @@ pub(super) fn trigger_cells(
 
 /// **Pure.** The `Snapshot` a token mints for `cell`, mirroring a scheduled
 /// child: `origin: manual` and the policy's config label (so the policy's
-/// child LIST and the run-outcome fold see it), the token's
+/// child LIST and the run-outcome fold see it), the run's hash as its
 /// [`TRIGGER_TOKEN_ANNOTATION`] (so `countedRuns: ScheduledAndTriggered` counts
 /// it), the policy's `defaultDeletionPolicy` (stamped before admission, or the
 /// webhook would apply its origin default). No `onScheduleDelete`: no
@@ -147,7 +148,7 @@ pub(super) fn trigger_child(policy: &SnapshotPolicy, token: &str, cell: &MintCel
     );
     child.metadata.annotations = Some(std::collections::BTreeMap::from([(
         TRIGGER_TOKEN_ANNOTATION.to_string(),
-        trigger_hash(token),
+        run_hash(policy, token),
     )]));
     child
 }
@@ -283,11 +284,9 @@ pub(super) fn trigger_plan(
     if is_terminal(recorded) {
         return TriggerPlan::Idle;
     }
-    let mut status = recorded.cloned().unwrap_or_else(|| TriggerStatus {
-        manual: Some(token.to_string()),
-        requested_at: Some(now.to_rfc3339()),
-        ..TriggerStatus::default()
-    });
+    let mut status = recorded
+        .cloned()
+        .unwrap_or_else(|| fresh_status(policy, token, now));
     status.completed_at = None;
     if status.snapshots.is_empty() {
         if !policy_runnable {
@@ -348,16 +347,25 @@ pub(super) fn plan_for_expansion(
             if is_terminal(recorded) {
                 return TriggerPlan::Idle;
             }
-            let mut status = recorded.cloned().unwrap_or_else(|| TriggerStatus {
-                manual: Some(token.to_string()),
-                requested_at: Some(now.to_rfc3339()),
-                ..TriggerStatus::default()
-            });
+            let mut status = recorded
+                .cloned()
+                .unwrap_or_else(|| fresh_status(policy, token, now));
             status.phase = Some(TriggerPhase::Failed);
             status.reason = Some(TRIGGER_SOURCES_INVALID_REASON.to_string());
             status.completed_at = Some(now.to_rfc3339());
             TriggerPlan::Refused { status }
         }
+    }
+}
+
+/// The `status.trigger` of a token seen for the first time: its run's hash
+/// ([`run_hash`]) is recorded here, before anything is minted under it.
+fn fresh_status(policy: &SnapshotPolicy, token: &str, now: DateTime<Utc>) -> TriggerStatus {
+    TriggerStatus {
+        manual: Some(token.to_string()),
+        hash: Some(run_hash(policy, token)),
+        requested_at: Some(now.to_rfc3339()),
+        ..TriggerStatus::default()
     }
 }
 

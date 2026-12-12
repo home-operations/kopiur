@@ -7,7 +7,7 @@ import { PickerField } from "../PickerField";
 import { NamespaceField } from "../ResourceFields";
 import { useCapabilityReason } from "../useCapabilityReason";
 import { ActionPanel } from "./ActionPanel";
-import { Field } from "./fields";
+import { Field, Radio } from "./fields";
 import {
   blockedReason,
   buildRepository,
@@ -65,10 +65,16 @@ import { RestoreTargetFields } from "./RestoreTargetFields";
  *
  * `spec.target.populator` has no wire variant: a populator restore is claimed
  * by a PVC's `dataSourceRef` and is authored in Git beside that PVC, not
- * fired from a button. The missing-snapshot policy, credential projection and
- * the mover's failure controls are deployment policy; the handler leaves them
- * unset so the operator's defaults apply, exactly as a bare `kubectl kopiur
- * restore` does.
+ * fired from a button. The missing-snapshot policy and the mover's failure
+ * controls are deployment policy; the handler leaves them unset so the
+ * operator's defaults apply, exactly as a bare `kubectl kopiur restore` does.
+ *
+ * # Credentials
+ *
+ * `credentialProjection` is offered, because without it a restore whose
+ * repository Secret lives in another namespace can never start. It starts on
+ * the CRD's default (off) rather than unanswered: neither answer costs data,
+ * and the wrong one parks the restore `Pending` with the fix in its condition.
  */
 export interface RestoreDialogProps {
   /**
@@ -111,6 +117,7 @@ export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: Resto
   });
 
   const [overwrite, setOverwrite] = useState<OverwriteChoice>("");
+  const [projectCredentials, setProjectCredentials] = useState(false);
   const [restoreName, setRestoreName] = useState("");
   const [sourcePath, setSourcePath] = useState("");
   const [pathLines, setPathLines] = useState("");
@@ -138,6 +145,7 @@ export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: Resto
           ...(selector.length > 0 ? { sourcePath: selector } : {}),
           ...(paths.length > 0 ? { paths } : {}),
           ...(repository !== undefined ? { repository } : {}),
+          ...(projectCredentials ? { credentialProjection: true } : {}),
         };
 
   return (
@@ -249,6 +257,39 @@ export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: Resto
           ) : null}
         </>
       ) : null}
+
+      <fieldset className="action__choice">
+        <legend>Repository credentials</legend>
+        <p className="action__note">
+          The mover reads the repository with its credential <span className="mono">Secret</span>,
+          which it can only load from <span className="mono">{namespace}</span>. This is{" "}
+          <span className="mono">spec.credentialProjection.enabled</span>.
+        </p>
+        <Radio
+          id={`${fieldId}-creds-here`}
+          group={`${fieldId}-creds`}
+          checked={!projectCredentials}
+          onPick={() => {
+            setProjectCredentials(false);
+          }}
+        >
+          Use the <span className="mono">Secret</span> already in{" "}
+          <span className="mono">{namespace}</span>.
+        </Radio>
+        <Radio
+          id={`${fieldId}-creds-copy`}
+          group={`${fieldId}-creds`}
+          checked={projectCredentials}
+          onPick={() => {
+            setProjectCredentials(true);
+          }}
+        >
+          Copy the repository&apos;s <span className="mono">Secret</span> into{" "}
+          <span className="mono">{namespace}</span> for this restore. A{" "}
+          <span className="mono">ClusterRepository</span> must allow it with{" "}
+          <span className="mono">spec.credentialProjection.allowed</span>.
+        </Radio>
+      </fieldset>
 
       <Field
         id={`${fieldId}-name`}

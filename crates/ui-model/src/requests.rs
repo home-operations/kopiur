@@ -93,6 +93,14 @@ pub struct RestoreBody {
     /// `spec.selection.paths`, validated there (relative, normalized, no `..`).
     #[serde(default)]
     pub paths: Option<Vec<String>>,
+    /// Copy the repository's credential Secret(s) into the restore's
+    /// namespace for this run, instead of expecting them to be there already.
+    /// Lands on the CRD's `spec.credentialProjection.enabled`. Omitted or
+    /// `false` leaves the CRD default (off). A `ClusterRepository` must allow
+    /// it (`spec.credentialProjection.allowed`) and the install must enable
+    /// `features.credentialProjection`.
+    #[serde(default)]
+    pub credential_projection: Option<bool>,
 }
 
 /// Which snapshot to restore, as an externally-tagged union — exactly one

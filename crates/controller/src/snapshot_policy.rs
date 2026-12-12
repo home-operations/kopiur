@@ -51,6 +51,7 @@ mod trigger;
 mod trigger_fold;
 mod trigger_gate;
 mod trigger_mint;
+mod trigger_run_hash;
 mod verify_fold;
 mod verify_schedule;
 

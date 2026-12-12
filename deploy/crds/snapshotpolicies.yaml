@@ -2052,7 +2052,8 @@ spec:
                     description: |-
                       Free-form token; every NEW value runs the policy once (one `Snapshot`
                       per current (repository x source) cell). Re-applying the value the
-                      policy already ran is a no-op, and so is removing the field. A failed
+                      policy ran last is a no-op, and so is removing the field; a value
+                      different from the last one always runs, even one used earlier. A failed
                       trigger is final for its token: change the value to retry. Any non-empty
                       string up to 253 bytes works — an image tag, a release version or a
                       timestamp are typical. Absent by default (no trigger).
@@ -2606,6 +2607,16 @@ spec:
                     type: object
                   completedAt:
                     description: RFC3339 instant the token's run reached a terminal phase.
+                    nullable: true
+                    type: string
+                  hash:
+                    description: |-
+                      The hash that identifies this run: the value of the
+                      `kopiur.home-operations.com/trigger-token` annotation on its
+                      `Snapshot`s, whose first 8 characters are in their names. Every request
+                      gets its own, so setting a token value that was used before (`v1`, then
+                      `v2`, then `v1` again) starts a new run with new `Snapshot`s instead of
+                      reusing the earlier run's.
                     nullable: true
                     type: string
                   manual:

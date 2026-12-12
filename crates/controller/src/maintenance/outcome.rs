@@ -275,8 +275,10 @@ fn succeeded_after(run: Option<&RunStatus>, after: Option<DateTime<Utc>>) -> boo
     }
 }
 
-/// The manual run's mode when it FAILED and no later run of that mode has
-/// succeeded since.
+/// The manual run's mode when it FAILED and no later run has made it good
+/// since: a later success of the same mode, or — for a manual QUICK run — a
+/// later FULL success (full ⊇ quick, the [`healed_quick`] rule). A quick
+/// success never heals a failed manual full run. Exhaustive over the mode.
 fn unhealed_manual_failure(status: &MaintenanceStatus) -> Option<MaintenanceMode> {
     let manual = status.manual_run.as_ref()?;
     let failed = match manual.phase.as_ref()? {
@@ -285,13 +287,19 @@ fn unhealed_manual_failure(status: &MaintenanceStatus) -> Option<MaintenanceMode
     };
     let mode = mover_mode(manual.mode?);
     let completed = parse_ts(manual.completed_at.as_deref());
-    let healed = succeeded_after(run_status(Some(status), mode), completed);
+    let later_success = |m| succeeded_after(run_status(Some(status), m), completed);
+    let healed = match mode {
+        MaintenanceMode::Quick => {
+            later_success(MaintenanceMode::Quick) || later_success(MaintenanceMode::Full)
+        }
+        MaintenanceMode::Full => later_success(MaintenanceMode::Full),
+    };
     (failed && !healed).then_some(mode)
 }
 
 /// **Pure.** Reduce `status` to the shared [`RunHealth`]: `Failed` when the
 /// latest quick OR full run failed (one never masks the other), or the latest
-/// manual run failed and no later run of that mode succeeded. The streak is the
+/// manual run failed and no later run healed it ([`unhealed_manual_failure`]). The streak is the
 /// worst per-mode streak — `readiness.failureThreshold` counts quick and full
 /// separately. `Unknown` (a verdict a newer build wrote) outranks a success but
 /// never a failure; `None` until any run completes.

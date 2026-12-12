@@ -24,7 +24,7 @@ use kopiur_api::snapshot_policy::{TriggerConcurrency, TriggerPhase, TriggerStatu
 use kopiur_api::{Origin, Snapshot, SnapshotPhase, SnapshotPolicy};
 
 use super::run_outcome::{Finished, cell_key_of, finished};
-use super::trigger::{TriggerPlan, trigger_child, trigger_hash};
+use super::trigger::{TriggerPlan, run_hash, trigger_child};
 
 /// Where each manifest child of the token stands this pass.
 #[derive(Default)]
@@ -51,17 +51,17 @@ pub(super) struct FoldInputs<'a> {
 /// **Pure.** Fold every name in `status.snapshots`:
 ///
 /// * a recorded FINISHED phase (`Succeeded`/`Failed`) is pinned;
-/// * present (this token's hash), not terminating ⇒ its phase is recorded
+/// * present (this run's hash), not terminating ⇒ its phase is recorded
 ///   (`Running` until it finishes; `Unchanged` records `Succeeded`);
-/// * present but terminating and unfinished, or present under another token's
-///   hash ⇒ `Failed` (it can never finish for this token);
+/// * present but terminating and unfinished, or present under another run's
+///   hash ⇒ `Failed` (it can never finish for this run);
 /// * absent but observed before (an entry exists) ⇒ `Failed`, lost;
 /// * absent and never observed ⇒ waits while the policy cannot run; `Failed`
 ///   when no current cell can recreate it (its PVC no longer matches); waits
 ///   under `concurrency: Wait` while another run of its cell is in flight;
 ///   otherwise applied this pass.
 pub(super) fn fold_manifest(policy: &SnapshotPolicy, inp: &FoldInputs<'_>) -> ManifestFold {
-    let hash = trigger_hash(inp.token);
+    let hash = run_hash(policy, inp.token);
     let mut fold = ManifestFold::default();
     for name in &inp.status.snapshots {
         let recorded = inp.status.children.get(name);
@@ -92,7 +92,7 @@ fn observe(c: &Snapshot, hash: &str) -> TriggerPhase {
         .map(String::as_str)
         != Some(hash)
     {
-        // Another token's child under this name (an 8-hex prefix collision).
+        // Another run's child under this name (an 8-hex prefix collision).
         return TriggerPhase::Failed;
     }
     match (finished(c), c.metadata.deletion_timestamp.is_some()) {

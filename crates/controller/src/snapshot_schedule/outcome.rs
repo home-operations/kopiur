@@ -112,7 +112,8 @@ pub(super) struct CompletedSlot {
 /// between two reconciles each count. A slot with any child still in flight —
 /// or `Deleting`, or at a phase this build can't read — is skipped (a newer
 /// complete slot is still returned). Children with no derivable slot are
-/// ignored.
+/// ignored. The reconcile folds through [`foldable_slots`], which also holds
+/// back a slot that is still being fired.
 ///
 /// A slot at or before `after` is never returned, even one that finished only
 /// now (`Allow`/`Replace` overlap): its outcome is **superseded** by the newer
@@ -135,6 +136,41 @@ pub(super) fn completed_slots_since(
         .into_iter()
         .filter_map(|(at, kids)| completed_slot(at, &kids))
         .collect()
+}
+
+/// The slots this pass may fold: [`completed_slots_since`] the recorded
+/// `lastCompletedRun.at`, minus any slot whose fire has not landed
+/// ([`fire_landed`]). A slot is folded exactly once, so it must not be judged
+/// while the fire that mints its children can still add more.
+pub(super) fn foldable_slots(
+    children: &[Snapshot],
+    schedule: &str,
+    status: Option<&SnapshotScheduleStatus>,
+) -> Vec<CompletedSlot> {
+    completed_slots_since(children, schedule, recorded_run_at(status))
+        .into_iter()
+        .filter(|slot| fire_landed(slot.at, status))
+        .collect()
+}
+
+/// Whether the fire for `slot` is over, so the children that exist are every
+/// child it will ever have. A fire applies its children one by one and only
+/// then writes status (`lastSchedule` = the slot, `nextSchedule` = the next
+/// pin); a fan-out fire interrupted part-way (an apiserver error after some
+/// applies) writes nothing and is retried with the slot still pinned. So:
+///
+/// * `slot <= lastSchedule.at` — its fire was recorded: fully applied.
+/// * `slot < nextSchedule.at` — the pin moved past it without recording it
+///   (expired past `startingDeadlineSeconds`, or re-pinned by a spec edit): it
+///   is abandoned and will get no more children.
+///
+/// Otherwise the slot is the one being fired (the pinned slot, or a first
+/// run's anchor before anything is recorded) and is not folded yet.
+fn fire_landed(slot: DateTime<Utc>, status: Option<&SnapshotScheduleStatus>) -> bool {
+    let at = |r: Option<&ScheduleRef>| r.and_then(|r| r.at.as_deref()).and_then(parse_rfc3339_utc);
+    let last = at(status.and_then(|s| s.last_schedule.as_ref()));
+    let next = at(status.and_then(|s| s.next_schedule.as_ref()));
+    last.is_some_and(|l| slot <= l) || next.is_some_and(|n| slot < n)
 }
 
 /// The recorded `status.lastCompletedRun.at`, parsed — the `after` bound for

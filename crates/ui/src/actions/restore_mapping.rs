@@ -149,12 +149,14 @@ pub(super) fn restore_request(body: &RestoreBody) -> Result<RestoreRequest, ApiE
         repository: body.repository.as_ref().map(repository_ref).transpose()?,
         options: restore_options(body.overwrite),
         selection: restore_selection(body.paths.as_deref()),
-        // Missing-snapshot behavior, credential projection and the mover's
-        // failure controls are deployment policy, not per-click choices: `None`
-        // leaves the operator's defaults, exactly as a bare `kubectl kopiur
-        // restore` does.
+        // Missing-snapshot behavior and the mover's failure controls are
+        // deployment policy, not per-click choices: `None` leaves the
+        // operator's defaults, exactly as a bare `kubectl kopiur restore` does.
         policy: None,
-        credential_projection: false,
+        // The caller's choice, like `kubectl kopiur restore
+        // --credential-projection`: without it a restore whose repository
+        // Secret lives in another namespace can never start. Unset is off.
+        credential_projection: body.credential_projection.unwrap_or(false),
         failure_policy: None,
         name: body.name.clone(),
     })

@@ -47,7 +47,8 @@ pub enum TriggerConcurrency {
 pub struct TriggerSpec {
     /// Free-form token; every NEW value runs the policy once (one `Snapshot`
     /// per current (repository x source) cell). Re-applying the value the
-    /// policy already ran is a no-op, and so is removing the field. A failed
+    /// policy ran last is a no-op, and so is removing the field; a value
+    /// different from the last one always runs, even one used earlier. A failed
     /// trigger is final for its token: change the value to retry. Any non-empty
     /// string up to 253 bytes works — an image tag, a release version or a
     /// timestamp are typical. Absent by default (no trigger).
@@ -153,6 +154,14 @@ pub struct TriggerStatus {
     /// The `spec.trigger.manual` token this status reflects, verbatim.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manual: Option<String>,
+    /// The hash that identifies this run: the value of the
+    /// `kopiur.home-operations.com/trigger-token` annotation on its
+    /// `Snapshot`s, whose first 8 characters are in their names. Every request
+    /// gets its own, so setting a token value that was used before (`v1`, then
+    /// `v2`, then `v1` again) starts a new run with new `Snapshot`s instead of
+    /// reusing the earlier run's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
     /// Where the token's run is in its lifecycle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<TriggerPhase>,
