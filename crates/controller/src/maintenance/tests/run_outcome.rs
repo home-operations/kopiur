@@ -134,17 +134,59 @@ fn failed_manual_healed_by_later_same_mode_success() {
     assert!(h.streak >= 1);
     assert!(h.detail.contains("manual"), "{}", h.detail);
 
-    // A later success of the OTHER mode does not heal a failed manual quick run.
+    // A quick success does not heal a failed manual FULL run (quick does less).
+    let mut st = status(Some(quick_success_at("2026-12-10T12:00:00Z")), None);
+    st.manual_run = Some(ManualRunStatus {
+        mode: Some(ManualRunMode::Full),
+        ..manual
+    });
+    let h = maintenance_run_health(Some(&st));
+    assert_eq!(h.verdict, Some(RunVerdict::Failed), "{h:?}");
+}
+
+/// A full run does everything a quick run does, so a full success after a
+/// failed manual QUICK run heals it — the same full-heals-quick rule
+/// `healed_quick` applies to the per-mode outcome. The healed quick block
+/// keeps its old timestamps (only its outcome is rewritten), so the full
+/// block's own timestamp is what proves "later".
+#[test]
+fn failed_manual_quick_healed_by_later_full_success() {
+    let manual = ManualRunStatus {
+        requested_at: Some("2026-12-10T10:00:00Z".into()),
+        mode: Some(ManualRunMode::Quick),
+        phase: Some(ManualRunPhase::Failed),
+        completed_at: Some("2026-12-10T10:05:00Z".into()),
+    };
+    let at = |ts: &str, verdict: RunVerdict| RunStatus {
+        last_handled_at: Some(ts.into()),
+        ..outcome(verdict, 0)
+    };
+    // The state `healed_quick` leaves: quick reads Succeeded but its
+    // timestamps still predate the manual failure; full succeeded after it.
+    let mut st = status(
+        Some(at("2026-12-10T10:00:00Z", RunVerdict::Succeeded)),
+        Some(at("2026-12-10T11:00:00Z", RunVerdict::Succeeded)),
+    );
+    st.manual_run = Some(manual.clone());
+    let h = maintenance_run_health(Some(&st));
+    assert_eq!(h.verdict, Some(RunVerdict::Succeeded), "{h:?}");
+    assert_eq!(h.streak, 0);
+
+    // A full success from BEFORE the manual quick failure does not heal it.
     let mut st = status(
         None,
-        Some(RunStatus {
-            last_handled_at: Some("2026-12-10T12:00:00Z".into()),
-            ..outcome(RunVerdict::Succeeded, 0)
-        }),
+        Some(at("2026-12-10T09:00:00Z", RunVerdict::Succeeded)),
     );
+    st.manual_run = Some(manual.clone());
+    let h = maintenance_run_health(Some(&st));
+    assert_eq!(h.verdict, Some(RunVerdict::Failed), "{h:?}");
+
+    // A later FAILED full run does not heal it either.
+    let mut st = status(None, Some(at("2026-12-10T11:00:00Z", RunVerdict::Failed)));
     st.manual_run = Some(manual);
     let h = maintenance_run_health(Some(&st));
     assert_eq!(h.verdict, Some(RunVerdict::Failed), "{h:?}");
+    assert!(h.detail.contains("manual quick"), "{}", h.detail);
 }
 
 #[test]

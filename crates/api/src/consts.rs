@@ -231,10 +231,11 @@ pub const CACHE_RESET_REQUESTED_ANNOTATION: &str =
 pub const SLOT_ANNOTATION: &str = "kopiur.home-operations.com/slot";
 
 /// Annotation stamped on every `Snapshot` a `SnapshotPolicy`'s
-/// `spec.trigger.manual` token creates: the full lowercase hex SHA-256 of the
-/// token. Ties each child to the token that requested it (the token itself is
-/// free-form and may not fit a label or a name), so re-applying a token never
-/// creates its children twice.
+/// `spec.trigger.manual` token creates: the run's hash
+/// (`status.trigger.hash`, 64 lowercase hex characters). Ties each child to
+/// the request that created it (the token itself is free-form and may not fit
+/// a label or a name), so re-applying a token never creates its children
+/// twice, and a token value used again later never reuses an earlier run's.
 pub const TRIGGER_TOKEN_ANNOTATION: &str = "kopiur.home-operations.com/trigger-token";
 
 /// The maximum length of a `spec.trigger.manual` token, in BYTES (UTF-8) — the

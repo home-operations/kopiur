@@ -100,7 +100,8 @@ pub(super) fn recorded(token: &str, phase: &str, snapshots: &[&str]) -> serde_js
     recorded_with(token, phase, snapshots, &[])
 }
 
-/// [`recorded`] plus `status.trigger.children` entries `(name, phase)`.
+/// [`recorded`] plus `status.trigger.children` entries `(name, phase)`. Carries
+/// the `hash` the token's first pass on a fresh policy records.
 pub(super) fn recorded_with(
     token: &str,
     phase: &str,
@@ -111,8 +112,10 @@ pub(super) fn recorded_with(
         .iter()
         .map(|(n, p)| (n.to_string(), serde_json::json!(p)))
         .collect();
+    let fresh = trig_policy(false, manual(token), serde_json::Value::Null);
     serde_json::json!({
         "manual": token,
+        "hash": run_hash(&fresh, token),
         "phase": phase,
         "snapshots": snapshots,
         "children": children,
@@ -123,3 +126,4 @@ pub(super) fn recorded_with(
 mod outcome;
 mod plan;
 mod refused;
+mod reuse;

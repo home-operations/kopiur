@@ -65,7 +65,12 @@ fn trigger_child_name_deterministic_and_dns_valid() {
         "{}",
         all[1][0].name
     );
-    assert!(all[1][0].name.ends_with(&trigger_hash(&long_token)[..8]));
+    assert!(
+        all[1][0]
+            .name
+            .ends_with(&run_hash(&single, &long_token)[..8])
+    );
+    assert_eq!(run_hash(&single, &long_token).len(), 64);
     // Distinct tokens give distinct names.
     assert_ne!(
         cells_for(&single, "v1", &[])[0].name,
@@ -99,7 +104,7 @@ fn trigger_child_carries_origin_config_token_and_default_deletion_but_no_owner()
             .as_ref()
             .unwrap()
             .get(TRIGGER_TOKEN_ANNOTATION),
-        Some(&trigger_hash(TOKEN))
+        Some(&run_hash(&p, TOKEN))
     );
     // NO ownerRef: garbage collection must never delete a backup behind the
     // policy's onPolicyDelete cascade (foreground delete / forced finalizer).
