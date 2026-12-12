@@ -28,8 +28,10 @@ use crate::snapshot_schedule::snapshot_terminal_time;
 ///   pair watermark [`fold_cells`] advances on);
 /// - (iii) a DECIDED fold ran after it finished (`foldedAt` ≥ its terminal
 ///   time) and its cell is not recorded — the cell is gone, nothing to protect;
-/// - (iv) the defence cap: at least `limit` NEWER counted `Failed` siblings in
-///   the same cell are in `population` ([`cell_cap_reached`]). Rows per cell
+/// - (iv) the defence cap: at least `max(limit, 1)` NEWER counted `Failed`
+///   siblings in the same cell are in `population` ([`cell_cap_reached`]) —
+///   floored at 1 so the cap NEVER releases a cell's newest failure, even under
+///   `failedJobsHistoryLimit: 0` (that one waits for (i)-(iii) instead). Rows per cell
 ///   stay bounded even if the policy's fold stalls (its reconcile keeps exiting
 ///   before the status write), and the cell cannot lose its `Failed` verdict
 ///   because newer failures remain. The one cost: while the fold is stalled, a
@@ -38,6 +40,11 @@ use crate::snapshot_schedule::snapshot_terminal_time;
 ///
 /// `policy = None` (unreadable this pass) fails CLOSED except for (iv), which
 /// needs only the children (see [`cell_cap_reached`]).
+///
+/// Accepted narrow race in (iii): `foldedAt` is a wall-clock stamp, so a new
+/// cell's first failure that had ALREADY finished but was not yet visible in
+/// the cache to the decided pass that stamped it can be pruned unrecorded.
+/// It needs the cache to lag a whole fold pass behind; it is not mitigated.
 pub(crate) fn policy_cells_folded_through<'a>(
     policy: Option<&'a SnapshotPolicy>,
     population: &'a [Snapshot],
@@ -77,7 +84,7 @@ pub(crate) fn policy_cells_folded_through<'a>(
 }
 
 /// The (iv) defence cap of [`policy_cells_folded_through`]: whether at least
-/// `limit` counted, non-terminating `Failed` rows of `child`'s cell (same
+/// `max(limit, 1)` counted, non-terminating `Failed` rows of `child`'s cell (same
 /// `policyRef`) finished strictly after it, by `(terminal time, name)`.
 ///
 /// With the policy readable the cell and the counting are the policy's own.
@@ -111,7 +118,9 @@ fn cell_cap_reached(
         .filter(|s| snapshot_terminal_time(s).is_some_and(|st| (st, s.name_any()) > mine))
         .filter(|s| key(s) == my_key)
         .count();
-    newer >= limit as usize
+    // Floored at 1: `failedJobsHistoryLimit: 0` ("keep none") must not make
+    // the cap vacuously true and release an unrecorded newest failure.
+    newer >= (limit as usize).max(1)
 }
 
 /// The policy-free cell approximation for [`cell_cap_reached`].

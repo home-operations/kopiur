@@ -171,3 +171,54 @@ async fn a_failed_child_is_pruned_only_once_its_policy_recorded_it() {
     assert_eq!(gone.len(), 1, "{gone:?}");
     assert!(gone[0].contains(&oldest), "{gone:?}");
 }
+
+/// #871 round 2: `failedJobsHistoryLimit: 0` ("keep none") must not turn the
+/// per-cell defence cap into "release everything". A cell's NEWEST failure is
+/// never released by the cap, so with the policy's cell unrecorded the child
+/// is kept; once the cell records it, "0 keeps none" applies and it goes.
+#[tokio::test]
+async fn limit_zero_never_prunes_a_failure_its_policy_has_not_recorded() {
+    let slot = at(2026, 1, 1, 3, 0);
+    let mut child = finished(slot, SnapshotPhase::Failed);
+    child.spec.policy_ref = Some(kopiur_api::common::PolicyRef {
+        name: "pg".into(),
+        namespace: None,
+    });
+    child.status.as_mut().unwrap().timing = Some(kopiur_api::snapshot::SnapshotTiming {
+        start_time: None,
+        end_time: Some(slot.to_rfc3339()),
+        duration_seconds: None,
+    });
+    let name = child.metadata.name.clone().unwrap();
+    let mut schedule = failing_schedule(false);
+    schedule.spec.failed_jobs_history_limit = Some(0);
+    schedule.status.as_mut().unwrap().last_completed_run =
+        Some(kopiur_api::snapshot_schedule::ScheduleRunOutcome {
+            at: slot.to_rfc3339(),
+            completed_at: Utc::now().to_rfc3339(),
+            verdict: kopiur_api::common::RunVerdict::Failed,
+            succeeded: 0,
+            failed: 1,
+            failed_snapshots: vec![],
+        });
+    let deletes = |reqs: &[(String, serde_json::Value)]| {
+        reqs.iter()
+            .filter(|(l, _)| l.starts_with("DELETE ") && l.contains("/snapshots/"))
+            .map(|(l, _)| l.clone())
+            .collect::<Vec<_>>()
+    };
+    // The schedule recorded the slot; the policy's cell has not: kept.
+    let mut policy = policy_body("apps", "pg");
+    let reqs =
+        reconcile_rows_with_policy(schedule.clone(), vec![child.clone()], policy.clone()).await;
+    assert!(deletes(&reqs).is_empty(), "{:?}", deletes(&reqs));
+    // The policy's cell recorded it: "0 keeps none" prunes it.
+    policy["status"] = serde_json::json!({ "runOutcome": { "cells": [{
+        "key": "", "lastTerminalAt": Utc::now().to_rfc3339(), "verdict": "Failed",
+        "consecutiveFailures": 1, "snapshot": "x",
+    }]}});
+    let reqs = reconcile_rows_with_policy(schedule, vec![child], policy).await;
+    let gone = deletes(&reqs);
+    assert_eq!(gone.len(), 1, "{gone:?}");
+    assert!(gone[0].contains(&name), "{gone:?}");
+}
