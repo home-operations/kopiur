@@ -28,6 +28,7 @@ const repo = (name: string, health: RepositorySummary["health"]): RepositorySumm
 });
 
 const policy = (name: string, over: Partial<PolicyRow> = {}): PolicyRow => ({
+  readinessMode: "reconciled",
   namespace: "media",
   name,
   repositories: ["Repository/media/nas"],
@@ -127,6 +128,7 @@ describe("attention", () => {
   it("puts failures before warnings, and stalled work beside the doctor's", () => {
     const schedules: ScheduleRow[] = [
       {
+        readinessMode: "reconciled",
         namespace: "media",
         name: "nightly",
         cron: "0 3 * * *",
@@ -136,6 +138,7 @@ describe("attention", () => {
     ];
     const maintenance: MaintenanceRow[] = [
       {
+        readinessMode: "reconciled",
         namespace: "media",
         name: "cold",
         repository: "Repository/media/cold",
@@ -228,6 +231,7 @@ describe("attention: dates", () => {
 
   it("dates each object by when its failing condition last changed", () => {
     const schedule: ScheduleRow = {
+      readinessMode: "reconciled",
       namespace: "media",
       name: "nightly",
       cron: "0 2 * * *",

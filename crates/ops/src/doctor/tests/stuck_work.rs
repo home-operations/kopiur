@@ -377,6 +377,8 @@ fn a_blocked_schedule_fails_and_names_the_blocking_snapshot() {
     let w = Work {
         snapshots: vec![],
         restores: vec![],
+        maintenances: vec![],
+        maintenance_degraded: vec![],
         degraded: vec![],
         policies: vec![],
         schedules: vec![schedule_with(vec![condition(

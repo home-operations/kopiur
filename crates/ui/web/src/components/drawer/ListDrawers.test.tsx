@@ -14,6 +14,7 @@ import { cssRules, readStyles } from "../../testing/css";
 import { jsonResponse, mockApi, mountApp, notifications, sentBody } from "../../test-utils";
 
 const schedule: ScheduleRow = {
+  readinessMode: "reconciled",
   namespace: "media",
   name: "nightly-cron",
   policy: "nightly",
@@ -23,6 +24,7 @@ const schedule: ScheduleRow = {
 };
 
 const maintenance: MaintenanceRow = {
+  readinessMode: "reconciled",
   namespace: "media",
   name: "nas-maintenance",
   repository: "Repository/media/nas",

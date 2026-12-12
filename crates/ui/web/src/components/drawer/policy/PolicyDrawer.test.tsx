@@ -23,6 +23,7 @@ const PATH = "/api/v1/policies/media/nightly";
 
 const detail: PolicyDetail = {
   row: {
+    readinessMode: "reconciled",
     namespace: "media",
     name: "nightly",
     repositories: ["Repository/media/nas", "ClusterRepository/shared"],
@@ -41,6 +42,7 @@ const detail: PolicyDetail = {
   ],
   schedules: [
     {
+      readinessMode: "reconciled",
       namespace: "media",
       name: "nightly-cron",
       policy: "nightly",

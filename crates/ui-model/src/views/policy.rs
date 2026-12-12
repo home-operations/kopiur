@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{ConditionView, SnapshotRow};
+use super::{ConditionView, ReadinessModeView, SnapshotRow, TriggerView};
 use crate::graph::GateHit;
 
 /// One row of the policies table.
@@ -30,6 +30,22 @@ pub struct PolicyRow {
     /// How many non-deleted `Snapshot` resources this policy currently owns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_snapshot_count: Option<i64>,
+    /// The effective `spec.readiness.mode`: whether `Ready` also waits on the
+    /// runs succeeding.
+    pub readiness_mode: ReadinessModeView,
+    /// The `LastRunSucceeded` condition: `true` when every cell's latest
+    /// counted run succeeded, `false` when any cell's failed, absent before
+    /// any run completed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run_succeeded: Option<bool>,
+    /// The `LastRunSucceeded` message while `lastRunSucceeded` is `false`:
+    /// which cells failed, in the operator's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run_failure: Option<String>,
+    /// The GitOps manual trigger, when the spec asks for one or a run was
+    /// recorded for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<TriggerView>,
 }
 
 /// Everything the policy detail screen shows.
@@ -132,8 +148,21 @@ pub struct ScheduleRow {
     /// Name of the `Snapshot` the last fire produced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_snapshot: Option<String>,
-    /// Failures since the last success; bounded by `failedJobsHistoryLimit`.
+    /// Back-to-back failed firings since the last successful one
+    /// (`status.consecutiveFailures`).
     pub consecutive_failures: i64,
+    /// The effective `spec.readiness.mode`: whether `Ready` also waits on the
+    /// firings succeeding.
+    pub readiness_mode: ReadinessModeView,
+    /// The `LastRunSucceeded` condition: `true` when the newest completed
+    /// firing succeeded, `false` when it failed, absent before any firing
+    /// completed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run_succeeded: Option<bool>,
+    /// The `LastRunSucceeded` message while `lastRunSucceeded` is `false`:
+    /// which `Snapshot`s of the firing failed, in the operator's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run_failure: Option<String>,
     /// RFC3339 instant its `Stalled=True` or `Ready=False` condition last
     /// changed: when it went wrong, not when it last succeeded. Absent while
     /// neither holds.

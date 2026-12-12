@@ -8,9 +8,8 @@ use kopiur_api::repository::AnyRepository;
 use kopiur_api::{Restore, RestorePhase, SnapshotPhase, SnapshotPolicy, SnapshotReplication};
 use kube::ResourceExt;
 
-use super::{
-    PolicyRow, RepoRow, ScheduleRow, SnapshotReplicationRow, StalledRow, StatusInputs, StatusReport,
-};
+use super::rows::{maintenance_row, policy_row, schedule_row};
+use super::{RepoRow, SnapshotReplicationRow, StalledRow, StatusInputs, StatusReport};
 use crate::format::EMPTY_CELL;
 use crate::snapshots::{RepoFilter, matches_repository};
 
@@ -248,17 +247,7 @@ pub fn build_report(inputs: &StatusInputs, repo_filter: Option<&RepoFilter>) -> 
         .collect();
     for policy in &kept_policies {
         let status = policy.status.as_ref();
-        report.policies.push(PolicyRow {
-            name: policy.name_any(),
-            namespace: policy.metadata.namespace.clone().unwrap_or_default(),
-            repository: policy_repository_display(
-                &policy.spec,
-                policy.metadata.namespace.as_deref().unwrap_or_default(),
-            ),
-            suspended: policy.spec.suspend,
-            last_snapshot: status.and_then(|s| s.last_successful_snapshot.clone()),
-            last_verified: status.and_then(|s| s.last_verified.clone()),
-        });
+        report.policies.push(policy_row(policy));
         let conditions = status.map(|s| s.conditions.as_slice());
         report.stalled.extend(stalled_row(
             "SnapshotPolicy",
@@ -284,23 +273,30 @@ pub fn build_report(inputs: &StatusInputs, repo_filter: Option<&RepoFilter>) -> 
         {
             continue;
         }
-        let status = schedule.status.as_ref();
-        report.schedules.push(ScheduleRow {
-            name: schedule.name_any(),
-            namespace: schedule.metadata.namespace.clone().unwrap_or_default(),
-            policy,
-            cron: schedule.spec.schedule.cron.clone(),
-            suspended: schedule.spec.schedule.suspend,
-            last_fire: status
-                .and_then(|s| s.last_schedule.as_ref())
-                .and_then(|l| l.at.clone()),
-            next_fire: status
-                .and_then(|s| s.next_schedule.as_ref())
-                .and_then(|n| n.at.clone()),
-            consecutive_failures: status
-                .and_then(|s| s.consecutive_failures)
-                .filter(|&n| n > 0),
-        });
+        let conditions = schedule.status.as_ref().map(|s| s.conditions.as_slice());
+        report.stalled.extend(stalled_row(
+            "SnapshotSchedule",
+            schedule,
+            conditions.unwrap_or_default(),
+        ));
+        report.schedules.push(schedule_row(schedule, policy));
+    }
+
+    // Maintenances — absent when the CRD is not installed, like
+    // SnapshotReplications below. Kept under --repository when they govern
+    // the filtered repository.
+    for m in inputs.maintenances.iter().flatten() {
+        let ns = m.metadata.namespace.as_deref();
+        if repo_filter.is_some_and(|f| !f.matches_ref(&m.spec.repository, ns)) {
+            continue;
+        }
+        let conditions = m.status.as_ref().map(|s| s.conditions.as_slice());
+        report.stalled.extend(stalled_row(
+            "Maintenance",
+            m,
+            conditions.unwrap_or_default(),
+        ));
+        report.maintenances.push(maintenance_row(m));
     }
 
     // SnapshotReplications — absent when the CRD is not installed, which

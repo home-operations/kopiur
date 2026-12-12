@@ -11,6 +11,7 @@ pub mod error;
 pub mod format;
 pub mod maintenance;
 pub mod replication;
+pub mod run_outcome;
 pub mod snapshots;
 pub mod status;
 pub mod suspend;

@@ -50,6 +50,7 @@ function repo(over: Partial<RepositorySummary>): RepositoryDetail {
 
 const orphaned: PolicyDetail = {
   row: {
+    readinessMode: "reconciled",
     namespace: "media",
     name: "orphaned",
     repositories: ["Repository/media/gone"],

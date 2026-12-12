@@ -16,6 +16,9 @@ pub struct StatusReport {
     pub schedules: Vec<ScheduleRow>,
     /// SnapshotReplications with their last run's counters.
     pub snapshot_replications: Vec<SnapshotReplicationRow>,
+    /// Maintenances with each track's latest run outcome. Empty when the
+    /// cluster serves no `Maintenance` CRD.
+    pub maintenances: Vec<MaintenanceRow>,
     /// Snapshots/Restores currently in a non-terminal phase.
     pub in_flight: InFlight,
     /// Objects reporting the kstatus `Stalled=True` condition.
@@ -86,6 +89,26 @@ pub struct PolicyRow {
     /// `status.lastVerified` (RFC3339).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_verified: Option<String>,
+    /// The `LastRunSucceeded` condition: `true`/`false` for the latest
+    /// completed run of every cell, absent before any run completed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_run_succeeded: Option<bool>,
+    /// The `LastRunSucceeded` message while the latest run failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_run_problem: Option<String>,
+    /// `status.trigger.manual` — the manual-trigger token the recorded run
+    /// belongs to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trigger_token: Option<String>,
+    /// `status.trigger.phase` (`Pending`/`Running`/`Succeeded`/`Failed`) of
+    /// that run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trigger_phase: Option<String>,
+    /// Whether `spec.trigger.manual` still carries `triggerToken`: `false`
+    /// when the token was removed (the run is history) or changed (not yet
+    /// observed). Absent when no run is recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trigger_in_force: Option<bool>,
 }
 
 /// One schedule line.
@@ -108,9 +131,47 @@ pub struct ScheduleRow {
     /// `status.nextSchedule.at`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_fire: Option<String>,
-    /// `status.consecutiveFailures` when non-zero.
+    /// `status.consecutiveFailures` when non-zero: back-to-back failed
+    /// firings since the last successful one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub consecutive_failures: Option<i64>,
+    /// The `LastRunSucceeded` condition: `true`/`false` for the newest
+    /// completed firing, absent before any firing completed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_run_succeeded: Option<bool>,
+    /// The `LastRunSucceeded` message while the newest firing failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_run_problem: Option<String>,
+}
+
+/// One maintenance line: each track's latest outcome and the roll-up.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaintenanceRow {
+    /// Object name.
+    pub name: String,
+    /// Namespace.
+    pub namespace: String,
+    /// The governed repository (`kind/name`, namespace-qualified).
+    pub repository: String,
+    /// `status.quick.lastOutcome` (`Succeeded`/`Failed`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quick_last_outcome: Option<String>,
+    /// `status.quick.consecutiveFailures` when non-zero.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quick_consecutive_failures: Option<i64>,
+    /// `status.full.lastOutcome` (`Succeeded`/`Failed`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub full_last_outcome: Option<String>,
+    /// `status.full.consecutiveFailures` when non-zero.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub full_consecutive_failures: Option<i64>,
+    /// The `LastRunSucceeded` condition over both tracks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_run_succeeded: Option<bool>,
+    /// The `LastRunSucceeded` message while the latest run failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_run_problem: Option<String>,
 }
 
 /// One snapshot-replication line — the named consumer of

@@ -107,13 +107,14 @@ fn an_unreachable_listing_with_no_findings_still_warns() {
     );
 }
 
-/// The same rule end to end through `work_checks`, for both work checks.
+/// The same rule end to end through `work_checks`, for all three work checks
+/// (each reads SnapshotSchedules).
 #[test]
 fn work_checks_report_a_refused_listing_as_not_permitted() {
     let mut w = work(vec![], vec![]);
     w.degraded.push(forbidden("snapshotschedules"));
     let rows = work_checks(&w, &params_for(None), now());
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 3);
     for row in rows {
         assert_eq!(row.outcome.severity(), Severity::NotPermitted, "{row:?}");
         assert_eq!(

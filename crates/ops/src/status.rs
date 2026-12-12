@@ -1,6 +1,6 @@
 //! Cluster status roll-up: the cross-CRD join behind `kubectl kopiur status`.
 //!
-//! Split in two on purpose. [`gather`] is pure kube IO — seven `list` calls,
+//! Split in two on purpose. [`gather`] is pure kube IO — eight `list` calls,
 //! nothing interpreted. [`build_report`] is a pure function from those typed
 //! objects to a [`StatusReport`]: it holds every filter and every roll-up rule,
 //! and it is testable without a cluster. Rendering (a table, a web page) is the
@@ -8,13 +8,14 @@
 
 mod build;
 mod report;
+mod rows;
 
 pub use build::*;
 pub use report::*;
 
 use kopiur_api::{
-    ClusterRepository, Repository, Restore, Snapshot, SnapshotPolicy, SnapshotReplication,
-    SnapshotSchedule,
+    ClusterRepository, Maintenance, Repository, Restore, Snapshot, SnapshotPolicy,
+    SnapshotReplication, SnapshotSchedule,
 };
 use kube::api::{Api, ListParams};
 
@@ -36,6 +37,8 @@ pub struct StatusInputs {
     pub schedules: Vec<SnapshotSchedule>,
     /// SnapshotReplications in scope; `None` when the CRD is absent.
     pub snapshot_replications: Option<Vec<SnapshotReplication>>,
+    /// Maintenances in scope; `None` when the CRD is absent.
+    pub maintenances: Option<Vec<Maintenance>>,
     /// Snapshots in scope.
     pub snapshots: Vec<Snapshot>,
     /// Restores in scope.
@@ -79,28 +82,27 @@ pub async fn gather(ctx: &OpsCtx) -> Result<StatusInputs, OpsError> {
     let policies = list!(SnapshotPolicy, "SnapshotPolicy", "snapshotpolicies");
     let schedules = list!(SnapshotSchedule, "SnapshotSchedule", "snapshotschedules");
 
-    // SnapshotReplications. Listed by hand rather than via `list!` for one
-    // reason: the CRD is newer than the rest, so a cluster running an older
-    // operator 404s the whole resource — that must render as an empty section,
-    // not break the entire overview.
-    let snapshot_replications = {
-        let api: Api<SnapshotReplication> = ctx.scoped_api();
-        let ns = ctx.scope.namespace();
-        match api.list(&ListParams::default()).await {
-            Ok(l) => Some(l.items),
-            Err(kube::Error::Api(ae)) if ae.code == 404 => None,
-            Err(e) => {
-                return Err(classify_kube(
-                    "list",
-                    "SnapshotReplication",
-                    "snapshotreplications",
-                    ns,
-                    None,
-                    e,
-                ));
+    // SnapshotReplications and Maintenances. Listed via `list_optional!`
+    // rather than `list!` for one reason: each kind is newer than the core
+    // four, so a cluster running an older operator 404s the whole resource —
+    // that must render as an empty section, not break the entire overview.
+    macro_rules! list_optional {
+        ($ty:ty, $kind:literal, $plural:literal) => {{
+            let api: Api<$ty> = ctx.scoped_api();
+            let ns = ctx.scope.namespace();
+            match api.list(&ListParams::default()).await {
+                Ok(l) => Some(l.items),
+                Err(kube::Error::Api(ae)) if ae.code == 404 => None,
+                Err(e) => return Err(classify_kube("list", $kind, $plural, ns, None, e)),
             }
-        }
-    };
+        }};
+    }
+    let snapshot_replications = list_optional!(
+        SnapshotReplication,
+        "SnapshotReplication",
+        "snapshotreplications"
+    );
+    let maintenances = list_optional!(Maintenance, "Maintenance", "maintenances");
 
     let snapshots = list!(Snapshot, "Snapshot", "snapshots");
     let restores = list!(Restore, "Restore", "restores");
@@ -111,6 +113,7 @@ pub async fn gather(ctx: &OpsCtx) -> Result<StatusInputs, OpsError> {
         policies,
         schedules,
         snapshot_replications,
+        maintenances,
         snapshots,
         restores,
     })

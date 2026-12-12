@@ -40,6 +40,7 @@ pub mod problem;
 pub mod replications;
 pub mod repositories;
 pub mod restores;
+pub mod run_outcome;
 pub mod schedules;
 pub mod snapshot_sort;
 pub mod snapshots;

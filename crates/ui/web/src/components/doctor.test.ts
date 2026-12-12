@@ -47,17 +47,18 @@ describe("doctorOutcomeLamp", () => {
 
 describe("summarizeDoctor", () => {
   it("counts the server's report by outcome, not from the exit code", () => {
-    // The console user's run: the probe and one listing are not permitted,
-    // the blocked Snapshot fails, and the rest pass — including
+    // The console user's run: the probe and the two checks that read the
+    // refused SnapshotSchedule listing are not permitted, the blocked
+    // Snapshot fails, and the rest pass — including
     // `credentials-present`, which could not read the Secret but passes on
     // the controller's connect.
     expect(summarizeDoctor(serverReport.checks)).toEqual({
       pass: 7,
       warn: 0,
-      notPermitted: 2,
+      notPermitted: 3,
       fail: 1,
       other: 0,
-      total: 10,
+      total: 11,
     });
   });
 

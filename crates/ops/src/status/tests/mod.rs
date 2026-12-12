@@ -11,6 +11,7 @@ use kopiur_api::{
 use crate::snapshots::RepoFilter;
 
 mod repository_display;
+mod run_outcomes;
 
 #[test]
 fn build_report_counts_in_flight_and_stalled() {
@@ -40,6 +41,7 @@ status: { phase: Running }
         policies: vec![],
         schedules: vec![],
         snapshot_replications: None,
+        maintenances: None,
         snapshots: vec![snap],
         restores: vec![],
     };

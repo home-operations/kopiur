@@ -143,6 +143,8 @@ fn one_fixture_report_reads_the_same_on_both_surfaces() {
         restores: Vec::<Restore>::new(),
         schedules: Vec::new(),
         policies: Vec::new(),
+        maintenances: vec![],
+        maintenance_degraded: vec![],
         degraded: Vec::new(),
     };
     let mut checks: Vec<CheckResult> = [
@@ -186,6 +188,7 @@ fn one_fixture_report_reads_the_same_on_both_surfaces() {
         vec![
             ("no-stuck-work".to_string(), Severity::Pass),
             ("recent-failures".to_string(), Severity::Warn),
+            ("run-outcomes".to_string(), Severity::Pass),
         ]
     );
     assert_parity(&report);
@@ -281,6 +284,8 @@ fn console_user_report() -> DoctorReport {
         restores: Vec::<Restore>::new(),
         schedules: Vec::new(),
         policies: Vec::new(),
+        maintenances: vec![],
+        maintenance_degraded: vec![],
         degraded: vec![Outcome::NotPermitted(vec![Denial::new(
             "list",
             "snapshotschedules",
@@ -324,6 +329,7 @@ fn the_console_users_report_reads_the_same_on_both_surfaces() {
             ("snapshot-replications".to_string(), Severity::Pass),
             ("no-stuck-work".to_string(), Severity::Fail),
             ("recent-failures".to_string(), Severity::NotPermitted),
+            ("run-outcomes".to_string(), Severity::NotPermitted),
             ("recent-warnings".to_string(), Severity::Pass),
         ]
     );
@@ -351,7 +357,7 @@ fn the_console_users_report_reads_the_same_on_both_surfaces() {
         "{cli}"
     );
     assert!(
-        cli.contains("10 check(s): 1 failed, 0 warning(s), 2 not permitted"),
+        cli.contains("11 check(s): 1 failed, 0 warning(s), 3 not permitted"),
         "{cli}"
     );
     for text in [&cli, &ui] {

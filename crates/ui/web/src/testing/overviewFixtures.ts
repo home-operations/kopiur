@@ -171,6 +171,7 @@ export const emptyOverview: OverviewView = {
 };
 
 export const failingMaintenance: MaintenanceRow = {
+  readinessMode: "reconciled",
   namespace: "media",
   name: "cold",
   repository: "Repository/media/cold",

@@ -15,8 +15,8 @@ use axum::{Json, Router, routing::get};
 use chrono::Utc;
 
 use kopiur_api::{
-    ClusterRepository, Repository, Restore, Snapshot, SnapshotPolicy, SnapshotReplication,
-    SnapshotSchedule,
+    ClusterRepository, Maintenance, Repository, Restore, Snapshot, SnapshotPolicy,
+    SnapshotReplication, SnapshotSchedule,
 };
 use kopiur_ops::status::{StatusInputs, build_report};
 use kopiur_ui_model::views::StatusOverview;
@@ -42,7 +42,7 @@ fn owned<K: Clone>(items: Vec<std::sync::Arc<K>>) -> Vec<K> {
     items.iter().map(|k| K::clone(k)).collect()
 }
 
-/// Gather the seven kinds one status pass reads, under the caller's identity.
+/// Gather the eight kinds one status pass reads, under the caller's identity.
 async fn load(
     app: &AppState,
     id: &Identity,
@@ -79,6 +79,11 @@ async fn load(
         .source
         .list::<SnapshotReplication>(id, &client, namespace)
         .await?;
+    // `Some(..)` unconditionally, for the same reason.
+    let maintenances = app
+        .source
+        .list::<Maintenance>(id, &client, namespace)
+        .await?;
 
     let inputs = StatusInputs {
         repositories: owned(repositories),
@@ -86,6 +91,7 @@ async fn load(
         policies: owned(policies),
         schedules: owned(schedules),
         snapshot_replications: Some(owned(snapshot_replications)),
+        maintenances: Some(owned(maintenances)),
         snapshots: owned(snapshots),
         restores: owned(restores),
     };

@@ -5,6 +5,7 @@ import { policyVerdict, repositoryName, retentionRules } from "./policy";
 
 function row(overrides: Partial<PolicyRow> = {}): PolicyRow {
   return {
+    readinessMode: "reconciled",
     namespace: "media",
     name: "nightly",
     repositories: ["Repository/media/nas"],

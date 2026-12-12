@@ -1,6 +1,7 @@
 //! `kubectl kopiur status` — a one-screen health overview: repositories (with
-//! readiness detail), policies (last snapshot / last verify), schedules (last /
-//! next fire), and in-flight or stalled work.
+//! readiness detail), policies (last snapshot / last verify / last run /
+//! manual trigger), schedules (last / next fire, failure streak, last run),
+//! maintenance (each track's latest outcome), and in-flight or stalled work.
 //!
 //! The cross-CRD join that produces the report lives in `kopiur_ops::status`;
 //! what stays here is how this command renders it.
@@ -32,6 +33,26 @@ fn discovered_cell(discovered: Option<i64>, coverage: Option<&CatalogCoverage>) 
         ) => {
             format!("{count} ({})", c.label().to_lowercase())
         }
+    }
+}
+
+/// The LAST-RUN cell: the `LastRunSucceeded` verdict, `-` before any run
+/// completed. Pure.
+fn last_run_cell(succeeded: Option<bool>) -> String {
+    match succeeded {
+        Some(true) => "ok".into(),
+        Some(false) => "FAILED".into(),
+        None => EMPTY_CELL.into(),
+    }
+}
+
+/// The TRIGGER cell: the recorded manual-trigger run's phase, marked
+/// `(old token)` once the spec no longer asks for that token. Pure.
+fn trigger_cell(phase: Option<&str>, in_force: Option<bool>) -> String {
+    match (phase, in_force) {
+        (None, _) => EMPTY_CELL.into(),
+        (Some(p), Some(false)) => format!("{p} (old token)"),
+        (Some(p), Some(true) | None) => p.to_string(),
     }
 }
 
@@ -92,6 +113,8 @@ pub fn render(report: &StatusReport, now: DateTime<Utc>) -> String {
             "SUSPENDED",
             "LAST-SNAPSHOT",
             "LAST-VERIFIED",
+            "LAST-RUN",
+            "TRIGGER",
         ]);
         for p in &report.policies {
             t.push(vec![
@@ -101,9 +124,19 @@ pub fn render(report: &StatusReport, now: DateTime<Utc>) -> String {
                 p.suspended.to_string(),
                 humanize_rfc3339(p.last_snapshot.as_deref(), now),
                 humanize_rfc3339(p.last_verified.as_deref(), now),
+                last_run_cell(p.last_run_succeeded),
+                trigger_cell(p.trigger_phase.as_deref(), p.trigger_in_force),
             ]);
         }
         out.push_str(&t.render());
+        for p in &report.policies {
+            if let Some(problem) = &p.last_run_problem {
+                out.push_str(&format!(
+                    "  ! SnapshotPolicy {}/{}: last run failed: {}\n",
+                    p.namespace, p.name, problem
+                ));
+            }
+        }
     }
 
     out.push_str("\nSCHEDULES\n");
@@ -119,6 +152,7 @@ pub fn render(report: &StatusReport, now: DateTime<Utc>) -> String {
             "LAST-FIRE",
             "NEXT-FIRE",
             "FAILURES",
+            "LAST-RUN",
         ]);
         for s in &report.schedules {
             t.push(vec![
@@ -132,10 +166,21 @@ pub fn render(report: &StatusReport, now: DateTime<Utc>) -> String {
                 s.consecutive_failures
                     .map(|n| n.to_string())
                     .unwrap_or_else(|| EMPTY_CELL.into()),
+                last_run_cell(s.last_run_succeeded),
             ]);
         }
         out.push_str(&t.render());
+        for s in &report.schedules {
+            if let Some(problem) = &s.last_run_problem {
+                out.push_str(&format!(
+                    "  ! SnapshotSchedule {}/{}: last run failed: {}\n",
+                    s.namespace, s.name, problem
+                ));
+            }
+        }
     }
+
+    render_maintenances(report, &mut out);
 
     // Rendered only when at least one exists: unlike the three core sections,
     // an optional-feature kind most installs never create earns no permanent
@@ -199,6 +244,52 @@ pub fn render(report: &StatusReport, now: DateTime<Utc>) -> String {
         }
     }
     out
+}
+
+/// The MAINTENANCE section: each track's latest outcome and failure streak.
+/// Rendered only when at least one `Maintenance` is listed, like the
+/// replication section — a cluster that serves no such CRD gets no empty
+/// section. Pure.
+fn render_maintenances(report: &StatusReport, out: &mut String) {
+    if report.maintenances.is_empty() {
+        return;
+    }
+    out.push_str("\nMAINTENANCE\n");
+    let mut t = Table::new(vec![
+        "NAME",
+        "NAMESPACE",
+        "REPOSITORY",
+        "QUICK",
+        "FULL",
+        "LAST-RUN",
+    ]);
+    let track = |outcome: Option<&str>, streak: Option<i64>| match (outcome, streak) {
+        (None, _) => EMPTY_CELL.to_string(),
+        (Some(o), None) => o.to_string(),
+        (Some(o), Some(n)) => format!("{o} ({n} in a row)"),
+    };
+    for m in &report.maintenances {
+        t.push(vec![
+            m.name.clone(),
+            m.namespace.clone(),
+            m.repository.clone(),
+            track(
+                m.quick_last_outcome.as_deref(),
+                m.quick_consecutive_failures,
+            ),
+            track(m.full_last_outcome.as_deref(), m.full_consecutive_failures),
+            last_run_cell(m.last_run_succeeded),
+        ]);
+    }
+    out.push_str(&t.render());
+    for m in &report.maintenances {
+        if let Some(problem) = &m.last_run_problem {
+            out.push_str(&format!(
+                "  ! Maintenance {}/{}: last run failed: {}\n",
+                m.namespace, m.name, problem
+            ));
+        }
+    }
 }
 
 /// `2026-06-11T03:00:12Z` → `9h ago`, for the relative columns.

@@ -97,7 +97,7 @@ $ kubectl krew install kopiur
 $ kubectl kopiur --version
 ```
 
-**3. Prove the install with `doctor` (deep).** It exits **0** when all ten checks pass:
+**3. Prove the install with `doctor` (deep).** It exits **0** when all eleven checks pass:
 
 ```console
 $ kubectl kopiur doctor -n media
@@ -110,9 +110,10 @@ $ kubectl kopiur doctor -n media
   ok    snapshot replications healthy
   ok    no blocked or stuck work
   ok    no recent failed snapshots/restores
+  ok    latest runs succeeded
   ok    recent warning events
 
-10 check(s): 0 failed, 0 warning(s), 0 not permitted (scope: namespace media)
+11 check(s): 0 failed, 0 warning(s), 0 not permitted (scope: namespace media)
 
 $ echo $?
 0

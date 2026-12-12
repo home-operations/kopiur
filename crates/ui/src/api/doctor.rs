@@ -80,7 +80,7 @@ pub struct DoctorQuery {
     pub namespace: Option<String>,
     /// Run only these checks, as a comma-separated list of the ids
     /// [`check_id`] produces (`repositories-ready,no-stuck-work`). Absent runs
-    /// all ten, exactly as before this parameter existed.
+    /// all eleven, exactly as before this parameter existed.
     ///
     /// Comma-separated rather than repeated (`?checks=a&checks=b`) because
     /// `axum`'s `Query` deserializes with `serde_urlencoded`, which has no
@@ -240,6 +240,9 @@ pub fn check_scope(check: DoctorCheck) -> DoctorScopeView {
         // Both read `list_work`: Snapshot, Restore, SnapshotSchedule and
         // SnapshotPolicy, every one of them namespaced.
         DoctorCheck::NoStuckWork | DoctorCheck::RecentFailures => DoctorScopeView::Namespace,
+        // Reads `list_work`'s SnapshotSchedule and SnapshotPolicy listings
+        // plus its own `Maintenance` listing, all namespaced.
+        DoctorCheck::RunOutcomes => DoctorScopeView::Namespace,
         // Lists `Event`s, a namespaced kind.
         DoctorCheck::RecentWarnings => DoctorScopeView::Namespace,
     }
@@ -309,6 +312,7 @@ pub fn view_object(finding: &ObjectFinding) -> DoctorObjectView {
         FindingKind::Snapshot => ObjectKind::Snapshot,
         FindingKind::Restore => ObjectKind::Restore,
         FindingKind::SnapshotReplication => ObjectKind::SnapshotReplication,
+        FindingKind::Maintenance => ObjectKind::Maintenance,
     };
     let failing = match finding.severity {
         FindingSeverity::Fail => true,

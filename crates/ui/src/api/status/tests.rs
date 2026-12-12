@@ -22,6 +22,7 @@ status:
         policies: Vec::new(),
         schedules: Vec::new(),
         snapshot_replications: Some(Vec::new()),
+        maintenances: Some(Vec::new()),
         snapshots: Vec::new(),
         restores: Vec::new(),
     };

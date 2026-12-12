@@ -32,6 +32,7 @@ describe("drawerFacts", () => {
     const card: CardRow = {
       kind: "snapshotPolicy",
       row: {
+        readinessMode: "reconciled",
         namespace: "kopiur-dev",
         name: "app-data",
         repositories: ["Repository/kopiur-dev/dev-repo", "ClusterRepository/shared"],
@@ -54,14 +55,17 @@ describe("drawerFacts", () => {
       suspended: false,
       consecutiveFailures: 0,
     };
-    const named: CardRow = { kind: "snapshotSchedule", row: { ...base, policy: "app-data" } };
+    const named: CardRow = {
+      kind: "snapshotSchedule",
+      row: { readinessMode: "reconciled", ...base, policy: "app-data" },
+    };
     expect(fact(named, "Cron")).toBe("H 2 * * * · Europe/Paris");
     expect(drawerFacts(named).related.map((r) => r.target)).toEqual([
       { kind: "snapshotPolicy", namespace: "kopiur-dev", name: "app-data" },
     ]);
     const selected: CardRow = {
       kind: "snapshotSchedule",
-      row: { ...base, policySelector: "tier=gold" },
+      row: { readinessMode: "reconciled", ...base, policySelector: "tier=gold" },
     };
     expect(fact(selected, "Fires policies matching")).toBe("tier=gold");
     expect(drawerFacts(selected).related).toEqual([]);
@@ -111,6 +115,7 @@ describe("drawerFacts", () => {
     const card: CardRow = {
       kind: "maintenance",
       row: {
+        readinessMode: "reconciled",
         namespace: "kopiur-dev",
         name: "dev-repo",
         repository: "Repository/kopiur-dev/dev-repo",
@@ -125,6 +130,7 @@ describe("drawerFacts", () => {
 
   it("names the owner only when it is not the repository already named", () => {
     const row = {
+      readinessMode: "reconciled" as const,
       namespace: "kopiur-dev",
       name: "dev-repo",
       repository: "Repository/kopiur-dev/dev-repo",
@@ -177,6 +183,7 @@ describe("drawerFacts", () => {
     const card: CardRow = {
       kind: "maintenance",
       row: {
+        readinessMode: "reconciled",
         namespace: "kopiur-dev",
         name: "odd",
         repository: "Backend/elsewhere",

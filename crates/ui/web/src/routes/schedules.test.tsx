@@ -23,6 +23,7 @@ const SUSPEND = "/api/v1/actions/suspend";
 
 const rows: ScheduleRow[] = [
   {
+    readinessMode: "reconciled",
     namespace: "media",
     name: "nightly-cron",
     policy: "nightly",
@@ -36,6 +37,7 @@ const rows: ScheduleRow[] = [
     consecutiveFailures: 0,
   },
   {
+    readinessMode: "reconciled",
     namespace: "prod",
     name: "gold-cron",
     policy: null,

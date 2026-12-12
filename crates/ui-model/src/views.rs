@@ -24,6 +24,7 @@ mod replication;
 mod repository;
 mod restore;
 mod retention;
+mod run_outcome;
 mod snapshot;
 
 pub use actions::ActionReceipt;
@@ -53,6 +54,7 @@ pub use restore::{
     RestoreTargetView,
 };
 pub use retention::{RetentionBucket, RetentionCandidate, RetentionPlan, RetentionPreview};
+pub use run_outcome::{ReadinessModeView, RunVerdictView, TriggerPhaseView, TriggerView};
 pub use snapshot::{Lineage, SnapshotDetail, SnapshotRow, SnapshotStatsView};
 
 /// One page of a listing, carrying the window that produced it so the SPA can

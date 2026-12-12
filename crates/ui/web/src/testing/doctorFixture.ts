@@ -15,8 +15,8 @@
  * (`webhook-admits` is not permitted), may not read the credential Secret
  * the controller has connected with (`credentials-present` passes with a
  * note), and may not list SnapshotSchedules while a Snapshot is blocked
- * (`no-stuck-work` fails beside a denial, `recent-failures` is not
- * permitted).
+ * (`no-stuck-work` fails beside a denial, `recent-failures` and
+ * `run-outcomes` are not permitted).
  *
  * Test-only, like `css.ts`.
  */
@@ -33,7 +33,7 @@ const typed = fixture as unknown as {
   credentialsUnreadable: DoctorCheckView;
 };
 
-/** The console user's full report: ten checks, one failing. */
+/** The console user's full report: eleven checks, one failing. */
 export const serverReport: DoctorReportView = typed.report;
 
 /** `credentials-present` when the Secret read is refused and nothing vouches for it. */

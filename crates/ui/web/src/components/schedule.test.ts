@@ -4,6 +4,7 @@ import type { ScheduleRow } from "../api/types";
 import { scheduleState, scheduleStateLamp, scheduleSummary } from "./schedule";
 
 const row = (over: Partial<ScheduleRow>): ScheduleRow => ({
+  readinessMode: "reconciled",
   namespace: "media",
   name: "nightly",
   policy: "photos",

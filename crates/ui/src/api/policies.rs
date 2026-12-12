@@ -10,7 +10,7 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::{Json, Router, routing::get};
 
-use kopiur_api::common::repo_key;
+use kopiur_api::common::{effective_policy_readiness, repo_key};
 use kopiur_api::gates::GateScope;
 use kopiur_api::snapshot_policy::{SourceShape, is_multi_repo, repository_refs, source_shape};
 use kopiur_api::{Snapshot, SnapshotPolicy, SnapshotSchedule};
@@ -21,6 +21,9 @@ use kopiur_ui_model::views::{
 
 use crate::AppState;
 use crate::api::problem::{ApiError, not_found};
+use crate::api::run_outcome::{
+    last_run_failure, last_run_succeeded, readiness_mode_view, trigger_view,
+};
 use crate::api::schedules::{fires_policy, schedule_row};
 use crate::api::snapshots::view_row;
 use crate::api::{
@@ -43,6 +46,7 @@ pub fn router() -> Router<AppState> {
 pub fn view_row_of(policy: &SnapshotPolicy) -> PolicyRow {
     let namespace = policy.metadata.namespace.clone().unwrap_or_default();
     let status = policy.status.as_ref();
+    let conditions = status.map(|s| s.conditions.as_slice()).unwrap_or_default();
     PolicyRow {
         name: policy.metadata.name.clone().unwrap_or_default(),
         repositories: repository_refs(&policy.spec)
@@ -55,6 +59,12 @@ pub fn view_row_of(policy: &SnapshotPolicy) -> PolicyRow {
         active_snapshot_count: status
             .and_then(|s| s.retention.as_ref())
             .and_then(|r| r.active_snapshot_count),
+        readiness_mode: readiness_mode_view(
+            effective_policy_readiness(policy.spec.readiness.as_ref()).mode,
+        ),
+        last_run_succeeded: last_run_succeeded(conditions),
+        last_run_failure: last_run_failure(conditions),
+        trigger: trigger_view(policy),
         namespace,
     }
 }
