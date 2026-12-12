@@ -137,15 +137,17 @@ A failure that a _deliberate configuration_ explains is listed but never counted
 
 `latest runs succeeded` fails when a `SnapshotSchedule`, `SnapshotPolicy` or `Maintenance` carries `LastRunSucceeded=False`: its newest completed run did not succeed. Unlike `no recent failed snapshots/restores`, it has no age window. The condition clears itself on the next successful run, so a red check here is always a current problem, never history.
 
-It also reports a policy whose `spec.trigger.manual` token's run `Failed`. Under `spec.readiness.mode: RunOutcome` that run holds the policy `Stalled` until you set a new token, so it fails the check. Under the default `Reconciled` it gates nothing and only warns. A token you have since removed or replaced is history and is not reported.
+It also reports a policy whose `spec.trigger.manual` token's run `Failed`. Under `spec.readiness.mode: RunOutcome` that run holds the policy `Stalled` until you set a new token, so it fails the check. Under the default `Reconciled` it gates nothing and only warns. A token you have since removed or replaced is history and is not reported. The finding names the token's failed `Snapshot`s, from `status.trigger.children`. When those are the only failing cells, the policy's own `LastRunSucceeded=False` is the same failure, so it is not reported a second time.
+
+One failed scheduled run is reported twice, once on the `SnapshotSchedule` and once on its `SnapshotPolicy`. That is deliberate: the schedule judges each firing and the policy each (repository × source) cell, and they heal on different runs (an ad-hoc success heals the policy's cell but not the schedule), so each object's finding tells you what clears it.
 
 ```console
-  FAIL  latest runs failed: snapshotpolicy media/nightly: manual trigger `deploy-v2` failed: 1 of 1 Snapshot failed
+  FAIL  latest runs failed: snapshotpolicy media/nightly: manual trigger `deploy-v2` failed: Snapshot nightly-trigger-5f2a9c1e failed
         why: the newest backup or maintenance run did not succeed, so the data it protects is going stale; under readiness.mode: RunOutcome the object is also not Ready, holding any GitOps health check that waits on it
         fix: `kubectl describe` each named object for the failed Snapshot or Job, fix the cause, and let the next run (or a new spec.trigger.manual token) succeed
 ```
 
-Every check reports what it could actually see. If one kind cannot be listed, say with a kubeconfig that lacks `list snapshotschedules`, only that kind degrades: the objects that did list are still examined, and the unreadable kind is named next to the verdict. A green report never stands in for a cluster the plugin could not read.
+Every check reports what it could actually see. If one kind cannot be listed, say with a kubeconfig that lacks `list snapshotschedules`, only that kind degrades: the objects that did list are still examined, and the unreadable kind is named next to the verdict of each check that reads it, and no other. `latest runs succeeded` reads schedules, policies and maintenances, so a kubeconfig that may not list `Snapshot`s does not degrade it, and running that check alone does not list `Snapshot`s or `Restore`s at all. A green report never stands in for a cluster the plugin could not read.
 
 If the plugin is older than the operator it says so instead of reporting green. A phase it cannot read, a gate reason it does not know, or a response it cannot decode all render as a check telling you to upgrade `kubectl-kopiur`.
 
