@@ -36,6 +36,16 @@ $ kubectl kopiur migrate volsync -n media --resolve-secrets --apply
 
 Every VolSync field the translator reads is accounted for on stderr. It is either `mapped`, with the kopiur destination named; `UNMAPPABLE`, with the reason and what to do instead, for example that restic's `retain.within` has no kopia equivalent; or `ignored`, with the reason it is not needed, for example that `pruneIntervalDays` is unnecessary because kopiur manages maintenance by default. Nothing is dropped silently.
 
+A source's `spec.trigger` maps by kind:
+
+| VolSync                    | kopiur                                                                                                                                                                                                                                                                                                                    |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `trigger.schedule: <cron>` | A `SnapshotSchedule` with `schedule.cron: <cron>`, pointing at the translated policy.                                                                                                                                                                                                                                     |
+| `trigger.manual: <token>`  | `SnapshotPolicy.spec.trigger.manual: <token>`, with `onNoSources: Defer` and `concurrency: Wait` written explicitly. No `SnapshotSchedule` is emitted. As in VolSync, each new token value requests one run, so change it to back up again. kopiur has never run the migrated token, so applying the policy runs it once. |
+| no trigger                 | The policy only; the line is `ignored`. Add a `SnapshotSchedule` later, or run `kubectl kopiur snapshot now --policy <name>`.                                                                                                                                                                                             |
+
+An empty manual token, or one over 253 bytes, is reported `UNMAPPABLE` and left out of the policy, because kopiur's admission would refuse it. A `ReplicationDestination`'s trigger is always reported, never mapped: a kopiur `Restore` runs once.
+
 ## Offline / GitOps mode
 
 If your VolSync objects live as YAML in a Git repository rather than only in the cluster, point `migrate volsync` at the files with `-f`/`--filename`. That takes a file, a directory containing `*.yaml` and `*.yml` files, or `-` for stdin.

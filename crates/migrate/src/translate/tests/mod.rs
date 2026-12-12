@@ -1,5 +1,7 @@
 use super::*;
 
+mod trigger;
+
 fn source_spec(v: serde_json::Value) -> ReplicationSourceSpec {
     serde_json::from_value(v).unwrap()
 }
