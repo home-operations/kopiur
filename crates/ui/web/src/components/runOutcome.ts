@@ -19,20 +19,31 @@
 import { CircleHelp } from "lucide-react";
 
 import type {
+  MaintenanceRow,
+  PolicyRow,
   ReadinessModeView,
   RunVerdictView,
+  ScheduleRow,
   TriggerPhaseView,
   TriggerView,
 } from "../api/types";
 import { unknownVariant } from "../util/assertNever";
 import { type Lamp, healthLamp, inFlightLamp } from "./health";
 
-/** The fields the three kinds share, so one reader serves every row. */
-export interface RunOutcomeRow {
-  readinessMode: ReadinessModeView;
-  lastRunSucceeded?: boolean | null;
-  lastRunFailure?: string | null;
-}
+/** The wire fields the three kinds share. */
+type RunOutcomeField = "readinessMode" | "lastRunSucceeded" | "lastRunFailure";
+
+/**
+ * What one reader needs of any of the three rows — picked out of the
+ * generated types, never re-declared. The fields are optional on the wire, so
+ * a hand-written shape would go on compiling after a server-side rename and
+ * every row would read "no completed run yet". Each `Pick` names the fields on
+ * its own row type: rename one on any of the three and this stops compiling.
+ */
+export type RunOutcomeRow =
+  | Pick<PolicyRow, RunOutcomeField>
+  | Pick<ScheduleRow, RunOutcomeField>
+  | Pick<MaintenanceRow, RunOutcomeField>;
 
 /** How the newest completed run turned out; `none` until one completes. */
 export type LastRun = "succeeded" | "failed" | "none";

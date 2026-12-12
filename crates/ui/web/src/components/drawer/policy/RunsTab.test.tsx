@@ -106,6 +106,7 @@ describe("RunsTab — manual trigger", () => {
     expect(manual.querySelector('.health[data-health="failed"]')).toHaveTextContent("Failed");
     expect(manual).toHaveTextContent("SnapshotFailed");
     expect(manual).toHaveTextContent("Change spec.trigger.manual to retry.");
+    expect(manual).not.toHaveTextContent("superseded it");
   });
 
   it("shows a running trigger as in flight", async () => {
@@ -128,12 +129,28 @@ describe("RunsTab — manual trigger", () => {
     expect(within(manual).getByText("Recorded token")).toBeInTheDocument();
     expect(within(manual).getByText("deploy-42")).toBeInTheDocument();
     expect(manual).toHaveTextContent("no — the spec asks for a newer token");
+    // A superseded failure is history: no advice to act on it.
+    expect(manual).toHaveTextContent(
+      "This token failed; a newer token or removing the trigger superseded it.",
+    );
+    expect(manual).not.toHaveTextContent("to retry");
   });
 
   it("keeps a removed token's run as history", async () => {
     const { manual } = await runs(row({ trigger: trigger({ requested: null, inForce: false }) }));
     expect(manual).toHaveTextContent("none — spec.trigger.manual is not set");
     expect(manual).toHaveTextContent("this run is history");
+    expect(manual).not.toHaveTextContent("superseded it");
+  });
+
+  it("gives a removed token's failed run the neutral note, never the retry advice", async () => {
+    const { manual } = await runs(
+      row({ trigger: trigger({ requested: null, inForce: false, phase: "failed" }) }),
+    );
+    expect(manual).toHaveTextContent(
+      "This token failed; a newer token or removing the trigger superseded it.",
+    );
+    expect(manual).not.toHaveTextContent("to retry");
   });
 });
 

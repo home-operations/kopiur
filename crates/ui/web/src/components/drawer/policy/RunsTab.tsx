@@ -120,12 +120,17 @@ function Trigger({
   return (
     <>
       <Facts label="Manual trigger" facts={facts} />
-      {trigger.phase === "failed" ? (
+      {trigger.phase !== "failed" ? null : triggerFailedInForce(trigger) ? (
         <p className="page__section-note">
           A failed trigger is not retried. Change <span className="mono">spec.trigger.manual</span>{" "}
           to retry.
         </p>
-      ) : null}
+      ) : (
+        // History: the spec no longer asks for this token, so there is nothing to act on.
+        <p className="page__section-note">
+          This token failed; a newer token or removing the trigger superseded it.
+        </p>
+      )}
     </>
   );
 }
