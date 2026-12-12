@@ -132,11 +132,108 @@ fn recording_client(
     kube::Client::new(svc, "apps")
 }
 
+/// A finished maintenance mover Job as the apiserver returns it: labelled and
+/// slot-annotated like [`spawn_maintenance_job`] makes it, `Complete` (with a
+/// `completionTime`) when `succeeded`, else `Failed`, finishing at `finished`.
+fn finished_job(
+    name: &str,
+    slot: DateTime<Utc>,
+    succeeded: bool,
+    finished: &str,
+) -> serde_json::Value {
+    let (cond, completion) = if succeeded {
+        ("Complete", serde_json::json!(finished))
+    } else {
+        ("Failed", serde_json::Value::Null)
+    };
+    serde_json::json!({
+        "apiVersion": "batch/v1", "kind": "Job",
+        "metadata": {
+            "name": name, "namespace": "apps",
+            "labels": maintenance_job_labels("nas-primary"),
+            "annotations": {
+                crate::consts::MAINTENANCE_SLOT_ANNOTATION: slot.to_rfc3339(),
+            },
+        },
+        "status": {
+            "completionTime": completion,
+            "conditions": [{ "type": cond, "status": "True", "lastTransitionTime": finished }],
+        },
+    })
+}
+
+/// A stateful mock apiserver holding `jobs`: LISTs and GETs them, merges a Job
+/// PATCH's annotations into the stored Job (so a stamp is visible to the next
+/// read, as on a real apiserver), answers a Maintenance GET/PATCH with `maint`,
+/// and records every PATCH `(path, body)` in `log`.
+fn jobs_client(
+    jobs: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    log: PatchLog,
+    maint: serde_json::Value,
+) -> kube::Client {
+    use http::{Request, Response, StatusCode};
+    use kube::client::Body;
+    let svc = tower::service_fn(move |req: Request<Body>| {
+        let (jobs, log, maint) = (jobs.clone(), log.clone(), maint.clone());
+        async move {
+            let method = req.method().to_string();
+            let path = req.uri().path().to_string();
+            let bytes = http_body_util::BodyExt::collect(req.into_body())
+                .await
+                .expect("body")
+                .to_bytes();
+            let not_found = serde_json::json!({ "kind": "Status", "apiVersion": "v1",
+                "status": "Failure", "reason": "NotFound", "code": 404 });
+            let job_name = path.split("/jobs/").nth(1).map(str::to_string);
+            let mut jobs = jobs.lock().expect("jobs");
+            let find = |jobs: &mut Vec<serde_json::Value>, n: &str| {
+                jobs.iter_mut().position(|j| j["metadata"]["name"] == n)
+            };
+            let (status, body) = match (method.as_str(), job_name) {
+                ("GET", None) if path.ends_with("/jobs") => (
+                    StatusCode::OK,
+                    serde_json::json!({ "apiVersion": "batch/v1", "kind": "JobList",
+                        "metadata": {}, "items": *jobs }),
+                ),
+                ("GET", Some(n)) => match find(&mut jobs, &n) {
+                    Some(i) => (StatusCode::OK, jobs[i].clone()),
+                    None => (StatusCode::NOT_FOUND, not_found),
+                },
+                ("PATCH", job) => {
+                    let body: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+                    log.lock().expect("log").push((path.clone(), body.clone()));
+                    match job.and_then(|n| find(&mut jobs, &n)) {
+                        Some(i) => {
+                            let ann = body["metadata"]["annotations"].as_object().cloned();
+                            for (k, v) in ann.unwrap_or_default() {
+                                jobs[i]["metadata"]["annotations"][k] = v;
+                            }
+                            (StatusCode::OK, jobs[i].clone())
+                        }
+                        None => (StatusCode::OK, maint),
+                    }
+                }
+                ("GET", None) if path.contains("/maintenances/") => (StatusCode::OK, maint),
+                _ => (StatusCode::NOT_FOUND, not_found),
+            };
+            Ok::<_, std::convert::Infallible>(
+                Response::builder()
+                    .status(status)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string().into_bytes()))
+                    .expect("response"),
+            )
+        }
+    });
+    kube::Client::new(svc, "apps")
+}
+
 mod due_slots;
 mod full_heals_quick;
 mod manual_runs;
 mod run_outcome;
 mod schedule_defaults;
+mod settle_jobs;
 mod suspended_repository;
 mod tenancy_gate;
 mod yield_outcome;

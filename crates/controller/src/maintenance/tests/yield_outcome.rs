@@ -52,10 +52,9 @@ async fn a_yielded_slot_is_handled_but_folds_no_outcome() {
     let log = PatchLog::default();
     let (api, _) = apis(&m, &log);
     let now = Utc::now();
-    let folded = record_handled_slot(&api, "nas-primary", &m, MaintenanceMode::Quick, now, now)
+    record_handled_slot(&api, "nas-primary", &m, MaintenanceMode::Quick, now, now)
         .await
         .expect("record");
-    assert_eq!(folded, None, "a yield folds no outcome");
     let log = log.lock().expect("log").clone();
     assert_eq!(log.len(), 1, "{log:?}");
     let quick = &log[0].1["status"]["quick"];
@@ -78,18 +77,30 @@ async fn a_real_success_after_the_yield_resumes_folding() {
     // The mover's next REAL run flips LeaseOwned back to True.
     let m = failing_maint("True", "LeaseClaimed");
     let log = PatchLog::default();
-    let (api, _) = apis(&m, &log);
-    let now = Utc::now();
-    let folded = record_handled_slot(&api, "nas-primary", &m, MaintenanceMode::Quick, now, now)
-        .await
-        .expect("record")
-        .expect("a real success is folded");
+    let (api, job_api) = apis(&m, &log);
+    let mut job = Job::default();
+    job.metadata.name = Some("nas-primary-q-1".into());
+    let folded = fold_job_outcome(
+        &api,
+        &job_api,
+        "nas-primary",
+        &m,
+        MaintenanceMode::Quick,
+        &job,
+        RunVerdict::Succeeded,
+    )
+    .await
+    .expect("fold")
+    .expect("a real success is folded");
     assert_eq!(folded.consecutive_failures, Some(0));
     let log = log.lock().expect("log").clone();
     let quick = &log[0].1["status"]["quick"];
     assert_eq!(quick["lastOutcome"], "Succeeded");
     assert_eq!(quick["consecutiveFailures"], 0);
-    assert!(quick["lastHandledAt"].is_string());
+    assert_eq!(
+        log[1].1["metadata"]["annotations"][RUN_OUTCOME_RECORDED_ANNOTATION],
+        "Succeeded"
+    );
 
     // And LastRunSucceeded reads True again once that is the status.
     let mut healed = m.clone();

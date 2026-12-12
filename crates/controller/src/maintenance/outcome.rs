@@ -5,16 +5,13 @@
 //!
 //! **Exactly once.** A terminal Job is observed zero-to-many times (every
 //! requeue until its TTL reaps it), so the streak cannot be bumped on
-//! observation alone. Two markers make the fold idempotent:
-//!
-//! - a cron **success** rides the existing `lastHandledAt` guard
-//!   (`record_handled_slot`): the outcome is written in the SAME merge patch as
-//!   the handled-slot stamp, so it is folded exactly when the slot is.
-//! - every other outcome (a cron failure, a wedged-and-reaped mover, a manual
-//!   run either way) stamps [`RUN_OUTCOME_RECORDED_ANNOTATION`] on the Job
-//!   itself. It self-cleans with the Job's TTL and survives an operator
-//!   restart. A bounded retry of a failed slot is a NEW Job (the old one was
-//!   reaped), so each failed attempt counts once — they are real runs.
+//! observation alone. Every outcome — cron or manual, success or failure, or a
+//! wedged-and-reaped mover — stamps [`RUN_OUTCOME_RECORDED_ANNOTATION`] on the
+//! Job itself when it is folded ([`super::fold_completed_jobs`] folds every
+//! terminal unstamped Job each pass, whichever slot is due). The stamp
+//! self-cleans with the Job's TTL and survives an operator restart. A bounded
+//! retry of a failed slot is a NEW Job (the old one was reaped), so each failed
+//! attempt counts once — they are real runs.
 //!
 //! The status is written BEFORE the Job is stamped: a crash in between
 //! re-counts one failure rather than silently losing it. Over-reporting a
@@ -34,7 +31,7 @@ use kopiur_kopia::MaintenanceMode;
 use kube::Api;
 use kube::api::{Patch, PatchParams};
 
-use super::{mover_mode, record_handled_slot, refresh_ready_after_outcome, run_yielded};
+use super::{mover_mode, refresh_ready_after_outcome, run_yielded};
 
 /// The status key for `mode`'s per-kind run block.
 pub(super) fn mode_key(mode: MaintenanceMode) -> &'static str {
@@ -241,34 +238,6 @@ pub(super) async fn record_job_outcome(
         }
         if let Some(m) = manual {
             st.manual_run = Some(m.clone());
-        }
-    })
-    .await
-}
-
-/// The unheld cron path's terminal-success arm: durably mark the slot handled
-/// with the success outcome folded into the same patch
-/// ([`record_handled_slot`] — its guard makes this exactly-once), then refresh
-/// `Ready`/`LastRunSucceeded` from it right away.
-pub(super) async fn record_slot_success(
-    api: &Api<Maintenance>,
-    name: &str,
-    maint: &Maintenance,
-    mode: MaintenanceMode,
-    slot: DateTime<Utc>,
-    now: DateTime<Utc>,
-) -> Result<()> {
-    let Some(next) = record_handled_slot(api, name, maint, mode, slot, now).await? else {
-        return Ok(());
-    };
-    refresh_ready_after_outcome(api, name, maint, |st| {
-        apply_run_outcome(st, mode, &next);
-        let block = match mode {
-            MaintenanceMode::Quick => st.quick.as_mut(),
-            MaintenanceMode::Full => st.full.as_mut(),
-        };
-        if let Some(block) = block {
-            block.last_handled_at = Some(now.to_rfc3339());
         }
     })
     .await

@@ -25,6 +25,7 @@ mod manual;
 mod outcome;
 mod reconcile;
 mod schedule;
+mod settle;
 mod tenancy;
 
 use conditions::*;
@@ -34,6 +35,7 @@ pub use manual::*;
 use outcome::*;
 pub use reconcile::*;
 use schedule::*;
+use settle::*;
 use tenancy::*;
 
 #[cfg(test)]

@@ -21,81 +21,20 @@ fn a_suspended_repository_of_either_kind_holds_maintenance() {
     }
 }
 
-/// A mock apiserver for the held-observation tests: answers a GET of any Job
-/// in `succeeded` as a Complete Job, any other GET as 404, and records every
-/// PATCH body (answering a status patch with the Maintenance itself and a Job
-/// patch with the Job).
-fn held_client(
-    succeeded: Vec<String>,
-    patches: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
-    maint: serde_json::Value,
-) -> kube::Client {
-    use http::{Request, Response, StatusCode};
-    use kube::client::Body;
-    let svc = tower::service_fn(move |req: Request<Body>| {
-        let succeeded = succeeded.clone();
-        let patches = patches.clone();
-        let maint = maint.clone();
-        async move {
-            let method = req.method().to_string();
-            let path = req.uri().path().to_string();
-            let bytes = http_body_util::BodyExt::collect(req.into_body())
-                .await
-                .expect("body")
-                .to_bytes();
-            let not_found = serde_json::json!({
-                "kind": "Status", "apiVersion": "v1", "status": "Failure",
-                "reason": "NotFound", "code": 404, "message": "not found",
-            });
-            let (status, body) = match method.as_str() {
-                "GET" if path.contains("/jobs/") => {
-                    let job = path.rsplit('/').next().unwrap_or_default().to_string();
-                    if succeeded.contains(&job) {
-                        (
-                            StatusCode::OK,
-                            serde_json::json!({
-                                "apiVersion": "batch/v1", "kind": "Job",
-                                "metadata": { "name": job, "namespace": "apps" },
-                                "status": { "conditions": [
-                                    { "type": "Complete", "status": "True" }
-                                ] },
-                            }),
-                        )
-                    } else {
-                        (StatusCode::NOT_FOUND, not_found)
-                    }
-                }
-                "PATCH" => {
-                    let body: serde_json::Value =
-                        serde_json::from_slice(&bytes).expect("json patch body");
-                    patches.lock().expect("log").push(body.clone());
-                    if path.contains("/jobs/") {
-                        // The #871 outcome stamp on the Job: echo a Job back.
-                        let job = path.rsplit('/').next().unwrap_or_default().to_string();
-                        (
-                            StatusCode::OK,
-                            serde_json::json!({
-                                "apiVersion": "batch/v1", "kind": "Job",
-                                "metadata": { "name": job, "namespace": "apps",
-                                    "annotations": body["metadata"]["annotations"] },
-                            }),
-                        )
-                    } else {
-                        (StatusCode::OK, maint)
-                    }
-                }
-                _ => (StatusCode::NOT_FOUND, not_found),
-            };
-            Ok::<_, std::convert::Infallible>(
-                Response::builder()
-                    .status(status)
-                    .header("content-type", "application/json")
-                    .body(Body::from(body.to_string().into_bytes()))
-                    .expect("response"),
-            )
-        }
-    });
-    kube::Client::new(svc, "apps")
+/// A [`jobs_client`] over `jobs` for the held-observation tests, recording
+/// every PATCH body.
+fn held_client(jobs: Vec<serde_json::Value>, maint: serde_json::Value) -> (kube::Client, PatchLog) {
+    let log = PatchLog::default();
+    let jobs = std::sync::Arc::new(std::sync::Mutex::new(jobs));
+    (jobs_client(jobs, log.clone(), maint), log)
+}
+
+fn bodies(log: &PatchLog) -> Vec<serde_json::Value> {
+    log.lock()
+        .expect("log")
+        .iter()
+        .map(|(_, b)| b.clone())
+        .collect()
 }
 
 /// PR #706 review (Greptile P2): the repository hold returned BEFORE the
@@ -119,11 +58,10 @@ async fn a_held_maintenance_still_records_a_slot_whose_job_finished() {
     m.metadata.namespace = Some("apps".into());
     let (mode, slot) = due_mode(&m, now, None).expect("the quick slot is due");
     let job = maintenance_job_name("nas-primary", mode, slot);
+    let finished = (now - chrono::Duration::minutes(1)).to_rfc3339();
 
-    let patches = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let client = held_client(
-        vec![job],
-        patches.clone(),
+    let (client, log) = held_client(
+        vec![finished_job(&job, slot, true, &finished)],
         serde_json::to_value(&m).expect("maint json"),
     );
     let api: Api<Maintenance> = Api::namespaced(client.clone(), "apps");
@@ -132,21 +70,21 @@ async fn a_held_maintenance_still_records_a_slot_whose_job_finished() {
         .await
         .expect("observe");
 
-    let patches = patches.lock().expect("log").clone();
+    let patches = bodies(&log);
     assert!(
         patches
             .iter()
             .any(|p| p["status"]["quick"]["lastHandledAt"].is_string()),
         "the finished slot must be recorded while held: {patches:?}"
     );
-    // #871: the success outcome rides the same patch as the handled stamp.
+    // #871: the success outcome is folded from the Job (exactly once,
+    // stamped) even while held.
     assert!(
         patches
             .iter()
             .any(|p| p["status"]["quick"]["lastOutcome"] == "Succeeded"
-                && p["status"]["quick"]["consecutiveFailures"] == 0
-                && p["status"]["quick"]["lastHandledAt"].is_string()),
-        "the success outcome must be folded with the slot: {patches:?}"
+                && p["status"]["quick"]["consecutiveFailures"] == 0),
+        "the success outcome must be folded while held: {patches:?}"
     );
     // The hold keeps precedence: no Ready/conditions write while held.
     assert!(
@@ -187,11 +125,10 @@ async fn a_held_maintenance_still_answers_a_manual_run_whose_job_finished() {
         .unwrap()
         .with_timezone(&Utc);
     let job = manual_job_name("nas-primary", kopiur_api::ManualRunMode::Quick, at);
+    let finished = (now - chrono::Duration::minutes(1)).to_rfc3339();
 
-    let patches = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let client = held_client(
-        vec![job],
-        patches.clone(),
+    let (client, log) = held_client(
+        vec![finished_job(&job, at, true, &finished)],
         serde_json::to_value(&m).expect("maint json"),
     );
     let api: Api<Maintenance> = Api::namespaced(client.clone(), "apps");
@@ -200,7 +137,7 @@ async fn a_held_maintenance_still_answers_a_manual_run_whose_job_finished() {
         .await
         .expect("observe");
 
-    let patches = patches.lock().expect("log").clone();
+    let patches = bodies(&log);
     assert!(
         patches
             .iter()

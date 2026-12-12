@@ -18,7 +18,7 @@ use std::time::Duration;
 use super::{
     cap, due_mode, ensure_maintenance_tenancy, handle_manual_run, has_active_maintenance_job,
     held_behind_repository, maintenance_job_name, manual_run_request, next_wakeup,
-    patch_condition_if_changed, record_job_outcome, record_slot_success, set_ready_if_changed,
+    patch_condition_if_changed, record_handled_slot, record_job_outcome, settle_completed_jobs,
     spawn_maintenance_job,
 };
 
@@ -109,16 +109,17 @@ async fn reconcile_inner(maint: &Maintenance, ctx: &Context) -> Result<Action> {
         return Ok(Action::requeue(REQUEUE_NOT_READY));
     }
 
-    // The repository accepts maintenance and we got this far: mark Maintenance
-    // Ready (ADR-0005 §2) so `kubectl wait --for=condition=Ready` works.
-    // Transition-guarded so it does not hot-loop on its own status. The mover
-    // still owns the `LeaseOwned` condition; `set_ready` upserts
-    // Ready/Reconciling/Stalled without clobbering it. This folds the run
-    // outcomes ALREADY recorded (#871: `LastRunSucceeded`, and under
-    // `readiness.mode: RunOutcome` the `Ready` gate); a Job outcome observed
-    // further down this pass re-runs the fold right after recording it
-    // (`refresh_ready_after_outcome`), so Ready never lags the outcome.
-    set_ready_if_changed(&api, &name, maint).await?;
+    // The repository accepts maintenance and we got this far: fold the outcome
+    // of EVERY completed mover Job not yet folded (#871 — independent of which
+    // cron slot is due: the mover bumps `lastRunAt` before its Job completes,
+    // so the due slot has usually moved on by the time the Job finishes), then
+    // mark Maintenance Ready (ADR-0005 §2) once from the result so
+    // `kubectl wait --for=condition=Ready` works and `LastRunSucceeded` (and,
+    // under `readiness.mode: RunOutcome`, the `Ready` gate) never lags an
+    // outcome. Transition-guarded so it does not hot-loop on its own status.
+    // The mover still owns the `LeaseOwned` condition; `set_ready` upserts
+    // Ready/Reconciling/Stalled without clobbering it.
+    settle_completed_jobs(&api, &job_api, &name, maint).await?;
 
     // An annotation-requested manual run takes precedence over waiting for the
     // next cron slot — but flows through the SAME spawn path (mover, lease,
@@ -197,8 +198,9 @@ struct CronRun<'a> {
     maint: &'a Maintenance,
 }
 
-/// The due cron slot's Job exists: settle its terminal state (recording the
-/// #871 run outcome exactly once) or watch it for a wedged start.
+/// The due cron slot's Job exists: settle its terminal state (the re-fire
+/// guard, the failure condition — its #871 outcome is folded from the Job by
+/// `settle_completed_jobs`) or watch it for a wedged start.
 async fn observe_cron_job(
     run: &CronRun<'_>,
     mode: kopiur_kopia::MaintenanceMode,
@@ -219,14 +221,14 @@ async fn observe_cron_job(
     match job_terminal_state(job) {
         // Succeeded: the slot was handled (the mover ran maintenance, or
         // yielded the lease and recorded a condition). Record that DURABLY in
-        // `status.<mode>.lastHandledSlot` — the Job self-reaps via its TTL,
+        // `status.<mode>.lastHandledAt` — the Job self-reaps via its TTL,
         // and a yield does not advance `lastRunAt`, so without the durable
         // marker the same slot re-fired after every TTL reap (a yield Job per
-        // hour, forever). Then sleep until the next slot.
+        // hour, forever). The #871 outcome was already folded from the Job
+        // itself this pass (`settle_completed_jobs`). Then sleep until the
+        // next slot.
         Some(true) => {
-            // #871: the success outcome is folded in the same patch, and
-            // Ready/LastRunSucceeded refreshed from it right away.
-            record_slot_success(api, name, maint, mode, slot, now).await?;
+            record_handled_slot(api, name, maint, mode, slot, now).await?;
             Ok(Action::requeue(cap(next_wakeup(
                 maint,
                 now,
@@ -238,19 +240,8 @@ async fn observe_cron_job(
         // The failed Job lingers until its TTL (pod logs stay reachable), then
         // a fresh reconcile re-spawns this slot as a bounded retry.
         Some(false) => {
-            // #871: fold the failure into status.<mode> exactly once (the
-            // Job is stamped), and refresh Ready/LastRunSucceeded from it.
-            record_job_outcome(
-                api,
-                job_api,
-                name,
-                maint,
-                mode,
-                job,
-                RunVerdict::Failed,
-                None,
-            )
-            .await?;
+            // #871: the failure outcome was already folded (exactly once,
+            // Job-stamped) by `settle_completed_jobs` earlier this pass.
             patch_condition_if_changed(
                 api,
                 name,

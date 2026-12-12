@@ -336,11 +336,16 @@ pub(super) fn maintenance_job_name(cr: &str, mode: MaintenanceMode, slot: DateTi
     suffixed_job_name(cr, &format!("-{m}-{}", slot.timestamp()))
 }
 
+/// The label selector matching every mover Job of the `Maintenance` CR
+/// `cr_name` (cron and manual alike) — see [`maintenance_job_labels`].
+pub(super) fn maintenance_job_selector(cr_name: &str) -> String {
+    format!("{COMPONENT_LABEL}={MAINTENANCE_COMPONENT},{MAINTENANCE_INSTANCE_LABEL}={cr_name}")
+}
+
 /// Whether any non-terminal maintenance Job is owned by this `Maintenance` CR
 /// (the single-flight gate, G3).
 pub(super) async fn has_active_maintenance_job(job_api: &Api<Job>, cr_name: &str) -> Result<bool> {
-    let selector =
-        format!("{COMPONENT_LABEL}={MAINTENANCE_COMPONENT},{MAINTENANCE_INSTANCE_LABEL}={cr_name}");
+    let selector = maintenance_job_selector(cr_name);
     let jobs = job_api
         .list(&ListParams::default().labels(&selector))
         .await?;

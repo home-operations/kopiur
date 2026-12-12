@@ -82,7 +82,7 @@ pub(super) fn batch_job_view(job: &Job) -> Option<BatchJobView> {
 /// When a Job went terminal: its `completionTime` (success) else the `Failed`
 /// condition's transition time. `None` while running (or a status missing both) —
 /// [`reap_targets`] treats that as not-yet-old-enough.
-pub(super) fn job_terminal_at(job: &Job) -> Option<chrono::DateTime<chrono::Utc>> {
+pub(crate) fn job_terminal_at(job: &Job) -> Option<chrono::DateTime<chrono::Utc>> {
     let status = job.status.as_ref()?;
     if let Some(ct) = status.completion_time.as_ref() {
         return chrono::DateTime::from_timestamp(ct.0.as_second(), 0);
