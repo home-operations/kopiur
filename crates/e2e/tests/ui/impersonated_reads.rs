@@ -204,7 +204,7 @@ async fn console_doctor_degrades_the_checks_the_user_may_not_run() {
 
     assert_eq!(
         report.checks.len(),
-        10,
+        kopiur_ops::doctor::DoctorCheck::ALL.len(),
         "the console must render every doctor check, so a reader is never silently shown a \
          partial report. Checks: {:?}",
         report.checks.iter().map(|c| &c.check).collect::<Vec<_>>()

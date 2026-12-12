@@ -1834,6 +1834,7 @@ dependencies = [
  "http-body-util",
  "k8s-openapi",
  "kopiur-api",
+ "kopiur-ops",
  "kopiur-ui-model",
  "kube",
  "rcgen",
