@@ -7,7 +7,11 @@
 
 use std::sync::Mutex;
 
-use kopiur_api::consts::{PRUNED_BY_ANNOTATION, TRIGGER_TOKEN_ANNOTATION};
+use kopiur_api::consts::{
+    CATALOG_SCAN_REQUESTED_ANNOTATION, ORIGIN_LABEL, PRUNED_BY_ANNOTATION, SNAPSHOT_ID_LABEL,
+    TRIGGER_TOKEN_ANNOTATION,
+};
+use kube::api::ListParams;
 
 use super::*;
 
@@ -87,8 +91,8 @@ fn only_trigger_child(s: &serde_json::Value, policy: &str) -> String {
 
 /// A succeeded trigger child: real kopia snapshot, the token annotation (full
 /// sha256 hex, whose first 8 chars are the name's hash segment), and NO
-/// ownerReferences.
-async fn assert_trigger_child_ok(snapshots: &Api<Snapshot>, name: &str) {
+/// ownerReferences. Returns the child's kopia snapshot id.
+async fn assert_trigger_child_ok(snapshots: &Api<Snapshot>, name: &str) -> String {
     wait_phase(snapshots, name, "Succeeded")
         .await
         .unwrap_or_else(|e| panic!("trigger child {name} Succeeded: {e}"));
@@ -118,6 +122,7 @@ async fn assert_trigger_child_ok(snapshots: &Api<Snapshot>, name: &str) {
          foreground policy delete); got {:?}",
         child.owner_references()
     );
+    id.to_string()
 }
 
 /// Brief scenario 3: v1 runs and gates Ready until it succeeds; v2 mints a new
@@ -161,7 +166,7 @@ async fn trigger_body(sc: Scenario) {
         s["trigger"]["children"][&v1], "Succeeded",
         "v1 children: {s}"
     );
-    assert_trigger_child_ok(&snapshots, &v1).await;
+    let v1_id = assert_trigger_child_ok(&snapshots, &v1).await;
     let s = wait_status(&policies, &policy, "Ready=True after v1", |s| {
         cond_pair(s, "Ready").0 == "True" && s["trigger"]["manual"] == "v1"
     })
@@ -178,11 +183,11 @@ async fn trigger_body(sc: Scenario) {
         s["trigger"]["children"][&v2], "Succeeded",
         "v2 children: {s}"
     );
-    assert_trigger_child_ok(&snapshots, &v2).await;
+    let v2_id = assert_trigger_child_ok(&snapshots, &v2).await;
 
     // v3 + a failing pre-hook: the token fails and stalls.
     let hook = serde_json::json!({ "hooks": sc.failing_hook() });
-    let (_, _) = run_token(&policies, &policy, "v3", hook).await;
+    run_token(&policies, &policy, "v3", hook).await;
     let s = wait_status(&policies, &policy, "Stalled=True/TriggeredRunFailed", |s| {
         has(s, "Stalled", "True", "TriggeredRunFailed")
     })
@@ -279,23 +284,121 @@ async fn trigger_body(sc: Scenario) {
         );
         super::cleanup::release_hold(&snapshots, child).await;
     }
+    for child in [&v1, &v2] {
+        wait_until(
+            &format!("trigger child {child} gone after the cascade"),
+            default_timeout(),
+            poll_interval(),
+            || async { Ok(snapshots.get_opt(child).await?.is_none().then_some(())) },
+        )
+        .await
+        .expect("a released, cascaded trigger child should be deleted");
+    }
+    assert_kopia_snapshots_survive(&sc.client, &[v1_id, v2_id]).await;
+}
+
+/// The invariant the stamp exists for: the KOPIA snapshots of Retain-cascaded
+/// children are still in the repository. With their CRs gone, an on-demand
+/// catalog scan of `e2e-repo` re-materializes each surviving kopia snapshot as
+/// a `discovered` Snapshot row labelled with its id. The rows are matched
+/// STRICTLY by `ids` (the shared repo holds other scenarios' leftovers, which
+/// the scan materializes too), and exactly those rows are deleted afterwards
+/// — a discovered row's deletion is forced `Retain`, so the kopia data is
+/// untouched, and the prefix purge would not match them.
+async fn assert_kopia_snapshots_survive(client: &Client, ids: &[String]) {
+    let repos: Api<Repository> = Api::namespaced(client.clone(), E2E_NAMESPACE);
+    let snapshots: Api<Snapshot> = Api::namespaced(client.clone(), E2E_NAMESPACE);
+    let token = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    repos
+        .patch(
+            REPO,
+            &PatchParams::default(),
+            &Patch::Merge(serde_json::json!({ "metadata": { "annotations": {
+                CATALOG_SCAN_REQUESTED_ANNOTATION: token
+            } } })),
+        )
+        .await
+        .expect("request a catalog scan of e2e-repo");
+    wait_status(
+        &repos,
+        REPO,
+        &format!("catalog scan {token} honored"),
+        |s| {
+            s.pointer("/catalog/scanRequestHonored")
+                .and_then(|v| v.as_str())
+                == Some(token.as_str())
+        },
+    )
+    .await;
+    for id in ids {
+        let selector = format!("{SNAPSHOT_ID_LABEL}={id}");
+        let lp = ListParams::default().labels(&selector);
+        let rows = wait_until(
+            &format!("a discovered Snapshot row for kopia snapshot {id}"),
+            default_timeout(),
+            poll_interval(),
+            || async {
+                let rows: Vec<String> = snapshots
+                    .list(&lp)
+                    .await?
+                    .items
+                    .into_iter()
+                    .filter(|r| {
+                        r.labels().get(ORIGIN_LABEL).map(String::as_str) == Some("discovered")
+                    })
+                    .map(|r| r.name_any())
+                    .collect();
+                Ok((!rows.is_empty()).then_some(rows))
+            },
+        )
+        .await
+        .unwrap_or_else(|e| {
+            panic!(
+                "a Retain-cascaded trigger child's kopia snapshot {id} must still be in the \
+                 repository: {e}"
+            )
+        });
+        for row in &rows {
+            let _ = snapshots.delete(row, &DeleteParams::default()).await;
+        }
+        wait_until(
+            &format!("discovered rows for {id} cleaned up"),
+            default_timeout(),
+            poll_interval(),
+            || async { Ok(snapshots.list(&lp).await?.items.is_empty().then_some(())) },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("clean up the discovered rows {rows:?}: {e}"));
+    }
 }
 
 /// Add [`HOLD_FINALIZER`] to `name`, keeping its existing finalizers (merge
 /// patch replaces the array, so it is re-sent whole under the read
 /// `resourceVersion`).
+/// A `409 Conflict` (the operator wrote the object between the read and the
+/// patch) re-reads and retries, a few times.
 async fn hold(api: &Api<Snapshot>, name: &str) {
-    let obj = api.get(name).await.expect("get Snapshot to hold");
-    let mut finalizers = obj.metadata.finalizers.clone().unwrap_or_default();
-    finalizers.push(HOLD_FINALIZER.to_string());
-    api.patch(
-        name,
-        &PatchParams::default(),
-        &Patch::Merge(serde_json::json!({ "metadata": {
-            "finalizers": finalizers,
-            "resourceVersion": obj.metadata.resource_version,
-        } })),
-    )
-    .await
-    .unwrap_or_else(|e| panic!("hold {name} with {HOLD_FINALIZER}: {e}"));
+    const ATTEMPTS: usize = 5;
+    for attempt in 1..=ATTEMPTS {
+        let obj = api.get(name).await.expect("get Snapshot to hold");
+        let mut finalizers = obj.metadata.finalizers.clone().unwrap_or_default();
+        finalizers.push(HOLD_FINALIZER.to_string());
+        let patched = api
+            .patch(
+                name,
+                &PatchParams::default(),
+                &Patch::Merge(serde_json::json!({ "metadata": {
+                    "finalizers": finalizers,
+                    "resourceVersion": obj.metadata.resource_version,
+                } })),
+            )
+            .await;
+        match patched {
+            Ok(_) => return,
+            Err(kube::Error::Api(e)) if e.code == 409 && attempt < ATTEMPTS => {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            Err(e) => panic!("hold {name} with {HOLD_FINALIZER}: {e}"),
+        }
+    }
 }
