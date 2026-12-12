@@ -3,21 +3,19 @@
 //! foreign run of the same policy like any due slot (#584).
 
 use chrono::{DateTime, Utc};
+use kube::ResourceExt;
 use kube::runtime::controller::Action;
-use kube::{Api, ResourceExt};
 
+use kopiur_api::Snapshot;
 use kopiur_api::common::TimezoneAmbiguity;
-use kopiur_api::{Snapshot, SnapshotSchedule};
 
 use super::fire::{fire_for_targets, scheduled_backup_name};
 use super::gate::{OTHER_RUN_HOLD_REQUEUE, foreign_run_holding};
+use super::outcome::fired_status_body;
 use super::reconcile::SchedulePass;
-use super::status::{
-    ScheduleHold, other_run_message, recorded_held_by_other_run, schedule_ready_status,
-};
+use super::status::{ScheduleHold, other_run_message, recorded_held_by_other_run};
 use super::timing::{EffectiveSchedule, ScheduleResolution, first_pin};
 use super::{SlotDisposition, should_run_on_create};
-use crate::context::Context;
 use crate::error::Result;
 use crate::io;
 
@@ -49,8 +47,7 @@ pub(super) async fn reconcile_first_pin(
     }
 
     // No runOnCreate: pin the next slot without firing (GitOps-friendly default).
-    let (conditions, generation) =
-        schedule_ready_status(schedule, eff.ambiguity.as_ref(), None, None);
+    let (conditions, generation) = pass.ready_status(eff.ambiguity.as_ref(), None, None);
     pass.patch_status(serde_json::json!({
         "nextSchedule": eff.pin_json(next),
         "observedGeneration": generation,
@@ -81,15 +78,7 @@ async fn fire_on_create(
     ) {
         let own = children?;
         if let Some(other) = foreign_run_holding(pass, SlotDisposition::Fire, &own).await? {
-            return hold_run_on_create(
-                pass.ctx,
-                &pass.api,
-                schedule,
-                &pass.namespace,
-                &other,
-                &eff.ambiguity,
-            )
-            .await;
+            return hold_run_on_create(pass, &other, &eff.ambiguity).await;
         }
     }
     // metadata.creationTimestamp is a k8s-openapi `Time` wrapping a jiff
@@ -106,20 +95,13 @@ async fn fire_on_create(
         .filter(|_| !outcome.fanned_out)
         .map(|_| scheduled_backup_name(&pass.name, anchor));
     // First reconcile: no prior run of this schedule exists, so no blocker.
-    let (conditions, generation) = schedule_ready_status(
-        schedule,
-        eff.ambiguity.as_ref(),
-        None,
-        Some(&outcome.cap_skipped),
-    );
-    pass.patch_status(serde_json::json!({
-        "lastSchedule": { "at": anchor.to_rfc3339(), "snapshotRef": snapshot_ref.map(|n| serde_json::json!({ "name": n })) },
-        "nextSchedule": eff.pin_json(next),
-        "consecutiveFailures": 0,
-        "observedGeneration": generation,
-        "conditions": conditions,
-    }))
-    .await?;
+    let (conditions, generation) =
+        pass.ready_status(eff.ambiguity.as_ref(), None, Some(&outcome.cap_skipped));
+    // The run-outcome fields ride `patch_status`: the fold, never a constant (#871).
+    let mut body = fired_status_body(anchor, snapshot_ref, eff.pin_json(next));
+    body["observedGeneration"] = serde_json::json!(generation);
+    body["conditions"] = conditions;
+    pass.patch_status(body).await?;
     Ok(pass.requeue_until(next))
 }
 
@@ -130,31 +112,24 @@ async fn fire_on_create(
 /// finishes. Transition-gated like the pinned path: while the hold is already
 /// recorded and the generation is current, a pass writes and emits nothing.
 async fn hold_run_on_create(
-    ctx: &Context,
-    api: &Api<SnapshotSchedule>,
-    schedule: &SnapshotSchedule,
-    namespace: &str,
+    pass: &SchedulePass<'_>,
     other: &str,
     tz_ambiguity: &Option<TimezoneAmbiguity>,
 ) -> Result<Action> {
+    let (ctx, schedule, namespace) = (pass.ctx, pass.schedule, pass.namespace.as_str());
     let recorded = recorded_held_by_other_run(schedule);
     let generation_stale = schedule.status.as_ref().and_then(|s| s.observed_generation)
         != schedule.metadata.generation;
-    if !recorded || generation_stale {
-        let (conditions, generation) = schedule_ready_status(
-            schedule,
+    if !recorded || generation_stale || pass.outcome_changed() {
+        let (conditions, generation) = pass.ready_status(
             tz_ambiguity.as_ref(),
             Some(ScheduleHold::OtherRun(other)),
             None,
         );
-        io::patch_status(
-            api,
-            &schedule.name_any(),
-            serde_json::json!({
-                "observedGeneration": generation,
-                "conditions": conditions,
-            }),
-        )
+        pass.patch_status(serde_json::json!({
+            "observedGeneration": generation,
+            "conditions": conditions,
+        }))
         .await?;
         if !recorded {
             io::publish_normal_event(

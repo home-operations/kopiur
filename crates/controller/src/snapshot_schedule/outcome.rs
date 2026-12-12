@@ -1,0 +1,311 @@
+//! The schedule's run outcome (#871): group this schedule's children by the slot
+//! that fired them, find the newest slot whose children have ALL finished, and
+//! fold it — monotonically — into `status.lastCompletedRun`,
+//! `status.consecutiveFailures` and `status.lastSuccessfulSchedule`.
+//!
+//! Everything here is pure (no client, no clock), so the whole fold is
+//! unit-tested in `tests/outcome.rs`. The reconcile computes the fold ONCE per
+//! pass ([`super::reconcile::SchedulePass`]) and every status write carries it
+//! ([`with_outcome`]), so the recorded outcome can never be overwritten by a
+//! stale constant (the old fire paths hard-coded `consecutiveFailures: 0`).
+
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, NaiveDateTime, Utc};
+use kube::ResourceExt;
+
+use kopiur_api::common::{RunVerdict, parse_rfc3339_utc};
+use kopiur_api::consts::SLOT_ANNOTATION;
+use kopiur_api::snapshot_schedule::{
+    MAX_RECORDED_FAILED_SNAPSHOTS, ScheduleRef, ScheduleRunOutcome, SnapshotScheduleStatus,
+};
+use kopiur_api::{Snapshot, SnapshotPhase};
+
+use super::history::snapshot_terminal_time;
+use crate::run_outcome::RunHealth;
+
+/// The slot instant `child` was fired for: the [`SLOT_ANNOTATION`] stamp when
+/// present and parseable, else the stamp encoded in the deterministic name of a
+/// child created before the annotation existed — `<schedule>-<YYYYmmddHHMMSS>`,
+/// the multi-policy `<schedule>-<policy>-<YYYYmmddHHMMSS>`, either optionally
+/// followed by a `-…` fan-out suffix. `None` when neither yields a slot.
+pub(super) fn slot_of(child: &Snapshot, schedule: &str) -> Option<DateTime<Utc>> {
+    if let Some(at) = child
+        .annotations()
+        .get(SLOT_ANNOTATION)
+        .and_then(|v| parse_rfc3339_utc(v))
+    {
+        return Some(at);
+    }
+    let rest = child
+        .metadata
+        .name
+        .as_deref()?
+        .strip_prefix(schedule)?
+        .strip_prefix('-')?;
+    rest.split('-').find_map(parse_slot_stamp)
+}
+
+/// One name segment as a `YYYYmmddHHMMSS` slot stamp (UTC).
+fn parse_slot_stamp(seg: &str) -> Option<DateTime<Utc>> {
+    if seg.len() != 14 || !seg.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    NaiveDateTime::parse_from_str(seg, "%Y%m%d%H%M%S")
+        .ok()
+        .map(|n| n.and_utc())
+}
+
+/// A child's contribution to its slot's outcome.
+enum ChildOutcome {
+    Succeeded,
+    Failed,
+    /// Not finished (or not a run outcome this build can read): the slot is
+    /// not complete while any child is here.
+    Unfinished,
+}
+
+/// Exhaustive over [`SnapshotPhase`]: a new phase must say whether it ends a run.
+fn child_outcome(child: &Snapshot) -> ChildOutcome {
+    match child.status.as_ref().and_then(|s| s.phase.as_ref()) {
+        None => ChildOutcome::Unfinished,
+        Some(phase) => match phase {
+            SnapshotPhase::Succeeded | SnapshotPhase::Unchanged => ChildOutcome::Succeeded,
+            SnapshotPhase::Failed => ChildOutcome::Failed,
+            SnapshotPhase::Pending
+            | SnapshotPhase::Running
+            | SnapshotPhase::Deleting
+            | SnapshotPhase::Discovered
+            | SnapshotPhase::Unknown(_) => ChildOutcome::Unfinished,
+        },
+    }
+}
+
+/// A slot whose children have all finished.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CompletedSlot {
+    /// The slot instant.
+    pub at: DateTime<Utc>,
+    /// When the last of its children finished (the latest terminal time; the
+    /// slot instant when no child records one).
+    pub completed_at: DateTime<Utc>,
+    pub succeeded: u32,
+    pub failed: u32,
+    /// The failed children's names, sorted, at most
+    /// [`MAX_RECORDED_FAILED_SNAPSHOTS`] (`failed` is the total).
+    pub failed_snapshots: Vec<String>,
+}
+
+/// The newest slot among `children` whose children are ALL terminal
+/// (`Succeeded` / `Unchanged` / `Failed`). A slot with any child still in
+/// flight — or `Deleting`, or at a phase this build can't read — is skipped,
+/// so an older complete slot may be returned. Children with no derivable slot
+/// are ignored.
+pub(super) fn latest_completed_slot(
+    children: &[Snapshot],
+    schedule: &str,
+) -> Option<CompletedSlot> {
+    let mut slots: BTreeMap<DateTime<Utc>, Vec<&Snapshot>> = BTreeMap::new();
+    for child in children {
+        if let Some(at) = slot_of(child, schedule) {
+            slots.entry(at).or_default().push(child);
+        }
+    }
+    slots
+        .into_iter()
+        .rev()
+        .find_map(|(at, kids)| completed_slot(at, &kids))
+}
+
+/// `Some` iff every child of the slot at `at` is terminal.
+fn completed_slot(at: DateTime<Utc>, kids: &[&Snapshot]) -> Option<CompletedSlot> {
+    let mut slot = CompletedSlot {
+        at,
+        completed_at: at,
+        succeeded: 0,
+        failed: 0,
+        failed_snapshots: Vec::new(),
+    };
+    for kid in kids {
+        match child_outcome(kid) {
+            ChildOutcome::Unfinished => return None,
+            ChildOutcome::Succeeded => slot.succeeded += 1,
+            ChildOutcome::Failed => {
+                slot.failed += 1;
+                slot.failed_snapshots.push(kid.name_any());
+            }
+        }
+        if let Some(t) = snapshot_terminal_time(kid) {
+            slot.completed_at = slot.completed_at.max(t);
+        }
+    }
+    slot.failed_snapshots.sort();
+    slot.failed_snapshots
+        .truncate(MAX_RECORDED_FAILED_SNAPSHOTS);
+    Some(slot)
+}
+
+/// The run-outcome fields this pass writes to status.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ScheduleOutcomeFold {
+    pub last_completed_run: Option<ScheduleRunOutcome>,
+    pub consecutive_failures: i64,
+    pub last_successful_schedule: Option<ScheduleRef>,
+    /// Whether this pass folded a NEW completed slot (the wait path's
+    /// "must I write status?" input).
+    pub changed: bool,
+}
+
+/// Fold `latest` into the recorded outcome. **Monotonic:** only a slot
+/// strictly newer than `status.lastCompletedRun.at` advances it; anything else
+/// returns the recorded values unchanged. A failed slot extends the streak by
+/// one, a successful one resets it to 0 and becomes `lastSuccessfulSchedule`.
+pub(super) fn fold_schedule_outcome(
+    status: Option<&SnapshotScheduleStatus>,
+    latest: Option<CompletedSlot>,
+) -> ScheduleOutcomeFold {
+    let prev_run = status.and_then(|s| s.last_completed_run.clone());
+    let prev_streak = status
+        .and_then(|s| s.consecutive_failures)
+        .unwrap_or(0)
+        .max(0);
+    let prev_success = status.and_then(|s| s.last_successful_schedule.clone());
+    let prev_at = prev_run.as_ref().and_then(|r| parse_rfc3339_utc(&r.at));
+    let slot = match latest {
+        Some(slot) if prev_at.is_none_or(|p| slot.at > p) => slot,
+        Some(_) | None => {
+            return ScheduleOutcomeFold {
+                last_completed_run: prev_run,
+                consecutive_failures: prev_streak,
+                last_successful_schedule: prev_success,
+                changed: false,
+            };
+        }
+    };
+    let at = slot.at.to_rfc3339();
+    let failed = slot.failed > 0;
+    let (verdict, streak, success) = if failed {
+        (
+            RunVerdict::Failed,
+            prev_streak.saturating_add(1),
+            prev_success,
+        )
+    } else {
+        let success = ScheduleRef {
+            at: Some(at.clone()),
+            ..Default::default()
+        };
+        (RunVerdict::Succeeded, 0, Some(success))
+    };
+    ScheduleOutcomeFold {
+        last_completed_run: Some(ScheduleRunOutcome {
+            at,
+            completed_at: slot.completed_at.to_rfc3339(),
+            verdict,
+            succeeded: slot.succeeded,
+            failed: slot.failed,
+            failed_snapshots: slot.failed_snapshots,
+        }),
+        consecutive_failures: streak,
+        last_successful_schedule: success,
+        changed: true,
+    }
+}
+
+/// The fold as the shared readiness input ([`crate::run_outcome`]). The detail
+/// names at most [`MAX_RECORDED_FAILED_SNAPSHOTS`] Snapshots plus "and N more".
+pub(super) fn schedule_run_health(fold: &ScheduleOutcomeFold) -> RunHealth {
+    let run = fold.last_completed_run.as_ref();
+    RunHealth {
+        verdict: run.map(|r| r.verdict.clone()),
+        streak: u32::try_from(fold.consecutive_failures.max(0)).unwrap_or(u32::MAX),
+        detail: run.map(run_detail).unwrap_or_default(),
+    }
+}
+
+fn run_detail(run: &ScheduleRunOutcome) -> String {
+    let named = run.failed_snapshots.len();
+    let more = (run.failed as usize).saturating_sub(named);
+    let mut names = run.failed_snapshots.join(", ");
+    if more > 0 {
+        names.push_str(&format!(", and {more} more"));
+    }
+    format!(
+        "{failed} of {total} Snapshot(s) of the {at} firing failed ({names})",
+        failed = run.failed,
+        total = run.failed.saturating_add(run.succeeded),
+        at = run.at,
+    )
+}
+
+/// Merge the fold's fields into a status merge-patch `body`. Every status
+/// write carries them, so no path can clobber the recorded outcome with a stale
+/// value. An empty `failedSnapshots` is written as an explicit `null` so a
+/// merge patch clears the previous run's names.
+pub(super) fn with_outcome(
+    mut body: serde_json::Value,
+    fold: &ScheduleOutcomeFold,
+) -> serde_json::Value {
+    let Some(obj) = body.as_object_mut() else {
+        return body;
+    };
+    obj.insert(
+        "consecutiveFailures".into(),
+        serde_json::json!(fold.consecutive_failures),
+    );
+    if let Some(run) = &fold.last_completed_run {
+        let mut v = serde_json::to_value(run).unwrap_or(serde_json::Value::Null);
+        if let Some(o) = v.as_object_mut() {
+            o.entry("failedSnapshots")
+                .or_insert(serde_json::Value::Null);
+        }
+        obj.insert("lastCompletedRun".into(), v);
+    }
+    if let Some(success) = &fold.last_successful_schedule {
+        obj.insert(
+            "lastSuccessfulSchedule".into(),
+            serde_json::to_value(success).unwrap_or(serde_json::Value::Null),
+        );
+    }
+    body
+}
+
+/// The fire paths' status body (minus conditions, generation and the outcome
+/// fields [`with_outcome`] adds): the fired slot and the next pin.
+pub(super) fn fired_status_body(
+    slot: DateTime<Utc>,
+    snapshot_ref: Option<String>,
+    next_pin: serde_json::Value,
+) -> serde_json::Value {
+    serde_json::json!({
+        "lastSchedule": {
+            "at": slot.to_rfc3339(),
+            "snapshotRef": snapshot_ref.map(|n| serde_json::json!({ "name": n })),
+        },
+        "nextSchedule": next_pin,
+    })
+}
+
+/// The failed-history prune guard: whether `child` is already folded into the
+/// recorded `last` run — its terminal time is at or before
+/// `lastCompletedRun.completedAt` AND (when derivable) its slot is at or before
+/// `lastCompletedRun.at`. A Failed child not yet folded is kept, so pruning can
+/// never erase a failure before it is counted. Nothing recorded ⇒ nothing is
+/// folded.
+pub(super) fn schedule_folded_through<'a>(
+    last: Option<&ScheduleRunOutcome>,
+    schedule: &'a str,
+) -> impl Fn(&Snapshot) -> bool + 'a {
+    let bound = last.and_then(|r| {
+        Some((
+            parse_rfc3339_utc(&r.at)?,
+            parse_rfc3339_utc(&r.completed_at)?,
+        ))
+    });
+    move |child| {
+        bound.is_some_and(|(at, done)| {
+            snapshot_terminal_time(child).is_some_and(|t| t <= done)
+                && slot_of(child, schedule).is_none_or(|s| s <= at)
+        })
+    }
+}

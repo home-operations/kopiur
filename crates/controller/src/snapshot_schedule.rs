@@ -32,6 +32,8 @@
 //! - `fire` — minting the scheduled `Snapshot`s for a slot.
 //! - `history` — the children population, the failed-history bound and the
 //!   `onScheduleDelete` propagation.
+//! - `outcome` — the per-slot run-outcome fold (`status.lastCompletedRun`,
+//!   `consecutiveFailures`) and the failed-history prune guard (#871).
 //! - `status` — the schedule's conditions and when the wait path writes them.
 
 use std::sync::Arc;
@@ -59,6 +61,7 @@ mod fire;
 mod first_run;
 mod gate;
 mod history;
+mod outcome;
 mod pinned;
 mod reconcile;
 mod replace;

@@ -75,17 +75,29 @@ pub(crate) fn snapshot_terminal_time(s: &Snapshot) -> Option<DateTime<Utc>> {
 /// default `Delete` policy would run `kopia snapshot delete` and destroy a real,
 /// recoverable backup. Those CRs are kept; only artifact-less failures (preflight,
 /// pre-snapshot errors) are history-bounded here.
-pub(crate) fn failed_snapshots_to_prune(snapshots: &[Snapshot], limit: u32) -> Vec<String> {
-    failed_rows_to_prune(snapshots.iter(), limit)
+///
+/// **Fold guard (#871):** a row past the bound is only pruned once
+/// `folded_through` says its outcome is already recorded (the schedule passes
+/// [`super::outcome::schedule_folded_through`]). A row failing the guard is
+/// simply kept this pass, so a failure is never erased before it is counted.
+pub(crate) fn failed_snapshots_to_prune(
+    snapshots: &[Snapshot],
+    limit: u32,
+    folded_through: impl Fn(&Snapshot) -> bool,
+) -> Vec<String> {
+    failed_rows_to_prune(snapshots.iter(), limit, folded_through)
 }
 
 /// [`failed_snapshots_to_prune`] over any population of rows — the schedule's
 /// own children, or (`snapshot_policy::manual_failed_snapshots_to_prune`) a
 /// policy's failed manual runs. One selection rule, so the data-safety skips
-/// below cannot drift between the two bounds.
+/// below cannot drift between the two bounds. `folded_through` is the caller's
+/// "already counted" guard (see [`failed_snapshots_to_prune`]); it filters the
+/// over-the-bound rows only, never changes which rows the bound retains.
 pub(crate) fn failed_rows_to_prune<'a>(
     snapshots: impl Iterator<Item = &'a Snapshot>,
     limit: u32,
+    folded_through: impl Fn(&Snapshot) -> bool,
 ) -> Vec<String> {
     use kopiur_api::SnapshotPhase;
     let failed = snapshots.filter(|s| {
@@ -127,6 +139,7 @@ pub(crate) fn failed_rows_to_prune<'a>(
             rows.sort_by_key(|s| std::cmp::Reverse(snapshot_terminal_time(s)));
             rows.into_iter()
                 .skip(limit as usize)
+                .filter(|s| folded_through(s))
                 .filter_map(|s| s.metadata.name.clone())
                 .collect::<Vec<_>>()
         })
@@ -142,9 +155,10 @@ pub(super) async fn prune_failed_history(
     schedule: &str,
     children: &[Snapshot],
     limit: Option<u32>,
+    folded_through: impl Fn(&Snapshot) -> bool,
 ) -> Result<()> {
     let limit = kopiur_api::consts::effective_failed_jobs_history_limit(limit);
-    for name in failed_snapshots_to_prune(children, limit) {
+    for name in failed_snapshots_to_prune(children, limit, folded_through) {
         // #382 C2: `children` may be store-derived — trust the cache to SELECT,
         // verify live before DESTROYING. A row that vanished or started
         // terminating since the reflector snapshot is skipped.
@@ -250,18 +264,25 @@ pub(super) async fn maintain_children(
 /// Bound failure history: prune this schedule's oldest `Failed`
 /// Snapshots beyond `failedJobsHistoryLimit` (GFS retention only
 /// prunes successes), so a persistently-failing precondition or
-/// backend can't accumulate `Failed` CRs without limit. Best-effort.
+/// backend can't accumulate `Failed` CRs without limit. Best-effort. Only
+/// rows already folded into the RECORDED `status.lastCompletedRun` are
+/// eligible (#871 prune guard).
 async fn bound_failed_history(
     schedule: &SnapshotSchedule,
     snap_api: &Api<Snapshot>,
     sched_name: &str,
     items: &[Snapshot],
 ) {
+    let recorded = schedule
+        .status
+        .as_ref()
+        .and_then(|s| s.last_completed_run.as_ref());
     if let Err(e) = prune_failed_history(
         snap_api,
         sched_name,
         items,
         schedule.spec.failed_jobs_history_limit,
+        super::outcome::schedule_folded_through(recorded, sched_name),
     )
     .await
     {

@@ -132,7 +132,9 @@ pub fn manual_failed_snapshots_to_prune(backups: &[Snapshot], limit: u32) -> Vec
         };
         manual_origin && !s.labels().contains_key(kopiur_api::consts::SCHEDULE_LABEL)
     });
-    crate::snapshot_schedule::failed_rows_to_prune(manual, limit)
+    // No fold guard yet: the policy's own run-outcome cell check is ANDed in
+    // here once the policy fold lands (#871).
+    crate::snapshot_schedule::failed_rows_to_prune(manual, limit, |_| true)
 }
 
 /// Upper bound on spec-pin backfill patches issued per reconcile pass — keeps

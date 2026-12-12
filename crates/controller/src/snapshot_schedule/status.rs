@@ -6,7 +6,7 @@
 use kube::ResourceExt;
 
 use kopiur_api::SnapshotSchedule;
-use kopiur_api::common::TimezoneAmbiguity;
+use kopiur_api::common::{ReadinessSpec, TimezoneAmbiguity};
 
 use super::fire::{FANOUT_CAP, FanoutCapSkip};
 use super::runs::UnreadableRun;
@@ -16,6 +16,7 @@ use super::{replace_plan, slot_blockers};
 #[cfg(doc)]
 use crate::consts;
 use crate::io;
+use crate::run_outcome::{RunHealth, fold_readiness, last_run_condition};
 
 /// The `TimezoneDefaultAmbiguous` condition's current truthiness on `schedule.status`
 /// (absent condition = not ambiguous). Lets the not-due path skip a status patch when
@@ -42,11 +43,20 @@ pub(super) fn recorded_tz_ambiguous(schedule: &SnapshotSchedule) -> bool {
 /// explicit `spec.schedule.timezone`; `None` clears it back to the resolved state.
 /// Returns the `conditions` + `observedGeneration` to merge into a status patch.
 /// Existing conditions are preserved by [`io::set_ready`]'s upsert.
+///
+/// #871: `health` is this pass's run-outcome fold. It always writes
+/// `LastRunSucceeded` (both polarities), and — only under `readiness.mode:
+/// RunOutcome` — may replace the `Ready=True` this function would otherwise
+/// write with `Stalled`/`LastRunFailed` ([`fold_readiness`]; a schedule has no
+/// manual trigger, so the trigger gate is always clear). Under the default
+/// `Reconciled` mode `Ready` is exactly what it was before.
 pub(super) fn schedule_ready_status(
     schedule: &SnapshotSchedule,
     ambiguity: Option<&TimezoneAmbiguity>,
     hold: Option<ScheduleHold<'_>>,
     fanout_cap: Option<&[FanoutCapSkip]>,
+    health: &RunHealth,
+    readiness: ReadinessSpec,
 ) -> (serde_json::Value, i64) {
     use crate::consts::{
         BLOCKED_ON_UNREADABLE_RUN_REASON, FANOUT_TOO_LARGE_REASON, FANOUT_WITHIN_CAP_REASON,
@@ -78,13 +88,23 @@ pub(super) fn schedule_ready_status(
     } else {
         ("Scheduled", "the schedule is reconciled and active")
     };
-    let conditions = io::set_ready(
-        &existing,
-        Some(generation),
-        io::ReadyOutcome::Ready,
-        reason,
-        message,
+    let override_ = fold_readiness(
+        readiness.mode,
+        readiness.failure_threshold,
+        health,
+        &crate::run_outcome::TriggerGate::Clear,
     );
+    let conditions = match &override_ {
+        Some(o) => io::set_ready(&existing, Some(generation), o.outcome, o.reason, &o.message),
+        None => io::set_ready(
+            &existing,
+            Some(generation),
+            io::ReadyOutcome::Ready,
+            reason,
+            message,
+        ),
+    };
+    let conditions = last_run_condition(&conditions, Some(generation), health);
     // Upsert the timezone-ambiguity condition either way so it clears once the
     // disagreement is resolved (order-stable, transition-time-preserving).
     let tz_message = match ambiguity {
@@ -293,6 +313,10 @@ pub(super) struct WaitFacts {
     pub(super) parked: bool,
     /// Whether a run this schedule did not start is holding this slot (#584).
     pub(super) other_run: bool,
+    /// Whether this pass's run-outcome fold changed what status records — a
+    /// newly completed slot, or a `LastRunSucceeded` condition not yet written
+    /// (#871). Without it a finished run would surface only at the next fire.
+    pub(super) outcome_changed: bool,
 }
 
 /// Whether `status.observedGeneration` lags `metadata.generation` — a spec edit
@@ -323,6 +347,7 @@ pub(super) fn wait_needs_status_patch(
                 || recorded_blocked_on_unreadable(schedule)
                 || now.parked != recorded_held_by_parked_run(schedule)
                 || now.other_run != recorded_held_by_other_run(schedule)
+                || now.outcome_changed
                 || observed_generation_stale(schedule)
         }
     }

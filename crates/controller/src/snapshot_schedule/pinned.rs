@@ -14,13 +14,13 @@ use super::fire::{fire_for_targets, scheduled_backup_name};
 use super::gate::{
     OTHER_RUN_HOLD_REQUEUE, SlotGate, UNREADABLE_RUN_HOLD_REQUEUE, foreign_run_holding,
 };
+use super::outcome::fired_status_body;
 use super::reconcile::SchedulePass;
 use super::replace::{ReplacePlan, replace_active_runs};
 use super::runs::{UnreadableRun, classify_active_runs};
 use super::status::{
     ScheduleHold, WaitFacts, other_run_message, recorded_blocked_on_unreadable,
-    recorded_held_by_other_run, recorded_held_by_parked_run, schedule_ready_status,
-    wait_needs_status_patch,
+    recorded_held_by_other_run, recorded_held_by_parked_run, wait_needs_status_patch,
 };
 use super::timing::{EffectiveSchedule, PinnedSlot, ScheduleResolution, resolve_pinned_slot};
 use super::{SlotDisposition, slot_disposition};
@@ -101,8 +101,7 @@ async fn repin_after_timing_change(
     // there is no due slot for anything to hold shut. If the blocker is
     // still there when the new slot comes due, the concurrency path below
     // re-sets the gate (and re-Events) then.
-    let (conditions, generation) =
-        schedule_ready_status(pass.schedule, eff.ambiguity.as_ref(), None, None);
+    let (conditions, generation) = pass.ready_status(eff.ambiguity.as_ref(), None, None);
     pass.patch_status(serde_json::json!({
         "nextSchedule": eff.pin_json(next),
         "observedGeneration": generation,
@@ -132,8 +131,7 @@ async fn skip_expired_slot(
 ) -> Result<Action> {
     let schedule = pass.schedule;
     let next = pass.next_slot(eff)?;
-    let (conditions, generation) =
-        schedule_ready_status(schedule, eff.ambiguity.as_ref(), hold, None);
+    let (conditions, generation) = pass.ready_status(eff.ambiguity.as_ref(), hold, None);
     pass.patch_status(serde_json::json!({
         "nextSchedule": eff.pin_json(next),
         "observedGeneration": generation,
@@ -198,20 +196,17 @@ async fn fire_due_slot(
         .filter(|_| !outcome.fanned_out)
         .map(|_| scheduled_backup_name(&pass.name, slot));
     let next = pass.next_slot(eff)?;
-    let (conditions, generation) = schedule_ready_status(
-        schedule,
+    let (conditions, generation) = pass.ready_status(
         eff.ambiguity.as_ref(),
         gate.hold(),
         Some(&outcome.cap_skipped),
     );
-    pass.patch_status(serde_json::json!({
-        "lastSchedule": { "at": slot.to_rfc3339(), "snapshotRef": snapshot_ref.map(|n| serde_json::json!({ "name": n })) },
-        "nextSchedule": eff.pin_json(next),
-        "consecutiveFailures": 0,
-        "observedGeneration": generation,
-        "conditions": conditions,
-    }))
-    .await?;
+    // The run-outcome fields (`consecutiveFailures`, `lastCompletedRun`, …)
+    // ride `patch_status`: the fold, never a constant (#871).
+    let mut body = fired_status_body(slot, snapshot_ref, eff.pin_json(next));
+    body["observedGeneration"] = serde_json::json!(generation);
+    body["conditions"] = conditions;
+    pass.patch_status(body).await?;
     Ok(pass.requeue_until(next))
 }
 
@@ -229,8 +224,7 @@ async fn hold_on_unreadable(
     blocked: &UnreadableRun,
 ) -> Result<Action> {
     let schedule = pass.schedule;
-    let (conditions, generation) = schedule_ready_status(
-        schedule,
+    let (conditions, generation) = pass.ready_status(
         eff.ambiguity.as_ref(),
         Some(ScheduleHold::Unreadable(blocked)),
         None,
@@ -295,6 +289,11 @@ async fn hold_on_unreadable(
 /// edit (a `suspend` toggle, a cron edit) bumps `metadata.generation`, and
 /// without this the status — and Ready's reason — would keep describing the
 /// old spec until the next fire.
+///
+/// A newly completed slot forces the patch too (#871), so `lastCompletedRun`,
+/// the streak, `LastRunSucceeded` and (under `readiness.mode: RunOutcome`)
+/// `Ready` report a finished run on the pass that sees it finish, not at the
+/// next fire.
 async fn wait_for_slot(
     pass: &SchedulePass<'_>,
     eff: &EffectiveSchedule,
@@ -309,6 +308,7 @@ async fn wait_for_slot(
         tz_ambiguous: eff.ambiguity.is_some(),
         parked: gate.parked_hold().is_some(),
         other_run: gate.other_run.is_some(),
+        outcome_changed: pass.outcome_changed(),
     };
     // The hold events below are gated on THIS write: an event fires only on the
     // pass that records its condition. A `Degraded` pass writes nothing, so it
@@ -317,8 +317,7 @@ async fn wait_for_slot(
     // other-run hold, 1s for the parked one) for as long as resolution fails.
     let status_written = wait_needs_status_patch(schedule, resolution, wait_now);
     if status_written {
-        let (conditions, generation) =
-            schedule_ready_status(schedule, eff.ambiguity.as_ref(), gate.hold(), None);
+        let (conditions, generation) = pass.ready_status(eff.ambiguity.as_ref(), gate.hold(), None);
         pass.patch_status(serde_json::json!({
             "observedGeneration": generation,
             "conditions": conditions,

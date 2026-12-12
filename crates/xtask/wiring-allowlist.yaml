@@ -204,10 +204,6 @@ allow:
     reason: >-
       Never written; the lease's claim time is not recorded even though the
       ownership block is..
-  - path: SnapshotSchedule.status.lastSuccessfulSchedule
-    reason: >-
-      Never written; lastSchedule/nextSchedule ARE written and read, only the
-      success variant was left unwired..
   - path: SnapshotPolicy.status.repositorySummary
     reason: >-
       Status OUTPUT, not input: written every reconcile by
@@ -243,10 +239,3 @@ allow:
     reason: >-
       #871 — the policy per-cell fold's monotonic watermark and the
       failed-manual prune guard.
-  - path: SnapshotSchedule.status.lastCompletedRun
-    reason: >-
-      #871 — written/read by the schedule per-slot run-outcome fold.
-  - path: SnapshotSchedule.status.lastCompletedRun.failedSnapshots
-    reason: >-
-      #871 — written by the schedule per-slot fold; read by the
-      LastRunSucceeded message and the CLI/UI surfaces.

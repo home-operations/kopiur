@@ -34,6 +34,8 @@ mod inherited_defaults;
 mod next_fire_and_gates;
 mod other_run_blockers;
 mod other_run_holds;
+mod outcome;
+mod outcome_reconcile;
 mod pin_recompute;
 mod pin_reconcile;
 mod policy_selection;
@@ -388,6 +390,10 @@ fn inheriting_pinned_schedule(pinned_jitter: Option<&str>) -> SnapshotSchedule {
             jitter: pinned_jitter.map(str::to_string),
             snapshot_ref: None,
         }),
+        // A post-#871 steady state already records `LastRunSucceeded`; its
+        // absence (an object last written by an older build) forces one
+        // catch-up patch on the not-due path, which these tests don't assert.
+        conditions: crate::run_outcome::last_run_condition(&[], Some(3), &no_runs()),
         ..Default::default()
     });
     s
@@ -410,4 +416,14 @@ fn manual_run(name: &str, policy: &str, phase: Option<SnapshotPhase>) -> Snapsho
         namespace: None,
     });
     s
+}
+
+/// The run health of a schedule with no completed run (#871) — what every
+/// pre-#871 `schedule_ready_status` test asserted against.
+fn no_runs() -> crate::run_outcome::RunHealth {
+    crate::run_outcome::RunHealth {
+        verdict: None,
+        streak: 0,
+        detail: String::new(),
+    }
 }

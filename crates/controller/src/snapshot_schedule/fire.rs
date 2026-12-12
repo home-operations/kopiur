@@ -9,6 +9,7 @@ use kube::runtime::reflector::ObjectRef;
 use kube::{Api, ResourceExt};
 
 use kopiur_api::common::{DeletionPolicy, PolicyRef, RepositoryRef, ScheduleDeletePolicy};
+use kopiur_api::consts::SLOT_ANNOTATION;
 use kopiur_api::snapshot::SnapshotSpec;
 use kopiur_api::{Snapshot, SnapshotPolicy, SnapshotSchedule};
 
@@ -155,6 +156,8 @@ pub(super) async fn policy_default_deletion_policy(
 /// for a multi-repo fan-out child — the repository pin.
 /// `default_deletion_policy` is resolved ONCE per policy by the caller
 /// ([`fire_for_targets`], the audit-M10 GET hoist), not re-fetched per child.
+/// `slot` is stamped as [`SLOT_ANNOTATION`] so the run-outcome fold can group
+/// the slot's fan-out children (#871).
 async fn create_scheduled_backup(
     ctx: &Context,
     schedule: &SnapshotSchedule,
@@ -162,6 +165,7 @@ async fn create_scheduled_backup(
     cell: &MintCell,
     policy_ref: &PolicyRef,
     default_deletion_policy: Option<DeletionPolicy>,
+    slot: DateTime<Utc>,
 ) -> Result<()> {
     let backup_name = cell.name.as_str();
     let owner = io::owner_ref_for(schedule, "SnapshotSchedule")?;
@@ -203,6 +207,10 @@ async fn create_scheduled_backup(
         ),
     );
     backup.metadata = io::child_meta(backup_name, namespace, labels, Some(owner));
+    backup.metadata.annotations = Some(std::collections::BTreeMap::from([(
+        SLOT_ANNOTATION.to_string(),
+        slot.to_rfc3339(),
+    )]));
 
     let api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), namespace);
     io::apply(&api, backup_name, &backup).await?;
@@ -367,6 +375,7 @@ pub(super) async fn fire_for_targets(
                         cell,
                         pref,
                         default_deletion_policy,
+                        slot,
                     )
                     .await?;
                 }

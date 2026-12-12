@@ -110,8 +110,14 @@ fn the_runnable_gate_is_set_and_cleared_from_the_same_fact() {
         snapshot: "nightly-20260807".into(),
         phase: "Quiescing".into(),
     };
-    let (conditions, _) =
-        schedule_ready_status(&sched, None, Some(ScheduleHold::Unreadable(&blocked)), None);
+    let (conditions, _) = schedule_ready_status(
+        &sched,
+        None,
+        Some(ScheduleHold::Unreadable(&blocked)),
+        None,
+        &no_runs(),
+        Default::default(),
+    );
     let conds: Vec<k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition> =
         serde_json::from_value(conditions).unwrap();
     let gate = conds
@@ -144,7 +150,8 @@ fn the_runnable_gate_is_set_and_cleared_from_the_same_fact() {
         ..Default::default()
     });
     assert!(recorded_blocked_on_unreadable(&sched));
-    let (cleared, _) = schedule_ready_status(&sched, None, None, None);
+    let (cleared, _) =
+        schedule_ready_status(&sched, None, None, None, &no_runs(), Default::default());
     let cleared: Vec<k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition> =
         serde_json::from_value(cleared).unwrap();
     let gate = cleared

@@ -206,6 +206,11 @@ pub struct SnapshotScheduleStatus {
     pub conditions: Vec<Condition>,
 }
 
+/// The most `Snapshot` names [`ScheduleRunOutcome::failed_snapshots`] records
+/// (its schema `maxItems`). The controller truncates to this same constant, so
+/// the schema bound and the writer cannot drift apart.
+pub const MAX_RECORDED_FAILED_SNAPSHOTS: usize = 10;
+
 /// The outcome of one completed firing (`status.lastCompletedRun`): every
 /// `Snapshot` the slot created has finished.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
@@ -226,7 +231,7 @@ pub struct ScheduleRunOutcome {
     /// Names of the failed `Snapshot`s, at most 10 (see `failed` for the
     /// total).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(length(max = 10))]
+    #[schemars(length(max = MAX_RECORDED_FAILED_SNAPSHOTS))]
     pub failed_snapshots: Vec<String>,
 }
 

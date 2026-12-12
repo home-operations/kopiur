@@ -237,8 +237,14 @@ async fn replace_holds_behind_a_foreign_run_and_deletes_nothing() {
 #[tokio::test]
 async fn the_other_run_hold_events_once_and_clears_when_the_run_finishes() {
     let held = |mut s: SnapshotSchedule| {
-        let (conds, _) =
-            schedule_ready_status(&s, None, Some(ScheduleHold::OtherRun("pg-manual-1")), None);
+        let (conds, _) = schedule_ready_status(
+            &s,
+            None,
+            Some(ScheduleHold::OtherRun("pg-manual-1")),
+            None,
+            &no_runs(),
+            Default::default(),
+        );
         s.status.as_mut().unwrap().conditions = serde_json::from_value(conds).unwrap();
         s
     };
