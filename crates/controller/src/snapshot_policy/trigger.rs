@@ -28,7 +28,6 @@
 
 use chrono::{DateTime, Utc};
 use kube::ResourceExt;
-use sha2::{Digest, Sha256};
 
 use kopiur_api::common::PolicyRef;
 use kopiur_api::consts::{
@@ -41,64 +40,11 @@ use kopiur_api::snapshot_policy::{TriggerPhase, TriggerStatus};
 use kopiur_api::{Origin, Snapshot, SnapshotPolicy};
 
 use super::trigger_fold::{FoldInputs, fold_manifest};
+pub(crate) use super::trigger_run_hash::run_hash;
+#[cfg(test)]
+pub(crate) use super::trigger_run_hash::trigger_hash;
 use crate::consts::{CONFIG_LABEL, ORIGIN_LABEL};
 use crate::snapshot_schedule::fanout_cap_exceeded;
-
-/// The full lowercase hex SHA-256 of `token` — the run hash a build from
-/// before `status.trigger.hash` used, kept so a run recorded without a hash
-/// still finds its children ([`run_hash`]).
-pub(crate) fn trigger_hash(token: &str) -> String {
-    hex(Sha256::digest(token.as_bytes()).as_slice())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// Lowercase hex SHA-256 over `parts`, each length-prefixed so no two
-/// different part lists hash the same bytes.
-fn sha256_hex(parts: &[&str]) -> String {
-    let mut hasher = Sha256::new();
-    for part in parts {
-        hasher.update((part.len() as u64).to_be_bytes());
-        hasher.update(part.as_bytes());
-    }
-    hex(hasher.finalize().as_slice())
-}
-
-/// The hash of the run `token` requests on `policy` — the value of
-/// [`TRIGGER_TOKEN_ANNOTATION`] on every child it mints, and (its first 8
-/// characters) the hash segment of their names.
-///
-/// * Recorded for this token with a hash ⇒ that hash, verbatim: a run keeps
-///   its names for as long as it is the recorded one.
-/// * Recorded for this token without one (a pre-hash build wrote it) ⇒
-///   [`trigger_hash`], the names that build gave its children.
-/// * Not recorded yet (a new request) ⇒ a hash over the token, the policy's
-///   UID and the PREVIOUS recorded run (its token and `requestedAt`). The UID
-///   keeps a re-created policy from adopting the Snapshots its predecessor
-///   retained; the previous run keeps a value used before from adopting the
-///   Snapshots of its earlier use.
-///
-/// A new request's hash is a pure function of what is stored, so every pass
-/// before its first status write derives the same one — minting stays an
-/// idempotent apply even when that write is retried or the cache lags.
-pub(crate) fn run_hash(policy: &SnapshotPolicy, token: &str) -> String {
-    let stored = policy.status.as_ref().and_then(|s| s.trigger.as_ref());
-    let recorded = stored.filter(|r| r.manual.as_deref() == Some(token));
-    match (recorded, recorded.and_then(|r| r.hash.as_deref())) {
-        (Some(_), Some(hash)) => hash.to_string(),
-        (Some(_), None) => trigger_hash(token),
-        (None, _) => sha256_hex(&[
-            token,
-            &policy.uid().unwrap_or_default(),
-            stored.and_then(|p| p.manual.as_deref()).unwrap_or_default(),
-            stored
-                .and_then(|p| p.requested_at.as_deref())
-                .unwrap_or_default(),
-        ]),
-    }
-}
 
 /// The marker between the policy name and the token hash in a child name.
 const TRIGGER_MARKER: &str = "-trigger-";

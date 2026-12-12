@@ -135,3 +135,50 @@ fn a_run_recorded_without_a_hash_keeps_its_token_hash() {
     );
     assert_eq!(run_hash(&p, "v1"), trigger_hash("v1"));
 }
+
+/// `status.trigger.hash` is a plain string in the CRD, so a hand-edited or
+/// corrupted value can be anything. A value that is not 64 lowercase hex
+/// characters must never be sliced into a name (too short, or a multi-byte
+/// character across the 8-byte cut, panics the reconcile). It is replaced by
+/// a well-formed hash that matches none of the run's children, so the run
+/// ends `Failed` instead of adopting anything.
+#[test]
+fn a_malformed_recorded_hash_is_never_used_or_sliced() {
+    for bad in [
+        "abc",
+        "",
+        "ééééé",
+        &"A".repeat(64),
+        &"g".repeat(64),
+        &"a".repeat(65),
+    ] {
+        let p = trig_policy(
+            false,
+            manual("v1"),
+            serde_json::json!({
+                "manual": "v1",
+                "hash": bad,
+                "phase": "Running",
+                "snapshots": ["pg-trigger-x"],
+                "requestedAt": "2026-11-30T00:00:00+00:00",
+            }),
+        );
+        let hash = run_hash(&p, "v1");
+        assert_eq!(hash.len(), 64, "{bad:?} -> {hash}");
+        assert!(
+            hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+            "{bad:?} -> {hash}"
+        );
+        assert_ne!(hash, bad);
+        assert_ne!(hash, trigger_hash("v1"), "never the pre-hash names either");
+        let cells = cells_for(&p, "v1", &[]);
+        assert!(cells[0].name.ends_with(&hash[..8]));
+        // The recorded manifest child cannot be found under it: the run fails.
+        let plan = trigger_plan(&p, true, &cells, &[], now());
+        assert_eq!(
+            status_of(&plan).phase,
+            Some(TriggerPhase::Failed),
+            "{bad:?}"
+        );
+    }
+}
