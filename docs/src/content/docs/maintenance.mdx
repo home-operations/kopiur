@@ -365,12 +365,7 @@ $ kubectl get jobs -n billing -l app.kubernetes.io/component=maintenance
 
 A `Maintenance` reports `Ready=True` once it is reconciled, even if its runs are failing; the failure shows on `LastRunSucceeded` and in `status.<quick|full>.lastOutcome`. To make `Ready` itself fail while maintenance fails, so a Flux or Argo CD health check catches it, set `spec.readiness` on an authored `Maintenance`, as [example 08](/examples/#example-08--maintenance) does:
 
-```yaml
-spec:
-  readiness:
-    mode: RunOutcome # default Reconciled: outcomes never affect Ready
-    failureThreshold: 2 # consecutive failures of one pass before Ready goes False (default 1)
-```
+<Code code={region(examples08Maintenance, "readiness")} lang="yaml" title="deploy/examples/08-maintenance.yaml — spec.readiness" />
 
 Under `RunOutcome` the `Maintenance` goes `Ready=False`, `Stalled`, reason `LastRunFailed`, once `failureThreshold` runs of the quick pass, or of the full pass, have failed in a row. Each pass counts its own streak. An [on-demand run](#running-maintenance-on-demand) counts towards its pass like a scheduled one, so a successful on-demand run of the failing pass clears the gate. The next successful run of that pass clears it too.
 

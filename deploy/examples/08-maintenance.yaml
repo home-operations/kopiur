@@ -69,6 +69,7 @@ spec:
     backoffLimit: 1
     activeDeadlineSeconds: 14400 # cap a RUNNING maintenance Job (4h)
     podStartupDeadlineSeconds: 300 # fail fast if the maintenance mover can't START in 5m (default 300)
+  # region readiness
   # Opt-in: fold run outcomes into Ready, so a GitOps health check on this
   # Maintenance fails while maintenance itself is failing. Default Reconciled
   # (outcomes appear only on the LastRunSucceeded condition). Quick and full
@@ -76,4 +77,5 @@ spec:
   readiness:
     mode: RunOutcome
     failureThreshold: 2
+  # endregion readiness
 # endregion standalone

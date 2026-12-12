@@ -37,13 +37,14 @@ spec:
       # spec.trigger.manual changes with it: one backup per image change.
       APP_IMAGE: "ghcr.io/example/myapp:1.4.2"
   # Wait on the backups. The policy covers scheduled AND triggered runs; the
-  # schedule adds a per-firing verdict. With `wait: true` instead, Flux health
-  # checks every object it applied, these included.
+  # schedule adds a per-firing verdict.
+  #
+  # The PVC is deliberately NOT health-checked: kstatus wants it Bound, and on a
+  # WaitForFirstConsumer StorageClass (local-path, OpenEBS LocalPV, TopoLVM) it
+  # binds only once the app mounts it, and the app waits for THIS Kustomization,
+  # so the check would deadlock. For the same reason do not use `wait: true` here
+  # on such a class (it health-checks every applied object, the PVC included).
   healthChecks:
-    - apiVersion: v1
-      kind: PersistentVolumeClaim
-      name: myapp-data
-      namespace: billing
     - apiVersion: kopiur.home-operations.com/v1alpha1
       kind: SnapshotPolicy
       name: myapp-data

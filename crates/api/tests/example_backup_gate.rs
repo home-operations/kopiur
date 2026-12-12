@@ -1,7 +1,9 @@
 //! Example 52 (#871, "Gate deploys on backup health" in docs/…/gitops.mdx) and
 //! the `readiness` block example 08 teaches: the run-outcome knobs must survive
-//! the round trip AND pass the shared admission validators, and the Flux half
-//! must name the objects the storage half actually defines.
+//! the round trip AND pass the shared admission validators (plus the
+//! admission-only extras the webhook adds), and the Flux half must name the
+//! objects the storage half actually defines without health-checking the PVC
+//! (a WaitForFirstConsumer claim binds only once the gated app mounts it).
 //!
 //! `examples_match_crd_shapes` already proves every document deserializes. It
 //! cannot catch the failure that matters here: an optional block silently
@@ -60,7 +62,16 @@ fn the_backup_gate_policy_keeps_its_readiness_and_trigger_and_admits() {
     assert_eq!(t.on_no_sources, OnNoSources::Defer);
     assert_eq!(t.concurrency, TriggerConcurrency::Wait);
 
-    let errs = kopiur_api::validate::validate_backup_config(&policy);
+    // What the webhook runs for a SnapshotPolicy: the shared validator plus the
+    // admission-only extras.
+    let mut errs = kopiur_api::validate::validate_backup_config(&policy);
+    errs.extend(kopiur_api::validate::validate_backup_config_admission_extras(&policy));
+    errs.extend(kopiur_api::validate::validate_cache_legacy_budgets_for(
+        &policy, None,
+    ));
+    errs.extend(kopiur_api::validate::validate_legacy_extra_args(
+        &policy, None,
+    ));
     assert!(errs.is_empty(), "example 52 policy refused: {errs:?}");
 }
 
@@ -76,7 +87,8 @@ fn the_backup_gate_schedule_targets_the_policy_and_gates() {
         schedule.policy_ref.as_ref().map(|p| p.name.as_str()),
         Some("myapp-data")
     );
-    let errs = kopiur_api::validate::validate_backup_schedule(&schedule);
+    let mut errs = kopiur_api::validate::validate_backup_schedule(&schedule);
+    errs.extend(kopiur_api::validate::validate_backup_schedule_admission_extras(&schedule));
     assert!(errs.is_empty(), "example 52 schedule refused: {errs:?}");
 }
 
@@ -104,6 +116,10 @@ fn the_flux_half_health_checks_the_storage_objects() {
         );
     }
     assert!(
+        !checks.iter().any(|c| c["kind"] == "PersistentVolumeClaim"),
+        "health-checking the PVC deadlocks on WaitForFirstConsumer storage: {checks:?}"
+    );
+    assert!(
         ks["spec"]["postBuild"]["substitute"]["APP_IMAGE"].is_string(),
         "myapp-storage must substitute the APP_IMAGE the trigger token reads"
     );
@@ -124,6 +140,9 @@ fn the_standalone_maintenance_example_keeps_its_readiness_and_admits() {
     let r = m.readiness.expect("spec.readiness must survive");
     assert_eq!(r.mode, ReadinessMode::RunOutcome);
     assert_eq!(r.failure_threshold, 2);
-    let errs = kopiur_api::validate::validate_maintenance(&m);
+    let mut errs = kopiur_api::validate::validate_maintenance(&m);
+    errs.extend(kopiur_api::validate::validate_maintenance_admission_extras(
+        &m,
+    ));
     assert!(errs.is_empty(), "example 08 Maintenance refused: {errs:?}");
 }

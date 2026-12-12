@@ -604,7 +604,7 @@ The trigger becomes a deploy gate when you combine it with `spec.readiness.mode:
 
 By default a policy's `Ready` means it is configured and its repositories are reachable; a failed backup does not change it. The policy always reports its latest runs on a separate `LastRunSucceeded` condition, though: `True`, `False` with the failed cells named, or `Unknown` before anything has completed.
 
-Set `spec.readiness.mode: RunOutcome` to fold those outcomes into `Ready`, so a health check fails while backups do. `readiness.failureThreshold` (default `1`) is how many consecutive failures of any one cell it takes, and `readiness.countedRuns` (default `All`) whether ad-hoc manual runs count. A `SnapshotSchedule` has the same `readiness` block, judged per firing. The full behaviour is in [GitOps → Gate deploys on backup health](/gitops/#gate-deploys-on-backup-health).
+Set `spec.readiness.mode: RunOutcome` to fold those outcomes into `Ready`, so a health check fails while backups do. `readiness.failureThreshold` (default `1`) is how many consecutive failures of any one cell it takes, and `readiness.countedRuns` (default `All`) whether ad-hoc manual runs count. A `SnapshotSchedule` has a `readiness` block too, with `mode` and `failureThreshold` only (no `countedRuns`), judged per firing. The full behaviour is in [GitOps → Gate deploys on backup health](/gitops/#gate-deploys-on-backup-health).
 
 ### hooks — quiesce the app around the snapshot
 

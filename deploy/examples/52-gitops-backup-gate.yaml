@@ -22,6 +22,11 @@
 #
 # Prerequisites: the `nas-primary` Repository from example 01 in `billing`.
 #
+# First deploy on a WaitForFirstConsumer StorageClass: the token is new on the
+# first apply, so the trigger tries to back up a PVC nothing has mounted yet
+# (the app waits for it). Leave `trigger` out of the first commit and add it
+# once the app has run; see "The first deploy" in docs/…/gitops.mdx.
+#
 # Without Flux, `${APP_IMAGE}` is just a literal string: `kubectl apply -f`
 # still works, it runs the trigger once with that literal token.
 #
