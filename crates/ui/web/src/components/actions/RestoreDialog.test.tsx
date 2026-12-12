@@ -171,6 +171,29 @@ describe("RestoreDialog", () => {
     expect(sentBody(RESTORE)).toEqual(expected);
   });
 
+  it("sends credentialProjection only when the copy is asked for", async () => {
+    mockApi({ [RESTORE]: jsonResponse(receipt) });
+    renderWithClient(<RestoreDialog namespace="media" />);
+    const user = await open();
+    // The default is the CRD's: the Secret is expected in the restore's namespace.
+    expect(screen.getByRole("radio", { name: /already in/ })).toBeChecked();
+    await user.type(screen.getByLabelText("Snapshot name"), "nightly-1");
+    await user.type(screen.getByLabelText("Claim name"), "data");
+    await user.click(screen.getByRole("radio", { name: /Leave existing files alone/ }));
+    await user.click(screen.getByRole("radio", { name: /Copy the repository/ }));
+    await user.click(screen.getByRole("button", { name: "Create the restore" }));
+    const expected: RestoreBody = {
+      namespace: "media",
+      source: { snapshotRef: { name: "nightly-1" } },
+      target: { pvcRef: { name: "data" } },
+      overwrite: false,
+      credentialProjection: true,
+    };
+    await waitFor(() => {
+      expect(sentBody(RESTORE)).toEqual(expected);
+    });
+  });
+
   it("will not send until overwrite is answered, because unset means overwrite", async () => {
     mockApi({ [RESTORE]: jsonResponse(receipt) });
     renderWithClient(<RestoreDialog namespace="media" />);

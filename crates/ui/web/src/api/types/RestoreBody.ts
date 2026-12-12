@@ -55,4 +55,13 @@ sourcePath?: string | null,
  * Omitted or empty restores the whole snapshot. Lands on the CRD's
  * `spec.selection.paths`, validated there (relative, normalized, no `..`).
  */
-paths?: Array<string> | null, };
+paths?: Array<string> | null,
+/**
+ * Copy the repository's credential Secret(s) into the restore's
+ * namespace for this run, instead of expecting them to be there already.
+ * Lands on the CRD's `spec.credentialProjection.enabled`. Omitted or
+ * `false` leaves the CRD default (off). A `ClusterRepository` must allow
+ * it (`spec.credentialProjection.allowed`) and the install must enable
+ * `features.credentialProjection`.
+ */
+credentialProjection?: boolean | null, };

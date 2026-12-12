@@ -258,6 +258,32 @@ fn every_source_and_target_combination_builds_a_restore() {
     }
 }
 
+/// The console used to hard-code "no projection", so a restore whose
+/// repository credentials live in another namespace could never be created
+/// from it. The choice now reaches `spec.credentialProjection`; unset or
+/// `false` writes nothing, leaving the CRD's default (off).
+#[test]
+fn credential_projection_reaches_the_spec_only_when_asked_for() {
+    let base = serde_json::json!({
+        "namespace": "prod",
+        "source": snapshot_ref_source(),
+        "target": pvc_ref_target(),
+    });
+    let mut on = base.clone();
+    on["credentialProjection"] = serde_json::Value::Bool(true);
+    assert_eq!(
+        built_spec(on)["spec"]["credentialProjection"],
+        serde_json::json!({ "enabled": true })
+    );
+
+    let mut off = base.clone();
+    off["credentialProjection"] = serde_json::Value::Bool(false);
+    for value in [base, off] {
+        let wire = built_spec(value);
+        assert!(wire["spec"].get("credentialProjection").is_none(), "{wire}");
+    }
+}
+
 #[test]
 fn overwrite_maps_to_overwrite_files_alone_and_is_absent_when_unset() {
     let base = serde_json::json!({
