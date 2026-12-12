@@ -335,9 +335,11 @@ async fn handle_manual_run<D: ReplicationDriver>(
             Some(false) => {
                 pass.manual(request, P::Failed).await?;
                 pass.driver.after_job_failed(pass).await;
-                // The SAME text `idle_ready` keeps reporting on later passes:
-                // the Ready write is guarded on (status, reason) only, so this
-                // pass's message is the one that sticks.
+                // Fallback text only: the mover normally already wrote
+                // Ready=False/ReplicationFailed with the real kopia error, and
+                // the (status, reason)-guarded write keeps THAT message. This
+                // lands when the mover could not write status (crash / OOM).
+                // Same text as `idle_ready`, so the two never disagree.
                 Ok(ManualRunVerdict::Continue(Some(RunStall::new(
                     REPLICATION_FAILED_REASON,
                     failed_manual_run_message(&request.raw),

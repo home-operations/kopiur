@@ -286,9 +286,16 @@ where
 /// `Ready` reason for a failed replication run — scheduled or requested.
 pub const REPLICATION_FAILED_REASON: &str = "ReplicationFailed";
 
-/// The `Ready` message for a failed REQUESTED run (what / why / fix). Shared by
-/// the pass that observes the failure and [`idle_ready`] on every later pass,
-/// so the text never depends on which of them wrote it first.
+/// The CONTROLLER's fallback `Ready` message for a failed REQUESTED run (what /
+/// why / fix), used by the pass that observes the failure and by
+/// [`idle_ready`] on later passes.
+///
+/// In the common path it is NOT what users see: the mover itself writes
+/// `Ready=False`/`ReplicationFailed` with the real kopia error, and
+/// `patch_ready_if_changed` is guarded on `(status, reason)` only, so the
+/// controller's write is skipped and the mover's message is kept (deliberately
+/// — it carries the actual cause). This text lands only when the mover could
+/// not write status (pod crash / OOM-kill) or after `ManualRunOutcomeLost`.
 pub fn failed_manual_run_message(requested_at: &str) -> String {
     format!(
         "the requested replication run (run-requested {requested_at}) failed, and no \
@@ -303,7 +310,8 @@ pub fn failed_manual_run_message(requested_at: &str) -> String {
 ///
 /// `Stalled`/[`REPLICATION_FAILED_REASON`] while the recorded requested run is
 /// `Failed` and its `completedAt` is newer than `lastReplicated` (or nothing has
-/// ever replicated) — so an answered failure no longer reverts to `Ready/Idle`
+/// ever replicated), and no success landed at or after the request's
+/// `requestedAt` — so an answered failure no longer reverts to `Ready/Idle`
 /// one reconcile later. A later successful run (scheduled or requested) stamps
 /// a newer `lastReplicated` and clears it. Otherwise `Ready`/`Idle`.
 ///
@@ -353,6 +361,19 @@ fn failed_since_last_success(
     let Some(success) = last_replicated.and_then(parse) else {
         return true;
     };
+    // A genuinely failed run never stamps `lastReplicated`, so a success at or
+    // after the REQUEST instant means this request's run actually succeeded —
+    // the `ManualRunOutcomeLost` case, where the Job was TTL-reaped before its
+    // (successful) outcome was read and the controller recorded `Failed` with
+    // `completedAt = now`, i.e. AFTER the mover's own `lastReplicated` stamp.
+    if manual
+        .requested_at
+        .as_deref()
+        .and_then(parse)
+        .is_some_and(|requested| success >= requested)
+    {
+        return false;
+    }
     manual
         .completed_at
         .as_deref()

@@ -99,12 +99,35 @@ fn a_fresh_stall_still_wins_over_the_recorded_outcome() {
 }
 
 #[test]
-fn the_in_pass_failure_message_matches_the_sticky_one() {
-    // The Ready write is guarded on (status, reason) only, so the message the
-    // failing pass writes is the one that sticks: it must be the same text.
+fn the_controller_fallback_message_is_one_text() {
+    // The controller's text is only a FALLBACK: normally the mover already
+    // wrote Ready=False/ReplicationFailed with the real kopia error, and the
+    // (status, reason)-guarded write keeps it. The controller's text lands only
+    // when the mover could not write status (crash / OOM) or after
+    // ManualRunOutcomeLost — and then the in-pass stall and the later idle
+    // passes must say the same thing.
     let manual = answered(ReplicationManualRunPhase::Failed, Some(FAILED_AT));
     assert_eq!(
         idle_ready(Some(&manual), None).message,
         failed_manual_run_message(RAW)
     );
+}
+
+#[test]
+fn lost_outcome_of_a_run_that_actually_succeeded_is_idle() {
+    // ManualRunOutcomeLost: the Job was TTL-reaped before its outcome was
+    // read, so the controller recorded Failed with completedAt = now. But the
+    // run SUCCEEDED — the mover stamped lastReplicated after the request and
+    // before that `now`. A genuine failure never stamps lastReplicated, so
+    // this must not stick as a false "failed".
+    let manual = answered(
+        ReplicationManualRunPhase::Failed,
+        Some("2026-06-11T14:00:00+00:00"),
+    );
+    let r = idle_ready(Some(&manual), Some("2026-06-11T12:03:00+00:00"));
+    assert_eq!(r.outcome, ReadyOutcome::Ready);
+    assert_eq!(r.reason, "Idle");
+    // A success BEFORE the request still does not clear a real failure.
+    let r = idle_ready(Some(&manual), Some("2026-06-11T11:59:00+00:00"));
+    assert_eq!(r.reason, "ReplicationFailed");
 }
