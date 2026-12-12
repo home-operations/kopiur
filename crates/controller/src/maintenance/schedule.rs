@@ -120,8 +120,8 @@ pub(super) fn last_handled_at(maint: &Maintenance, mode: MaintenanceMode) -> Opt
 /// time. Stamping `now` gives the same catch-up-once semantics as the mover's
 /// `lastRunAt = now` on a real run.
 ///
-/// Returns the folded run block when it wrote (`None` on a repeat
-/// observation). It does not touch `Ready` — the held-behind-repository path
+/// Returns the folded run block when it folded an outcome (`None` on a repeat
+/// observation, or a yielded run — stamped handled, outcome untouched). It does not touch `Ready` — the held-behind-repository path
 /// calls it too, and a hold keeps precedence; the unheld caller refreshes
 /// readiness itself ([`super::refresh_ready_after_outcome`]).
 pub(super) async fn record_handled_slot(
@@ -137,15 +137,25 @@ pub(super) async fn record_handled_slot(
     if last_handled_at(maint, mode).is_some_and(|at| at >= slot) {
         return Ok(None);
     }
-    // #871: a terminal-success Job is this mode's latest completed run. Fold it
-    // in the SAME patch as the handled stamp, so the guard above makes the
-    // outcome fold exactly-once too (a repeat observation never re-records).
+    let handled = serde_json::json!(now.to_rfc3339());
+    // #871: a YIELDED run (lease held by another owner) did no GC/compaction:
+    // it is not a success, so it must neither reset the failure streak nor
+    // claim `lastOutcome: Succeeded`. The slot is still marked handled — the
+    // re-fire guard needs it.
+    if super::run_yielded(api, name, maint).await {
+        let body = serde_json::json!({ super::mode_key(mode): { "lastHandledAt": handled } });
+        io::patch_status(api, name, body).await?;
+        return Ok(None);
+    }
+    // A real success is this mode's latest completed run. Fold it in the SAME
+    // patch as the handled stamp, so the guard above makes the outcome fold
+    // exactly-once too (a repeat observation never re-records).
     let next = super::record_run_outcome(
         super::run_status(maint.status.as_ref(), mode),
         kopiur_api::common::RunVerdict::Succeeded,
     );
     let mut body = super::run_outcome_patch(mode, &next);
-    body[super::mode_key(mode)]["lastHandledAt"] = serde_json::json!(now.to_rfc3339());
+    body[super::mode_key(mode)]["lastHandledAt"] = handled;
     io::patch_status(api, name, body).await?;
     Ok(Some(next))
 }

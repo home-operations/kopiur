@@ -34,7 +34,7 @@ use kopiur_kopia::MaintenanceMode;
 use kube::Api;
 use kube::api::{Patch, PatchParams};
 
-use super::{mover_mode, record_handled_slot, refresh_ready_after_outcome};
+use super::{mover_mode, record_handled_slot, refresh_ready_after_outcome, run_yielded};
 
 /// The status key for `mode`'s per-kind run block.
 pub(super) fn mode_key(mode: MaintenanceMode) -> &'static str {
@@ -111,7 +111,8 @@ pub(super) fn run_outcome_recorded(job: &Job) -> bool {
 
 /// Fold one terminal Job's `verdict` into `mode`'s run block exactly once (see
 /// the module docs) and stamp the Job. Returns the folded block, or `None` when
-/// this Job was already folded. Does NOT touch `Ready`: the held-behind-repository
+/// this Job was already folded or its run YIELDED the lease (read from the
+/// live `LeaseOwned` condition). Does NOT touch `Ready`: the held-behind-repository
 /// path records outcomes too, and a structural hold keeps precedence over the
 /// readiness fold — the unheld path uses [`record_job_outcome`].
 #[allow(clippy::too_many_arguments)]
@@ -127,18 +128,33 @@ pub(super) async fn fold_job_outcome(
     if run_outcome_recorded(job) {
         return Ok(None);
     }
-    let next = record_run_outcome(run_status(maint.status.as_ref(), mode), verdict.clone());
-    io::patch_status(api, name, run_outcome_patch(mode, &next)).await?;
+    // A run that YIELDED the lease exits successfully but did no GC/compaction:
+    // not a success, so it folds nothing (the Job is still stamped, once).
+    let yielded = match &verdict {
+        RunVerdict::Succeeded => run_yielded(api, name, maint).await,
+        RunVerdict::Failed | RunVerdict::Unknown(_) => false,
+    };
+    let (next, stamp) = if yielded {
+        (None, YIELDED_STAMP)
+    } else {
+        let next = record_run_outcome(run_status(maint.status.as_ref(), mode), verdict.clone());
+        io::patch_status(api, name, run_outcome_patch(mode, &next)).await?;
+        (Some(next), verdict.label())
+    };
     if let Some(job_name) = job.metadata.name.as_deref() {
         let body = Patch::Merge(serde_json::json!({
-            "metadata": { "annotations": { RUN_OUTCOME_RECORDED_ANNOTATION: verdict.label() } }
+            "metadata": { "annotations": { RUN_OUTCOME_RECORDED_ANNOTATION: stamp } }
         }));
         job_api
             .patch(job_name, &PatchParams::default(), &body)
             .await?;
     }
-    Ok(Some(next))
+    Ok(next)
 }
+
+/// [`RUN_OUTCOME_RECORDED_ANNOTATION`] value for a Job whose run yielded the
+/// lease: observed, deliberately not folded.
+pub(super) const YIELDED_STAMP: &str = "Yielded";
 
 /// [`fold_job_outcome`], then re-derive `Ready`/`LastRunSucceeded` from the
 /// result right away. `manual` is the `status.manualRun` this pass just wrote

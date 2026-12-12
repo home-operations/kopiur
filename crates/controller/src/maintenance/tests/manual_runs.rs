@@ -176,3 +176,69 @@ fn maintenance_op_threads_owner_and_aliases_from_ownership() {
             .is_empty()
     );
 }
+
+// --- #871: a manual run is folded BEFORE it is answered ---------------------
+
+fn terminal(phase: kopiur_api::ManualRunPhase) -> kopiur_api::ManualRunStatus {
+    kopiur_api::ManualRunStatus {
+        requested_at: Some("2026-06-11T12:00:00Z".into()),
+        mode: Some(kopiur_api::ManualRunMode::Quick),
+        phase: Some(phase),
+        completed_at: Some("2026-06-11T12:05:00Z".into()),
+    }
+}
+
+async fn settle(
+    phase: kopiur_api::ManualRunPhase,
+    fail_fold: bool,
+) -> (bool, Vec<(String, serde_json::Value)>) {
+    let mut m = maint_with_annotations(&[], None);
+    m.metadata.namespace = Some("apps".into());
+    let log = PatchLog::default();
+    let client = recording_client(
+        log.clone(),
+        serde_json::to_value(&m).expect("json"),
+        fail_fold,
+    );
+    let api: Api<Maintenance> = Api::namespaced(client.clone(), "apps");
+    let job_api: Api<Job> = Api::namespaced(client, "apps");
+    let mut job = Job::default();
+    job.metadata.name = Some("maint-mq-1".into());
+    let ok = settle_manual_job(&api, &job_api, "maint", &m, &job, terminal(phase))
+        .await
+        .is_ok();
+    let log = log.lock().expect("log").clone();
+    (ok, log)
+}
+
+#[tokio::test]
+async fn a_failed_fold_leaves_the_manual_run_unanswered() {
+    let (ok, log) = settle(kopiur_api::ManualRunPhase::Failed, true).await;
+    assert!(!ok, "the fold's transient error must surface");
+    assert!(
+        log.iter().all(|(_, b)| b["status"]["manualRun"].is_null()),
+        "status.manualRun must stay unanswered so the run is retried: {log:?}"
+    );
+    assert!(
+        log.iter().all(|(p, _)| !p.contains("/jobs/")),
+        "the Job must not be stamped before its outcome is folded: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_manual_run_is_folded_then_stamped_then_answered() {
+    let (ok, log) = settle(kopiur_api::ManualRunPhase::Failed, false).await;
+    assert!(ok);
+    let at = |pred: &dyn Fn(&(String, serde_json::Value)) -> bool| {
+        log.iter()
+            .position(pred)
+            .unwrap_or_else(|| panic!("missing write in {log:?}"))
+    };
+    let fold = at(&|(_, b)| b["status"]["quick"]["lastOutcome"] == "Failed");
+    let stamp = at(&|(p, _)| p.contains("/jobs/"));
+    let answer = at(&|(_, b)| b["status"]["manualRun"]["phase"] == "Failed");
+    assert!(
+        fold < stamp && stamp < answer,
+        "order fold<stamp<answer: {log:?}"
+    );
+}

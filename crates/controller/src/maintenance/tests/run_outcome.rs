@@ -222,8 +222,13 @@ fn lease_yield_still_takes_precedence() {
     let ready = cond(&conds, READY_CONDITION);
     assert_eq!(ready.status, "False");
     assert_eq!(ready.reason, "MaintenanceYielding");
-    // LastRunSucceeded is still written, and the lease condition survives.
-    assert_eq!(cond(&conds, LAST_RUN_SUCCEEDED_CONDITION).status, "False");
+    // LastRunSucceeded is still written — Unknown while yielding, not the
+    // stale False — and the lease condition survives.
+    let last = cond(&conds, LAST_RUN_SUCCEEDED_CONDITION);
+    assert_eq!(
+        (last.status.as_str(), last.reason.as_str()),
+        ("Unknown", "MaintenanceYielding")
+    );
     assert_eq!(
         cond(&conds, LEASE_OWNED_CONDITION).reason,
         LEASE_HELD_BY_OTHER_REASON
@@ -256,58 +261,13 @@ fn outcome_patch_touches_only_the_outcome_fields() {
     );
 }
 
-/// A mock apiserver that records every PATCH (path, body) and echoes back a
-/// Job for a Job path, else the Maintenance; anything else is a 404.
-fn recording_client(
-    log: std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
-    maint: serde_json::Value,
-) -> kube::Client {
-    use http::{Request, Response, StatusCode};
-    use kube::client::Body;
-    let svc = tower::service_fn(move |req: Request<Body>| {
-        let log = log.clone();
-        let maint = maint.clone();
-        async move {
-            let method = req.method().to_string();
-            let path = req.uri().path().to_string();
-            let bytes = http_body_util::BodyExt::collect(req.into_body())
-                .await
-                .expect("body")
-                .to_bytes();
-            let (status, body) = if method == "PATCH" {
-                let body: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
-                log.lock().expect("log").push((path.clone(), body));
-                let reply = if path.contains("/jobs/") {
-                    serde_json::json!({ "apiVersion": "batch/v1", "kind": "Job",
-                        "metadata": { "name": "j", "namespace": "apps" } })
-                } else {
-                    maint
-                };
-                (StatusCode::OK, reply)
-            } else {
-                let nf = serde_json::json!({ "kind": "Status", "apiVersion": "v1",
-                    "status": "Failure", "reason": "NotFound", "code": 404 });
-                (StatusCode::NOT_FOUND, nf)
-            };
-            Ok::<_, std::convert::Infallible>(
-                Response::builder()
-                    .status(status)
-                    .header("content-type", "application/json")
-                    .body(Body::from(body.to_string().into_bytes()))
-                    .expect("response"),
-            )
-        }
-    });
-    kube::Client::new(svc, "apps")
-}
-
 #[tokio::test]
 async fn a_failed_job_is_folded_once_then_stamped() {
     use crate::consts::RUN_OUTCOME_RECORDED_ANNOTATION;
     let mut m = full_failed_maint();
     m.metadata.namespace = Some("apps".into());
     let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let client = recording_client(log.clone(), serde_json::to_value(&m).expect("json"));
+    let client = recording_client(log.clone(), serde_json::to_value(&m).expect("json"), false);
     let api: Api<Maintenance> = Api::namespaced(client.clone(), "apps");
     let job_api: Api<Job> = Api::namespaced(client, "apps");
     let mut job = Job::default();

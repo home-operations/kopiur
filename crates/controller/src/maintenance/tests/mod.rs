@@ -69,9 +69,73 @@ fn handled_at(ts: &str) -> RunStatus {
     }
 }
 
+/// The PATCH log a [`recording_client`] fills: `(path, body)` in send order.
+type PatchLog = std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>;
+
+/// A mock apiserver for the #871 outcome tests: records every PATCH
+/// `(path, body)`, echoes a Job for a Job path and the Maintenance otherwise,
+/// and answers a GET of the Maintenance with `maint` (so live-condition reads
+/// see its conditions); any other GET is a 404. With `fail_outcome_patch`, a
+/// status patch carrying a `lastOutcome` fails with a 500 (a transient
+/// apiserver error) — it is still logged, so ordering can be asserted.
+fn recording_client(
+    log: PatchLog,
+    maint: serde_json::Value,
+    fail_outcome_patch: bool,
+) -> kube::Client {
+    use http::{Request, Response, StatusCode};
+    use kube::client::Body;
+    let svc = tower::service_fn(move |req: Request<Body>| {
+        let log = log.clone();
+        let maint = maint.clone();
+        async move {
+            let method = req.method().to_string();
+            let path = req.uri().path().to_string();
+            let bytes = http_body_util::BodyExt::collect(req.into_body())
+                .await
+                .expect("body")
+                .to_bytes();
+            let not_found = serde_json::json!({ "kind": "Status", "apiVersion": "v1",
+                "status": "Failure", "reason": "NotFound", "code": 404 });
+            let (status, body) = match method.as_str() {
+                "PATCH" => {
+                    let body: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+                    log.lock().expect("log").push((path.clone(), body.clone()));
+                    let st = &body["status"];
+                    let is_outcome = ["quick", "full"]
+                        .iter()
+                        .any(|k| !st[k]["lastOutcome"].is_null());
+                    if fail_outcome_patch && is_outcome {
+                        let err = serde_json::json!({ "kind": "Status", "apiVersion": "v1",
+                            "status": "Failure", "reason": "InternalError", "code": 500 });
+                        (StatusCode::INTERNAL_SERVER_ERROR, err)
+                    } else if path.contains("/jobs/") {
+                        let job = serde_json::json!({ "apiVersion": "batch/v1", "kind": "Job",
+                            "metadata": { "name": "j", "namespace": "apps" } });
+                        (StatusCode::OK, job)
+                    } else {
+                        (StatusCode::OK, maint)
+                    }
+                }
+                "GET" if path.contains("/maintenances/") => (StatusCode::OK, maint),
+                _ => (StatusCode::NOT_FOUND, not_found),
+            };
+            Ok::<_, std::convert::Infallible>(
+                Response::builder()
+                    .status(status)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string().into_bytes()))
+                    .expect("response"),
+            )
+        }
+    });
+    kube::Client::new(svc, "apps")
+}
+
 mod due_slots;
 mod manual_runs;
 mod run_outcome;
 mod schedule_defaults;
 mod suspended_repository;
 mod tenancy_gate;
+mod yield_outcome;

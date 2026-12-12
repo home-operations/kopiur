@@ -15,7 +15,7 @@ use kube::runtime::controller::Action;
 use kube::{Api, ResourceExt};
 
 use super::{
-    has_active_maintenance_job, patch_condition_if_changed, record_job_outcome,
+    apply_run_outcome, fold_job_outcome, has_active_maintenance_job, patch_condition_if_changed,
     refresh_ready_after_outcome, spawn_maintenance_job,
 };
 use kopiur_api::common::RunVerdict;
@@ -102,6 +102,51 @@ fn terminal_manual_run(
     }
 }
 
+/// Answer a manual run whose Job reached a terminal state: fold its #871
+/// outcome into its mode FIRST (stamping the Job), THEN answer
+/// `status.manualRun`, then refresh `Ready`/`LastRunSucceeded`.
+///
+/// The order is load-bearing: once `status.manualRun` answers the request,
+/// [`manual_run_request`] dedupes it and no later reconcile revisits this
+/// Job. Answering first meant a transient failure of the fold's status patch
+/// lost the outcome forever (a failed run's streak never counted, a success
+/// never cleared a prior failure). Folding first leaves the request
+/// un-answered on failure, so it is retried; the Job stamp keeps that retry
+/// exactly-once.
+pub(super) async fn settle_manual_job(
+    api: &Api<Maintenance>,
+    job_api: &Api<Job>,
+    name: &str,
+    maint: &Maintenance,
+    job: &Job,
+    done: kopiur_api::ManualRunStatus,
+) -> Result<()> {
+    let (Some(mode), Some(phase)) = (done.mode, done.phase.as_ref()) else {
+        return Err(Error::Invariant(
+            "a terminal manualRun always carries its mode and phase".into(),
+        ));
+    };
+    let verdict = match phase {
+        kopiur_api::ManualRunPhase::Succeeded => RunVerdict::Succeeded,
+        kopiur_api::ManualRunPhase::Failed => RunVerdict::Failed,
+        kopiur_api::ManualRunPhase::Running | kopiur_api::ManualRunPhase::Unknown(_) => {
+            return Err(Error::Invariant(
+                "settle_manual_job called with a non-terminal manualRun phase".into(),
+            ));
+        }
+    };
+    let mode = mover_mode(mode);
+    let folded = fold_job_outcome(api, job_api, name, maint, mode, job, verdict).await?;
+    patch_manual_run(api, name, done.clone()).await?;
+    refresh_ready_after_outcome(api, name, maint, |st| {
+        if let Some(next) = &folded {
+            apply_run_outcome(st, mode, next);
+        }
+        st.manual_run = Some(done);
+    })
+    .await
+}
+
 /// Patch `status.manualRun` from the TYPED struct (never hand-written field
 /// names — the structural schema silently prunes typos).
 pub(super) async fn patch_manual_run(
@@ -159,38 +204,13 @@ pub(super) async fn handle_manual_run(
                     mode,
                     kopiur_api::ManualRunPhase::Succeeded,
                 );
-                patch_manual_run(api, name, done.clone()).await?;
-                // #871: a manual run IS a run of its mode — fold it exactly once.
-                let verdict = RunVerdict::Succeeded;
-                record_job_outcome(
-                    api,
-                    job_api,
-                    name,
-                    maint,
-                    mover_mode(mode),
-                    &job,
-                    verdict,
-                    Some(&done),
-                )
-                .await?;
+                settle_manual_job(api, job_api, name, maint, &job, done).await?;
                 Ok(None)
             }
             Some(false) => {
                 let done =
                     terminal_manual_run(annotation_value, mode, kopiur_api::ManualRunPhase::Failed);
-                patch_manual_run(api, name, done.clone()).await?;
-                let verdict = RunVerdict::Failed;
-                record_job_outcome(
-                    api,
-                    job_api,
-                    name,
-                    maint,
-                    mover_mode(mode),
-                    &job,
-                    verdict,
-                    Some(&done),
-                )
-                .await?;
+                settle_manual_job(api, job_api, name, maint, &job, done).await?;
                 patch_condition_if_changed(
                     api,
                     name,

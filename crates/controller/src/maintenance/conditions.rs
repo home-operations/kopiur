@@ -90,7 +90,8 @@ pub(super) fn lease_owned_conditions(
 ///    token, so the trigger gate is always clear);
 /// 3. otherwise `Ready`/`Reconciled`.
 ///
-/// `LastRunSucceeded` is written in every case, whatever the mode.
+/// `LastRunSucceeded` is written in every case, whatever the mode — `Unknown`/
+/// [`MAINTENANCE_YIELDING_REASON`] while runs yield (case 1).
 pub(super) fn maintenance_ready_conditions(
     maint: &Maintenance,
 ) -> Option<Vec<k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition>> {
@@ -98,19 +99,11 @@ pub(super) fn maintenance_ready_conditions(
     let status = maint.status.as_ref();
     let existing: Vec<_> = status.map(|s| s.conditions.clone()).unwrap_or_default();
     let health = super::maintenance_run_health(status);
-    let lease_blocked = existing
-        .iter()
-        .find(|c| {
-            c.type_ == kopiur_api::maintenance::LEASE_OWNED_CONDITION
-                && c.status == "False"
-                && (c.reason == kopiur_api::maintenance::LEASE_HELD_BY_OTHER_REASON
-                    || c.reason == kopiur_api::maintenance::LEASE_TAKEOVER_PROMPT_REASON)
-        })
-        .map(|c| c.message.clone());
+    let lease_blocked = lease_yield(&existing);
     let (outcome, reason, message) = match &lease_blocked {
         Some(holder) => (
             io::ReadyOutcome::Stalled,
-            "MaintenanceYielding",
+            MAINTENANCE_YIELDING_REASON,
             format!(
                 "maintenance is not running because another owner holds it ({holder}). Fix: \
                  set spec.ownership.takeoverPolicy=Force once to take ownership, then revert it"
@@ -135,8 +128,55 @@ pub(super) fn maintenance_ready_conditions(
     };
     let observed_gen = Some(maint.metadata.generation.unwrap_or(0));
     let conditions = io::set_ready(&existing, observed_gen, outcome, reason, &message);
-    let conditions = last_run_condition(&conditions, observed_gen, &health);
+    let conditions = match &lease_blocked {
+        // A yielding run did no GC/compaction, so it is neither a success nor
+        // a failure: report Unknown rather than a stale True/False verdict.
+        Some(holder) => io::upsert_condition_status(
+            &conditions,
+            kopiur_api::consts::LAST_RUN_SUCCEEDED_CONDITION,
+            "Unknown",
+            MAINTENANCE_YIELDING_REASON,
+            &format!(
+                "Maintenance runs are yielding: another owner holds the kopia maintenance \
+                 lease ({holder}), so runs complete without doing any GC or compaction and \
+                 their outcome says nothing about repository health. Fix: set \
+                 spec.ownership.takeoverPolicy=Force once to take ownership, then revert it; \
+                 the next real run reports its outcome here."
+            ),
+            observed_gen,
+        ),
+        None => last_run_condition(&conditions, observed_gen, &health),
+    };
     (conditions != existing).then_some(conditions)
+}
+
+/// `reason` for `Ready`=`False`/`Stalled` AND `LastRunSucceeded`=`Unknown`
+/// while maintenance runs yield the lease to a foreign owner.
+pub(super) const MAINTENANCE_YIELDING_REASON: &str = "MaintenanceYielding";
+
+/// **Pure.** The lease holder's message when the mover recorded a lease
+/// block (`LeaseOwned=False` with a lease-holder reason): runs are *yielding*
+/// and do no GC/compaction. `None` otherwise — other `LeaseOwned=False`
+/// reasons (WaitingForRepository, MaintenanceFailed) are not yields.
+pub(super) fn lease_yield(
+    conditions: &[k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition],
+) -> Option<String> {
+    conditions
+        .iter()
+        .find(|c| {
+            c.type_ == kopiur_api::maintenance::LEASE_OWNED_CONDITION
+                && c.status == "False"
+                && (c.reason == kopiur_api::maintenance::LEASE_HELD_BY_OTHER_REASON
+                    || c.reason == kopiur_api::maintenance::LEASE_TAKEOVER_PROMPT_REASON)
+        })
+        .map(|c| c.message.clone())
+}
+
+/// Whether the run that just finished YIELDED the lease, read from the LIVE
+/// conditions: the mover writes `LeaseOwned` before its Job completes, so the
+/// reconcile-start snapshot may predate it.
+pub(super) async fn run_yielded(api: &Api<Maintenance>, name: &str, maint: &Maintenance) -> bool {
+    lease_yield(&io::live_conditions(api, name, maint).await).is_some()
 }
 
 /// Write [`maintenance_ready_conditions`] for a `Maintenance` that has reached a
