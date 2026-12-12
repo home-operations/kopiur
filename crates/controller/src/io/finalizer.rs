@@ -395,6 +395,50 @@ pub fn ready_unchanged(existing: &[Condition], outcome: ReadyOutcome, reason: &s
         .is_some_and(|c| c.status == target && c.reason == reason)
 }
 
+/// The FULL no-op guard: whether `existing` already carries every condition
+/// [`set_ready`] would write for `(generation, outcome, reason)` — `Ready`,
+/// `Reconciling` and `Stalled`, each with the status, reason and
+/// `observedGeneration` `set_ready` produces. Messages are not compared (a
+/// writer may deliberately keep another writer's message, e.g. the mover's
+/// kopia error). Stricter than [`ready_unchanged`]: a mover that merge-patched
+/// `conditions: [Ready]` (replacing the array) leaves `Ready` matching but the
+/// companions gone, and this guard reports that as a change (#871).
+pub fn ready_set_current(
+    existing: &[Condition],
+    generation: Option<i64>,
+    outcome: ReadyOutcome,
+    reason: &str,
+) -> bool {
+    use crate::consts::{READY_CONDITION, RECONCILING_CONDITION, STALLED_CONDITION};
+    let (ready, reconciling, stalled) = match outcome {
+        ReadyOutcome::Ready => (true, false, false),
+        ReadyOutcome::Reconciling => (false, true, false),
+        ReadyOutcome::Stalled => (false, false, true),
+    };
+    let wanted = [
+        (READY_CONDITION, ready, reason),
+        (
+            RECONCILING_CONDITION,
+            reconciling,
+            if reconciling { reason } else { "Settled" },
+        ),
+        (
+            STALLED_CONDITION,
+            stalled,
+            if stalled { reason } else { "NotStalled" },
+        ),
+    ];
+    wanted.iter().all(|(type_, on, why)| {
+        let status = if *on { "True" } else { "False" };
+        existing
+            .iter()
+            .find(|c| c.type_ == *type_)
+            .is_some_and(|c| {
+                c.status == status && c.reason == *why && c.observed_generation == generation
+            })
+    })
+}
+
 /// Map a [`RepositoryPhase`](kopiur_api::RepositoryPhase) to its kstatus
 /// [`ReadyOutcome`] (issue #245). `Repository`/`ClusterRepository` must call
 /// [`set_ready`] with this on EVERY terminal status write — not just the suspend

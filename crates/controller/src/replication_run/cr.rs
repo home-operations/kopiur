@@ -217,9 +217,11 @@ pub struct ExtraCondition {
 
 /// Patch the kstatus Ready conditions (+ optional phase, the kind's mirrored
 /// fields, and an optional [`ExtraCondition`]) only when something it guards
-/// changed — the `Ready` `(status, reason)` via [`io::ready_unchanged`], or the
-/// extra condition's status/reason/message — so the reconcile does not hot-loop
-/// on its own status writes. `extra: None` leaves a stored extra condition
+/// changed — any of `Ready`/`Reconciling`/`Stalled` `(status, reason,
+/// observedGeneration)` via [`io::ready_set_current`], or the extra condition's
+/// status/reason/message — so the reconcile does not hot-loop on its own status
+/// writes. When `Ready`'s `(status, reason)` already match, the stored `Ready`
+/// message is preserved (the mover's kopia error on a failed run). `extra: None` leaves a stored extra condition
 /// untouched (arms that run before it is computed).
 ///
 /// `phase` is TYPED, not a `&str`: the wire value comes from
@@ -244,11 +246,22 @@ pub async fn patch_ready_if_changed<R: ReplicationCr>(
             .find(|c| c.type_ == x.type_)
             .is_some_and(|c| c.status == x.status && c.reason == x.reason && c.message == x.message)
     });
-    if extra_unchanged && io::ready_unchanged(&existing, outcome, reason) {
+    let observed_gen = repl.meta().generation.unwrap_or(0);
+    if extra_unchanged && io::ready_set_current(&existing, Some(observed_gen), outcome, reason) {
         return Ok(());
     }
-    let observed_gen = repl.meta().generation.unwrap_or(0);
-    let mut conditions = io::set_ready(&existing, Some(observed_gen), outcome, reason, message);
+    // `Ready` itself is unchanged and only its companions / generation drifted
+    // (the mover replaced the array with `[Ready]`, or the spec moved on while
+    // Stalled): restore them but KEEP the stored `Ready` message — on a failed
+    // run it is the mover's kopia error, more useful than our fallback text.
+    let message = match existing
+        .iter()
+        .find(|c| c.type_ == crate::consts::READY_CONDITION)
+    {
+        Some(c) if io::ready_unchanged(&existing, outcome, reason) => c.message.clone(),
+        Some(_) | None => message.to_string(),
+    };
+    let mut conditions = io::set_ready(&existing, Some(observed_gen), outcome, reason, &message);
     if let Some(x) = extra {
         conditions = io::upsert_condition_status(
             &conditions,

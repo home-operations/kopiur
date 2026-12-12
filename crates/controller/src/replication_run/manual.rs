@@ -310,9 +310,10 @@ pub const REPLICATION_FAILED_REASON: &str = "ReplicationFailed";
 ///
 /// In the common path it is NOT what users see: the mover itself writes
 /// `Ready=False`/`ReplicationFailed` with the real kopia error, and
-/// `patch_ready_if_changed` is guarded on `(status, reason)` only, so the
-/// controller's write is skipped and the mover's message is kept (deliberately
-/// — it carries the actual cause). This text lands only when the mover could
+/// `patch_ready_if_changed` preserves the stored `Ready` message whenever
+/// `Ready`'s `(status, reason)` already match — it still restores the
+/// `Reconciling`/`Stalled` companions the mover's array-replacing patch dropped
+/// — so the mover's message is kept (deliberately — it carries the actual cause). This text lands only when the mover could
 /// not write status (pod crash / OOM-kill) or after `ManualRunOutcomeLost`.
 pub fn failed_manual_run_message(requested_at: &str) -> String {
     format!(
