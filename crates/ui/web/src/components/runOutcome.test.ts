@@ -7,7 +7,7 @@ import {
   lastRun,
   lastRunFailure,
   lastRunLamp,
-  lastRunRank,
+  lastRunSortKey,
   lastRunWord,
   readinessGated,
   readinessText,
@@ -17,6 +17,7 @@ import {
   triggerPhaseLamp,
   triggerStanding,
 } from "./runOutcome";
+import { healthRank } from "./health";
 
 const trigger = (over: Partial<TriggerView> = {}): TriggerView => ({
   requested: "deploy-42",
@@ -43,9 +44,13 @@ describe("lastRun", () => {
     expect(lastRunWord("failed")).toBe("Failed");
   });
 
-  it("sorts failures first and a run that never completed before a success", () => {
-    expect(lastRunRank("failed")).toBeLessThan(lastRunRank("none"));
-    expect(lastRunRank("none")).toBeLessThan(lastRunRank("succeeded"));
+  it("sorts through the shared healthRank: failed, then no run yet, then succeeded", () => {
+    expect(lastRunSortKey("failed")).toBe("failed");
+    expect(lastRunSortKey("none")).toBe("unknown");
+    expect(lastRunSortKey("succeeded")).toBe("healthy");
+    const rank = (v: "failed" | "none" | "succeeded") => healthRank(lastRunSortKey(v));
+    expect(rank("failed")).toBeLessThan(rank("none"));
+    expect(rank("none")).toBeLessThan(rank("succeeded"));
   });
 
   it("uses the operator's message, and says so when there is none", () => {

@@ -17,6 +17,7 @@ import {
   TRIGGER_RETRY_FIX,
   lastRun,
   lastRunFailure,
+  runFailedAt,
   triggerFailedInForce,
   triggerFailure,
 } from "./runOutcome";
@@ -272,7 +273,7 @@ export function attention(sources: AttentionSources): Attention {
     };
     if (lastRun(s) === "failed") {
       add(Source.List, target, "failed", "Run failed", splitFix(lastRunFailure(s)), {
-        at: s.failingSince,
+        at: runFailedAt(s),
       });
     }
     if (s.consecutiveFailures > 0) {
@@ -294,7 +295,7 @@ export function attention(sources: AttentionSources): Attention {
         "failed",
         "Run failed",
         splitFix(lastRunFailure(m)),
-        { at: m.failingSince },
+        { at: runFailedAt(m) },
       );
     }
     const quick = m.quick.consecutiveFailures;
@@ -345,7 +346,9 @@ export function attention(sources: AttentionSources): Attention {
     if (p.suspended) continue;
     const target: InspectTarget = { kind: "snapshotPolicy", namespace: p.namespace, name: p.name };
     if (lastRun(p) === "failed") {
-      add(Source.List, target, "failed", "Run failed", splitFix(lastRunFailure(p)));
+      add(Source.List, target, "failed", "Run failed", splitFix(lastRunFailure(p)), {
+        at: runFailedAt(p),
+      });
     }
     // Only a failed trigger the spec still asks for: once the token is removed
     // or changed, the recorded failure is history, not something to act on.

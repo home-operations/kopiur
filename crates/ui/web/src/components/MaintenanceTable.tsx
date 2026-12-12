@@ -4,13 +4,13 @@ import type { MaintenanceRow, RunStatusView } from "../api/types";
 import { EMPTY_CELL, humanBytes } from "../util/format";
 import { ColumnLedger } from "./ColumnLedger";
 import { ObjectCell } from "./ObjectCell";
-import { healthLamp, loudLamp } from "./health";
+import { healthLamp, healthRank, loudLamp } from "./health";
 import { LampBadge } from "./HealthBadge";
 import { NotReported } from "./NotReported";
 import { WireRef } from "./ObjectRef";
 import { RelativeTime } from "./RelativeTime";
 import { LastRunCell } from "./LastRun";
-import { lastRun, lastRunRank } from "./runOutcome";
+import { lastRun, lastRunSortKey } from "./runOutcome";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
 import {
   MAINTENANCE_COLUMNS,
@@ -74,7 +74,7 @@ function maintenanceSortValue(row: MaintenanceRow, id: MaintenanceColumn): SortV
     case "repository":
       return row.repository;
     case "lastRun":
-      return lastRunRank(lastRun(row));
+      return healthRank(lastRunSortKey(lastRun(row)));
     case "quickLast":
       return timeValue(row.quick.lastRunAt);
     case "quickNext":

@@ -67,6 +67,13 @@ lastRunSucceeded?: boolean | null,
  */
 lastRunFailure?: string | null,
 /**
+ * RFC3339 instant the `LastRunSucceeded` condition turned `False`: when
+ * the latest run started failing. Absent unless it is `False`. Dates a
+ * failed run even under `readiness.mode: Reconciled`, where `Ready` (and
+ * so `failingSince`) never moves on a failed run.
+ */
+lastRunFailedAt?: string | null,
+/**
  * RFC3339 instant its `Stalled=True` or `Ready=False` condition last
  * changed: when it went wrong, not when it last succeeded. Absent while
  * neither holds.

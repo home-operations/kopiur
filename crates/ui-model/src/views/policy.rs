@@ -42,6 +42,12 @@ pub struct PolicyRow {
     /// which cells failed, in the operator's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_run_failure: Option<String>,
+    /// RFC3339 instant the `LastRunSucceeded` condition turned `False`: when
+    /// the latest run started failing. Absent unless it is `False`. Dates a
+    /// failed run even under `readiness.mode: Reconciled`, where `Ready` (and
+    /// so `failingSince`) never moves on a failed run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run_failed_at: Option<String>,
     /// The GitOps manual trigger, when the spec asks for one or a run was
     /// recorded for one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -163,6 +169,12 @@ pub struct ScheduleRow {
     /// which `Snapshot`s of the firing failed, in the operator's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_run_failure: Option<String>,
+    /// RFC3339 instant the `LastRunSucceeded` condition turned `False`: when
+    /// the latest run started failing. Absent unless it is `False`. Dates a
+    /// failed run even under `readiness.mode: Reconciled`, where `Ready` (and
+    /// so `failingSince`) never moves on a failed run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run_failed_at: Option<String>,
     /// RFC3339 instant its `Stalled=True` or `Ready=False` condition last
     /// changed: when it went wrong, not when it last succeeded. Absent while
     /// neither holds.

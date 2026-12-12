@@ -33,6 +33,16 @@ pub fn last_run_succeeded(conditions: &[Condition]) -> Option<bool> {
     }
 }
 
+/// **Pure.** When the latest run started failing: the `lastTransitionTime` of
+/// a `LastRunSucceeded=False` condition. `None` unless it is `False`. Under
+/// the default `readiness.mode: Reconciled` a failed run never touches `Ready`,
+/// so this — not the `Ready`/`Stalled` transition — is the instant a failed run
+/// is dated by.
+pub fn last_run_failed_at(conditions: &[Condition]) -> Option<chrono::DateTime<chrono::Utc>> {
+    let c = last_run_condition(conditions).filter(|c| c.status == "False")?;
+    crate::snapshots::meta_time(&c.last_transition_time)
+}
+
 /// **Pure.** The `LastRunSucceeded` message while the latest run failed — the
 /// operator's own account of which runs failed. `None` unless the condition is
 /// `False`; an empty message becomes [`NO_FAILURE_MESSAGE`] so a failure is

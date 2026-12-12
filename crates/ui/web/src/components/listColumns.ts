@@ -145,6 +145,13 @@ export type MaintenanceColumn =
   | "manual"
   | "action";
 
+/**
+ * The one list ledger that deliberately does NOT fit a desktop card unscrolled
+ * (`listColumns.test.ts` pins it): two run tracks, each with a last-run and a
+ * failures column whose unwrapped headers set their floors. Per the design
+ * skill's table rule it scrolls inside `.ledger-scroll` rather than starving a
+ * column; the Columns menu hides a track for a reader who wants it to fit.
+ */
 export const MAINTENANCE_COLUMNS: readonly ColumnSpec<MaintenanceColumn>[] = [
   {
     id: "maintenance",

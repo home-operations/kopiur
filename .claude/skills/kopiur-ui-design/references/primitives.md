@@ -579,7 +579,9 @@ first cell; related objects as references; numbers right-aligned.
 
 Rows arrive in the server's order (namespace, then name; snapshots newest
 first) until someone sorts them. A wide table scrolls
-inside `.ledger-scroll` rather than starving a column. Long names wrap at `/` and `-`
+inside `.ledger-scroll` rather than starving a column. The Maintenance ledger is
+the one list that does so by design at desktop width (two run tracks of
+unwrapped headers; `listColumns.test.ts` pins it); every other list fits. Long names wrap at `/` and `-`
 (`overflow-wrap: anywhere` on `code`), never ellipsised in a table.
 
 ### Whole-row link (a click handler, never a stretched cover)

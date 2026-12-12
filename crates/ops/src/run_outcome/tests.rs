@@ -90,3 +90,14 @@ fn a_trigger_is_in_force_only_while_the_spec_still_carries_its_token() {
         "a new token supersedes the recorded run before the controller observes it"
     );
 }
+
+#[test]
+fn a_failed_last_run_is_dated_by_its_condition_transition() {
+    assert_eq!(
+        last_run_failed_at(&conditions("False", "x")).map(|t| t.to_rfc3339()),
+        Some("2026-06-11T12:00:00+00:00".to_string())
+    );
+    assert_eq!(last_run_failed_at(&conditions("True", "ok")), None);
+    assert_eq!(last_run_failed_at(&conditions("Unknown", "none")), None);
+    assert_eq!(last_run_failed_at(&[]), None);
+}

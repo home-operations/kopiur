@@ -9,7 +9,7 @@ import { healthLamp, healthRank, loudLamp } from "./health";
 import { WireRef } from "./ObjectRef";
 import { RelativeTime } from "./RelativeTime";
 import { LastRunCell } from "./LastRun";
-import { lastRun, lastRunRank } from "./runOutcome";
+import { lastRun, lastRunSortKey } from "./runOutcome";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
 import { POLICY_COLUMNS, type PolicyColumn } from "./listColumns";
 
@@ -58,7 +58,7 @@ function policySortValue(policy: PolicyRow, id: PolicyColumn): SortValue {
     case "state":
       return healthRank(policy.suspended ? "suspended" : "healthy");
     case "lastRun":
-      return lastRunRank(lastRun(policy));
+      return healthRank(lastRunSortKey(lastRun(policy)));
     case "lastSnapshot":
       return timeValue(policy.lastSuccessfulSnapshot);
     case "lastVerified":

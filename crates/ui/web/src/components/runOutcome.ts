@@ -28,7 +28,7 @@ import type {
   TriggerView,
 } from "../api/types";
 import { unknownVariant } from "../util/assertNever";
-import { type Lamp, healthLamp, inFlightLamp } from "./health";
+import { type HealthKey, type Lamp, healthLamp, inFlightLamp } from "./health";
 
 /** The wire fields the three kinds share. */
 type RunOutcomeField = "readinessMode" | "lastRunSucceeded" | "lastRunFailure";
@@ -52,6 +52,25 @@ export function lastRun(row: RunOutcomeRow): LastRun {
   if (row.lastRunSucceeded === true) return "succeeded";
   if (row.lastRunSucceeded === false) return "failed";
   return "none";
+}
+
+/** The rows a failed run can be dated from — picked from the wire types. */
+export type RunFailedRow =
+  | Pick<PolicyRow, "lastRunFailedAt">
+  | Pick<ScheduleRow, "lastRunFailedAt" | "failingSince">
+  | Pick<MaintenanceRow, "lastRunFailedAt" | "failingSince">;
+
+/**
+ * When a failed run started failing: the `LastRunSucceeded` transition
+ * (`lastRunFailedAt`), which moves in every readiness mode. `failingSince`
+ * dates `Ready`/`Stalled`, which a failed run never touches under the default
+ * `Reconciled`, so it is only the fallback (a server older than the field).
+ */
+export function runFailedAt(row: RunFailedRow): string | null | undefined {
+  if (row.lastRunFailedAt !== null && row.lastRunFailedAt !== undefined) {
+    return row.lastRunFailedAt;
+  }
+  return "failingSince" in row ? row.failingSince : undefined;
 }
 
 /** The worded absence: no run has completed, so there is no verdict to show. */
@@ -87,18 +106,13 @@ export function lastRunFailure(row: RunOutcomeRow): string {
     : NO_FAILURE_MESSAGE;
 }
 
-/** How a "last run" column sorts: failed first, then no run yet, then succeeded. */
-export function lastRunRank(verdict: LastRun): number {
-  switch (verdict) {
-    case "failed":
-      return 0;
-    case "none":
-      return 1;
-    case "succeeded":
-      return 2;
-    default:
-      return verdict satisfies never;
-  }
+/**
+ * The lamp a "last run" column sorts by, through the shared `healthRank`
+ * (a state column sorts worst first by `HEALTH_ORDER`): failed, then no
+ * completed run (the unknown lamp), then succeeded (healthy).
+ */
+export function lastRunSortKey(verdict: LastRun): HealthKey {
+  return lastRunLamp(verdict)?.key ?? "unknown";
 }
 
 /** The short form, where a row has room for a clause. */

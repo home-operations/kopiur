@@ -57,6 +57,8 @@ pub fn schedule_row(s: &SnapshotSchedule) -> ScheduleRow {
         readiness_mode: readiness_mode_view(effective_readiness(s.spec.readiness.as_ref()).mode),
         last_run_succeeded: last_run_succeeded(conditions),
         last_run_failure: last_run_failure(conditions),
+        last_run_failed_at: kopiur_ops::run_outcome::last_run_failed_at(conditions)
+            .map(|t| t.to_rfc3339()),
         failing_since: failing_since(conditions),
     }
 }

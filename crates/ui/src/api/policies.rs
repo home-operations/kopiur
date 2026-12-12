@@ -64,6 +64,8 @@ pub fn view_row_of(policy: &SnapshotPolicy) -> PolicyRow {
         ),
         last_run_succeeded: last_run_succeeded(conditions),
         last_run_failure: last_run_failure(conditions),
+        last_run_failed_at: kopiur_ops::run_outcome::last_run_failed_at(conditions)
+            .map(|t| t.to_rfc3339()),
         trigger: trigger_view(policy),
         namespace,
     }
