@@ -31,6 +31,9 @@ pub(super) struct PruneScope<'a> {
     pub(super) all_ready: bool,
     /// The policy's name, for logs.
     pub(super) policy: &'a str,
+    /// The #871 fold guard for the failed-manual bound: whether a row's
+    /// outcome is already recorded in the policy's `status.runOutcome`.
+    pub(super) folded_through: &'a (dyn Fn(&Snapshot) -> bool + Sync),
 }
 
 impl PruneScope<'_> {
@@ -103,6 +106,7 @@ pub(super) async fn prune_history_rows(scope: &PruneScope<'_>, is_multi: bool) -
     let manual_failed_prunes = scope.executable(manual_failed_snapshots_to_prune(
         scope.backups,
         kopiur_api::consts::effective_failed_jobs_history_limit(None),
+        scope.folded_through,
     ));
     for cr_name in manual_failed_prunes {
         if !io::confirm_row_live(scope.backup_api, &cr_name).await? {

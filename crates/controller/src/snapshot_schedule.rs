@@ -63,6 +63,7 @@ mod gate;
 mod history;
 mod outcome;
 mod pinned;
+mod policy_guard;
 mod reconcile;
 mod replace;
 mod resolve;

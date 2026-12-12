@@ -228,14 +228,6 @@ allow:
   #     same change. Each entry fails the check once its field is wired, so
   #     these drain as the folds land and cannot ship inert.
   # ==========================================================================
-  - path: SnapshotPolicy.spec.readiness.countedRuns
-    reason: >-
-      #871 — read by the policy per-cell run-outcome fold to exclude ad-hoc
-      manual runs.
   - path: SnapshotPolicy.spec.trigger.onNoSources
     reason: >-
       #871 — read by the policy manual-trigger minting when no cell matches.
-  - path: SnapshotPolicy.status.runOutcome.cells.lastTerminalAt
-    reason: >-
-      #871 — the policy per-cell fold's monotonic watermark and the
-      failed-manual prune guard.

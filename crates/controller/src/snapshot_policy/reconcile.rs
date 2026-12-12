@@ -21,11 +21,16 @@ use super::readiness::{
     resolve_policy_targets,
 };
 use super::retention::latest_successful_end_time;
+use super::run_outcome::{
+    fold_policy_runs, live_cell_keys, policy_cells_folded_through, policy_trigger_gate,
+    resolve_cell_members,
+};
 use super::status::{
-    final_status_body, kopia_args_conditions, policy_ready_conditions, scratch_conditions,
+    PolicyRunReadiness, final_status_body, kopia_args_conditions, policy_ready_conditions,
+    scratch_conditions,
 };
 use super::verify_fold::{fold_multi_verification, record_verified_gauge};
-use super::verify_schedule::{VerifySteps, resolve_verify_members_logged, run_verify_steps};
+use super::verify_schedule::{VerifySteps, run_verify_steps, verify_members_logged};
 use crate::consts::CONFIG_LABEL;
 use crate::context::Context;
 use crate::error::{Error, Result};
@@ -227,6 +232,16 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
     // below (captured before `last_successful` is consumed by the status patch).
     let has_successful_snapshot = last_successful.is_some();
 
+    // The (repository x member) cells, resolved ONCE per pass and shared by
+    // the #871 run-outcome fold (below) and verification (further down). The
+    // live cell set is in the verification stamp-key space; `None` means this
+    // pass cannot tell (a selector that matched nothing), so no cell is pruned.
+    let members = resolve_cell_members(ctx, config, &pass.name).await?;
+    let live_cells = live_cell_keys(config, &repo_targets, members.as_deref(), &pass.namespace);
+    // #871: the prune guard reads the RECORDED (pre-fold) cells, so a counted
+    // failure is pruned only on a pass AFTER the one that recorded it.
+    let folded_through = policy_cells_folded_through(config, live_cells.as_ref());
+
     // 2. Enforce GFS retention over this policy's Snapshots (the Snapshot finalizer
     //    governs the kopia snapshot itself). The LIST happens above the
     //    repository-readiness gate — only the prune is conditional. `retention: None`
@@ -237,6 +252,7 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
         ready_keys: &ready_keys,
         all_ready,
         policy: &pass.name,
+        folded_through: &folded_through,
     };
     // Single→multi edit convergence (#368): promote each produced child's
     // run-time repository pin (`status.resolved.repository`) to the mint-time
@@ -268,7 +284,7 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
     // `status.verification` Vec (multi only; the controller is the vec's single
     // writer — see `verification::fold_verification`). `None` for the classic
     // single-repo shape, whose flat `lastVerified` the mover stamps directly.
-    let verify_members = resolve_verify_members_logged(ctx, config, &pass.name).await?;
+    let verify_members = verify_members_logged(config, &pass.name, members.as_deref());
     let folded = fold_multi_verification(
         config,
         is_multi,
@@ -281,12 +297,23 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
     // registered `RepositoriesReady` gate otherwise), the observedGeneration,
     // the §3 lastSuccessfulSnapshot, the `repositorySummary` print column, and
     // the folded per-repo verification state.
+    // #871: fold every counted terminal child into its cell (monotonic), then
+    // LastRunSucceeded always / Ready only under `readiness.mode: RunOutcome`.
+    let runs = fold_policy_runs(config, &backups, live_cells.as_ref());
+    let trigger = policy_trigger_gate(config);
     let conditions = policy_ready_conditions(
         &pass.existing,
         pass.generation,
         all_ready,
         held.ready_reason(),
         &gate_message,
+        &PolicyRunReadiness {
+            readiness: kopiur_api::common::effective_policy_readiness(
+                config.spec.readiness.as_ref(),
+            ),
+            health: &runs.health,
+            trigger: &trigger,
+        },
     );
     let conditions = scratch_conditions(&pass, &ready, conditions).await;
     let conditions =
@@ -298,6 +325,7 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
         last_successful.as_deref(),
         &repo_targets,
         &folded,
+        &runs.cells,
     )?;
     pass.patch_guarded(status).await?;
 

@@ -18,14 +18,14 @@ fn failed_manual_runs_beyond_the_history_limit_are_pruned_oldest_first() {
         .map(|i| manual_failed(&format!("m{i}"), t(i)))
         .collect();
     let limit = kopiur_api::consts::effective_failed_jobs_history_limit(None);
-    let mut pruned = manual_failed_snapshots_to_prune(&rows, limit);
+    let mut pruned = manual_failed_snapshots_to_prune(&rows, limit, |_| true);
     pruned.sort();
     assert_eq!(
         pruned,
         vec!["m0", "m1", "m2", "m3"],
         "the 4 oldest beyond 10"
     );
-    assert!(manual_failed_snapshots_to_prune(&rows[..10], limit).is_empty());
+    assert!(manual_failed_snapshots_to_prune(&rows[..10], limit, |_| true).is_empty());
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn the_manual_failure_bound_leaves_scheduled_artifacts_and_terminating_rows_alon
         ));
     let mut rows = vec![scheduled, labelled_manual, with_artifact, terminating];
     rows.extend((1..=3).map(|i| manual_failed(&format!("m{i}"), t(i))));
-    let mut pruned = manual_failed_snapshots_to_prune(&rows, 1);
+    let mut pruned = manual_failed_snapshots_to_prune(&rows, 1, |_| true);
     pruned.sort();
     assert_eq!(
         pruned,

@@ -43,7 +43,7 @@ fn a_verified_three_pvc_policy() -> SnapshotPolicy {
 
 fn body_of(policy: &SnapshotPolicy, folded: &VerifyFold) -> serde_json::Value {
     let r = rref("r");
-    final_status_body(policy, Some(4), Vec::new(), None, &[&r], folded).expect("status body")
+    final_status_body(policy, Some(4), Vec::new(), None, &[&r], folded, &[]).expect("status body")
 }
 
 /// The distinction F2 and S1 both turn on. "Verification is configured and
@@ -111,7 +111,7 @@ fn a_selector_that_matched_nothing_makes_no_verification_status_decision() {
     for targets in [vec![&nas], vec![&nas, &offsite]] {
         let is_multi = targets.len() > 1;
         let folded = fold_multi_verification(&policy, is_multi, &targets, &[], "ns");
-        let body = final_status_body(&policy, Some(4), Vec::new(), None, &targets, &folded)
+        let body = final_status_body(&policy, Some(4), Vec::new(), None, &targets, &folded, &[])
             .expect("status body");
         for key in ["verificationStamps", "lastVerified", "verification"] {
             assert!(

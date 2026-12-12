@@ -130,7 +130,7 @@ pub(super) async fn reconcile_inner(schedule: &SnapshotSchedule, ctx: &Context) 
     // gate read propagates that error exactly as its own list did before.
     let snap_api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), &namespace);
     let children = schedule_children(ctx, &namespace, &sched_name).await;
-    maintain_children(schedule, &snap_api, &sched_name, &children).await;
+    maintain_children(ctx, schedule, &snap_api, &sched_name, &children).await;
     // #871: fold every fully-finished slot newer than the recorded outcome,
     // oldest first. A list error folds nothing (the recorded outcome stands),
     // never "no runs".

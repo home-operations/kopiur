@@ -11,10 +11,19 @@ async fn reconcile_rows(
     schedule: SnapshotSchedule,
     rows: Vec<Snapshot>,
 ) -> Vec<(String, serde_json::Value)> {
+    reconcile_rows_with_policy(schedule, rows, policy_body("apps", "pg")).await
+}
+
+/// [`reconcile_rows`] with the target policy answering `policy`.
+async fn reconcile_rows_with_policy(
+    schedule: SnapshotSchedule,
+    rows: Vec<Snapshot>,
+    policy: serde_json::Value,
+) -> Vec<(String, serde_json::Value)> {
     let log = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let client = body_recording_client(log.clone(), |method, path| {
+    let client = body_recording_client(log.clone(), move |method, path| {
         if path.contains("/snapshotpolicies/") {
-            return (StatusCode::OK, policy_body("apps", "pg"));
+            return (StatusCode::OK, policy.clone());
         }
         if path.contains("/repositories/") {
             let repo = repository_body("apps", "repo", serde_json::json!({}));
@@ -89,4 +98,59 @@ async fn the_wait_path_records_a_newly_completed_slot() {
             .iter()
             .any(|c| c["type"] == LAST_RUN_SUCCEEDED_CONDITION && c["status"] == "True")
     );
+}
+
+/// #871 prune guard, policy half: the schedule recorded every Failed slot, but
+/// the policy's cell has not — the over-the-bound child is kept. Once the
+/// policy's recorded cell covers it, it is pruned.
+#[tokio::test]
+async fn a_failed_child_is_pruned_only_once_its_policy_recorded_it() {
+    let slots: Vec<DateTime<Utc>> = (0..11).map(|d| at(2026, 1, 1 + d, 3, 0)).collect();
+    let rows: Vec<Snapshot> = slots
+        .iter()
+        .map(|slot| {
+            let mut s = finished(*slot, SnapshotPhase::Failed);
+            s.spec.policy_ref = Some(kopiur_api::common::PolicyRef {
+                name: "pg".into(),
+                namespace: None,
+            });
+            s.status.as_mut().unwrap().timing = Some(kopiur_api::snapshot::SnapshotTiming {
+                start_time: None,
+                end_time: Some(slot.to_rfc3339()),
+                duration_seconds: None,
+            });
+            s
+        })
+        .collect();
+    let oldest = rows[0].metadata.name.clone().unwrap();
+    let mut schedule = failing_schedule(false);
+    let last = slots[10].to_rfc3339();
+    schedule.status.as_mut().unwrap().last_completed_run =
+        Some(kopiur_api::snapshot_schedule::ScheduleRunOutcome {
+            at: last.clone(),
+            completed_at: Utc::now().to_rfc3339(),
+            verdict: kopiur_api::common::RunVerdict::Failed,
+            succeeded: 0,
+            failed: 1,
+            failed_snapshots: vec![],
+        });
+    let deletes = |reqs: &[(String, serde_json::Value)]| {
+        reqs.iter()
+            .filter(|(l, _)| l.starts_with("DELETE ") && l.contains("/snapshots/"))
+            .map(|(l, _)| l.clone())
+            .collect::<Vec<_>>()
+    };
+    // The policy has recorded nothing: fail closed, nothing is deleted.
+    let reqs = reconcile_rows(schedule.clone(), rows.clone()).await;
+    assert!(deletes(&reqs).is_empty(), "{:?}", deletes(&reqs));
+    // The policy's cell covers every child: the oldest goes.
+    let mut policy = policy_body("apps", "pg");
+    policy["status"] = serde_json::json!({ "runOutcome": { "cells": [{
+        "key": "", "lastTerminalAt": Utc::now().to_rfc3339(), "verdict": "Failed",
+        "consecutiveFailures": 11, "snapshot": "x",
+    }]}});
+    let reqs = reconcile_rows_with_policy(schedule, rows, policy).await;
+    let gone = deletes(&reqs);
+    assert_eq!(gone.len(), 1, "{gone:?}");
+    assert!(gone[0].contains(&oldest), "{gone:?}");
 }

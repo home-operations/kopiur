@@ -44,12 +44,14 @@ mod prune;
 mod readiness;
 mod reconcile;
 mod retention;
+mod run_outcome;
 mod status;
 mod verify_fold;
 mod verify_schedule;
 
 use cache_reset::{CACHE_RESET_RETRY, CacheReset, cache_reset_step};
 use reconcile::reconcile_inner;
+pub(crate) use run_outcome::policy_cells_folded_through;
 
 pub use cascade::{PolicyCascadePlan, plan_policy_cascade};
 pub use identity::{config_identity, config_identity_for_path};

@@ -245,6 +245,7 @@ pub fn children_needing_cascade_stamp(
 /// pass: the failed-history bound and the `onScheduleDelete` propagation. A
 /// list error skips both (logged); neither may block firing the due backup.
 pub(super) async fn maintain_children(
+    ctx: &Context,
     schedule: &SnapshotSchedule,
     snap_api: &Api<Snapshot>,
     sched_name: &str,
@@ -257,7 +258,7 @@ pub(super) async fn maintain_children(
             return;
         }
     };
-    bound_failed_history(schedule, snap_api, sched_name, items).await;
+    bound_failed_history(ctx, schedule, snap_api, sched_name, items).await;
     propagate_on_schedule_delete(schedule, snap_api, sched_name, items).await;
 }
 
@@ -265,9 +266,13 @@ pub(super) async fn maintain_children(
 /// Snapshots beyond `failedJobsHistoryLimit` (GFS retention only
 /// prunes successes), so a persistently-failing precondition or
 /// backend can't accumulate `Failed` CRs without limit. Best-effort. Only
-/// rows already folded into the RECORDED `status.lastCompletedRun` are
-/// eligible (#871 prune guard).
+/// rows already folded into BOTH the schedule's RECORDED
+/// `status.lastCompletedRun` AND their policy's recorded
+/// `status.runOutcome` cell are eligible (#871 prune guard). The policies are
+/// read only when the schedule half leaves a candidate, so a steady state
+/// costs no extra read.
 async fn bound_failed_history(
+    ctx: &Context,
     schedule: &SnapshotSchedule,
     snap_api: &Api<Snapshot>,
     sched_name: &str,
@@ -277,13 +282,32 @@ async fn bound_failed_history(
         .status
         .as_ref()
         .and_then(|s| s.last_completed_run.as_ref());
-    if let Err(e) = prune_failed_history(
-        snap_api,
-        sched_name,
+    let schedule_guard = super::outcome::schedule_folded_through(recorded, sched_name);
+    let limit = schedule.spec.failed_jobs_history_limit;
+    let candidates: std::collections::BTreeSet<String> = failed_snapshots_to_prune(
         items,
-        schedule.spec.failed_jobs_history_limit,
-        super::outcome::schedule_folded_through(recorded, sched_name),
+        kopiur_api::consts::effective_failed_jobs_history_limit(limit),
+        &schedule_guard,
     )
+    .into_iter()
+    .collect();
+    if candidates.is_empty() {
+        return;
+    }
+    let candidate_rows: Vec<&Snapshot> = items
+        .iter()
+        .filter(|s| {
+            s.metadata
+                .name
+                .as_ref()
+                .is_some_and(|n| candidates.contains(n))
+        })
+        .collect();
+    let policies = super::policy_guard::candidate_policies(ctx, &candidate_rows).await;
+    let policy_guard = super::policy_guard::policies_folded_through(&policies);
+    if let Err(e) = prune_failed_history(snap_api, sched_name, items, limit, |c| {
+        schedule_guard(c) && policy_guard(c)
+    })
     .await
     {
         tracing::warn!(schedule = %sched_name, error = %e, "failed-history prune errored; continuing to schedule");
