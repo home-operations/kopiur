@@ -205,21 +205,27 @@ pub(super) async fn set_ready_if_changed(
 
 /// Re-run [`set_ready_if_changed`] right AFTER this pass recorded a run outcome,
 /// so `LastRunSucceeded` (and, under `readiness.mode: RunOutcome`, `Ready`)
-/// reflect it now instead of on the next reconcile. `update` applies what this
-/// pass just patched onto an in-memory copy of the status; the conditions are
-/// the LIVE array, because this is never the first condition writer of its
-/// pass (a merge patch REPLACES the array, so a stale base would undo the
-/// earlier write).
+/// reflect it now instead of on the next reconcile. The base is the LIVE
+/// status, re-read whole (this is never the first status writer of its pass,
+/// and a merge patch REPLACES the conditions array, so a stale base would undo
+/// the earlier write); `update` then re-applies what this pass just patched, in
+/// case the re-read raced it.
 pub(super) async fn refresh_ready_after_outcome(
     api: &Api<Maintenance>,
     name: &str,
     maint: &Maintenance,
     update: impl FnOnce(&mut kopiur_api::MaintenanceStatus),
 ) -> Result<()> {
-    let live = io::live_conditions(api, name, maint).await;
+    // The WHOLE live status, not just its conditions: the readiness fold reads
+    // the run blocks and `manualRun` too, and another writer (the mover's
+    // lease/ownership patch, an earlier write this pass) may have moved them
+    // since `maint` was observed. `metadata` (so `observedGeneration`) stays the
+    // observed object's — see `io::live_conditions`.
+    let live = io::live_conditions_source(api, name, maint).await;
     let mut next = maint.clone();
-    let status = next.status.get_or_insert_with(Default::default);
-    update(status);
-    status.conditions = live;
+    if let Some(live) = live {
+        next.status = live.status;
+    }
+    update(next.status.get_or_insert_with(Default::default));
     set_ready_if_changed(api, name, &next).await
 }

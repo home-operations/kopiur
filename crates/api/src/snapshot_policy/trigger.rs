@@ -160,9 +160,11 @@ pub struct TriggerStatus {
     /// `WaitingForInFlightRun`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// Names of the `Snapshot`s this token created: the cell set is frozen
-    /// when they are created, so a source added later is not part of this
-    /// token's run.
+    /// The frozen manifest of `Snapshot`s this token runs, one per (repository
+    /// x source) cell, fixed when the token's run starts — so a source added
+    /// later is not part of it. Some may not exist yet (under `concurrency:
+    /// Wait` a cell waits for an in-flight run of that cell first);
+    /// `children` records which have been seen and how each turned out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub snapshots: Vec<String>,
     /// The phase of each of the token's `Snapshot`s (keyed by name), as last

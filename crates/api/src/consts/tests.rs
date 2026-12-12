@@ -37,6 +37,7 @@ fn well_known_strings_are_group_prefixed() {
         CATALOG_SCAN_REQUESTED_ANNOTATION,
         CACHE_RESET_REQUESTED_ANNOTATION,
         SLOT_ANNOTATION,
+        SLOT_SIZE_ANNOTATION,
         TRIGGER_TOKEN_ANNOTATION,
         REPO_POOL_LABEL,
     ] {

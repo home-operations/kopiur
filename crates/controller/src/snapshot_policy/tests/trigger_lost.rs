@@ -76,6 +76,9 @@ fn observed_running_child_deleted_fails_token_as_lost() {
     };
     assert!(why.contains(&cells[0].name), "{why}");
     assert!(why.contains("deleted before it finished"), "{why}");
+    // A gone child may also have failed and been pruned since: say so.
+    assert!(why.contains("failed, or was deleted"), "{why}");
+    assert!(why.contains("its Snapshot is gone"), "{why}");
 }
 
 #[test]

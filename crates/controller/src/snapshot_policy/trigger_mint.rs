@@ -14,14 +14,14 @@ use kopiur_api::{Snapshot, SnapshotPolicy};
 
 use super::reconcile::PolicyPass;
 use super::trigger::{
-    TriggerPlan, current_token, trigger_base_name, trigger_cells, trigger_child, trigger_failed,
-    trigger_needs_cells, trigger_plan, trigger_started,
+    TriggerPlan, current_token, plan_for_expansion, trigger_base_name, trigger_cells,
+    trigger_child, trigger_failed, trigger_needs_cells, trigger_started,
 };
 use super::trigger_gate::trigger_gate;
 use crate::consts::{
     CHANGE_TRIGGER_TOKEN_ACTION, TRACK_TRIGGERED_RUN_ACTION, TRIGGERED_RUN_STARTED_REASON,
 };
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::io;
 use crate::run_outcome::TriggerGate;
 
@@ -33,9 +33,10 @@ use crate::run_outcome::TriggerGate;
 /// `children`: the policy's CONFIG_LABEL LIST for this pass.
 ///
 /// The PVC LIST behind the cells runs only while a token is set, not yet
-/// terminal, and the policy can run. A failure to list or expand fails the
-/// pass (the reconcile error is surfaced as a Warning Event and retried), the
-/// same as a schedule fire.
+/// terminal, and the policy can run. A failure to LIST fails the pass (the
+/// reconcile error is surfaced as a Warning Event and retried). A failure to
+/// EXPAND the sources is permanent, so it refuses the token `Failed`
+/// ([`plan_for_expansion`]) instead of failing every pass forever.
 pub(super) async fn run_trigger_pass(
     pass: &PolicyPass<'_>,
     runnable: bool,
@@ -45,25 +46,33 @@ pub(super) async fn run_trigger_pass(
     let Some((token, recorded)) = current_token(config) else {
         return Ok(None);
     };
+    // A PVC LIST failure is transient and fails the pass (retried); an
+    // expansion error is a permanent spec problem and refuses the token
+    // instead (see `plan_for_expansion`).
     let cells = match runnable && trigger_needs_cells(config) {
         true => {
             let matched = crate::expand::match_pvcs(&pass.ctx.client, config).await?;
-            let members = kopiur_api::expand::expand_sources(
-                config,
-                &trigger_base_name(config, token),
-                &matched,
-            )
-            .map_err(|e| Error::Validation(e.to_string()))?;
-            trigger_cells(config, token, members)
+            kopiur_api::expand::expand_sources(config, &trigger_base_name(config, token), &matched)
+                .map(|members| trigger_cells(config, token, members))
+                .map_err(|e| e.to_string())
         }
-        false => Vec::new(),
+        false => Ok(Vec::new()),
     };
-    let plan = trigger_plan(config, runnable, &cells, children, Utc::now());
+    let expand_error = cells.as_ref().err().cloned();
+    if let Some(e) = &expand_error {
+        tracing::warn!(
+            policy = %pass.name,
+            error = %e,
+            "spec.trigger.manual: the policy's sources could not be expanded, so the token is \
+             refused (Failed); fix the sources, then set a new token"
+        );
+    }
+    let plan = plan_for_expansion(config, runnable, cells, children, Utc::now());
     let started = match &plan {
         TriggerPlan::Mint { cells, .. } => {
             apply_children(pass, token, cells).await?;
-            // Once per token: a later re-apply of a missing child (recorded
-            // phase already Running) is not a new start.
+            // Once per token: a later pass applying a still-never-observed
+            // child (recorded phase already Running) is not a new start.
             !trigger_started(recorded.and_then(|r| r.phase.as_ref()))
         }
         TriggerPlan::Idle
@@ -73,14 +82,17 @@ pub(super) async fn run_trigger_pass(
     };
     let status = plan.status().cloned();
     if let Some(status) = &status {
-        publish_transitions(pass, token, recorded, status, children, started).await;
+        let cause = expand_error.as_deref();
+        publish_transitions(pass, token, recorded, status, children, started, cause).await;
     }
     Ok(status)
 }
 
 /// Server-side apply each cell's child. Idempotent by name; a child is only
 /// planned when it has never been observed and is absent from this pass's
-/// LIST, so this never applies into a terminating twin the LIST could see.
+/// LIST, so it does not apply into a terminating twin the LIST can see. The
+/// LIST may lag the apiserver by a moment; should it miss a twin, the apply
+/// converges on the existing object by name rather than creating a second.
 /// The child carries NO ownerRef (see [`trigger_child`]): garbage collection
 /// must never be able to delete a backup behind the policy's
 /// `onPolicyDelete` cascade.
@@ -105,7 +117,10 @@ async fn apply_children(
 
 /// The token's two transition-gated Events: `Normal` on the pass that first
 /// creates its Snapshots, `Warning` on the pass it turns `Failed` (the phase is
-/// pinned after that, so it fires once).
+/// pinned after that). The gate is the RECORDED status, written by the caller
+/// after this returns: if that status write conflicts and the pass is retried,
+/// the next pass still sees the old phase, so either Event may be emitted one
+/// more time. It never repeats beyond that.
 async fn publish_transitions(
     pass: &PolicyPass<'_>,
     token: &str,
@@ -113,6 +128,7 @@ async fn publish_transitions(
     status: &TriggerStatus,
     children: &[Snapshot],
     started: bool,
+    cause: Option<&str>,
 ) {
     let config: &SnapshotPolicy = pass.config;
     if started {
@@ -135,12 +151,15 @@ async fn publish_transitions(
     if !newly_failed {
         return;
     }
-    let why = match trigger_gate(config.spec.trigger.as_ref(), Some(status), children) {
+    let mut why = match trigger_gate(config.spec.trigger.as_ref(), Some(status), children) {
         TriggerGate::Failed(why) => why,
         TriggerGate::Clear | TriggerGate::InProgress(_) | TriggerGate::HeldNoSources => {
             String::from("see status.trigger")
         }
     };
+    if let Some(cause) = cause {
+        why.push_str(&format!(" (cause: {cause})"));
+    }
     io::publish_warning_event(
         pass.ctx,
         config,

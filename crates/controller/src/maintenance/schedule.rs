@@ -154,7 +154,7 @@ pub(super) async fn record_handled_slot(
         super::run_status(maint.status.as_ref(), mode),
         kopiur_api::common::RunVerdict::Succeeded,
     );
-    let mut body = super::run_outcome_patch(mode, &next);
+    let mut body = super::run_outcome_patch_healing(maint.status.as_ref(), mode, &next);
     body[super::mode_key(mode)]["lastHandledAt"] = handled;
     io::patch_status(api, name, body).await?;
     Ok(Some(next))

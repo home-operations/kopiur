@@ -8,18 +8,21 @@ fn policy(extra: &str) -> SnapshotPolicySpec {
 }
 
 /// The single error on `field`, or a panic naming everything that came back.
-fn only_error_on<'a>(errs: &'a [ValidationError], field: &str) -> &'a str {
-    let hits: Vec<&str> = errs
+fn only_err<'a>(errs: &'a [ValidationError], field: &str) -> &'a ValidationError {
+    let hits: Vec<&ValidationError> = errs
         .iter()
-        .filter_map(|e| match e {
-            ValidationError::InvalidFieldValue { field: f, reason } if f == field => {
-                Some(reason.as_str())
-            }
-            _ => None,
-        })
+        .filter(|e| matches!(e, ValidationError::InvalidFieldValue { field: f, .. } if f == field))
         .collect();
     assert_eq!(hits.len(), 1, "expected one error on {field}, got {errs:?}");
     hits[0]
+}
+
+/// The reason of the single error on `field` ([`only_err`]).
+fn only_error_on<'a>(errs: &'a [ValidationError], field: &str) -> &'a str {
+    match only_err(errs, field) {
+        ValidationError::InvalidFieldValue { reason, .. } => reason.as_str(),
+        other => panic!("not an InvalidFieldValue: {other:?}"),
+    }
 }
 
 #[test]
@@ -28,12 +31,19 @@ fn trigger_token_empty_rejected() {
     let reason = only_error_on(&errs, "spec.trigger.manual");
     assert!(reason.contains("empty"), "{reason}");
     assert!(reason.contains("Fix:"), "{reason}");
-    assert_eq!(
-        crate::message_shape_issue(&errs[0].to_string()),
-        None,
-        "{}",
-        errs[0]
-    );
+    let err = only_err(&errs, "spec.trigger.manual");
+    assert_eq!(crate::message_shape_issue(&err.to_string()), None, "{err}");
+}
+
+#[test]
+fn trigger_token_whitespace_only_rejected() {
+    for token in [" ", "   ", "\\t", " \\n "] {
+        let errs =
+            validate_backup_config(&policy(&format!("trigger: {{ manual: \"{token}\" }}\n")));
+        let reason = only_error_on(&errs, "spec.trigger.manual");
+        assert!(reason.contains("empty"), "{token:?}: {reason}");
+        assert!(reason.contains("Fix:"), "{reason}");
+    }
 }
 
 #[test]
@@ -43,12 +53,8 @@ fn trigger_token_254_bytes_rejected() {
     let reason = only_error_on(&errs, "spec.trigger.manual");
     assert!(reason.contains("254"), "{reason}");
     assert!(reason.contains("253"), "{reason}");
-    assert_eq!(
-        crate::message_shape_issue(&errs[0].to_string()),
-        None,
-        "{}",
-        errs[0]
-    );
+    let err = only_err(&errs, "spec.trigger.manual");
+    assert_eq!(crate::message_shape_issue(&err.to_string()), None, "{err}");
 }
 
 #[test]

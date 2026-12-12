@@ -26,10 +26,35 @@ use kopiur_api::consts::{
 
 use crate::io;
 
-/// `reason` for `LastRunSucceeded` = `Unknown` when the recorded verdict is a
-/// value this build cannot interpret (written by a newer kopiur). Distinct from
-/// [`NO_COMPLETED_RUN_REASON`]: a run DID complete, we just can't read how.
-pub const UNRECOGNIZED_VERDICT_REASON: &str = "UnrecognizedVerdict";
+/// Re-exported from [`kopiur_api::consts`], where the CLI and console can see
+/// it too.
+pub use kopiur_api::consts::UNRECOGNIZED_VERDICT_REASON;
+
+/// `names` joined with `", "`, at most
+/// [`MAX_RECORDED_FAILED_SNAPSHOTS`](kopiur_api::snapshot_schedule::MAX_RECORDED_FAILED_SNAPSHOTS)
+/// of them, then `", and N more"` for the rest of `total` (the full count,
+/// which may exceed `names.len()` when the caller only kept the first few).
+/// The ONE capping rule every run-outcome message uses, so a large fan-out can
+/// never bloat a condition message and the wording cannot drift between kinds.
+pub fn cap_names(names: &[&str], total: usize) -> String {
+    let cap = kopiur_api::snapshot_schedule::MAX_RECORDED_FAILED_SNAPSHOTS;
+    let shown = &names[..names.len().min(cap)];
+    let more = total.saturating_sub(shown.len());
+    let mut out = shown.join(", ");
+    if more > 0 {
+        out.push_str(&format!(", and {more} more"));
+    }
+    out
+}
+
+/// `detail`, or a pointer at the object's status when it is empty — so a
+/// message never renders as `failed: .`.
+fn or_see_status(detail: &str) -> &str {
+    match detail.trim().is_empty() {
+        true => "see status for which runs failed",
+        false => detail,
+    }
+}
 
 /// What the caller knows about its latest completed run(s), already reduced
 /// from its own status (per-snapshot, per-cell, per-maintenance-kind…).
@@ -118,6 +143,7 @@ fn fold_run_outcome(
             ));
         }
         TriggerGate::Failed(why) => {
+            let why = or_see_status(why);
             return Some(ReadyOverride {
                 outcome: io::ReadyOutcome::Stalled,
                 reason: TRIGGERED_RUN_FAILED_REASON,
@@ -141,7 +167,7 @@ fn fold_run_outcome(
                  and correct it; the next successful run clears this (or set \
                  spec.trigger.manual to run one now).",
                 streak = health.streak,
-                detail = health.detail,
+                detail = or_see_status(&health.detail),
             ),
         }),
         Some(RunVerdict::Failed)
@@ -195,7 +221,7 @@ pub fn last_run_condition(
                  inspect the failed run's Job/Snapshot status for the cause and correct \
                  it; the next successful run sets this True.",
                 streak = health.streak,
-                detail = health.detail,
+                detail = or_see_status(&health.detail),
             ),
         ),
         Some(RunVerdict::Unknown(raw)) => (

@@ -311,16 +311,22 @@ pub const REPLICATION_FAILED_REASON: &str = "ReplicationFailed";
 /// In the common path it is NOT what users see: the mover itself writes
 /// `Ready=False`/`ReplicationFailed` with the real kopia error, and
 /// `patch_ready_if_changed` preserves the stored `Ready` message whenever
-/// `Ready`'s `(status, reason)` already match — it still restores the
-/// `Reconciling`/`Stalled` companions the mover's array-replacing patch dropped
-/// — so the mover's message is kept (deliberately — it carries the actual cause). This text lands only when the mover could
-/// not write status (pod crash / OOM-kill) or after `ManualRunOutcomeLost`.
-pub fn failed_manual_run_message(requested_at: &str) -> String {
+/// `Ready`'s `(status, reason)` already match (while still restoring the
+/// `Reconciling`/`Stalled` companions and `observedGeneration`), so the mover's
+/// message is kept — deliberately, it carries the actual cause. This text lands
+/// only when the mover could not write status (pod crash / OOM-kill) or after
+/// `ManualRunOutcomeLost`.
+pub fn failed_manual_run_message(requested_at: Option<&str>) -> String {
+    // Without a recorded request time, say nothing rather than print a
+    // placeholder (`run-requested <unknown>`).
+    let when = requested_at
+        .map(|at| format!(" (run-requested {at})"))
+        .unwrap_or_default();
     format!(
-        "the requested replication run (run-requested {requested_at}) failed, and no \
-         replication has succeeded since. Fix: read the failed Job's pod logs, correct the \
-         cause, then request a new run with `kubectl kopiur replication run` or wait for the \
-         next scheduled run; a later successful run clears this"
+        "the requested replication run{when} failed, and no replication has succeeded \
+         since. Fix: read the failed Job's pod logs, correct the cause, then request a new run \
+         with `kubectl kopiur replication run` or wait for the next scheduled run; a later \
+         successful run clears this"
     )
 }
 
@@ -349,7 +355,7 @@ pub fn idle_ready(
         Some(m) => ReadyOverride {
             outcome: crate::io::ReadyOutcome::Stalled,
             reason: REPLICATION_FAILED_REASON,
-            message: failed_manual_run_message(m.requested_at.as_deref().unwrap_or("<unknown>")),
+            message: failed_manual_run_message(m.requested_at.as_deref()),
         },
         None => ReadyOverride {
             outcome: crate::io::ReadyOutcome::Ready,

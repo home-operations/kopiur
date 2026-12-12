@@ -9,7 +9,7 @@ use kube::runtime::reflector::ObjectRef;
 use kube::{Api, ResourceExt};
 
 use kopiur_api::common::{DeletionPolicy, PolicyRef, RepositoryRef, ScheduleDeletePolicy};
-use kopiur_api::consts::SLOT_ANNOTATION;
+use kopiur_api::consts::{SLOT_ANNOTATION, SLOT_SIZE_ANNOTATION};
 use kopiur_api::snapshot::SnapshotSpec;
 use kopiur_api::{Snapshot, SnapshotPolicy, SnapshotSchedule};
 
@@ -156,8 +156,30 @@ pub(super) async fn policy_default_deletion_policy(
 /// for a multi-repo fan-out child — the repository pin.
 /// `default_deletion_policy` is resolved ONCE per policy by the caller
 /// ([`fire_for_targets`], the audit-M10 GET hoist), not re-fetched per child.
-/// `slot` is stamped as [`SLOT_ANNOTATION`] so the run-outcome fold can group
-/// the slot's fan-out children (#871).
+/// **Pure.** The annotations every scheduled child carries: the slot instant
+/// ([`SLOT_ANNOTATION`]) so the run-outcome fold can group the slot's fan-out
+/// children, and `size` — how many children the slot minted for this policy
+/// ([`SLOT_SIZE_ANNOTATION`]) — so a firing that lost some of them before they
+/// finished is judged failed, not a success of the survivors (#871).
+pub(crate) fn slot_annotations(
+    slot: DateTime<Utc>,
+    size: usize,
+) -> std::collections::BTreeMap<String, String> {
+    std::collections::BTreeMap::from([
+        (SLOT_ANNOTATION.to_string(), slot.to_rfc3339()),
+        (SLOT_SIZE_ANNOTATION.to_string(), size.to_string()),
+    ])
+}
+
+/// The slot a child is minted for: its instant and how many children it
+/// minted for the child's policy ([`slot_annotations`]).
+#[derive(Clone, Copy, Debug)]
+struct SlotStamp {
+    at: DateTime<Utc>,
+    size: usize,
+}
+
+/// `slot` is stamped via [`slot_annotations`] (#871).
 async fn create_scheduled_backup(
     ctx: &Context,
     schedule: &SnapshotSchedule,
@@ -165,8 +187,9 @@ async fn create_scheduled_backup(
     cell: &MintCell,
     policy_ref: &PolicyRef,
     default_deletion_policy: Option<DeletionPolicy>,
-    slot: DateTime<Utc>,
+    stamp: SlotStamp,
 ) -> Result<()> {
+    let slot = stamp.at;
     let backup_name = cell.name.as_str();
     let owner = io::owner_ref_for(schedule, "SnapshotSchedule")?;
     let mut labels = std::collections::BTreeMap::new();
@@ -207,10 +230,7 @@ async fn create_scheduled_backup(
         ),
     );
     backup.metadata = io::child_meta(backup_name, namespace, labels, Some(owner));
-    backup.metadata.annotations = Some(std::collections::BTreeMap::from([(
-        SLOT_ANNOTATION.to_string(),
-        slot.to_rfc3339(),
-    )]));
+    backup.metadata.annotations = Some(slot_annotations(slot, stamp.size));
 
     let api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), namespace);
     io::apply(&api, backup_name, &backup).await?;
@@ -367,6 +387,10 @@ pub(super) async fn fire_for_targets(
                 if cells.len() != 1 || cells[0].name != base_name {
                     outcome.fanned_out = true;
                 }
+                let stamp = SlotStamp {
+                    at: slot,
+                    size: cells.len(),
+                };
                 for cell in &cells {
                     create_scheduled_backup(
                         ctx,
@@ -375,7 +399,7 @@ pub(super) async fn fire_for_targets(
                         cell,
                         pref,
                         default_deletion_policy,
-                        slot,
+                        stamp,
                     )
                     .await?;
                 }

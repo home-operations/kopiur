@@ -22,7 +22,7 @@
 //! failure is the silent-data-loss shape this operator exists to avoid.
 
 use crate::consts::RUN_OUTCOME_RECORDED_ANNOTATION;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::io;
 use crate::run_outcome::RunHealth;
 use chrono::{DateTime, Utc};
@@ -73,6 +73,51 @@ pub(super) fn record_run_outcome(prev: Option<&RunStatus>, verdict: RunVerdict) 
     next
 }
 
+/// **Pure.** The healed quick block when folding `verdict` for `mode` makes
+/// a recorded QUICK failure obsolete: a FULL run does everything a quick run
+/// does (full ⊇ quick), so a full SUCCESS folded after a quick failure heals
+/// the quick track too (`lastOutcome: Succeeded`, streak reset). `None` when
+/// nothing heals — not a full success, or quick's latest run did not fail.
+/// Folding is in observation order, so a quick failure folded AFTER the full
+/// success still stands. Exhaustive over the mode and the verdict.
+pub(super) fn healed_quick(
+    status: Option<&MaintenanceStatus>,
+    mode: MaintenanceMode,
+    verdict: &RunVerdict,
+) -> Option<RunStatus> {
+    let full_succeeded = match (mode, verdict) {
+        (MaintenanceMode::Full, RunVerdict::Succeeded) => true,
+        (MaintenanceMode::Full, RunVerdict::Failed | RunVerdict::Unknown(_))
+        | (MaintenanceMode::Quick, _) => false,
+    };
+    let quick = run_status(status, MaintenanceMode::Quick)?;
+    let quick_failed = match quick.last_outcome.as_ref()? {
+        RunVerdict::Failed => true,
+        RunVerdict::Succeeded | RunVerdict::Unknown(_) => false,
+    };
+    (full_succeeded && quick_failed).then(|| record_run_outcome(Some(quick), RunVerdict::Succeeded))
+}
+
+/// [`run_outcome_patch`] for `mode`'s `next` block, plus the
+/// [`healed_quick`] block when the fold heals it — one merge patch.
+pub(super) fn run_outcome_patch_healing(
+    status: Option<&MaintenanceStatus>,
+    mode: MaintenanceMode,
+    next: &RunStatus,
+) -> serde_json::Value {
+    let mut body = run_outcome_patch(mode, next);
+    if let Some(verdict) = next.last_outcome.as_ref()
+        && let Some(quick) = healed_quick(status, mode, verdict)
+        && let (Some(obj), serde_json::Value::Object(q)) = (
+            body.as_object_mut(),
+            run_outcome_patch(MaintenanceMode::Quick, &quick),
+        )
+    {
+        obj.extend(q);
+    }
+    body
+}
+
 /// **Pure.** The merge-patch body writing ONLY `mode`'s outcome fields. The
 /// mover owns `lastRunAt`/stats on the same block; a whole-block write from
 /// the reconcile-start snapshot could roll those back.
@@ -86,12 +131,19 @@ pub(super) fn run_outcome_patch(mode: MaintenanceMode, run: &RunStatus) -> serde
 }
 
 /// Copy `run`'s outcome fields onto `mode`'s block of `status` (in memory), the
-/// local mirror of [`run_outcome_patch`].
+/// local mirror of [`run_outcome_patch_healing`] (so it heals quick too).
 pub(super) fn apply_run_outcome(
     status: &mut MaintenanceStatus,
     mode: MaintenanceMode,
     run: &RunStatus,
 ) {
+    if let Some(verdict) = run.last_outcome.as_ref()
+        && let Some(quick) = healed_quick(Some(status), mode, verdict)
+        && let Some(block) = status.quick.as_mut()
+    {
+        block.last_outcome = quick.last_outcome;
+        block.consecutive_failures = quick.consecutive_failures;
+    }
     let slot = match mode {
         MaintenanceMode::Quick => &mut status.quick,
         MaintenanceMode::Full => &mut status.full,
@@ -115,7 +167,6 @@ pub(super) fn run_outcome_recorded(job: &Job) -> bool {
 /// live `LeaseOwned` condition). Does NOT touch `Ready`: the held-behind-repository
 /// path records outcomes too, and a structural hold keeps precedence over the
 /// readiness fold — the unheld path uses [`record_job_outcome`].
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn fold_job_outcome(
     api: &Api<Maintenance>,
     job_api: &Api<Job>,
@@ -138,17 +189,25 @@ pub(super) async fn fold_job_outcome(
         (None, YIELDED_STAMP)
     } else {
         let next = record_run_outcome(run_status(maint.status.as_ref(), mode), verdict.clone());
-        io::patch_status(api, name, run_outcome_patch(mode, &next)).await?;
+        let body = run_outcome_patch_healing(maint.status.as_ref(), mode, &next);
+        io::patch_status(api, name, body).await?;
         (Some(next), verdict.label())
     };
-    if let Some(job_name) = job.metadata.name.as_deref() {
-        let body = Patch::Merge(serde_json::json!({
-            "metadata": { "annotations": { RUN_OUTCOME_RECORDED_ANNOTATION: stamp } }
-        }));
-        job_api
-            .patch(job_name, &PatchParams::default(), &body)
-            .await?;
-    }
+    // A Job read back from the apiserver always has a name; without one the
+    // exactly-once stamp cannot be written and the outcome would be re-folded
+    // on every pass — fail loudly instead of skipping silently.
+    let Some(job_name) = job.metadata.name.as_deref() else {
+        return Err(Error::Invariant(format!(
+            "Maintenance {name}: a terminal maintenance Job has no metadata.name, so its \
+             run outcome cannot be stamped as recorded. This is a kopiur bug; report it"
+        )));
+    };
+    let body = Patch::Merge(serde_json::json!({
+        "metadata": { "annotations": { RUN_OUTCOME_RECORDED_ANNOTATION: stamp } }
+    }));
+    job_api
+        .patch(job_name, &PatchParams::default(), &body)
+        .await?;
     Ok(next)
 }
 
@@ -171,6 +230,11 @@ pub(super) async fn record_job_outcome(
     manual: Option<&ManualRunStatus>,
 ) -> Result<()> {
     let folded = fold_job_outcome(api, job_api, name, maint, mode, job, verdict).await?;
+    if folded.is_none() && manual.is_none() {
+        // Already folded (or a yielded run): nothing changed this pass, so
+        // there is nothing to re-derive `Ready` from — skip the GET + write.
+        return Ok(());
+    }
     refresh_ready_after_outcome(api, name, maint, |st| {
         if let Some(next) = &folded {
             apply_run_outcome(st, mode, next);

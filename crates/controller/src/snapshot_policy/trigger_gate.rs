@@ -7,11 +7,10 @@ use std::collections::BTreeSet;
 use kube::ResourceExt;
 
 use kopiur_api::consts::{
-    FANOUT_TOO_LARGE_REASON, NO_SOURCES_MATCHED_REASON, TRIGGER_WAITING_FOR_IN_FLIGHT_REASON,
-    TRIGGER_WAITING_FOR_POLICY_REASON,
+    FANOUT_TOO_LARGE_REASON, NO_SOURCES_MATCHED_REASON, TRIGGER_SOURCES_INVALID_REASON,
+    TRIGGER_WAITING_FOR_IN_FLIGHT_REASON, TRIGGER_WAITING_FOR_POLICY_REASON,
 };
 use kopiur_api::snapshot_policy::{OnNoSources, TriggerPhase, TriggerSpec, TriggerStatus};
-use kopiur_api::snapshot_schedule::MAX_RECORDED_FAILED_SNAPSHOTS;
 use kopiur_api::{Snapshot, SnapshotPolicy};
 
 use super::run_outcome::{Finished, finished};
@@ -107,11 +106,13 @@ fn running_detail(status: &TriggerStatus) -> String {
     out
 }
 
-/// What failed, for the `TriggeredRunFailed` message: the fan-out cap, or the
-/// children recorded `Failed` — split into the ones that ran and failed (their
-/// `Snapshot` still shows `Failed`) and the ones that were lost (deleted or
-/// terminating before they finished, or never creatable because their PVC no
-/// longer matches). Each list is capped at [`MAX_RECORDED_FAILED_SNAPSHOTS`]
+/// What failed, for the `TriggeredRunFailed` message: the fan-out cap, an
+/// unexpandable source set, or the children recorded `Failed` — split into the
+/// ones whose `Snapshot` still shows `Failed`, and the ones that are gone. A
+/// gone one may have failed and since been pruned, or been deleted (or be
+/// terminating) before it finished, or never have been creatable because its
+/// PVC no longer matches — the record alone cannot tell which, so the message
+/// names all three. Each list is capped at [`MAX_RECORDED_FAILED_SNAPSHOTS`](kopiur_api::snapshot_schedule::MAX_RECORDED_FAILED_SNAPSHOTS)
 /// names plus "and N more".
 fn failed_detail(status: &TriggerStatus, children: &[Snapshot]) -> String {
     if status.reason.as_deref() == Some(FANOUT_TOO_LARGE_REASON) {
@@ -120,6 +121,13 @@ fn failed_detail(status: &TriggerStatus, children: &[Snapshot]) -> String {
              {FANOUT_CAP} Snapshots per run, so nothing was created. Narrow the pvcSelector \
              or the repositories first"
         );
+    }
+    if status.reason.as_deref() == Some(TRIGGER_SOURCES_INVALID_REASON) {
+        return "the policy's sources could not be expanded into Snapshots (for example two \
+                matched PVCs resolve to the same kopia source path), so nothing was created. \
+                The exact error is in the TriggeredRunFailed Warning Event and the controller \
+                log. Fix the sources, then set a new token"
+            .to_string();
     }
     let mut failed: Vec<&str> = Vec::new();
     let mut lost: Vec<&str> = Vec::new();
@@ -150,8 +158,8 @@ fn failed_detail(status: &TriggerStatus, children: &[Snapshot]) -> String {
     }
     if !lost.is_empty() {
         parts.push(format!(
-            "Snapshot {} was deleted before it finished, or could not be created because \
-             its PVC no longer matches the policy",
+            "Snapshot {} failed, or was deleted before it finished (its Snapshot is gone), \
+             or could not be created because its PVC no longer matches the policy",
             capped(&lost)
         ));
     }
@@ -161,21 +169,18 @@ fn failed_detail(status: &TriggerStatus, children: &[Snapshot]) -> String {
     parts.join("; ")
 }
 
-/// `names` joined, at most [`MAX_RECORDED_FAILED_SNAPSHOTS`] plus "and N more".
+/// `names` joined, at most [`MAX_RECORDED_FAILED_SNAPSHOTS`](kopiur_api::snapshot_schedule::MAX_RECORDED_FAILED_SNAPSHOTS) plus "and N more"
+/// ([`crate::run_outcome::cap_names`]).
 fn capped(names: &[&str]) -> String {
-    let more = names.len().saturating_sub(MAX_RECORDED_FAILED_SNAPSHOTS);
-    let mut listed = names[..names.len() - more].join(", ");
-    if more > 0 {
-        listed.push_str(&format!(", and {more} more"));
-    }
-    listed
+    crate::run_outcome::cap_names(names, names.len())
 }
 
 /// **Pure.** The children retention must not prune this pass: the manifest of
 /// the CURRENT token while it is still running (from the recorded status).
-/// Pruning one mid-run would make it look missing, and a missing manifest
-/// child is applied again — a second run of a cell that already ran, or a
-/// failure silently retried. Empty once the token is terminal or removed.
+/// Pruning one mid-run would make it vanish: only a never-observed child is
+/// applied, and an observed one that vanishes is recorded `Failed`, so a
+/// pruned child would fail the token for a run that never failed. Empty once
+/// the token is terminal or removed.
 pub(super) fn trigger_prune_hold(policy: &SnapshotPolicy) -> BTreeSet<String> {
     let Some((_, Some(recorded))) = current_token(policy) else {
         return BTreeSet::new();

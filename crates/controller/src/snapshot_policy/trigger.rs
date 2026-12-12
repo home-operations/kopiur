@@ -10,8 +10,9 @@
 //! and never change for that token, so a PVC that starts matching later is not
 //! part of it. Child names are deterministic (`<policy>-trigger-<h8>` plus the
 //! schedule's fan-out suffixes), so minting is an idempotent server-side apply
-//! across reconciles and replicas, and a manifest child that vanished while
-//! the token is still running is simply applied again.
+//! across reconciles and replicas. Each child is created at most once per
+//! token: only a never-observed child is applied; an observed one that
+//! vanishes is recorded `Failed`, never re-created.
 //!
 //! **Terminal is pinned.** Once `Succeeded` or `Failed`, a token's phase never
 //! changes: the plan is [`TriggerPlan::Idle`] for it, so retention pruning its
@@ -23,8 +24,8 @@ use sha2::{Digest, Sha256};
 
 use kopiur_api::common::PolicyRef;
 use kopiur_api::consts::{
-    FANOUT_TOO_LARGE_REASON, NO_SOURCES_MATCHED_REASON, TRIGGER_TOKEN_ANNOTATION,
-    TRIGGER_WAITING_FOR_POLICY_REASON,
+    FANOUT_TOO_LARGE_REASON, NO_SOURCES_MATCHED_REASON, TRIGGER_SOURCES_INVALID_REASON,
+    TRIGGER_TOKEN_ANNOTATION, TRIGGER_WAITING_FOR_POLICY_REASON,
 };
 use kopiur_api::expand::{ExpandedMember, MintCell, fanout_child_name_for, mint_cells};
 use kopiur_api::snapshot::{SnapshotSourceTarget, SnapshotSpec};
@@ -258,7 +259,8 @@ pub(super) fn trigger_needs_cells(policy: &SnapshotPolicy) -> bool {
 ///   ([`TRIGGER_WAITING_FOR_POLICY_REASON`]) and nothing is applied.
 /// * `cells`: the token's cells over the policy's CURRENT sources
 ///   ([`trigger_cells`]). Read only to freeze the manifest of a fresh token and
-///   to re-apply a missing manifest child.
+///   to apply a manifest child that has never been observed (an observed one
+///   that vanished is recorded `Failed` instead).
 /// * `children`: every child of the policy (the CONFIG_LABEL LIST).
 ///
 /// A fresh token with zero cells waits `Pending` / [`NO_SOURCES_MATCHED_REASON`]
@@ -319,6 +321,44 @@ pub(super) fn trigger_plan(
         },
     );
     fold.into_plan(status, now)
+}
+
+/// **Pure.** [`trigger_plan`] over this pass's cell expansion, which may have
+/// failed. A source-expansion error (`kopiur_api::expand::expand_sources`'s
+/// `ValidationError`) is a permanent spec problem, not a transient one: failing
+/// the whole policy pass on it would retry forever while the token stays
+/// non-terminal, starving retention, verification and the status write. So it
+/// refuses the token instead — `Failed` with
+/// [`TRIGGER_SOURCES_INVALID_REASON`], nothing created — exactly like the
+/// fan-out cap. A token that is absent or already terminal is `Idle`, as in
+/// [`trigger_plan`].
+pub(super) fn plan_for_expansion(
+    policy: &SnapshotPolicy,
+    policy_runnable: bool,
+    cells: std::result::Result<Vec<MintCell>, String>,
+    children: &[Snapshot],
+    now: DateTime<Utc>,
+) -> TriggerPlan {
+    match cells {
+        Ok(cells) => trigger_plan(policy, policy_runnable, &cells, children, now),
+        Err(_) => {
+            let Some((token, recorded)) = current_token(policy) else {
+                return TriggerPlan::Idle;
+            };
+            if is_terminal(recorded) {
+                return TriggerPlan::Idle;
+            }
+            let mut status = recorded.cloned().unwrap_or_else(|| TriggerStatus {
+                manual: Some(token.to_string()),
+                requested_at: Some(now.to_rfc3339()),
+                ..TriggerStatus::default()
+            });
+            status.phase = Some(TriggerPhase::Failed);
+            status.reason = Some(TRIGGER_SOURCES_INVALID_REASON.to_string());
+            status.completed_at = Some(now.to_rfc3339());
+            TriggerPlan::Refused { status }
+        }
+    }
 }
 
 fn pending(mut status: TriggerStatus, reason: &str) -> TriggerStatus {

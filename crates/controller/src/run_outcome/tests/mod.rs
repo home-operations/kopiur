@@ -160,3 +160,5 @@ fn last_run_condition_both_polarities() {
     assert_eq!(flipped[0].reason, RUN_SUCCEEDED_REASON);
     assert_ne!(flipped[0].last_transition_time, old);
 }
+
+mod edges;

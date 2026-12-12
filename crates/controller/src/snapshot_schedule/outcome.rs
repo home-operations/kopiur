@@ -15,7 +15,7 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use kube::ResourceExt;
 
 use kopiur_api::common::{RunVerdict, parse_rfc3339_utc};
-use kopiur_api::consts::SLOT_ANNOTATION;
+use kopiur_api::consts::{SLOT_ANNOTATION, SLOT_SIZE_ANNOTATION};
 use kopiur_api::snapshot_schedule::{
     MAX_RECORDED_FAILED_SNAPSHOTS, ScheduleRef, ScheduleRunOutcome, SnapshotScheduleStatus,
 };
@@ -43,6 +43,15 @@ pub(super) fn slot_of(child: &Snapshot, schedule: &str) -> Option<DateTime<Utc>>
         .as_deref()?
         .strip_prefix(schedule)?
         .strip_prefix('-')?;
+    // The multi-policy form embeds the child's policy name before the stamp;
+    // strip it first, so a policy named e.g. `app-20240101000000` is never
+    // read as the slot.
+    let rest = child
+        .spec
+        .policy_ref
+        .as_ref()
+        .and_then(|p| rest.strip_prefix(p.name.as_str())?.strip_prefix('-'))
+        .unwrap_or(rest);
     rest.split('-').find_map(parse_slot_stamp)
 }
 
@@ -158,10 +167,43 @@ fn completed_slot(at: DateTime<Utc>, kids: &[&Snapshot]) -> Option<CompletedSlot
             slot.completed_at = slot.completed_at.max(t);
         }
     }
+    // Children minted but gone before they finished (e.g. deleted by
+    // `concurrencyPolicy: Replace`): the firing did not back everything up, so
+    // they count as failed. Unnamed — they no longer exist — so they show up
+    // only in `failed` (the message's "and N more").
+    slot.failed = slot.failed.saturating_add(vanished_children(kids));
     slot.failed_snapshots.sort();
     slot.failed_snapshots
         .truncate(MAX_RECORDED_FAILED_SNAPSHOTS);
     Some(slot)
+}
+
+/// How many of a complete slot's minted children are missing: per policy (the
+/// child's `spec.policyRef`), the [`SLOT_SIZE_ANNOTATION`] it was minted with
+/// minus the children still present. A policy none of whose present children
+/// carry the annotation (minted by an older operator) contributes nothing — it
+/// is judged by the children present, as before.
+fn vanished_children(kids: &[&Snapshot]) -> u32 {
+    let mut per_policy: BTreeMap<&str, (u32, Option<u32>)> = BTreeMap::new();
+    for kid in kids {
+        let policy = kid
+            .spec
+            .policy_ref
+            .as_ref()
+            .map(|p| p.name.as_str())
+            .unwrap_or_default();
+        let size = kid
+            .annotations()
+            .get(SLOT_SIZE_ANNOTATION)
+            .and_then(|v| v.parse::<u32>().ok());
+        let entry = per_policy.entry(policy).or_insert((0, None));
+        entry.0 += 1;
+        entry.1 = entry.1.max(size);
+    }
+    per_policy
+        .values()
+        .map(|(present, size)| size.map_or(0, |n| n.saturating_sub(*present)))
+        .sum()
 }
 
 /// The run-outcome fields this pass writes to status.
@@ -196,6 +238,22 @@ pub(super) fn fold_schedule_outcome(
     };
     let mut watermark = recorded_run_at(status);
     slots.sort_by_key(|s| s.at);
+    // A recorded `lastCompletedRun.at` this build cannot parse gives no
+    // watermark: replaying every visible slot would add each old failure to
+    // the recorded streak again. Fold only the newest completed slot.
+    if let Some(raw) = status
+        .and_then(|s| s.last_completed_run.as_ref())
+        .map(|r| r.at.as_str())
+        .filter(|_| watermark.is_none())
+    {
+        tracing::warn!(
+            recorded_at = raw,
+            "SnapshotSchedule status.lastCompletedRun.at is not RFC3339, so only the newest \
+             completed slot is folded (no replay of older slots); the next fold rewrites it"
+        );
+        let newest = slots.pop();
+        slots = newest.into_iter().collect();
+    }
     for slot in slots {
         if watermark.is_some_and(|w| slot.at <= w) {
             continue;
@@ -243,12 +301,8 @@ pub(super) fn schedule_run_health(fold: &ScheduleOutcomeFold) -> RunHealth {
 }
 
 fn run_detail(run: &ScheduleRunOutcome) -> String {
-    let named = run.failed_snapshots.len();
-    let more = (run.failed as usize).saturating_sub(named);
-    let mut names = run.failed_snapshots.join(", ");
-    if more > 0 {
-        names.push_str(&format!(", and {more} more"));
-    }
+    let named: Vec<&str> = run.failed_snapshots.iter().map(String::as_str).collect();
+    let names = crate::run_outcome::cap_names(&named, run.failed as usize);
     format!(
         "{failed} of {total} Snapshot(s) of the {at} firing failed ({names})",
         failed = run.failed,

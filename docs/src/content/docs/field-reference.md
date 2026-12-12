@@ -2801,7 +2801,7 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc` · `pvcSelector` ·
 | `phase` | enum: Pending \| Running \| Succeeded \| Failed | — | Lifecycle of the run a trigger token requested. Closed enum. |
 | `reason` | string | — | Machine-readable reason for the current phase (e.g. `NoSourcesMatched`, `WaitingForInFlightRun`). |
 | `requestedAt` | string | — | RFC3339 instant the controller first saw this token. |
-| `snapshots` | []string | — | Names of the `Snapshot`s this token created: the cell set is frozen when they are created, so a source added later is not part of this token's run. |
+| `snapshots` | []string | — | The frozen manifest of `Snapshot`s this token runs, one per (repository x source) cell, fixed when the token's run starts — so a source added later is not part of it. Some may not exist yet (under `concurrency: Wait` a cell waits for an in-flight run of that cell first); `children` records which have been seen and how each turned out. |
 
 #### SnapshotPolicy `status.verification[]`
 

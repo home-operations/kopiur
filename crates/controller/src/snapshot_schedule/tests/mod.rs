@@ -35,6 +35,7 @@ mod next_fire_and_gates;
 mod other_run_blockers;
 mod other_run_holds;
 mod outcome;
+mod outcome_edges;
 mod outcome_readiness;
 mod outcome_reconcile;
 mod pin_recompute;
@@ -43,6 +44,7 @@ mod policy_selection;
 mod reconcile_replace;
 mod replace_active_runs;
 mod replace_plan;
+mod slot_size;
 mod slots_and_specs;
 
 /// The effective cron the pure pin tests compute against. Every `PinnedSlot`

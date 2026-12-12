@@ -230,6 +230,15 @@ pub const CACHE_RESET_REQUESTED_ANNOTATION: &str =
 /// existed fall back to the slot encoded in their deterministic name.
 pub const SLOT_ANNOTATION: &str = "kopiur.home-operations.com/slot";
 
+/// Annotation stamped beside [`SLOT_ANNOTATION`] on every `Snapshot` a
+/// `SnapshotSchedule` creates: how many `Snapshot`s that slot minted for the
+/// child's policy (its fan-out width). A firing whose children have all
+/// finished but number FEWER than this — some were deleted before finishing,
+/// e.g. by `concurrencyPolicy: Replace` — is judged failed, never a success of
+/// the survivors. Children without it (older operators) are judged by the
+/// ones present.
+pub const SLOT_SIZE_ANNOTATION: &str = "kopiur.home-operations.com/slot-size";
+
 /// Annotation stamped on every `Snapshot` a `SnapshotPolicy`'s
 /// `spec.trigger.manual` token creates: the full lowercase hex SHA-256 of the
 /// token. Ties each child to the token that requested it (the token itself is

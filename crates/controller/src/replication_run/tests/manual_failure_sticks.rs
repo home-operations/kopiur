@@ -109,7 +109,7 @@ fn the_controller_fallback_message_is_one_text() {
     let manual = answered(ReplicationManualRunPhase::Failed, Some(FAILED_AT));
     assert_eq!(
         idle_ready(Some(&manual), None).message,
-        failed_manual_run_message(RAW)
+        failed_manual_run_message(Some(RAW))
     );
 }
 
@@ -161,4 +161,13 @@ fn cron_success_between_request_and_genuine_manual_failure_still_stalls() {
     let r = idle_ready(Some(&manual), Some("2026-06-11T12:02:00+00:00"));
     assert_eq!(r.outcome, ReadyOutcome::Stalled);
     assert_eq!(r.reason, "ReplicationFailed");
+}
+
+#[test]
+fn failed_message_without_a_request_time_omits_the_clause() {
+    let m = failed_manual_run_message(None);
+    assert!(!m.contains("<unknown>"), "{m}");
+    assert!(!m.contains("run-requested"), "{m}");
+    assert!(m.starts_with("the requested replication run failed"), "{m}");
+    assert!(failed_manual_run_message(Some(RAW)).contains(&format!("(run-requested {RAW})")));
 }

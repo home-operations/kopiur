@@ -49,6 +49,11 @@ pub const RUN_FAILED_REASON: &str = "RunFailed";
 /// `reason` for [`LAST_RUN_SUCCEEDED_CONDITION`] = `Unknown`: no run has
 /// completed yet.
 pub const NO_COMPLETED_RUN_REASON: &str = "NoCompletedRun";
+/// `reason` for [`LAST_RUN_SUCCEEDED_CONDITION`] = `Unknown` when the recorded
+/// verdict is a value this build cannot interpret (written by a newer kopiur).
+/// Distinct from [`NO_COMPLETED_RUN_REASON`]: a run DID complete, this build
+/// just can't read how.
+pub const UNRECOGNIZED_VERDICT_REASON: &str = "UnrecognizedVerdict";
 
 /// `Ready`=`False` / `Stalled` reason under `readiness.mode: RunOutcome`: the
 /// latest runs failed `failureThreshold` times in a row.
@@ -69,3 +74,8 @@ pub const TRIGGER_WAITING_FOR_IN_FLIGHT_REASON: &str = "WaitingForInFlightRun";
 /// run yet: it is suspended, or one of its repositories is not ready (or is
 /// suspended). The policy's own `Ready` condition names which.
 pub const TRIGGER_WAITING_FOR_POLICY_REASON: &str = "WaitingForPolicy";
+/// `status.trigger.reason` of a token refused `Failed` because the policy's
+/// sources could not be expanded into Snapshots — a permanent spec problem
+/// (e.g. two matched PVCs resolving to the same kopia source path). Nothing was
+/// created; fix the sources, then set a new token.
+pub const TRIGGER_SOURCES_INVALID_REASON: &str = "SourcesInvalid";

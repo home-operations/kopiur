@@ -342,7 +342,7 @@ async fn handle_manual_run<D: ReplicationDriver>(
                 // Same text as `idle_ready`, so the two never disagree.
                 Ok(ManualRunVerdict::Continue(Some(RunStall::new(
                     REPLICATION_FAILED_REASON,
-                    failed_manual_run_message(&request.raw),
+                    failed_manual_run_message(Some(&request.raw)),
                 ))))
             }
             // In flight — same reasoning as the cron arm: this is the last

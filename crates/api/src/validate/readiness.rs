@@ -16,7 +16,7 @@ pub fn validate_failure_threshold(threshold: u32) -> Option<ValidationError> {
     )
 }
 
-/// A `spec.trigger.manual` token must be non-empty and at most
+/// A `spec.trigger.manual` token must be non-empty (not only whitespace) and at most
 /// [`MAX_TRIGGER_TOKEN_BYTES`](crate::consts::MAX_TRIGGER_TOKEN_BYTES) bytes
 /// (UTF-8 bytes, not characters).
 ///
@@ -25,11 +25,12 @@ pub fn validate_failure_threshold(threshold: u32) -> Option<ValidationError> {
 ///
 /// assert!(validate_trigger_token("v1.2.3").is_ok());
 /// assert!(validate_trigger_token("").is_err());
+/// assert!(validate_trigger_token("   ").is_err());
 /// assert!(validate_trigger_token(&"a".repeat(254)).is_err());
 /// ```
 pub fn validate_trigger_token(token: &str) -> ValidationResult {
     let max = crate::consts::MAX_TRIGGER_TOKEN_BYTES;
-    let reason = if token.is_empty() {
+    let reason = if token.trim().is_empty() {
         "is empty, so it can never name a run. Fix: set a non-empty token (an image tag, a \
          release version or a timestamp), or remove spec.trigger.manual"
             .to_string()

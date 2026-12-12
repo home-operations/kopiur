@@ -32,7 +32,6 @@ use kube::ResourceExt;
 use kopiur_api::common::{CountedRuns, RepositoryRef, RunVerdict, parse_rfc3339_utc};
 use kopiur_api::consts::TRIGGER_TOKEN_ANNOTATION;
 use kopiur_api::snapshot_policy::{CellOutcome, PolicyRunOutcome};
-use kopiur_api::snapshot_schedule::MAX_RECORDED_FAILED_SNAPSHOTS;
 use kopiur_api::{Origin, Snapshot, SnapshotPhase, SnapshotPolicy};
 
 use super::verify_schedule::child_kopia_source_path;
@@ -199,7 +198,7 @@ pub(super) fn cell_watermark(c: &CellOutcome) -> Option<(DateTime<Utc>, String)>
 /// latest run failed (streak = the longest failing streak — the threshold is
 /// per cell), else `Unknown` when any cell carries a verdict this build can't
 /// read, else `Succeeded`; `None` before any cell has a run. The detail names
-/// the failing cells' Snapshots, at most [`MAX_RECORDED_FAILED_SNAPSHOTS`] plus
+/// the failing cells' Snapshots, at most [`MAX_RECORDED_FAILED_SNAPSHOTS`](kopiur_api::snapshot_schedule::MAX_RECORDED_FAILED_SNAPSHOTS) plus
 /// "and N more".
 pub(super) fn policy_run_health(cells: &[CellOutcome]) -> RunHealth {
     let mut failing: Vec<&CellOutcome> = Vec::new();
@@ -238,12 +237,7 @@ pub(super) fn policy_run_health(cells: &[CellOutcome]) -> RunHealth {
 fn failing_detail(failing: &[&CellOutcome], total: usize) -> String {
     let mut names: Vec<&str> = failing.iter().map(|c| c.snapshot.as_str()).collect();
     names.sort_unstable();
-    let more = names.len().saturating_sub(MAX_RECORDED_FAILED_SNAPSHOTS);
-    names.truncate(MAX_RECORDED_FAILED_SNAPSHOTS);
-    let mut listed = names.join(", ");
-    if more > 0 {
-        listed.push_str(&format!(", and {more} more"));
-    }
+    let listed = crate::run_outcome::cap_names(&names, names.len());
     format!(
         "{failed} of {total} (repository x source) cell(s) failed their latest run \
          (Snapshot {listed})",

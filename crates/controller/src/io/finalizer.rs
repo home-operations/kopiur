@@ -322,9 +322,13 @@ pub enum ReadyOutcome {
     /// A reconcile is in progress (not yet Ready, but not stuck): `Ready=False`,
     /// `Reconciling=True`, `Stalled=False`.
     Reconciling,
-    /// A terminal error: the resource won't progress without a spec change
-    /// (mapped from `ErrorClass::Terminal`). `Ready=False`, `Reconciling=False`,
-    /// `Stalled=True`.
+    /// The resource cannot make progress by just waiting: `Ready=False`,
+    /// `Reconciling=False`, `Stalled=True`. Usually a terminal error that needs
+    /// a spec change (mapped from `ErrorClass::Terminal`), but some `Stalled`
+    /// reasons describe a failed RUN and clear by themselves on the next
+    /// success — `LastRunFailed`, `ReplicationFailed`, `TriggeredRunFailed`
+    /// (the last on a new token, or its removal). `Stalled` means "will not
+    /// resolve by waiting alone", not "permanent".
     Stalled,
 }
 

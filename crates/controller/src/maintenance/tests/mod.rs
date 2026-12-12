@@ -133,6 +133,7 @@ fn recording_client(
 }
 
 mod due_slots;
+mod full_heals_quick;
 mod manual_runs;
 mod run_outcome;
 mod schedule_defaults;
