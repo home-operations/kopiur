@@ -25,7 +25,7 @@ fn forbidden_optional_kind_is_absent_with_a_note() {
     .expect("403 must not fail the overview");
     assert!(items.is_none());
     let note = note.expect("a note names the omitted section");
-    assert!(note.contains("maintenances"), "{note}");
+    assert!(note.starts_with("maintenances (forbidden): "), "{note}");
     assert!(note.contains("Grant `list`"), "{note}");
     assert_eq!(note, forbidden_section_note("maintenances"));
 }

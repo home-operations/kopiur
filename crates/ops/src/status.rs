@@ -56,9 +56,9 @@ pub struct StatusInputs {
 /// `plural` (403). Shared by `kubectl kopiur status` and the console.
 pub fn forbidden_section_note(plural: &str) -> String {
     format!(
-        "the {plural} section is omitted: your credentials may not list {plural} \
-         (403 Forbidden), so this report cannot say whether any exist. Grant `list` on \
-         {plural}.kopiur.home-operations.com to see it"
+        "{plural} (forbidden): your credentials may not list {plural} (403), so this \
+         report cannot say whether any exist or are stalled. Grant `list` on \
+         {plural}.kopiur.home-operations.com to see them"
     )
 }
 
