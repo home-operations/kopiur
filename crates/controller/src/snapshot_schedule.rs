@@ -77,6 +77,7 @@ pub use disposition::{
     SlotDisposition, concurrency_allows, missed_deadline, should_create_backup,
     should_run_on_create, slot_disposition,
 };
+pub(crate) use fire::{FANOUT_CAP, fanout_cap_exceeded};
 pub use history::children_needing_cascade_stamp;
 pub(crate) use history::{failed_rows_to_prune, snapshot_terminal_time};
 pub use replace::{ReplacePlan, replace_plan};

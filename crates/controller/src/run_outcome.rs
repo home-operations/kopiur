@@ -56,7 +56,8 @@ pub enum TriggerGate {
     /// The current token's run failed; the payload says what failed and why.
     Failed(String),
     /// The current token's run is held because the policy matches no sources
-    /// (`spec.trigger.onNoSources: Defer`).
+    /// and `spec.trigger.onNoSources` is `Hold`. (Under the default `Defer` a
+    /// no-sources token never holds: the caller reports [`TriggerGate::Clear`].)
     HeldNoSources,
 }
 
@@ -111,8 +112,9 @@ fn fold_run_outcome(
         TriggerGate::HeldNoSources => {
             return Some(trigger_in_progress(
                 "the run for the current spec.trigger.manual token is held because the \
-                 policy matches no sources (spec.trigger.onNoSources: Defer); it starts \
-                 once a source matches",
+                 policy matches no sources (spec.trigger.onNoSources: Hold); it starts once a \
+                 source matches. To let Ready through while nothing matches, use the default \
+                 onNoSources Defer instead",
             ));
         }
         TriggerGate::Failed(why) => {

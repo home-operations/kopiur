@@ -65,3 +65,7 @@ pub const NO_SOURCES_MATCHED_REASON: &str = "NoSourcesMatched";
 /// `status.trigger.reason` while a cell's trigger run waits for an in-flight run
 /// of that cell to finish (`spec.trigger.concurrency: Wait`).
 pub const TRIGGER_WAITING_FOR_IN_FLIGHT_REASON: &str = "WaitingForInFlightRun";
+/// `status.trigger.reason` while a token waits because the policy itself cannot
+/// run yet: it is suspended, or one of its repositories is not ready (or is
+/// suspended). The policy's own `Ready` condition names which.
+pub const TRIGGER_WAITING_FOR_POLICY_REASON: &str = "WaitingForPolicy";

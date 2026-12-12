@@ -35,6 +35,8 @@ mod ready_gate;
 mod retention_buckets;
 mod run_outcome;
 mod stream_identity;
+mod trigger;
+mod trigger_child;
 mod verification_status;
 
 /// No run has completed and nothing is triggered — the default-mode

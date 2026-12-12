@@ -595,7 +595,7 @@ Each verification cron is a `CronSpec`, so it takes the same `timezone` as a bac
 - Re-applying a value the policy already ran does nothing, and removing the field does nothing either. That is what makes it safe to leave in Git.
 - A run that fails is **final for its token**; kopiur never retries it. Change the value to try again.
 - The cells are fixed when the run starts and listed in `status.trigger.snapshots`. A PVC that matches the `pvcSelector` later is not part of that token's run.
-- Progress is in `status.trigger`: the token, a `phase` of `Pending`, `Running`, `Succeeded` or `Failed`, a `reason` while it waits, and `requestedAt` / `completedAt`.
+- Progress is in `status.trigger`: the token, a `phase` of `Pending`, `Running`, `Succeeded` or `Failed`, a `reason` while it waits (`NoSourcesMatched`, `WaitingForInFlightRun` or `WaitingForPolicy`), and `requestedAt` / `completedAt`. The token's `Snapshot`s are named `<policy>-trigger-<hash>`, plus the usual fan-out suffixes, and carry the `kopiur.home-operations.com/trigger-token` annotation.
 - `trigger.onNoSources` (default `Defer`) decides what a token does while the policy matches no sources, and `trigger.concurrency` (default `Wait`) whether it waits for a run of the same cell that is already in flight.
 
 The trigger becomes a deploy gate when you combine it with `spec.readiness.mode: RunOutcome`. The policy then reports `Ready=False` (`Reconciling`) until the token's run finishes, and `Stalled` if it fails, so a Flux `healthChecks` entry or `kubectl wait --for=condition=Ready` waits for the backup. [GitOps → Gate deploys on backup health](/gitops/#gate-deploys-on-backup-health) walks through it with Flux and lists every knob.

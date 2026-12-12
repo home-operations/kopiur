@@ -224,7 +224,7 @@ async fn create_scheduled_backup(
 /// partially minted: 400+ children per slot is a config mistake, and minting
 /// them would bury the namespace in CRs and mover Jobs faster than anyone can
 /// react.
-pub(super) const FANOUT_CAP: usize = 400;
+pub(crate) const FANOUT_CAP: usize = 400;
 
 /// **Pure.** The cap guard: whether crossing `members` source members with
 /// `repos` repositories exceeds [`FANOUT_CAP`].

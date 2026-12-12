@@ -370,10 +370,16 @@ pub(super) fn recorded_cells(policy: &SnapshotPolicy) -> &[CellOutcome] {
 }
 
 /// The `spec.trigger.manual` gate for this pass — the ONE place the policy's
-/// trigger state enters the readiness fold. Always [`TriggerGate::Clear`]
-/// until the policy trigger is wired (#871 follow-up).
-pub(super) fn policy_trigger_gate(_policy: &SnapshotPolicy) -> TriggerGate {
-    TriggerGate::Clear
+/// trigger state enters the readiness fold. `status` is the `status.trigger`
+/// this pass writes (the trigger plan's), or `None` to read the recorded one;
+/// see [`super::trigger_gate::trigger_gate`].
+pub(super) fn policy_trigger_gate(
+    policy: &SnapshotPolicy,
+    status: Option<&kopiur_api::snapshot_policy::TriggerStatus>,
+    children: &[Snapshot],
+) -> TriggerGate {
+    let recorded = policy.status.as_ref().and_then(|s| s.trigger.as_ref());
+    super::trigger_gate::trigger_gate(policy.spec.trigger.as_ref(), status.or(recorded), children)
 }
 
 /// The policy's (repository x member) members for this pass — the same

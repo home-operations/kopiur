@@ -34,12 +34,17 @@ pub(super) struct PruneScope<'a> {
     /// The #871 fold guard for the failed-manual bound: whether a row's
     /// outcome is already recorded in the policy's `status.runOutcome`.
     pub(super) folded_through: &'a (dyn Fn(&Snapshot) -> bool + Sync),
+    /// #871: the in-flight `spec.trigger.manual` token's children
+    /// ([`super::trigger_gate::trigger_prune_hold`]), never pruned this pass.
+    pub(super) trigger_hold: &'a BTreeSet<String>,
 }
 
 impl PruneScope<'_> {
-    /// [`executable_prunes`] over this scope.
+    /// [`executable_prunes`] over this scope, minus the trigger hold.
     fn executable(&self, selected: Vec<String>) -> Vec<String> {
-        executable_prunes(selected, self.backups, self.ready_keys, self.all_ready)
+        let mut out = executable_prunes(selected, self.backups, self.ready_keys, self.all_ready);
+        out.retain(|name| !self.trigger_hold.contains(name));
+        out
     }
 }
 

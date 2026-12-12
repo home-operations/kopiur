@@ -221,13 +221,3 @@ allow:
     reason: >-
       #346 — only meaningful for pvcSelector expansion, so it is inert for the
       same reason. Wired in M4.
-
-  # ==========================================================================
-  # (e) #871 run-outcome readiness: the API surface lands first, the controller
-  #     folds that read/write these fields land in the follow-up commits of the
-  #     same change. Each entry fails the check once its field is wired, so
-  #     these drain as the folds land and cannot ship inert.
-  # ==========================================================================
-  - path: SnapshotPolicy.spec.trigger.onNoSources
-    reason: >-
-      #871 — read by the policy manual-trigger minting when no cell matches.

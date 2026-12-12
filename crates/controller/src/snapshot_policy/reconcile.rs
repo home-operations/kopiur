@@ -29,6 +29,8 @@ use super::status::{
     PolicyRunReadiness, final_status_body, kopia_args_conditions, policy_ready_conditions,
     scratch_conditions,
 };
+use super::trigger_gate::trigger_prune_hold;
+use super::trigger_mint::run_trigger_pass;
 use super::verify_fold::{fold_multi_verification, record_verified_gauge};
 use super::verify_schedule::{VerifySteps, run_verify_steps, verify_members_logged};
 use crate::consts::CONFIG_LABEL;
@@ -110,11 +112,14 @@ fn policy_repo_refs(config: &SnapshotPolicy) -> Result<(Vec<&RepositoryRef>, boo
 
 /// **Pure.** The pass's requeue: the steady 300s cadence, shortened by a due
 /// verification, by the readiness-poll cadence while part of the fleet is down,
-/// and by a fresh adoption wave.
+/// by a fresh adoption wave, and to 60s while a `spec.trigger.manual` token
+/// waits `Pending` (a PVC starting to match is not an event this reconciler
+/// watches).
 fn policy_requeue(
     verify_requeue: Option<std::time::Duration>,
     all_ready: bool,
     adoption_requeue: Option<std::time::Duration>,
+    trigger_pending: bool,
 ) -> std::time::Duration {
     let steady = std::time::Duration::from_secs(300);
     let base = match verify_requeue {
@@ -130,9 +135,13 @@ fn policy_requeue(
     };
     // A fresh adoption wave / scan request pulls the next reconcile in sooner
     // (belt — the policy/repository watches usually re-trigger before this).
-    match adoption_requeue {
+    let base = match adoption_requeue {
         Some(a) => base.min(a),
         None => base,
+    };
+    match trigger_pending {
+        true => base.min(std::time::Duration::from_secs(60)),
+        false => base,
     }
 }
 
@@ -257,6 +266,7 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
         all_ready,
         policy: &pass.name,
         folded_through: &folded_through,
+        trigger_hold: &trigger_prune_hold(config),
     };
     // Single→multi edit convergence (#368): promote each produced child's
     // run-time repository pin (`status.resolved.repository`) to the mint-time
@@ -304,7 +314,12 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
     // #871: fold every counted terminal child into its cell (monotonic), then
     // LastRunSucceeded always / Ready only under `readiness.mode: RunOutcome`.
     let runs = fold_policy_runs(config, &backups, live_cells.as_ref(), chrono::Utc::now());
-    let trigger = policy_trigger_gate(config);
+    // #871 `spec.trigger.manual`: mint / fold the current token's run. It
+    // mints only when EVERY repository is ready (the frozen cell set spans all
+    // of them); a partial fleet leaves a fresh token `Pending`, and the
+    // repository hold below keeps its precedence over the trigger gate.
+    let trigger_status = run_trigger_pass(&pass, all_ready, &backups).await?;
+    let trigger = policy_trigger_gate(config, trigger_status.as_ref(), &backups);
     let conditions = policy_ready_conditions(
         &pass.existing,
         pass.generation,
@@ -322,7 +337,7 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
     let conditions = scratch_conditions(&pass, &ready, conditions).await;
     let conditions =
         kopia_args_conditions(ctx, config, conditions, &pass.existing, pass.generation).await;
-    let status = final_status_body(
+    let mut status = final_status_body(
         config,
         pass.generation,
         conditions,
@@ -331,6 +346,9 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
         &folded,
         &runs,
     )?;
+    if let Some(t) = &trigger_status {
+        status["trigger"] = serde_json::to_value(t)?;
+    }
     pass.patch_guarded(status).await?;
 
     record_verified_gauge(ctx, config, &folded);
@@ -359,5 +377,6 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
         verify_requeue,
         all_ready,
         adoption_requeue,
+        super::trigger::trigger_pending(trigger_status.as_ref().and_then(|t| t.phase.as_ref())),
     )))
 }

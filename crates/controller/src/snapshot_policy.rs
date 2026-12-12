@@ -47,6 +47,9 @@ mod reconcile;
 mod retention;
 mod run_outcome;
 mod status;
+mod trigger;
+mod trigger_gate;
+mod trigger_mint;
 mod verify_fold;
 mod verify_schedule;
 

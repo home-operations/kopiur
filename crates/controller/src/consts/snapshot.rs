@@ -276,3 +276,12 @@ pub const SCHEDULE_TIMEZONE_RESOLVED_REASON: &str = "TimezoneResolved";
 // controller-internal (remediation copy, like `Settled`).
 /// `reason` for [`SCHEDULE_FANOUT_CAPPED_CONDITION`] = `False`.
 pub const FANOUT_WITHIN_CAP_REASON: &str = "FanoutWithinCap";
+
+/// `Normal` Event reason on a `SnapshotPolicy`: a `spec.trigger.manual` token
+/// started its run (its first `Snapshot`s were created). Once per token.
+pub const TRIGGERED_RUN_STARTED_REASON: &str = "TriggeredRunStarted";
+/// `action` for [`TRIGGERED_RUN_STARTED_REASON`]: follow `status.trigger`.
+pub const TRACK_TRIGGERED_RUN_ACTION: &str = "TrackTriggeredRun";
+/// `action` for the `TriggeredRunFailed` Warning Event: a failed trigger is
+/// final for its token, so the retry is a new `spec.trigger.manual` value.
+pub const CHANGE_TRIGGER_TOKEN_ACTION: &str = "ChangeTriggerToken";
