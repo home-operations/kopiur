@@ -9,9 +9,10 @@
 //! policy from the RECORDED status.
 //!
 //! **Fails closed.** A candidate whose policy cannot be read this pass (GET
-//! error, not found, not yet in the cache) is kept; the next reconcile retries.
-//! Only a child with no `policyRef` at all passes unconditionally — no policy
-//! can ever record it.
+//! error, not found, not yet in the cache) is kept — unless the per-cell
+//! defence cap already holds `limit` newer failures of its cell, which keeps
+//! the history bounded whatever the policy's state. A child with no
+//! `policyRef` at all passes unconditionally — no policy can ever record it.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -69,18 +70,23 @@ pub(super) async fn candidate_policies(
     out
 }
 
-/// **Pure.** Whether `child`'s policy has recorded it
+/// **Pure.** Whether `child`'s policy has recorded it, or never will
 /// ([`crate::snapshot_policy::policy_cells_folded_through`] over the policy's
-/// recorded cells; the schedule cannot see the policy's live cell set, so it
-/// never treats a cell as removed). A child whose policy is not in `policies`
-/// is NOT folded — fail closed.
-pub(super) fn policies_folded_through(
-    policies: &BTreeMap<PolicyKey, SnapshotPolicy>,
-) -> impl Fn(&Snapshot) -> bool + '_ {
+/// recorded `status.runOutcome`, with `population` — this schedule's children
+/// — for the per-cell defence cap). A child whose policy is not in `policies`
+/// fails CLOSED except for that cap, which needs only the children, so failure
+/// history stays bounded even while a policy is unreadable.
+pub(super) fn policies_folded_through<'a>(
+    policies: &'a BTreeMap<PolicyKey, SnapshotPolicy>,
+    population: &'a [Snapshot],
+    limit: u32,
+) -> impl Fn(&Snapshot) -> bool + 'a {
     move |child| match policy_key_of(child) {
         None => true,
-        Some(key) => policies
-            .get(&key)
-            .is_some_and(|p| crate::snapshot_policy::policy_cells_folded_through(p, None)(child)),
+        Some(key) => crate::snapshot_policy::policy_cells_folded_through(
+            policies.get(&key),
+            population,
+            limit,
+        )(child),
     }
 }

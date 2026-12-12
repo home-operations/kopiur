@@ -12470,6 +12470,17 @@ spec:
                       - verdict
                       type: object
                     type: array
+                  foldedAt:
+                    description: |-
+                      RFC3339 instant of the last fold pass that DECIDED the policy's live
+                      cell set (a pass whose `pvcSelector` matched nothing, or whose members
+                      could not be resolved, leaves it untouched). A `Failed` `Snapshot` that
+                      finished at or before this instant and whose cell is not in `cells` was
+                      seen by a decided fold that found its cell gone, so failure-history
+                      pruning no longer has to wait for that cell to record it. Maintained
+                      by the controller.
+                    nullable: true
+                    type: string
                 type: object
               trigger:
                 description: |-

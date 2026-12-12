@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::run_outcome::{RunHealth, TriggerGate, fold_readiness};
+use crate::snapshot_policy::prune_guard::policy_cells_folded_through;
 use crate::snapshot_policy::run_outcome::*;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
 use kopiur_api::common::{CountedRuns, ReadinessMode, RunVerdict};
@@ -11,12 +12,12 @@ use kopiur_api::consts::{LAST_RUN_SUCCEEDED_CONDITION, TRIGGER_TOKEN_ANNOTATION}
 use kopiur_api::snapshot::{PvcTargetRef, SnapshotSourceRef, SnapshotSourceTarget};
 use kopiur_api::snapshot_policy::CellOutcome;
 
-fn t(h: u32) -> DateTime<Utc> {
+pub(super) fn t(h: u32) -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 11, 1, h, 0, 0).unwrap()
 }
 
 /// A policy the way the apiserver hands one over (JSON → typed).
-fn policy_with(
+pub(super) fn policy_with(
     sources: serde_json::Value,
     readiness: serde_json::Value,
     status: serde_json::Value,
@@ -35,7 +36,7 @@ fn policy_with(
     .expect("typed SnapshotPolicy")
 }
 
-fn single_policy() -> SnapshotPolicy {
+pub(super) fn single_policy() -> SnapshotPolicy {
     policy_with(
         serde_json::json!([{ "pvc": { "name": "data" } }]),
         serde_json::Value::Null,
@@ -43,7 +44,7 @@ fn single_policy() -> SnapshotPolicy {
     )
 }
 
-fn selector_policy() -> SnapshotPolicy {
+pub(super) fn selector_policy() -> SnapshotPolicy {
     policy_with(
         serde_json::json!([{
             "pvcSelector": { "labelSelector": { "matchLabels": { "app": "web" } } },
@@ -54,7 +55,12 @@ fn selector_policy() -> SnapshotPolicy {
 }
 
 /// A terminal child of `pg` in `phase`, minted with `origin`.
-fn run(name: &str, phase: SnapshotPhase, origin: Origin, end: DateTime<Utc>) -> Snapshot {
+pub(super) fn run(
+    name: &str,
+    phase: SnapshotPhase,
+    origin: Origin,
+    end: DateTime<Utc>,
+) -> Snapshot {
     let mut b = succeeded_backup(name, end);
     b.metadata.namespace = Some("ns".into());
     let st = b.status.as_mut().unwrap();
@@ -66,16 +72,16 @@ fn run(name: &str, phase: SnapshotPhase, origin: Origin, end: DateTime<Utc>) -> 
     b
 }
 
-fn failed(name: &str, end: DateTime<Utc>) -> Snapshot {
+pub(super) fn failed(name: &str, end: DateTime<Utc>) -> Snapshot {
     run(name, SnapshotPhase::Failed, Origin::Scheduled, end)
 }
 
-fn ok(name: &str, end: DateTime<Utc>) -> Snapshot {
+pub(super) fn ok(name: &str, end: DateTime<Utc>) -> Snapshot {
     run(name, SnapshotPhase::Succeeded, Origin::Scheduled, end)
 }
 
 /// Pin a fan-out child onto PVC `pvc` (selector source 0).
-fn on_pvc(mut b: Snapshot, pvc: &str) -> Snapshot {
+pub(super) fn on_pvc(mut b: Snapshot, pvc: &str) -> Snapshot {
     b.spec.source = Some(SnapshotSourceRef {
         source_index: 0,
         target: SnapshotSourceTarget::Pvc(PvcTargetRef {
@@ -87,18 +93,24 @@ fn on_pvc(mut b: Snapshot, pvc: &str) -> Snapshot {
     b
 }
 
-fn pvc_key(pvc: &str) -> String {
+pub(super) fn pvc_key(pvc: &str) -> String {
     format!(
         "#{}",
         crate::verification::member_tag(&format!("/pvc/{pvc}"))
     )
 }
 
-fn keys(ks: &[&str]) -> BTreeSet<String> {
+pub(super) fn keys(ks: &[&str]) -> BTreeSet<String> {
     ks.iter().map(|k| k.to_string()).collect()
 }
 
-fn cell(key: &str, verdict: RunVerdict, at: DateTime<Utc>, streak: u32, snap: &str) -> CellOutcome {
+pub(super) fn cell(
+    key: &str,
+    verdict: RunVerdict,
+    at: DateTime<Utc>,
+    streak: u32,
+    snap: &str,
+) -> CellOutcome {
     CellOutcome {
         key: key.into(),
         last_terminal_at: at.to_rfc3339(),
@@ -212,9 +224,12 @@ fn removed_cell_is_dropped() {
         Some(RunVerdict::Succeeded)
     );
     // An undecided pass (selector matched nothing) prunes nothing.
-    let fold = fold_policy_runs(&with_cells(selector_policy(), &prev), &[], None);
-    assert_eq!(fold.cells.len(), 2);
-    assert!(!fold.changed);
+    let fold = fold_policy_runs(&with_cells(selector_policy(), &prev), &[], None, t(9));
+    assert_eq!(fold.cells, prev.to_vec());
+    assert_eq!(
+        fold.folded_at, None,
+        "an undecided pass never stamps foldedAt"
+    );
 }
 
 #[test]
@@ -235,10 +250,11 @@ fn threshold_two_tolerates_one_failure() {
     assert!(stalled.message.contains("f2"), "{}", stalled.message);
 }
 
-fn with_cells(mut p: SnapshotPolicy, cells: &[CellOutcome]) -> SnapshotPolicy {
+pub(super) fn with_cells(mut p: SnapshotPolicy, cells: &[CellOutcome]) -> SnapshotPolicy {
     let st = p.status.get_or_insert_with(Default::default);
     st.run_outcome = Some(kopiur_api::snapshot_policy::PolicyRunOutcome {
         cells: cells.to_vec(),
+        folded_at: None,
     });
     p
 }
@@ -256,17 +272,19 @@ fn manual_failed_not_pruned_until_folded() {
         })
         .collect();
     let limit = kopiur_api::consts::effective_failed_jobs_history_limit(None);
-    let live = keys(&[""]);
+    // The (iv) defence cap is put out of reach here so this test isolates the
+    // fold guard itself (`cap_bounds_rows_when_policy_fold_stalled` covers it).
+    let no_cap = u32::MAX;
     // Nothing recorded yet: nothing over the bound may go.
     let p = single_policy();
-    let guard = policy_cells_folded_through(&p, Some(&live));
+    let guard = policy_cells_folded_through(Some(&p), &rows, no_cap);
     assert!(manual_failed_snapshots_to_prune(&rows, limit, &guard).is_empty());
     // The cell recorded through m0 only: m0 goes, m1 waits.
     let p = with_cells(
         single_policy(),
         &[cell("", RunVerdict::Failed, t(0), 1, "m0")],
     );
-    let guard = policy_cells_folded_through(&p, Some(&live));
+    let guard = policy_cells_folded_through(Some(&p), &rows, no_cap);
     assert_eq!(
         manual_failed_snapshots_to_prune(&rows, limit, &guard),
         vec!["m0"]
@@ -277,7 +295,7 @@ fn manual_failed_not_pruned_until_folded() {
         counted_runs: CountedRuns::ScheduledAndTriggered,
         ..Default::default()
     });
-    let guard = policy_cells_folded_through(&p, Some(&live));
+    let guard = policy_cells_folded_through(Some(&p), &rows, no_cap);
     let mut pruned = manual_failed_snapshots_to_prune(&rows, limit, &guard);
     pruned.sort();
     assert_eq!(pruned, vec!["m0", "m1"]);
@@ -366,6 +384,14 @@ fn run_outcome_mode_gates_only_the_all_ready_arm() {
     assert_eq!(find(&healed, LAST_RUN_SUCCEEDED_CONDITION).status, "True");
 }
 
+fn fold_of(cells: &[CellOutcome], folded_at: Option<DateTime<Utc>>) -> PolicyRunFold {
+    PolicyRunFold {
+        cells: cells.to_vec(),
+        folded_at: folded_at.map(|t| t.to_rfc3339()),
+        health: policy_run_health(cells),
+    }
+}
+
 #[test]
 fn final_status_writes_and_clears_run_outcome() {
     let r = rref("r");
@@ -378,7 +404,7 @@ fn final_status_writes_and_clears_run_outcome() {
         None,
         &[&r],
         &VerifyFold::Flat,
-        &cells,
+        &fold_of(&cells, None),
     )
     .expect("body");
     assert_eq!(
@@ -387,8 +413,16 @@ fn final_status_writes_and_clears_run_outcome() {
     );
     // Every cell pruned: cleared once, then silent.
     let p = with_cells(single_policy(), &cells);
-    let body = final_status_body(&p, Some(2), Vec::new(), None, &[&r], &VerifyFold::Flat, &[])
-        .expect("body");
+    let body = final_status_body(
+        &p,
+        Some(2),
+        Vec::new(),
+        None,
+        &[&r],
+        &VerifyFold::Flat,
+        &fold_of(&[], None),
+    )
+    .expect("body");
     assert!(body["runOutcome"].is_null() && body.get("runOutcome").is_some());
     let body = final_status_body(
         &single_policy(),
@@ -397,7 +431,7 @@ fn final_status_writes_and_clears_run_outcome() {
         None,
         &[&r],
         &VerifyFold::Flat,
-        &[],
+        &fold_of(&[], None),
     )
     .expect("body");
     assert!(body.get("runOutcome").is_none());

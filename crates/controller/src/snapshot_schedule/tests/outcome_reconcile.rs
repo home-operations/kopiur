@@ -102,14 +102,27 @@ async fn the_wait_path_records_a_newly_completed_slot() {
 
 /// #871 prune guard, policy half: the schedule recorded every Failed slot, but
 /// the policy's cell has not — the over-the-bound child is kept. Once the
-/// policy's recorded cell covers it, it is pruned.
+/// policy's recorded cell covers it, it is pruned. The oldest child is the
+/// ONLY failure of its cell (PVC `a`; the ten newer ones are PVC `b`), so the
+/// per-cell defence cap cannot release it and the policy fold alone decides.
 #[tokio::test]
 async fn a_failed_child_is_pruned_only_once_its_policy_recorded_it() {
     let slots: Vec<DateTime<Utc>> = (0..11).map(|d| at(2026, 1, 1 + d, 3, 0)).collect();
     let rows: Vec<Snapshot> = slots
         .iter()
-        .map(|slot| {
+        .enumerate()
+        .map(|(i, slot)| {
             let mut s = finished(*slot, SnapshotPhase::Failed);
+            s.spec.source = Some(kopiur_api::snapshot::SnapshotSourceRef {
+                source_index: 0,
+                target: kopiur_api::snapshot::SnapshotSourceTarget::Pvc(
+                    kopiur_api::snapshot::PvcTargetRef {
+                        namespace: "apps".into(),
+                        name: if i == 0 { "a" } else { "b" }.into(),
+                    },
+                ),
+                group: None,
+            });
             s.spec.policy_ref = Some(kopiur_api::common::PolicyRef {
                 name: "pg".into(),
                 namespace: None,
@@ -140,13 +153,17 @@ async fn a_failed_child_is_pruned_only_once_its_policy_recorded_it() {
             .map(|(l, _)| l.clone())
             .collect::<Vec<_>>()
     };
-    // The policy has recorded nothing: fail closed, nothing is deleted.
-    let reqs = reconcile_rows(schedule.clone(), rows.clone()).await;
-    assert!(deletes(&reqs).is_empty(), "{:?}", deletes(&reqs));
-    // The policy's cell covers every child: the oldest goes.
     let mut policy = policy_body("apps", "pg");
+    policy["spec"]["sources"] = serde_json::json!([{
+        "pvcSelector": { "labelSelector": { "matchLabels": { "app": "web" } } },
+    }]);
+    // The policy has recorded nothing: fail closed, nothing is deleted.
+    let reqs = reconcile_rows_with_policy(schedule.clone(), rows.clone(), policy.clone()).await;
+    assert!(deletes(&reqs).is_empty(), "{:?}", deletes(&reqs));
+    // The policy's cell `a` covers the oldest child: it goes.
+    let key_a = format!("#{}", crate::verification::member_tag("/pvc/a"));
     policy["status"] = serde_json::json!({ "runOutcome": { "cells": [{
-        "key": "", "lastTerminalAt": Utc::now().to_rfc3339(), "verdict": "Failed",
+        "key": key_a, "lastTerminalAt": Utc::now().to_rfc3339(), "verdict": "Failed",
         "consecutiveFailures": 11, "snapshot": "x",
     }]}});
     let reqs = reconcile_rows_with_policy(schedule, rows, policy).await;

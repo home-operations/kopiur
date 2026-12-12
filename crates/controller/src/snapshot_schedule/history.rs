@@ -304,7 +304,11 @@ async fn bound_failed_history(
         })
         .collect();
     let policies = super::policy_guard::candidate_policies(ctx, &candidate_rows).await;
-    let policy_guard = super::policy_guard::policies_folded_through(&policies);
+    let policy_guard = super::policy_guard::policies_folded_through(
+        &policies,
+        items,
+        kopiur_api::consts::effective_failed_jobs_history_limit(limit),
+    );
     if let Err(e) = prune_failed_history(snap_api, sched_name, items, limit, |c| {
         schedule_guard(c) && policy_guard(c)
     })

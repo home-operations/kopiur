@@ -16,14 +16,14 @@ use super::identity::resolved_policy_mirror;
 use super::prune::{
     PruneScope, backfill_repository_pins, enforce_gfs_retention, prune_history_rows,
 };
+use super::prune_guard::policy_cells_folded_through;
 use super::readiness::{
     park_all_held, park_suspended, partition_ready, policy_repo_gate_message,
     resolve_policy_targets,
 };
 use super::retention::latest_successful_end_time;
 use super::run_outcome::{
-    fold_policy_runs, live_cell_keys, policy_cells_folded_through, policy_trigger_gate,
-    resolve_cell_members,
+    fold_policy_runs, live_cell_keys, policy_trigger_gate, resolve_cell_members,
 };
 use super::status::{
     PolicyRunReadiness, final_status_body, kopia_args_conditions, policy_ready_conditions,
@@ -240,7 +240,11 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
     let live_cells = live_cell_keys(config, &repo_targets, members.as_deref(), &pass.namespace);
     // #871: the prune guard reads the RECORDED (pre-fold) cells, so a counted
     // failure is pruned only on a pass AFTER the one that recorded it.
-    let folded_through = policy_cells_folded_through(config, live_cells.as_ref());
+    let folded_through = policy_cells_folded_through(
+        Some(config),
+        &backups,
+        kopiur_api::consts::effective_failed_jobs_history_limit(None),
+    );
 
     // 2. Enforce GFS retention over this policy's Snapshots (the Snapshot finalizer
     //    governs the kopia snapshot itself). The LIST happens above the
@@ -299,7 +303,7 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
     // the folded per-repo verification state.
     // #871: fold every counted terminal child into its cell (monotonic), then
     // LastRunSucceeded always / Ready only under `readiness.mode: RunOutcome`.
-    let runs = fold_policy_runs(config, &backups, live_cells.as_ref());
+    let runs = fold_policy_runs(config, &backups, live_cells.as_ref(), chrono::Utc::now());
     let trigger = policy_trigger_gate(config);
     let conditions = policy_ready_conditions(
         &pass.existing,
@@ -325,7 +329,7 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
         last_successful.as_deref(),
         &repo_targets,
         &folded,
-        &runs.cells,
+        &runs,
     )?;
     pass.patch_guarded(status).await?;
 

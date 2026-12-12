@@ -5,10 +5,10 @@
 
 use kopiur_api::SnapshotPolicy;
 use kopiur_api::common::{PolicyReadinessSpec, RepositoryRef};
-use kopiur_api::snapshot_policy::CellOutcome;
 
 use super::readiness::{PolicyRepoTarget, repository_summary_string};
 use super::reconcile::PolicyPass;
+use super::run_outcome::PolicyRunFold;
 use super::verify_fold::VerifyFold;
 use crate::context::Context;
 use crate::error::Result;
@@ -204,9 +204,10 @@ pub(super) fn select_scratch_state(
 /// see that variant for why preserving a possibly-orphaned stamp is the safe
 /// error and deleting a live one is not.
 ///
-/// #871: `run_cells` (this pass's per-cell fold) is written as
-/// `runOutcome.cells` — a merge patch replaces the whole array, so a pruned
-/// cell disappears — and an empty fold clears a prior `runOutcome` once.
+/// #871: `runs` (this pass's per-cell fold) is written as `runOutcome` —
+/// `cells` (a merge patch replaces the whole array, so a pruned cell
+/// disappears; an emptied array is an explicit `null`) and `foldedAt`. A fold
+/// with neither clears a prior `runOutcome` once.
 pub(super) fn final_status_body(
     config: &SnapshotPolicy,
     generation: Option<i64>,
@@ -214,7 +215,7 @@ pub(super) fn final_status_body(
     last_successful: Option<&str>,
     repo_targets: &[&RepositoryRef],
     folded: &VerifyFold,
-    run_cells: &[CellOutcome],
+    runs: &PolicyRunFold,
 ) -> Result<serde_json::Value> {
     let names: Vec<&str> = repo_targets.iter().map(|r| r.name.as_str()).collect();
     let mut status = serde_json::json!({
@@ -226,8 +227,15 @@ pub(super) fn final_status_body(
         status["lastSuccessfulSnapshot"] = serde_json::json!(ts);
     }
     let prior = config.status.as_ref();
-    if !run_cells.is_empty() {
-        status["runOutcome"] = serde_json::json!({ "cells": run_cells });
+    if !runs.cells.is_empty() || runs.folded_at.is_some() {
+        let cells = match runs.cells.is_empty() {
+            true => serde_json::Value::Null,
+            false => serde_json::to_value(&runs.cells)?,
+        };
+        status["runOutcome"] = serde_json::json!({
+            "cells": cells,
+            "foldedAt": runs.folded_at,
+        });
     } else if prior.is_some_and(|s| s.run_outcome.is_some()) {
         status["runOutcome"] = serde_json::Value::Null;
     }

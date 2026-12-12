@@ -41,6 +41,7 @@ mod cache_reset;
 mod cascade;
 mod identity;
 mod prune;
+mod prune_guard;
 mod readiness;
 mod reconcile;
 mod retention;
@@ -50,8 +51,8 @@ mod verify_fold;
 mod verify_schedule;
 
 use cache_reset::{CACHE_RESET_RETRY, CacheReset, cache_reset_step};
+pub(crate) use prune_guard::policy_cells_folded_through;
 use reconcile::reconcile_inner;
-pub(crate) use run_outcome::policy_cells_folded_through;
 
 pub use cascade::{PolicyCascadePlan, plan_policy_cascade};
 pub use identity::{config_identity, config_identity_for_path};

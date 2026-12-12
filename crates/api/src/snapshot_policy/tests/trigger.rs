@@ -94,6 +94,7 @@ fn policy_status_run_outcome_round_trips() {
                 consecutive_failures: 2,
                 snapshot: "p-20261211010000".into(),
             }],
+            folded_at: Some("2026-12-11T01:05:00Z".into()),
         }),
         ..Default::default()
     };
@@ -107,7 +108,7 @@ fn policy_status_run_outcome_round_trips() {
                 "verdict": "Failed",
                 "consecutiveFailures": 2,
                 "snapshot": "p-20261211010000",
-            } ] }
+            } ], "foldedAt": "2026-12-11T01:05:00Z" }
         })
     );
     let back: SnapshotPolicyStatus = serde_json::from_value(wire).unwrap();

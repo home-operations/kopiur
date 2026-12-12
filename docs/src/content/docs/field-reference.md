@@ -2779,6 +2779,7 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc` · `pvcSelector` ·
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `cells` | [][object](#snapshotpolicy-statusrunoutcomecells) | — | One entry per current (repository x source) cell that has completed at least one counted run. |
+| `foldedAt` | string | — | RFC3339 instant of the last fold pass that DECIDED the policy's live cell set (a pass whose `pvcSelector` matched nothing, or whose members could not be resolved, leaves it untouched). A `Failed` `Snapshot` that finished at or before this instant and whose cell is not in `cells` was seen by a decided fold that found its cell gone, so failure-history pruning no longer has to wait for that cell to record it. Maintained by the controller. |
 
 ##### SnapshotPolicy `status.runOutcome.cells[]`
 

@@ -107,6 +107,15 @@ pub struct PolicyRunOutcome {
     /// least one counted run.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cells: Vec<CellOutcome>,
+    /// RFC3339 instant of the last fold pass that DECIDED the policy's live
+    /// cell set (a pass whose `pvcSelector` matched nothing, or whose members
+    /// could not be resolved, leaves it untouched). A `Failed` `Snapshot` that
+    /// finished at or before this instant and whose cell is not in `cells` was
+    /// seen by a decided fold that found its cell gone, so failure-history
+    /// pruning no longer has to wait for that cell to record it. Maintained
+    /// by the controller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folded_at: Option<String>,
 }
 
 /// The latest completed run of one (repository x source) cell.

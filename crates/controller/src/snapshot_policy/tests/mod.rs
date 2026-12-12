@@ -30,6 +30,7 @@ mod failure_history;
 mod multi_repo;
 mod policy_cascade;
 mod provenance;
+mod prune_guard;
 mod ready_gate;
 mod retention_buckets;
 mod run_outcome;
@@ -44,6 +45,15 @@ static NO_RUN: crate::run_outcome::RunHealth = crate::run_outcome::RunHealth {
     detail: String::new(),
 };
 static TRIGGER_CLEAR: crate::run_outcome::TriggerGate = crate::run_outcome::TriggerGate::Clear;
+
+/// A fold with no cells and no `foldedAt` — writes no `runOutcome`.
+fn no_runs_fold() -> super::run_outcome::PolicyRunFold {
+    super::run_outcome::PolicyRunFold {
+        cells: Vec::new(),
+        folded_at: None,
+        health: NO_RUN.clone(),
+    }
+}
 
 fn reconciled_runs() -> PolicyRunReadiness<'static> {
     PolicyRunReadiness {
