@@ -22,6 +22,7 @@ mod cleanup;
 mod policy;
 mod schedule;
 mod trigger;
+mod trigger_cascade;
 
 use cleanup::Scenario;
 
