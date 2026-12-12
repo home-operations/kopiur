@@ -48,6 +48,7 @@ export const detail: RepositoryDetail = {
     snapshotsCopied: 90,
   },
   maintenance: {
+    readinessMode: "reconciled",
     namespace: "media",
     name: "nas-maintenance",
     repository: "Repository/media/nas",

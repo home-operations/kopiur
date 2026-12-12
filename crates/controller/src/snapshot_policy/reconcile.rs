@@ -16,16 +16,23 @@ use super::identity::resolved_policy_mirror;
 use super::prune::{
     PruneScope, backfill_repository_pins, enforce_gfs_retention, prune_history_rows,
 };
+use super::prune_guard::policy_cells_folded_through;
 use super::readiness::{
     park_all_held, park_suspended, partition_ready, policy_repo_gate_message,
     resolve_policy_targets,
 };
 use super::retention::latest_successful_end_time;
-use super::status::{
-    final_status_body, kopia_args_conditions, policy_ready_conditions, scratch_conditions,
+use super::run_outcome::{
+    fold_policy_runs, live_cell_keys, policy_trigger_gate, resolve_cell_members,
 };
+use super::status::{
+    PolicyRunReadiness, final_status_body, kopia_args_conditions, policy_ready_conditions,
+    scratch_conditions,
+};
+use super::trigger_gate::trigger_prune_hold;
+use super::trigger_mint::run_trigger_pass;
 use super::verify_fold::{fold_multi_verification, record_verified_gauge};
-use super::verify_schedule::{VerifySteps, resolve_verify_members_logged, run_verify_steps};
+use super::verify_schedule::{VerifySteps, run_verify_steps, verify_members_logged};
 use crate::consts::CONFIG_LABEL;
 use crate::context::Context;
 use crate::error::{Error, Result};
@@ -52,7 +59,7 @@ pub(super) struct PolicyPass<'a> {
 }
 
 impl<'a> PolicyPass<'a> {
-    fn new(
+    pub(super) fn new(
         ctx: &'a Context,
         config: &'a SnapshotPolicy,
         api: Api<SnapshotPolicy>,
@@ -105,11 +112,14 @@ fn policy_repo_refs(config: &SnapshotPolicy) -> Result<(Vec<&RepositoryRef>, boo
 
 /// **Pure.** The pass's requeue: the steady 300s cadence, shortened by a due
 /// verification, by the readiness-poll cadence while part of the fleet is down,
-/// and by a fresh adoption wave.
+/// by a fresh adoption wave, and to 60s while a `spec.trigger.manual` token
+/// waits `Pending` (a PVC starting to match is not an event this reconciler
+/// watches).
 fn policy_requeue(
     verify_requeue: Option<std::time::Duration>,
     all_ready: bool,
     adoption_requeue: Option<std::time::Duration>,
+    trigger_pending: bool,
 ) -> std::time::Duration {
     let steady = std::time::Duration::from_secs(300);
     let base = match verify_requeue {
@@ -125,9 +135,13 @@ fn policy_requeue(
     };
     // A fresh adoption wave / scan request pulls the next reconcile in sooner
     // (belt — the policy/repository watches usually re-trigger before this).
-    match adoption_requeue {
+    let base = match adoption_requeue {
         Some(a) => base.min(a),
         None => base,
+    };
+    match trigger_pending {
+        true => base.min(std::time::Duration::from_secs(60)),
+        false => base,
     }
 }
 
@@ -227,6 +241,20 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
     // below (captured before `last_successful` is consumed by the status patch).
     let has_successful_snapshot = last_successful.is_some();
 
+    // The (repository x member) cells, resolved ONCE per pass and shared by
+    // the #871 run-outcome fold (below) and verification (further down). The
+    // live cell set is in the verification stamp-key space; `None` means this
+    // pass cannot tell (a selector that matched nothing), so no cell is pruned.
+    let members = resolve_cell_members(ctx, config, &pass.name).await?;
+    let live_cells = live_cell_keys(config, &repo_targets, members.as_deref(), &pass.namespace);
+    // #871: the prune guard reads the RECORDED (pre-fold) cells, so a counted
+    // failure is pruned only on a pass AFTER the one that recorded it.
+    let folded_through = policy_cells_folded_through(
+        Some(config),
+        &backups,
+        kopiur_api::consts::effective_failed_jobs_history_limit(None),
+    );
+
     // 2. Enforce GFS retention over this policy's Snapshots (the Snapshot finalizer
     //    governs the kopia snapshot itself). The LIST happens above the
     //    repository-readiness gate — only the prune is conditional. `retention: None`
@@ -237,6 +265,8 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
         ready_keys: &ready_keys,
         all_ready,
         policy: &pass.name,
+        folded_through: &folded_through,
+        trigger_hold: &trigger_prune_hold(config),
     };
     // Single→multi edit convergence (#368): promote each produced child's
     // run-time repository pin (`status.resolved.repository`) to the mint-time
@@ -268,7 +298,7 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
     // `status.verification` Vec (multi only; the controller is the vec's single
     // writer — see `verification::fold_verification`). `None` for the classic
     // single-repo shape, whose flat `lastVerified` the mover stamps directly.
-    let verify_members = resolve_verify_members_logged(ctx, config, &pass.name).await?;
+    let verify_members = verify_members_logged(config, &pass.name, members.as_deref());
     let folded = fold_multi_verification(
         config,
         is_multi,
@@ -281,24 +311,45 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
     // registered `RepositoriesReady` gate otherwise), the observedGeneration,
     // the §3 lastSuccessfulSnapshot, the `repositorySummary` print column, and
     // the folded per-repo verification state.
+    // #871: fold every counted terminal child into its cell (monotonic), then
+    // LastRunSucceeded always / Ready only under `readiness.mode: RunOutcome`.
+    let runs = fold_policy_runs(config, &backups, live_cells.as_ref(), chrono::Utc::now());
+    // #871 `spec.trigger.manual`: mint / fold the current token's run. It
+    // mints only when EVERY repository is ready (the frozen cell set spans all
+    // of them); a partial fleet leaves a fresh token `Pending`, and the
+    // repository hold below keeps its precedence over the trigger gate.
+    let trigger_status = run_trigger_pass(&pass, all_ready, &backups).await?;
+    let trigger = policy_trigger_gate(config, trigger_status.as_ref(), &backups);
     let conditions = policy_ready_conditions(
         &pass.existing,
         pass.generation,
         all_ready,
         held.ready_reason(),
         &gate_message,
+        &PolicyRunReadiness {
+            readiness: kopiur_api::common::effective_policy_readiness(
+                config.spec.readiness.as_ref(),
+            ),
+            health: &runs.health,
+            trigger: &trigger,
+        },
     );
     let conditions = scratch_conditions(&pass, &ready, conditions).await;
     let conditions =
         kopia_args_conditions(ctx, config, conditions, &pass.existing, pass.generation).await;
-    let status = final_status_body(
+    let mut status = final_status_body(
         config,
         pass.generation,
         conditions,
         last_successful.as_deref(),
         &repo_targets,
         &folded,
+        &runs,
     )?;
+    if let Some(t) = &trigger_status {
+        let stored = config.status.as_ref().and_then(|s| s.trigger.as_ref());
+        status["trigger"] = super::trigger::trigger_status_patch(stored, t)?;
+    }
     pass.patch_guarded(status).await?;
 
     record_verified_gauge(ctx, config, &folded);
@@ -327,5 +378,6 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
         verify_requeue,
         all_ready,
         adoption_requeue,
+        super::trigger::trigger_pending(trigger_status.as_ref().and_then(|t| t.phase.as_ref())),
     )))
 }

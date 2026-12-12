@@ -46,11 +46,11 @@ describe("Doctor", () => {
     mountApp("/doctor?namespace=media&stuckThreshold=2h&failureLookback=24h");
 
     const table = await screen.findByRole("table", { name: "Doctor checks" });
-    expect(bodyRows(table)).toHaveLength(10);
+    expect(bodyRows(table)).toHaveLength(11);
     const summary = screen.getByRole("status", { name: "Doctor verdict" });
-    // Two checks the viewer may not run are counted as that, not as cluster
+    // Three checks the viewer may not run are counted as that, not as cluster
     // warnings; `credentials-present` passes on the controller's connect.
-    expect(summary).toHaveTextContent("10 checks: 7 pass, 0 warn, 1 fail, 2 not permitted");
+    expect(summary).toHaveTextContent("11 checks: 7 pass, 0 warn, 1 fail, 3 not permitted");
     expect(summary.querySelector(".verdict__lamp")).toHaveAttribute("data-health", "failed");
     expect(screen.getByText(/ran 30s ago/)).toBeInTheDocument();
 

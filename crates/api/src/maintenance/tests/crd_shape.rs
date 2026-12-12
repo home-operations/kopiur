@@ -194,3 +194,19 @@ fn default_maintenance_schedule_is_quick_6h_full_daily() {
     assert_eq!(s.full.jitter.as_deref(), Some("1h"));
     assert!(s.timezone.is_none());
 }
+
+#[test]
+fn run_status_last_outcome_round_trips() {
+    use crate::common::RunVerdict;
+    let rs: RunStatus = from_yaml("lastRunAt: \"2026-12-11T03:00:00Z\"\nlastOutcome: Failed\n");
+    assert_eq!(rs.last_outcome, Some(RunVerdict::Failed));
+    assert_eq!(
+        serde_json::to_value(&rs).unwrap(),
+        serde_json::json!({ "lastRunAt": "2026-12-11T03:00:00Z", "lastOutcome": "Failed" })
+    );
+    // Absent stays absent on the wire (legacy statuses round-trip unchanged).
+    assert_eq!(
+        serde_json::to_value(RunStatus::default()).unwrap(),
+        serde_json::json!({})
+    );
+}

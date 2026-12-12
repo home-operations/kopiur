@@ -15,6 +15,8 @@ use crate::metrics::{ReplicationKind, ReplicationRunOutcome, ReplicationRunTrigg
 use k8s_openapi::api::batch::v1::{JobCondition, JobStatus};
 use kube::api::ObjectMeta;
 mod generic_cr;
+mod manual_failure_sticks;
+mod mover_ready_companions;
 mod request_parsing;
 mod run_phase;
 mod suspension_heal;

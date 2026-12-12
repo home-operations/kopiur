@@ -118,7 +118,17 @@ pub fn unchanged_snapshots_to_prune(
 /// (configurable) limit; discovered/adopted/replicated rows are catalog history
 /// and never `Failed` runs of this policy. Exhaustive over [`Origin`] so a new
 /// origin must say which bound owns it.
-pub fn manual_failed_snapshots_to_prune(backups: &[Snapshot], limit: u32) -> Vec<String> {
+///
+/// **Fold guard (#871):** a row past the bound is only pruned once
+/// `folded_through` says its outcome is recorded — the reconciler passes
+/// `run_outcome::policy_cells_folded_through` over the RECORDED
+/// `status.runOutcome`, so a counted failure is never erased before its cell
+/// has counted it.
+pub fn manual_failed_snapshots_to_prune(
+    backups: &[Snapshot],
+    limit: u32,
+    folded_through: impl Fn(&Snapshot) -> bool,
+) -> Vec<String> {
     let manual = backups.iter().filter(|s| {
         let manual_origin = match crate::snapshot::resolve_origin(s) {
             Some(kopiur_api::Origin::Manual) => true,
@@ -132,7 +142,7 @@ pub fn manual_failed_snapshots_to_prune(backups: &[Snapshot], limit: u32) -> Vec
         };
         manual_origin && !s.labels().contains_key(kopiur_api::consts::SCHEDULE_LABEL)
     });
-    crate::snapshot_schedule::failed_rows_to_prune(manual, limit)
+    crate::snapshot_schedule::failed_rows_to_prune(manual, limit, folded_through)
 }
 
 /// Upper bound on spec-pin backfill patches issued per reconcile pass — keeps

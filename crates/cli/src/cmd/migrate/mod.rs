@@ -242,6 +242,7 @@ pub async fn run(global: &GlobalArgs, args: &MigrateVolsyncArgs) -> Result<CmdOu
     for source in &sources {
         migration.add_source(source, &inputs).await?;
     }
+    migration.finish_sources();
     for dest in &destinations {
         migration.add_destination(dest, &inputs).await?;
     }

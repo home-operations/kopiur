@@ -68,6 +68,7 @@ fn backup_schedule_aggregate_rejects_bad_cron() {
         },
         failed_jobs_history_limit: None,
         deletion: None,
+        readiness: None,
     };
     let errs = validate_backup_schedule(&spec);
     assert!(errs.iter().any(|e| matches!(
@@ -97,6 +98,7 @@ fn backup_schedule_aggregate_rejects_bad_timezone() {
         },
         failed_jobs_history_limit: None,
         deletion: None,
+        readiness: None,
     };
     let errs = validate_backup_schedule(&spec);
     assert!(
@@ -129,6 +131,7 @@ fn backup_schedule_aggregate_rejects_bad_jitter() {
         },
         failed_jobs_history_limit: None,
         deletion: None,
+        readiness: None,
     };
     // Unparseable / overflowing jitter is rejected at admission rather than silently
     // degrading to no-jitter at reconcile.
@@ -177,6 +180,7 @@ fn schedule_requires_exactly_one_policy_target() {
         schedule: base_schedule(),
         failed_jobs_history_limit: None,
         deletion: None,
+        readiness: None,
     };
     assert!(matches!(
         validate_schedule_policy_target(&neither),
@@ -190,6 +194,7 @@ fn schedule_requires_exactly_one_policy_target() {
         schedule: base_schedule(),
         failed_jobs_history_limit: None,
         deletion: None,
+        readiness: None,
     };
     assert!(matches!(
         validate_schedule_policy_target(&both),
@@ -203,6 +208,7 @@ fn schedule_requires_exactly_one_policy_target() {
         schedule: base_schedule(),
         failed_jobs_history_limit: None,
         deletion: None,
+        readiness: None,
     };
     let only_sel = SnapshotScheduleSpec {
         policy_ref: None,
@@ -210,6 +216,7 @@ fn schedule_requires_exactly_one_policy_target() {
         schedule: base_schedule(),
         failed_jobs_history_limit: None,
         deletion: None,
+        readiness: None,
     };
     assert!(validate_schedule_policy_target(&only_ref).is_ok());
     assert!(validate_schedule_policy_target(&only_sel).is_ok());

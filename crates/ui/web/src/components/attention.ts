@@ -13,6 +13,14 @@ import type { InspectTarget } from "./inspect";
 import { kindOfLabel } from "./kind";
 import { replicationHealth } from "./replication";
 import { repositoryPhaseLabel } from "./repository";
+import {
+  TRIGGER_RETRY_FIX,
+  lastRun,
+  lastRunFailure,
+  runFailedAt,
+  triggerFailedInForce,
+  triggerFailure,
+} from "./runOutcome";
 
 /**
  * What the overview's "Needs attention" lists: one row per object that needs
@@ -113,6 +121,8 @@ function doctorState(check: string): string {
       return "Stuck";
     case "recent-failures":
       return "Failed";
+    case "run-outcomes":
+      return "Run failed";
     case "repositories-ready":
       return "Not ready";
     default:
@@ -251,18 +261,43 @@ export function attention(sources: AttentionSources): Attention {
         : "The repository has not reported a status yet.";
     add(Source.List, repositoryTarget(r), r.health, state, { what }, { at: r.failingSince });
   }
+  // A failed last run is the operator's own verdict (`LastRunSucceeded` is
+  // False) and leads with its message; a run that has not completed — null —
+  // is nothing to fix and never makes a row.
   for (const s of sources.schedules ?? []) {
-    if (s.suspended || s.consecutiveFailures <= 0) continue;
-    add(
-      Source.List,
-      { kind: "snapshotSchedule", namespace: s.namespace, name: s.name },
-      "failed",
-      "Failing",
-      { what: `${plural(s.consecutiveFailures, "run")} in a row failed.` },
-      { at: s.failingSince },
-    );
+    if (s.suspended) continue;
+    const target: InspectTarget = {
+      kind: "snapshotSchedule",
+      namespace: s.namespace,
+      name: s.name,
+    };
+    if (lastRun(s) === "failed") {
+      add(Source.List, target, "failed", "Run failed", splitFix(lastRunFailure(s)), {
+        at: runFailedAt(s),
+      });
+    }
+    if (s.consecutiveFailures > 0) {
+      add(
+        Source.List,
+        target,
+        "failed",
+        "Failing",
+        { what: `${plural(s.consecutiveFailures, "run")} in a row failed.` },
+        { at: s.failingSince },
+      );
+    }
   }
   for (const m of sources.maintenance ?? []) {
+    if (lastRun(m) === "failed") {
+      add(
+        Source.List,
+        { kind: "maintenance", namespace: m.namespace, name: m.name },
+        "failed",
+        "Run failed",
+        splitFix(lastRunFailure(m)),
+        { at: runFailedAt(m) },
+      );
+    }
     const quick = m.quick.consecutiveFailures;
     const full = m.full.consecutiveFailures;
     if (quick + full <= 0) continue;
@@ -310,6 +345,24 @@ export function attention(sources: AttentionSources): Attention {
   for (const p of sources.policies ?? []) {
     if (p.suspended) continue;
     const target: InspectTarget = { kind: "snapshotPolicy", namespace: p.namespace, name: p.name };
+    if (lastRun(p) === "failed") {
+      add(Source.List, target, "failed", "Run failed", splitFix(lastRunFailure(p)), {
+        at: runFailedAt(p),
+      });
+    }
+    // Only a failed trigger the spec still asks for: once the token is removed
+    // or changed, the recorded failure is history, not something to act on.
+    const trigger = p.trigger;
+    if (trigger !== null && trigger !== undefined && triggerFailedInForce(trigger)) {
+      add(
+        Source.List,
+        target,
+        "failed",
+        "Trigger failed",
+        { what: triggerFailure(trigger), fix: TRIGGER_RETRY_FIX },
+        { at: trigger.completedAt },
+      );
+    }
     if (!p.lastSuccessfulSnapshot) {
       add(Source.List, target, "degraded", "Never succeeded", {
         what: "No snapshot of this policy has succeeded yet.",

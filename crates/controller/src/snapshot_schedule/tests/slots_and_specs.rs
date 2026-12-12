@@ -222,7 +222,14 @@ fn fanout_cap_guard_and_condition() {
         members: 60,
         repos: 8,
     }];
-    let (conds, _) = schedule_ready_status(&sched, None, None, Some(&skips));
+    let (conds, _) = schedule_ready_status(
+        &sched,
+        None,
+        None,
+        Some(&skips),
+        &no_runs(),
+        Default::default(),
+    );
     let conds: Vec<k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition> =
         serde_json::from_value(conds).expect("conditions decode");
     let capped = conds
@@ -235,7 +242,14 @@ fn fanout_cap_guard_and_condition() {
     assert!(capped.message.contains("480"), "{}", capped.message);
 
     // A clean fire (Some(&[])) self-clears it…
-    let (conds, _) = schedule_ready_status(&sched, None, None, Some(&[]));
+    let (conds, _) = schedule_ready_status(
+        &sched,
+        None,
+        None,
+        Some(&[]),
+        &no_runs(),
+        Default::default(),
+    );
     let conds: Vec<k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition> =
         serde_json::from_value(conds).expect("conditions decode");
     let capped = conds
@@ -244,7 +258,8 @@ fn fanout_cap_guard_and_condition() {
         .expect("FanoutCapped present");
     assert_eq!(capped.status, "False");
     // …while a wait/hold pass (None) asserts nothing about it.
-    let (conds, _) = schedule_ready_status(&sched, None, None, None);
+    let (conds, _) =
+        schedule_ready_status(&sched, None, None, None, &no_runs(), Default::default());
     let conds: Vec<k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition> =
         serde_json::from_value(conds).expect("conditions decode");
     assert!(

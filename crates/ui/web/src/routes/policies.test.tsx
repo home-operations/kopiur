@@ -17,6 +17,7 @@ import {
 
 const rows: PolicyRow[] = [
   {
+    readinessMode: "reconciled",
     namespace: "media",
     name: "nightly",
     repositories: ["Repository/media/nas", "ClusterRepository/shared"],
@@ -27,6 +28,7 @@ const rows: PolicyRow[] = [
     activeSnapshotCount: 42,
   },
   {
+    readinessMode: "reconciled",
     namespace: "prod",
     name: "hourly",
     repositories: ["Repository/prod/db"],

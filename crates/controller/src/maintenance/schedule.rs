@@ -107,9 +107,15 @@ pub(super) fn last_handled_at(maint: &Maintenance, mode: MaintenanceMode) -> Opt
 
 /// Durably record that `mode`'s cron `slot` was handled to a terminal-success
 /// Job (real run OR yield). Merge-patches only the per-mode `lastHandledAt`
-/// (the mover owns `lastRunAt`/stats), guarded so repeat reconciles of the same
-/// finished Job are status no-ops (G6) — the stamp only moves when a NEWER slot
-/// than the recorded anchor was handled.
+/// (the mover owns `lastRunAt`/stats), guarded so repeat reconciles of the
+/// same finished Job are status no-ops (G6) — the stamp only moves when a
+/// NEWER slot than the recorded anchor was handled.
+///
+/// This is the RE-FIRE guard only. The run's #871 outcome is folded
+/// separately, from the Job itself ([`super::fold_completed_jobs`]): the mover
+/// bumps `lastRunAt` before its Job completes, so a slot-keyed observation
+/// usually never sees a REAL run's Job finish — only a yield (which moves no
+/// `lastRunAt`) reliably reaches here.
 ///
 /// The recorded value is `now` (the observation instant), NOT the slot: a
 /// first-ever slot sits ~a year in the past (the [`mode_after`] lookback), and
@@ -130,16 +136,10 @@ pub(super) async fn record_handled_slot(
     if last_handled_at(maint, mode).is_some_and(|at| at >= slot) {
         return Ok(());
     }
-    let mode_key = match mode {
-        MaintenanceMode::Quick => "quick",
-        MaintenanceMode::Full => "full",
-    };
-    io::patch_status(
-        api,
-        name,
-        serde_json::json!({ mode_key: { "lastHandledAt": now.to_rfc3339() } }),
-    )
-    .await
+    let body = serde_json::json!({
+        super::mode_key(mode): { "lastHandledAt": now.to_rfc3339() }
+    });
+    io::patch_status(api, name, body).await
 }
 
 /// How long until the controller should reconcile again. When `handled` is set,

@@ -38,7 +38,7 @@ pub(super) fn multi_repo_has_success(backups: &[Snapshot], repo_key: &str) -> bo
 /// ([`kopiur_api::expand::effective_source`] + `strategy_for`). `None` when it
 /// cannot be derived — a child minted against an older recipe shape, which must
 /// never be mistaken for a match.
-fn child_kopia_source_path(policy: &SnapshotPolicy, child: &Snapshot) -> Option<String> {
+pub(super) fn child_kopia_source_path(policy: &SnapshotPolicy, child: &Snapshot) -> Option<String> {
     let eff = kopiur_api::expand::effective_source(policy, child.spec.source.as_ref()).ok()?;
     let strategy = kopiur_api::expand::strategy_for(policy.spec.sources.get(eff.index)?);
     eff.kopia_source_path(strategy)
@@ -309,19 +309,20 @@ pub(super) async fn run_verify_steps(
     Ok(min_requeue)
 }
 
-/// The verification member grid (#456). ONE `match_pvcs` LIST per RECONCILE
-/// (never per repository — `verify_step` runs once per repository and would
-/// otherwise multiply it by the repository count), and only for a policy
-/// that actually configures verification. A `pvcSelector` policy fans out to
-/// one cell per matched PVC, each verifying its OWN kopia source path; every
-/// other shape yields exactly one member with no member dimension.
-pub(super) async fn resolve_verify_members_logged(
-    ctx: &Context,
+/// The verification member grid (#456), out of the pass's ONE member
+/// resolution (`run_outcome::resolve_cell_members` — one `match_pvcs` LIST per
+/// RECONCILE, never per repository, shared with the #871 run-outcome cells).
+/// Empty unless the policy actually configures verification. A `pvcSelector`
+/// policy fans out to one cell per matched PVC, each verifying its OWN kopia
+/// source path; every other shape yields exactly one member with no member
+/// dimension.
+pub(super) fn verify_members_logged(
     config: &SnapshotPolicy,
     name: &str,
-) -> Result<Vec<crate::verification::VerifyMember>> {
+    members: Option<&[crate::verification::VerifyMember]>,
+) -> Vec<crate::verification::VerifyMember> {
     let verify_members = match config.spec.verification.is_some() {
-        true => crate::verification::resolve_verify_members(ctx, config).await?,
+        true => members.map(<[_]>::to_vec).unwrap_or_default(),
         false => Vec::new(),
     };
     if config.spec.verification.is_some() && verify_members.is_empty() {
@@ -331,5 +332,5 @@ pub(super) async fn resolve_verify_members_logged(
              nothing is verified. Fix: check the selector's labels."
         );
     }
-    Ok(verify_members)
+    verify_members
 }

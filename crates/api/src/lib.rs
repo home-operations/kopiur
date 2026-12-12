@@ -98,7 +98,8 @@ pub use snapshot_replication::{
     component_glob_matches, validate_component_glob,
 };
 pub use snapshot_schedule::{
-    ConcurrencyPolicy, ScheduleSpec, SnapshotSchedule, SnapshotScheduleSpec, SnapshotScheduleStatus,
+    ConcurrencyPolicy, ScheduleRunOutcome, ScheduleSpec, SnapshotSchedule, SnapshotScheduleSpec,
+    SnapshotScheduleStatus,
 };
 
 // Shared logic re-exports.

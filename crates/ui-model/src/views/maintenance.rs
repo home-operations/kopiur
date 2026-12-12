@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::{ReadinessModeView, RunVerdictView};
+
 /// One row of the maintenance table — a `Maintenance` resource's two run
 /// tracks plus any pending manual run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -29,6 +31,23 @@ pub struct MaintenanceRow {
     /// A manual run the user requested, if one is pending or recent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manual_run: Option<ManualRunView>,
+    /// The effective `spec.readiness.mode`: whether `Ready` also waits on the
+    /// maintenance runs succeeding.
+    pub readiness_mode: ReadinessModeView,
+    /// The `LastRunSucceeded` condition: `false` when the latest quick or full
+    /// run failed, `true` when both latest runs succeeded, absent before any
+    /// run completed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run_succeeded: Option<bool>,
+    /// The `LastRunSucceeded` message while `lastRunSucceeded` is `false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run_failure: Option<String>,
+    /// RFC3339 instant the `LastRunSucceeded` condition turned `False`: when
+    /// the latest run started failing. Absent unless it is `False`. Dates a
+    /// failed run even under `readiness.mode: Reconciled`, where `Ready` (and
+    /// so `failingSince`) never moves on a failed run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run_failed_at: Option<String>,
     /// RFC3339 instant its `Stalled=True` or `Ready=False` condition last
     /// changed: when it went wrong, not when it last succeeded. Absent while
     /// neither holds.
@@ -52,6 +71,10 @@ pub struct RunStatusView {
     /// Bytes the last run reclaimed by dropping unreachable content.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_content_reclaimed_bytes: Option<i64>,
+    /// How the most recent completed run of this track turned out. Absent
+    /// until one completes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_outcome: Option<RunVerdictView>,
 }
 
 /// A user-requested maintenance run.

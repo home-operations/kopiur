@@ -23,6 +23,7 @@ const RUN = "/api/v1/actions/maintenance-run";
 
 const rows: MaintenanceRow[] = [
   {
+    readinessMode: "reconciled",
     namespace: "media",
     name: "nas-maintenance",
     repository: "Repository/media/nas",
@@ -43,6 +44,7 @@ const rows: MaintenanceRow[] = [
     manualRun: null,
   },
   {
+    readinessMode: "reconciled",
     // A ClusterRepository's Maintenance lives in the operator's namespace,
     // not the repository's — which is the namespace the grant is judged in.
     namespace: "kopiur-system",

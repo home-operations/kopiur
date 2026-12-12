@@ -156,3 +156,29 @@
   flex: 1 0 100%;
   order: 2;
 }
+
+/* ---- last run (policy, schedule and maintenance ledgers) ------------------ */
+
+/* A verdict with its story beneath: the pill, the operator's failure message,
+   the readiness clause. Stacked, so a narrow column still reads top to bottom. */
+.run-outcome {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+/* No run has completed: an absence that is nobody's fault, so it stays quiet. */
+.run-outcome__none {
+  color: var(--fg-muted);
+}
+
+/* The failure message is the operator's own and can run long; the cell keeps
+   three lines of it (the whole is its title, and unclipped in the drawer). */
+.run-outcome__why {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}

@@ -44,6 +44,8 @@ fn sample_policy(verification: Verification) -> SnapshotPolicy {
             credential_projection: None,
             deletion: None,
             adoption: None,
+            readiness: None,
+            trigger: None,
         },
     )
 }

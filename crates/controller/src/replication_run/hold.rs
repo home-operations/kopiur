@@ -2,6 +2,9 @@
 //! heal of a stale `Suspended` phase on resume.
 
 use crate::error::Result;
+use crate::io;
+use crate::run_outcome::ReadyOverride;
+use kopiur_api::common::ReplicationManualRunStatus;
 use kube::Api;
 use kube::api::{Patch, PatchParams};
 
@@ -33,15 +36,25 @@ impl RunStall {
 }
 
 /// What the idle (nothing-due) arm should report: the stall a requested run
-/// left behind, or the ordinary "reconciled, waiting for the next slot".
+/// left behind on THIS pass, else what the recorded outcome says
+/// ([`super::idle_ready`]: a still-unrecovered failed requested run, or the
+/// ordinary "reconciled, waiting for the next slot").
 ///
 /// The stall wins because it is the actionable half — an idle replication is
 /// the *normal* state and says nothing a user needs, whereas a failed requested
 /// run or a typo'd annotation is precisely what they are looking for.
-pub fn idle_report(stall: Option<&RunStall>) -> (bool, &'static str, &str) {
+pub fn idle_report(
+    stall: Option<&RunStall>,
+    manual: Option<&ReplicationManualRunStatus>,
+    last_replicated: Option<&str>,
+) -> ReadyOverride {
     match stall {
-        Some(s) => (false, s.reason, s.message.as_str()),
-        None => (true, "Idle", "idle; waiting for the next scheduled run"),
+        Some(s) => ReadyOverride {
+            outcome: io::ReadyOutcome::Stalled,
+            reason: s.reason,
+            message: s.message.clone(),
+        },
+        None => super::idle_ready(manual, last_replicated),
     }
 }
 

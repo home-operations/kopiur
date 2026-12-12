@@ -14,6 +14,7 @@ import { cssRules, readStyles } from "../../testing/css";
 import { jsonResponse, mockApi, mountApp, notifications, sentBody } from "../../test-utils";
 
 const schedule: ScheduleRow = {
+  readinessMode: "reconciled",
   namespace: "media",
   name: "nightly-cron",
   policy: "nightly",
@@ -23,6 +24,7 @@ const schedule: ScheduleRow = {
 };
 
 const maintenance: MaintenanceRow = {
+  readinessMode: "reconciled",
   namespace: "media",
   name: "nas-maintenance",
   repository: "Repository/media/nas",
@@ -166,5 +168,57 @@ describe("the drawer for a kind with no page of its own", () => {
     const rules = cssRules(readStyles());
     const question = rules.find((r) => r.selector === ".side-panel__foot .popover__panel");
     expect(question?.body).toMatch(/bottom:\s*calc\(100%/);
+  });
+});
+
+describe("a failed last run in the drawer", () => {
+  it("leads a schedule's drawer with the failure and words it in the facts", async () => {
+    mockApi({
+      "/api/v1/schedules": jsonResponse([
+        {
+          ...schedule,
+          readinessMode: "runOutcome",
+          consecutiveFailures: 1,
+          lastRunSucceeded: false,
+          lastRunFailure: "Snapshot nightly-3 failed. Fix: free space on the repository",
+        } satisfies ScheduleRow,
+      ]),
+    });
+    mountApp(`${PAGE}?inspect=snapshot-schedule/media/nightly-cron`);
+    const panel = await drawer(/nightly-cron/);
+    const finding = await within(panel).findByRole("article", { name: "Last run failed" });
+    expect(finding).toHaveTextContent("Snapshot nightly-3 failed.");
+    expect(finding.querySelector(".fix-plate")).toHaveTextContent("free space on the repository");
+    expect(finding).toHaveTextContent("not Ready until a run succeeds");
+    const facts = within(panel).getByRole("region", { name: "Facts" });
+    expect(facts).toHaveTextContent("Last runFailed");
+    expect(facts).toHaveTextContent("Ready gated on backup health");
+  });
+
+  it("leads a maintenance's drawer with the failure, and draws none while no run completed", async () => {
+    mockApi({
+      "/api/v1/maintenance": jsonResponse([
+        {
+          ...maintenance,
+          lastRunSucceeded: false,
+          lastRunFailure: "full maintenance failed: lock held",
+        } satisfies MaintenanceRow,
+        { ...maintenance, name: "fresh" } satisfies MaintenanceRow,
+      ]),
+    });
+    mountApp(`${PAGE}?inspect=maintenance/media/nas-maintenance`);
+    const panel = await drawer(/nas-maintenance/);
+    expect(
+      await within(panel).findByRole("article", { name: "Last run failed" }),
+    ).toHaveTextContent("full maintenance failed: lock held");
+  });
+
+  it("draws no finding for a maintenance whose run has not completed", async () => {
+    mockApi({ "/api/v1/maintenance": jsonResponse([maintenance]) });
+    mountApp(`${PAGE}?inspect=maintenance/media/nas-maintenance`);
+    const panel = await drawer(/nas-maintenance/);
+    const facts = await within(panel).findByRole("region", { name: "Facts" });
+    expect(facts).toHaveTextContent("no completed run yet");
+    expect(within(panel).queryByRole("article", { name: "Last run failed" })).toBeNull();
   });
 });

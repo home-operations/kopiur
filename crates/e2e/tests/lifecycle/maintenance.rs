@@ -84,6 +84,29 @@ async fn maintenance_claims_lease() {
     wait_condition(&maints, "e2e-maint", "Ready", "True")
         .await
         .expect("a Maintenance whose repository is Ready must heal kstatus Ready=True");
+
+    // #871 (PR #876 review): the run that claimed the lease SUCCEEDED, and its
+    // outcome must be folded even though the mover bumps `lastRunAt` before
+    // its Job completes (moving the due slot past the finished Job). Before
+    // the fix `LastRunSucceeded` stayed `Unknown` forever and no `lastOutcome`
+    // was ever written.
+    wait_condition(&maints, "e2e-maint", "LastRunSucceeded", "True")
+        .await
+        .expect("a successful maintenance run must report LastRunSucceeded=True");
+    // `wait_condition` returns the matched condition, not the status.
+    let s = status_json(&maints, "e2e-maint").await;
+    let outcome = |mode: &str| {
+        s.get(mode)
+            .and_then(|m| m.get("lastOutcome"))
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+    };
+    assert!(
+        [outcome("quick"), outcome("full")]
+            .iter()
+            .any(|o| o.as_deref() == Some("Succeeded")),
+        "status.quick/full.lastOutcome must record the success: {s}"
+    );
 }
 
 /// Default-managed maintenance (ADR §3.7): a `Repository` with no

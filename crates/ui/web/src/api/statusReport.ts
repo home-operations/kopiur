@@ -55,6 +55,14 @@ export interface StatusReportView {
   inFlight: InFlightView;
   stalled: StalledRowView[];
   /**
+   * Sections the server left out because it could not read them (a kind the
+   * caller may not list), one sentence each, starting with the kind. Empty
+   * when nothing was left out. Never affects `complete`: it is the server
+   * saying what it did not read, not a part of the report this bundle failed
+   * to understand.
+   */
+  notes: string[];
+  /**
    * `false` when any section or row the overview renders was absent or
    * unreadable. The route renders what it has and says the report was
    * partial — so this must not follow a section the route does not show.
@@ -124,6 +132,7 @@ export function narrowStatusReport(report: unknown): StatusReportView {
       schedules: null,
       inFlight: { snapshots: null, restores: null },
       stalled: [],
+      notes: [],
       complete: false,
     };
   }
@@ -142,5 +151,8 @@ export function narrowStatusReport(report: unknown): StatusReportView {
     inFlight.restores !== null &&
     policies !== null &&
     schedules !== null;
-  return { policies, schedules, inFlight, stalled, complete };
+  const notes = Array.isArray(root.notes)
+    ? root.notes.filter((note): note is string => typeof note === "string")
+    : [];
+  return { policies, schedules, inFlight, stalled, notes, complete };
 }

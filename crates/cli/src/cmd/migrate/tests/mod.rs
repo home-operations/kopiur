@@ -113,4 +113,5 @@ fn base64(s: &str) -> String {
 }
 
 mod emission;
+mod manual_merge;
 mod offline_mode;

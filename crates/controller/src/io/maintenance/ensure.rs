@@ -82,6 +82,7 @@ pub fn build_managed_maintenance(
             // Repo-managed maintenance runs where the repository's Secret already
             // lives (its own / the operator namespace), so it never needs projection.
             credential_projection: None,
+            readiness: None,
         },
     );
     m.metadata = child_meta(name, placement_namespace, BTreeMap::new(), Some(owner));

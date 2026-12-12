@@ -24,6 +24,8 @@ pub enum FindingKind {
     Restore,
     /// `SnapshotReplication`.
     SnapshotReplication,
+    /// `Maintenance`.
+    Maintenance,
 }
 
 impl From<RepositoryKind> for FindingKind {

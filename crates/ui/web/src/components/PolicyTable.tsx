@@ -8,6 +8,8 @@ import { LampBadge } from "./HealthBadge";
 import { healthLamp, healthRank, loudLamp } from "./health";
 import { WireRef } from "./ObjectRef";
 import { RelativeTime } from "./RelativeTime";
+import { LastRunCell } from "./LastRun";
+import { lastRun, lastRunSortKey } from "./runOutcome";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
 import { POLICY_COLUMNS, type PolicyColumn } from "./listColumns";
 
@@ -21,6 +23,10 @@ import { POLICY_COLUMNS, type PolicyColumn } from "./listColumns";
  * policy that has never produced a snapshot says so in words rather than
  * leaving the cell blank, because "never" is the single most important thing
  * a backup recipe can tell you about itself.
+ *
+ * Last run is the operator's own verdict on the newest completed run (the
+ * `LastRunSucceeded` condition), with its failure message — a different fact
+ * from "last snapshot", which only ever names the last one that worked.
  */
 export interface PolicyTableProps {
   policies: readonly PolicyRow[];
@@ -51,6 +57,8 @@ function policySortValue(policy: PolicyRow, id: PolicyColumn): SortValue {
       return nameValue(policy.name, policy.namespace);
     case "state":
       return healthRank(policy.suspended ? "suspended" : "healthy");
+    case "lastRun":
+      return healthRank(lastRunSortKey(lastRun(policy)));
     case "lastSnapshot":
       return timeValue(policy.lastSuccessfulSnapshot);
     case "lastVerified":
@@ -83,6 +91,8 @@ function policyCell(policy: PolicyRow, id: PolicyColumn, now: Date): ReactNode {
       ) : (
         <span className="policy-table__active">Active</span>
       );
+    case "lastRun":
+      return <LastRunCell row={policy} />;
     case "lastSnapshot":
       return <Instant at={policy.lastSuccessfulSnapshot} now={now} never="never succeeded" />;
     case "lastVerified":

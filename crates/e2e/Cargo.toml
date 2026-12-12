@@ -35,6 +35,11 @@ http-body-util = { workspace = true }
 # `tls.caBundleRef` private-CA e2e) at test runtime.
 rcgen = { workspace = true }
 
+[dev-dependencies]
+# The doctor check registry (`DoctorCheck::ALL`), so the console doctor scenario derives
+# its expected check count instead of hardcoding a number that goes stale.
+kopiur-ops = { workspace = true }
+
 [features]
 # e2e tests are gated so the hermetic `cargo test --workspace` never compiles
 # kube-client-dependent test bodies into a cluster run. They are ALSO `#[ignore]`d,

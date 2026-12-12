@@ -44,6 +44,7 @@ fn a_repo_gated_policy_warns_and_names_the_not_ready_repos() {
         snapshots: vec![],
         restores: vec![],
         schedules: vec![],
+        maintenances: vec![],
         degraded: vec![],
         policies: vec![policy_with(vec![condition(
             kopiur_api::consts::REPOSITORIES_READY_CONDITION,

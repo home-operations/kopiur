@@ -305,6 +305,7 @@ fn maintenance_owner_aliases_are_shape_validated_but_owner_is_not_tightened() {
         mover: None,
         failure_policy: None,
         credential_projection: None,
+        readiness: None,
     };
 
     // Well-formed aliases (lease strings) pass.

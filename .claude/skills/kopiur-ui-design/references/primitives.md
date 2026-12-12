@@ -449,7 +449,7 @@ per object, however many reads noticed it (`components/attention.ts`).
 
 Anatomy: **first line** — chip · kind name / mono name (opens the resource
 drawer) / namespace, and on the right the status pill whose word says what is
-wrong ("Stuck", "Failed", "Never succeeded" — never the object's own phase or
+wrong ("Stuck", "Failed", "Run failed", "Trigger failed", "Never succeeded" — never the object's own phase or
 suspend state) with the relative time it went wrong when known: when its
 `Stalled=True` / `Ready=False` condition last changed (the rows' `failingSince`,
 a stalled row's `since`, a doctor finding's `at`), never a last-success time. A
@@ -579,7 +579,9 @@ first cell; related objects as references; numbers right-aligned.
 
 Rows arrive in the server's order (namespace, then name; snapshots newest
 first) until someone sorts them. A wide table scrolls
-inside `.ledger-scroll` rather than starving a column. Long names wrap at `/` and `-`
+inside `.ledger-scroll` rather than starving a column. The Maintenance ledger is
+the one list that does so by design at desktop width (two run tracks of
+unwrapped headers; `listColumns.test.ts` pins it); every other list fits. Long names wrap at `/` and `-`
 (`overflow-wrap: anywhere` on `code`), never ellipsised in a table.
 
 ### Whole-row link (a click handler, never a stretched cover)

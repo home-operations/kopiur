@@ -170,6 +170,7 @@ fn event_ref_strips_the_resource_version() {
             mover: None,
             failure_policy: None,
             credential_projection: None,
+            readiness: None,
         },
     );
     m.metadata.namespace = Some("apps".into());

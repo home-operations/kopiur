@@ -108,7 +108,7 @@ async fn patch_ready_if_changed_guards_ready_and_the_extra_condition() {
 
     // Ready already says (True, Idle): no write.
     rr.status.get_or_insert_default().conditions =
-        crate::io::set_ready(&[], Some(1), outcome, "Idle", "m");
+        crate::io::set_ready(&[], Some(0), outcome, "Idle", "m");
     let before = log.lock().expect("log").len();
     patch_ready_if_changed(&rr_api, "offsite", &rr, outcome, "Idle", "m", None, None)
         .await

@@ -405,3 +405,40 @@ fn ready_unchanged_per_outcome() {
         "no Ready yet"
     );
 }
+
+// --- ready_set_current (the full Ready/Reconciling/Stalled no-op guard) ---
+
+#[test]
+fn ready_set_current_needs_every_companion_and_the_generation() {
+    let stalled = set_ready(&[], Some(2), ReadyOutcome::Stalled, "Broken", "m");
+    assert!(ready_set_current(
+        &stalled,
+        Some(2),
+        ReadyOutcome::Stalled,
+        "Broken"
+    ));
+    assert!(
+        !ready_set_current(&stalled, Some(3), ReadyOutcome::Stalled, "Broken"),
+        "a newer generation is a change"
+    );
+    // Reconciling and Stalled share Ready=False but differ in the companions.
+    assert!(!ready_set_current(
+        &stalled,
+        Some(2),
+        ReadyOutcome::Reconciling,
+        "Broken"
+    ));
+    // Only Ready left (an array-replacing writer dropped the companions).
+    let ready_only: Vec<_> = stalled.into_iter().filter(|c| c.type_ == "Ready").collect();
+    assert!(ready_unchanged(
+        &ready_only,
+        ReadyOutcome::Stalled,
+        "Broken"
+    ));
+    assert!(!ready_set_current(
+        &ready_only,
+        Some(2),
+        ReadyOutcome::Stalled,
+        "Broken"
+    ));
+}

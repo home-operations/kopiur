@@ -210,6 +210,13 @@ function Overview() {
         }
       />
 
+      {report !== null && report.notes.length > 0 ? (
+        <div className="page__prose" role="note" aria-label="Not shown">
+          {report.notes.map((note) => (
+            <p key={note}>Not shown: {note}</p>
+          ))}
+        </div>
+      ) : null}
       {report !== null && !report.complete ? (
         <p className="page__prose">
           kopiur-ui could not read part of the status report; the rest is shown. The console and

@@ -2,7 +2,7 @@ use super::*;
 use chrono::TimeZone;
 use kopiur_api::SnapshotReplicationRunStats;
 use kopiur_ops::status::{
-    InFlight, PolicyRow, RepoRow, ScheduleRow, SnapshotReplicationRow, StalledRow,
+    InFlight, MaintenanceRow, PolicyRow, RepoRow, ScheduleRow, SnapshotReplicationRow, StalledRow,
 };
 
 fn now() -> DateTime<Utc> {
@@ -50,6 +50,11 @@ fn sample() -> StatusReport {
             suspended: false,
             last_snapshot: Some("2026-06-11T03:00:12Z".into()),
             last_verified: None,
+            last_run_succeeded: Some(true),
+            last_run_problem: None,
+            trigger_token: Some("deploy-v2".into()),
+            trigger_phase: Some("Failed".into()),
+            trigger_in_force: Some(true),
         }],
         schedules: vec![ScheduleRow {
             name: "nightly".into(),
@@ -60,6 +65,8 @@ fn sample() -> StatusReport {
             last_fire: Some("2026-06-11T03:00:00Z".into()),
             next_fire: Some("2026-06-12T03:00:00Z".into()),
             consecutive_failures: Some(2),
+            last_run_succeeded: Some(false),
+            last_run_problem: Some("1 of 1 Snapshot failed: nightly-20260611030000".into()),
         }],
         snapshot_replications: vec![SnapshotReplicationRow {
             name: "to-offsite".into(),
@@ -79,6 +86,17 @@ fn sample() -> StatusReport {
             }),
             problem: Some("destination repository not Ready".into()),
         }],
+        maintenances: vec![MaintenanceRow {
+            name: "nas".into(),
+            namespace: "media".into(),
+            repository: "Repository/media/nas".into(),
+            quick_last_outcome: Some("Succeeded".into()),
+            quick_consecutive_failures: None,
+            full_last_outcome: Some("Failed".into()),
+            full_consecutive_failures: Some(2),
+            last_run_succeeded: Some(false),
+            last_run_problem: Some("the latest full maintenance run failed".into()),
+        }],
         in_flight: InFlight {
             snapshots: 1,
             restores: 0,
@@ -89,6 +107,7 @@ fn sample() -> StatusReport {
             message: "terminal kopia failure".into(),
             since: None,
         }],
+        notes: Vec::new(),
     }
 }
 
@@ -163,10 +182,12 @@ fn render_shows_sections_problems_and_stalled() {
         text.contains("! Snapshot media/oops: terminal kopia failure"),
         "{text}"
     );
-    // consecutiveFailures surfaces in the FAILURES column.
+    // consecutiveFailures surfaces in the FAILURES column, the verdict in
+    // LAST-RUN after it.
     assert!(
         text.lines()
-            .any(|l| l.contains("0 3 * * *") && l.ends_with('2')),
+            .any(|l| l.contains("0 3 * * *")
+                && l.split_whitespace().rev().take(2).eq(["FAILED", "2"])),
         "{text}"
     );
 }
@@ -254,4 +275,79 @@ fn report_serializes_camel_case_for_machine_output() {
     assert!(v["repositories"][0].get("cluster").is_none());
     assert!(v["repositories"][0].get("foreignSnapshots").is_none());
     assert!(v["repositories"][0].get("discovered").is_none());
+}
+
+#[test]
+fn render_shows_each_last_run_verdict_and_the_failure_lines() {
+    let text = render(&sample(), now());
+    assert!(text.contains("LAST-RUN"), "{text}");
+    // The policy row: LAST-RUN ok, then the in-force trigger's phase.
+    assert!(
+        text.lines().any(|l| l.starts_with("nightly")
+            && l.contains("Repository/nas")
+            && l.split_whitespace().rev().take(2).eq(["Failed", "ok"])),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "! SnapshotSchedule media/nightly: last run failed: 1 of 1 Snapshot failed: \
+             nightly-20260611030000"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("MAINTENANCE\n"), "{text}");
+    assert!(
+        text.lines().any(|l| l.starts_with("nas")
+            && l.contains("Succeeded")
+            && l.contains("Failed (2 in a row)")
+            && l.ends_with("FAILED")),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "! Maintenance media/nas: last run failed: the latest full maintenance run failed"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_trigger_the_spec_no_longer_asks_for_is_marked_old() {
+    assert_eq!(
+        trigger_cell(Some("Failed"), Some(false)),
+        "Failed (old token)"
+    );
+    assert_eq!(trigger_cell(Some("Running"), Some(true)), "Running");
+    assert_eq!(trigger_cell(None, None), EMPTY_CELL);
+    assert_eq!(last_run_cell(None), EMPTY_CELL);
+}
+
+#[test]
+fn empty_maintenances_render_no_section() {
+    let mut report = sample();
+    report.maintenances.clear();
+    let text = render(&report, now());
+    assert!(!text.contains("MAINTENANCE\n"), "{text}");
+}
+
+#[test]
+fn run_outcome_fields_serialize_camel_case() {
+    let v = serde_json::to_value(sample()).unwrap();
+    assert_eq!(v["policies"][0]["lastRunSucceeded"], true);
+    assert_eq!(v["policies"][0]["triggerPhase"], "Failed");
+    assert_eq!(v["policies"][0]["triggerInForce"], true);
+    assert_eq!(v["schedules"][0]["lastRunSucceeded"], false);
+    assert_eq!(v["maintenances"][0]["fullLastOutcome"], "Failed");
+    assert_eq!(v["maintenances"][0]["fullConsecutiveFailures"], 2);
+    assert!(v["policies"][0].get("lastRunProblem").is_none());
+}
+
+#[test]
+fn an_omitted_section_is_named_not_silently_empty() {
+    let mut r = sample();
+    r.notes = vec![kopiur_ops::status::forbidden_section_note("maintenances")];
+    let out = render(&r, now());
+    assert!(out.contains("NOT SHOWN:"), "{out}");
+    assert!(out.contains("may not list maintenances"), "{out}");
+    assert!(!render(&sample(), now()).contains("NOT SHOWN"));
 }

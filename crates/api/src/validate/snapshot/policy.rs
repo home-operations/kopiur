@@ -87,6 +87,14 @@ pub fn validate_backup_config(spec: &SnapshotPolicySpec) -> Vec<ValidationError>
     if let Some(h) = &spec.hooks {
         errs.extend(validate_policy_hooks(h));
     }
+    if let Some(r) = &spec.readiness {
+        errs.extend(validate_failure_threshold(r.failure_threshold));
+    }
+    if let Some(token) = spec.trigger.as_ref().and_then(|t| t.manual.as_deref())
+        && let Err(e) = validate_trigger_token(token)
+    {
+        errs.push(e);
+    }
     errs
 }
 

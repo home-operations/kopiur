@@ -13,9 +13,11 @@ use kopiur_api::common::ScheduleDefaults;
 use kube::{Api, ResourceExt};
 
 use super::{
-    due_mode, maintenance_job_name, manual_job_name, manual_run_request,
-    patch_condition_if_changed, patch_manual_run, record_handled_slot,
+    due_mode, fold_completed_jobs, fold_job_outcome, maintenance_job_name, manual_job_name,
+    manual_run_request, mover_mode, owned_or_logged, patch_condition_if_changed, patch_manual_run,
+    record_handled_slot,
 };
+use kopiur_api::common::RunVerdict;
 
 /// **Pure.** What holds a maintenance run behind its repository's
 /// availability (G7, #413, #689): `None` = proceed; `Some((reason, message))`
@@ -76,13 +78,17 @@ pub(super) async fn held_behind_repository(
 /// (suspended or not maintainable): record the outcome of any Job that was
 /// launched before the hold and has since settled, and launch nothing.
 ///
+/// - Every terminal mover Job not yet folded ⇒ its #871 outcome, exactly once
+///   ([`fold_completed_jobs`], the same fold the unheld path runs; `Ready` is
+///   left alone — the hold keeps precedence).
 /// - The due cron slot's Job `Succeeded` ⇒ `status.<mode>.lastHandledAt`, the
 ///   same durable marker the unheld path writes ([`record_handled_slot`]). A
 ///   Job that yielded the lease advances no `lastRunAt`, so without this the
 ///   slot re-fires after the unsuspend once the Job's TTL has reaped it.
 /// - The in-flight manual run's Job is terminal ⇒ answer `status.manualRun`
-///   `Succeeded`/`Failed`. Left `Running`, a TTL reap during a long hold makes
-///   the resumed reconcile report `ManualRunOutcomeLost` for a run that ran.
+///   `Succeeded`/`Failed` and fold it into its mode's #871 outcome. Left
+///   `Running`, a TTL reap during a long hold makes the resumed reconcile
+///   report `ManualRunOutcomeLost` for a run that ran.
 ///
 /// A FAILED cron Job is deliberately not acted on here: the unheld path's
 /// response is a bounded re-spawn, which a hold must not do.
@@ -94,11 +100,13 @@ pub(super) async fn observe_settled_runs(
     repo_defaults: Option<&ScheduleDefaults>,
     now: DateTime<Utc>,
 ) -> Result<()> {
+    fold_completed_jobs(api, job_api, name, maint).await?;
     if let Some((mode, slot)) = due_mode(maint, now, repo_defaults)
         && let Some(job) = job_api
             .get_opt(&maintenance_job_name(name, mode, slot))
             .await?
         && job_terminal_state(&job) == Some(true)
+        && owned_or_logged(&job, maint)
     {
         record_handled_slot(api, name, maint, mode, slot, now).await?;
     }
@@ -134,11 +142,19 @@ pub(super) async fn observe_settled_runs(
     else {
         return Ok(());
     };
-    let phase = match job_terminal_state(&job) {
-        Some(true) => kopiur_api::ManualRunPhase::Succeeded,
-        Some(false) => kopiur_api::ManualRunPhase::Failed,
+    // A deleted namesake's Job with the same name answers nothing for us.
+    if !owned_or_logged(&job, maint) {
+        return Ok(());
+    }
+    let (phase, verdict) = match job_terminal_state(&job) {
+        Some(true) => (kopiur_api::ManualRunPhase::Succeeded, RunVerdict::Succeeded),
+        Some(false) => (kopiur_api::ManualRunPhase::Failed, RunVerdict::Failed),
         None => return Ok(()),
     };
+    // #871: fold the run into its mode's outcome (exactly once, Job-stamped —
+    // normally already done by `fold_completed_jobs` above, so a no-op); Ready
+    // is left alone — the hold keeps precedence.
+    fold_job_outcome(api, job_api, name, maint, mover_mode(mode), &job, verdict).await?;
     patch_manual_run(
         api,
         name,

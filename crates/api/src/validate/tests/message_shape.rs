@@ -15,6 +15,7 @@ fn every_numeric_bound_message_is_well_formed() {
         NumericBound::RatePerSecond,
         NumericBound::Megabytes,
         NumericBound::Seconds,
+        NumericBound::FailureThreshold,
     ] {
         let e = require_min("Test spec.field", 0, bound).expect("0 is below the minimum");
         assert_eq!(

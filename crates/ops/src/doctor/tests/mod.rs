@@ -215,6 +215,7 @@ fn work(snapshots: Vec<Snapshot>, restores: Vec<Restore>) -> Work {
         restores,
         schedules: Vec::new(),
         policies: Vec::new(),
+        maintenances: Vec::new(),
         degraded: Vec::new(),
     }
 }
@@ -326,4 +327,6 @@ mod permissions;
 mod policies_and_repositories;
 mod recent_failures;
 mod replications;
+mod run_outcomes;
 mod stuck_work;
+mod work_kinds;

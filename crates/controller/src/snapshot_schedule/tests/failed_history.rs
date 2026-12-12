@@ -57,11 +57,11 @@ fn failed_snapshots_to_prune_keeps_newest_and_skips_non_failed() {
     let all = vec![a, b, c, ok, term, with_artifact];
     // Keep the newest (c); prune the two older artifact-less failures; the
     // artifact-bearing "kept" is excluded entirely.
-    let mut prune = failed_snapshots_to_prune(&all, 1);
+    let mut prune = failed_snapshots_to_prune(&all, 1, |_| true);
     prune.sort();
     assert_eq!(prune, vec!["a".to_string(), "b".to_string()]);
     // 0 → prune every artifact-less, non-terminating failure (NOT "kept").
-    let mut prune0 = failed_snapshots_to_prune(&all, 0);
+    let mut prune0 = failed_snapshots_to_prune(&all, 0, |_| true);
     prune0.sort();
     assert_eq!(
         prune0,
@@ -72,7 +72,7 @@ fn failed_snapshots_to_prune_keeps_newest_and_skips_non_failed() {
         "a Failed snapshot owning a kopia snapshot must never be pruned"
     );
     // Limit ≥ count → no-op.
-    assert!(failed_snapshots_to_prune(&all, 10).is_empty());
+    assert!(failed_snapshots_to_prune(&all, 10, |_| true).is_empty());
 }
 
 /// One SCHEDULE_LABEL population per reconcile (#382 M1): the same slice
@@ -124,7 +124,7 @@ fn one_children_slice_serves_gate_and_prune_coherently() {
     );
     assert!(runs.unreadable.is_none());
 
-    let prune = failed_snapshots_to_prune(&slice, 1);
+    let prune = failed_snapshots_to_prune(&slice, 1, |_| true);
     assert_eq!(
         prune,
         vec!["fail-old".to_string()],
@@ -182,7 +182,7 @@ fn failed_snapshots_to_prune_buckets_per_repository_pin() {
         snap("b3", Some("repo-b"), "2026-01-02T03:00:00Z"),
         snap("b4", Some("repo-b"), "2026-01-02T04:00:00Z"),
     ];
-    let mut prune = failed_snapshots_to_prune(&all, 1);
+    let mut prune = failed_snapshots_to_prune(&all, 1, |_| true);
     prune.sort();
     // Each repo keeps ITS newest: a2 and b4 survive. Under the old flat
     // bound, limit 1 would have kept only b4 — repo B's outage flood
@@ -195,7 +195,7 @@ fn failed_snapshots_to_prune_buckets_per_repository_pin() {
         snap("u2", None, "2026-01-01T02:00:00Z"),
         snap("b1", Some("repo-b"), "2026-01-02T01:00:00Z"),
     ];
-    assert_eq!(failed_snapshots_to_prune(&mixed, 1), vec!["u1"]);
+    assert_eq!(failed_snapshots_to_prune(&mixed, 1, |_| true), vec!["u1"]);
 }
 
 fn labeled_child(ns: &str, name: &str, schedule: &str) -> Snapshot {
@@ -277,7 +277,7 @@ async fn prune_failed_history_live_verifies_before_deleting() {
         labeled_child("team-a", "fail-2", "nightly"),
     ];
 
-    prune_failed_history(&api, "nightly", &children, Some(0))
+    prune_failed_history(&api, "nightly", &children, Some(0), |_| true)
         .await
         .unwrap();
     let requests = log.lock().unwrap().clone();

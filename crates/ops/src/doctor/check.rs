@@ -7,7 +7,7 @@ use super::ObjectFinding;
 use crate::ctx::Scope;
 
 /// Every check doctor performs. Closed enum: adding a check forces the runner
-/// and the renderer to handle it. Ten checks, run in this order.
+/// and the renderer to handle it. Eleven checks, run in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub enum DoctorCheck {
     /// All 9 kopiur CRDs are installed and serve `v1alpha1`.
@@ -34,6 +34,10 @@ pub enum DoctorCheck {
     /// No Snapshot/Restore failed within `--failure-lookback` (older retained
     /// failures warn instead).
     RecentFailures,
+    /// The latest completed run of every SnapshotSchedule, SnapshotPolicy and
+    /// Maintenance succeeded (`LastRunSucceeded` is not `False`), and no
+    /// policy's in-force manual trigger `Failed`.
+    RunOutcomes,
     /// No recent Warning events on kopiur objects.
     RecentWarnings,
 }
@@ -48,7 +52,7 @@ impl DoctorCheck {
     /// array and the match agree. Callers that need to name "all the checks" —
     /// the run selector's refusal, the wire scope table — read this rather than
     /// writing the list out again.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::CrdsInstalled,
         Self::ControllerRunning,
         Self::WebhookRunning,
@@ -58,6 +62,7 @@ impl DoctorCheck {
         Self::SnapshotReplications,
         Self::NoStuckWork,
         Self::RecentFailures,
+        Self::RunOutcomes,
         Self::RecentWarnings,
     ];
 
@@ -73,6 +78,7 @@ impl DoctorCheck {
             Self::SnapshotReplications => "snapshot replications healthy",
             Self::NoStuckWork => "no blocked or stuck work",
             Self::RecentFailures => "no recent failed snapshots/restores",
+            Self::RunOutcomes => "latest runs succeeded",
             Self::RecentWarnings => "recent warning events",
         }
     }

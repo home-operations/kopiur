@@ -95,21 +95,49 @@ impl Migration {
         };
 
         let translation = translate_source(&mover, &name, &ns, &spec, &repo_ref)?;
-        group_push(
-            &mut self.groups,
-            &name,
-            mover_kind,
-            translation.objects.iter().cloned(),
-        );
-        self.policies_by_secret
-            .entry((mover_kind, ns.clone(), secret_name))
-            .or_default()
-            .push(name.clone());
-        self.translated.push(Translated {
-            source: format!("replicationsource/{name}"),
+        // Held until every source is translated: `finish_sources` may merge a
+        // scheduled + manual pair on one PVC into one policy (#871).
+        self.pending_sources.push(translate::SourceUnit {
+            name,
+            namespace: ns,
+            key: (mover_kind, secret_name),
             translation,
         });
         Ok(())
+    }
+
+    /// After every [`Self::add_source`]: merge VolSync's scheduled + manual
+    /// ReplicationSource pairs per PVC ([`translate::merge_manual_companions`]),
+    /// then group the objects per source and record each emitted policy for
+    /// destination pairing. A merged-away manual source keeps its accounting
+    /// (where its token went) but contributes no objects and no policy.
+    pub(super) fn finish_sources(&mut self) {
+        let mut units = std::mem::take(&mut self.pending_sources);
+        translate::merge_manual_companions(&mut units);
+        for unit in units {
+            let translate::SourceUnit {
+                name,
+                namespace,
+                key: (mover_kind, secret_name),
+                translation,
+            } = unit;
+            if !translation.objects.is_empty() {
+                group_push(
+                    &mut self.groups,
+                    &name,
+                    mover_kind,
+                    translation.objects.iter().cloned(),
+                );
+                self.policies_by_secret
+                    .entry((mover_kind, namespace, secret_name))
+                    .or_default()
+                    .push(name.clone());
+            }
+            self.translated.push(Translated {
+                source: format!("replicationsource/{name}"),
+                translation,
+            });
+        }
     }
 
     /// The Repository a source's policy points at under `--resolve-secrets`:

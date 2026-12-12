@@ -198,6 +198,8 @@ fn the_other_run_hold_is_set_and_cleared_from_the_same_fact() {
         None,
         Some(ScheduleHold::OtherRun("pg-manual-1")),
         None,
+        &no_runs(),
+        Default::default(),
     );
     let c = find(&held);
     assert_eq!(c["status"], "True");
@@ -208,6 +210,7 @@ fn the_other_run_hold_is_set_and_cleared_from_the_same_fact() {
         "Waiting for Snapshot apps/pg-manual-1 (a manual or other run of this policy) \
              to finish."
     );
-    let (clear, _) = schedule_ready_status(&schedule, None, None, None);
+    let (clear, _) =
+        schedule_ready_status(&schedule, None, None, None, &no_runs(), Default::default());
     assert_eq!(find(&clear)["status"], "False");
 }

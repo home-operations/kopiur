@@ -19,19 +19,25 @@
 //! status writes so the reconcile does not hot-loop on its own status (G6).
 
 mod conditions;
+mod foreign;
 mod hold;
 mod job;
 mod manual;
+mod outcome;
 mod reconcile;
 mod schedule;
+mod settle;
 mod tenancy;
 
 use conditions::*;
+use foreign::*;
 use hold::*;
 pub(crate) use job::*;
 pub use manual::*;
+use outcome::*;
 pub use reconcile::*;
 use schedule::*;
+use settle::*;
 use tenancy::*;
 
 #[cfg(test)]

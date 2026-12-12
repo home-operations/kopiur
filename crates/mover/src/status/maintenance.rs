@@ -190,8 +190,10 @@ fn maintenance_failure_body(class: kopiur_kopia::KopiaErrorClass, step: &str) ->
     })
 }
 
-/// A single `LeaseOwned` condition. The codebase uses a single-element
-/// `conditions` array (last-writer-wins for the salient state) for `Maintenance`.
+/// A single `LeaseOwned` condition. The body carries it as a one-element
+/// `conditions` array, but the reporter never sends that array verbatim: it is
+/// upserted into the LIVE conditions (`patch_raw` → `conditions_merge`), so the
+/// controller's `Ready`/`Reconciling`/`Stalled`/`LastRunSucceeded` survive (#871).
 pub fn lease_condition_body(
     status: &str,
     reason: &str,

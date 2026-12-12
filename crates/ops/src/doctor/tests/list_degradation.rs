@@ -31,7 +31,7 @@ fn an_undecodable_list_fails_instead_of_degrading_to_warn() {
 /// What `work_checks` does with a verdict: fold the degradations, then
 /// apply the Pass + denial rule.
 fn merged(base: Outcome, w: &Work) -> CheckResult {
-    let (outcome, denied) = merge_degradation(base, &w.degraded);
+    let (outcome, denied) = merge_degradation(base, &w.degraded_for(DoctorCheck::NoStuckWork));
     CheckResult::with_denials(DoctorCheck::NoStuckWork, outcome, Vec::new(), denied)
 }
 
@@ -44,7 +44,8 @@ fn one_unlistable_kind_does_not_hide_a_blocked_object_in_another() {
         vec![snap_at("Pending", 1, vec![mover_blocked_condition()])],
         vec![],
     );
-    w.degraded.push(forbidden("snapshotschedules"));
+    w.degraded
+        .push((WorkKind::Schedules, forbidden("snapshotschedules")));
     let result = merged(
         check_stuck(&w, std::time::Duration::from_secs(3600), now()),
         &w,
@@ -69,7 +70,8 @@ fn one_unlistable_kind_does_not_hide_a_blocked_object_in_another() {
 #[test]
 fn a_refused_listing_with_no_findings_is_not_permitted() {
     let mut w = work(vec![snap_at("Pending", 1, vec![])], vec![]);
-    w.degraded.push(forbidden("snapshotschedules"));
+    w.degraded
+        .push((WorkKind::Schedules, forbidden("snapshotschedules")));
     let result = merged(
         check_stuck(&w, std::time::Duration::from_secs(3600), now()),
         &w,
@@ -86,13 +88,17 @@ fn a_refused_listing_with_no_findings_is_not_permitted() {
 #[test]
 fn an_unreachable_listing_with_no_findings_still_warns() {
     let mut w = work(vec![], vec![]);
-    w.degraded.push(degraded_for(
-        "list",
-        "restores",
-        None,
-        &api_error(500, "InternalError", "etcd timeout"),
+    w.degraded.push((
+        WorkKind::Restores,
+        degraded_for(
+            "list",
+            "restores",
+            None,
+            &api_error(500, "InternalError", "etcd timeout"),
+        ),
     ));
-    w.degraded.push(forbidden("snapshotschedules"));
+    w.degraded
+        .push((WorkKind::Schedules, forbidden("snapshotschedules")));
     let result = merged(
         check_stuck(&w, std::time::Duration::from_secs(3600), now()),
         &w,
@@ -107,13 +113,15 @@ fn an_unreachable_listing_with_no_findings_still_warns() {
     );
 }
 
-/// The same rule end to end through `work_checks`, for both work checks.
+/// The same rule end to end through `work_checks`, for all three work checks
+/// (each reads SnapshotSchedules).
 #[test]
 fn work_checks_report_a_refused_listing_as_not_permitted() {
     let mut w = work(vec![], vec![]);
-    w.degraded.push(forbidden("snapshotschedules"));
+    w.degraded
+        .push((WorkKind::Schedules, forbidden("snapshotschedules")));
     let rows = work_checks(&w, &params_for(None), now());
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 3);
     for row in rows {
         assert_eq!(row.outcome.severity(), Severity::NotPermitted, "{row:?}");
         assert_eq!(
@@ -140,12 +148,15 @@ fn credentials_follow_an_unlistable_repository_kind() {
 fn an_undecodable_kind_escalates_a_clean_check_to_fail() {
     // A kind nobody could decode is not a kind anybody verified.
     let mut w = work(vec![], vec![]);
-    w.degraded.push(degraded_for(
-        "list",
-        "snapshots",
-        None,
-        &kube::Error::SerdeError(
-            serde_json::from_str::<SnapshotPhase>("not-json").expect_err("decode error"),
+    w.degraded.push((
+        WorkKind::Snapshots,
+        degraded_for(
+            "list",
+            "snapshots",
+            None,
+            &kube::Error::SerdeError(
+                serde_json::from_str::<SnapshotPhase>("not-json").expect_err("decode error"),
+            ),
         ),
     ));
     let result = merged(

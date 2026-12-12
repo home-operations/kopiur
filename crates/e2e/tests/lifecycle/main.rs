@@ -44,6 +44,7 @@ mod maintenance;
 mod metrics;
 mod mover_permissions;
 mod repository_server;
+mod run_outcome;
 mod schedule;
 mod schedule_policy_selector;
 mod security_context;

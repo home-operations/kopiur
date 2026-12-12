@@ -1,6 +1,8 @@
 //! `{ "status": ... }` merge bodies and `Ready` messages for repository and
 //! snapshot replication terminal PATCHes, plus the per-run counters they report.
-//! Pure.
+//! Pure. Each body's one-element `conditions` array is upserted into the target's
+//! LIVE conditions by the reporter (`patch_raw` → `conditions_merge`), never sent
+//! as a replacement array (#871).
 
 use serde::{Deserialize, Serialize};
 

@@ -12,4 +12,5 @@ mod pinned_identities;
 mod spec_roundtrip;
 mod staging_copy;
 mod status_wire;
+mod trigger;
 mod verification_preflight;

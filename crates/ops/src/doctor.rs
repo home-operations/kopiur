@@ -1,7 +1,7 @@
 //! Health diagnosis: the checks behind `kubectl kopiur doctor` — CRDs,
 //! operator and webhook health (including a live admission probe), repository
-//! readiness, credential Secrets, blocked/stuck work, recent failures, and
-//! recent warnings. Every check lands in a closed enum and produces Pass /
+//! readiness, credential Secrets, blocked/stuck work, recent failures, the
+//! latest run outcomes, and recent warnings. Every check lands in a closed enum and produces Pass /
 //! Warn / NotPermitted / Fail{what, why, fix}; [`DoctorReport::exit_code`] is 1
 //! iff anything failed. A check the caller may not run is
 //! [`Outcome::NotPermitted`], carrying each refused request as a typed
@@ -33,6 +33,7 @@ mod installation;
 mod replications;
 mod report;
 mod repos;
+mod run_outcomes;
 mod stuck;
 mod warnings;
 mod work;
@@ -47,6 +48,7 @@ pub use installation::*;
 pub use replications::*;
 pub use report::*;
 pub use repos::*;
+pub use run_outcomes::*;
 pub use stuck::*;
 use warnings::*;
 pub use work::*;
@@ -73,7 +75,7 @@ pub struct DoctorParams {
     /// CLI passes — searches every namespace by the chart's component labels.
     pub operator_namespace: Option<String>,
     /// Run only these checks. `None` — what `kubectl kopiur doctor` passes —
-    /// runs all ten, exactly as before this field existed.
+    /// runs all eleven, exactly as before this field existed.
     ///
     /// This is a **cost** control, not a display filter: [`run_all`] skips the
     /// work an unasked-for check would have done, and the listings a group of
@@ -99,10 +101,14 @@ pub const REPO_BACKED_CHECKS: [DoctorCheck; 3] = [
     DoctorCheck::SnapshotReplications,
 ];
 
-/// The checks [`list_work`] feeds. If neither is asked for, the four work
-/// listings are skipped entirely.
-pub const WORK_BACKED_CHECKS: [DoctorCheck; 2] =
-    [DoctorCheck::NoStuckWork, DoctorCheck::RecentFailures];
+/// The checks [`list_work`] feeds. If none is asked for, the work listings
+/// are skipped entirely; otherwise only the kinds the selected checks read are
+/// listed ([`work_kinds_for`]).
+pub const WORK_BACKED_CHECKS: [DoctorCheck; 3] = [
+    DoctorCheck::NoStuckWork,
+    DoctorCheck::RecentFailures,
+    DoctorCheck::RunOutcomes,
+];
 
 impl DoctorParams {
     /// **Pure.** Whether `check` is part of this run. An absent selector means
@@ -230,7 +236,7 @@ fn credentials_without_repos(unlistable: &Outcome) -> Outcome {
     }
 }
 
-/// The two work-scoped checks off one listing pass. A kind that could not be
+/// The three work-scoped checks off one listing pass. A kind that could not be
 /// listed degrades ONLY itself: whatever listed is still examined, and the
 /// unreadable kind is named next to the verdict.
 async fn run_work_checks(
@@ -242,11 +248,11 @@ async fn run_work_checks(
     if !params.wants_any(&WORK_BACKED_CHECKS) {
         return;
     }
-    let work = list_work(ctx).await;
+    let work = list_work(ctx, &work_kinds_for(params)).await;
     out.extend(work_checks(&work, params, now));
 }
 
-/// **Pure.** The two work-scoped checks over an already-listed [`Work`], in
+/// **Pure.** The three work-scoped checks over an already-listed [`Work`], in
 /// report order, for the ones `params` asks for.
 ///
 /// Split out of the runner so a caller holding fixture objects gets exactly the
@@ -256,7 +262,8 @@ pub fn work_checks(work: &Work, params: &DoctorParams, now: DateTime<Utc>) -> Ve
     let mut out = Vec::new();
     if params.wants(DoctorCheck::NoStuckWork) {
         let (outcome, objects) = stuck(work, params.stuck_threshold, now);
-        let (outcome, denied) = merge_degradation(outcome, &work.degraded);
+        let degraded = work.degraded_for(DoctorCheck::NoStuckWork);
+        let (outcome, denied) = merge_degradation(outcome, &degraded);
         out.push(CheckResult::with_denials(
             DoctorCheck::NoStuckWork,
             outcome,
@@ -266,9 +273,22 @@ pub fn work_checks(work: &Work, params: &DoctorParams, now: DateTime<Utc>) -> Ve
     }
     if params.wants(DoctorCheck::RecentFailures) {
         let (outcome, objects) = recent_failures(work, params.failure_lookback, now);
-        let (outcome, denied) = merge_degradation(outcome, &work.degraded);
+        let degraded = work.degraded_for(DoctorCheck::RecentFailures);
+        let (outcome, denied) = merge_degradation(outcome, &degraded);
         out.push(CheckResult::with_denials(
             DoctorCheck::RecentFailures,
+            outcome,
+            objects,
+            denied,
+        ));
+    }
+    if params.wants(DoctorCheck::RunOutcomes) {
+        let (outcome, objects) = run_outcomes(work);
+        // Only the kinds this check reads: schedules, policies, maintenances.
+        let degraded = work.degraded_for(DoctorCheck::RunOutcomes);
+        let (outcome, denied) = merge_degradation(outcome, &degraded);
+        out.push(CheckResult::with_denials(
+            DoctorCheck::RunOutcomes,
             outcome,
             objects,
             denied,
@@ -282,7 +302,7 @@ pub fn work_checks(work: &Work, params: &DoctorParams, now: DateTime<Utc>) -> Ve
 /// unreachable one a `Warn`/`Fail` row, rather than aborting the run, so a
 /// partial report is still a report.
 ///
-/// With [`DoctorParams::checks`] absent — the CLI's case — this runs all ten,
+/// With [`DoctorParams::checks`] absent — the CLI's case — this runs all eleven,
 /// unchanged. With a subset, the checks outside it produce no row **and do no
 /// work**: the shared listings each group depends on are skipped along with the
 /// group. See [`DoctorParams::checks`] for why a caller would want that.

@@ -14,7 +14,12 @@ use kopiur_kopia::MaintenanceMode;
 use kube::runtime::controller::Action;
 use kube::{Api, ResourceExt};
 
-use super::{has_active_maintenance_job, patch_condition_if_changed, spawn_maintenance_job};
+use super::{
+    apply_run_outcome, fold_job_outcome, has_active_maintenance_job, owned_by_maintenance,
+    patch_condition_if_changed, refresh_ready_after_outcome, report_foreign_job,
+    spawn_maintenance_job,
+};
+use kopiur_api::common::RunVerdict;
 
 /// What the run-now annotations ask for, when there is an UNHANDLED request:
 /// the pinned request timestamp + the run kind. Pure (ADR §5.2).
@@ -77,11 +82,70 @@ pub fn manual_run_request(
 }
 
 /// Map the api-level manual mode onto the mover's maintenance mode. Exhaustive.
-fn mover_mode(mode: kopiur_api::ManualRunMode) -> MaintenanceMode {
+pub(super) fn mover_mode(mode: kopiur_api::ManualRunMode) -> MaintenanceMode {
     match mode {
         kopiur_api::ManualRunMode::Quick => MaintenanceMode::Quick,
         kopiur_api::ManualRunMode::Full => MaintenanceMode::Full,
     }
+}
+
+/// The `status.manualRun` for a run that reached a terminal `phase` now.
+fn terminal_manual_run(
+    requested_at: String,
+    mode: kopiur_api::ManualRunMode,
+    phase: kopiur_api::ManualRunPhase,
+) -> kopiur_api::ManualRunStatus {
+    kopiur_api::ManualRunStatus {
+        requested_at: Some(requested_at),
+        mode: Some(mode),
+        phase: Some(phase),
+        completed_at: Some(Utc::now().to_rfc3339()),
+    }
+}
+
+/// Answer a manual run whose Job reached a terminal state: fold its #871
+/// outcome into its mode FIRST (stamping the Job), THEN answer
+/// `status.manualRun`, then refresh `Ready`/`LastRunSucceeded`.
+///
+/// The order is load-bearing: once `status.manualRun` answers the request,
+/// [`manual_run_request`] dedupes it and no later reconcile revisits this
+/// Job. Answering first meant a transient failure of the fold's status patch
+/// lost the outcome forever (a failed run's streak never counted, a success
+/// never cleared a prior failure). Folding first leaves the request
+/// un-answered on failure, so it is retried; the Job stamp keeps that retry
+/// exactly-once.
+pub(super) async fn settle_manual_job(
+    api: &Api<Maintenance>,
+    job_api: &Api<Job>,
+    name: &str,
+    maint: &Maintenance,
+    job: &Job,
+    done: kopiur_api::ManualRunStatus,
+) -> Result<()> {
+    let (Some(mode), Some(phase)) = (done.mode, done.phase.as_ref()) else {
+        return Err(Error::Invariant(
+            "a terminal manualRun always carries its mode and phase".into(),
+        ));
+    };
+    let verdict = match phase {
+        kopiur_api::ManualRunPhase::Succeeded => RunVerdict::Succeeded,
+        kopiur_api::ManualRunPhase::Failed => RunVerdict::Failed,
+        kopiur_api::ManualRunPhase::Running | kopiur_api::ManualRunPhase::Unknown(_) => {
+            return Err(Error::Invariant(
+                "settle_manual_job called with a non-terminal manualRun phase".into(),
+            ));
+        }
+    };
+    let mode = mover_mode(mode);
+    let folded = fold_job_outcome(api, job_api, name, maint, mode, job, verdict).await?;
+    patch_manual_run(api, name, done.clone()).await?;
+    refresh_ready_after_outcome(api, name, maint, |st| {
+        if let Some(next) = &folded {
+            apply_run_outcome(st, mode, next);
+        }
+        st.manual_run = Some(done);
+    })
+    .await
 }
 
 /// Patch `status.manualRun` from the TYPED struct (never hand-written field
@@ -134,61 +198,27 @@ pub(super) async fn handle_manual_run(
                 && m.phase.as_ref() == Some(&kopiur_api::ManualRunPhase::Running)
         });
     match job_api.get_opt(&job_name).await? {
-        Some(job) => match job_terminal_state(&job) {
-            Some(true) => {
-                patch_manual_run(
-                    api,
-                    name,
-                    kopiur_api::ManualRunStatus {
-                        requested_at: Some(annotation_value),
-                        mode: Some(mode),
-                        phase: Some(kopiur_api::ManualRunPhase::Succeeded),
-                        completed_at: Some(Utc::now().to_rfc3339()),
-                    },
-                )
-                .await?;
-                Ok(None)
-            }
-            Some(false) => {
-                patch_manual_run(
-                    api,
-                    name,
-                    kopiur_api::ManualRunStatus {
-                        requested_at: Some(annotation_value),
-                        mode: Some(mode),
-                        phase: Some(kopiur_api::ManualRunPhase::Failed),
-                        completed_at: Some(Utc::now().to_rfc3339()),
-                    },
-                )
-                .await?;
-                patch_condition_if_changed(
-                    api,
-                    name,
-                    maint,
-                    "False",
-                    "MaintenanceFailed",
-                    "manual maintenance Job failed; see the Job/pod logs",
-                )
-                .await?;
-                io::nudge_repository_reverify(ctx, &maint.spec.repository, namespace, name).await;
-                Ok(None)
-            }
-            None => Ok(Some(Action::requeue(REQUEUE_RUNNING))),
-        },
+        Some(job) => {
+            let run = ManualJobRun {
+                ctx,
+                api,
+                job_api,
+                namespace,
+                name,
+                maint,
+            };
+            observe_manual_job(&run, &job, &job_name, annotation_value, mode).await
+        }
         None if already_running => {
             // The Job was TTL-reaped before its terminal state was observed:
             // be honest rather than silently re-running side-effectful work.
-            patch_manual_run(
-                api,
-                name,
-                kopiur_api::ManualRunStatus {
-                    requested_at: Some(annotation_value),
-                    mode: Some(mode),
-                    phase: Some(kopiur_api::ManualRunPhase::Failed),
-                    completed_at: Some(Utc::now().to_rfc3339()),
-                },
-            )
-            .await?;
+            let done =
+                terminal_manual_run(annotation_value, mode, kopiur_api::ManualRunPhase::Failed);
+            patch_manual_run(api, name, done.clone()).await?;
+            // #871: the outcome is unknown, so the per-mode streak is left
+            // alone; the Failed manualRun still fails `LastRunSucceeded` until a
+            // later run of this mode succeeds (`maintenance_run_health`).
+            refresh_ready_after_outcome(api, name, maint, |st| st.manual_run = Some(done)).await?;
             patch_condition_if_changed(
                 api,
                 name,
@@ -231,6 +261,69 @@ pub(super) async fn handle_manual_run(
             tracing::info!(maint = %name, ?mode, requested = %requested.to_rfc3339(), "spawned manual maintenance Job");
             Ok(Some(Action::requeue(REQUEUE_RUNNING)))
         }
+    }
+}
+
+/// Everything the manual-run Job-observation arm needs from the reconcile pass.
+pub(super) struct ManualJobRun<'a> {
+    pub(super) ctx: &'a Context,
+    pub(super) api: &'a Api<Maintenance>,
+    pub(super) job_api: &'a Api<Job>,
+    pub(super) namespace: &'a str,
+    pub(super) name: &'a str,
+    pub(super) maint: &'a Maintenance,
+}
+
+/// The manual request's Job exists: answer it from its terminal state, keep
+/// waiting while it runs — or, when this Maintenance does not own it (a
+/// deleted namesake's Job under the same name), surface the block and wait
+/// without answering the request from it.
+pub(super) async fn observe_manual_job(
+    run: &ManualJobRun<'_>,
+    job: &Job,
+    job_name: &str,
+    annotation_value: String,
+    mode: kopiur_api::ManualRunMode,
+) -> Result<Option<Action>> {
+    let ManualJobRun {
+        ctx,
+        api,
+        job_api,
+        namespace,
+        name,
+        maint,
+    } = *run;
+    if !owned_by_maintenance(job, maint) {
+        report_foreign_job(ctx, api, maint, job_name, "manual run request").await?;
+        return Ok(Some(Action::requeue(REQUEUE_RUNNING)));
+    }
+    match job_terminal_state(job) {
+        Some(true) => {
+            let done = terminal_manual_run(
+                annotation_value,
+                mode,
+                kopiur_api::ManualRunPhase::Succeeded,
+            );
+            settle_manual_job(api, job_api, name, maint, job, done).await?;
+            Ok(None)
+        }
+        Some(false) => {
+            let done =
+                terminal_manual_run(annotation_value, mode, kopiur_api::ManualRunPhase::Failed);
+            settle_manual_job(api, job_api, name, maint, job, done).await?;
+            patch_condition_if_changed(
+                api,
+                name,
+                maint,
+                "False",
+                "MaintenanceFailed",
+                "manual maintenance Job failed; see the Job/pod logs",
+            )
+            .await?;
+            io::nudge_repository_reverify(ctx, &maint.spec.repository, namespace, name).await;
+            Ok(None)
+        }
+        None => Ok(Some(Action::requeue(REQUEUE_RUNNING))),
     }
 }
 

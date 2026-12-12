@@ -17,7 +17,7 @@ use chrono::{DateTime, Utc};
 use kopiur_api::{Restore, Snapshot};
 use kopiur_ops::doctor::{
     CheckResult, ConnectEvidence, CredentialRow, Denial, DoctorCheck, DoctorParams, DoctorReport,
-    Outcome, SecretProbe, Severity, Work, classify_admission_probe, credentials_outcome,
+    Outcome, SecretProbe, Severity, Work, WorkKind, classify_admission_probe, credentials_outcome,
     doctor_scope, work_checks,
 };
 use kopiur_ops::{OpsCtx, Scope};
@@ -143,6 +143,7 @@ fn one_fixture_report_reads_the_same_on_both_surfaces() {
         restores: Vec::<Restore>::new(),
         schedules: Vec::new(),
         policies: Vec::new(),
+        maintenances: vec![],
         degraded: Vec::new(),
     };
     let mut checks: Vec<CheckResult> = [
@@ -186,6 +187,7 @@ fn one_fixture_report_reads_the_same_on_both_surfaces() {
         vec![
             ("no-stuck-work".to_string(), Severity::Pass),
             ("recent-failures".to_string(), Severity::Warn),
+            ("run-outcomes".to_string(), Severity::Pass),
         ]
     );
     assert_parity(&report);
@@ -281,11 +283,11 @@ fn console_user_report() -> DoctorReport {
         restores: Vec::<Restore>::new(),
         schedules: Vec::new(),
         policies: Vec::new(),
-        degraded: vec![Outcome::NotPermitted(vec![Denial::new(
-            "list",
-            "snapshotschedules",
-            None,
-        )])],
+        maintenances: vec![],
+        degraded: vec![(
+            WorkKind::Schedules,
+            Outcome::NotPermitted(vec![Denial::new("list", "snapshotschedules", None)]),
+        )],
     };
     let mut checks = vec![
         pass(DoctorCheck::CrdsInstalled),
@@ -324,6 +326,7 @@ fn the_console_users_report_reads_the_same_on_both_surfaces() {
             ("snapshot-replications".to_string(), Severity::Pass),
             ("no-stuck-work".to_string(), Severity::Fail),
             ("recent-failures".to_string(), Severity::NotPermitted),
+            ("run-outcomes".to_string(), Severity::NotPermitted),
             ("recent-warnings".to_string(), Severity::Pass),
         ]
     );
@@ -351,7 +354,7 @@ fn the_console_users_report_reads_the_same_on_both_surfaces() {
         "{cli}"
     );
     assert!(
-        cli.contains("10 check(s): 1 failed, 0 warning(s), 2 not permitted"),
+        cli.contains("11 check(s): 1 failed, 0 warning(s), 3 not permitted"),
         "{cli}"
     );
     for text in [&cli, &ui] {
@@ -424,4 +427,36 @@ async fn both_surfaces_scope_a_run_the_same_way() {
         assert_eq!(cli.scope, doctor_scope(explicit));
     }
     assert_eq!(doctor_scope(None), Scope::All);
+}
+
+/// #871: a failed latest run (a schedule's `LastRunSucceeded=False`) fails the
+/// run-outcomes check identically on both surfaces.
+#[test]
+fn a_run_outcomes_finding_reads_the_same_on_both_surfaces() {
+    let schedule: kopiur_api::SnapshotSchedule = serde_json::from_value(serde_json::json!({
+        "apiVersion": kopiur_api::consts::API_VERSION,
+        "kind": "SnapshotSchedule",
+        "metadata": { "name": "nightly", "namespace": "media" },
+        "spec": { "policyRef": { "name": "nightly" }, "schedule": { "cron": "0 2 * * *" } },
+        "status": { "conditions": [{
+            "type": kopiur_api::consts::LAST_RUN_SUCCEEDED_CONDITION, "status": "False",
+            "reason": "RunFailed", "message": "1 of 1 Snapshot(s) failed",
+            "lastTransitionTime": ago(30),
+        }] },
+    }))
+    .expect("schedule fixture");
+    let work = Work {
+        schedules: vec![schedule],
+        ..Work::default()
+    };
+    let report = DoctorReport {
+        checks: work_checks(&work, &params(), now()),
+    };
+    let run = report
+        .verdicts()
+        .into_iter()
+        .find(|(id, _)| id == "run-outcomes")
+        .expect("run-outcomes ran");
+    assert_eq!(run.1, Severity::Fail);
+    assert_parity(&report);
 }

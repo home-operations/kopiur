@@ -2267,12 +2267,14 @@ Externally tagged — set **exactly one** of: `repositories` · `repository`.
 | `kopiaArgs` | [object](#snapshotpolicy-speckopiaargs) | — | Per-command escape hatch for kopia flags Kopiur does not model yet, appended to the named command. Only flags kopia's table marks unmodeled or log-only are accepted; anything Kopiur models (use the field), owns or forbids is refused at admission with the reason and the field to use. |
 | `mover` | [object](#snapshotpolicy-specmover) | — | Per-recipe mover overrides (resources, cache, security context, placement). Placement (`nodeSelector`/`tolerations`/`affinity`) applies to this policy's backup movers AND its verification pods; under `execution.mode: Central` recipe `tolerations` are refused. |
 | `preflight` | [object](#snapshotpolicy-specpreflight) | — | Named CEL preconditions evaluated before each backup run; opt-in (absent ⇒ no preflight). A failing check holds the `Snapshot` in `Pending` (`PreflightFailed`) and, after `timeout`, fails it. |
+| `readiness` | [object](#snapshotpolicy-specreadiness) | — | Whether this policy's `Ready` condition also reflects how its runs turn out. Absent means `mode: Reconciled` (runs are reported on the `LastRunSucceeded` condition but never make the policy un-Ready). Set `mode: RunOutcome` when a GitOps health check should gate on this policy's backups actually succeeding. |
 | `repositories` | [][object](#snapshotpolicy-specrepositories) | —<br><sub>minItems 1; maxItems 8</sub> | Multi-repository fan-out: every listed `Repository`/`ClusterRepository` receives its own independent backup of each source — one `Snapshot` CR + one mover Job per (source, repository) pair, so the captures are separate kopia snapshots, not copies of one another. Identity resolves per-repo under that repository's `identityDefaults`. Mutually exclusive with `repository` (exactly one of the two is set) AND with `hooks`: with N concurrent children the first finisher would run the thaw hook while the other N-1 movers still read — use a single-repo policy plus a `SnapshotReplication` when hooks are needed for a second target. |
 | `repository` | [object](#snapshotpolicy-specrepository) | — | Discriminated reference to a `Repository` or `ClusterRepository`. Mutually exclusive with `repositories` (exactly one of the two is set). |
 | `retention` | [object](#snapshotpolicy-specretention) | — | GFS retention, enforced by the operator pruning `Snapshot` CRs. |
 | `sources` | [][object](#snapshotpolicy-specsources) | —<br><sub>maxItems 100</sub> | What to back up (at least one source; webhook-enforced). |
 | `staging` | [object](#snapshotpolicy-specstaging) | — | Staging knobs for `copyMethod: Snapshot`/`Clone` (e.g. how long to wait for the CSI capture to become ready before failing the backup). |
 | `suspend` | boolean | — | Pause this recipe declaratively (schedules and reconcile skip a suspended policy). |
+| `trigger` | [object](#snapshotpolicy-spectrigger) | — | GitOps manual trigger: setting `trigger.manual` to a new value runs the policy once, without a `SnapshotSchedule` or a CLI call. Absent by default (no trigger). Use it to take a backup as part of a GitOps change (e.g. before an upgrade) and wait on the result through the policy's conditions. |
 | `upload` | [object](#snapshotpolicy-specupload) | — | Upload parallelism (kopia's `--max-parallel-snapshots` / `--max-parallel-file-reads`). |
 | `verification` | [object](#snapshotpolicy-specverification) | — | First-class backup verification; opt-in (absent ⇒ no verification runs). |
 | `volumeSnapshotClassName` | string | — | `VolumeSnapshotClass` used when `copyMethod` snapshots/clones the source. Absent or empty both mean auto-select the default class for the source PVC's CSI driver, so a GitOps-templated value (Flux/Kustomize `${VAR}`) is safe when the variable is unset. |
@@ -2509,6 +2511,14 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | `name` | string | **required**<br><sub>minLength 1; maxLength 63</sub> | Stable identifier surfaced in the `Snapshot`'s status when this check blocks (e.g. `maintenance-fresh`). Unique within the policy. |
 | `message` | string | — | Optional human message surfaced alongside the check name when it blocks. |
 
+#### SnapshotPolicy `spec.readiness`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `countedRuns` | enum: All \| ScheduledAndTriggered | `All` | Which runs count toward the policy's verdict. Default `All`. Set `ScheduledAndTriggered` to keep ad-hoc manual runs (`kubectl kopiur snapshot now`, the web console, a hand-applied `Snapshot`) from failing or healing the policy's health. |
+| `failureThreshold` | integer | `1`<br><sub>min 1</sub> | How many consecutive failed runs of any one (repository x source) cell it takes before `Ready` goes `False` under `mode: RunOutcome`. Default `1`: the first failure gates. Raise it to tolerate a flaky run or two before alerting. Ignored under `mode: Reconciled`; `LastRunSucceeded` always reports the latest runs regardless of this value. Must be at least `1`. |
+| `mode` | enum: Reconciled \| RunOutcome | `Reconciled` | Whether run outcomes are folded into `Ready`. Default `Reconciled` (they are not; the `LastRunSucceeded` condition still reports them). Set `RunOutcome` to make GitOps health checks gate on this policy's backups succeeding, including runs started by `spec.trigger.manual`. |
+
 #### SnapshotPolicy `spec.repositories[]`
 
 | Field | Type | Default | Description |
@@ -2601,6 +2611,14 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc` · `pvcSelector` ·
 | `storageClassName` | string | — | StorageClass for the **staged PVC** — the temporary PVC restored from the CSI `VolumeSnapshot` (`copyMethod: Snapshot`) or cloned from the source (`copyMethod: Clone`). Absent ⇒ the staged PVC copies the source PVC's class. A statically-provisioned source whose class can't provision its CSI driver (no class, a class with no StorageClass object, or a `kubernetes.io/no-provisioner` placeholder) instead gets a StorageClass of the driver named in its bound PV — the only one, else the cluster default among several (set this field when neither exists; `copyMethod: Clone` can't stage such a source). Must belong to the **same CSI driver** as the source (staging fails fast on a mismatch). Flagship use: a rook-ceph CephFS class with `backingSnapshot: "true"`, which mounts the snapshot shallowly (metadata-only, near-instant, read-only) instead of running a full subvolume clone that can take many minutes on small-file-heavy volumes. |
 | `timeout` | string | — | How long each staging phase may take before the backup is failed (Go-style duration like `10m` or `1h`; default `10m`): first the staged `VolumeSnapshot` becoming `readyToUse` (measured from its creation), then — on an `Immediate`-binding StorageClass — the staged PVC binding (a fresh budget measured from the PVC's creation, covering the CSI restore/clone). A transient CSI/snapshot-controller error during either wait is retried, never fatal on its own — only this deadline fails staging. A zero duration (`0`/`0s`) waits indefinitely. Raise this for backends whose snapshots or clones take long (e.g. cloud snapshots of large volumes, CephFS full clones of small-file-heavy volumes). |
 
+#### SnapshotPolicy `spec.trigger`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `concurrency` | enum: Wait \| Allow | `Wait` | What to do when a cell already has a run in flight. Default `Wait` (start the trigger run once it finishes); set `Allow` to start it immediately. |
+| `manual` | string | — | Free-form token; every NEW value runs the policy once (one `Snapshot` per current (repository x source) cell). Re-applying the value the policy already ran is a no-op, and so is removing the field. A failed trigger is final for its token: change the value to retry. Any non-empty string up to 253 bytes works — an image tag, a release version or a timestamp are typical. Absent by default (no trigger). |
+| `onNoSources` | enum: Defer \| Hold | `Defer` | What to do when the policy currently matches no sources. Default `Defer` (the token waits for a source without holding `Ready`); set `Hold` to also hold `Ready` under `readiness.mode: RunOutcome` until the token has run. |
+
 #### SnapshotPolicy `spec.upload`
 
 | Field | Type | Default | Description |
@@ -2667,6 +2685,8 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc` · `pvcSelector` ·
 | `repositorySummary` | string | — | Human-readable summary of the policy's repository target(s) for the `Repositories` print column: the comma-joined repository names (the one name for the single-repo shape), capped near a kubectl column width with a `+N` overflow marker. Written by the controller. |
 | `resolved` | [object](#snapshotpolicy-statusresolved) | — | What would be passed to kopia — pinned at admission. |
 | `retention` | [object](#snapshotpolicy-statusretention) | — | Summary of GFS retention pruning against this config's `Snapshot` CRs. |
+| `runOutcome` | [object](#snapshotpolicy-statusrunoutcome) | — | The latest completed run of every current (repository x source) cell, which `LastRunSucceeded` (and, under `readiness.mode: RunOutcome`, `Ready`) are derived from. Maintained by the controller; cells no longer in the policy are pruned. Absent until a run completes. |
+| `trigger` | [object](#snapshotpolicy-statustrigger) | — | The run requested by the most recent `spec.trigger.manual` token: which token, its phase, and the `Snapshot`s it created. Absent until a token is first set; kept as history when the token is removed. |
 | `verification` | [][object](#snapshotpolicy-statusverification) | — | Per-repository verification records for a multi-repository policy (#368): one entry per CURRENT `spec.repositories` member, maintained by the controller (single writer — entries for repositories no longer in the spec are pruned). Empty (elided) for the single-repo shape, whose wire stays byte-identical. |
 | `verificationStamps` | map[string]string | — | Internal write channel for per-cell verification: RFC3339 markers keyed by the (repository x source) cell a verify run covered.<br>Key shapes, where the repository segment is the normalized repository key (`repo_key`) and the member segment is a stable 12-hex tag over the matched PVC's derived kopia source path:<br>* `&lt;repository&gt;` — a `spec.repositories` fan-out with a single source; * `&lt;repository&gt;#&lt;member&gt;` — a fan-out over both dimensions; * `#&lt;member&gt;` — one repository, a `pvcSelector` source (the repository   segment is empty).<br>`#` is the separator because a repository key cannot contain one.<br>Each verify mover merge-patches ONLY its own key — a JSON merge patch merges map keys, so concurrent cells can never clobber one another (a Vec would be replaced wholesale). The controller folds these into `verification` and `lastVerified` on its next pass and prunes keys whose repository or matched PVC is gone. Not written when the policy targets one repository with a non-selector source, whose wire stays byte-identical; a `pvcSelector` source always uses this map, even while it matches a single PVC. |
 
@@ -2753,6 +2773,35 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc` · `pvcSelector` ·
 | `activeSnapshotCount` | integer | — | CRs currently inside the GFS window. |
 | `lastPruneAt` | string | — | RFC3339 timestamp of the last prune pass. |
 | `lastPruneDeleted` | integer | — | Number of `Snapshot` CRs deleted by the last prune pass. |
+
+#### SnapshotPolicy `status.runOutcome`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `cells` | [][object](#snapshotpolicy-statusrunoutcomecells) | — | One entry per current (repository x source) cell that has completed at least one counted run. |
+| `foldedAt` | string | — | RFC3339 instant of the last fold pass that DECIDED the policy's live cell set (a pass whose `pvcSelector` matched nothing, or whose members could not be resolved, leaves it untouched). A `Failed` `Snapshot` that finished at or before this instant and whose cell is not in `cells` was seen by a decided fold that found its cell gone, so failure-history pruning no longer has to wait for that cell to record it. Maintained by the controller. |
+
+##### SnapshotPolicy `status.runOutcome.cells[]`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `consecutiveFailures` | integer | **required**<br><sub>min 0</sub> | Back-to-back failed runs of this cell; `0` after a success. Compared against `spec.readiness.failureThreshold`. |
+| `key` | string | **required** | The cell this entry covers, keyed the same way as `verificationStamps` (repository key and/or matched-PVC member). |
+| `lastTerminalAt` | string | **required** | RFC3339 instant the cell's latest counted run finished. |
+| `snapshot` | string | **required** | Name of the `Snapshot` that run produced. |
+| `verdict` | enum: Succeeded \| Failed | **required** | How that run turned out. |
+
+#### SnapshotPolicy `status.trigger`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `children` | map[string]enum: Pending \| Running \| Succeeded \| Failed | — | The phase of each of the token's `Snapshot`s (keyed by name), as last observed by the controller: `Running`, `Succeeded` (also for a run that found nothing changed) or `Failed`. A finished entry never changes. A `Snapshot` that was deleted before it finished is recorded `Failed`, and a `Snapshot` that is listed in `snapshots` but has no entry here has not been seen yet. |
+| `completedAt` | string | — | RFC3339 instant the token's run reached a terminal phase. |
+| `manual` | string | — | The `spec.trigger.manual` token this status reflects, verbatim. |
+| `phase` | enum: Pending \| Running \| Succeeded \| Failed | — | Lifecycle of the run a trigger token requested. Closed enum. |
+| `reason` | string | — | Machine-readable reason for the current phase (e.g. `NoSourcesMatched`, `WaitingForInFlightRun`). |
+| `requestedAt` | string | — | RFC3339 instant the controller first saw this token. |
+| `snapshots` | []string | — | The frozen manifest of `Snapshot`s this token runs, one per (repository x source) cell, fixed when the token's run starts — so a source added later is not part of it. Some may not exist yet (under `concurrency: Wait` a cell waits for an in-flight run of that cell first); `children` records which have been seen and how each turned out. |
 
 #### SnapshotPolicy `status.verification[]`
 
@@ -3112,6 +3161,7 @@ Externally tagged — set **exactly one** of: `pvc`.
 | `failedJobsHistoryLimit` | integer | `10`<br><sub>min 0</sub> | Maximum number of failed `Snapshot` CRs from this schedule to retain (default `10`; `0` keeps none). |
 | `policyRef` | [object](#snapshotschedule-specpolicyref) | — | The single `SnapshotPolicy` this schedule invokes; mutually exclusive with `policySelector`. |
 | `policySelector` | core/v1 LabelSelector | — | Label selector fanning out over `SnapshotPolicy` objects; mutually exclusive with `policyRef`. |
+| `readiness` | [object](#snapshotschedule-specreadiness) | — | Whether this schedule's `Ready` condition also reflects how its runs turn out. Absent means `mode: Reconciled` (runs are reported on the `LastRunSucceeded` condition but never make the schedule un-Ready). Set `mode: RunOutcome` when a GitOps health check should gate on the scheduled backups actually succeeding. |
 
 **Validation rules** (enforced at admission):
 
@@ -3142,12 +3192,20 @@ Externally tagged — set **exactly one** of: `pvc`.
 | `name` | string | **required** | Name of the referenced `SnapshotPolicy`. |
 | `namespace` | string | — | Namespace of the `SnapshotPolicy`; absent = same namespace as the referrer. |
 
+#### SnapshotSchedule `spec.readiness`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `failureThreshold` | integer | `1`<br><sub>min 1</sub> | How many consecutive failed runs it takes before `Ready` goes `False` under `mode: RunOutcome` (a schedule counts slots; `Maintenance` counts quick and full runs separately). Default `1`: the first failure gates. Raise it to tolerate a flaky run or two before alerting. Ignored under `mode: Reconciled`; `LastRunSucceeded` always reports the latest run regardless of this value. Must be at least `1`. |
+| `mode` | enum: Reconciled \| RunOutcome | `Reconciled` | Whether run outcomes are folded into `Ready`. Default `Reconciled` (they are not; the `LastRunSucceeded` condition still reports them). Set `RunOutcome` to make GitOps health checks gate on runs succeeding. |
+
 ### SnapshotSchedule `status`
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `conditions` | [][object](#snapshotschedule-statusconditions) | — | Standard Kubernetes conditions surfacing schedule health. |
 | `consecutiveFailures` | integer | — | Count of back-to-back failed runs; resets on success. |
+| `lastCompletedRun` | [object](#snapshotschedule-statuslastcompletedrun) | — | The newest firing whose `Snapshot`s have all finished, and how it turned out. A firing still in flight never replaces it. Absent until a firing completes. |
 | `lastSchedule` | [object](#snapshotschedule-statuslastschedule) | — | Most recent firing (cron + jitter, pinned). |
 | `lastSuccessfulSchedule` | [object](#snapshotschedule-statuslastsuccessfulschedule) | — | The most recent firing whose `Snapshot` succeeded. |
 | `nextSchedule` | [object](#snapshotschedule-statusnextschedule) | — | The next firing slot the controller has computed (cron + jitter, pinned). |
@@ -3163,6 +3221,17 @@ Externally tagged — set **exactly one** of: `pvc`.
 | `status` | string | **required** | status of the condition, one of True, False, Unknown. |
 | `type` | string | **required** | type of condition in CamelCase or in foo.example.com/CamelCase. |
 | `observedGeneration` | integer | — | observedGeneration represents the .metadata.generation that the condition was set based upon. For instance, if .metadata.generation is currently 12, but the .status.conditionsx.observedGeneration is 9, the condition is out of date with respect to the current state of the instance. |
+
+#### SnapshotSchedule `status.lastCompletedRun`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `at` | string | **required** | The RFC3339 slot instant this firing was scheduled for (the same value `lastSchedule.at` records). |
+| `completedAt` | string | **required** | RFC3339 instant the last of the firing's `Snapshot`s finished. |
+| `failed` | integer | **required**<br><sub>min 0</sub> | How many of the firing's `Snapshot`s failed. |
+| `succeeded` | integer | **required**<br><sub>min 0</sub> | How many of the firing's `Snapshot`s succeeded. |
+| `verdict` | enum: Succeeded \| Failed | **required** | `Succeeded` when every `Snapshot` of the firing succeeded (a no-change run counts as success), otherwise `Failed`. |
+| `failedSnapshots` | []string | —<br><sub>maxItems 10</sub> | Names of the failed `Snapshot`s, at most 10 (see `failed` for the total). |
 
 #### SnapshotSchedule `status.lastSchedule`
 
@@ -3606,6 +3675,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | `credentialProjection` | [object](#maintenance-speccredentialprojection) | — | Opt-in projection of the repository's credential Secret(s) into this run's namespace (default off). |
 | `failurePolicy` | [object](#maintenance-specfailurepolicy) | — | How a failed maintenance run is retried and bounded (backoff, deadline). |
 | `mover` | [object](#maintenance-specmover) | — | Mover (Job pod) overrides for the maintenance run. |
+| `readiness` | [object](#maintenance-specreadiness) | — | Whether this `Maintenance`'s `Ready` condition also reflects how its runs turn out. Absent means `mode: Reconciled` (runs are reported on the `LastRunSucceeded` condition but never make it un-Ready). Set `mode: RunOutcome` when a health check should gate on maintenance actually succeeding; quick and full runs count failures separately. |
 
 #### Maintenance `spec.ownership`
 
@@ -3729,6 +3799,13 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | `podSelector` | core/v1 LabelSelector | **required** | Label selector matching the workload pod(s) to read context/hooks from. |
 | `container` | string | — | Which container within the matched pod; absent uses the first/only container. |
 
+#### Maintenance `spec.readiness`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `failureThreshold` | integer | `1`<br><sub>min 1</sub> | How many consecutive failed runs it takes before `Ready` goes `False` under `mode: RunOutcome` (a schedule counts slots; `Maintenance` counts quick and full runs separately). Default `1`: the first failure gates. Raise it to tolerate a flaky run or two before alerting. Ignored under `mode: Reconciled`; `LastRunSucceeded` always reports the latest run regardless of this value. Must be at least `1`. |
+| `mode` | enum: Reconciled \| RunOutcome | `Reconciled` | Whether run outcomes are folded into `Ready`. Default `Reconciled` (they are not; the `LastRunSucceeded` condition still reports them). Set `RunOutcome` to make GitOps health checks gate on runs succeeding. |
+
 ### Maintenance `status`
 
 | Field | Type | Default | Description |
@@ -3759,6 +3836,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | `consecutiveFailures` | integer | — | Count of back-to-back failed runs of this kind; resets on success. |
 | `lastContentReclaimedBytes` | integer | — | Bytes of backend storage the most recent run of this kind actually freed: the blobs kopia deleted (unreferenced packs, superseded epoch indexes and expired logs), summed from the run history `kopia maintenance info` reports. It deliberately EXCLUDES kopia's snapshot-GC figure, which only marks contents deleted in the index and frees no storage until a later run removes the blobs. Absent when the run reclaimed nothing measurable — a quick run on an epoch-enabled repository only advances and compacts epochs, so there is no figure to report; `0` always means a measured zero, never "unknown". |
 | `lastHandledAt` | string | — | RFC3339 instant the controller last observed this kind's per-slot Job reach terminal success. |
+| `lastOutcome` | enum: Succeeded \| Failed | — | How a completed run turned out: `Succeeded` (including a no-change run) or `Failed`. Closed enum. |
 | `lastRunAt` | string | — | RFC3339 instant of the most recent run of this kind. |
 | `nextScheduledAt` | string | — | RFC3339 instant of the next scheduled run of this kind (cron + jitter, pinned). |
 
@@ -3792,6 +3870,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | `consecutiveFailures` | integer | — | Count of back-to-back failed runs of this kind; resets on success. |
 | `lastContentReclaimedBytes` | integer | — | Bytes of backend storage the most recent run of this kind actually freed: the blobs kopia deleted (unreferenced packs, superseded epoch indexes and expired logs), summed from the run history `kopia maintenance info` reports. It deliberately EXCLUDES kopia's snapshot-GC figure, which only marks contents deleted in the index and frees no storage until a later run removes the blobs. Absent when the run reclaimed nothing measurable — a quick run on an epoch-enabled repository only advances and compacts epochs, so there is no figure to report; `0` always means a measured zero, never "unknown". |
 | `lastHandledAt` | string | — | RFC3339 instant the controller last observed this kind's per-slot Job reach terminal success. |
+| `lastOutcome` | enum: Succeeded \| Failed | — | How a completed run turned out: `Succeeded` (including a no-change run) or `Failed`. Closed enum. |
 | `lastRunAt` | string | — | RFC3339 instant of the most recent run of this kind. |
 | `nextScheduledAt` | string | — | RFC3339 instant of the next scheduled run of this kind (cron + jitter, pinned). |
 

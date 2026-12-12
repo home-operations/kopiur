@@ -31,6 +31,7 @@ const repo: RepositorySummary = {
   lastObservedAt: "2026-10-08T09:00:00Z",
 };
 const policy: PolicyRow = {
+  readinessMode: "reconciled",
   namespace: "kopiur-dev",
   name: "app-data",
   repositories: ["Repository/kopiur-dev/dev-repo"],
@@ -40,6 +41,7 @@ const policy: PolicyRow = {
   activeSnapshotCount: 4,
 };
 const schedule: ScheduleRow = {
+  readinessMode: "reconciled",
   namespace: "kopiur-dev",
   name: "app-data-frequent",
   policy: "app-data",
@@ -72,6 +74,7 @@ const restore: RestoreRow = {
   claims: [{ pvc: "app-data-restored", phase: "Populated" }],
 };
 const maintenance: MaintenanceRow = {
+  readinessMode: "reconciled",
   namespace: "kopiur-dev",
   name: "dev-repo",
   repository: "Repository/kopiur-dev/dev-repo",

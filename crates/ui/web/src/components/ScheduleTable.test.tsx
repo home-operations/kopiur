@@ -8,6 +8,7 @@ import { ScheduleTable } from "./ScheduleTable";
 const NOW = new Date("2026-10-08T12:00:00Z");
 
 const schedule = (name: string, over: Partial<ScheduleRow> = {}): ScheduleRow => ({
+  readinessMode: "reconciled",
   namespace: "media",
   name,
   policy: "photos",

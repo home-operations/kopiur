@@ -13,12 +13,15 @@ use axum::extract::State;
 use axum::{Json, Router, routing::get};
 
 use kopiur_api::Maintenance;
-use kopiur_api::common::RepositoryKind;
+use kopiur_api::common::{RepositoryKind, effective_readiness};
 use kopiur_api::consts::API_VERSION;
 use kopiur_ui_model::views::{MaintenanceRow, ManualRunView, RunStatusView};
 
 use crate::AppState;
 use crate::api::problem::ApiError;
+use crate::api::run_outcome::{
+    last_run_failure, last_run_succeeded, readiness_mode_view, run_verdict_view,
+};
 use crate::api::{
     NamespaceQuery, UiQuery, client_for, failing_since, manual_run_phase_label, repo_ref_display,
 };
@@ -33,6 +36,7 @@ pub fn router() -> Router<AppState> {
 pub fn maintenance_row(m: &Maintenance) -> MaintenanceRow {
     let namespace = m.metadata.namespace.clone().unwrap_or_default();
     let status = m.status.as_ref();
+    let conditions = status.map(|s| s.conditions.as_slice()).unwrap_or_default();
     let owner = repository_owner(m);
     MaintenanceRow {
         repository: repo_ref_display(&m.spec.repository, Some(&namespace)),
@@ -45,7 +49,12 @@ pub fn maintenance_row(m: &Maintenance) -> MaintenanceRow {
         manual_run: status
             .and_then(|s| s.manual_run.as_ref())
             .map(manual_run_view),
-        failing_since: failing_since(status.map(|s| s.conditions.as_slice()).unwrap_or_default()),
+        readiness_mode: readiness_mode_view(effective_readiness(m.spec.readiness.as_ref()).mode),
+        last_run_succeeded: last_run_succeeded(conditions),
+        last_run_failure: last_run_failure(conditions),
+        last_run_failed_at: kopiur_ops::run_outcome::last_run_failed_at(conditions)
+            .map(|t| t.to_rfc3339()),
+        failing_since: failing_since(conditions),
     }
 }
 
@@ -82,6 +91,9 @@ fn run_status_view(run: Option<&kopiur_api::maintenance::RunStatus>) -> RunStatu
         next_scheduled_at: run.and_then(|r| r.next_scheduled_at.clone()),
         consecutive_failures: run.and_then(|r| r.consecutive_failures).unwrap_or(0),
         last_content_reclaimed_bytes: run.and_then(|r| r.last_content_reclaimed_bytes),
+        last_outcome: run
+            .and_then(|r| r.last_outcome.as_ref())
+            .map(run_verdict_view),
     }
 }
 

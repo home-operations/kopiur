@@ -20,5 +20,6 @@ use kopiur_api::{Repository, RepositoryReplication};
 use kopiur_e2e::{E2E_NAMESPACE, Need, World, consts, default_timeout, poll_interval, wait_until};
 
 mod convergence_order;
+mod failure_stalled;
 mod mirroring;
 mod on_demand;

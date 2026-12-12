@@ -13,6 +13,9 @@
 # `schedule.quick` / `schedule.full` are CronSpec { cron, jitter }.
 # `ownership.takeoverPolicy` is a closed enum: Never (default, safest) |
 # PromptCondition | Force.
+# `readiness` is a ReadinessSpec { mode: Reconciled (default) | RunOutcome,
+# failureThreshold >= 1 (default 1) }. Only an authored Maintenance like this
+# one has it; the default-managed Maintenance always uses Reconciled.
 # Storage actually reclaimed is surfaced ONLY here, in status.{quick,full}
 # .lastContentReclaimedBytes.
 #
@@ -66,4 +69,13 @@ spec:
     backoffLimit: 1
     activeDeadlineSeconds: 14400 # cap a RUNNING maintenance Job (4h)
     podStartupDeadlineSeconds: 300 # fail fast if the maintenance mover can't START in 5m (default 300)
+  # region readiness
+  # Opt-in: fold run outcomes into Ready, so a GitOps health check on this
+  # Maintenance fails while maintenance itself is failing. Default Reconciled
+  # (outcomes appear only on the LastRunSucceeded condition). Quick and full
+  # runs count their failures separately against failureThreshold (default 1).
+  readiness:
+    mode: RunOutcome
+    failureThreshold: 2
+  # endregion readiness
 # endregion standalone

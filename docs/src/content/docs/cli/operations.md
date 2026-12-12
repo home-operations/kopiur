@@ -8,7 +8,7 @@ The day-2 commands: a one-screen health overview, an installation diagnostic, ou
 
 ## `status`
 
-A one-screen health overview. It shows repositories, with the `Ready` condition message inlined for anything that is not Ready; policies, with the last successful snapshot and last verification; schedules, with the last and next fire and the consecutive-failure count; counts of work in flight; and anything reporting `Stalled=True`.
+A one-screen health overview. It shows repositories, with the `Ready` condition message inlined for anything that is not Ready; policies, with the last successful snapshot, the last verification, how the latest run went, and the state of a [manual trigger](#how-the-last-run-went); schedules, with the last and next fire, the consecutive-failure count and how the latest firing went; `Maintenance` objects, with each track's latest outcome; counts of work in flight; and anything reporting `Stalled=True`.
 
 ```console
 $ kubectl kopiur status -n media
@@ -17,8 +17,8 @@ KIND        NAME  NAMESPACE  PHASE  BACKEND  MODE       SUSPENDED  MAINTENANCE  
 Repository  nas   media      Ready  S3       ReadWrite  false      configured   -        -        0
 
 POLICIES
-NAME     NAMESPACE  REPOSITORY            SUSPENDED  LAST-SNAPSHOT  LAST-VERIFIED
-nightly  media      Repository/media/nas  false      9h ago         -
+NAME     NAMESPACE  REPOSITORY            SUSPENDED  LAST-SNAPSHOT  LAST-VERIFIED  LAST-RUN  TRIGGER
+nightly  media      Repository/media/nas  false      9h ago         -              ok        -
 …
 IN FLIGHT: 0 snapshot(s), 0 restore(s)
 ```
@@ -31,11 +31,21 @@ The `REPOSITORY` column, and the source and destination of a snapshot replicatio
 
 That column is plain inventory rather than a warning. A repository shared by several apps, or one re-seeded from a replica, legitimately carries a non-zero count. `CLUSTER` and `FOREIGN` are the multi-cluster pair: this cluster's identity suffix, and how many snapshots the last scan attributed to another cluster.
 
-`--repository NAME`, optionally with `--repository-kind`, narrows everything to one repository and to the policies, schedules and work attached to it. `-o yaml` and `-o json` emit the full typed report for dashboards and scripts.
+### How the last run went
+
+`LAST-RUN` reads the `LastRunSucceeded` condition the operator writes on every `SnapshotSchedule`, `SnapshotPolicy` and `Maintenance`: `ok` when the latest completed run succeeded (a run that found no changes counts), `FAILED` when it did not, and `-` before any run has completed. A `FAILED` row is followed by a `!` line quoting the condition message, which names the failed Snapshots. The verdict is recorded in status, so it survives the failed Snapshot being pruned and a controller restart. It is reported whatever `spec.readiness.mode` says; that field decides only whether the failure also makes the object un-`Ready`.
+
+`FAILURES` on a schedule is `status.consecutiveFailures`: back-to-back failed firings since the last successful one.
+
+`TRIGGER` on a policy is the phase of the run its `spec.trigger.manual` token requested: `Pending`, `Running`, `Succeeded` or `Failed`. It reads `Failed (old token)` once the spec no longer carries that token, because the record is then history: removing the token gates nothing, and a new token starts a new run.
+
+The `MAINTENANCE` section shows each track's latest outcome, for example `Failed (2 in a row)`, and appears only when the cluster has `Maintenance` objects.
+
+`--repository NAME`, optionally with `--repository-kind`, narrows everything to one repository and to the policies, schedules, maintenance and work attached to it. `-o yaml` and `-o json` emit the full typed report for dashboards and scripts.
 
 ## `doctor`
 
-Diagnoses an installation and exits 1 if anything failed. There are ten checks: the 9 CRDs are installed and serve `v1alpha1`; the controller Deployment is ready, and the webhook Deployment too when it is installed; a **live dry-run admission probe** succeeds, using an intentionally invalid SnapshotPolicy that must be denied, and changing nothing in the cluster; every repository is `Ready` and unblocked; every repository's credential Secrets resolve; every `SnapshotReplication` is healthy; no work is **blocked or stuck**; no Snapshot or Restore failed within `--failure-lookback`, which defaults to `24h`; and recent Warning events are summarized.
+Diagnoses an installation and exits 1 if anything failed. There are eleven checks: the 9 CRDs are installed and serve `v1alpha1`; the controller Deployment is ready, and the webhook Deployment too when it is installed; a **live dry-run admission probe** succeeds, using an intentionally invalid SnapshotPolicy that must be denied, and changing nothing in the cluster; every repository is `Ready` and unblocked; every repository's credential Secrets resolve; every `SnapshotReplication` is healthy; no work is **blocked or stuck**; no Snapshot or Restore failed within `--failure-lookback`, which defaults to `24h`; the [latest runs succeeded](#latest-runs-succeeded); and recent Warning events are summarized.
 
 **Doctor reads every namespace unless you pass `-n`.** Unlike the listing commands, it does not narrow itself to your kubeconfig context's namespace: it diagnoses the installation, exactly like the web console's Doctor page, so the two always report the same thing for the same cluster. `-n media` narrows the namespaced checks to `media`, the same as the console's namespace switcher. The summary line names the scope the run read. Earlier releases took the context namespace, so a context pointed at `kopiur-system` printed `ok` for failures the console showed in every other namespace.
 
@@ -54,9 +64,10 @@ $ kubectl kopiur doctor -n media
   ok    snapshot replications healthy
   ok    no blocked or stuck work
   ok    no recent failed snapshots/restores
+  ok    latest runs succeeded
   ok    recent warning events
 
-10 check(s): 1 failed, 0 warning(s), 0 not permitted (scope: namespace media)
+11 check(s): 1 failed, 0 warning(s), 0 not permitted (scope: namespace media)
 ```
 
 ### A check you are not permitted to run
@@ -122,7 +133,21 @@ A failure that a _deliberate configuration_ explains is listed but never counted
 
 :::
 
-Every check reports what it could actually see. If one kind cannot be listed, say with a kubeconfig that lacks `list snapshotschedules`, only that kind degrades: the objects that did list are still examined, and the unreadable kind is named next to the verdict. A green report never stands in for a cluster the plugin could not read.
+### Latest runs succeeded
+
+`latest runs succeeded` fails when a `SnapshotSchedule`, `SnapshotPolicy` or `Maintenance` carries `LastRunSucceeded=False`: its newest completed run did not succeed. Unlike `no recent failed snapshots/restores`, it has no age window. The condition clears itself on the next successful run, so a red check here is always a current problem, never history.
+
+It also reports a policy whose `spec.trigger.manual` token's run `Failed`. Under `spec.readiness.mode: RunOutcome` that run holds the policy `Stalled` until you set a new token, so it fails the check. Under the default `Reconciled` it gates nothing and only warns. A token you have since removed or replaced is history and is not reported. The finding names the token's failed `Snapshot`s, from `status.trigger.children`. Under `RunOutcome`, when those are the only failing cells, the policy's own `LastRunSucceeded=False` is the same failure, so it is not reported a second time. Under `Reconciled` both are reported: the failed run still fails the check, and the trigger adds its warning.
+
+One failed scheduled run is reported twice, once on the `SnapshotSchedule` and once on its `SnapshotPolicy`. That is deliberate: the schedule judges each firing and the policy each (repository × source) cell, and they heal on different runs (an ad-hoc success heals the policy's cell but not the schedule), so each object's finding tells you what clears it.
+
+```console
+  FAIL  latest runs failed: snapshotpolicy media/nightly: manual trigger `deploy-v2` failed: Snapshot nightly-trigger-5f2a9c1e failed
+        why: the newest backup or maintenance run did not succeed, so the data it protects is going stale; under readiness.mode: RunOutcome the object is also not Ready, holding any GitOps health check that waits on it
+        fix: `kubectl describe` each named object for the failed Snapshot or Job, fix the cause, and let the next run (or a new spec.trigger.manual token) succeed
+```
+
+Every check reports what it could actually see. If one kind cannot be listed, say with a kubeconfig that lacks `list snapshotschedules`, only that kind degrades: the objects that did list are still examined, and the unreadable kind is named next to the verdict of each check that reads it, and no other. `latest runs succeeded` reads schedules, policies and maintenances, so a kubeconfig that may not list `Snapshot`s does not degrade it, and running that check alone does not list `Snapshot`s or `Restore`s at all. A green report never stands in for a cluster the plugin could not read.
 
 If the plugin is older than the operator it says so instead of reporting green. A phase it cannot read, a gate reason it does not know, or a response it cannot decode all render as a check telling you to upgrade `kubectl-kopiur`.
 
@@ -210,12 +235,16 @@ KIND        NAME  NAMESPACE  PHASE  BACKEND  MODE       SUSPENDED  MAINTENANCE  
 Repository  nas   media      Ready  S3       ReadWrite  false      configured   -        -        0
 
 POLICIES
-NAME     NAMESPACE  REPOSITORY            SUSPENDED  LAST-SNAPSHOT  LAST-VERIFIED
-nightly  media      Repository/media/nas  false      -              -
+NAME     NAMESPACE  REPOSITORY            SUSPENDED  LAST-SNAPSHOT  LAST-VERIFIED  LAST-RUN  TRIGGER
+nightly  media      Repository/media/nas  false      -              -              -         -
 
 SCHEDULES
-NAME     NAMESPACE  SCHEDULE   SUSPENDED  LAST-FIRE  NEXT-FIRE             FAILURES
-nightly  media      H 2 * * *  false      -          2026-06-12T02:17:00Z  0
+NAME     NAMESPACE  POLICY   CRON       SUSPENDED  LAST-FIRE  NEXT-FIRE             FAILURES  LAST-RUN
+nightly  media      nightly  H 2 * * *  false      -          2026-06-12T02:17:00Z  -         -
+
+MAINTENANCE
+NAME  NAMESPACE  REPOSITORY            QUICK  FULL  LAST-RUN
+nas   media      Repository/media/nas  -      -     -
 
 IN FLIGHT: 0 snapshot(s), 0 restore(s)
 ```
@@ -233,9 +262,10 @@ $ kubectl kopiur doctor -n media
   ok    snapshot replications healthy
   ok    no blocked or stuck work
   ok    no recent failed snapshots/restores
+  ok    latest runs succeeded
   ok    recent warning events
 
-10 check(s): 0 failed, 0 warning(s), 0 not permitted (scope: namespace media)
+11 check(s): 0 failed, 0 warning(s), 0 not permitted (scope: namespace media)
 ```
 
 **3. Pause and unpause** the schedule. It is idempotent, so re-running prints `unchanged`:
@@ -265,6 +295,6 @@ Succeeded
 
 :::note[Illustrative output]
 
-The `NEXT-FIRE` time, the maintenance timestamps, and `LAST-SNAPSHOT` and `LAST-FIRE`, which read `-` until the first run, all vary per install. What appears exactly as shown is the table headers, the `IN FLIGHT:` line, the doctor checks and footer, the suspend and resume lines, and the `requested (…)` and `completed at …` maintenance lines.
+The `NEXT-FIRE` time, the maintenance timestamps, and `LAST-SNAPSHOT`, `LAST-FIRE`, `LAST-RUN` and the maintenance outcomes, which read `-` until the first run, all vary per install. What appears exactly as shown is the table headers, the `IN FLIGHT:` line, the doctor checks and footer, the suspend and resume lines, and the `requested (…)` and `completed at …` maintenance lines.
 
 :::

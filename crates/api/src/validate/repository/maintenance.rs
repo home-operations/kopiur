@@ -105,5 +105,8 @@ pub fn validate_maintenance(spec: &MaintenanceSpec) -> Vec<ValidationError> {
     {
         errs.push(e);
     }
+    if let Some(r) = &spec.readiness {
+        errs.extend(validate_failure_threshold(r.failure_threshold));
+    }
     errs
 }

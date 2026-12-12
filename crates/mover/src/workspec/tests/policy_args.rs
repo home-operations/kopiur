@@ -57,6 +57,8 @@ fn policy_args_from_policy_maps_all_flattened_knobs() {
         credential_projection: None,
         deletion: None,
         adoption: None,
+        readiness: None,
+        trigger: None,
     };
     let p = PolicyArgsSpec::from_policy(&spec);
     assert_eq!(p.compression.as_deref(), Some("zstd"));
@@ -135,6 +137,8 @@ fn empty_policy_spec() -> kopiur_api::SnapshotPolicySpec {
         credential_projection: None,
         deletion: None,
         adoption: None,
+        readiness: None,
+        trigger: None,
     }
 }
 

@@ -31,12 +31,20 @@ pub(super) struct PruneScope<'a> {
     pub(super) all_ready: bool,
     /// The policy's name, for logs.
     pub(super) policy: &'a str,
+    /// The #871 fold guard for the failed-manual bound: whether a row's
+    /// outcome is already recorded in the policy's `status.runOutcome`.
+    pub(super) folded_through: &'a (dyn Fn(&Snapshot) -> bool + Sync),
+    /// #871: the in-flight `spec.trigger.manual` token's children
+    /// ([`super::trigger_gate::trigger_prune_hold`]), never pruned this pass.
+    pub(super) trigger_hold: &'a BTreeSet<String>,
 }
 
 impl PruneScope<'_> {
-    /// [`executable_prunes`] over this scope.
+    /// [`executable_prunes`] over this scope, minus the trigger hold.
     fn executable(&self, selected: Vec<String>) -> Vec<String> {
-        executable_prunes(selected, self.backups, self.ready_keys, self.all_ready)
+        let mut out = executable_prunes(selected, self.backups, self.ready_keys, self.all_ready);
+        out.retain(|name| !self.trigger_hold.contains(name));
+        out
     }
 }
 
@@ -103,6 +111,7 @@ pub(super) async fn prune_history_rows(scope: &PruneScope<'_>, is_multi: bool) -
     let manual_failed_prunes = scope.executable(manual_failed_snapshots_to_prune(
         scope.backups,
         kopiur_api::consts::effective_failed_jobs_history_limit(None),
+        scope.folded_through,
     ));
     for cr_name in manual_failed_prunes {
         if !io::confirm_row_live(scope.backup_api, &cr_name).await? {

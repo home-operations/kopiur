@@ -54,6 +54,7 @@ const replications: ReplicationsView = {
 };
 
 const maintenance: MaintenanceRow = {
+  readinessMode: "reconciled",
   namespace: "media",
   name: "nas",
   repository: "Repository/media/nas",

@@ -317,3 +317,45 @@ nextSchedule:
         "a legacy pin must round-trip byte-identically"
     );
 }
+
+#[test]
+fn schedule_status_last_completed_run_round_trips() {
+    use crate::common::RunVerdict;
+    let status: SnapshotScheduleStatus = from_yaml(
+        "lastCompletedRun:\n  \
+           at: \"2026-12-11T02:00:00Z\"\n  \
+           completedAt: \"2026-12-11T02:07:31Z\"\n  \
+           verdict: Failed\n  \
+           succeeded: 3\n  \
+           failed: 1\n  \
+           failedSnapshots: [ nightly-20261211020000-ab12cd ]\n",
+    );
+    let run = status.last_completed_run.as_ref().unwrap();
+    assert_eq!(run.at, "2026-12-11T02:00:00Z");
+    assert_eq!(run.completed_at, "2026-12-11T02:07:31Z");
+    assert_eq!(run.verdict, RunVerdict::Failed);
+    assert_eq!((run.succeeded, run.failed), (3, 1));
+    assert_eq!(run.failed_snapshots, vec!["nightly-20261211020000-ab12cd"]);
+    let wire = serde_json::to_value(&status).unwrap();
+    assert_eq!(
+        wire,
+        serde_json::json!({ "lastCompletedRun": {
+            "at": "2026-12-11T02:00:00Z",
+            "completedAt": "2026-12-11T02:07:31Z",
+            "verdict": "Failed",
+            "succeeded": 3,
+            "failed": 1,
+            "failedSnapshots": ["nightly-20261211020000-ab12cd"],
+        } })
+    );
+    let back: SnapshotScheduleStatus = serde_json::from_value(wire).unwrap();
+    assert_eq!(back, status);
+
+    // `readiness` on the spec: absent resolves to the defaults.
+    let spec: SnapshotScheduleSpec =
+        from_yaml("policyRef: { name: p }\nschedule: { cron: \"0 2 * * *\" }\n");
+    assert_eq!(
+        crate::common::effective_readiness(spec.readiness.as_ref()),
+        crate::common::ReadinessSpec::default()
+    );
+}

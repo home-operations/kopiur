@@ -138,6 +138,7 @@ pub const API_PHASE_ENUMS: &[&str] = &[
     "RestorePhase",
     "SnapshotPhase",
     "SnapshotReplicationPhase",
+    "TriggerPhase",
 ];
 
 /// The mover's own job-outcome phase, which lives in `crates/mover` rather than

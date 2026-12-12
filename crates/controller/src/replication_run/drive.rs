@@ -18,8 +18,9 @@ use super::cr::{
     patch_ready_if_changed,
 };
 use super::{
-    ReplicationPoolGate, RunObservation, RunRequest, RunStall, heal_replication_slot_condition,
-    idle_report, manual_replication_job_name, manual_run_request, manual_run_status,
+    REPLICATION_FAILED_REASON, ReplicationPoolGate, RunObservation, RunRequest, RunStall,
+    failed_manual_run_message, heal_replication_slot_condition, idle_report,
+    lost_outcome_manual_run, manual_replication_job_name, manual_run_request, manual_run_status,
     recorded_running, replication_pool_gate, suspended_manual_run, suspended_report,
 };
 use crate::context::Context;
@@ -229,13 +230,18 @@ pub(crate) async fn drive_schedule<D: ReplicationDriver>(pass: &Pass<'_, D>) -> 
         pass.driver.on_idle(pass).await?;
         // Nothing due: report Ready/Idle — or, if a requested run left a stall,
         // report THAT instead. One `Ready` writer per reconcile.
-        let (ready, reason, message) = idle_report(stall.as_ref());
-        let outcome = match ready {
-            true => io::ReadyOutcome::Ready,
-            false => io::ReadyOutcome::Stalled,
+        // A FAILED requested run that has already been answered stays Stalled
+        // here until a later run succeeds (#871) — `idle_report` reads it off
+        // `status.manualRun` vs `status.lastReplicated`.
+        let report = idle_report(stall.as_ref(), repl.manual_run(), repl.last_replicated());
+        let failed = match report.outcome {
+            io::ReadyOutcome::Ready => None,
+            io::ReadyOutcome::Reconciling | io::ReadyOutcome::Stalled => {
+                Some(<D::Cr as ReplicationCr>::FAILED)
+            }
         };
-        let failed = (!ready).then_some(<D::Cr as ReplicationCr>::FAILED);
-        pass.ready(outcome, reason, message, failed).await?;
+        let (outcome, reason) = (report.outcome, report.reason);
+        pass.ready(outcome, reason, &report.message, failed).await?;
         return Ok(Action::requeue(cap(next_wakeup(
             repl,
             now,
@@ -263,7 +269,7 @@ pub(crate) async fn drive_schedule<D: ReplicationDriver>(pass: &Pass<'_, D>) -> 
                 let message = format!("{} Job failed; see the Job/pod logs", D::NOUN);
                 let failed = Some(<D::Cr as ReplicationCr>::FAILED);
                 let outcome = io::ReadyOutcome::Stalled;
-                pass.ready(outcome, "ReplicationFailed", &message, failed)
+                pass.ready(outcome, REPLICATION_FAILED_REASON, &message, failed)
                     .await?;
                 pass.driver.after_job_failed(pass).await;
                 Ok(Action::requeue(REQUEUE_FAILED))
@@ -329,9 +335,14 @@ async fn handle_manual_run<D: ReplicationDriver>(
             Some(false) => {
                 pass.manual(request, P::Failed).await?;
                 pass.driver.after_job_failed(pass).await;
+                // Fallback text only: the mover normally already wrote
+                // Ready=False/ReplicationFailed with the real kopia error, and
+                // the (status, reason)-guarded write keeps THAT message. This
+                // lands when the mover could not write status (crash / OOM).
+                // Same text as `idle_ready`, so the two never disagree.
                 Ok(ManualRunVerdict::Continue(Some(RunStall::new(
-                    "ReplicationFailed",
-                    format!("requested {} Job failed; see the Job/pod logs", D::NOUN),
+                    REPLICATION_FAILED_REASON,
+                    failed_manual_run_message(Some(&request.raw)),
                 ))))
             }
             // In flight — same reasoning as the cron arm: this is the last
@@ -347,7 +358,11 @@ async fn handle_manual_run<D: ReplicationDriver>(
         None if recorded_running(pass.repl.manual_run(), request) => {
             // The Job was TTL-reaped before its terminal state was observed:
             // be honest rather than silently re-running side-effectful work.
-            pass.manual(request, P::Failed).await?;
+            // No `completedAt`: the completion instant is unknown (see
+            // `lost_outcome_manual_run`), so it cannot pose as a failure newer
+            // than a success the reaped Job may itself have stamped.
+            let lost = lost_outcome_manual_run(request);
+            patch_manual_run(pass.api, pass.repl, pass.name, lost).await?;
             Ok(ManualRunVerdict::Continue(Some(RunStall::new(
                 "ManualRunOutcomeLost",
                 format!(

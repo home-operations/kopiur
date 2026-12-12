@@ -204,10 +204,6 @@ allow:
     reason: >-
       Never written; the lease's claim time is not recorded even though the
       ownership block is..
-  - path: SnapshotSchedule.status.lastSuccessfulSchedule
-    reason: >-
-      Never written; lastSchedule/nextSchedule ARE written and read, only the
-      success variant was left unwired..
   - path: SnapshotPolicy.status.repositorySummary
     reason: >-
       Status OUTPUT, not input: written every reconcile by

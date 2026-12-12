@@ -189,26 +189,43 @@ pub(crate) fn note_shared_unmappables(t: &mut Translation, prefix: &str, k: Shar
     }
 }
 
-/// Push the SnapshotPolicy, then a SnapshotSchedule for a cron trigger (a
-/// manual or absent trigger is noted, not emitted).
+/// Push the SnapshotPolicy, then a SnapshotSchedule for a cron trigger.
+///
+/// The two halves of a VolSync trigger map independently:
+/// - `trigger.manual: <token>` → `SnapshotPolicy.spec.trigger.manual: <token>`
+///   (kopiur's GitOps trigger: each new token value runs the policy once, the
+///   same "change the value to request a run" contract VolSync's manual token
+///   has). `onNoSources`/`concurrency` are emitted explicitly at kopiur's
+///   defaults (`Defer`/`Wait`), so a later default change cannot alter a
+///   migrated policy. A token kopiur's admission would refuse (empty, or over
+///   the byte limit) is `Unmappable` and left out, so the emitted policy still
+///   applies.
+/// - `trigger.schedule: <cron>` → a `SnapshotSchedule` (unchanged).
+///
+/// VolSync rejects a trigger carrying both; were one to appear, both halves
+/// are translated. An absent (or empty) trigger is noted, not emitted.
 pub(crate) fn emit_policy_and_schedule(
     t: &mut Translation,
     name: &str,
     namespace: &str,
     trigger: Option<&Trigger>,
-    policy_spec: serde_json::Value,
+    mut policy_spec: serde_json::Value,
 ) {
+    let (schedule, manual) = match trigger {
+        Some(Trigger { schedule, manual }) => (schedule.as_deref(), manual.as_deref()),
+        None => (None, None),
+    };
+    if let Some(token) = manual {
+        map_manual_trigger(t, token, &mut policy_spec);
+    }
     t.objects.push(serde_json::json!({
         "apiVersion": kopiur_api::consts::API_VERSION,
         "kind": "SnapshotPolicy",
         "metadata": { "name": name, "namespace": namespace },
         "spec": policy_spec,
     }));
-    match trigger {
-        Some(Trigger {
-            schedule: Some(cron),
-            ..
-        }) => {
+    match (schedule, manual) {
+        (Some(cron), _) => {
             t.mapped(
                 "spec.trigger.schedule",
                 "SnapshotSchedule.spec.schedule.cron",
@@ -223,24 +240,59 @@ pub(crate) fn emit_policy_and_schedule(
                 }
             }));
         }
-        Some(Trigger {
-            manual: Some(_), ..
-        }) => {
-            t.ignored(
-                "spec.trigger.manual",
-                "manual triggers map to `kubectl kopiur snapshot now --policy <name>`; \
-                 no SnapshotSchedule emitted",
-            );
-        }
-        Some(Trigger {
-            schedule: None,
-            manual: None,
-        })
-        | None => {
+        // Manual-only: the policy carries the trigger; no SnapshotSchedule.
+        (None, Some(_)) => {}
+        (None, None) => {
             t.ignored(
                 "spec.trigger",
                 "no trigger: no SnapshotSchedule emitted (run manually or add one later)",
             );
+        }
+    }
+}
+
+/// Map a VolSync manual token onto `policy_spec.trigger`, or record it
+/// `Unmappable` when kopiur's admission would refuse it.
+fn map_manual_trigger(t: &mut Translation, token: &str, policy_spec: &mut serde_json::Value) {
+    const FIELD: &str = "spec.trigger.manual";
+    match kopiur_api::validate::validate_trigger_token(token) {
+        Ok(()) => {
+            let spec = kopiur_api::snapshot_policy::TriggerSpec {
+                manual: Some(token.to_string()),
+                ..Default::default()
+            };
+            match serde_json::to_value(spec) {
+                Ok(trigger) => {
+                    policy_spec["trigger"] = trigger;
+                    t.mapped(FIELD, "SnapshotPolicy.spec.trigger.manual");
+                }
+                // Unreachable for a plain struct of strings/enums, but never a
+                // panic in a translator: report it and emit no trigger.
+                Err(e) => t.unmappable(
+                    FIELD,
+                    &format!(
+                        "could not build spec.trigger ({e}), so the policy is emitted without \
+                         it. Fix: add spec.trigger.manual to the translated policy by hand"
+                    ),
+                ),
+            }
+        }
+        // The validator's own reason already ends in its single `Fix:`
+        // sentence; wrapping it in a second fix contradicted it (#871).
+        Err(err) => {
+            let reason = match &err {
+                kopiur_api::ValidationError::InvalidFieldValue { reason, .. } => {
+                    format!("the token {reason}")
+                }
+                other => other.to_string(),
+            };
+            t.unmappable(
+                FIELD,
+                &format!(
+                    "kopiur's admission would refuse this token, so the policy is emitted \
+                     without spec.trigger: {reason}"
+                ),
+            )
         }
     }
 }

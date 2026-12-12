@@ -30,10 +30,42 @@ mod failure_history;
 mod multi_repo;
 mod policy_cascade;
 mod provenance;
+mod prune_guard;
 mod ready_gate;
 mod retention_buckets;
+mod run_outcome;
 mod stream_identity;
+mod trigger;
+mod trigger_child;
+mod trigger_lost;
+mod trigger_mint;
 mod verification_status;
+
+/// No run has completed and nothing is triggered — the default-mode
+/// run-outcome input for tests that are not about #871.
+static NO_RUN: crate::run_outcome::RunHealth = crate::run_outcome::RunHealth {
+    verdict: None,
+    streak: 0,
+    detail: String::new(),
+};
+static TRIGGER_CLEAR: crate::run_outcome::TriggerGate = crate::run_outcome::TriggerGate::Clear;
+
+/// A fold with no cells and no `foldedAt` — writes no `runOutcome`.
+fn no_runs_fold() -> super::run_outcome::PolicyRunFold {
+    super::run_outcome::PolicyRunFold {
+        cells: Vec::new(),
+        folded_at: None,
+        health: NO_RUN.clone(),
+    }
+}
+
+fn reconciled_runs() -> PolicyRunReadiness<'static> {
+    PolicyRunReadiness {
+        readiness: Default::default(),
+        health: &NO_RUN,
+        trigger: &TRIGGER_CLEAR,
+    }
+}
 
 fn at(y: i32, mo: u32, d: u32) -> DateTime<Utc> {
     Utc.with_ymd_and_hms(y, mo, d, 2, 0, 0).single().unwrap()

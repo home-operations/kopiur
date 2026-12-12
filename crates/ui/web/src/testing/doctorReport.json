@@ -144,6 +144,21 @@
         "title": "no recent failed snapshots/restores"
       },
       {
+        "check": "run-outcomes",
+        "denied": [
+          {
+            "fix": "grant `list` on `snapshotschedules` to run this check",
+            "resource": "snapshotschedules",
+            "sentence": "you may not list snapshotschedules",
+            "verb": "list"
+          }
+        ],
+        "objects": [],
+        "outcome": "NotPermitted",
+        "scope": "namespace",
+        "title": "latest runs succeeded"
+      },
+      {
         "check": "recent-warnings",
         "denied": [],
         "objects": [],

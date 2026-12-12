@@ -10,12 +10,14 @@
 use axum::extract::State;
 use axum::{Json, Router, routing::get};
 
+use kopiur_api::common::effective_readiness;
 use kopiur_api::expand::{label_selector_string, labels_match_selector};
 use kopiur_api::{SnapshotPolicy, SnapshotSchedule};
 use kopiur_ui_model::views::ScheduleRow;
 
 use crate::AppState;
 use crate::api::problem::ApiError;
+use crate::api::run_outcome::{last_run_failure, last_run_succeeded, readiness_mode_view};
 use crate::api::{NamespaceQuery, UiQuery, client_for, failing_since};
 use crate::auth::CurrentIdentity;
 
@@ -27,6 +29,9 @@ pub fn router() -> Router<AppState> {
 /// **Pure.** One schedule as a table row.
 pub fn schedule_row(s: &SnapshotSchedule) -> ScheduleRow {
     let status = s.status.as_ref();
+    let conditions = status
+        .map(|st| st.conditions.as_slice())
+        .unwrap_or_default();
     ScheduleRow {
         namespace: s.metadata.namespace.clone().unwrap_or_default(),
         name: s.metadata.name.clone().unwrap_or_default(),
@@ -49,11 +54,12 @@ pub fn schedule_row(s: &SnapshotSchedule) -> ScheduleRow {
             .and_then(|r| r.snapshot_ref.as_ref())
             .map(|s| s.name.clone()),
         consecutive_failures: status.and_then(|st| st.consecutive_failures).unwrap_or(0),
-        failing_since: failing_since(
-            status
-                .map(|st| st.conditions.as_slice())
-                .unwrap_or_default(),
-        ),
+        readiness_mode: readiness_mode_view(effective_readiness(s.spec.readiness.as_ref()).mode),
+        last_run_succeeded: last_run_succeeded(conditions),
+        last_run_failure: last_run_failure(conditions),
+        last_run_failed_at: kopiur_ops::run_outcome::last_run_failed_at(conditions)
+            .map(|t| t.to_rfc3339()),
+        failing_since: failing_since(conditions),
     }
 }
 

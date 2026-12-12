@@ -49,7 +49,14 @@ fn policy_ready_conditions_write_and_clear_the_registered_gate() {
         suspended: vec![],
     };
     let msg = policy_repo_gate_message(&held);
-    let blocked = policy_ready_conditions(&[], generation, false, held.ready_reason(), &msg);
+    let blocked = policy_ready_conditions(
+        &[],
+        generation,
+        false,
+        held.ready_reason(),
+        &msg,
+        &reconciled_runs(),
+    );
     let gate = blocked
         .iter()
         .find(|c| c.type_ == crate::consts::REPOSITORIES_READY_CONDITION)
@@ -68,7 +75,7 @@ fn policy_ready_conditions_write_and_clear_the_registered_gate() {
 
     // Recovery: the gate self-clears to True (because it exists) and Ready
     // returns.
-    let healed = policy_ready_conditions(&blocked, generation, true, "", "");
+    let healed = policy_ready_conditions(&blocked, generation, true, "", "", &reconciled_runs());
     let gate = healed
         .iter()
         .find(|c| c.type_ == crate::consts::REPOSITORIES_READY_CONDITION)
@@ -81,7 +88,7 @@ fn policy_ready_conditions_write_and_clear_the_registered_gate() {
 
     // A never-gated policy never grows the condition: the healthy
     // single-repo status wire stays byte-identical.
-    let never_gated = policy_ready_conditions(&[], generation, true, "", "");
+    let never_gated = policy_ready_conditions(&[], generation, true, "", "", &reconciled_runs());
     assert!(
         !never_gated
             .iter()
@@ -123,7 +130,14 @@ fn held_repositories_split_not_ready_from_suspended() {
         "{msg}"
     );
     // The registered gate is still the one written, whichever the cause.
-    let conds = policy_ready_conditions(&[], Some(1), false, held.ready_reason(), &msg);
+    let conds = policy_ready_conditions(
+        &[],
+        Some(1),
+        false,
+        held.ready_reason(),
+        &msg,
+        &reconciled_runs(),
+    );
     let gate = conds
         .iter()
         .find(|c| c.type_ == crate::consts::REPOSITORIES_READY_CONDITION)

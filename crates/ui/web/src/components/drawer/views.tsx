@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { Lamp } from "../health";
 import { KIND_META } from "../kind";
 import { type CardRow, cardFacts } from "../objectCard";
+import { LastRunFinding } from "../LastRun";
 import type { TabSpec } from "../Tabs";
 import { Chain, type ChainStep } from "./Chain";
 import type { DrawerData } from "./drawerData";
@@ -67,6 +68,27 @@ export function aboutLabel(kind: CardRow["kind"]): string {
 }
 
 /**
+ * What needs fixing on a resource told from its card: a failed last run, for
+ * the two kinds here that record one. Nothing for a replication, whose phase
+ * is its pill; the kinds with a view of their own place theirs themselves.
+ */
+function cardFindings(card: CardRow): ReactNode {
+  switch (card.kind) {
+    case "snapshotSchedule":
+    case "maintenance":
+      return card.row.lastRunSucceeded === false ? <LastRunFinding row={card.row} /> : undefined;
+    case "repository":
+    case "clusterRepository":
+    case "snapshotPolicy":
+    case "snapshot":
+    case "restore":
+    case "repositoryReplication":
+    case "snapshotReplication":
+      return undefined;
+  }
+}
+
+/**
  * A resource told from its card: where it sits, its headline stats, and its
  * facts in one panel.
  */
@@ -88,6 +110,7 @@ function cardView(card: CardRow, now: Date, actions: ReactNode): DrawerView {
         }
         stats={facts.stats}
         statsLabel={`${label} ${facts.name} at a glance`}
+        findings={cardFindings(card)}
       />
     ),
     tabsLabel: aboutLabel(card.kind),

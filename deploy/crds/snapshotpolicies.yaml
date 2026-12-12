@@ -1600,6 +1600,50 @@ spec:
                     nullable: true
                     type: string
                 type: object
+              readiness:
+                description: |-
+                  Whether this policy's `Ready` condition also reflects how its runs turn
+                  out. Absent means `mode: Reconciled` (runs are reported on the
+                  `LastRunSucceeded` condition but never make the policy un-Ready). Set
+                  `mode: RunOutcome` when a GitOps health check should gate on this
+                  policy's backups actually succeeding.
+                nullable: true
+                properties:
+                  countedRuns:
+                    default: All
+                    description: |-
+                      Which runs count toward the policy's verdict. Default `All`. Set
+                      `ScheduledAndTriggered` to keep ad-hoc manual runs (`kubectl kopiur
+                      snapshot now`, the web console, a hand-applied `Snapshot`) from failing
+                      or healing the policy's health.
+                    enum:
+                    - All
+                    - ScheduledAndTriggered
+                    type: string
+                  failureThreshold:
+                    default: 1
+                    description: |-
+                      How many consecutive failed runs of any one (repository x source) cell
+                      it takes before `Ready` goes `False` under `mode: RunOutcome`. Default
+                      `1`: the first failure gates. Raise it to tolerate a flaky run or two
+                      before alerting. Ignored under `mode: Reconciled`; `LastRunSucceeded`
+                      always reports the latest runs regardless of this value. Must be at
+                      least `1`.
+                    format: uint32
+                    minimum: 1.0
+                    type: integer
+                  mode:
+                    default: Reconciled
+                    description: |-
+                      Whether run outcomes are folded into `Ready`. Default `Reconciled`
+                      (they are not; the `LastRunSucceeded` condition still reports them).
+                      Set `RunOutcome` to make GitOps health checks gate on this policy's
+                      backups succeeding, including runs started by `spec.trigger.manual`.
+                    enum:
+                    - Reconciled
+                    - RunOutcome
+                    type: string
+                type: object
               repositories:
                 description: |-
                   Multi-repository fan-out: every listed `Repository`/`ClusterRepository`
@@ -1985,6 +2029,47 @@ spec:
               suspend:
                 description: Pause this recipe declaratively (schedules and reconcile skip a suspended policy).
                 type: boolean
+              trigger:
+                description: |-
+                  GitOps manual trigger: setting `trigger.manual` to a new value runs the
+                  policy once, without a `SnapshotSchedule` or a CLI call. Absent by
+                  default (no trigger). Use it to take a backup as part of a GitOps change
+                  (e.g. before an upgrade) and wait on the result through the policy's
+                  conditions.
+                nullable: true
+                properties:
+                  concurrency:
+                    default: Wait
+                    description: |-
+                      What to do when a cell already has a run in flight. Default `Wait`
+                      (start the trigger run once it finishes); set `Allow` to start it
+                      immediately.
+                    enum:
+                    - Wait
+                    - Allow
+                    type: string
+                  manual:
+                    description: |-
+                      Free-form token; every NEW value runs the policy once (one `Snapshot`
+                      per current (repository x source) cell). Re-applying the value the
+                      policy already ran is a no-op, and so is removing the field. A failed
+                      trigger is final for its token: change the value to retry. Any non-empty
+                      string up to 253 bytes works — an image tag, a release version or a
+                      timestamp are typical. Absent by default (no trigger).
+                    nullable: true
+                    type: string
+                  onNoSources:
+                    default: Defer
+                    description: |-
+                      What to do when the policy currently matches no sources. Default
+                      `Defer` (the token waits for a source without holding `Ready`); set
+                      `Hold` to also hold `Ready` under `readiness.mode: RunOutcome` until the
+                      token has run.
+                    enum:
+                    - Defer
+                    - Hold
+                    type: string
+                type: object
               upload:
                 description: Upload parallelism (kopia's `--max-parallel-snapshots` / `--max-parallel-file-reads`).
                 nullable: true
@@ -2430,6 +2515,132 @@ spec:
                     format: int64
                     nullable: true
                     type: integer
+                type: object
+              runOutcome:
+                description: |-
+                  The latest completed run of every current (repository x source) cell,
+                  which `LastRunSucceeded` (and, under `readiness.mode: RunOutcome`,
+                  `Ready`) are derived from. Maintained by the controller; cells no longer
+                  in the policy are pruned. Absent until a run completes.
+                nullable: true
+                properties:
+                  cells:
+                    description: |-
+                      One entry per current (repository x source) cell that has completed at
+                      least one counted run.
+                    items:
+                      description: |-
+                        The latest completed run of one (repository x source) cell.
+                        
+                        Folded monotonically: an entry only ever advances to a strictly newer
+                        completed run, so a controller restart or retention pruning the failed
+                        `Snapshot` never heals a recorded failure.
+                      properties:
+                        consecutiveFailures:
+                          description: |-
+                            Back-to-back failed runs of this cell; `0` after a success. Compared
+                            against `spec.readiness.failureThreshold`.
+                          format: uint32
+                          minimum: 0.0
+                          type: integer
+                        key:
+                          description: |-
+                            The cell this entry covers, keyed the same way as
+                            `verificationStamps` (repository key and/or matched-PVC member).
+                          type: string
+                        lastTerminalAt:
+                          description: RFC3339 instant the cell's latest counted run finished.
+                          type: string
+                        snapshot:
+                          description: Name of the `Snapshot` that run produced.
+                          type: string
+                        verdict:
+                          description: How that run turned out.
+                          enum:
+                          - Succeeded
+                          - Failed
+                          type: string
+                      required:
+                      - consecutiveFailures
+                      - key
+                      - lastTerminalAt
+                      - snapshot
+                      - verdict
+                      type: object
+                    type: array
+                  foldedAt:
+                    description: |-
+                      RFC3339 instant of the last fold pass that DECIDED the policy's live
+                      cell set (a pass whose `pvcSelector` matched nothing, or whose members
+                      could not be resolved, leaves it untouched). A `Failed` `Snapshot` that
+                      finished at or before this instant and whose cell is not in `cells` was
+                      seen by a decided fold that found its cell gone, so failure-history
+                      pruning no longer has to wait for that cell to record it. Maintained
+                      by the controller.
+                    nullable: true
+                    type: string
+                type: object
+              trigger:
+                description: |-
+                  The run requested by the most recent `spec.trigger.manual` token: which
+                  token, its phase, and the `Snapshot`s it created. Absent until a token is
+                  first set; kept as history when the token is removed.
+                nullable: true
+                properties:
+                  children:
+                    additionalProperties:
+                      description: Lifecycle of the run a trigger token requested. Closed enum.
+                      enum:
+                      - Pending
+                      - Running
+                      - Succeeded
+                      - Failed
+                      type: string
+                    description: |-
+                      The phase of each of the token's `Snapshot`s (keyed by name), as last
+                      observed by the controller: `Running`, `Succeeded` (also for a run that
+                      found nothing changed) or `Failed`. A finished entry never changes. A
+                      `Snapshot` that was deleted before it finished is recorded `Failed`, and
+                      a `Snapshot` that is listed in `snapshots` but has no entry here has not
+                      been seen yet.
+                    type: object
+                  completedAt:
+                    description: RFC3339 instant the token's run reached a terminal phase.
+                    nullable: true
+                    type: string
+                  manual:
+                    description: The `spec.trigger.manual` token this status reflects, verbatim.
+                    nullable: true
+                    type: string
+                  phase:
+                    description: Lifecycle of the run a trigger token requested. Closed enum.
+                    enum:
+                    - Pending
+                    - Running
+                    - Succeeded
+                    - Failed
+                    nullable: true
+                    type: string
+                  reason:
+                    description: |-
+                      Machine-readable reason for the current phase (e.g. `NoSourcesMatched`,
+                      `WaitingForInFlightRun`).
+                    nullable: true
+                    type: string
+                  requestedAt:
+                    description: RFC3339 instant the controller first saw this token.
+                    nullable: true
+                    type: string
+                  snapshots:
+                    description: |-
+                      The frozen manifest of `Snapshot`s this token runs, one per (repository
+                      x source) cell, fixed when the token's run starts — so a source added
+                      later is not part of it. Some may not exist yet (under `concurrency:
+                      Wait` a cell waits for an in-flight run of that cell first);
+                      `children` records which have been seen and how each turned out.
+                    items:
+                      type: string
+                    type: array
                 type: object
               verification:
                 description: |-

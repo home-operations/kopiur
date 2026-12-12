@@ -12,6 +12,7 @@ mod mover_defaults_flow;
 mod mover_merge;
 mod placement;
 mod privileged;
+mod readiness;
 mod repository_ref;
 mod rfc3339;
 mod schedule_defaults;

@@ -65,7 +65,7 @@ fn exports_every_wire_type_as_typescript() {
         .filter(|n| n.ends_with(".ts"))
         .count();
     assert_eq!(
-        exported, 86,
+        exported, 90,
         "expected one .ts file per wire type; add the new type's root to \
              `export_all` and bump this count deliberately. 64 -> 65 when \
              `GateSeverityView` replaced `GateHit.severity`/`GateDescriptor.severity`'s \
@@ -99,6 +99,11 @@ fn exports_every_wire_type_as_typescript() {
              a check the user may not run is an outcome with typed denials \
              instead of a `Warn` whose message the SPA searched for a marker; \
              85 -> 86 for `RestoreRetryView` (#813), so a restore waiting to run \
-             again after a repository outage says when, as a time and not prose"
+             again after a repository outage says when, as a time and not prose; \
+             86 -> 90 for `ReadinessModeView`, `RunVerdictView`, \
+             `TriggerPhaseView` and `TriggerView` (#871), so the policy, \
+             schedule and maintenance rows say whether `Ready` waits on run \
+             outcomes, how the last run went, and where a GitOps manual \
+             trigger stands"
     );
 }

@@ -136,4 +136,13 @@ describe("narrowStatusReport", () => {
     // The date is optional: a report from before it existed is not partial.
     expect(report.complete).toBe(true);
   });
+
+  it("reads the sections the server left out, keeping only readable notes", () => {
+    expect(narrowStatusReport(full).notes).toEqual([]);
+    const report = narrowStatusReport({ ...full, notes: ["maintenances (forbidden): x", 7] });
+    expect(report.notes).toEqual(["maintenances (forbidden): x"]);
+    // A note is about a section the overview does not render: never "incomplete".
+    expect(report.complete).toBe(true);
+    expect(narrowStatusReport(null).notes).toEqual([]);
+  });
 });

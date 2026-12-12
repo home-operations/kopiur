@@ -155,7 +155,7 @@ async fn run_all_reports_only_the_checks_it_was_asked_for() {
     }
 }
 
-/// And the default still produces the full ten-row report against the same
+/// And the default still produces the full eleven-row report against the same
 /// unreachable context, so the subset did not quietly become the norm.
 #[tokio::test]
 async fn run_all_without_a_selector_still_reports_every_check() {
@@ -170,7 +170,7 @@ async fn run_all_without_a_selector_still_reports_every_check() {
 
 /// [`DoctorCheck::ALL`] is hand-written, so it is the one place a new check
 /// can be forgotten. The `position` match below is exhaustive: variant
-/// eleven does not compile until somebody writes its arm, and the arm is
+/// twelve does not compile until somebody writes its arm, and the arm is
 /// right next to the assertion telling them to extend `ALL` and the count.
 #[test]
 fn all_lists_every_check_once_in_run_order() {
@@ -185,12 +185,13 @@ fn all_lists_every_check_once_in_run_order() {
             DoctorCheck::SnapshotReplications => 6,
             DoctorCheck::NoStuckWork => 7,
             DoctorCheck::RecentFailures => 8,
-            DoctorCheck::RecentWarnings => 9,
+            DoctorCheck::RunOutcomes => 9,
+            DoctorCheck::RecentWarnings => 10,
         }
     }
     assert_eq!(
         DoctorCheck::ALL.len(),
-        10,
+        11,
         "a new check must be added to `DoctorCheck::ALL` (and to `position` above, \
              and to this count) or it can never be named in `?checks=`"
     );
@@ -269,10 +270,15 @@ fn every_doctor_check_has_a_distinct_title() {
         DoctorCheck::CredentialsPresent,
         DoctorCheck::NoStuckWork,
         DoctorCheck::RecentFailures,
+        DoctorCheck::RunOutcomes,
         DoctorCheck::RecentWarnings,
     ];
     let titles: std::collections::BTreeSet<&str> = checks.iter().map(|c| c.title()).collect();
-    assert_eq!(titles.len(), checks.len(), "doctor runs 9 distinct checks");
+    assert_eq!(
+        titles.len(),
+        checks.len(),
+        "every listed check has its own title"
+    );
 }
 
 #[test]

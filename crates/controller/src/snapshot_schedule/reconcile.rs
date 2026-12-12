@@ -9,17 +9,25 @@ use chrono::{DateTime, Utc};
 use kube::runtime::controller::Action;
 use kube::{Api, ResourceExt};
 
+use kopiur_api::common::{ReadinessSpec, TimezoneAmbiguity, effective_readiness};
 use kopiur_api::{Snapshot, SnapshotSchedule, validate};
 
+use super::fire::FanoutCapSkip;
 use super::first_run::reconcile_first_pin;
 use super::history::{maintain_children, schedule_children};
 use super::next_fire;
+use super::outcome::{
+    ScheduleOutcomeFold, completed_slots_since, fold_schedule_outcome, recorded_run_at,
+    schedule_run_health, with_outcome,
+};
 use super::pinned::reconcile_pinned_slot;
 use super::resolve::resolve_effective_schedule;
+use super::status::{ScheduleHold, schedule_ready_status};
 use super::timing::EffectiveSchedule;
 use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::io;
+use crate::run_outcome::RunHealth;
 
 /// The per-pass facts every branch of a schedule reconcile reads.
 pub(super) struct SchedulePass<'a> {
@@ -32,6 +40,13 @@ pub(super) struct SchedulePass<'a> {
     /// The deterministic-jitter seed: the schedule UID (name as a fallback).
     pub(super) seed: String,
     pub(super) now: DateTime<Utc>,
+    /// This pass's run-outcome fold (#871), computed ONCE from the children
+    /// population and carried by every status write ([`Self::patch_status`]).
+    pub(super) outcome: ScheduleOutcomeFold,
+    /// [`Self::outcome`] as the shared readiness input.
+    pub(super) health: RunHealth,
+    /// The effective `spec.readiness`.
+    pub(super) readiness: ReadinessSpec,
 }
 
 impl SchedulePass<'_> {
@@ -47,9 +62,40 @@ impl SchedulePass<'_> {
         )
     }
 
-    /// One merge-patch of the schedule's status.
+    /// One merge-patch of the schedule's status, always carrying this pass's
+    /// run-outcome fields ([`with_outcome`]) so no write path can record a
+    /// stale streak.
     pub(super) async fn patch_status(&self, status: serde_json::Value) -> Result<()> {
-        io::patch_status(&self.api, &self.name, status).await
+        io::patch_status(&self.api, &self.name, with_outcome(status, &self.outcome)).await
+    }
+
+    /// [`schedule_ready_status`] with this pass's run health and readiness.
+    pub(super) fn ready_status(
+        &self,
+        ambiguity: Option<&TimezoneAmbiguity>,
+        hold: Option<ScheduleHold<'_>>,
+        fanout_cap: Option<&[FanoutCapSkip]>,
+    ) -> (serde_json::Value, i64) {
+        schedule_ready_status(
+            self.schedule,
+            ambiguity,
+            hold,
+            fanout_cap,
+            &self.health,
+            self.readiness,
+        )
+    }
+
+    /// Whether status must be written for the run outcome alone: a newly
+    /// folded slot, or a `LastRunSucceeded` condition not yet recorded (a
+    /// schedule written by an older build).
+    pub(super) fn outcome_changed(&self) -> bool {
+        let recorded = self.schedule.status.as_ref().is_some_and(|s| {
+            s.conditions
+                .iter()
+                .any(|c| c.type_ == kopiur_api::consts::LAST_RUN_SUCCEEDED_CONDITION)
+        });
+        self.outcome.changed || !recorded
     }
 
     /// Requeue for a freshly-pinned `next` slot (60s if it is somehow not in
@@ -84,7 +130,17 @@ pub(super) async fn reconcile_inner(schedule: &SnapshotSchedule, ctx: &Context) 
     // gate read propagates that error exactly as its own list did before.
     let snap_api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), &namespace);
     let children = schedule_children(ctx, &namespace, &sched_name).await;
-    maintain_children(schedule, &snap_api, &sched_name, &children).await;
+    maintain_children(ctx, schedule, &snap_api, &sched_name, &children).await;
+    // #871: fold every fully-finished slot newer than the recorded outcome,
+    // oldest first. A list error folds nothing (the recorded outcome stands),
+    // never "no runs".
+    let recorded_at = recorded_run_at(schedule.status.as_ref());
+    let finished = children
+        .as_ref()
+        .map(|c| completed_slots_since(c, &sched_name, recorded_at))
+        .unwrap_or_default();
+    let outcome = fold_schedule_outcome(schedule.status.as_ref(), finished);
+    let health = schedule_run_health(&outcome);
 
     let pass = SchedulePass {
         ctx,
@@ -95,6 +151,9 @@ pub(super) async fn reconcile_inner(schedule: &SnapshotSchedule, ctx: &Context) 
         name: sched_name,
         seed: schedule.uid().unwrap_or_else(|| schedule.name_any()),
         now: Utc::now(),
+        outcome,
+        health,
+        readiness: effective_readiness(schedule.spec.readiness.as_ref()),
     };
     // Effective cron TIMING resolution for this reconcile — timezone AND jitter
     // window. When the schedule sets its own `spec.schedule.{timezone,jitter}`, each

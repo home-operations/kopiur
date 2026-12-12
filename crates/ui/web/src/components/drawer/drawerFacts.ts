@@ -7,6 +7,13 @@ import type { CardRow } from "../objectCard";
 import { replicationStateLabel } from "../replication";
 import { repositoryPhaseLabel } from "../repository";
 import { restorePhaseLabel } from "../restore";
+import {
+  type RunOutcomeRow,
+  lastRun,
+  lastRunWord,
+  readinessText,
+  trackOutcomeWord,
+} from "../runOutcome";
 import { deletionPolicyLabel, originLabel } from "../snapshot";
 import type { Absence } from "../StatStrip";
 
@@ -84,6 +91,17 @@ class Builder {
     return this;
   }
 
+  /**
+   * The newest completed run's verdict and what `Ready` waits on. The verdict
+   * is a word — the failure's message is the finding at the top of the drawer.
+   */
+  runOutcome(row: RunOutcomeRow): this {
+    return this.fact("Last run", lastRunWord(lastRun(row))).fact(
+      "Readiness",
+      readinessText(row.readinessMode),
+    );
+  }
+
   done(): DrawerFacts {
     return { facts: this.facts, related: this.related };
   }
@@ -119,7 +137,7 @@ export function drawerFacts(card: CardRow): DrawerFacts {
       if (s.policySelector !== null && s.policySelector !== undefined) {
         b.fact("Fires policies matching", s.policySelector, true);
       }
-      b.fact("Suspended", yesNo(s.suspended));
+      b.fact("Suspended", yesNo(s.suspended)).runOutcome(s);
       b.sibling("Fires", "snapshotPolicy", s.policy, s.namespace);
       b.sibling("Last snapshot", "snapshot", s.lastSnapshot, s.namespace);
       return b.done();
@@ -160,6 +178,9 @@ export function drawerFacts(card: CardRow): DrawerFacts {
           : [run.mode, run.phase].filter((p): p is string => typeof p === "string").join(" · ") ||
               "requested",
       );
+      b.runOutcome(m)
+        .fact("Quick last outcome", trackOutcomeWord(m.quick.lastOutcome))
+        .fact("Full last outcome", trackOutcomeWord(m.full.lastOutcome));
       b.ref("Repository", m.repository);
       // A projected Maintenance is usually owned by the repository it governs;
       // naming the same object twice says nothing the first did not.

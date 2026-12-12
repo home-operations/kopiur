@@ -127,6 +127,8 @@ fn policy_fixture(terminating: bool) -> SnapshotPolicy {
             credential_projection: None,
             deletion: None,
             adoption: None,
+            readiness: None,
+            trigger: None,
         },
     );
     if terminating {

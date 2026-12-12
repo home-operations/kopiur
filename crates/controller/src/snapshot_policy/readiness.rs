@@ -133,10 +133,7 @@ pub(super) async fn park_suspended(pass: &PolicyPass<'_>) -> Result<Action> {
         "Suspended",
         "SnapshotPolicy is suspended (spec.suspend); skipping retention and backups",
     );
-    pass.patch_guarded(
-        serde_json::json!({ "observedGeneration": pass.generation, "conditions": conditions }),
-    )
-    .await?;
+    pass.patch_guarded(parked_body(pass, conditions)?).await?;
     Ok(Action::requeue(std::time::Duration::from_secs(300)))
 }
 
@@ -211,9 +208,23 @@ pub(super) async fn park_all_held(
         gate_message,
         pass.generation,
     );
-    pass.patch_guarded(
-        serde_json::json!({ "observedGeneration": pass.generation, "conditions": conditions }),
-    )
-    .await?;
+    pass.patch_guarded(parked_body(pass, conditions)?).await?;
     Ok(Action::requeue(std::time::Duration::from_secs(15)))
+}
+
+/// The parked status body: the conditions, plus — #871 — a fresh
+/// `spec.trigger.manual` token recorded `Pending` / `WaitingForPolicy`
+/// ([`super::trigger::parked_trigger_status`]), so GitOps sees the request was
+/// observed while the policy's own hold explains why it waits.
+fn parked_body(
+    pass: &PolicyPass<'_>,
+    conditions: Vec<k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition>,
+) -> Result<serde_json::Value> {
+    let mut body =
+        serde_json::json!({ "observedGeneration": pass.generation, "conditions": conditions });
+    if let Some(t) = super::trigger::parked_trigger_status(pass.config, chrono::Utc::now()) {
+        let stored = pass.config.status.as_ref().and_then(|s| s.trigger.as_ref());
+        body["trigger"] = super::trigger::trigger_status_patch(stored, &t)?;
+    }
+    Ok(body)
 }

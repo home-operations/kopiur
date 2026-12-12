@@ -223,6 +223,25 @@ pub const CATALOG_SCAN_REQUESTED_ANNOTATION: &str =
 pub const CACHE_RESET_REQUESTED_ANNOTATION: &str =
     "kopiur.home-operations.com/cache-reset-requested-at";
 
+/// Annotation stamped on every `Snapshot` a `SnapshotSchedule` creates: the
+/// RFC3339 slot instant it fired for. Groups a firing's fan-out children so
+/// the schedule can tell when a whole firing has finished and how it turned
+/// out (`status.lastCompletedRun`). Children created before this annotation
+/// existed fall back to the slot encoded in their deterministic name.
+pub const SLOT_ANNOTATION: &str = "kopiur.home-operations.com/slot";
+
+/// Annotation stamped on every `Snapshot` a `SnapshotPolicy`'s
+/// `spec.trigger.manual` token creates: the full lowercase hex SHA-256 of the
+/// token. Ties each child to the token that requested it (the token itself is
+/// free-form and may not fit a label or a name), so re-applying a token never
+/// creates its children twice.
+pub const TRIGGER_TOKEN_ANNOTATION: &str = "kopiur.home-operations.com/trigger-token";
+
+/// The maximum length of a `spec.trigger.manual` token, in BYTES (UTF-8) — the
+/// DNS-subdomain bound, long enough for any image reference tag or release
+/// string. Enforced at admission and defensively by the controller.
+pub const MAX_TRIGGER_TOKEN_BYTES: usize = 253;
+
 /// The API version string for kopiur CRDs (used in mover `TargetRef`s and
 /// `kubectl -o name`-style output).
 pub const API_VERSION: &str = "kopiur.home-operations.com/v1alpha1";

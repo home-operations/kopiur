@@ -12,6 +12,7 @@ import {
 } from "../../test-utils";
 
 const schedule: ScheduleRow = {
+  readinessMode: "reconciled",
   namespace: "kopiur-dev",
   name: "nightly",
   policy: "app-data",
@@ -25,6 +26,7 @@ const schedule: ScheduleRow = {
 
 const policy: PolicyDetail = {
   row: {
+    readinessMode: "reconciled",
     namespace: "kopiur-dev",
     name: "app-data",
     repositories: ["Repository/kopiur-dev/dev-repo"],

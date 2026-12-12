@@ -10,7 +10,10 @@ use kopiur_api::{
 
 use crate::snapshots::RepoFilter;
 
+mod optional_kinds;
 mod repository_display;
+mod run_outcomes;
+mod stalled_kinds;
 
 #[test]
 fn build_report_counts_in_flight_and_stalled() {
@@ -40,8 +43,10 @@ status: { phase: Running }
         policies: vec![],
         schedules: vec![],
         snapshot_replications: None,
+        maintenances: None,
         snapshots: vec![snap],
         restores: vec![],
+        notes: Vec::new(),
     };
     let report = build_report(&inputs, None);
     assert_eq!(report.repositories.len(), 1);

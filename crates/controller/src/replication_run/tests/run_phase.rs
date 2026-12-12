@@ -200,18 +200,18 @@ fn a_job_ttl_reaped_during_a_suspension_is_still_reported_lost() {
 #[test]
 fn the_idle_arm_reports_a_stall_over_the_ordinary_idle_line() {
     // No stall: the ordinary Ready/Idle report.
-    let (ready, reason, message) = idle_report(None);
-    assert!(ready);
-    assert_eq!(reason, "Idle");
-    assert!(message.contains("waiting for the next scheduled run"));
+    let r = idle_report(None, None, None);
+    assert_eq!(r.outcome, crate::io::ReadyOutcome::Ready);
+    assert_eq!(r.reason, "Idle");
+    assert!(r.message.contains("waiting for the next scheduled run"));
 
     // A stall from a requested run REPLACES it — one Ready writer per
     // reconcile, so the actionable half must be the one that lands.
     let stall = RunStall::new("InvalidRunRequest", "annotation ... is not RFC3339");
-    let (ready, reason, message) = idle_report(Some(&stall));
-    assert!(!ready);
-    assert_eq!(reason, "InvalidRunRequest");
-    assert_eq!(message, "annotation ... is not RFC3339");
+    let r = idle_report(Some(&stall), None, None);
+    assert_eq!(r.outcome, crate::io::ReadyOutcome::Stalled);
+    assert_eq!(r.reason, "InvalidRunRequest");
+    assert_eq!(r.message, "annotation ... is not RFC3339");
 }
 
 #[test]

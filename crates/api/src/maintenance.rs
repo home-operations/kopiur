@@ -71,6 +71,13 @@ pub struct MaintenanceSpec {
     /// Opt-in projection of the repository's credential Secret(s) into this run's namespace (default off).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential_projection: Option<CredentialProjection>,
+    /// Whether this `Maintenance`'s `Ready` condition also reflects how its
+    /// runs turn out. Absent means `mode: Reconciled` (runs are reported on the
+    /// `LastRunSucceeded` condition but never make it un-Ready). Set
+    /// `mode: RunOutcome` when a health check should gate on maintenance
+    /// actually succeeding; quick and full runs count failures separately.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readiness: Option<crate::common::ReadinessSpec>,
 }
 
 /// quick (cheap) and full (`--full`, reclamation) maintenance crons and a shared timezone.

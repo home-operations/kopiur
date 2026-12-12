@@ -36,5 +36,8 @@ pub fn validate_backup_schedule(spec: &SnapshotScheduleSpec) -> Vec<ValidationEr
     if let Err(e) = validate_jitter("spec.schedule.jitter", spec.schedule.jitter.as_deref()) {
         errs.push(e);
     }
+    if let Some(r) = &spec.readiness {
+        errs.extend(validate_failure_threshold(r.failure_threshold));
+    }
     errs
 }

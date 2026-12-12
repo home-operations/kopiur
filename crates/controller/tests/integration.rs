@@ -146,6 +146,8 @@ fn sample_backup_config(name: &str) -> SnapshotPolicy {
             credential_projection: None,
             deletion: None,
             adoption: None,
+            readiness: None,
+            trigger: None,
         },
     )
 }

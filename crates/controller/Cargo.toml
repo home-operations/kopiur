@@ -53,6 +53,10 @@ mimalloc = { workspace = true }
 # Random UI password generation for `spec.server` Generate auth (written once
 # into an operator-owned Secret).
 rand = "0.10"
+# SHA-256 of a `spec.trigger.manual` token: the `trigger-token` annotation and
+# the deterministic `<policy>-trigger-<h8>` child names (#871). Already in the
+# graph.
+sha2 = "0.11"
 # RFC-6902 JSON patches: the compare-and-swap status writes (a `test` op
 # guarding a `replace`), and — in tests — RFC-7386 merge-patch replay so the
 # status-patch convergence tests can replay a reconcile loop. Already in the

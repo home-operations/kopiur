@@ -6,6 +6,7 @@ import { type Lamp, healthLamp } from "../../health";
 import { parseRef } from "../../kind";
 import { cardFacts } from "../../objectCard";
 import { policyVerdict } from "../../policy";
+import { LastRunFinding } from "../../LastRun";
 import { nodeMeaning } from "../../topology/drawer";
 import type { TopologyModel } from "../../topology/model";
 import { Chain, type ChainItem } from "../Chain";
@@ -16,6 +17,7 @@ import { GraphFindings, GraphRelationships } from "../GraphSections";
 import { graphContext } from "../graphFacts";
 import type { DrawerView } from "../views";
 import { PolicyActions } from "./PolicyActions";
+import { RunsTab, TriggerFinding } from "./RunsTab";
 import { BacksUpTab, RetentionTab, SnapshotsTab, VerificationTab } from "./PolicyTabs";
 
 /**
@@ -58,7 +60,8 @@ function writesInto(
 /**
  * One policy: what it writes and whether it has ever worked (the verdict),
  * the schedules that fire it and the repositories it writes into (the chain),
- * then the recipe, its retention, its verification and its runs a tab away.
+ * then the recipe, how its runs went (the last run, readiness, the manual
+ * trigger), its retention, its verification and its snapshots a tab away.
  */
 export function policyView(
   detail: PolicyDetail,
@@ -124,6 +127,8 @@ export function policyView(
         statsLabel={`SnapshotPolicy ${row.name} at a glance`}
         findings={
           <>
+            <LastRunFinding row={row} />
+            <TriggerFinding trigger={row.trigger} />
             <GateFindings
               gates={detail.gates}
               title="Gates holding this policy"
@@ -137,6 +142,7 @@ export function policyView(
     tabsLabel: "About this policy",
     tabs: [
       { id: "backs-up", label: "Backs up", render: () => <BacksUpTab detail={detail} now={now} /> },
+      { id: "runs", label: "Runs", render: () => <RunsTab row={row} now={now} /> },
       { id: "retention", label: "Retention", render: () => <RetentionTab detail={detail} /> },
       {
         id: "verification",
