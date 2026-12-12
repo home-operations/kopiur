@@ -388,7 +388,7 @@ async fn verify_terminal_with(
 /// The body of [`verify_terminal_with`], over an injected status `patch` (the
 /// unit tests' seam; production passes [`patch_target_status`]).
 ///
-/// Reported from the one run that owns the conditions array: a cell of #456's
+/// Reported from the one run that owns the `Verified` condition: a cell of #456's
 /// (repository x member) fan-out writes NOTHING here, because N of them run
 /// concurrently on one policy and a merge-patched `conditions` array replaces
 /// its siblings' — and the controller's `Ready`. See [`verify_failed_body`] for

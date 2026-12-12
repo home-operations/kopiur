@@ -217,13 +217,61 @@ impl KubeStatusReporter {
     /// body shape (`Maintenance`, the verify `SnapshotPolicy`,
     /// `RepositoryReplication`, `SnapshotReplication`). No claim-key nesting:
     /// those targets never carry one.
+    ///
+    /// A body that carries `status.conditions` is NOT sent verbatim (#871): a
+    /// merge patch replaces arrays, so it would wipe the controller's own
+    /// conditions. It is a read-modify-write instead — GET the live status,
+    /// upsert only this body's condition types
+    /// ([`conditions_patch_body`](super::conditions_patch_body)), PATCH under a
+    /// `resourceVersion` precondition, and retry a 409 (another writer landed
+    /// in between) up to [`CONDITIONS_WRITE_ATTEMPTS`] times with jitter.
     pub async fn patch_raw(&self, body: &serde_json::Value) -> Result<()> {
         use kube::api::{Patch, PatchParams};
-        self.api
-            .patch_status(&self.name, &PatchParams::default(), &Patch::Merge(body))
-            .await
-            .map_err(|e| self.status_patch_err(e))?;
-        Ok(())
+        if super::conditions_patch_body(body, None, None).is_none() {
+            self.api
+                .patch_status(&self.name, &PatchParams::default(), &Patch::Merge(body))
+                .await
+                .map_err(|e| self.status_patch_err(e))?;
+            return Ok(());
+        }
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            let live = self
+                .api
+                .get_status(&self.name)
+                .await
+                .map_err(|e| self.status_read_err(e))?;
+            let merged = super::conditions_patch_body(
+                body,
+                live.data.get("status"),
+                live.metadata.resource_version.as_deref(),
+            )
+            .unwrap_or_else(|| body.clone());
+            match self
+                .api
+                .patch_status(&self.name, &PatchParams::default(), &Patch::Merge(&merged))
+                .await
+            {
+                Ok(_) => return Ok(()),
+                Err(kube::Error::Api(s))
+                    if s.code == 409 && attempt < CONDITIONS_WRITE_ATTEMPTS =>
+                {
+                    tokio::time::sleep(conflict_backoff(attempt)).await;
+                }
+                Err(e) => return Err(self.status_patch_err(e)),
+            }
+        }
+    }
+
+    /// The typed error for a rejected status GET on this target.
+    fn status_read_err(&self, source: kube::Error) -> MoverError {
+        MoverError::StatusRead {
+            kind: self.kind.clone(),
+            namespace: self.namespace.clone(),
+            name: self.name.clone(),
+            source: Box::new(source),
+        }
     }
 
     /// The typed error for a rejected status PATCH on this target.
@@ -315,6 +363,21 @@ pub(super) fn pin_resolved_body(
             serde_json::json!({ "status": { "claims": { key: { "resolved": resolved } } } })
         }
     }
+}
+
+/// How many read-modify-write rounds a conditions-touching [`KubeStatusReporter::patch_raw`]
+/// makes before surfacing the 409 (another writer kept landing first).
+pub const CONDITIONS_WRITE_ATTEMPTS: u32 = 5;
+
+/// Linear backoff plus up to 50ms of jitter between conflict retries. The
+/// jitter is drawn from the clock's sub-second nanos (no RNG dependency): it
+/// only has to de-synchronise two movers that conflicted on the same object.
+fn conflict_backoff(attempt: u32) -> std::time::Duration {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or_default();
+    std::time::Duration::from_millis(u64::from(attempt) * 25 + u64::from(nanos % 50))
 }
 
 /// Split `group/version` (or bare `version`) into `(group, version)`.

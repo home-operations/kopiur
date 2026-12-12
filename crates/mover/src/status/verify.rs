@@ -4,8 +4,9 @@
 /// `{ "status": ... }` body for a successful verification.
 ///
 /// `stamp_key: None` (the classic flat flow — one repository, one verification
-/// member): stamp the flat `lastVerified` and a `Verified=True` condition —
-/// byte-identical to every prior operator.
+/// member): stamp the flat `lastVerified` and a `Verified=True` condition. The
+/// reporter upserts that condition into the policy's LIVE conditions (never
+/// replacing the array — #871), so the controller's `Ready` & co. survive.
 ///
 /// `stamp_key: Some(key)` (one cell of a (repository x member) grid: #368's
 /// per-repository dimension, #456's per-member dimension, or both): stamp ONLY
@@ -52,9 +53,9 @@ pub fn verify_ok_body(
 /// same reason:
 ///
 /// * `None` (the classic flat flow — one repository, one verification member):
-///   there is exactly ONE verify mover per policy, so it owns the conditions
-///   array and reports `Verified=False` — byte-identical to every prior
-///   operator.
+///   there is exactly ONE verify mover per policy, so it reports
+///   `Verified=False` — upserted into the live conditions by the reporter, so
+///   the controller's own rows are preserved (#871).
 /// * `Some(_)` (one cell of a (repository x member) grid): write NOTHING. A
 ///   JSON merge patch REPLACES arrays, and #456's fan-out means N concurrent
 ///   movers per policy; a bare `conditions` array from each of them clobbers

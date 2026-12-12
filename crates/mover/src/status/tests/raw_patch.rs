@@ -85,7 +85,9 @@ async fn patch_raw_targets_status_subresource_path() {
         recording_client(log.clone(), StatusCode::OK),
         &target("Maintenance", "nightly"),
     );
-    let body = serde_json::json!({ "status": { "conditions": [{ "type": "LeaseOwned" }] } });
+    // No `conditions` in the body ⇒ a single verbatim PATCH (a conditions body
+    // is a GET + precondition PATCH instead — see `conditions_merge`).
+    let body = serde_json::json!({ "status": { "ownership": { "owner": "kopiur" } } });
     reporter.patch_raw(&body).await.expect("patch succeeds");
 
     let seen = log.lock().unwrap().clone();

@@ -16,6 +16,7 @@
 /// `failure` property until the API type landed).
 pub use kopiur_api::common::FailureBlock;
 
+mod conditions_merge;
 mod failure;
 mod maintenance;
 mod replication;
@@ -23,6 +24,7 @@ mod reporter;
 mod update;
 mod verify;
 
+pub use conditions_merge::{conditions_patch_body, upsert_conditions};
 pub use failure::{capped_tail, failure_block_from_kopia};
 pub use maintenance::{
     MaintenanceObservations, lease_blocked_body, lease_condition_body, maintenance_failed_body,

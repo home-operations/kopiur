@@ -26,6 +26,9 @@ mod reporter;
 /// `KubeStatusReporter::patch_raw`, the raw-body flows' transport (MOV-8).
 mod raw_patch;
 
+/// #871: conditions are upserted into the live array, never replaced.
+mod conditions_merge;
+
 // --- #443: claim-scoped status bodies ---------------------------------
 
 mod claim_scoped_bodies;
