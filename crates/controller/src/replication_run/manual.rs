@@ -8,6 +8,7 @@ use crate::consts::{
 use crate::error::{Error, Result};
 use crate::metrics::{ReplicationKind, ReplicationRunTrigger};
 use crate::naming::suffixed_job_name;
+use crate::run_outcome::ReadyOverride;
 use crate::snapshot::job_terminal_state;
 use chrono::{DateTime, Utc};
 use k8s_openapi::api::batch::v1::Job;
@@ -280,4 +281,81 @@ where
     )
     .await?;
     Ok(())
+}
+
+/// `Ready` reason for a failed replication run — scheduled or requested.
+pub const REPLICATION_FAILED_REASON: &str = "ReplicationFailed";
+
+/// The `Ready` message for a failed REQUESTED run (what / why / fix). Shared by
+/// the pass that observes the failure and [`idle_ready`] on every later pass,
+/// so the text never depends on which of them wrote it first.
+pub fn failed_manual_run_message(requested_at: &str) -> String {
+    format!(
+        "the requested replication run (run-requested {requested_at}) failed, and no \
+         replication has succeeded since. Fix: read the failed Job's pod logs, correct the \
+         cause, then request a new run with `kubectl kopiur replication run` or wait for the \
+         next scheduled run; a later successful run clears this"
+    )
+}
+
+/// **Pure.** What the idle (nothing-due) arm reports when THIS pass left no
+/// stall (#871).
+///
+/// `Stalled`/[`REPLICATION_FAILED_REASON`] while the recorded requested run is
+/// `Failed` and its `completedAt` is newer than `lastReplicated` (or nothing has
+/// ever replicated) — so an answered failure no longer reverts to `Ready/Idle`
+/// one reconcile later. A later successful run (scheduled or requested) stamps
+/// a newer `lastReplicated` and clears it. Otherwise `Ready`/`Idle`.
+///
+/// A `Failed` record with no (or an unparseable) `completedAt` only sticks
+/// when nothing has ever replicated: with a success on record we cannot prove
+/// the failure is the newer of the two, and wedging `Stalled` forever is worse.
+/// Deterministic in its inputs, so the transition-guarded `Ready` write never
+/// flaps between the two answers.
+pub fn idle_ready(
+    manual: Option<&ReplicationManualRunStatus>,
+    last_replicated: Option<&str>,
+) -> ReadyOverride {
+    match manual.filter(|m| failed_since_last_success(m, last_replicated)) {
+        Some(m) => ReadyOverride {
+            outcome: crate::io::ReadyOutcome::Stalled,
+            reason: REPLICATION_FAILED_REASON,
+            message: failed_manual_run_message(m.requested_at.as_deref().unwrap_or("<unknown>")),
+        },
+        None => ReadyOverride {
+            outcome: crate::io::ReadyOutcome::Ready,
+            reason: "Idle",
+            message: "idle; waiting for the next scheduled run".to_string(),
+        },
+    }
+}
+
+/// Whether `manual` records a FAILED run that no later success superseded.
+fn failed_since_last_success(
+    manual: &ReplicationManualRunStatus,
+    last_replicated: Option<&str>,
+) -> bool {
+    // Exhaustive: a new phase must state whether it is a sticky failure.
+    let failed = match manual.phase.as_ref() {
+        Some(ReplicationManualRunPhase::Failed) => true,
+        Some(
+            ReplicationManualRunPhase::Pending
+            | ReplicationManualRunPhase::Running
+            | ReplicationManualRunPhase::Succeeded
+            | ReplicationManualRunPhase::Unknown(_),
+        )
+        | None => false,
+    };
+    if !failed {
+        return false;
+    }
+    let parse = |s: &str| DateTime::parse_from_rfc3339(s).ok();
+    let Some(success) = last_replicated.and_then(parse) else {
+        return true;
+    };
+    manual
+        .completed_at
+        .as_deref()
+        .and_then(parse)
+        .is_some_and(|failed_at| failed_at > success)
 }

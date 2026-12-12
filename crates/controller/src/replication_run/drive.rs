@@ -18,9 +18,10 @@ use super::cr::{
     patch_ready_if_changed,
 };
 use super::{
-    ReplicationPoolGate, RunObservation, RunRequest, RunStall, heal_replication_slot_condition,
-    idle_report, manual_replication_job_name, manual_run_request, manual_run_status,
-    recorded_running, replication_pool_gate, suspended_manual_run, suspended_report,
+    REPLICATION_FAILED_REASON, ReplicationPoolGate, RunObservation, RunRequest, RunStall,
+    failed_manual_run_message, heal_replication_slot_condition, idle_report,
+    manual_replication_job_name, manual_run_request, manual_run_status, recorded_running,
+    replication_pool_gate, suspended_manual_run, suspended_report,
 };
 use crate::context::Context;
 use crate::error::{Error, Result};
@@ -229,13 +230,18 @@ pub(crate) async fn drive_schedule<D: ReplicationDriver>(pass: &Pass<'_, D>) -> 
         pass.driver.on_idle(pass).await?;
         // Nothing due: report Ready/Idle — or, if a requested run left a stall,
         // report THAT instead. One `Ready` writer per reconcile.
-        let (ready, reason, message) = idle_report(stall.as_ref());
-        let outcome = match ready {
-            true => io::ReadyOutcome::Ready,
-            false => io::ReadyOutcome::Stalled,
+        // A FAILED requested run that has already been answered stays Stalled
+        // here until a later run succeeds (#871) — `idle_report` reads it off
+        // `status.manualRun` vs `status.lastReplicated`.
+        let report = idle_report(stall.as_ref(), repl.manual_run(), repl.last_replicated());
+        let failed = match report.outcome {
+            io::ReadyOutcome::Ready => None,
+            io::ReadyOutcome::Reconciling | io::ReadyOutcome::Stalled => {
+                Some(<D::Cr as ReplicationCr>::FAILED)
+            }
         };
-        let failed = (!ready).then_some(<D::Cr as ReplicationCr>::FAILED);
-        pass.ready(outcome, reason, message, failed).await?;
+        let (outcome, reason) = (report.outcome, report.reason);
+        pass.ready(outcome, reason, &report.message, failed).await?;
         return Ok(Action::requeue(cap(next_wakeup(
             repl,
             now,
@@ -263,7 +269,7 @@ pub(crate) async fn drive_schedule<D: ReplicationDriver>(pass: &Pass<'_, D>) -> 
                 let message = format!("{} Job failed; see the Job/pod logs", D::NOUN);
                 let failed = Some(<D::Cr as ReplicationCr>::FAILED);
                 let outcome = io::ReadyOutcome::Stalled;
-                pass.ready(outcome, "ReplicationFailed", &message, failed)
+                pass.ready(outcome, REPLICATION_FAILED_REASON, &message, failed)
                     .await?;
                 pass.driver.after_job_failed(pass).await;
                 Ok(Action::requeue(REQUEUE_FAILED))
@@ -329,9 +335,12 @@ async fn handle_manual_run<D: ReplicationDriver>(
             Some(false) => {
                 pass.manual(request, P::Failed).await?;
                 pass.driver.after_job_failed(pass).await;
+                // The SAME text `idle_ready` keeps reporting on later passes:
+                // the Ready write is guarded on (status, reason) only, so this
+                // pass's message is the one that sticks.
                 Ok(ManualRunVerdict::Continue(Some(RunStall::new(
-                    "ReplicationFailed",
-                    format!("requested {} Job failed; see the Job/pod logs", D::NOUN),
+                    REPLICATION_FAILED_REASON,
+                    failed_manual_run_message(&request.raw),
                 ))))
             }
             // In flight — same reasoning as the cron arm: this is the last
