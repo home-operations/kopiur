@@ -36,6 +36,8 @@ fn well_known_strings_are_group_prefixed() {
         PRIVILEGED_MOVERS_ANNOTATION,
         CATALOG_SCAN_REQUESTED_ANNOTATION,
         CACHE_RESET_REQUESTED_ANNOTATION,
+        SLOT_ANNOTATION,
+        TRIGGER_TOKEN_ANNOTATION,
         REPO_POOL_LABEL,
     ] {
         assert!(s.starts_with(crate::GROUP), "{s} must be group-prefixed");

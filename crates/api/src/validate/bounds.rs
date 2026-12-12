@@ -21,6 +21,8 @@ pub enum NumericBound {
     Seconds,
     /// A retry backoff count, which legitimately allows 0.
     BackoffCount,
+    /// A consecutive-failure count that gates readiness (`readiness.failureThreshold`).
+    FailureThreshold,
 }
 
 impl NumericBound {
@@ -31,7 +33,8 @@ impl NumericBound {
             NumericBound::Count
             | NumericBound::RatePerSecond
             | NumericBound::Megabytes
-            | NumericBound::Seconds => 1,
+            | NumericBound::Seconds
+            | NumericBound::FailureThreshold => 1,
         }
     }
 
@@ -49,6 +52,9 @@ impl NumericBound {
                 "a non-positive deadline is rejected by the kubelet (or fails the pod immediately)"
             }
             NumericBound::BackoffCount => "a negative retry budget is meaningless",
+            NumericBound::FailureThreshold => {
+                "0 would gate Ready before any run has failed; use 1 to gate on the first failure"
+            }
         }
     }
 }

@@ -106,6 +106,8 @@ fn sample_policy() -> kopiur_api::SnapshotPolicy {
             credential_projection: None,
             deletion: None,
             adoption: None,
+            readiness: None,
+            trigger: None,
         },
     )
 }
@@ -188,6 +190,8 @@ fn config_with_source(name: &str, source: kopiur_api::snapshot_policy::Source) -
             credential_projection: None,
             deletion: None,
             adoption: None,
+            readiness: None,
+            trigger: None,
         },
     )
 }
@@ -265,6 +269,7 @@ fn schedule_fixture(uid: &str, terminating: bool) -> kopiur_api::SnapshotSchedul
             },
             failed_jobs_history_limit: None,
             deletion: None,
+            readiness: None,
         },
     );
     sched.metadata.namespace = Some("media".into());

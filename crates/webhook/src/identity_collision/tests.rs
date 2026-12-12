@@ -36,6 +36,8 @@ fn spec_with(repo: RepositoryRef, identity: Option<Identity>, pvc: &str) -> Snap
         credential_projection: None,
         deletion: None,
         adoption: None,
+        readiness: None,
+        trigger: None,
     }
 }
 

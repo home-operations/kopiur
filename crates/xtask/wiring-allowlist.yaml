@@ -225,3 +225,37 @@ allow:
     reason: >-
       #346 — only meaningful for pvcSelector expansion, so it is inert for the
       same reason. Wired in M4.
+
+  # ==========================================================================
+  # (e) #871 run-outcome readiness: the API surface lands first, the controller
+  #     folds that read/write these fields land in the follow-up commits of the
+  #     same change. Each entry fails the check once its field is wired, so
+  #     these drain as the folds land and cannot ship inert.
+  # ==========================================================================
+  - path: Maintenance.status.full.lastOutcome
+    reason: >-
+      #871 — written by the Maintenance run-outcome fold (LastRunSucceeded).
+  - path: Maintenance.status.quick.lastOutcome
+    reason: >-
+      #871 — written by the Maintenance run-outcome fold (LastRunSucceeded).
+  - path: SnapshotPolicy.spec.readiness.countedRuns
+    reason: >-
+      #871 — read by the policy per-cell run-outcome fold to exclude ad-hoc
+      manual runs.
+  - path: SnapshotPolicy.spec.trigger.onNoSources
+    reason: >-
+      #871 — read by the policy manual-trigger minting when no cell matches.
+  - path: SnapshotPolicy.status.runOutcome
+    reason: >-
+      #871 — written/read by the policy per-cell run-outcome fold.
+  - path: SnapshotPolicy.status.runOutcome.cells.lastTerminalAt
+    reason: >-
+      #871 — the policy per-cell fold's monotonic watermark and the
+      failed-manual prune guard.
+  - path: SnapshotSchedule.status.lastCompletedRun
+    reason: >-
+      #871 — written/read by the schedule per-slot run-outcome fold.
+  - path: SnapshotSchedule.status.lastCompletedRun.failedSnapshots
+    reason: >-
+      #871 — written by the schedule per-slot fold; read by the
+      LastRunSucceeded message and the CLI/UI surfaces.

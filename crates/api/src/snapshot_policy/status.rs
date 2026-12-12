@@ -1,7 +1,7 @@
 //! `SnapshotPolicy.status` — observed state, the admission-pinned resolution,
 //! and the retention/adoption/verification summaries.
 
-use crate::common::{RepositoryRef, ResolvedIdentity};
+use crate::common::{RepositoryRef, ResolvedIdentity, RunVerdict};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -82,9 +82,53 @@ pub struct SnapshotPolicyStatus {
     /// State of this recipe's persistent mover-cache PVCs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache: Option<PolicyCacheStatus>,
+    /// The run requested by the most recent `spec.trigger.manual` token: which
+    /// token, its phase, and the `Snapshot`s it created. Absent until a token is
+    /// first set; kept as history when the token is removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<super::TriggerStatus>,
+    /// The latest completed run of every current (repository x source) cell,
+    /// which `LastRunSucceeded` (and, under `readiness.mode: RunOutcome`,
+    /// `Ready`) are derived from. Maintained by the controller; cells no longer
+    /// in the policy are pruned. Absent until a run completes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_outcome: Option<PolicyRunOutcome>,
     /// Standard Kubernetes conditions (e.g. `RepositoryReachable`, `GroupSnapshotSupported`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conditions: Vec<Condition>,
+}
+
+/// The persisted per-cell run verdicts of a `SnapshotPolicy`
+/// (`status.runOutcome`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PolicyRunOutcome {
+    /// One entry per current (repository x source) cell that has completed at
+    /// least one counted run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cells: Vec<CellOutcome>,
+}
+
+/// The latest completed run of one (repository x source) cell.
+///
+/// Folded monotonically: an entry only ever advances to a strictly newer
+/// completed run, so a controller restart or retention pruning the failed
+/// `Snapshot` never heals a recorded failure.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CellOutcome {
+    /// The cell this entry covers, keyed the same way as
+    /// `verificationStamps` (repository key and/or matched-PVC member).
+    pub key: String,
+    /// RFC3339 instant the cell's latest counted run finished.
+    pub last_terminal_at: String,
+    /// How that run turned out.
+    pub verdict: RunVerdict,
+    /// Back-to-back failed runs of this cell; `0` after a success. Compared
+    /// against `spec.readiness.failureThreshold`.
+    pub consecutive_failures: u32,
+    /// Name of the `Snapshot` that run produced.
+    pub snapshot: String,
 }
 
 /// State of a `SnapshotPolicy`'s persistent mover-cache PVCs

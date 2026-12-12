@@ -275,6 +275,7 @@ fn schedule_fixture(ns: &str, name: &str, policy: ConcurrencyPolicy) -> Snapshot
             policy_selector: None,
             failed_jobs_history_limit: None,
             deletion: None,
+            readiness: None,
         },
     );
     s.metadata.namespace = Some(ns.into());

@@ -136,4 +136,8 @@ pub struct RunStatus {
     /// never "unknown".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_content_reclaimed_bytes: Option<i64>,
+    /// How the most recent completed run of this kind turned out. Absent until
+    /// a run of this kind completes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_outcome: Option<crate::common::RunVerdict>,
 }

@@ -1,5 +1,6 @@
-//! Standard and repository-level condition types (kstatus `Ready`/`Reconciling`/
-//! `Stalled`, maintenance coverage, index-blob health, the mass-deletion hold).
+//! Standard, repository-level and run-outcome condition types (kstatus
+//! `Ready`/`Reconciling`/`Stalled`, maintenance coverage, index-blob health, the
+//! mass-deletion hold, `LastRunSucceeded` and its reasons).
 
 /// kstatus-compliant standard condition types (ADR-0005 §2) so `kubectl wait
 /// --for=condition=Ready` and Flux/Argo health checks work natively against every
@@ -33,3 +34,34 @@ pub const MASS_DELETION_HELD_CONDITION: &str = "MassDeletionHeld";
 /// `Repository`/`ClusterRepository`: pending external destructive deletions for
 /// this repository are at/above its breaker threshold.
 pub const MASS_DELETION_THRESHOLD_EXCEEDED_REASON: &str = "ThresholdExceeded";
+
+/// Condition reporting how the latest completed run of a `SnapshotSchedule`,
+/// `SnapshotPolicy` or `Maintenance` turned out. Always written, whatever
+/// `spec.readiness.mode` says: `True` (reason [`RUN_SUCCEEDED_REASON`]) when it
+/// succeeded (a no-change run counts), `False` ([`RUN_FAILED_REASON`]) when it
+/// failed, `Unknown` ([`NO_COMPLETED_RUN_REASON`]) before any run completes.
+/// Under `readiness.mode: RunOutcome` it is also folded into `Ready`.
+pub const LAST_RUN_SUCCEEDED_CONDITION: &str = "LastRunSucceeded";
+/// `reason` for [`LAST_RUN_SUCCEEDED_CONDITION`] = `True`.
+pub const RUN_SUCCEEDED_REASON: &str = "RunSucceeded";
+/// `reason` for [`LAST_RUN_SUCCEEDED_CONDITION`] = `False`.
+pub const RUN_FAILED_REASON: &str = "RunFailed";
+/// `reason` for [`LAST_RUN_SUCCEEDED_CONDITION`] = `Unknown`: no run has
+/// completed yet.
+pub const NO_COMPLETED_RUN_REASON: &str = "NoCompletedRun";
+
+/// `Ready`=`False` / `Stalled` reason under `readiness.mode: RunOutcome`: the
+/// latest runs failed `failureThreshold` times in a row.
+pub const LAST_RUN_FAILED_READY_REASON: &str = "LastRunFailed";
+/// `Ready`=`False` / `Reconciling` reason under `readiness.mode: RunOutcome`:
+/// a `spec.trigger.manual` token's run is pending or in flight.
+pub const TRIGGERED_RUN_IN_PROGRESS_REASON: &str = "TriggeredRunInProgress";
+/// `Ready`=`False` / `Stalled` reason under `readiness.mode: RunOutcome`: the
+/// current `spec.trigger.manual` token's run failed (change the token to retry).
+pub const TRIGGERED_RUN_FAILED_REASON: &str = "TriggeredRunFailed";
+/// `status.trigger.reason` while a token waits because the policy matches no
+/// sources (`spec.trigger.onNoSources`).
+pub const NO_SOURCES_MATCHED_REASON: &str = "NoSourcesMatched";
+/// `status.trigger.reason` while a cell's trigger run waits for an in-flight run
+/// of that cell to finish (`spec.trigger.concurrency: Wait`).
+pub const TRIGGER_WAITING_FOR_IN_FLIGHT_REASON: &str = "WaitingForInFlightRun";

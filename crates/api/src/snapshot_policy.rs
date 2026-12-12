@@ -139,6 +139,20 @@ pub struct SnapshotPolicySpec {
     /// `catalog.adoption` (see [`effective_adoption`](crate::common::effective_adoption)).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adoption: Option<crate::common::SnapshotAdoption>,
+    /// Whether this policy's `Ready` condition also reflects how its runs turn
+    /// out. Absent means `mode: Reconciled` (runs are reported on the
+    /// `LastRunSucceeded` condition but never make the policy un-Ready). Set
+    /// `mode: RunOutcome` when a GitOps health check should gate on this
+    /// policy's backups actually succeeding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readiness: Option<crate::common::PolicyReadinessSpec>,
+    /// GitOps manual trigger: setting `trigger.manual` to a new value runs the
+    /// policy once, without a `SnapshotSchedule` or a CLI call. Absent by
+    /// default (no trigger). Use it to take a backup as part of a GitOps change
+    /// (e.g. before an upgrade) and wait on the result through the policy's
+    /// conditions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<TriggerSpec>,
 }
 
 /// schemars default for `PvcSnapshotPolicy::default_deletion_policy` — `Delete`,
@@ -155,6 +169,7 @@ mod kopia_policy;
 mod repositories;
 mod source;
 mod status;
+mod trigger;
 mod verification;
 
 pub use capture::{CopyMethod, GroupBy, StagingSpec};
@@ -176,9 +191,11 @@ pub use source::{
     source_shape, stream_source_path,
 };
 pub use status::{
-    AdoptionSummary, PolicyCacheStatus, RepoVerification, ResolvedPolicy, ResolvedPolicyRepository,
-    ResolvedPolicySource, RetentionSummary, SnapshotPolicyStatus,
+    AdoptionSummary, CellOutcome, PolicyCacheStatus, PolicyRunOutcome, RepoVerification,
+    ResolvedPolicy, ResolvedPolicyRepository, ResolvedPolicySource, RetentionSummary,
+    SnapshotPolicyStatus,
 };
+pub use trigger::{OnNoSources, TriggerConcurrency, TriggerPhase, TriggerSpec, TriggerStatus};
 pub use verification::{DeepVerification, QuickVerification, Verification};
 mod overlap_identities;
 pub use overlap_identities::{expand_per_source, pinned_identities_for};

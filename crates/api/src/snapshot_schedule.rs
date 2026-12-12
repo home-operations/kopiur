@@ -62,6 +62,13 @@ pub struct SnapshotScheduleSpec {
     /// Deletion semantics for the Snapshots this schedule produced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deletion: Option<ScheduleDeletionSpec>,
+    /// Whether this schedule's `Ready` condition also reflects how its runs
+    /// turn out. Absent means `mode: Reconciled` (runs are reported on the
+    /// `LastRunSucceeded` condition but never make the schedule un-Ready). Set
+    /// `mode: RunOutcome` when a GitOps health check should gate on the
+    /// scheduled backups actually succeeding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readiness: Option<crate::common::ReadinessSpec>,
 }
 
 /// Deletion semantics for a schedule's produced `Snapshot`s (sub-object per
@@ -189,9 +196,38 @@ pub struct SnapshotScheduleStatus {
     /// Count of back-to-back failed runs; resets on success.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consecutive_failures: Option<i64>,
+    /// The newest firing whose `Snapshot`s have all finished, and how it turned
+    /// out. A firing still in flight never replaces it. Absent until a firing
+    /// completes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_completed_run: Option<ScheduleRunOutcome>,
     /// Standard Kubernetes conditions surfacing schedule health.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conditions: Vec<Condition>,
+}
+
+/// The outcome of one completed firing (`status.lastCompletedRun`): every
+/// `Snapshot` the slot created has finished.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleRunOutcome {
+    /// The RFC3339 slot instant this firing was scheduled for (the same value
+    /// `lastSchedule.at` records).
+    pub at: String,
+    /// RFC3339 instant the last of the firing's `Snapshot`s finished.
+    pub completed_at: String,
+    /// `Succeeded` when every `Snapshot` of the firing succeeded (a no-change
+    /// run counts as success), otherwise `Failed`.
+    pub verdict: crate::common::RunVerdict,
+    /// How many of the firing's `Snapshot`s succeeded.
+    pub succeeded: u32,
+    /// How many of the firing's `Snapshot`s failed.
+    pub failed: u32,
+    /// Names of the failed `Snapshot`s, at most 10 (see `failed` for the
+    /// total).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = 10))]
+    pub failed_snapshots: Vec<String>,
 }
 
 /// A pinned schedule slot and (optionally) the `Snapshot` it created.

@@ -100,6 +100,7 @@ fn the_runnable_gate_is_set_and_cleared_from_the_same_fact() {
             schedule: schedule_spec("0 3 * * *", false, ConcurrencyPolicy::Forbid, None),
             failed_jobs_history_limit: None,
             deletion: None,
+            readiness: None,
         },
     );
     sched.metadata.namespace = Some("apps".into());

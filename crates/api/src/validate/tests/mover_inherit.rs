@@ -120,6 +120,7 @@ fn snapshot_inherit_is_forbidden_on_maintenance() {
         mover: None,
         failure_policy: None,
         credential_projection: None,
+        readiness: None,
     };
     assert!(validate_maintenance(&spec).is_empty(), "baseline valid");
     spec.mover = Some(mover_with_inherit(InheritSecurityContextFrom::Snapshot(

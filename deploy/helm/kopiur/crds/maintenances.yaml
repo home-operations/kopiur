@@ -1177,6 +1177,38 @@ spec:
                 required:
                 - owner
                 type: object
+              readiness:
+                description: |-
+                  Whether this `Maintenance`'s `Ready` condition also reflects how its
+                  runs turn out. Absent means `mode: Reconciled` (runs are reported on the
+                  `LastRunSucceeded` condition but never make it un-Ready). Set
+                  `mode: RunOutcome` when a health check should gate on maintenance
+                  actually succeeding; quick and full runs count failures separately.
+                nullable: true
+                properties:
+                  failureThreshold:
+                    default: 1
+                    description: |-
+                      How many consecutive failed runs it takes before `Ready` goes `False`
+                      under `mode: RunOutcome` (a schedule counts slots; `Maintenance` counts
+                      quick and full runs separately). Default `1`: the first failure gates.
+                      Raise it to tolerate a flaky run or two before alerting. Ignored under
+                      `mode: Reconciled`; `LastRunSucceeded` always reports the latest run
+                      regardless of this value. Must be at least `1`.
+                    format: uint32
+                    minimum: 1.0
+                    type: integer
+                  mode:
+                    default: Reconciled
+                    description: |-
+                      Whether run outcomes are folded into `Ready`. Default `Reconciled`
+                      (they are not; the `LastRunSucceeded` condition still reports them).
+                      Set `RunOutcome` to make GitOps health checks gate on runs succeeding.
+                    enum:
+                    - Reconciled
+                    - RunOutcome
+                    type: string
+                type: object
               repository:
                 description: Reference to the `Repository` or `ClusterRepository` to maintain.
                 properties:
@@ -1315,6 +1347,13 @@ spec:
                     description: RFC3339 instant the controller last observed this kind's per-slot Job reach terminal success.
                     nullable: true
                     type: string
+                  lastOutcome:
+                    description: "How a completed run turned out: `Succeeded` (including a no-change run) or `Failed`. Closed enum."
+                    enum:
+                    - Succeeded
+                    - Failed
+                    nullable: true
+                    type: string
                   lastRunAt:
                     description: RFC3339 instant of the most recent run of this kind.
                     nullable: true
@@ -1414,6 +1453,13 @@ spec:
                     type: integer
                   lastHandledAt:
                     description: RFC3339 instant the controller last observed this kind's per-slot Job reach terminal success.
+                    nullable: true
+                    type: string
+                  lastOutcome:
+                    description: "How a completed run turned out: `Succeeded` (including a no-change run) or `Failed`. Closed enum."
+                    enum:
+                    - Succeeded
+                    - Failed
                     nullable: true
                     type: string
                   lastRunAt:

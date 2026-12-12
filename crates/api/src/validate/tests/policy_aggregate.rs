@@ -71,6 +71,8 @@ fn backup_config_aggregate_collects_multiple_errors() {
         credential_projection: None,
         deletion: None,
         adoption: None,
+        readiness: None,
+        trigger: None,
     };
     let errs = validate_backup_config(&spec);
     // Both: ClusterRepo namespace forbidden + missing sources.
@@ -263,6 +265,8 @@ fn backup_config_valid_spec_has_no_errors() {
         credential_projection: None,
         deletion: None,
         adoption: None,
+        readiness: None,
+        trigger: None,
     };
     assert!(validate_backup_config(&spec).is_empty());
 }

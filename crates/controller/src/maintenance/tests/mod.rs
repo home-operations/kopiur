@@ -47,6 +47,7 @@ fn maint_with(quick_cron: &str, full_cron: &str, status: Option<MaintenanceStatu
             mover: None,
             failure_policy: None,
             credential_projection: None,
+            readiness: None,
         },
     );
     m.metadata.uid = Some("uid-maint-1".into());

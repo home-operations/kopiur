@@ -35,6 +35,7 @@ mod mover_inherit;
 mod pod_metadata;
 mod policy_aggregate;
 mod policy_knobs;
+mod readiness_trigger;
 mod replication_inherit;
 mod repository_immutability;
 mod repository_ref;

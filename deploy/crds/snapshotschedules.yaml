@@ -105,6 +105,38 @@ spec:
                     description: matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels map is equivalent to an element of matchExpressions, whose key field is "key", the operator is "In", and the values array contains only "value". The requirements are ANDed.
                     type: object
                 type: object
+              readiness:
+                description: |-
+                  Whether this schedule's `Ready` condition also reflects how its runs
+                  turn out. Absent means `mode: Reconciled` (runs are reported on the
+                  `LastRunSucceeded` condition but never make the schedule un-Ready). Set
+                  `mode: RunOutcome` when a GitOps health check should gate on the
+                  scheduled backups actually succeeding.
+                nullable: true
+                properties:
+                  failureThreshold:
+                    default: 1
+                    description: |-
+                      How many consecutive failed runs it takes before `Ready` goes `False`
+                      under `mode: RunOutcome` (a schedule counts slots; `Maintenance` counts
+                      quick and full runs separately). Default `1`: the first failure gates.
+                      Raise it to tolerate a flaky run or two before alerting. Ignored under
+                      `mode: Reconciled`; `LastRunSucceeded` always reports the latest run
+                      regardless of this value. Must be at least `1`.
+                    format: uint32
+                    minimum: 1.0
+                    type: integer
+                  mode:
+                    default: Reconciled
+                    description: |-
+                      Whether run outcomes are folded into `Ready`. Default `Reconciled`
+                      (they are not; the `LastRunSucceeded` condition still reports them).
+                      Set `RunOutcome` to make GitOps health checks gate on runs succeeding.
+                    enum:
+                    - Reconciled
+                    - RunOutcome
+                    type: string
+                type: object
               schedule:
                 description: Cron, jitter, timezone, and concurrency for the firing cadence.
                 properties:
@@ -190,6 +222,54 @@ spec:
                 format: int64
                 nullable: true
                 type: integer
+              lastCompletedRun:
+                description: |-
+                  The newest firing whose `Snapshot`s have all finished, and how it turned
+                  out. A firing still in flight never replaces it. Absent until a firing
+                  completes.
+                nullable: true
+                properties:
+                  at:
+                    description: |-
+                      The RFC3339 slot instant this firing was scheduled for (the same value
+                      `lastSchedule.at` records).
+                    type: string
+                  completedAt:
+                    description: RFC3339 instant the last of the firing's `Snapshot`s finished.
+                    type: string
+                  failed:
+                    description: How many of the firing's `Snapshot`s failed.
+                    format: uint32
+                    minimum: 0.0
+                    type: integer
+                  failedSnapshots:
+                    description: |-
+                      Names of the failed `Snapshot`s, at most 10 (see `failed` for the
+                      total).
+                    items:
+                      type: string
+                    maxItems: 10
+                    type: array
+                  succeeded:
+                    description: How many of the firing's `Snapshot`s succeeded.
+                    format: uint32
+                    minimum: 0.0
+                    type: integer
+                  verdict:
+                    description: |-
+                      `Succeeded` when every `Snapshot` of the firing succeeded (a no-change
+                      run counts as success), otherwise `Failed`.
+                    enum:
+                    - Succeeded
+                    - Failed
+                    type: string
+                required:
+                - at
+                - completedAt
+                - failed
+                - succeeded
+                - verdict
+                type: object
               lastSchedule:
                 description: Most recent firing (cron + jitter, pinned).
                 nullable: true
