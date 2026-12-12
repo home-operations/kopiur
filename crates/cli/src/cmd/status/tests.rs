@@ -107,6 +107,7 @@ fn sample() -> StatusReport {
             message: "terminal kopia failure".into(),
             since: None,
         }],
+        notes: Vec::new(),
     }
 }
 
@@ -339,4 +340,14 @@ fn run_outcome_fields_serialize_camel_case() {
     assert_eq!(v["maintenances"][0]["fullLastOutcome"], "Failed");
     assert_eq!(v["maintenances"][0]["fullConsecutiveFailures"], 2);
     assert!(v["policies"][0].get("lastRunProblem").is_none());
+}
+
+#[test]
+fn an_omitted_section_is_named_not_silently_empty() {
+    let mut r = sample();
+    r.notes = vec![kopiur_ops::status::forbidden_section_note("maintenances")];
+    let out = render(&r, now());
+    assert!(out.contains("NOT SHOWN:"), "{out}");
+    assert!(out.contains("may not list maintenances"), "{out}");
+    assert!(!render(&sample(), now()).contains("NOT SHOWN"));
 }

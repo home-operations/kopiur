@@ -102,8 +102,8 @@ pub const REPO_BACKED_CHECKS: [DoctorCheck; 3] = [
 ];
 
 /// The checks [`list_work`] feeds. If none is asked for, the work listings
-/// are skipped entirely; the `Maintenance` listing is made only for
-/// [`DoctorCheck::RunOutcomes`].
+/// are skipped entirely; otherwise only the kinds the selected checks read are
+/// listed ([`work_kinds_for`]).
 pub const WORK_BACKED_CHECKS: [DoctorCheck; 3] = [
     DoctorCheck::NoStuckWork,
     DoctorCheck::RecentFailures,
@@ -248,7 +248,7 @@ async fn run_work_checks(
     if !params.wants_any(&WORK_BACKED_CHECKS) {
         return;
     }
-    let work = list_work(ctx, params.wants(DoctorCheck::RunOutcomes)).await;
+    let work = list_work(ctx, &work_kinds_for(params)).await;
     out.extend(work_checks(&work, params, now));
 }
 
@@ -262,7 +262,8 @@ pub fn work_checks(work: &Work, params: &DoctorParams, now: DateTime<Utc>) -> Ve
     let mut out = Vec::new();
     if params.wants(DoctorCheck::NoStuckWork) {
         let (outcome, objects) = stuck(work, params.stuck_threshold, now);
-        let (outcome, denied) = merge_degradation(outcome, &work.degraded);
+        let degraded = work.degraded_for(DoctorCheck::NoStuckWork);
+        let (outcome, denied) = merge_degradation(outcome, &degraded);
         out.push(CheckResult::with_denials(
             DoctorCheck::NoStuckWork,
             outcome,
@@ -272,7 +273,8 @@ pub fn work_checks(work: &Work, params: &DoctorParams, now: DateTime<Utc>) -> Ve
     }
     if params.wants(DoctorCheck::RecentFailures) {
         let (outcome, objects) = recent_failures(work, params.failure_lookback, now);
-        let (outcome, denied) = merge_degradation(outcome, &work.degraded);
+        let degraded = work.degraded_for(DoctorCheck::RecentFailures);
+        let (outcome, denied) = merge_degradation(outcome, &degraded);
         out.push(CheckResult::with_denials(
             DoctorCheck::RecentFailures,
             outcome,
@@ -282,14 +284,8 @@ pub fn work_checks(work: &Work, params: &DoctorParams, now: DateTime<Utc>) -> Ve
     }
     if params.wants(DoctorCheck::RunOutcomes) {
         let (outcome, objects) = run_outcomes(work);
-        // The shared listing's degradations, as the two checks above carry
-        // them, plus the Maintenance listing only this check reads.
-        let degraded: Vec<Outcome> = work
-            .degraded
-            .iter()
-            .chain(&work.maintenance_degraded)
-            .cloned()
-            .collect();
+        // Only the kinds this check reads: schedules, policies, maintenances.
+        let degraded = work.degraded_for(DoctorCheck::RunOutcomes);
         let (outcome, denied) = merge_degradation(outcome, &degraded);
         out.push(CheckResult::with_denials(
             DoctorCheck::RunOutcomes,

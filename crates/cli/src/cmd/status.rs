@@ -243,6 +243,12 @@ pub fn render(report: &StatusReport, now: DateTime<Utc>) -> String {
             out.push_str(&format!("  ! {} {}: {}\n", s.kind, s.object, s.message));
         }
     }
+    if !report.notes.is_empty() {
+        out.push_str("\nNOT SHOWN:\n");
+        for n in &report.notes {
+            out.push_str(&format!("  - {n}\n"));
+        }
+    }
     out
 }
 

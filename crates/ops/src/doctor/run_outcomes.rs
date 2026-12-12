@@ -98,16 +98,24 @@ fn trigger(findings: &mut Findings, policy: &kopiur_api::SnapshotPolicy) {
                 ReadinessMode::RunOutcome => FindingSeverity::Fail,
                 ReadinessMode::Reconciled => FindingSeverity::Warn,
             };
-            let reason = trigger
-                .reason
-                .as_deref()
-                .filter(|r| !r.is_empty())
-                .unwrap_or("(no reason recorded; kubectl describe it)");
+            let failed = failed_trigger_children(trigger);
+            let detail = match failed.is_empty() {
+                // Name the Snapshots — the reason is a machine code.
+                false => format!("Snapshot {} failed", join_capped(&failed, 5)),
+                // A token that failed before creating anything (refused,
+                // fan-out cap): fall back to the recorded reason.
+                true => trigger
+                    .reason
+                    .as_deref()
+                    .filter(|r| !r.is_empty())
+                    .unwrap_or("(no reason recorded; kubectl describe it)")
+                    .to_string(),
+            };
             findings.push(
                 FindingKind::SnapshotPolicy,
                 meta,
                 severity,
-                format!("manual trigger `{token}` failed: {reason}"),
+                format!("manual trigger `{token}` failed: {detail}"),
                 TRIGGER_FIX,
             );
         }
@@ -125,6 +133,63 @@ fn trigger(findings: &mut Findings, policy: &kopiur_api::SnapshotPolicy) {
     }
 }
 
+/// Exhaustive over [`TriggerPhase`]: only `Failed` is a failure.
+fn is_failed(phase: &TriggerPhase) -> bool {
+    match phase {
+        TriggerPhase::Failed => true,
+        TriggerPhase::Pending
+        | TriggerPhase::Running
+        | TriggerPhase::Succeeded
+        | TriggerPhase::Unknown(_) => false,
+    }
+}
+
+/// Exhaustive over [`RunVerdict`](kopiur_api::common::RunVerdict).
+fn verdict_failed(verdict: &kopiur_api::common::RunVerdict) -> bool {
+    use kopiur_api::common::RunVerdict;
+    match verdict {
+        RunVerdict::Failed => true,
+        RunVerdict::Succeeded | RunVerdict::Unknown(_) => false,
+    }
+}
+
+/// The token's `Snapshot`s recorded `Failed` in `status.trigger.children`,
+/// sorted (the map is ordered).
+fn failed_trigger_children(trigger: &kopiur_api::snapshot_policy::TriggerStatus) -> Vec<String> {
+    trigger
+        .children
+        .iter()
+        .filter(|(_, phase)| is_failed(phase))
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+/// Whether the policy's `LastRunSucceeded=False` is entirely the failure its
+/// in-force `Failed` trigger already reports: every failing cell's latest run
+/// is one of the token's failed `Snapshot`s. Then the trigger finding says it
+/// all and a second finding for the same Snapshots would be noise. A failing
+/// cell outside the token (a scheduled run) is still reported on its own.
+fn trigger_covers_last_run(policy: &kopiur_api::SnapshotPolicy) -> bool {
+    let Some(trigger) = in_force_trigger(policy) else {
+        return false;
+    };
+    if !trigger.phase.as_ref().is_some_and(is_failed) {
+        return false;
+    }
+    let failed = failed_trigger_children(trigger);
+    let cells = policy
+        .status
+        .as_ref()
+        .and_then(|s| s.run_outcome.as_ref())
+        .map(|r| r.cells.as_slice())
+        .unwrap_or_default();
+    let mut failing = cells
+        .iter()
+        .filter(|c| verdict_failed(&c.verdict))
+        .peekable();
+    failing.peek().is_some() && failing.all(|c| failed.contains(&c.snapshot))
+}
+
 /// **Pure.** The run-outcomes verdict over an already-listed [`Work`], with one
 /// [`ObjectFinding`] per object it names.
 ///
@@ -133,7 +198,12 @@ fn trigger(findings: &mut Findings, policy: &kopiur_api::SnapshotPolicy) {
 ///   `readiness.mode` says. `Unknown` (no run yet) and an absent condition (an
 ///   operator older than #871) are quiet.
 /// - a policy's in-force manual trigger `Failed` → Fail under `RunOutcome`,
-///   Warn under `Reconciled` (see [`trigger`]).
+///   Warn under `Reconciled` (see [`trigger`]), naming the token's failed
+///   Snapshots. The policy's own `LastRunSucceeded` finding is then dropped
+///   when those Snapshots are all its failing cells ([`trigger_covers_last_run`]).
+/// - One scheduled failure is reported on BOTH the schedule and the policy:
+///   they are different verdicts (per firing vs per cell) that heal on
+///   different runs, so each object's finding stays.
 pub fn run_outcomes(work: &Work) -> (Outcome, Vec<ObjectFinding>) {
     let mut findings = Findings::default();
     for s in &work.schedules {
@@ -146,11 +216,13 @@ pub fn run_outcomes(work: &Work) -> (Outcome, Vec<ObjectFinding>) {
     }
     for p in &work.policies {
         let conditions = p.status.as_ref().map(|st| st.conditions.as_slice());
-        findings.last_run(
-            FindingKind::SnapshotPolicy,
-            &p.metadata,
-            conditions.unwrap_or_default(),
-        );
+        if !trigger_covers_last_run(p) {
+            findings.last_run(
+                FindingKind::SnapshotPolicy,
+                &p.metadata,
+                conditions.unwrap_or_default(),
+            );
+        }
         trigger(&mut findings, p);
     }
     for m in &work.maintenances {

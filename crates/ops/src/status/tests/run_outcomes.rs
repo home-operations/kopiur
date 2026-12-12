@@ -109,6 +109,11 @@ fn a_policy_row_carries_its_verdict_and_trigger_phase() {
     assert_eq!(row.last_run_problem, None);
     assert_eq!(row.trigger_phase.as_deref(), Some("Failed"));
     assert_eq!(row.trigger_token.as_deref(), Some("deploy-v2"));
+    assert_eq!(
+        row.trigger_in_force,
+        Some(true),
+        "the spec still carries the token"
+    );
 }
 
 #[test]

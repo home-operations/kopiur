@@ -23,6 +23,10 @@ pub struct StatusReport {
     pub in_flight: InFlight,
     /// Objects reporting the kstatus `Stalled=True` condition.
     pub stalled: Vec<StalledRow>,
+    /// Sections left out because they could not be read (e.g. a kind the
+    /// caller may not list), one actionable line each. Absent when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// One repository line.

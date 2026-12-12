@@ -184,7 +184,8 @@ fn doctor_quiet_when_healthy() {
 #[test]
 fn an_unlistable_maintenance_degrades_only_the_run_outcomes_check() {
     let mut w = run_work();
-    w.maintenance_degraded.push(forbidden("maintenances"));
+    w.degraded
+        .push((WorkKind::Maintenances, forbidden("maintenances")));
     let checks = work_checks(&w, &params_for(None), now());
     let ids: Vec<DoctorCheck> = checks.iter().map(|c| c.check).collect();
     assert_eq!(
@@ -202,4 +203,64 @@ fn an_unlistable_maintenance_degrades_only_the_run_outcomes_check() {
         vec![Denial::new("list", "maintenances", None)]
     );
     assert!(matches!(checks[2].outcome, Outcome::NotPermitted(_)));
+}
+
+/// A RunOutcome policy whose in-force trigger `deploy-v2` failed with the
+/// given `children`, and whose `LastRunSucceeded=False` comes from the cells
+/// whose latest run is `failing_cells`.
+fn failed_trigger_policy(children: serde_json::Value, failing_cells: &[&str]) -> SnapshotPolicy {
+    let cells: Vec<serde_json::Value> = failing_cells
+        .iter()
+        .enumerate()
+        .map(|(i, snap)| {
+            serde_json::json!({ "key": format!("k{i}"), "lastTerminalAt": "2026-06-11T02:00:00Z",
+                "verdict": "Failed", "consecutiveFailures": 1, "snapshot": snap })
+        })
+        .collect();
+    serde_json::from_value(serde_json::json!({
+        "apiVersion": kopiur_api::consts::API_VERSION,
+        "kind": "SnapshotPolicy",
+        "metadata": { "name": "nightly", "namespace": "media" },
+        "spec": {
+            "repository": { "name": "nas" },
+            "sources": [ { "pvc": { "name": "data" } } ],
+            "readiness": { "mode": "RunOutcome" },
+            "trigger": { "manual": "deploy-v2" },
+        },
+        "status": {
+            "trigger": { "manual": "deploy-v2", "phase": "Failed", "reason": "TriggeredRunFailed",
+                         "children": children },
+            "runOutcome": { "cells": cells },
+            "conditions": [ last_run("False", "cells failed") ],
+        },
+    }))
+    .expect("policy fixture")
+}
+
+#[test]
+fn a_failed_trigger_names_its_failed_snapshots_not_a_reason_code() {
+    let mut w = run_work();
+    w.policies = vec![failed_trigger_policy(
+        serde_json::json!({ "nightly-trigger-a": "Failed", "nightly-trigger-b": "Succeeded" }),
+        &["nightly-trigger-a"],
+    )];
+    let (outcome, objects) = run_outcomes(&w);
+    let (what, _, _) = fail_parts(&outcome);
+    assert!(what.contains("nightly-trigger-a"), "{what}");
+    assert!(!what.contains("nightly-trigger-b"), "{what}");
+    assert!(!what.contains("TriggeredRunFailed"), "{what}");
+    // The trigger finding already covers the only failing cell: one finding.
+    assert_eq!(objects.len(), 1, "{objects:?}");
+    assert!(objects[0].message.contains("manual trigger"), "{objects:?}");
+}
+
+#[test]
+fn a_failing_cell_outside_the_trigger_is_still_reported() {
+    let mut w = run_work();
+    w.policies = vec![failed_trigger_policy(
+        serde_json::json!({ "nightly-trigger-a": "Failed" }),
+        &["nightly-trigger-a", "nightly-20260611020000"],
+    )];
+    let (_, objects) = run_outcomes(&w);
+    assert_eq!(objects.len(), 2, "{objects:?}");
 }

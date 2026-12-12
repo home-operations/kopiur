@@ -217,7 +217,10 @@ pub(super) fn repo_row(repo: AnyRepository<'_>) -> RepoRow {
 /// Join the gathered objects into the report, applying `repo_filter` to every
 /// section. Pure — no cluster, no clock.
 pub fn build_report(inputs: &StatusInputs, repo_filter: Option<&RepoFilter>) -> StatusReport {
-    let mut report = StatusReport::default();
+    let mut report = StatusReport {
+        notes: inputs.notes.clone(),
+        ..StatusReport::default()
+    };
 
     // Repositories (namespaced) + ClusterRepositories (always cluster-scoped).
     let repos = inputs.repositories.iter().map(AnyRepository::from);

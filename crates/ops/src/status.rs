@@ -35,14 +35,53 @@ pub struct StatusInputs {
     pub policies: Vec<SnapshotPolicy>,
     /// SnapshotSchedules in scope.
     pub schedules: Vec<SnapshotSchedule>,
-    /// SnapshotReplications in scope; `None` when the CRD is absent.
+    /// SnapshotReplications in scope; `None` when the CRD is absent or the
+    /// caller may not list it (then [`Self::notes`] says so).
     pub snapshot_replications: Option<Vec<SnapshotReplication>>,
-    /// Maintenances in scope; `None` when the CRD is absent.
+    /// Maintenances in scope; `None` when the CRD is absent or the caller may
+    /// not list it (then [`Self::notes`] says so).
     pub maintenances: Option<Vec<Maintenance>>,
     /// Snapshots in scope.
     pub snapshots: Vec<Snapshot>,
     /// Restores in scope.
     pub restores: Vec<Restore>,
+    /// Sections the caller could not read and left out (an optional kind the
+    /// caller may not `list`), one actionable line each. Carried onto
+    /// [`StatusReport::notes`] so an omitted section is never mistaken for an
+    /// empty one.
+    pub notes: Vec<String>,
+}
+
+/// The note for an optional section left out because the caller may not list
+/// `plural` (403). Shared by `kubectl kopiur status` and the console.
+pub fn forbidden_section_note(plural: &str) -> String {
+    format!(
+        "the {plural} section is omitted: your credentials may not list {plural} \
+         (403 Forbidden), so this report cannot say whether any exist. Grant `list` on \
+         {plural}.kopiur.home-operations.com to see it"
+    )
+}
+
+/// **Pure.** How a `list` of an OPTIONAL kind (one newer than the core four)
+/// lands in [`StatusInputs`]: the items; `None` with no note when the CRD is
+/// not served (404 — an older operator); `None` plus a
+/// [`forbidden_section_note`] when the caller may not list it (403 — a
+/// least-privilege kubeconfig must still get the rest of the overview). Any
+/// other error is fatal, as for the core kinds.
+pub fn optional_list<T>(
+    result: Result<Vec<T>, kube::Error>,
+    kind: &'static str,
+    plural: &'static str,
+    namespace: Option<&str>,
+) -> Result<(Option<Vec<T>>, Option<String>), OpsError> {
+    match result {
+        Ok(items) => Ok((Some(items), None)),
+        Err(kube::Error::Api(ae)) if ae.code == 404 => Ok((None, None)),
+        Err(kube::Error::Api(ae)) if ae.code == 403 => {
+            Ok((None, Some(forbidden_section_note(plural))))
+        }
+        Err(e) => Err(classify_kube("list", kind, plural, namespace, None, e)),
+    }
 }
 
 /// Read everything one `status` pass needs from the cluster. Pure IO — no
@@ -83,18 +122,18 @@ pub async fn gather(ctx: &OpsCtx) -> Result<StatusInputs, OpsError> {
     let schedules = list!(SnapshotSchedule, "SnapshotSchedule", "snapshotschedules");
 
     // SnapshotReplications and Maintenances. Listed via `list_optional!`
-    // rather than `list!` for one reason: each kind is newer than the core
-    // four, so a cluster running an older operator 404s the whole resource —
-    // that must render as an empty section, not break the entire overview.
+    // rather than `list!`: each kind is newer than the core four, so a cluster
+    // running an older operator 404s the whole resource, and a least-privilege
+    // kubeconfig may be refused it (403). Neither may break the entire
+    // overview — see [`optional_list`].
+    let mut notes = Vec::new();
     macro_rules! list_optional {
         ($ty:ty, $kind:literal, $plural:literal) => {{
             let api: Api<$ty> = ctx.scoped_api();
-            let ns = ctx.scope.namespace();
-            match api.list(&ListParams::default()).await {
-                Ok(l) => Some(l.items),
-                Err(kube::Error::Api(ae)) if ae.code == 404 => None,
-                Err(e) => return Err(classify_kube("list", $kind, $plural, ns, None, e)),
-            }
+            let listed = api.list(&ListParams::default()).await.map(|l| l.items);
+            let (items, note) = optional_list(listed, $kind, $plural, ctx.scope.namespace())?;
+            notes.extend(note);
+            items
         }};
     }
     let snapshot_replications = list_optional!(
@@ -116,6 +155,7 @@ pub async fn gather(ctx: &OpsCtx) -> Result<StatusInputs, OpsError> {
         maintenances,
         snapshots,
         restores,
+        notes,
     })
 }
 
