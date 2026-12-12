@@ -224,7 +224,7 @@ impl KubeStatusReporter {
     /// upsert only this body's condition types
     /// ([`conditions_patch_body`](super::conditions_patch_body)), PATCH under a
     /// `resourceVersion` precondition, and retry a 409 (another writer landed
-    /// in between) up to [`CONDITIONS_WRITE_ATTEMPTS`] times with jitter.
+    /// in between) up to `CONDITIONS_WRITE_ATTEMPTS` (5) times with jitter.
     pub async fn patch_raw(&self, body: &serde_json::Value) -> Result<()> {
         use kube::api::{Patch, PatchParams};
         if super::conditions_patch_body(body, None, None).is_none() {

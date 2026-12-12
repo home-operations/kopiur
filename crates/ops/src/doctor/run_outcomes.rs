@@ -200,7 +200,7 @@ fn trigger_covers_last_run(policy: &kopiur_api::SnapshotPolicy) -> bool {
 /// - a policy's in-force manual trigger `Failed` → Fail under `RunOutcome`,
 ///   Warn under `Reconciled` (see [`trigger`]), naming the token's failed
 ///   Snapshots. The policy's own `LastRunSucceeded` finding is then dropped
-///   when those Snapshots are all its failing cells ([`trigger_covers_last_run`]).
+///   when those Snapshots are all its failing cells (`trigger_covers_last_run`).
 /// - One scheduled failure is reported on BOTH the schedule and the policy:
 ///   they are different verdicts (per firing vs per cell) that heal on
 ///   different runs, so each object's finding stays.
