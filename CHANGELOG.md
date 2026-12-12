@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.11.6](https://github.com/home-operations/kopiur/compare/0.11.5...0.11.6) (2026-12-12)
+
+
+### Features
+
+* run-outcome readiness and GitOps manual backup trigger ([#871](https://github.com/home-operations/kopiur/issues/871)) ([#876](https://github.com/home-operations/kopiur/issues/876)) ([99306f5](https://github.com/home-operations/kopiur/commit/99306f5fa9a6e04ac08ee99f21403a36b92f6d10))
+
+
+### Bug Fixes
+
+* run-outcome follow-ups from the [#876](https://github.com/home-operations/kopiur/issues/876) review ([#878](https://github.com/home-operations/kopiur/issues/878)) ([bea34bd](https://github.com/home-operations/kopiur/commit/bea34bd45b3aed369a4a0069533be3c72217ff25))
+
+
+### Miscellaneous Chores
+
+* **github-action:** update action googleapis/release-please-action (v5.0.0 → v5.0.1) ([#872](https://github.com/home-operations/kopiur/issues/872)) ([a0f798a](https://github.com/home-operations/kopiur/commit/a0f798ae0a057ed93206cf84b3b5a712ce47b63d))
+* **github-action:** update github-actions ([#868](https://github.com/home-operations/kopiur/issues/868)) ([71cb189](https://github.com/home-operations/kopiur/commit/71cb189bc75ba1d4a012b6fb9d73abed62e78ec4))
+* **mise:** update tool kubectl (1.37.3 → 1.37.4) ([#874](https://github.com/home-operations/kopiur/issues/874)) ([8e8393e](https://github.com/home-operations/kopiur/commit/8e8393edd10cbc53e2685e2321692baf2cd3f37f))
+* **npm:** update dependency pnpm (12.28.0 → 12.29.0) ([#869](https://github.com/home-operations/kopiur/issues/869)) ([08b4695](https://github.com/home-operations/kopiur/commit/08b46959ab0f0539bea2867260135f7c801218df))
+* **rust:** update crate sha2 (0.11.0 → 0.11.3) ([#877](https://github.com/home-operations/kopiur/issues/877)) ([7a0a60e](https://github.com/home-operations/kopiur/commit/7a0a60e02e5a09cdcbf8ce9ef32fb232f8ea8a6b))
+* **rust:** update crate tokio (1.54.1 → 1.54.2) ([#875](https://github.com/home-operations/kopiur/issues/875)) ([51311e2](https://github.com/home-operations/kopiur/commit/51311e21254437e68dfb18d1e491c6db33ee3479))
+
 ## [0.11.5](https://github.com/home-operations/kopiur/compare/0.11.4...0.11.5) (2026-12-10)
 
 
