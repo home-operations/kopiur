@@ -90,9 +90,11 @@ async fn maintenance_claims_lease() {
     // its Job completes (moving the due slot past the finished Job). Before
     // the fix `LastRunSucceeded` stayed `Unknown` forever and no `lastOutcome`
     // was ever written.
-    let s = wait_condition(&maints, "e2e-maint", "LastRunSucceeded", "True")
+    wait_condition(&maints, "e2e-maint", "LastRunSucceeded", "True")
         .await
         .expect("a successful maintenance run must report LastRunSucceeded=True");
+    // `wait_condition` returns the matched condition, not the status.
+    let s = status_json(&maints, "e2e-maint").await;
     let outcome = |mode: &str| {
         s.get(mode)
             .and_then(|m| m.get("lastOutcome"))

@@ -186,26 +186,40 @@ async fn stamped_jobs_are_not_refolded() {
     assert!(job_stamps(&log).is_empty(), "{:?}", log.lock());
 }
 
-/// Upgrade path: a cron success the previous build already folded through
-/// the `lastHandledAt` guard (no Job stamp then) must not be re-folded over a
-/// newer recorded failure — it is stamped only.
+/// Upgrade path: Jobs still pending (unstamped, within their TTL) from before
+/// the upgrade are folded in completion order — a success older than
+/// `lastHandledAt` IS folded, and a later failure still lands on top of it.
 #[tokio::test]
-async fn a_cron_success_already_folded_by_last_handled_at_is_stamped_only() {
+async fn upgrade_folds_pending_jobs_in_order() {
     let now = Utc::now();
-    let slot = hour_slot(now, 2);
-    let mut m = bumped_maint(slot + chrono::Duration::minutes(1), Some(1));
+    let (ok_slot, failed_slot) = (hour_slot(now, 3), hour_slot(now, 2));
+    let mut m = bumped_maint(failed_slot + chrono::Duration::minutes(1), None);
     m.status
         .as_mut()
         .unwrap()
         .quick
         .as_mut()
         .unwrap()
-        .last_handled_at = Some((slot + chrono::Duration::minutes(10)).to_rfc3339());
-    let jobs: Jobs = std::sync::Arc::new(std::sync::Mutex::new(vec![quick_job(slot, true)]));
+        .last_handled_at = Some((ok_slot + chrono::Duration::minutes(10)).to_rfc3339());
+    // Listed newest first, to prove the fold sorts by completion.
+    let jobs: Jobs = std::sync::Arc::new(std::sync::Mutex::new(vec![
+        quick_job(failed_slot, false),
+        quick_job(ok_slot, true),
+    ]));
     let log = PatchLog::default();
     settle(&m, &jobs, &log).await;
-    assert!(outcome_patches(&log).is_empty(), "{:?}", log.lock());
-    assert_eq!(job_stamps(&log).len(), 1);
+    let outcomes = outcome_patches(&log);
+    assert_eq!(outcomes.len(), 2, "{outcomes:?}");
+    assert_eq!(outcomes[0]["lastOutcome"], "Succeeded");
+    assert_eq!(outcomes[0]["consecutiveFailures"], 0);
+    assert_eq!(outcomes[1]["lastOutcome"], "Failed");
+    assert_eq!(outcomes[1]["consecutiveFailures"], 1);
+    let stamps: Vec<_> = job_stamps(&log).into_iter().map(|(_, v)| v).collect();
+    assert_eq!(stamps, vec!["Succeeded", "Failed"]);
+    assert_eq!(
+        last_condition(&log, LAST_RUN_SUCCEEDED_CONDITION).0,
+        "False"
+    );
 }
 
 #[test]

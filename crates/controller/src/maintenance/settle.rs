@@ -18,22 +18,22 @@
 //! from the list: nothing is folded for it (as before), and the
 //! `lastHandledAt` / `ManualRunOutcomeLost` paths still apply.
 
-use crate::consts::{MAINTENANCE_SLOT_ANNOTATION, RUN_OUTCOME_RECORDED_ANNOTATION};
+use crate::consts::MAINTENANCE_SLOT_ANNOTATION;
 use crate::error::Result;
 use crate::snapshot::{job_terminal_at, job_terminal_state};
 use chrono::{DateTime, Utc};
 use k8s_openapi::api::batch::v1::Job;
-use kopiur_api::common::{PhaseLabel, RunVerdict};
+use kopiur_api::common::RunVerdict;
 use kopiur_api::maintenance::RunStatus;
 use kopiur_api::{Maintenance, ManualRunMode};
 use kopiur_kopia::MaintenanceMode;
 use kube::Api;
-use kube::api::{ListParams, Patch, PatchParams};
+use kube::api::ListParams;
 
 use super::{
-    apply_run_outcome, fold_job_outcome, last_handled_at, maintenance_job_name,
-    maintenance_job_selector, manual_job_name, mover_mode, refresh_ready_after_outcome,
-    run_outcome_recorded, set_ready_if_changed,
+    apply_run_outcome, fold_job_outcome, maintenance_job_name, maintenance_job_selector,
+    manual_job_name, mover_mode, refresh_ready_after_outcome, run_outcome_recorded,
+    set_ready_if_changed,
 };
 
 /// Which kind of run a maintenance mover Job is. Exhaustive: a new run kind
@@ -130,43 +130,19 @@ pub(super) fn pending_outcomes(cr: &str, jobs: &[Job]) -> Vec<PendingOutcome> {
     pending
 }
 
-/// **Pure.** Whether `p` is a cron SUCCESS that a previous build already
-/// folded through the `lastHandledAt` guard (which, before this module, carried
-/// the cron-success outcome and stamped no Job): it finished no later than the
-/// mode's recorded `lastHandledAt`. Re-folding it after a newer failure would
-/// clear that failure, so it is stamped without folding.
-pub(super) fn folded_by_handled_slot(maint: &Maintenance, p: &PendingOutcome) -> bool {
-    let cron_success = match (p.kind, &p.verdict) {
-        (RunKind::Cron(_), RunVerdict::Succeeded) => true,
-        (RunKind::Cron(_), RunVerdict::Failed | RunVerdict::Unknown(_))
-        | (RunKind::Manual(_), _) => false,
-    };
-    let handled = last_handled_at(maint, p.kind.mode());
-    match (cron_success, p.finished_at, handled) {
-        (true, Some(finished), Some(handled)) => finished <= handled,
-        _ => false,
-    }
-}
-
-/// Stamp `job` as recorded WITHOUT folding (see [`folded_by_handled_slot`]).
-async fn stamp_only(job_api: &Api<Job>, job: &Job, verdict: &RunVerdict) -> Result<()> {
-    let Some(job_name) = job.metadata.name.as_deref() else {
-        return Ok(());
-    };
-    let body = Patch::Merge(serde_json::json!({
-        "metadata": { "annotations": { RUN_OUTCOME_RECORDED_ANNOTATION: verdict.label() } }
-    }));
-    job_api
-        .patch(job_name, &PatchParams::default(), &body)
-        .await?;
-    Ok(())
-}
-
 /// List this `Maintenance`'s mover Jobs and fold every terminal, unstamped one
 /// (oldest completion first), threading the folded status forward so each
 /// fold builds on the previous one. Returns the folded `(mode, block)` pairs in
 /// fold order. Does NOT touch `Ready` — the held-behind-repository path calls
 /// it too, and a hold keeps precedence ([`settle_completed_jobs`] refreshes it).
+///
+/// Every pending Job is folded, including ones finished before an upgrade:
+/// the history is replayed honestly in completion order. When several Jobs are
+/// pending in one pass, each success's yield check ([`fold_job_outcome`])
+/// reads the LIVE `LeaseOwned` condition — the latest run's lease state, not
+/// necessarily the one that Job saw. Single-flight (one maintenance Job at a
+/// time, G3) and the per-pass fold make that divergence rare; a yielded run is
+/// stamped with the non-verdict `Yielded` value, never a verdict label.
 pub(super) async fn fold_completed_jobs(
     api: &Api<Maintenance>,
     job_api: &Api<Job>,
@@ -179,10 +155,6 @@ pub(super) async fn fold_completed_jobs(
     let mut current = maint.clone();
     let mut folded = Vec::new();
     for p in pending_outcomes(name, &jobs.items) {
-        if folded_by_handled_slot(&current, &p) {
-            stamp_only(job_api, &p.job, &p.verdict).await?;
-            continue;
-        }
         let mode = p.kind.mode();
         let next = fold_job_outcome(api, job_api, name, &current, mode, &p.job, p.verdict).await?;
         if let Some(next) = next {
