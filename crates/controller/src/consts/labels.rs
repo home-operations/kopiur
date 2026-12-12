@@ -122,6 +122,13 @@ pub const RUN_TRIGGER_ANNOTATION: &str = "kopiur.home-operations.com/run-trigger
 /// on the run itself. It rides the Job, so it self-cleans with the Job's TTL
 /// and survives an operator restart.
 pub const RUN_COUNTED_ANNOTATION: &str = "kopiur.home-operations.com/run-counted";
+/// Annotation stamped on a TERMINAL maintenance mover Job once its outcome has
+/// been folded into `Maintenance.status.{quick,full}.{lastOutcome,
+/// consecutiveFailures}` (value: the verdict, `Succeeded`/`Failed`). The
+/// durable "already folded" marker that keeps one Job from bumping the failure
+/// streak on every requeue until its TTL reaps it (#871). It rides the Job, so
+/// it self-cleans with the Job and survives an operator restart.
+pub const RUN_OUTCOME_RECORDED_ANNOTATION: &str = "kopiur.home-operations.com/run-outcome-recorded";
 
 /// Annotation on the kopia-server Deployment's POD TEMPLATE carrying a short
 /// hash of the serialized `ServerWorkSpec`. The server reads its spec from a

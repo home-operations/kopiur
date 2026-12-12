@@ -14,7 +14,11 @@ use kopiur_kopia::MaintenanceMode;
 use kube::runtime::controller::Action;
 use kube::{Api, ResourceExt};
 
-use super::{has_active_maintenance_job, patch_condition_if_changed, spawn_maintenance_job};
+use super::{
+    has_active_maintenance_job, patch_condition_if_changed, record_job_outcome,
+    refresh_ready_after_outcome, spawn_maintenance_job,
+};
+use kopiur_api::common::RunVerdict;
 
 /// What the run-now annotations ask for, when there is an UNHANDLED request:
 /// the pinned request timestamp + the run kind. Pure (ADR §5.2).
@@ -77,10 +81,24 @@ pub fn manual_run_request(
 }
 
 /// Map the api-level manual mode onto the mover's maintenance mode. Exhaustive.
-fn mover_mode(mode: kopiur_api::ManualRunMode) -> MaintenanceMode {
+pub(super) fn mover_mode(mode: kopiur_api::ManualRunMode) -> MaintenanceMode {
     match mode {
         kopiur_api::ManualRunMode::Quick => MaintenanceMode::Quick,
         kopiur_api::ManualRunMode::Full => MaintenanceMode::Full,
+    }
+}
+
+/// The `status.manualRun` for a run that reached a terminal `phase` now.
+fn terminal_manual_run(
+    requested_at: String,
+    mode: kopiur_api::ManualRunMode,
+    phase: kopiur_api::ManualRunPhase,
+) -> kopiur_api::ManualRunStatus {
+    kopiur_api::ManualRunStatus {
+        requested_at: Some(requested_at),
+        mode: Some(mode),
+        phase: Some(phase),
+        completed_at: Some(Utc::now().to_rfc3339()),
     }
 }
 
@@ -136,29 +154,41 @@ pub(super) async fn handle_manual_run(
     match job_api.get_opt(&job_name).await? {
         Some(job) => match job_terminal_state(&job) {
             Some(true) => {
-                patch_manual_run(
+                let done = terminal_manual_run(
+                    annotation_value,
+                    mode,
+                    kopiur_api::ManualRunPhase::Succeeded,
+                );
+                patch_manual_run(api, name, done.clone()).await?;
+                // #871: a manual run IS a run of its mode — fold it exactly once.
+                let verdict = RunVerdict::Succeeded;
+                record_job_outcome(
                     api,
+                    job_api,
                     name,
-                    kopiur_api::ManualRunStatus {
-                        requested_at: Some(annotation_value),
-                        mode: Some(mode),
-                        phase: Some(kopiur_api::ManualRunPhase::Succeeded),
-                        completed_at: Some(Utc::now().to_rfc3339()),
-                    },
+                    maint,
+                    mover_mode(mode),
+                    &job,
+                    verdict,
+                    Some(&done),
                 )
                 .await?;
                 Ok(None)
             }
             Some(false) => {
-                patch_manual_run(
+                let done =
+                    terminal_manual_run(annotation_value, mode, kopiur_api::ManualRunPhase::Failed);
+                patch_manual_run(api, name, done.clone()).await?;
+                let verdict = RunVerdict::Failed;
+                record_job_outcome(
                     api,
+                    job_api,
                     name,
-                    kopiur_api::ManualRunStatus {
-                        requested_at: Some(annotation_value),
-                        mode: Some(mode),
-                        phase: Some(kopiur_api::ManualRunPhase::Failed),
-                        completed_at: Some(Utc::now().to_rfc3339()),
-                    },
+                    maint,
+                    mover_mode(mode),
+                    &job,
+                    verdict,
+                    Some(&done),
                 )
                 .await?;
                 patch_condition_if_changed(
@@ -178,17 +208,13 @@ pub(super) async fn handle_manual_run(
         None if already_running => {
             // The Job was TTL-reaped before its terminal state was observed:
             // be honest rather than silently re-running side-effectful work.
-            patch_manual_run(
-                api,
-                name,
-                kopiur_api::ManualRunStatus {
-                    requested_at: Some(annotation_value),
-                    mode: Some(mode),
-                    phase: Some(kopiur_api::ManualRunPhase::Failed),
-                    completed_at: Some(Utc::now().to_rfc3339()),
-                },
-            )
-            .await?;
+            let done =
+                terminal_manual_run(annotation_value, mode, kopiur_api::ManualRunPhase::Failed);
+            patch_manual_run(api, name, done.clone()).await?;
+            // #871: the outcome is unknown, so the per-mode streak is left
+            // alone; the Failed manualRun still fails `LastRunSucceeded` until a
+            // later run of this mode succeeds (`maintenance_run_health`).
+            refresh_ready_after_outcome(api, name, maint, |st| st.manual_run = Some(done)).await?;
             patch_condition_if_changed(
                 api,
                 name,

@@ -23,7 +23,8 @@ fn a_suspended_repository_of_either_kind_holds_maintenance() {
 
 /// A mock apiserver for the held-observation tests: answers a GET of any Job
 /// in `succeeded` as a Complete Job, any other GET as 404, and records every
-/// status PATCH body (answering with the Maintenance itself).
+/// PATCH body (answering a status patch with the Maintenance itself and a Job
+/// patch with the Job).
 fn held_client(
     succeeded: Vec<String>,
     patches: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
@@ -65,11 +66,23 @@ fn held_client(
                     }
                 }
                 "PATCH" => {
-                    patches
-                        .lock()
-                        .expect("log")
-                        .push(serde_json::from_slice(&bytes).expect("json patch body"));
-                    (StatusCode::OK, maint)
+                    let body: serde_json::Value =
+                        serde_json::from_slice(&bytes).expect("json patch body");
+                    patches.lock().expect("log").push(body.clone());
+                    if path.contains("/jobs/") {
+                        // The #871 outcome stamp on the Job: echo a Job back.
+                        let job = path.rsplit('/').next().unwrap_or_default().to_string();
+                        (
+                            StatusCode::OK,
+                            serde_json::json!({
+                                "apiVersion": "batch/v1", "kind": "Job",
+                                "metadata": { "name": job, "namespace": "apps",
+                                    "annotations": body["metadata"]["annotations"] },
+                            }),
+                        )
+                    } else {
+                        (StatusCode::OK, maint)
+                    }
                 }
                 _ => (StatusCode::NOT_FOUND, not_found),
             };
@@ -126,6 +139,20 @@ async fn a_held_maintenance_still_records_a_slot_whose_job_finished() {
             .any(|p| p["status"]["quick"]["lastHandledAt"].is_string()),
         "the finished slot must be recorded while held: {patches:?}"
     );
+    // #871: the success outcome rides the same patch as the handled stamp.
+    assert!(
+        patches
+            .iter()
+            .any(|p| p["status"]["quick"]["lastOutcome"] == "Succeeded"
+                && p["status"]["quick"]["consecutiveFailures"] == 0
+                && p["status"]["quick"]["lastHandledAt"].is_string()),
+        "the success outcome must be folded with the slot: {patches:?}"
+    );
+    // The hold keeps precedence: no Ready/conditions write while held.
+    assert!(
+        patches.iter().all(|p| p["status"]["conditions"].is_null()),
+        "a held Maintenance must not rewrite Ready: {patches:?}"
+    );
 }
 
 /// The manual-run half of the same defect: a manual Job that finished while
@@ -179,5 +206,19 @@ async fn a_held_maintenance_still_answers_a_manual_run_whose_job_finished() {
             .iter()
             .any(|p| p["status"]["manualRun"]["phase"] == "Succeeded"),
         "the finished manual run must be answered while held: {patches:?}"
+    );
+    // #871: folded into the quick outcome once, and the Job stamped so a
+    // repeat observation cannot fold it again.
+    assert!(
+        patches
+            .iter()
+            .any(|p| p["status"]["quick"]["lastOutcome"] == "Succeeded"),
+        "the manual run must be folded into its mode's outcome: {patches:?}"
+    );
+    assert!(
+        patches.iter().any(|p| p["metadata"]["annotations"]
+            [crate::consts::RUN_OUTCOME_RECORDED_ANNOTATION]
+            == "Succeeded"),
+        "the Job must carry the exactly-once marker: {patches:?}"
     );
 }

@@ -8,6 +8,7 @@ use crate::snapshot::job_terminal_state;
 use crate::snapshot_schedule::SLOT_REQUEUE_RUNNING as REQUEUE_RUNNING;
 use chrono::Utc;
 use k8s_openapi::api::batch::v1::Job;
+use kopiur_api::common::RunVerdict;
 use kopiur_api::{Maintenance, validate};
 use kube::api::DeleteParams;
 use kube::runtime::controller::Action;
@@ -17,7 +18,8 @@ use std::time::Duration;
 use super::{
     cap, due_mode, ensure_maintenance_tenancy, handle_manual_run, has_active_maintenance_job,
     held_behind_repository, maintenance_job_name, manual_run_request, next_wakeup,
-    patch_condition_if_changed, record_handled_slot, set_ready_if_changed, spawn_maintenance_job,
+    patch_condition_if_changed, record_job_outcome, record_slot_success, set_ready_if_changed,
+    spawn_maintenance_job,
 };
 
 /// Requeue while waiting for the repository to become `Ready` (G7).
@@ -111,7 +113,11 @@ async fn reconcile_inner(maint: &Maintenance, ctx: &Context) -> Result<Action> {
     // Ready (ADR-0005 §2) so `kubectl wait --for=condition=Ready` works.
     // Transition-guarded so it does not hot-loop on its own status. The mover
     // still owns the `LeaseOwned` condition; `set_ready` upserts
-    // Ready/Reconciling/Stalled without clobbering it.
+    // Ready/Reconciling/Stalled without clobbering it. This folds the run
+    // outcomes ALREADY recorded (#871: `LastRunSucceeded`, and under
+    // `readiness.mode: RunOutcome` the `Ready` gate); a Job outcome observed
+    // further down this pass re-runs the fold right after recording it
+    // (`refresh_ready_after_outcome`), so Ready never lags the outcome.
     set_ready_if_changed(&api, &name, maint).await?;
 
     // An annotation-requested manual run takes precedence over waiting for the
@@ -157,68 +163,17 @@ async fn reconcile_inner(maint: &Maintenance, ctx: &Context) -> Result<Action> {
 
     let job_name = maintenance_job_name(&name, mode, slot);
     match job_api.get_opt(&job_name).await? {
-        Some(job) => match job_terminal_state(&job) {
-            // Succeeded: the slot was handled (the mover ran maintenance, or
-            // yielded the lease and recorded a condition). Record that DURABLY in
-            // `status.<mode>.lastHandledSlot` — the Job self-reaps via its TTL,
-            // and a yield does not advance `lastRunAt`, so without the durable
-            // marker the same slot re-fired after every TTL reap (a yield Job per
-            // hour, forever). Then sleep until the next slot.
-            Some(true) => {
-                record_handled_slot(&api, &name, maint, mode, slot, now).await?;
-                Ok(Action::requeue(cap(next_wakeup(
-                    maint,
-                    now,
-                    Some((mode, slot)),
-                    repo_defaults,
-                ))))
-            }
-            // Failed: surface the condition once (transition-guarded) and re-check.
-            // The failed Job lingers until its TTL (pod logs stay reachable), then
-            // a fresh reconcile re-spawns this slot as a bounded retry.
-            Some(false) => {
-                patch_condition_if_changed(
-                    &api,
-                    &name,
-                    maint,
-                    "False",
-                    "MaintenanceFailed",
-                    "maintenance Job failed; see the Job/pod logs",
-                )
-                .await?;
-                io::nudge_repository_reverify(ctx, &maint.spec.repository, &namespace, &name).await;
-                Ok(Action::requeue(REQUEUE_FAILED))
-            }
-            // Still running — but a mover that can't START (impossible securityContext, bad
-            // image, unschedulable) never terminates, so it would otherwise hang to the 48h
-            // backstop. Past the startup deadline, surface it and reap the wedged Job; the
-            // failed-slot backoff (REQUEUE_FAILED) then re-spawns it as a bounded retry,
-            // exactly like a normally-failed slot.
-            None => {
-                let grace = kopiur_api::common::pod_startup_deadline_seconds(
-                    maint.spec.failure_policy.as_ref(),
-                );
-                if let io::WedgedVerdict::Wedged { reason, message } =
-                    io::wedged_pod_verdict(&ctx.client, &namespace, &job_name, grace).await?
-                {
-                    patch_condition_if_changed(
-                        &api,
-                        &name,
-                        maint,
-                        "False",
-                        "MoverPodWedged",
-                        &crate::snapshot::wedged_pod_message(&reason, &message, grace),
-                    )
-                    .await?;
-                    // Reap the wedged Job (cascade) so the kubelet stops
-                    // retrying. BEST-EFFORT: an error must not turn the
-                    // surfaced condition into a reconcile error.
-                    let _ = job_api.delete(&job_name, &DeleteParams::background()).await;
-                    return Ok(Action::requeue(REQUEUE_FAILED));
-                }
-                Ok(Action::requeue(REQUEUE_RUNNING))
-            }
-        },
+        Some(job) => {
+            let cron = CronRun {
+                ctx,
+                api: &api,
+                job_api: &job_api,
+                namespace: &namespace,
+                name: &name,
+                maint,
+            };
+            observe_cron_job(&cron, mode, slot, &job, &job_name, now, repo_defaults).await
+        }
         None => {
             // G3: never run two maintenance Jobs for one repository at once.
             if has_active_maintenance_job(&job_api, &name).await? {
@@ -227,6 +182,126 @@ async fn reconcile_inner(maint: &Maintenance, ctx: &Context) -> Result<Action> {
             spawn_maintenance_job(ctx, &namespace, &name, &job_name, maint, &repo, mode, slot)
                 .await?;
             tracing::info!(maint = %name, ?mode, slot = %slot.to_rfc3339(), "spawned maintenance Job");
+            Ok(Action::requeue(REQUEUE_RUNNING))
+        }
+    }
+}
+
+/// Everything the cron Job-observation arm needs from the reconcile pass.
+struct CronRun<'a> {
+    ctx: &'a Context,
+    api: &'a Api<Maintenance>,
+    job_api: &'a Api<Job>,
+    namespace: &'a str,
+    name: &'a str,
+    maint: &'a Maintenance,
+}
+
+/// The due cron slot's Job exists: settle its terminal state (recording the
+/// #871 run outcome exactly once) or watch it for a wedged start.
+async fn observe_cron_job(
+    run: &CronRun<'_>,
+    mode: kopiur_kopia::MaintenanceMode,
+    slot: chrono::DateTime<Utc>,
+    job: &Job,
+    job_name: &str,
+    now: chrono::DateTime<Utc>,
+    repo_defaults: Option<&kopiur_api::common::ScheduleDefaults>,
+) -> Result<Action> {
+    let CronRun {
+        ctx,
+        api,
+        job_api,
+        namespace,
+        name,
+        maint,
+    } = *run;
+    match job_terminal_state(job) {
+        // Succeeded: the slot was handled (the mover ran maintenance, or
+        // yielded the lease and recorded a condition). Record that DURABLY in
+        // `status.<mode>.lastHandledSlot` — the Job self-reaps via its TTL,
+        // and a yield does not advance `lastRunAt`, so without the durable
+        // marker the same slot re-fired after every TTL reap (a yield Job per
+        // hour, forever). Then sleep until the next slot.
+        Some(true) => {
+            // #871: the success outcome is folded in the same patch, and
+            // Ready/LastRunSucceeded refreshed from it right away.
+            record_slot_success(api, name, maint, mode, slot, now).await?;
+            Ok(Action::requeue(cap(next_wakeup(
+                maint,
+                now,
+                Some((mode, slot)),
+                repo_defaults,
+            ))))
+        }
+        // Failed: surface the condition once (transition-guarded) and re-check.
+        // The failed Job lingers until its TTL (pod logs stay reachable), then
+        // a fresh reconcile re-spawns this slot as a bounded retry.
+        Some(false) => {
+            // #871: fold the failure into status.<mode> exactly once (the
+            // Job is stamped), and refresh Ready/LastRunSucceeded from it.
+            record_job_outcome(
+                api,
+                job_api,
+                name,
+                maint,
+                mode,
+                job,
+                RunVerdict::Failed,
+                None,
+            )
+            .await?;
+            patch_condition_if_changed(
+                api,
+                name,
+                maint,
+                "False",
+                "MaintenanceFailed",
+                "maintenance Job failed; see the Job/pod logs",
+            )
+            .await?;
+            io::nudge_repository_reverify(ctx, &maint.spec.repository, namespace, name).await;
+            Ok(Action::requeue(REQUEUE_FAILED))
+        }
+        // Still running — but a mover that can't START (impossible securityContext, bad
+        // image, unschedulable) never terminates, so it would otherwise hang to the 48h
+        // backstop. Past the startup deadline, surface it and reap the wedged Job; the
+        // failed-slot backoff (REQUEUE_FAILED) then re-spawns it as a bounded retry,
+        // exactly like a normally-failed slot.
+        None => {
+            let grace = kopiur_api::common::pod_startup_deadline_seconds(
+                maint.spec.failure_policy.as_ref(),
+            );
+            if let io::WedgedVerdict::Wedged { reason, message } =
+                io::wedged_pod_verdict(&ctx.client, namespace, job_name, grace).await?
+            {
+                // A mover that never started is a failed run of this mode.
+                record_job_outcome(
+                    api,
+                    job_api,
+                    name,
+                    maint,
+                    mode,
+                    job,
+                    RunVerdict::Failed,
+                    None,
+                )
+                .await?;
+                patch_condition_if_changed(
+                    api,
+                    name,
+                    maint,
+                    "False",
+                    "MoverPodWedged",
+                    &crate::snapshot::wedged_pod_message(&reason, &message, grace),
+                )
+                .await?;
+                // Reap the wedged Job (cascade) so the kubelet stops
+                // retrying. BEST-EFFORT: an error must not turn the
+                // surfaced condition into a reconcile error.
+                let _ = job_api.delete(job_name, &DeleteParams::background()).await;
+                return Ok(Action::requeue(REQUEUE_FAILED));
+            }
             Ok(Action::requeue(REQUEUE_RUNNING))
         }
     }

@@ -10,6 +10,7 @@ use crate::snapshot_schedule::{
 use chrono::{DateTime, Utc};
 use kopiur_api::Maintenance;
 use kopiur_api::common::ScheduleDefaults;
+use kopiur_api::maintenance::RunStatus;
 use kopiur_kopia::MaintenanceMode;
 use kube::{Api, ResourceExt};
 use std::time::Duration;
@@ -107,7 +108,8 @@ pub(super) fn last_handled_at(maint: &Maintenance, mode: MaintenanceMode) -> Opt
 
 /// Durably record that `mode`'s cron `slot` was handled to a terminal-success
 /// Job (real run OR yield). Merge-patches only the per-mode `lastHandledAt`
-/// (the mover owns `lastRunAt`/stats), guarded so repeat reconciles of the same
+/// plus the #871 outcome fields `lastOutcome`/`consecutiveFailures` (the mover
+/// owns `lastRunAt`/stats), guarded so repeat reconciles of the same
 /// finished Job are status no-ops (G6) — the stamp only moves when a NEWER slot
 /// than the recorded anchor was handled.
 ///
@@ -117,6 +119,11 @@ pub(super) fn last_handled_at(maint: &Maintenance, mode: MaintenanceMode) -> Opt
 /// Maintenance would march through the whole historic backlog one Job at a
 /// time. Stamping `now` gives the same catch-up-once semantics as the mover's
 /// `lastRunAt = now` on a real run.
+///
+/// Returns the folded run block when it wrote (`None` on a repeat
+/// observation). It does not touch `Ready` — the held-behind-repository path
+/// calls it too, and a hold keeps precedence; the unheld caller refreshes
+/// readiness itself ([`super::refresh_ready_after_outcome`]).
 pub(super) async fn record_handled_slot(
     api: &Api<Maintenance>,
     name: &str,
@@ -124,22 +131,23 @@ pub(super) async fn record_handled_slot(
     mode: MaintenanceMode,
     slot: DateTime<Utc>,
     now: DateTime<Utc>,
-) -> Result<()> {
+) -> Result<Option<RunStatus>> {
     // Already anchored past this slot (this finished Job was seen before) —
     // a repeat observation must not churn status.
     if last_handled_at(maint, mode).is_some_and(|at| at >= slot) {
-        return Ok(());
+        return Ok(None);
     }
-    let mode_key = match mode {
-        MaintenanceMode::Quick => "quick",
-        MaintenanceMode::Full => "full",
-    };
-    io::patch_status(
-        api,
-        name,
-        serde_json::json!({ mode_key: { "lastHandledAt": now.to_rfc3339() } }),
-    )
-    .await
+    // #871: a terminal-success Job is this mode's latest completed run. Fold it
+    // in the SAME patch as the handled stamp, so the guard above makes the
+    // outcome fold exactly-once too (a repeat observation never re-records).
+    let next = super::record_run_outcome(
+        super::run_status(maint.status.as_ref(), mode),
+        kopiur_api::common::RunVerdict::Succeeded,
+    );
+    let mut body = super::run_outcome_patch(mode, &next);
+    body[super::mode_key(mode)]["lastHandledAt"] = serde_json::json!(now.to_rfc3339());
+    io::patch_status(api, name, body).await?;
+    Ok(Some(next))
 }
 
 /// How long until the controller should reconcile again. When `handled` is set,

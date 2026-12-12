@@ -71,6 +71,7 @@ fn handled_at(ts: &str) -> RunStatus {
 
 mod due_slots;
 mod manual_runs;
+mod run_outcome;
 mod schedule_defaults;
 mod suspended_repository;
 mod tenancy_gate;

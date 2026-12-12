@@ -1,0 +1,296 @@
+//! Run outcomes (#871): fold each maintenance Job's terminal state into the
+//! per-mode `status.{quick,full}.{lastOutcome,consecutiveFailures}` exactly
+//! once, and reduce the whole status to the shared [`RunHealth`] that drives
+//! `LastRunSucceeded` and the opt-in `readiness.mode: RunOutcome` fold.
+//!
+//! **Exactly once.** A terminal Job is observed zero-to-many times (every
+//! requeue until its TTL reaps it), so the streak cannot be bumped on
+//! observation alone. Two markers make the fold idempotent:
+//!
+//! - a cron **success** rides the existing `lastHandledAt` guard
+//!   (`record_handled_slot`): the outcome is written in the SAME merge patch as
+//!   the handled-slot stamp, so it is folded exactly when the slot is.
+//! - every other outcome (a cron failure, a wedged-and-reaped mover, a manual
+//!   run either way) stamps [`RUN_OUTCOME_RECORDED_ANNOTATION`] on the Job
+//!   itself. It self-cleans with the Job's TTL and survives an operator
+//!   restart. A bounded retry of a failed slot is a NEW Job (the old one was
+//!   reaped), so each failed attempt counts once — they are real runs.
+//!
+//! The status is written BEFORE the Job is stamped: a crash in between
+//! re-counts one failure rather than silently losing it. Over-reporting a
+//! failure streak by one is recoverable (the next success resets it); a lost
+//! failure is the silent-data-loss shape this operator exists to avoid.
+
+use crate::consts::RUN_OUTCOME_RECORDED_ANNOTATION;
+use crate::error::Result;
+use crate::io;
+use crate::run_outcome::RunHealth;
+use chrono::{DateTime, Utc};
+use k8s_openapi::api::batch::v1::Job;
+use kopiur_api::common::{PhaseLabel, RunVerdict};
+use kopiur_api::maintenance::RunStatus;
+use kopiur_api::{Maintenance, MaintenanceStatus, ManualRunPhase, ManualRunStatus};
+use kopiur_kopia::MaintenanceMode;
+use kube::Api;
+use kube::api::{Patch, PatchParams};
+
+use super::{mover_mode, record_handled_slot, refresh_ready_after_outcome};
+
+/// The status key for `mode`'s per-kind run block.
+pub(super) fn mode_key(mode: MaintenanceMode) -> &'static str {
+    match mode {
+        MaintenanceMode::Quick => "quick",
+        MaintenanceMode::Full => "full",
+    }
+}
+
+/// `mode`'s per-kind run block, if any.
+pub(super) fn run_status(
+    status: Option<&MaintenanceStatus>,
+    mode: MaintenanceMode,
+) -> Option<&RunStatus> {
+    let status = status?;
+    match mode {
+        MaintenanceMode::Quick => status.quick.as_ref(),
+        MaintenanceMode::Full => status.full.as_ref(),
+    }
+}
+
+/// **Pure.** `prev` with one more completed run folded in: a failure extends
+/// the streak, a success resets it to `0`; `lastOutcome` is always set. Every
+/// other (mover-owned) field is carried over untouched.
+pub(super) fn record_run_outcome(prev: Option<&RunStatus>, verdict: RunVerdict) -> RunStatus {
+    let mut next = prev.cloned().unwrap_or_default();
+    let streak = next.consecutive_failures.unwrap_or(0).max(0);
+    next.consecutive_failures = match &verdict {
+        RunVerdict::Failed => Some(streak.saturating_add(1)),
+        RunVerdict::Succeeded => Some(0),
+        // Never produced by this build; recorded verbatim without touching a
+        // streak it cannot interpret.
+        RunVerdict::Unknown(_) => next.consecutive_failures,
+    };
+    next.last_outcome = Some(verdict);
+    next
+}
+
+/// **Pure.** The merge-patch body writing ONLY `mode`'s outcome fields. The
+/// mover owns `lastRunAt`/stats on the same block; a whole-block write from
+/// the reconcile-start snapshot could roll those back.
+pub(super) fn run_outcome_patch(mode: MaintenanceMode, run: &RunStatus) -> serde_json::Value {
+    serde_json::json!({
+        mode_key(mode): {
+            "lastOutcome": run.last_outcome.as_ref().map(|v| v.label().to_string()),
+            "consecutiveFailures": run.consecutive_failures,
+        }
+    })
+}
+
+/// Copy `run`'s outcome fields onto `mode`'s block of `status` (in memory), the
+/// local mirror of [`run_outcome_patch`].
+pub(super) fn apply_run_outcome(
+    status: &mut MaintenanceStatus,
+    mode: MaintenanceMode,
+    run: &RunStatus,
+) {
+    let slot = match mode {
+        MaintenanceMode::Quick => &mut status.quick,
+        MaintenanceMode::Full => &mut status.full,
+    };
+    let block = slot.get_or_insert_with(RunStatus::default);
+    block.last_outcome = run.last_outcome.clone();
+    block.consecutive_failures = run.consecutive_failures;
+}
+
+/// Whether this Job's outcome was already folded into the status.
+pub(super) fn run_outcome_recorded(job: &Job) -> bool {
+    job.metadata
+        .annotations
+        .as_ref()
+        .is_some_and(|a| a.contains_key(RUN_OUTCOME_RECORDED_ANNOTATION))
+}
+
+/// Fold one terminal Job's `verdict` into `mode`'s run block exactly once (see
+/// the module docs) and stamp the Job. Returns the folded block, or `None` when
+/// this Job was already folded. Does NOT touch `Ready`: the held-behind-repository
+/// path records outcomes too, and a structural hold keeps precedence over the
+/// readiness fold — the unheld path uses [`record_job_outcome`].
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn fold_job_outcome(
+    api: &Api<Maintenance>,
+    job_api: &Api<Job>,
+    name: &str,
+    maint: &Maintenance,
+    mode: MaintenanceMode,
+    job: &Job,
+    verdict: RunVerdict,
+) -> Result<Option<RunStatus>> {
+    if run_outcome_recorded(job) {
+        return Ok(None);
+    }
+    let next = record_run_outcome(run_status(maint.status.as_ref(), mode), verdict.clone());
+    io::patch_status(api, name, run_outcome_patch(mode, &next)).await?;
+    if let Some(job_name) = job.metadata.name.as_deref() {
+        let body = Patch::Merge(serde_json::json!({
+            "metadata": { "annotations": { RUN_OUTCOME_RECORDED_ANNOTATION: verdict.label() } }
+        }));
+        job_api
+            .patch(job_name, &PatchParams::default(), &body)
+            .await?;
+    }
+    Ok(Some(next))
+}
+
+/// [`fold_job_outcome`], then re-derive `Ready`/`LastRunSucceeded` from the
+/// result right away. `manual` is the `status.manualRun` this pass just wrote
+/// (if any) so the readiness fold sees it without waiting for the watch.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn record_job_outcome(
+    api: &Api<Maintenance>,
+    job_api: &Api<Job>,
+    name: &str,
+    maint: &Maintenance,
+    mode: MaintenanceMode,
+    job: &Job,
+    verdict: RunVerdict,
+    manual: Option<&ManualRunStatus>,
+) -> Result<()> {
+    let folded = fold_job_outcome(api, job_api, name, maint, mode, job, verdict).await?;
+    refresh_ready_after_outcome(api, name, maint, |st| {
+        if let Some(next) = &folded {
+            apply_run_outcome(st, mode, next);
+        }
+        if let Some(m) = manual {
+            st.manual_run = Some(m.clone());
+        }
+    })
+    .await
+}
+
+/// The unheld cron path's terminal-success arm: durably mark the slot handled
+/// with the success outcome folded into the same patch
+/// ([`record_handled_slot`] — its guard makes this exactly-once), then refresh
+/// `Ready`/`LastRunSucceeded` from it right away.
+pub(super) async fn record_slot_success(
+    api: &Api<Maintenance>,
+    name: &str,
+    maint: &Maintenance,
+    mode: MaintenanceMode,
+    slot: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    let Some(next) = record_handled_slot(api, name, maint, mode, slot, now).await? else {
+        return Ok(());
+    };
+    refresh_ready_after_outcome(api, name, maint, |st| {
+        apply_run_outcome(st, mode, &next);
+        let block = match mode {
+            MaintenanceMode::Quick => st.quick.as_mut(),
+            MaintenanceMode::Full => st.full.as_mut(),
+        };
+        if let Some(block) = block {
+            block.last_handled_at = Some(now.to_rfc3339());
+        }
+    })
+    .await
+}
+
+fn parse_ts(raw: Option<&str>) -> Option<DateTime<Utc>> {
+    raw.and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        .map(|dt| dt.with_timezone(&Utc))
+}
+
+fn streak_of(run: Option<&RunStatus>) -> u32 {
+    let raw = run.and_then(|r| r.consecutive_failures).unwrap_or(0).max(0);
+    u32::try_from(raw).unwrap_or(u32::MAX)
+}
+
+/// Whether `run` records a success observed strictly after `after`.
+fn succeeded_after(run: Option<&RunStatus>, after: Option<DateTime<Utc>>) -> bool {
+    let Some(run) = run else {
+        return false;
+    };
+    let succeeded = match &run.last_outcome {
+        Some(RunVerdict::Succeeded) => true,
+        Some(RunVerdict::Failed) | Some(RunVerdict::Unknown(_)) | None => false,
+    };
+    let latest = [run.last_handled_at.as_deref(), run.last_run_at.as_deref()]
+        .into_iter()
+        .filter_map(|ts| parse_ts(ts))
+        .max();
+    match (latest, after) {
+        (Some(latest), Some(after)) => succeeded && latest > after,
+        // No timestamp to order them by: cannot vouch for "later".
+        (None, _) | (_, None) => false,
+    }
+}
+
+/// The manual run's mode when it FAILED and no later run of that mode has
+/// succeeded since.
+fn unhealed_manual_failure(status: &MaintenanceStatus) -> Option<MaintenanceMode> {
+    let manual = status.manual_run.as_ref()?;
+    let failed = match manual.phase.as_ref()? {
+        ManualRunPhase::Failed => true,
+        ManualRunPhase::Succeeded | ManualRunPhase::Running | ManualRunPhase::Unknown(_) => false,
+    };
+    let mode = mover_mode(manual.mode?);
+    let completed = parse_ts(manual.completed_at.as_deref());
+    let healed = succeeded_after(run_status(Some(status), mode), completed);
+    (failed && !healed).then_some(mode)
+}
+
+/// **Pure.** Reduce `status` to the shared [`RunHealth`]: `Failed` when the
+/// latest quick OR full run failed (one never masks the other), or the latest
+/// manual run failed and no later run of that mode succeeded. The streak is the
+/// worst per-mode streak — `readiness.failureThreshold` counts quick and full
+/// separately. `Unknown` (a verdict a newer build wrote) outranks a success but
+/// never a failure; `None` until any run completes.
+pub(super) fn maintenance_run_health(status: Option<&MaintenanceStatus>) -> RunHealth {
+    let Some(status) = status else {
+        return RunHealth {
+            verdict: None,
+            streak: 0,
+            detail: String::new(),
+        };
+    };
+    let mut failed: Vec<String> = Vec::new();
+    let mut streak = 0u32;
+    let mut unknown: Option<String> = None;
+    let mut succeeded = false;
+    for mode in [MaintenanceMode::Quick, MaintenanceMode::Full] {
+        let run = run_status(Some(status), mode);
+        match run.and_then(|r| r.last_outcome.as_ref()) {
+            Some(RunVerdict::Failed) => {
+                let s = streak_of(run).max(1);
+                streak = streak.max(s);
+                failed.push(format!("{} maintenance ({s} in a row)", mode_key(mode)));
+            }
+            Some(RunVerdict::Succeeded) => succeeded = true,
+            Some(RunVerdict::Unknown(raw)) => unknown = unknown.or(Some(raw.clone())),
+            None => {}
+        }
+    }
+    if let Some(mode) = unhealed_manual_failure(status) {
+        let already = run_status(Some(status), mode)
+            .and_then(|r| r.last_outcome.as_ref())
+            .is_some_and(|v| *v == RunVerdict::Failed);
+        streak = streak.max(streak_of(run_status(Some(status), mode)).max(1));
+        if !already {
+            failed.push(format!("the manual {} maintenance run", mode_key(mode)));
+        }
+    }
+    let verdict = match (failed.is_empty(), unknown, succeeded) {
+        (false, _, _) => Some(RunVerdict::Failed),
+        (true, Some(raw), _) => Some(RunVerdict::Unknown(raw)),
+        (true, None, true) => Some(RunVerdict::Succeeded),
+        (true, None, false) => None,
+    };
+    let streak = match verdict {
+        Some(RunVerdict::Failed) => streak,
+        Some(RunVerdict::Succeeded) | Some(RunVerdict::Unknown(_)) | None => 0,
+    };
+    RunHealth {
+        verdict,
+        streak,
+        detail: failed.join(", "),
+    }
+}

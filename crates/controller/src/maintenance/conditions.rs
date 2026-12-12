@@ -1,4 +1,5 @@
-//! Transition-guarded status-condition writes (G6): `LeaseOwned` and `Ready`.
+//! Transition-guarded status-condition writes (G6): `LeaseOwned`, `Ready`, and
+//! the #871 `LastRunSucceeded` run-outcome condition.
 
 use crate::error::Result;
 use crate::io;
@@ -69,29 +70,34 @@ pub(super) fn lease_owned_conditions(
     Some(conditions)
 }
 
-/// Upsert the kstatus `Ready` conditions (ADR-0005 §2) for a `Maintenance` that has
-/// reached a healthy reconciled state (its repository accepts maintenance — Ready,
-/// or Degraded-but-curable per the #413 gate), but only when the `Ready` condition
-/// actually changes — so the controller does not hot-loop on its own status writes
-/// (G6). Preserves the mover-owned `LeaseOwned` condition via [`io::set_ready`]'s
-/// upsert.
-pub(super) async fn set_ready_if_changed(
-    api: &Api<Maintenance>,
-    name: &str,
+/// **Pure.** The FULL `conditions` array with the kstatus `Ready` set
+/// (ADR-0005 §2) and `LastRunSucceeded` (#871) folded onto the status's
+/// current conditions, or `None` when that is exactly what is already there
+/// (G6: no hot-loop on our own status writes — `upsert` keeps every unchanged
+/// condition's `lastTransitionTime`, so an unchanged fold compares equal).
+///
+/// Precedence, first match wins:
+/// 1. a mover-recorded lease block (`LeaseOwned=False` with a lease-holder
+///    reason) — runs are *yielding*: kopia's recorded maintenance owner is a
+///    foreign identity and the takeover policy forbids claiming it. GC and
+///    compaction are NOT happening and waiting cannot fix it, so `Stalled`
+///    with the remediation instead of a misleading `Ready=True`. Other
+///    `LeaseOwned=False` reasons (WaitingForRepository, MaintenanceFailed)
+///    keep their own flows;
+/// 2. `spec.readiness.mode: RunOutcome` with a failure streak at/above
+///    `failureThreshold` — `Stalled`/`LastRunFailed` (the shared
+///    [`crate::run_outcome::fold_readiness`]; Maintenance has no manual-trigger
+///    token, so the trigger gate is always clear);
+/// 3. otherwise `Ready`/`Reconciled`.
+///
+/// `LastRunSucceeded` is written in every case, whatever the mode.
+pub(super) fn maintenance_ready_conditions(
     maint: &Maintenance,
-) -> Result<()> {
-    let existing: Vec<_> = maint
-        .status
-        .as_ref()
-        .map(|s| s.conditions.clone())
-        .unwrap_or_default();
-    // A mover-recorded lease block (`LeaseOwned=False` with a lease-holder
-    // reason) means runs are *yielding*: kopia's recorded maintenance owner is a
-    // foreign identity and the takeover policy forbids claiming it. Repository
-    // GC/compaction is NOT happening and waiting cannot fix it, so surface
-    // Stalled (kstatus, ADR-0005 §2) with the remediation instead of a
-    // misleading Ready=True. Other `LeaseOwned=False` reasons (e.g.
-    // WaitingForRepository, MaintenanceFailed) keep their own flows.
+) -> Option<Vec<k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition>> {
+    use crate::run_outcome::{TriggerGate, fold_readiness, last_run_condition};
+    let status = maint.status.as_ref();
+    let existing: Vec<_> = status.map(|s| s.conditions.clone()).unwrap_or_default();
+    let health = super::maintenance_run_health(status);
     let lease_blocked = existing
         .iter()
         .find(|c| {
@@ -110,19 +116,42 @@ pub(super) async fn set_ready_if_changed(
                  set spec.ownership.takeoverPolicy=Force once to take ownership, then revert it"
             ),
         ),
-        None => (
-            io::ReadyOutcome::Ready,
-            "Reconciled",
-            "maintenance is reconciled".to_string(),
-        ),
+        None => {
+            let readiness = kopiur_api::common::effective_readiness(maint.spec.readiness.as_ref());
+            match fold_readiness(
+                readiness.mode,
+                readiness.failure_threshold,
+                &health,
+                &TriggerGate::Clear,
+            ) {
+                Some(over) => (over.outcome, over.reason, over.message),
+                None => (
+                    io::ReadyOutcome::Ready,
+                    "Reconciled",
+                    "maintenance is reconciled".to_string(),
+                ),
+            }
+        }
     };
-    // Transition guard (G6): only write when Ready does not already reflect
-    // this outcome + reason.
-    if io::ready_unchanged(&existing, outcome, reason) {
+    let observed_gen = Some(maint.metadata.generation.unwrap_or(0));
+    let conditions = io::set_ready(&existing, observed_gen, outcome, reason, &message);
+    let conditions = last_run_condition(&conditions, observed_gen, &health);
+    (conditions != existing).then_some(conditions)
+}
+
+/// Write [`maintenance_ready_conditions`] for a `Maintenance` that has reached a
+/// healthy reconciled state (its repository accepts maintenance — Ready, or
+/// Degraded-but-curable per the #413 gate), only when it changes (G6).
+/// Preserves the mover-owned `LeaseOwned` condition via the upsert.
+pub(super) async fn set_ready_if_changed(
+    api: &Api<Maintenance>,
+    name: &str,
+    maint: &Maintenance,
+) -> Result<()> {
+    let Some(conditions) = maintenance_ready_conditions(maint) else {
         return Ok(());
-    }
+    };
     let observed_gen = maint.metadata.generation.unwrap_or(0);
-    let conditions = io::set_ready(&existing, Some(observed_gen), outcome, reason, &message);
     io::patch_status(
         api,
         name,
@@ -131,6 +160,26 @@ pub(super) async fn set_ready_if_changed(
             "conditions": conditions,
         }),
     )
-    .await?;
-    Ok(())
+    .await
+}
+
+/// Re-run [`set_ready_if_changed`] right AFTER this pass recorded a run outcome,
+/// so `LastRunSucceeded` (and, under `readiness.mode: RunOutcome`, `Ready`)
+/// reflect it now instead of on the next reconcile. `update` applies what this
+/// pass just patched onto an in-memory copy of the status; the conditions are
+/// the LIVE array, because this is never the first condition writer of its
+/// pass (a merge patch REPLACES the array, so a stale base would undo the
+/// earlier write).
+pub(super) async fn refresh_ready_after_outcome(
+    api: &Api<Maintenance>,
+    name: &str,
+    maint: &Maintenance,
+    update: impl FnOnce(&mut kopiur_api::MaintenanceStatus),
+) -> Result<()> {
+    let live = io::live_conditions(api, name, maint).await;
+    let mut next = maint.clone();
+    let status = next.status.get_or_insert_with(Default::default);
+    update(status);
+    status.conditions = live;
+    set_ready_if_changed(api, name, &next).await
 }
