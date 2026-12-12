@@ -1,0 +1,314 @@
+---
+title: GitOps with Kopiur
+sidebar:
+  label: GitOps (Flux / Argo)
+---
+
+import { Code } from "@astrojs/starlight/components";
+import { region } from "@utils/region";
+import examples52GitopsBackupGate from "@repo/deploy/examples/52-gitops-backup-gate.yaml?raw";
+import examples52GitopsBackupGateFlux from "@repo/deploy/examples/52-gitops-backup-gate-flux.yaml?raw";
+
+Kopiur is built to be a well-behaved Flux and Argo citizen. Every reconciled resource reports standard health, every object the operator creates is labeled and owned, the controller never writes back into your `spec`, and cross-field invariants are validated in the apiserver, so CI catches them too.
+
+This page is the reference for those guarantees: `kubectl wait`, health checks, drift hygiene, and CI validation.
+
+## kstatus conditions + `observedGeneration`
+
+Every reconciled CRD exposes standard Kubernetes [`Condition`s](https://kubernetes.io/docs/reference/using-api/api-concepts/) and a `status.observedGeneration`, following the [kstatus](https://github.com/kubernetes-sigs/cli-utils/blob/master/pkg/kstatus/README.md) convention.
+
+That makes the resources first-class for `kubectl wait`, for Flux `healthChecks` and `healthCheckExprs`, and for Argo CD health, with no custom health plugin.
+
+| Condition     | Meaning                                                                                                                                   |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `Ready`       | The resource is reconciled and healthy (repository connected, schedule armed, restore complete, …). The one condition to gate on.         |
+| `Reconciling` | The controller is actively working toward the desired state (transient).                                                                  |
+| `Stalled`     | Progress is blocked on something that won't resolve by retrying (e.g. a missing dependency, a terminal kopia error). Look at the message. |
+
+`observedGeneration` is the `metadata.generation` the status reflects. When it lags `metadata.generation`, the controller has not caught up to your latest edit yet.
+
+### `kubectl wait`
+
+```console
+# Block until a repository is connected before applying policies that use it
+$ kubectl wait --for=condition=Ready repository/primary -n billing --timeout=120s
+
+# Wait for a one-shot restore to finish
+$ kubectl wait --for=condition=Ready restore/postgres-verify -n billing --timeout=30m
+```
+
+Each kind also has its own conditions alongside the kstatus three. A `Repository` adds `Connected` and `MaintenanceOwned`, a `SnapshotPolicy` adds `RepositoryReachable`, and a `Snapshot` adds `SnapshotCreated`. `SnapshotPolicy`, `SnapshotSchedule` and `Maintenance` also carry `LastRunSucceeded`, which reports how their latest completed run turned out; see [Gate deploys on backup health](#gate-deploys-on-backup-health). `kubectl describe` shows the full set with human-readable messages.
+
+### Flux
+
+```yaml
+# A Kustomization can gate on a Repository going Ready
+spec:
+  healthChecks:
+    - apiVersion: kopiur.home-operations.com/v1alpha1
+      kind: Repository
+      name: primary
+      namespace: billing
+  # …or the CEL form (Flux ≥ 2.x):
+  healthCheckExprs:
+    - apiVersion: kopiur.home-operations.com/v1alpha1
+      kind: SnapshotPolicy
+      inProgress: "status.conditions.filter(c, c.type == 'Reconciling').exists(c, c.status == 'True')"
+      failed: "status.conditions.filter(c, c.type == 'Stalled').exists(c, c.status == 'True')"
+      current: "status.conditions.filter(c, c.type == 'Ready').exists(c, c.status == 'True')"
+```
+
+### Dependency gating
+
+Because the conditions are standard, dependents gate cleanly. A `SnapshotPolicy` in a tenant namespace will not usefully reconcile until its `Repository` is `Ready`, and you can express that with a Flux `dependsOn`, pointed at the Kustomization that contains the `Repository`, or with an Argo sync-wave.
+
+That gating is optional. Apply order is never enforced at admission: an object that references a `Repository`, `ClusterRepository`, or `SnapshotPolicy` that does not exist yet is **admitted**, with a `Warning:` line naming the missing object, and `kubectl apply --dry-run=server` of a whole bundle succeeds against an empty cluster. The object then waits, reporting `MissingDependency` (on its `Ready` condition for the replication kinds, and as a Warning Event), and proceeds by itself once the referenced object is created. Only a genuine failure to read the referenced object, such as an RBAC or API-server error, still fails a `ClusterRepository` [`allowedNamespaces`](/repositories/#allowednamespaces--who-may-use-it-clusterrepository-only) check closed at admission.
+
+One edit does wait for the repository: changing the labels, annotations or `spec.identity` of a `SnapshotPolicy` that **already has snapshots** while one of its repositories is missing. Those are inputs the repository's [`identityDefaults`](/repositories/#identitydefaults--per-tenant-identity-cel) can render the kopia identity from, and they cannot be read while it is absent, so the edit could silently start a separate snapshot history once the repository appears. It is rejected with an error naming the repository. Create the repository first and re-apply, or add the `kopiur.home-operations.com/allow-identity-change` annotation if a new identity is intended. Re-applying the policy unchanged, or changing anything else, is admitted as usual.
+
+## Gate deploys on backup health
+
+A common GitOps rule is "don't upgrade the app until its data is backed up". With VolSync it is usually built from a `ReplicationSource` whose manual trigger is the app's image tag, a Flux `healthChecks` entry on it, and an app Kustomization that `dependsOn` the storage one. Kopiur supports the same pattern with standard kstatus conditions, so Flux needs no `healthCheckExprs` and nothing has to look up dynamically named `Snapshot`s.
+
+Two opt-in pieces make it work:
+
+- **`spec.readiness.mode: RunOutcome`** on a `SnapshotPolicy`, `SnapshotSchedule` or `Maintenance` makes its `Ready` condition also mean "the runs are succeeding". The default, `Reconciled`, keeps `Ready` meaning "configured and being reconciled", so nothing changes for anyone who doesn't opt in.
+- **`SnapshotPolicy.spec.trigger.manual`** is a token in the spec. Every **new** value runs the policy once, and under `RunOutcome` the policy stays not-Ready until that run has finished.
+
+### Which object answers what
+
+Remember the split from [Backups & schedules](/backups/): the `SnapshotPolicy` is the recipe, each `Snapshot` is one run of it, and the `SnapshotSchedule` creates `Snapshot`s on a cron. Each `Snapshot` has a generated name, so you never health-check those. You health-check the stable parents instead:
+
+| Health-check this  | Its verdict covers                                                                                                                                                                                                                                                                       |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SnapshotPolicy`   | Every run of the recipe, **per (repository × source) cell**: scheduled runs, `spec.trigger` runs, and (unless `countedRuns: ScheduledAndTriggered`) ad-hoc manual runs. With a `pvcSelector` or several repositories, **every** cell must be healthy. Also gates on the current trigger. |
+| `SnapshotSchedule` | Each **firing**: a firing succeeded only if every `Snapshot` it created succeeded. A firing that is still running never replaces the previous verdict.                                                                                                                                  |
+| `Maintenance`      | The latest quick run and the latest full run, counted separately; see [Maintenance](/maintenance/#gating-on-maintenance-health).                                                                                                                                                       |
+
+The policy is the one to gate an app on, because it sees both the scheduled and the triggered path. Adding the schedule as well costs nothing and gives you a per-firing view.
+
+Whatever the mode, all three kinds always write a **`LastRunSucceeded`** condition. `True` (reason `RunSucceeded`) means the latest completed run succeeded, and a run that found nothing to upload (`Unchanged`) counts as a success. `False` (reason `RunFailed`) means it failed, and the message names what failed. `Unknown` (reason `NoCompletedRun`) means nothing has completed yet. So `kubectl describe` shows a failing backup even under the default `Reconciled` mode; `RunOutcome` only decides whether that failure also takes `Ready` down.
+
+The verdicts are stored in status (`status.runOutcome` on the policy, `status.lastCompletedRun` on the schedule, `status.quick.lastOutcome` / `status.full.lastOutcome` on maintenance), not recomputed from the live `Snapshot`s. A controller restart, GFS retention, or the `failedJobsHistoryLimit` pruning a failed `Snapshot` therefore never turns a recorded failure back into a success. Only a later successful run does.
+
+### The Flux example
+
+This is the setup from [issue #871](https://github.com/home-operations/kopiur/issues/871), translated from VolSync. The storage Kustomization applies a PVC, a `SnapshotPolicy` and a `SnapshotSchedule`, substitutes the app's image into the policy's trigger, and health-checks them. The app Kustomization `dependsOn` it.
+
+The storage bundle, `deploy/examples/52-gitops-backup-gate.yaml`, is what sits at the storage Kustomization's `path`. It assumes the `nas-primary` `Repository` from [example 01](/examples/#example-01--single-pvc-scheduled). The policy opts in to `RunOutcome` and takes `${APP_IMAGE}` as its trigger token:
+
+<Code code={region(examples52GitopsBackupGate, "policy")} lang="yaml" title="deploy/examples/52-gitops-backup-gate.yaml — SnapshotPolicy" />
+
+The schedule keeps taking backups every 12 hours and opts in too:
+
+<Code code={region(examples52GitopsBackupGate, "schedule")} lang="yaml" title="deploy/examples/52-gitops-backup-gate.yaml — SnapshotSchedule" />
+
+The Flux side, `deploy/examples/52-gitops-backup-gate-flux.yaml`, is two Kustomizations. The storage one substitutes the image and health-checks the kopiur objects:
+
+<Code code={region(examples52GitopsBackupGateFlux, "storage")} lang="yaml" title="deploy/examples/52-gitops-backup-gate-flux.yaml — storage Kustomization" />
+
+The app one waits for it:
+
+<Code code={region(examples52GitopsBackupGateFlux, "app")} lang="yaml" title="deploy/examples/52-gitops-backup-gate-flux.yaml — app Kustomization" />
+
+What happens when you bump `APP_IMAGE` in Git:
+
+1. Flux applies the storage bundle. The policy's `spec.trigger.manual` changes, which bumps its `metadata.generation`.
+2. Kopiur sees a token it has not run yet and creates one `Snapshot` per cell. The policy reports `Ready=False`, `Reconciling=True`, reason `TriggeredRunInProgress`.
+3. The backup succeeds. The policy goes back to `Ready=True` and `status.trigger.phase` reads `Succeeded`.
+4. The storage Kustomization's health check passes, so the app Kustomization reconciles and rolls out the new image.
+
+If the backup fails instead, the policy goes `Stalled`, reason `TriggeredRunFailed`, the storage Kustomization's health check fails, and the app stays on the old image.
+
+:::note[Why a spec field and not an annotation]
+
+kstatus reads an object as up to date once `status.observedGeneration` equals `metadata.generation` and `Ready` is `True`. An annotation edit does not bump the generation, so Flux would see the **previous** `Ready=True` and pass before the operator had even noticed the request. A spec edit does bump it, so Flux waits until the operator has observed the new token. That is why the trigger is `spec.trigger.manual`, unlike the `run-requested` annotation that `Maintenance` and the replication kinds use for an imperative "run now".
+
+:::
+
+### How Flux sees each state
+
+Kopiur always sets the three kstatus conditions together, so a Flux health check maps each state directly:
+
+| Policy / schedule state                                                    | `Ready` | `Reconciling` / `Stalled`                         | Flux health check                                                                                                 |
+| -------------------------------------------------------------------------- | ------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Runs succeeding, or none completed yet                                     | `True`  | both `False`                                      | Passes.                                                                                                           |
+| A routine scheduled run is in flight                                       | `True`  | both `False`                                      | Passes. A running backup never makes a healthy object un-Ready.                                                   |
+| A trigger token's run is pending or running                                | `False` | `Reconciling=True`, reason `TriggeredRunInProgress` | Keeps waiting, up to the Kustomization's `timeout`; after that the attempt fails and is retried next `interval`. |
+| The trigger token's run failed                                             | `False` | `Stalled=True`, reason `TriggeredRunFailed`         | Fails. The message names the failed cells.                                                                        |
+| `failureThreshold` runs in a row failed                                    | `False` | `Stalled=True`, reason `LastRunFailed`              | Fails, until a later run succeeds.                                                                                |
+
+`Reconciling` means "wait, this will resolve by itself". `Stalled` means "this needs a person", and Flux treats it as a failed health check. Size the storage Kustomization's `timeout` to your largest backup, or a slow but healthy pre-upgrade backup reads as a failure.
+
+A brand-new policy or schedule that has never completed a run is `Ready`. It does not block its own first deploy. A new trigger token is the exception: it holds `Ready` until its run finishes, which is the point of it.
+
+### The trigger's rules
+
+- **One run per new value.** Re-applying the token the policy already ran is a no-op, and so is removing the field. Removing it also drops the trigger's hold on `Ready`; `status.trigger` stays as history.
+- **A failed trigger is final for its token.** Kopiur never retries it. To retry, change the token. When the token is an image reference you can't change without changing the image, append a retry counter you bump by hand, for example `"${APP_IMAGE}#2"`. A later successful scheduled run does not clear a failed trigger either, because it did not back up _for that token_; only a new token does.
+- **The cell set is frozen when the run starts.** `status.trigger.snapshots` lists the `Snapshot`s the token created. A PVC that starts matching the policy's `pvcSelector` afterwards is not part of that token's run; it is covered by the next scheduled run or the next token.
+- **An older success never satisfies a newer token.** The token's own `Snapshot`s decide its phase.
+- **Phases** are in `status.trigger.phase`: `Pending` (not started; `status.trigger.reason` says why, for example `NoSourcesMatched` or `WaitingForInFlightRun`), `Running`, `Succeeded`, `Failed`. Once `Succeeded` or `Failed`, the phase is pinned for that token, so retention pruning its `Snapshot`s later never changes it.
+- **Holds still come first.** While the policy is suspended or its repositories aren't ready, the run waits in `Pending`, and the policy reports that hold as usual.
+- **Tokens** are any non-empty string up to 253 bytes. Admission refuses anything else.
+
+```console
+$ kubectl get snapshotpolicy myapp-data -n billing -o jsonpath='{.status.trigger.phase}{"\n"}'
+Succeeded
+$ kubectl wait --for=condition=Ready snapshotpolicy/myapp-data -n billing --timeout=30m
+```
+
+:::caution[A suspended schedule passes its health check]
+
+Under `RunOutcome`, a `SnapshotSchedule` with `schedule.suspend: true` reports `Ready=True`, reason `Suspended`, even if its last firing failed. A paused schedule cannot produce the run that would clear the failure, so holding `Ready` would block the Kustomization until someone resumed it. `LastRunSucceeded` still shows the real verdict. Gate on the `SnapshotPolicy` if a suspended schedule must not let a deploy through.
+
+:::
+
+### The knobs
+
+| Field                                 | On                                                     | Default      | Change it when                                                                                                                                                                                                                                         |
+| ------------------------------------- | ------------------------------------------------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `spec.readiness.mode`                 | `SnapshotPolicy`, `SnapshotSchedule`, `Maintenance` | `Reconciled` | Set `RunOutcome` to make `Ready` (and so every health check) gate on runs succeeding.                                                                                                                                                                  |
+| `spec.readiness.failureThreshold`     | `SnapshotPolicy`, `SnapshotSchedule`, `Maintenance` | `1`          | Raise it to tolerate a flaky run or two. It counts consecutive failures: per cell on a policy, per firing on a schedule, per quick/full pass on maintenance. It only affects `Ready`; `LastRunSucceeded` always reports the latest run. A failed trigger run gates regardless. Minimum `1`. |
+| `spec.readiness.countedRuns`          | `SnapshotPolicy`                                       | `All`        | Set `ScheduledAndTriggered` if people take experimental one-off backups (`kubectl kopiur snapshot now`, the web console, a hand-applied `Snapshot`) that should neither fail nor heal the policy's health.                                            |
+| `spec.trigger.manual`                 | `SnapshotPolicy`                                       | absent       | Set it to a value that changes when you want a backup: an image reference, a release version, a date.                                                                                                                                                 |
+| `spec.trigger.onNoSources`            | `SnapshotPolicy`                                       | `Defer`      | `Defer` keeps a token that matches no sources unspent (`Pending`, `NoSourcesMatched`) without holding `Ready`, and runs it once a source appears. Set `Hold` if a rollout must not proceed until that backup has actually happened.                     |
+| `spec.trigger.concurrency`            | `SnapshotPolicy`                                       | `Wait`       | `Wait` starts a cell's trigger run after any run of that cell already in flight (`WaitingForInFlightRun`); earlier runs are never cancelled. Set `Allow` to start it immediately, alongside, when a long scheduled backup must not delay the trigger.  |
+
+The replication kinds have no `readiness` knob, because their `Ready` already follows run outcomes by default: a failed run, scheduled or [requested](/replication/#run-it-now), leaves the replication `Stalled` with reason `ReplicationFailed` until a later run succeeds.
+
+:::tip[Coming from VolSync]
+
+[`kubectl kopiur migrate volsync`](/cli/migrate-volsync/) maps a `ReplicationSource`'s `trigger.manual` to `SnapshotPolicy.spec.trigger.manual`. Kopiur has never run that token, so the first apply of the migrated policy runs it once. The translator does not set `readiness`; add `readiness.mode: RunOutcome` yourself where a health check should gate on it. VolSync's two `ReplicationSource`s per PVC, one scheduled and one manual, become one policy with a trigger plus one schedule.
+
+:::
+
+## Materialized defaults — no diff-thrash
+
+Fields whose default is unconditional now carry a real OpenAPI `default:`, and it is written into the stored object:
+
+| Field                                                      | Materialized default |
+| ---------------------------------------------------------- | -------------------- |
+| `SnapshotPolicy.spec.copyMethod`                           | `Snapshot`           |
+| `Restore.spec.source.fromPolicy.offset`                    | `0`                  |
+| `SnapshotSchedule.spec.schedule.runOnCreate`               | `false`              |
+| `SnapshotSchedule.spec.schedule.concurrencyPolicy`         | `Forbid`             |
+| `Repository.spec.mode` / `ClusterRepository.spec.mode`     | `ReadWrite`          |
+| `Repository.spec.onNamespaceDelete` / `ClusterRepository…` | `Orphan`             |
+| `SnapshotPolicy.spec.readiness.mode` ¹                     | `Reconciled`         |
+| `SnapshotPolicy.spec.readiness.failureThreshold` ¹         | `1`                  |
+| `SnapshotPolicy.spec.readiness.countedRuns` ¹              | `All`                |
+| `SnapshotPolicy.spec.trigger.onNoSources` ¹                | `Defer`              |
+| `SnapshotPolicy.spec.trigger.concurrency` ¹                | `Wait`               |
+| `SnapshotSchedule.spec.readiness.mode` ¹                   | `Reconciled`         |
+| `SnapshotSchedule.spec.readiness.failureThreshold` ¹       | `1`                  |
+| `Maintenance.spec.readiness.mode` ¹                        | `Reconciled`         |
+| `Maintenance.spec.readiness.failureThreshold` ¹            | `1`                  |
+
+¹ Written only once you set the enclosing `readiness` or `trigger` object, even as `readiness: {}`. The apiserver does not materialize a default under an object you left out, so an absent `readiness` stays absent in the stored spec, and the controller reads it as these same defaults.
+
+They appear in `kubectl explain` and round-trip in the stored spec, so Flux and Argo do not report an `OutOfSync` diff against a value the controller set.
+
+_Conditional_ defaults, meaning identity and `policy.onMissingSnapshot`, stay resolved by the controller or webhook and pinned to **status**. They are never written into `spec`.
+
+## Standing fields that act exactly once
+
+Some fields are written for a situation that has not happened yet. They sit in Git forever without doing anything until it does.
+
+They are safe to commit unconditionally, and they remove exactly the "fresh install or recovery?" branch that GitOps hates.
+
+- **`Repository.spec.seed` and `ClusterRepository.spec.seed`** initialize the repository from a surviving replica. The seed is armed **only** while the repository has never been initialized, meaning `status.uniqueId` is unset, _and_ the backend really is uninitialized.
+
+  On every later reconcile it is a documented no-op that copies nothing and touches nothing, reporting `Seeded=True` with reason `AlreadyInitialized`. Commit it once and the same manifest set rebuilds the cluster on the day you need it; see [Scenario 10](/scenarios/dr-with-replicated-repository/). It writes only to `status.seed`, never back into your `spec`.
+
+- **`Restore` with `target.populator: {}`** stays passive until a PVC claims it through `dataSourceRef`; see [deploy-or-restore](/restores/#deploy-or-restore-gitops).
+
+  Its `waitTimeout` window opens when the restore can first proceed, not when you applied it, so a populator that sits in Git for months does not arrive with its window already spent. The same holds for apply ordering inside one commit: a `Restore` whose `Repository` or `SnapshotPolicy` has not landed yet parks in `Pending` with `RestoreReferentMissing`, its window still closed, and un-parks by itself once the referenced object appears.
+
+`spec.seed` is also **mutable**. Editing it mid-seed lets the running Job finish, discards its result as stale, and relaunches for the live spec, so a GitOps change to the seed source is applied rather than ignored. Read [Repositories → editing `spec.seed` mid-flight](/repositories/#editing-specseed-mid-flight-and-suspend) before you repoint a migrate seed that has already started.
+
+## Status-only writes
+
+The controller writes only `.status`, and **never** your `spec`. The pinned identity lives in `status.resolved.identity`, and new fields default through OpenAPI rather than by mutating the spec.
+
+A write-back into spec would make Argo or Flux permanently `OutOfSync`, so Kopiur does not do it. This holds in every code path, not just where it is convenient.
+
+## managed-by + ownerReferences
+
+Every object Kopiur creates carries `app.kubernetes.io/managed-by: kopiur` **and** an `ownerReference` to the custom resource that caused it:
+
+- mover Jobs (backup/restore/maintenance/replication),
+- the minted `kopiur-mover` ServiceAccount + RoleBinding,
+- the cache PVC (when `cache.mode: Persistent`),
+- CSI `VolumeSnapshot`s,
+- the projected credential Secret (§8).
+
+So Argo and Flux do not report them `OutOfSync` or prune them, and they garbage-collect with their owner. Tell your GitOps engine to ignore the children the operator manages:
+
+```yaml title="Argo CD — resource.exclusions / ignore"
+# argocd-cm: ignore kopiur-managed children by label
+resource.customizations.ignoreDifferences.all: |
+  managedFieldsManagers: [kopiur]
+```
+
+```yaml title="Flux — exclude by label in the Kustomization source, or"
+# A Kustomization that only owns the kopiur CRs (not their children) needs no
+# special config: the children carry ownerReferences and are not in Git.
+```
+
+## Suspend — one declarative pause
+
+`suspend: true` is available consistently across `Repository`, `ClusterRepository`, `SnapshotPolicy`, `SnapshotSchedule` (as `schedule.suspend`), and `RepositoryReplication`.
+
+Pause through Git, and see it in a `SUSPENDED` print column where one exists. There is no imperative `kubectl` dance.
+
+## CRD-schema validation (`x-kubernetes-validations`)
+
+Cross-field invariants are CEL rules written **into the CRD schema**, so the apiserver enforces them _and_ so do `kubeconform` and `flux build` in CI. That shrinks the webhook, and it means a bad manifest fails your PR gate rather than production.
+
+| Kind                               | Rule                                                                                                                                                                                                           |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SnapshotPolicy`                   | each `source` is exactly one of `pvc`/`pvcSelector`/`nfs`.                                                                                                                                                     |
+| `SnapshotSchedule`                 | exactly one of `policyRef` / `policySelector`.                                                                                                                                                                 |
+| `Restore`                          | exactly one of `target.pvc` / `target.pvcRef` / `target.populator`.                                                                                                                                            |
+| `Repository` / `ClusterRepository` | `create.{splitter,hash,encryption,ecc}` are immutable (transition rules). The `encryption.passwordSecretRef` reference is mutable, so rename/repoint freely as long as it resolves to the same password value. |
+
+:::tip[Validate before you push]
+
+```console
+$ flux build kustomization apps --dry-run | kubeconform -strict -schema-location default \
+    -schema-location 'https://…/kopiur.home-operations.com/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+```
+
+The published CRD JSON schemas, on the home-operations schema server and in `datreeio/CRDs-catalog`, let `kubeconform` validate kopiur resources without a cluster, and make `# yaml-language-server: $schema=` editor hints resolve.
+
+:::
+
+## Webhook failure mode
+
+The admission webhook is scoped to kopiur kinds only, so a `failurePolicy: Fail` outage never wedges unrelated GitOps applies.
+
+**CRD applies bypass the webhook**, so a CRD-only sync-wave or `dependsOn` still bootstraps during operator downtime. Apply CRDs in an early wave so a custom resource never races ahead of its CRD.
+
+Two of the CRDs, `Repository` and `ClusterRepository`, now exceed the 256 KB cap on the `kubectl.kubernetes.io/last-applied-configuration` annotation used by client-side apply. Argo CD applications that manage the CRDs therefore need `syncOptions: [ServerSideApply=true]`. Flux's `kustomize-controller` already applies server-side by default.
+
+## The populator cutover caveat
+
+A bound PVC's `dataSourceRef` is **immutable**.
+
+Migrating an existing app onto the volume-populator restore path, meaning `target.populator`, is therefore a snapshot-gated delete-and-repopulate, not a silent `git push`. See [Restores → deploy-or-restore](/restores/#deploy-or-restore-gitops). Back up, delete the old PVC, then let the populator-backed PVC provision. Plan the cutover deliberately.
+
+## Upgrading across the 0.6.0 CRD move
+
+Upgrading **from 0.5.x to 0.6.0** relocated the CRDs into Helm's `crds/` directory.
+
+Under GitOps that crossing removes and re-installs the CRDs, which cascade-deletes your custom resources, unless you pin them first. Recovering afterwards is a reconcile from Git: reinstall the release to recreate the CRDs, then reconcile the apps that own the custom resources. The full pre-upgrade step and the Flux and Argo recovery sequence live on the [Upgrading](/upgrade/#upgrading-05x--060-one-time-crd-migration) page.
+
+## See also
+
+- [Upgrading](/upgrade/) covers the one-time 0.5.x to 0.6.0 CRD migration and recovery.
+- [Restores → deploy-or-restore](/restores/#deploy-or-restore-gitops) is the one-bundle GitOps pattern.
+- [Backups → `spec.trigger`](/backups/#trigger--a-gitops-manual-trigger) covers the manual trigger from the recipe's side.
+- [Scenario 10: DR from a replicated repository](/scenarios/dr-with-replicated-repository/) covers `spec.seed`, the standing field that rebuilds a repository from its mirror.
+- [Field reference](/field-reference/) lists the conditions and status fields per kind.
+- [Observability](/dev/observability/) covers metrics and the `resource_phase` gauge.

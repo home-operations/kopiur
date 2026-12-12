@@ -1,0 +1,82 @@
+# Example 52 (Flux side) — Gate an app's rollout on its backups
+#
+# Two Flux Kustomizations, the shape from issue #871 translated from VolSync:
+#   * myapp-storage applies 52-gitops-backup-gate.yaml (PVC + SnapshotPolicy +
+#     SnapshotSchedule) and substitutes the app's image into the policy's
+#     spec.trigger.manual. Its healthChecks name the kopiur objects, so it is
+#     Ready only while their backups succeed, and, after an image bump, only
+#     once that image's pre-upgrade backup succeeded.
+#   * myapp-app deploys the app and dependsOn myapp-storage, so it waits.
+#
+# No healthCheckExprs are needed: kopiur writes standard kstatus conditions
+# (Ready / Reconciling / Stalled + observedGeneration), which Flux reads
+# natively. These are Flux objects (kustomize.toolkit.fluxcd.io/v1); they need
+# Flux installed and a GitRepository named `flux-system`. Paths are
+# placeholders for your repository layout.
+#
+# The `# region …` / `# endregion …` lines are region markers
+# (docs/src/content/docs/gitops.mdx). Plain YAML comments.
+---
+# region storage
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: myapp-storage
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./apps/myapp/storage # holds 52-gitops-backup-gate.yaml
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  targetNamespace: billing
+  postBuild:
+    substitute:
+      # Bump the image here (or with Flux image automation) and the policy's
+      # spec.trigger.manual changes with it: one backup per image change.
+      APP_IMAGE: "ghcr.io/example/myapp:1.4.2"
+  # Wait on the backups. The policy covers scheduled AND triggered runs; the
+  # schedule adds a per-firing verdict. With `wait: true` instead, Flux health
+  # checks every object it applied, these included.
+  healthChecks:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      name: myapp-data
+      namespace: billing
+    - apiVersion: kopiur.home-operations.com/v1alpha1
+      kind: SnapshotPolicy
+      name: myapp-data
+      namespace: billing
+    - apiVersion: kopiur.home-operations.com/v1alpha1
+      kind: SnapshotSchedule
+      name: myapp-data-12h
+      namespace: billing
+  # How long Flux waits for a Reconciling (in-progress) backup before calling
+  # the health check failed. Size it to your largest backup.
+  timeout: 30m
+# endregion storage
+---
+# region app
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: myapp-app
+  namespace: flux-system
+spec:
+  interval: 30m
+  path: ./apps/myapp/app
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  targetNamespace: billing
+  postBuild:
+    substitute:
+      # The SAME value as myapp-storage: the app rolls to the image that was
+      # just backed up for.
+      APP_IMAGE: "ghcr.io/example/myapp:1.4.2"
+  # Reconciles only after myapp-storage is Ready, i.e. after the backups.
+  dependsOn:
+    - name: myapp-storage
+# endregion app

@@ -139,7 +139,7 @@ A `Repository`'s [`concurrency.maxConcurrentJobs`](/repositories/#concurrency--c
 
 ### 2. Author a standalone `Maintenance`
 
-For fine-grained control, such as a custom ownership identity or takeover policy, write a `Maintenance` directly ([example 08](/examples/#example-08--maintenance)). When one references a repository, the operator **defers to it and never creates a duplicate**, even if `spec.maintenance` is otherwise default-on.
+For fine-grained control, such as a custom ownership identity, a takeover policy, or [gating `Ready` on maintenance succeeding](#gating-on-maintenance-health), write a `Maintenance` directly ([example 08](/examples/#example-08--maintenance)). When one references a repository, the operator **defers to it and never creates a duplicate**, even if `spec.maintenance` is otherwise default-on.
 
 <Code code={region(examples08Maintenance, "standalone")} lang="yaml" />
 
@@ -345,6 +345,9 @@ Key `status` fields:
 | `quick.lastHandledAt` / `full.lastHandledAt`                         | The most recent cron slot whose Job finished, including a _yield_ (which doesn't move `lastRunAt`), so a handled slot never re-fires.         |
 | `quick.lastContentReclaimedBytes` / `full.lastContentReclaimedBytes` | Storage reclaimed. **The only place this is surfaced.**                                                                                       |
 | `conditions[type=LeaseOwned]`                                        | `True` when this resource holds the lease and is running; `False` (with a reason) when waiting on the repository, a held lease, or a failure. |
+| `quick.lastOutcome` / `full.lastOutcome`                             | `Succeeded` or `Failed`: how the most recent completed run of each pass turned out, scheduled or on demand.                                    |
+| `quick.consecutiveFailures` / `full.consecutiveFailures`             | Failed runs of each pass in a row; `0` after a success.                                                                                       |
+| `conditions[type=LastRunSucceeded]`                                  | `False` when the latest quick **or** full run failed, `True` when neither pass's latest run failed, `Unknown` before any run completes or while runs yield. |
 
 The running mover Jobs are labeled, so you can watch them directly:
 
@@ -358,6 +361,24 @@ $ kubectl get jobs -n billing -l app.kubernetes.io/component=maintenance
 
 :::
 
+## Gating on maintenance health
+
+A `Maintenance` reports `Ready=True` once it is reconciled, even if its runs are failing; the failure shows on `LastRunSucceeded` and in `status.<quick|full>.lastOutcome`. To make `Ready` itself fail while maintenance fails, so a Flux or Argo CD health check catches it, set `spec.readiness` on an authored `Maintenance`, as [example 08](/examples/#example-08--maintenance) does:
+
+```yaml
+spec:
+  readiness:
+    mode: RunOutcome # default Reconciled: outcomes never affect Ready
+    failureThreshold: 2 # consecutive failures of one pass before Ready goes False (default 1)
+```
+
+Under `RunOutcome` the `Maintenance` goes `Ready=False`, `Stalled`, reason `LastRunFailed`, once `failureThreshold` runs of the quick pass, or of the full pass, have failed in a row. Each pass counts its own streak. An [on-demand run](#running-maintenance-on-demand) counts towards its pass like a scheduled one, so a successful on-demand run of the failing pass clears the gate. The next successful run of that pass clears it too.
+
+- `readiness` exists only on a `Maintenance` you author. The default-managed `Maintenance` projected from a repository's `spec.maintenance` always uses `Reconciled`; to gate on it, [author a standalone one](#2-author-a-standalone-maintenance) instead.
+- A run that **yields** the lease to another owner did no garbage collection or compaction, so it records no outcome. `LastRunSucceeded` goes `Unknown` with reason `MaintenanceYielding`, and `Ready` is already `False` for the yield itself (see below), whatever the mode.
+
+The same knob exists on `SnapshotPolicy` and `SnapshotSchedule`; [GitOps → Gate deploys on backup health](/gitops/#gate-deploys-on-backup-health) covers all three.
+
 ## Behavior you can rely on
 
 - **Runs at the scheduled time.** Spawning is gated on the same cron and jitter logic as `SnapshotSchedule`, seeded deterministically per resource, so two replicas agree and the run lands in its window. It is not "every reconcile".
@@ -366,7 +387,7 @@ $ kubectl get jobs -n billing -l app.kubernetes.io/component=maintenance
 - **Catches up after downtime, once.** If the operator is down across several scheduled slots, it runs a single catch-up pass on recovery, not a storm of missed runs.
 - **Self-cleaning Jobs.** Finished maintenance Jobs are removed automatically via `ttlSecondsAfterFinished`, and a failed run is retried with backoff.
 - **A handled slot never re-fires.** Each scheduled slot runs once. Its outcome, either a real run or a deliberate yield to a foreign lease holder, is recorded durably in `status.<quick|full>.lastHandledAt`, so the Job self-cleanup above cannot make the same slot run again. Only a _failed_ slot is retried.
-- **Yielding is loud, not silent.** When every run yields, meaning a foreign owner holds the lease and `takeoverPolicy` is `Never`, kopia garbage collection and compaction are **not** happening. The resource reports `Ready=False` with reason `MaintenanceYielding` and the `takeoverPolicy: Force` remediation in the message, instead of a misleading `Ready=True`.
+- **Yielding is loud, not silent.** When every run yields, meaning a foreign owner holds the lease and `takeoverPolicy` is `Never`, kopia garbage collection and compaction are **not** happening. The resource reports `Ready=False` with reason `MaintenanceYielding` and the `takeoverPolicy: Force` remediation in the message, instead of a misleading `Ready=True`. `LastRunSucceeded` is `Unknown` with the same reason, because a yielded run says nothing about repository health.
 
 ## See also
 

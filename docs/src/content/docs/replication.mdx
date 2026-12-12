@@ -248,6 +248,8 @@ $ kubectl get repositoryreplication nas-primary-offsite -n billing -o jsonpath='
 
 The run goes through the **same** path as a scheduled one: the same mover, the same gate on the source repository being `Ready`, and the same rule that never runs two mirrors of one CR at once. `--wait` exits 0 on `Succeeded` and 1 on `Failed`.
 
+A requested run that **fails** leaves the replication `Ready=False`, `Stalled`, reason `ReplicationFailed`, until a later run, scheduled or requested, succeeds. A failure is not hidden once the request has been answered, so a GitOps health check on the replication fails with it, just as it does for a failed scheduled run.
+
 :::note[A requested run re-anchors the schedule]
 
 The next cron slot is computed from `status.lastReplicated`, and a successful requested run stamps it just as a scheduled run does.
@@ -281,6 +283,7 @@ The `Ready` reason says why a replication is not running:
 | `MissingDependency`    | The `sourceRef` repository does not exist (yet). See [Applying before the source repository exists](#applying-before-the-source-repository-exists). | Create it, or fix a typo'd `sourceRef`. The replication starts on its own once it exists.  |
 | `BlockedOnGrant`       | The source is a `ClusterRepository` whose `allowedNamespaces` does not admit this namespace.                                                        | An administrator adds the namespace to `allowedNamespaces`; the replication then proceeds. |
 | `WaitingForRepository` | The source exists but is not `Ready` yet (still bootstrapping, or degraded).                                                                        | Look at the source repository's own status.                                                |
+| `ReplicationFailed`    | The latest run failed, scheduled or [requested](#run-it-now). `Stalled`, so health checks fail.                                                    | Read the message and the run's Job; the next successful run clears it.                     |
 
 Every finished run is also counted in `kopiur_replication_runs_total{kind,trigger,outcome}`. So a Prometheus alert can catch "the nightly mirror has been failing for three days" without watching conditions.
 

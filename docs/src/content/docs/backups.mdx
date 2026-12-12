@@ -11,6 +11,7 @@ import examples12RestoreMoverCache from "@repo/deploy/examples/12-restore-mover-
 import examples35PolicyDeletionCascade from "@repo/deploy/examples/35-policy-deletion-cascade.yaml?raw";
 import examples40MultiRepositoryPolicy from "@repo/deploy/examples/40-multi-repository-policy.yaml?raw";
 import examples48ForceHash from "@repo/deploy/examples/48-force-hash-in-place-writers.yaml?raw";
+import examples52GitopsBackupGate from "@repo/deploy/examples/52-gitops-backup-gate.yaml?raw";
 import examplesTryitBackups from "@repo/deploy/examples/tryit/backups.yaml?raw";
 
 Backing up is three resources, not one, and keeping them separate is the whole point. This page explains what each does, then walks the handful of fields you'll actually change.
@@ -585,6 +586,26 @@ Each verification cron is a `CronSpec`, so it takes the same `timezone` as a bac
 
 `suspend: true` makes the operator skip this `SnapshotPolicy` entirely: no retention prune, no backups created by schedules, no verification, without deleting it. It is surfaced in the `SUSPENDED` printer column. `suspend` is now also available on `Repository`, `ClusterRepository` and `RepositoryReplication`.
 
+### `trigger` — a GitOps manual trigger
+
+`spec.trigger.manual` is a free-form token. Every **new** value runs the recipe once, creating one `Snapshot` per (repository × source) cell with `ORIGIN` `manual`, without a `SnapshotSchedule` or a CLI call. It is the GitOps way to say "back up now": commit a new value, typically the app's image reference, a release version or a date, and the policy runs.
+
+<Code code={region(examples52GitopsBackupGate, "policy")} lang="yaml" title="deploy/examples/52-gitops-backup-gate.yaml" />
+
+- Re-applying a value the policy already ran does nothing, and removing the field does nothing either. That is what makes it safe to leave in Git.
+- A run that fails is **final for its token**; kopiur never retries it. Change the value to try again.
+- The cells are fixed when the run starts and listed in `status.trigger.snapshots`. A PVC that matches the `pvcSelector` later is not part of that token's run.
+- Progress is in `status.trigger`: the token, a `phase` of `Pending`, `Running`, `Succeeded` or `Failed`, a `reason` while it waits, and `requestedAt` / `completedAt`.
+- `trigger.onNoSources` (default `Defer`) decides what a token does while the policy matches no sources, and `trigger.concurrency` (default `Wait`) whether it waits for a run of the same cell that is already in flight.
+
+The trigger becomes a deploy gate when you combine it with `spec.readiness.mode: RunOutcome`. The policy then reports `Ready=False` (`Reconciling`) until the token's run finishes, and `Stalled` if it fails, so a Flux `healthChecks` entry or `kubectl wait --for=condition=Ready` waits for the backup. [GitOps → Gate deploys on backup health](/gitops/#gate-deploys-on-backup-health) walks through it with Flux and lists every knob.
+
+### `readiness` — make `Ready` mean "backups are succeeding"
+
+By default a policy's `Ready` means it is configured and its repositories are reachable; a failed backup does not change it. The policy always reports its latest runs on a separate `LastRunSucceeded` condition, though: `True`, `False` with the failed cells named, or `Unknown` before anything has completed.
+
+Set `spec.readiness.mode: RunOutcome` to fold those outcomes into `Ready`, so a health check fails while backups do. `readiness.failureThreshold` (default `1`) is how many consecutive failures of any one cell it takes, and `readiness.countedRuns` (default `All`) whether ad-hoc manual runs count. A `SnapshotSchedule` has the same `readiness` block, judged per firing. The full behaviour is in [GitOps → Gate deploys on backup health](/gitops/#gate-deploys-on-backup-health).
+
 ### hooks — quiesce the app around the snapshot
 
 Hooks run **in the workload**, not the mover, before and after the snapshot. The classic use is flushing or locking a database so the snapshot is consistent. There are three forms, and each hook entry uses exactly one:
@@ -746,7 +767,7 @@ postgres-data-manual-x9f   Running     manual               7s
 postgres-data-manual-x9f   Succeeded   manual   k1f1ec0a8   44s
 ```
 
-`ORIGIN` tells you where a `Snapshot` came from: `scheduled` from a `SnapshotSchedule`, `manual` from you or your automation, or `discovered`, materialized from snapshots Kopiur didn't create. See [Restores → discovered](/restores/#restoring-a-snapshot-kopiur-didnt-create).
+`ORIGIN` tells you where a `Snapshot` came from: `scheduled` from a `SnapshotSchedule`, `manual` from you, your automation or a policy's [`spec.trigger`](#trigger--a-gitops-manual-trigger), or `discovered`, materialized from snapshots Kopiur didn't create. See [Restores → discovered](/restores/#restoring-a-snapshot-kopiur-didnt-create).
 
 ### `tags` — label the snapshot in the repository
 
@@ -1005,7 +1026,8 @@ The schedule stage above is minimal. The full set of settings, `timezone`, `susp
 | `schedule.suspend`                 | `true` pauses future firings (in-flight and past runs are untouched).                                                                                                                                                                                                                       |
 | `schedule.concurrencyPolicy`       | What to do if a run of the same policy is still in flight: `Forbid` (default, wait), `Allow` (run anyway), `Replace` (cancel this schedule's old run; see below). `Forbid` and `Replace` also wait for runs this schedule did not start, such as a manual `snapshot now`.                   |
 | `schedule.startingDeadlineSeconds` | If a slot is missed by more than this (operator was down), skip it rather than fire late.                                                                                                                                                                                                   |
-| `failedJobsHistoryLimit`           | How many **failed** `Snapshot` CRs from this schedule to keep. Successful retention is GFS on the `SnapshotPolicy`.                                                                                                                                                                         |
+| `failedJobsHistoryLimit`           | How many **failed** `Snapshot` CRs from this schedule to keep. Successful retention is GFS on the `SnapshotPolicy`. A failed `Snapshot` is never pruned before its outcome is recorded in status, so even `0` can't hide a failure.                                                       |
+| `readiness.mode`                   | `Reconciled` (default): `Ready` means the schedule is armed. `RunOutcome`: `Ready` also goes `False` (`Stalled`, `LastRunFailed`) once `readiness.failureThreshold` firings in a row have failed. See [GitOps → Gate deploys on backup health](/gitops/#gate-deploys-on-backup-health).   |
 
 :::tip[The cron timezone and jitter can both be inherited from the repository]
 
@@ -1016,6 +1038,17 @@ Leave `schedule.timezone` unset and the schedule evaluates its cron in the targe
 Editing `schedule.cron` itself works the same way. The expression a slot was computed from is pinned in `status.nextSchedule.cron`, so after an edit the slot is recomputed from the new expression straight away; the old one does not fire one last time.
 
 :::
+
+### How a firing is judged
+
+One firing can create several `Snapshot`s, one per (repository × source) cell. The schedule judges the firing as a whole once **every** one of them has finished: it succeeded only if all of them succeeded (`Unchanged` counts as success). A firing still in flight never replaces the previous verdict, so a healthy schedule stays healthy while it backs up. The verdict lands in `status`:
+
+| Field                        | Meaning                                                                                                                         |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `lastCompletedRun`           | The newest finished firing: its slot `at`, `completedAt`, `verdict`, `succeeded` / `failed` counts and up to 10 `failedSnapshots`. |
+| `consecutiveFailures`        | Failed firings in a row; `0` after a success.                                                                                   |
+| `lastSuccessfulSchedule`     | The newest firing that succeeded.                                                                                               |
+| `conditions[LastRunSucceeded]` | `True`, `False` (naming the failed `Snapshot`s) or `Unknown` before the first firing completes. Written in every `readiness` mode. |
 
 ### What `concurrencyPolicy: Replace` really cancels
 

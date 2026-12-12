@@ -1,0 +1,102 @@
+# Example 52 — Gate GitOps deploys on backup health (#871)
+#
+# The storage half of a "back up before you upgrade" GitOps setup. A Flux (or
+# Argo CD) health check on these two objects passes only while their backups
+# are actually succeeding, and an app that depends on them waits for that.
+# The Flux side lives in 52-gitops-backup-gate-flux.yaml; the walkthrough is
+# docs/src/content/docs/gitops.mdx, section "Gate deploys on backup health".
+#
+# What it adds on top of example 01:
+#   * spec.readiness.mode: RunOutcome on the SnapshotPolicy and the
+#     SnapshotSchedule (SnapshotPolicySpec.readiness / SnapshotScheduleSpec
+#     .readiness). Default is Reconciled: Ready means "configured", and run
+#     outcomes only appear on the LastRunSucceeded condition. RunOutcome also
+#     makes Ready=False (Stalled, reason LastRunFailed) once runs fail.
+#   * spec.trigger.manual on the SnapshotPolicy (SnapshotPolicySpec.trigger):
+#     a free-form token (non-empty, at most 253 bytes). Every NEW value runs the
+#     policy once, one Snapshot per (repository x source) cell, and under
+#     RunOutcome holds Ready (Reconciling, reason TriggeredRunInProgress) until
+#     that run finishes. Here the token is the app's image reference, which
+#     Flux substitutes in via postBuild, so every image bump takes a backup
+#     before the app Kustomization (which dependsOn this one) rolls out.
+#
+# Prerequisites: the `nas-primary` Repository from example 01 in `billing`.
+#
+# Without Flux, `${APP_IMAGE}` is just a literal string: `kubectl apply -f`
+# still works, it runs the trigger once with that literal token.
+#
+# The `# region …` / `# endregion …` lines are region markers
+# (docs/src/content/docs/gitops.mdx pulls each object on its own). They are
+# plain YAML comments — the file stays `kubectl apply -f`-able as-is.
+---
+# region pvc
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: myapp-data
+  namespace: billing
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
+# endregion pvc
+---
+# region policy
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotPolicy
+metadata:
+  name: myapp-data
+  namespace: billing
+spec:
+  repository:
+    kind: Repository
+    name: nas-primary
+  sources:
+    - pvc:
+        name: myapp-data
+  retention:
+    keepDaily: 14
+    keepWeekly: 4
+  readiness:
+    # Fold run outcomes into Ready. Default Reconciled (Ready ignores them).
+    mode: RunOutcome
+    # Consecutive failed runs of one (repository x source) cell before Ready
+    # goes False. Default 1: the first failure gates. Raise it to ride out a
+    # flaky run. A failed TRIGGER run gates regardless of this value.
+    failureThreshold: 1
+    # Which runs count: All (default) also lets ad-hoc `kubectl kopiur snapshot
+    # now` runs fail or heal the verdict; ScheduledAndTriggered ignores them.
+    countedRuns: All
+  trigger:
+    # Each NEW value runs this policy once. Re-applying the same value is a
+    # no-op; a FAILED run is final for its token — change the value to retry.
+    manual: "${APP_IMAGE}"
+    # No matched sources yet? Defer (default) waits without holding Ready;
+    # Hold also holds Ready until the run happens.
+    onNoSources: Defer
+    # A run of the same cell already in flight? Wait (default) starts the
+    # trigger run after it; Allow starts it alongside.
+    concurrency: Wait
+# endregion policy
+---
+# region schedule
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotSchedule
+metadata:
+  name: myapp-data-12h
+  namespace: billing
+spec:
+  policyRef:
+    name: myapp-data
+  schedule:
+    cron: "H */12 * * *"
+    jitter: 30m
+    runOnCreate: false
+  readiness:
+    # Ready=False (Stalled, LastRunFailed) once a firing fails, until a later
+    # firing succeeds. A firing still in flight never flips a healthy schedule.
+    mode: RunOutcome
+    # Consecutive failed FIRINGS before Ready goes False. Default 1.
+    failureThreshold: 1
+# endregion schedule

@@ -44,7 +44,7 @@ A source's `spec.trigger` maps by kind:
 | `trigger.manual: <token>`  | `SnapshotPolicy.spec.trigger.manual: <token>`, with `onNoSources: Defer` and `concurrency: Wait` written explicitly. No `SnapshotSchedule` is emitted. As in VolSync, each new token value requests one run, so change it to back up again. kopiur has never run the migrated token, so applying the policy runs it once. |
 | no trigger                 | The policy only; the line is `ignored`. Add a `SnapshotSchedule` later, or run `kubectl kopiur snapshot now --policy <name>`.                                                                                                                                                                                             |
 
-An empty manual token, or one over 253 bytes, is reported `UNMAPPABLE` and left out of the policy, because kopiur's admission would refuse it. A `ReplicationDestination`'s trigger is always reported, never mapped: a kopiur `Restore` runs once.
+An empty manual token, or one over 253 bytes, is reported `UNMAPPABLE` and left out of the policy, because kopiur's admission would refuse it. If your VolSync setup health-checked the manual `ReplicationSource` from Flux to gate an app upgrade, add `readiness.mode: RunOutcome` to the translated policy, which the translator does not set; [GitOps → Gate deploys on backup health](/gitops/#gate-deploys-on-backup-health) has the full Flux translation. A `ReplicationDestination`'s trigger is always reported, never mapped: a kopiur `Restore` runs once.
 
 ## Offline / GitOps mode
 

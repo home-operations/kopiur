@@ -96,6 +96,8 @@ The timestamp pins _which_ request the status answers. Re-applying the same valu
 
 The requested run takes the **same** path as a scheduled one: the same mover, the same gates on both repositories being `Ready` and the destination being writable, the same `IdentityOverlap` guard, and the same rule that only one run happens at a time.
 
+A requested run that **fails** leaves the replication `Ready=False`, `Stalled`, reason `ReplicationFailed`, until a later run, scheduled or requested, succeeds. A failure is not hidden once the request has been answered, so a GitOps health check on the replication fails with it, just as it does for a failed scheduled run.
+
 :::note[A requested run re-anchors the schedule]
 
 The next cron slot is computed from `status.lastReplicated`, and a successful requested run stamps it exactly as a scheduled run does.
