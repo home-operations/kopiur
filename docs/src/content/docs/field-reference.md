@@ -2795,6 +2795,7 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc` · `pvcSelector` ·
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
+| `children` | map[string]enum: Pending \| Running \| Succeeded \| Failed | — | The phase of each of the token's `Snapshot`s (keyed by name), as last observed by the controller: `Running`, `Succeeded` (also for a run that found nothing changed) or `Failed`. A finished entry never changes. A `Snapshot` that was deleted before it finished is recorded `Failed`, and a `Snapshot` that is listed in `snapshots` but has no entry here has not been seen yet. |
 | `completedAt` | string | — | RFC3339 instant the token's run reached a terminal phase. |
 | `manual` | string | — | The `spec.trigger.manual` token this status reflects, verbatim. |
 | `phase` | enum: Pending \| Running \| Succeeded \| Failed | — | Lifecycle of the run a trigger token requested. Closed enum. |

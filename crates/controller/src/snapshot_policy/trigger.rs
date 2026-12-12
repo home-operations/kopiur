@@ -18,22 +18,20 @@
 //! children later cannot rewrite history. A new token re-arms.
 
 use chrono::{DateTime, Utc};
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 use kube::ResourceExt;
 use sha2::{Digest, Sha256};
 
 use kopiur_api::common::PolicyRef;
 use kopiur_api::consts::{
     FANOUT_TOO_LARGE_REASON, NO_SOURCES_MATCHED_REASON, TRIGGER_TOKEN_ANNOTATION,
-    TRIGGER_WAITING_FOR_IN_FLIGHT_REASON, TRIGGER_WAITING_FOR_POLICY_REASON,
-    TRIGGERED_RUN_FAILED_REASON,
+    TRIGGER_WAITING_FOR_POLICY_REASON,
 };
 use kopiur_api::expand::{ExpandedMember, MintCell, fanout_child_name_for, mint_cells};
 use kopiur_api::snapshot::{SnapshotSourceTarget, SnapshotSpec};
-use kopiur_api::snapshot_policy::{TriggerConcurrency, TriggerPhase, TriggerStatus};
-use kopiur_api::{Origin, Snapshot, SnapshotPhase, SnapshotPolicy};
+use kopiur_api::snapshot_policy::{TriggerPhase, TriggerStatus};
+use kopiur_api::{Origin, Snapshot, SnapshotPolicy};
 
-use super::run_outcome::{Finished, cell_key_of, finished};
+use super::trigger_fold::{FoldInputs, fold_manifest};
 use crate::consts::{CONFIG_LABEL, ORIGIN_LABEL};
 use crate::snapshot_schedule::fanout_cap_exceeded;
 
@@ -103,14 +101,17 @@ pub(super) fn trigger_cells(
 /// child LIST and the run-outcome fold see it), the token's
 /// [`TRIGGER_TOKEN_ANNOTATION`] (so `countedRuns: ScheduledAndTriggered` counts
 /// it), the policy's `defaultDeletionPolicy` (stamped before admission, or the
-/// webhook would apply its origin default), and — when given — the policy as
-/// controller owner. No `onScheduleDelete`: no schedule owns it.
-pub(super) fn trigger_child(
-    policy: &SnapshotPolicy,
-    token: &str,
-    cell: &MintCell,
-    owner: Option<OwnerReference>,
-) -> Snapshot {
+/// webhook would apply its origin default). No `onScheduleDelete`: no
+/// schedule owns it.
+///
+/// **No ownerRef, deliberately** — exactly like `kubectl kopiur snapshot now`.
+/// Any ownerRef (controller or not) hands the child to Kubernetes garbage
+/// collection: a foreground policy delete (`--cascade=foreground`, Argo CD's
+/// default prune) or a force-removed policy finalizer would then delete it
+/// UNSTAMPED, and its finalizer would delete the kopia snapshot under the
+/// produced `Delete` default, bypassing `onPolicyDelete: Retain`. The policy
+/// deletion cascade reaches these children by config label + origin instead.
+pub(super) fn trigger_child(policy: &SnapshotPolicy, token: &str, cell: &MintCell) -> Snapshot {
     let policy_name = policy.name_any();
     let mut child = Snapshot::new(
         &cell.name,
@@ -141,7 +142,7 @@ pub(super) fn trigger_child(
         &cell.name,
         &policy.namespace().unwrap_or_default(),
         labels,
-        owner,
+        None,
     );
     child.metadata.annotations = Some(std::collections::BTreeMap::from([(
         TRIGGER_TOKEN_ANNOTATION.to_string(),
@@ -263,12 +264,10 @@ pub(super) fn trigger_needs_cells(policy: &SnapshotPolicy) -> bool {
 /// A fresh token with zero cells waits `Pending` / [`NO_SOURCES_MATCHED_REASON`]
 /// (whether that holds `Ready` is `onNoSources`, decided by the gate). Over the
 /// fan-out cap it is [`TriggerPlan::Refused`]. Otherwise the manifest is frozen
-/// and each manifest child is folded: present ⇒ its phase counts (`Succeeded`
-/// and `Unchanged` succeed); missing ⇒ re-applied, unless `concurrency: Wait`
-/// and another run of that cell is in flight, or the policy cannot run (then it
-/// waits); missing with no current cell (its source is gone) ⇒ it can never
-/// finish, so it counts as failed. All finished ⇒ `Succeeded`, or `Failed` if
-/// any failed.
+/// and each manifest child is folded into `status.trigger.children`
+/// ([`fold_manifest`]): only a never-observed child is ever applied, and an
+/// observed one that is deleted before it finished is recorded `Failed`. All
+/// finished ⇒ `Succeeded`, or `Failed` if any failed.
 pub(super) fn trigger_plan(
     policy: &SnapshotPolicy,
     policy_runnable: bool,
@@ -311,11 +310,13 @@ pub(super) fn trigger_plan(
     }
     let fold = fold_manifest(
         policy,
-        token,
-        &status.snapshots,
-        policy_runnable,
-        cells,
-        children,
+        &FoldInputs {
+            token,
+            status: &status,
+            runnable: policy_runnable,
+            cells,
+            children,
+        },
     );
     fold.into_plan(status, now)
 }
@@ -324,151 +325,6 @@ fn pending(mut status: TriggerStatus, reason: &str) -> TriggerStatus {
     status.phase = Some(TriggerPhase::Pending);
     status.reason = Some(reason.to_string());
     status
-}
-
-/// Where each manifest child of the token stands this pass.
-#[derive(Default)]
-struct ManifestFold {
-    /// Some manifest child exists (or is applied this pass).
-    started: bool,
-    /// Some existing child has not finished.
-    running: bool,
-    /// Children finished `Failed`, or lost for good.
-    failed: usize,
-    /// Missing children to apply now.
-    to_mint: Vec<MintCell>,
-    /// Missing children held by an in-flight run of their cell.
-    busy: bool,
-    /// Missing children held because the policy cannot run.
-    parked: bool,
-}
-
-fn fold_manifest(
-    policy: &SnapshotPolicy,
-    token: &str,
-    manifest: &[String],
-    runnable: bool,
-    cells: &[MintCell],
-    children: &[Snapshot],
-) -> ManifestFold {
-    let hash = trigger_hash(token);
-    let mut fold = ManifestFold::default();
-    for name in manifest {
-        match children.iter().find(|c| c.name_any() == *name) {
-            // Another token's child under this name (an 8-hex prefix
-            // collision): this token's child can never be created here.
-            Some(c) if c.annotations().get(TRIGGER_TOKEN_ANNOTATION) != Some(&hash) => {
-                fold.failed += 1;
-            }
-            Some(c) => {
-                fold.started = true;
-                match finished(c) {
-                    Some(Finished::Succeeded) => {}
-                    Some(Finished::Failed) => fold.failed += 1,
-                    None => fold.running = true,
-                }
-            }
-            None if !runnable => fold.parked = true,
-            None => match cells.iter().find(|c| c.name == *name) {
-                None => fold.failed += 1,
-                Some(cell) => {
-                    let wait = match policy.spec.trigger.as_ref().map(|t| t.concurrency) {
-                        Some(TriggerConcurrency::Allow) => false,
-                        Some(TriggerConcurrency::Wait) | None => {
-                            cell_in_flight(policy, token, cell, manifest, children)
-                        }
-                    };
-                    match wait {
-                        true => fold.busy = true,
-                        false => fold.to_mint.push(cell.clone()),
-                    }
-                }
-            },
-        }
-    }
-    fold
-}
-
-impl ManifestFold {
-    fn into_plan(self, mut status: TriggerStatus, now: DateTime<Utc>) -> TriggerPlan {
-        let minting = !self.to_mint.is_empty();
-        if self.running || minting || self.busy || self.parked {
-            status.phase = Some(match self.started || minting {
-                true => TriggerPhase::Running,
-                false => TriggerPhase::Pending,
-            });
-            status.reason = match (self.busy, self.parked) {
-                (true, _) => Some(TRIGGER_WAITING_FOR_IN_FLIGHT_REASON.to_string()),
-                (false, true) => Some(TRIGGER_WAITING_FOR_POLICY_REASON.to_string()),
-                (false, false) => None,
-            };
-            return match (minting, self.started) {
-                (true, _) => TriggerPlan::Mint {
-                    cells: self.to_mint,
-                    status,
-                },
-                (false, true) => TriggerPlan::Track { status },
-                (false, false) => TriggerPlan::Wait { status },
-            };
-        }
-        let (phase, reason) = if self.failed == 0 {
-            (TriggerPhase::Succeeded, None)
-        } else {
-            (
-                TriggerPhase::Failed,
-                Some(TRIGGERED_RUN_FAILED_REASON.to_string()),
-            )
-        };
-        status.phase = Some(phase);
-        status.reason = reason;
-        status.completed_at = Some(now.to_rfc3339());
-        TriggerPlan::Track { status }
-    }
-}
-
-/// Whether a run of `cell` other than this token's own manifest children is
-/// in flight — what `concurrency: Wait` waits for. Any scheduled or manual run
-/// of the same (repository x source) cell counts, including an EARLIER token's
-/// child (never cancelled); catalog rows (discovered, adopted, replicated)
-/// never run a mover and never hold it.
-fn cell_in_flight(
-    policy: &SnapshotPolicy,
-    token: &str,
-    cell: &MintCell,
-    manifest: &[String],
-    children: &[Snapshot],
-) -> bool {
-    let key = cell_key_of(policy, &trigger_child(policy, token, cell, None));
-    children
-        .iter()
-        .filter(|c| !manifest.contains(&c.name_any()))
-        .filter(|c| run_in_flight(c))
-        .any(|c| cell_key_of(policy, c) == key)
-}
-
-/// Whether `s` is a backup run still going. Exhaustive over [`Origin`] and
-/// [`SnapshotPhase`]: a not-yet-observed child (no phase) is in flight; a
-/// terminating one, a finished one, or a phase this build can't read is not
-/// (never wedge a trigger on a value we can't interpret).
-fn run_in_flight(s: &Snapshot) -> bool {
-    if s.metadata.deletion_timestamp.is_some() {
-        return false;
-    }
-    match crate::snapshot::resolve_origin(s) {
-        Some(Origin::Scheduled | Origin::Manual) => {}
-        Some(Origin::Discovered | Origin::Adopted | Origin::Replicated) | None => return false,
-    }
-    match s.status.as_ref().and_then(|st| st.phase.as_ref()) {
-        None | Some(SnapshotPhase::Pending | SnapshotPhase::Running) => true,
-        Some(
-            SnapshotPhase::Succeeded
-            | SnapshotPhase::Unchanged
-            | SnapshotPhase::Failed
-            | SnapshotPhase::Deleting
-            | SnapshotPhase::Discovered
-            | SnapshotPhase::Unknown(_),
-        ) => false,
-    }
 }
 
 /// The `status.trigger` to write while the policy is parked (suspended, or no
@@ -491,4 +347,41 @@ pub(super) fn parked_trigger_status(
         | TriggerPlan::Track { .. }
         | TriggerPlan::Refused { .. } => None,
     }
+}
+
+/// **Pure.** The merge-patch body that turns the stored `status.trigger`
+/// (`recorded`, ANY token) into `new`. `new` serialized alone is not enough:
+/// its empty/absent fields are skipped, and a merge patch that does not name a
+/// key leaves it standing — a new token would inherit the previous token's
+/// `snapshots`, `reason` or per-child entries. So every key the stored value
+/// has and `new` lacks is sent as `null`, one level into `children` too.
+pub(super) fn trigger_status_patch(
+    recorded: Option<&TriggerStatus>,
+    new: &TriggerStatus,
+) -> serde_json::Result<serde_json::Value> {
+    let mut patch = serde_json::to_value(new)?;
+    let Some(old) = recorded else {
+        return Ok(patch);
+    };
+    let old = serde_json::to_value(old)?;
+    if let (Some(old), Some(obj)) = (old.as_object(), patch.as_object_mut()) {
+        for (key, old_value) in old {
+            let Some(new_value) = obj.get_mut(key) else {
+                obj.insert(key.clone(), serde_json::Value::Null);
+                continue;
+            };
+            if key != "children" {
+                continue;
+            }
+            let Some(new_map) = new_value.as_object_mut() else {
+                continue;
+            };
+            for stale in old_value.as_object().into_iter().flat_map(|m| m.keys()) {
+                new_map
+                    .entry(stale.clone())
+                    .or_insert(serde_json::Value::Null);
+            }
+        }
+    }
+    Ok(patch)
 }

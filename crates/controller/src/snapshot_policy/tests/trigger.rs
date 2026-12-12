@@ -76,7 +76,7 @@ pub(super) fn child(
     cell: &MintCell,
     phase: Option<SnapshotPhase>,
 ) -> Snapshot {
-    let mut c = trigger_child(policy, token, cell, None);
+    let mut c = trigger_child(policy, token, cell);
     if let Some(phase) = phase {
         let mut r = run("x", phase, Origin::Manual, now());
         r.metadata = c.metadata.clone();
@@ -97,10 +97,25 @@ pub(super) fn status_of(plan: &TriggerPlan) -> &TriggerStatus {
 }
 
 pub(super) fn recorded(token: &str, phase: &str, snapshots: &[&str]) -> serde_json::Value {
+    recorded_with(token, phase, snapshots, &[])
+}
+
+/// [`recorded`] plus `status.trigger.children` entries `(name, phase)`.
+pub(super) fn recorded_with(
+    token: &str,
+    phase: &str,
+    snapshots: &[&str],
+    observed: &[(&str, &str)],
+) -> serde_json::Value {
+    let children: serde_json::Map<String, serde_json::Value> = observed
+        .iter()
+        .map(|(n, p)| (n.to_string(), serde_json::json!(p)))
+        .collect();
     serde_json::json!({
         "manual": token,
         "phase": phase,
         "snapshots": snapshots,
+        "children": children,
         "requestedAt": "2026-11-30T00:00:00+00:00",
     })
 }

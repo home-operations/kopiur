@@ -2587,6 +2587,23 @@ spec:
                   first set; kept as history when the token is removed.
                 nullable: true
                 properties:
+                  children:
+                    additionalProperties:
+                      description: Lifecycle of the run a trigger token requested. Closed enum.
+                      enum:
+                      - Pending
+                      - Running
+                      - Succeeded
+                      - Failed
+                      type: string
+                    description: |-
+                      The phase of each of the token's `Snapshot`s (keyed by name), as last
+                      observed by the controller: `Running`, `Succeeded` (also for a run that
+                      found nothing changed) or `Failed`. A finished entry never changes. A
+                      `Snapshot` that was deleted before it finished is recorded `Failed`, and
+                      a `Snapshot` that is listed in `snapshots` but has no entry here has not
+                      been seen yet.
+                    type: object
                   completedAt:
                     description: RFC3339 instant the token's run reached a terminal phase.
                     nullable: true

@@ -165,6 +165,14 @@ pub struct TriggerStatus {
     /// token's run.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub snapshots: Vec<String>,
+    /// The phase of each of the token's `Snapshot`s (keyed by name), as last
+    /// observed by the controller: `Running`, `Succeeded` (also for a run that
+    /// found nothing changed) or `Failed`. A finished entry never changes. A
+    /// `Snapshot` that was deleted before it finished is recorded `Failed`, and
+    /// a `Snapshot` that is listed in `snapshots` but has no entry here has not
+    /// been seen yet.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub children: std::collections::BTreeMap<String, TriggerPhase>,
     /// RFC3339 instant the controller first saw this token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requested_at: Option<String>,

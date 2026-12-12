@@ -78,18 +78,20 @@ pub(super) async fn run_trigger_pass(
     Ok(status)
 }
 
-/// Server-side apply each cell's child (owner: the policy). Idempotent by
-/// name; a child is only planned when absent from this pass's LIST, so this
-/// never applies into a terminating twin the LIST could see.
+/// Server-side apply each cell's child. Idempotent by name; a child is only
+/// planned when it has never been observed and is absent from this pass's
+/// LIST, so this never applies into a terminating twin the LIST could see.
+/// The child carries NO ownerRef (see [`trigger_child`]): garbage collection
+/// must never be able to delete a backup behind the policy's
+/// `onPolicyDelete` cascade.
 async fn apply_children(
     pass: &PolicyPass<'_>,
     token: &str,
     cells: &[kopiur_api::expand::MintCell],
 ) -> Result<()> {
-    let owner = io::owner_ref_for(pass.config, "SnapshotPolicy")?;
     let api: Api<Snapshot> = Api::namespaced(pass.ctx.client.clone(), &pass.namespace);
     for cell in cells {
-        let child = trigger_child(pass.config, token, cell, Some(owner.clone()));
+        let child = trigger_child(pass.config, token, cell);
         io::apply(&api, &cell.name, &child).await?;
         tracing::info!(
             policy = %pass.name,

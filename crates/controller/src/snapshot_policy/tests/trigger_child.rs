@@ -79,12 +79,11 @@ fn trigger_child_name_deterministic_and_dns_valid() {
 }
 
 #[test]
-fn trigger_child_carries_origin_config_token_owner_and_default_deletion() {
+fn trigger_child_carries_origin_config_token_and_default_deletion_but_no_owner() {
     let mut p = trig_policy(false, manual(TOKEN), serde_json::Value::Null);
     p.spec.default_deletion_policy = Some(kopiur_api::common::DeletionPolicy::Retain);
     let cell = &cells_for(&p, TOKEN, &[])[0];
-    let owner = io::owner_ref_for(&p, "SnapshotPolicy").unwrap();
-    let c = trigger_child(&p, TOKEN, cell, Some(owner.clone()));
+    let c = trigger_child(&p, TOKEN, cell);
     let labels = c.metadata.labels.as_ref().unwrap();
     assert_eq!(
         labels.get(crate::consts::ORIGIN_LABEL).map(String::as_str),
@@ -102,7 +101,9 @@ fn trigger_child_carries_origin_config_token_owner_and_default_deletion() {
             .get(TRIGGER_TOKEN_ANNOTATION),
         Some(&trigger_hash(TOKEN))
     );
-    assert_eq!(c.metadata.owner_references, Some(vec![owner]));
+    // NO ownerRef: garbage collection must never delete a backup behind the
+    // policy's onPolicyDelete cascade (foreground delete / forced finalizer).
+    assert_eq!(c.metadata.owner_references, None);
     assert_eq!(c.metadata.namespace.as_deref(), Some("ns"));
     assert_eq!(
         c.spec.policy_ref.as_ref().map(|r| r.name.as_str()),

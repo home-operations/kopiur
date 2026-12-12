@@ -51,11 +51,7 @@ pub(super) fn trigger_gate(
         Some(TriggerPhase::Succeeded) => TriggerGate::Clear,
         Some(TriggerPhase::Failed) => TriggerGate::Failed(failed_detail(status, children)),
         Some(TriggerPhase::Pending) | None => pending_gate(spec, status),
-        Some(TriggerPhase::Running) => TriggerGate::InProgress(format!(
-            "its {} Snapshot(s) are running ({})",
-            status.snapshots.len(),
-            status.snapshots.join(", ")
-        )),
+        Some(TriggerPhase::Running) => TriggerGate::InProgress(running_detail(status)),
         Some(TriggerPhase::Unknown(raw)) => TriggerGate::InProgress(format!(
             "status.trigger.phase {raw:?} is not one this operator build recognizes; it is \
              re-derived on the next pass"
@@ -83,9 +79,40 @@ fn pending_gate(spec: &TriggerSpec, status: &TriggerStatus) -> TriggerGate {
     }
 }
 
+/// What is still going, for the `TriggeredRunInProgress` message: the
+/// children recorded `Running` (never a terminating or lost one — those are
+/// recorded `Failed`), and how many are not created yet.
+fn running_detail(status: &TriggerStatus) -> String {
+    let in_flight: Vec<&str> = status
+        .children
+        .iter()
+        .filter(|(_, p)| !p.is_terminal())
+        .map(|(n, _)| n.as_str())
+        .collect();
+    let not_created = status
+        .snapshots
+        .iter()
+        .filter(|n| !status.children.contains_key(*n))
+        .count();
+    let mut out = match in_flight.is_empty() {
+        true => "none of its Snapshots is running yet".to_string(),
+        false => format!("Snapshot {} still running", capped(&in_flight)),
+    };
+    if not_created > 0 {
+        out.push_str(&format!(
+            "; {not_created} of its {} Snapshot(s) not created yet",
+            status.snapshots.len()
+        ));
+    }
+    out
+}
+
 /// What failed, for the `TriggeredRunFailed` message: the fan-out cap, or the
-/// manifest children that finished `Failed` (or are gone), capped at
-/// [`MAX_RECORDED_FAILED_SNAPSHOTS`] names plus "and N more".
+/// children recorded `Failed` — split into the ones that ran and failed (their
+/// `Snapshot` still shows `Failed`) and the ones that were lost (deleted or
+/// terminating before they finished, or never creatable because their PVC no
+/// longer matches). Each list is capped at [`MAX_RECORDED_FAILED_SNAPSHOTS`]
+/// names plus "and N more".
 fn failed_detail(status: &TriggerStatus, children: &[Snapshot]) -> String {
     if status.reason.as_deref() == Some(FANOUT_TOO_LARGE_REASON) {
         return format!(
@@ -94,34 +121,54 @@ fn failed_detail(status: &TriggerStatus, children: &[Snapshot]) -> String {
              or the repositories first"
         );
     }
-    let mut failed: Vec<String> = Vec::new();
-    let mut gone = 0usize;
-    for name in &status.snapshots {
-        match children.iter().find(|c| c.name_any() == *name) {
-            Some(c) => match finished(c) {
-                Some(Finished::Failed) => failed.push(name.clone()),
-                Some(Finished::Succeeded) | None => {}
-            },
-            None => gone += 1,
+    let mut failed: Vec<&str> = Vec::new();
+    let mut lost: Vec<&str> = Vec::new();
+    for (name, phase) in &status.children {
+        match phase {
+            TriggerPhase::Failed => {}
+            TriggerPhase::Pending
+            | TriggerPhase::Running
+            | TriggerPhase::Succeeded
+            | TriggerPhase::Unknown(_) => continue,
+        }
+        let ran_and_failed = children.iter().any(|c| {
+            c.name_any() == *name
+                && c.metadata.deletion_timestamp.is_none()
+                && finished(c) == Some(Finished::Failed)
+        });
+        match ran_and_failed {
+            true => failed.push(name),
+            false => lost.push(name),
         }
     }
-    if failed.is_empty() {
-        return format!(
-            "at least one of its {} Snapshot(s) failed or disappeared before finishing \
-             (status.trigger.snapshots lists them; {gone} no longer exist)",
-            status.snapshots.len()
-        );
+    let mut parts: Vec<String> = Vec::new();
+    if !failed.is_empty() {
+        parts.push(format!(
+            "Snapshot {} failed (see its status.failure)",
+            capped(&failed)
+        ));
     }
-    let more = failed.len().saturating_sub(MAX_RECORDED_FAILED_SNAPSHOTS);
-    failed.truncate(MAX_RECORDED_FAILED_SNAPSHOTS);
-    let mut listed = failed.join(", ");
+    if !lost.is_empty() {
+        parts.push(format!(
+            "Snapshot {} was deleted before it finished, or could not be created because \
+             its PVC no longer matches the policy",
+            capped(&lost)
+        ));
+    }
+    if parts.is_empty() {
+        return "status.trigger.children lists which of its Snapshots failed".to_string();
+    }
+    parts.join("; ")
+}
+
+/// `names` joined, at most [`MAX_RECORDED_FAILED_SNAPSHOTS`] plus "and N more".
+fn capped(names: &[&str]) -> String {
+    let more = names.len().saturating_sub(MAX_RECORDED_FAILED_SNAPSHOTS);
+    let mut listed = names[..names.len() - more].join(", ");
     if more > 0 {
         listed.push_str(&format!(", and {more} more"));
     }
-    format!(
-        "Snapshot {listed} failed (of {} the token created); see its status.failure",
-        status.snapshots.len()
-    )
+    listed
 }
 
 /// **Pure.** The children retention must not prune this pass: the manifest of

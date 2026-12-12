@@ -223,7 +223,8 @@ fn parked_body(
     let mut body =
         serde_json::json!({ "observedGeneration": pass.generation, "conditions": conditions });
     if let Some(t) = super::trigger::parked_trigger_status(pass.config, chrono::Utc::now()) {
-        body["trigger"] = serde_json::to_value(t)?;
+        let stored = pass.config.status.as_ref().and_then(|s| s.trigger.as_ref());
+        body["trigger"] = super::trigger::trigger_status_patch(stored, &t)?;
     }
     Ok(body)
 }

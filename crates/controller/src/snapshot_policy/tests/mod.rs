@@ -37,6 +37,8 @@ mod run_outcome;
 mod stream_identity;
 mod trigger;
 mod trigger_child;
+mod trigger_lost;
+mod trigger_mint;
 mod verification_status;
 
 /// No run has completed and nothing is triggered — the default-mode

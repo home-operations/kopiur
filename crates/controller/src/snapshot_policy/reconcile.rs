@@ -59,7 +59,7 @@ pub(super) struct PolicyPass<'a> {
 }
 
 impl<'a> PolicyPass<'a> {
-    fn new(
+    pub(super) fn new(
         ctx: &'a Context,
         config: &'a SnapshotPolicy,
         api: Api<SnapshotPolicy>,
@@ -347,7 +347,8 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
         &runs,
     )?;
     if let Some(t) = &trigger_status {
-        status["trigger"] = serde_json::to_value(t)?;
+        let stored = config.status.as_ref().and_then(|s| s.trigger.as_ref());
+        status["trigger"] = super::trigger::trigger_status_patch(stored, t)?;
     }
     pass.patch_guarded(status).await?;
 
