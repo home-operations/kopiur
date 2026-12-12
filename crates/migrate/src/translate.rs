@@ -10,6 +10,9 @@ use super::volsync_types::{ReplicationDestinationSpec, ReplicationSourceSpec};
 mod shared;
 pub(crate) use shared::*;
 
+mod merge;
+pub use merge::{SourceUnit, merge_manual_companions};
+
 mod restic_backend;
 pub use restic_backend::{
     BackendScheme, CredCarry, PASSWORD_PLACEHOLDER, backend_from_restic_repository, cred_plan,

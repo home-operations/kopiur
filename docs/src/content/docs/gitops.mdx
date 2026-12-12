@@ -199,7 +199,7 @@ The replication kinds have no `readiness` knob, because their `Ready` already fo
 
 :::tip[Coming from VolSync]
 
-[`kubectl kopiur migrate volsync`](/cli/migrate-volsync/) maps a `ReplicationSource`'s `trigger.manual` to `SnapshotPolicy.spec.trigger.manual`. Kopiur has never run that token, so the first apply of the migrated policy runs it once. The translator does not set `readiness`; add `readiness.mode: RunOutcome` yourself where a health check should gate on it. VolSync's two `ReplicationSource`s per PVC, one scheduled and one manual, become one policy with a trigger plus one schedule.
+[`kubectl kopiur migrate volsync`](/cli/migrate-volsync/) maps a `ReplicationSource`'s `trigger.manual` to `SnapshotPolicy.spec.trigger.manual`. Kopiur has never run that token, so the first apply of the migrated policy runs it once. The translator does not set `readiness`; add `readiness.mode: RunOutcome` yourself where a health check should gate on it. When a PVC has two `ReplicationSource`s, one scheduled and one manual, the translator merges them into one policy with a trigger plus one schedule, provided they share a mover and repository and match in every other setting; otherwise it keeps both policies and reports the manual one's trigger `UNMAPPABLE` so you merge them by hand. See [`migrate volsync`](/cli/migrate-volsync/) for the exact rule.
 
 :::
 

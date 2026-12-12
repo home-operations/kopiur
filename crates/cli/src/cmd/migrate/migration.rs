@@ -94,6 +94,8 @@ pub(super) struct Migration {
     pub(super) shared_restic: bool,
     /// Whether a kopia-derived Repository landed in `shared` (its banner).
     pub(super) shared_kopia: bool,
+    /// Translated sources awaiting the per-PVC merge (`finish_sources`).
+    pub(super) pending_sources: Vec<translate::SourceUnit<(MoverKind, String)>>,
     /// Per-source policy/schedule (and paired Restore) objects.
     pub(super) groups: Vec<Group>,
     /// Every translated object, for the stderr accounting.

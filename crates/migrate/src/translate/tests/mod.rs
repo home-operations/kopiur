@@ -1,5 +1,6 @@
 use super::*;
 
+mod merge;
 mod trigger;
 
 fn source_spec(v: serde_json::Value) -> ReplicationSourceSpec {
