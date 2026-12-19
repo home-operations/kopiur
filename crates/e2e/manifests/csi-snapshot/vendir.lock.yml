@@ -32,10 +32,10 @@ directories:
       - v2.3.0
     path: resizer
   - git:
-      commitTitle: 'chore: Prep for v1.7.0 (#5433)'
-      sha: e26d183dbbc1bb782b78addbd26faba03955c152
+      commitTitle: 'Merge pull request #5560 from ericdbishop/cherry-pick-external-auth-release-1.7...'
+      sha: 1f723f2ee5474d6d375cecabe132415ed3ad0bef
       tags:
-      - conformance/v1.7.0
+      - conformance/v1.7.1
     path: gateway-api
   path: target/e2e/csi-snapshot
 kind: LockConfig
