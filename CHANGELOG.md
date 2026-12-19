@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.11.7](https://github.com/home-operations/kopiur/compare/0.11.6...0.11.7) (2026-12-19)
+
+
+### Miscellaneous Chores
+
+* **container:** update image busybox (2d0d916 → 850f8d5) ([#886](https://github.com/home-operations/kopiur/issues/886)) ([fa017c3](https://github.com/home-operations/kopiur/commit/fa017c39e5c4d327d3506b95b47f4ece6b3afca9))
+* **container:** update image busybox (a46257e → 2d0d916) ([#883](https://github.com/home-operations/kopiur/issues/883)) ([6a6823a](https://github.com/home-operations/kopiur/commit/6a6823ab534e5fd236f4ca881fe180ba3e5a5209))
+* **deps:** update vendir https://github.com/kubernetes-sigs/gateway-api (v1.7.0 → v1.7.1) ([#896](https://github.com/home-operations/kopiur/issues/896)) ([093fcba](https://github.com/home-operations/kopiur/commit/093fcba9cd1be61a1236a93dd4cb6965d070c4a5))
+* **github-action:** update action googleapis/release-please-action (v5.0.1 → v5.0.2) ([#879](https://github.com/home-operations/kopiur/issues/879)) ([a133276](https://github.com/home-operations/kopiur/commit/a13327646ac612bd98fa0eb2c438c1d664a3429e))
+* **github-action:** update action googleapis/release-please-action (v5.0.2 → v5.0.3) ([#891](https://github.com/home-operations/kopiur/issues/891)) ([6d11d86](https://github.com/home-operations/kopiur/commit/6d11d86ace51b6ad82ee4629448e123592605929))
+* **github-action:** update action jdx/mise-action (v5.6.0 → v5.6.1) ([#889](https://github.com/home-operations/kopiur/issues/889)) ([22c8770](https://github.com/home-operations/kopiur/commit/22c87704e210897a12a6994b4601836de57b14af))
+* **github-action:** update action jdx/mise-action (v5.6.1 → v5.6.2) ([#898](https://github.com/home-operations/kopiur/issues/898)) ([9e5eda9](https://github.com/home-operations/kopiur/commit/9e5eda971ce0819c3c3ab61b2bbe8c54821117d9))
+* **github-action:** update action jdx/packslip (v1.12.0 → v1.12.1) ([#895](https://github.com/home-operations/kopiur/issues/895)) ([8520ca4](https://github.com/home-operations/kopiur/commit/8520ca4b613049ab053d55d43201d0c9e33d23b3))
+* **mise:** update mise tools ([#775](https://github.com/home-operations/kopiur/issues/775)) ([dcf661c](https://github.com/home-operations/kopiur/commit/dcf661c097c53f23273471f92be334c47f5f50f5))
+* **mise:** update tool aqua:dadav/helm-schema (0.24.0 → 0.25.0) ([#897](https://github.com/home-operations/kopiur/issues/897)) ([1c6c49c](https://github.com/home-operations/kopiur/commit/1c6c49c60a13bdac5b3bf1e34a5773baeb21161a))
+* **mise:** update tool lefthook (2.3.2 → 2.3.3) ([#890](https://github.com/home-operations/kopiur/issues/890)) ([b1047d6](https://github.com/home-operations/kopiur/commit/b1047d660671f06dd88b1fd60e1a57033d79ee06))
+* **mise:** update tool pnpm (12.28.0 → 12.29.0) ([#880](https://github.com/home-operations/kopiur/issues/880)) ([8b28c01](https://github.com/home-operations/kopiur/commit/8b28c013ba6dbabd0a00c268bcc229fcda65eee0))
+* **mise:** update tool promtool (3.16.0 → 3.17.0) ([#885](https://github.com/home-operations/kopiur/issues/885)) ([444eb0c](https://github.com/home-operations/kopiur/commit/444eb0c7f0aa5a5458bb59202cba3722f7f5a7bf))
+* **mise:** update tool yq (4.54.3 → 4.55.1) ([#888](https://github.com/home-operations/kopiur/issues/888)) ([2f3ee75](https://github.com/home-operations/kopiur/commit/2f3ee75438fbb885ae765da394e3ccf5f926c441))
+* **rust:** update crate anyhow (1.0.104 → 1.0.105) ([#776](https://github.com/home-operations/kopiur/issues/776)) ([6273e01](https://github.com/home-operations/kopiur/commit/6273e017d54980b62f8189ba6d2456066089f402))
+* **rust:** update tokio-tracing monorepo ([#884](https://github.com/home-operations/kopiur/issues/884)) ([29e910d](https://github.com/home-operations/kopiur/commit/29e910d6d87256373714ce8cf77af33c3298049b))
+
 ## [0.11.6](https://github.com/home-operations/kopiur/compare/0.11.5...0.11.6) (2026-12-12)
 
 
