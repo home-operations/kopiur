@@ -22,6 +22,8 @@
 //! - `adoption_pass` / `adopt` — auto-adoption of discovered snapshots.
 //! - `verify_fold` / `verify_schedule` — the verification status fold, and the
 //!   verify scheduling grid.
+//! - `verify_queue` — the `VerificationQueued` condition for verifies waiting
+//!   behind a repository's verify cap (#892).
 //! - `status` — condition projection and the final status body.
 //! - `identity` — identity resolution and the `status.resolved` mirror.
 
@@ -53,6 +55,7 @@ mod trigger_gate;
 mod trigger_mint;
 mod trigger_run_hash;
 mod verify_fold;
+mod verify_queue;
 mod verify_schedule;
 
 use cache_reset::{CACHE_RESET_RETRY, CacheReset, cache_reset_step};

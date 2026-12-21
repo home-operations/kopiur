@@ -6,6 +6,14 @@ sidebar:
 
 This page covers upgrading the operator across releases. Most upgrades are a routine `helm upgrade`, or a Flux or Argo reconcile: bump the chart version, roll the Deployments, done. The one exception so far is **0.5.x → 0.6.0**, which moves the CustomResourceDefinitions (CRDs) between two Helm mechanisms and needs one deliberate step to avoid data loss. Read that section before you cross it.
 
+## After 0.11.6: a repository runs at most 4 verifications at once (read if many policies verify one repository)
+
+Each repository now caps how many verification Jobs, quick and deep together, run against it at once across all its policies: [`spec.concurrency.maxConcurrentVerifyJobs`](/repositories/#concurrency--cap-the-mover-jobs-one-repository-runs-at-once), **default `4`**. Before, there was no limit. A repository with more than 4 verifications due at the same time now **queues** the extras instead of starting them all: they wait with `VerificationQueued=True` on the policy and run, oldest due first, as slots free. Every verify lists the whole repository, so this bounds the load that stalled 61 concurrent verifies on one NFS repository (issue #892).
+
+Nothing is skipped; a queued verify runs late, not never. To restore the old unlimited behaviour, set `maxConcurrentVerifyJobs: 0` on the repository.
+
+The cap costs API reads the previous version did not make: one label-selected Job LIST each time a due verify is admitted, and one more on every 30–60 second re-check of a queued verify. With `maxConcurrentVerifyJobs: 0` there are none. Verify Jobs started by the previous version carry no `kopiur.home-operations.com/verify-pool` label and are not counted, so right after the upgrade a repository can briefly run more than its cap until those finish. Schedule `jitter` values now also accept compound durations such as `2h30m`.
+
 ## After 0.11.2: the CLI names a namespaced repository `Repository/<namespace>/<name>` (only if you parse CLI output)
 
 `kubectl kopiur status`, `kubectl kopiur snapshots -o wide` (the `COPIED-FROM` column) and `doctor` now print a namespaced repository as `Repository/<namespace>/<name>` instead of its bare name, the same form the console uses; a cluster-scoped one stays `ClusterRepository/<name>`. See [`status`](/cli/operations/#status).

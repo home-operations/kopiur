@@ -133,6 +133,10 @@ pub(super) async fn park_suspended(pass: &PolicyPass<'_>) -> Result<Action> {
         "Suspended",
         "SnapshotPolicy is suspended (spec.suspend); skipping retention and backups",
     );
+    // #892: a suspended policy runs no verify grid, so nothing it was waiting
+    // for will start; heal a standing `VerificationQueued=True` here.
+    let conditions =
+        super::verify_queue::heal_parked_verification_queue(conditions, pass.generation);
     pass.patch_guarded(parked_body(pass, conditions)?).await?;
     Ok(Action::requeue(std::time::Duration::from_secs(300)))
 }
@@ -208,6 +212,9 @@ pub(super) async fn park_all_held(
         gate_message,
         pass.generation,
     );
+    // #892: with no ready repository the verify grid does not run either.
+    let conditions =
+        super::verify_queue::heal_parked_verification_queue(conditions, pass.generation);
     pass.patch_guarded(parked_body(pass, conditions)?).await?;
     Ok(Action::requeue(std::time::Duration::from_secs(15)))
 }

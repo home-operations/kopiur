@@ -94,6 +94,7 @@ fn both_repository_kinds_resolve_their_concurrency_block() {
     ns_repo.spec.concurrency = Some(ConcurrencySpec {
         max_concurrent_jobs: Some(3),
         max_concurrent_delete_jobs: None,
+        max_concurrent_verify_jobs: None,
     });
     let resolved =
         resolved_from_namespaced(ns_repo, "backups".into(), None).expect("projection succeeds");
@@ -107,6 +108,7 @@ fn both_repository_kinds_resolve_their_concurrency_block() {
     cluster.spec.concurrency = Some(ConcurrencySpec {
         max_concurrent_jobs: Some(3),
         max_concurrent_delete_jobs: None,
+        max_concurrent_verify_jobs: None,
     });
     let resolved = resolved_from_cluster(cluster, None).expect("projection succeeds");
     assert_eq!(
@@ -142,6 +144,7 @@ fn an_explicit_zero_concurrency_resolves_to_uncapped_on_both_kinds() {
     let zero = Some(ConcurrencySpec {
         max_concurrent_jobs: Some(0),
         max_concurrent_delete_jobs: None,
+        max_concurrent_verify_jobs: None,
     });
 
     let mut ns_repo = repo_cr("backups", "nas");

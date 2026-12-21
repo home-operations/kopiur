@@ -1,10 +1,17 @@
 //! The admission ledgers: in-process reservations that make
 //! observe → decide → create atomic for mover Jobs ([`AdmissionLedger`]) and
-//! snapshot-delete batches ([`DeleteAdmissionLedger`]).
+//! snapshot-delete batches ([`DeleteAdmissionLedger`]), and verification Jobs
+//! with their oldest-due queue ([`VerifyAdmissionLedger`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
+
+mod verify;
+
+pub use verify::{
+    VERIFY_WAITER_TTL, VerifyAdmissionLedger, VerifyRequest, VerifySlotGuard, VerifyVerdict,
+};
 
 use super::observe::ObservedPool;
 use super::verdict::{PoolCaps, PoolClass, PoolVerdict, pool_verdict};
@@ -23,13 +30,14 @@ use crate::naming::repo_label;
 /// makes a `Debug` dump of a failing test readable.
 type Reservations = BTreeMap<String, BTreeSet<String>>;
 
-/// Take the ledger lock, recovering from a poisoned mutex.
+/// Take a ledger lock, recovering from a poisoned mutex.
 ///
-/// A poisoned lock here means some reconcile panicked while holding it. The
-/// guarded value is a plain set of strings with no broken invariant to inherit,
-/// and refusing to admit anything ever again would be a far worse failure than
-/// carrying on, so the poison is deliberately absorbed.
-fn lock_reservations(inner: &Mutex<Reservations>) -> std::sync::MutexGuard<'_, Reservations> {
+/// A poisoned lock here means some reconcile panicked while holding it. Every
+/// guarded value (the reservation sets, the verify waiter queue) is plain
+/// strings and timestamps with no broken invariant to inherit, and refusing to
+/// admit anything ever again would be a far worse failure than carrying on, so
+/// the poison is deliberately absorbed.
+fn lock_absorbing<T>(inner: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     inner
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -115,7 +123,7 @@ pub struct AdmissionGuard {
 
 impl Drop for AdmissionGuard {
     fn drop(&mut self) {
-        let mut held = lock_reservations(&self.inner);
+        let mut held = lock_absorbing(&self.inner);
         if let Some(pool) = held.get_mut(&self.pool_key) {
             pool.remove(&self.job_key);
             // Prune the empty set so an install with many repositories does not
@@ -149,10 +157,8 @@ impl AdmissionLedger {
         class: PoolClass,
         caps: PoolCaps,
     ) -> LedgerVerdict {
-        let mut held = lock_reservations(&self.inner);
-        sweep_observed(&mut held, &observed.seen);
-        let repo_reserved = held.get(pool_key).map_or(0, BTreeSet::len);
-        let global_reserved: usize = held.values().map(BTreeSet::len).sum();
+        let mut held = lock_swept(&self.inner, &observed.seen);
+        let (repo_reserved, global_reserved) = reserved_counts(&held, pool_key, None);
         let repo_live = observed.repo_live + repo_reserved;
         let global_live = observed.global_live + global_reserved;
         match pool_verdict(class, repo_live, global_live, caps) {
@@ -204,8 +210,7 @@ impl AdmissionLedger {
         job_key: &str,
         observed: &ObservedPool,
     ) -> AdmissionGuard {
-        let mut held = lock_reservations(&self.inner);
-        sweep_observed(&mut held, &observed.seen);
+        let mut held = lock_swept(&self.inner, &observed.seen);
         insert_reservation(&mut held, &self.inner, pool_key, job_key)
     }
 
@@ -222,7 +227,7 @@ impl AdmissionLedger {
     /// which live in other modules. Same test-only contract.
     #[cfg(test)]
     pub(crate) fn outstanding_for_test(&self) -> Reservations {
-        lock_reservations(&self.inner).clone()
+        lock_absorbing(&self.inner).clone()
     }
 }
 
@@ -290,11 +295,10 @@ impl DeleteAdmissionLedger {
         observed: &ObservedPool,
         caps: DeleteCaps,
     ) -> DeleteVerdict {
-        let mut held = lock_reservations(&self.inner);
-        sweep_observed(&mut held, &observed.seen);
-        let others = |pool: &BTreeSet<String>| pool.iter().filter(|k| *k != job_key).count();
-        let repo_live = observed.repo_live + held.get(repo_key).map_or(0, others);
-        let global_live = observed.global_live + held.values().map(others).sum::<usize>();
+        let mut held = lock_swept(&self.inner, &observed.seen);
+        let (repo_reserved, global_reserved) = reserved_counts(&held, repo_key, Some(job_key));
+        let repo_live = observed.repo_live + repo_reserved;
+        let global_live = observed.global_live + global_reserved;
         let at_repo_cap = repo_live >= caps.repo.get();
         let at_global_cap = caps.global.is_some_and(|c| global_live >= c.get());
         if at_repo_cap || at_global_cap {
@@ -310,6 +314,36 @@ impl DeleteAdmissionLedger {
             job_key,
         ))
     }
+}
+
+/// Take the ledger lock and sweep every reservation the LIST can now see: the
+/// first step of every admission, in every ledger, so none can decide against
+/// a promise its Job has already superseded.
+fn lock_swept<'a>(
+    inner: &'a Mutex<Reservations>,
+    seen: &BTreeSet<String>,
+) -> std::sync::MutexGuard<'a, Reservations> {
+    let mut held = lock_absorbing(inner);
+    sweep_observed(&mut held, seen);
+    held
+}
+
+/// Outstanding reservations `(in pool_key, across every pool)`, not counting
+/// `except`'s.
+///
+/// `except` is the own-key exclusion the delete and verify ledgers apply: two
+/// reconciles of the SAME run derive the same deterministic Job name, and the
+/// second must fall through to the create's dedup rather than wait behind its
+/// own sibling. The mover pool passes `None` and counts every reservation, its
+/// long-standing behavior.
+fn reserved_counts(held: &Reservations, pool_key: &str, except: Option<&str>) -> (usize, usize) {
+    let count = |pool: &BTreeSet<String>| {
+        pool.iter()
+            .filter(|k| except.is_none_or(|own| k.as_str() != own))
+            .count()
+    };
+    let in_pool = held.get(pool_key).map_or(0, count);
+    (in_pool, held.values().map(count).sum())
 }
 
 /// Record one reservation and hand back the guard that releases it.

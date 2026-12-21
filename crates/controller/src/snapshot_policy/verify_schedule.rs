@@ -12,6 +12,7 @@ use super::identity::config_identity_for_path;
 use super::readiness::PolicyRepoTarget;
 use super::retention_view;
 use super::verify_fold::MultiVerification;
+use super::verify_queue::VerifyQueueState;
 use crate::context::Context;
 use crate::error::Result;
 
@@ -138,7 +139,8 @@ pub(super) fn verify_cell_anchor(
 /// member provisions its own `deep.capacity` of scratch, so a 4-PVC policy at
 /// `500Gi` would otherwise ask for 2 TiB of ephemeral storage at once.
 ///
-/// Returns the minimum requested requeue.
+/// Returns the minimum requested requeue and, when a due verify is waiting
+/// behind a repository's verify cap (#892), where.
 pub(super) struct VerifySteps<'a> {
     /// The READY repository targets, in spec order.
     pub(super) ready: &'a [&'a PolicyRepoTarget],
@@ -203,13 +205,22 @@ fn verify_verify_cells(
         .collect()
 }
 
+/// [`run_verify_steps`]' answer.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct VerifyStepsOutcome {
+    /// The minimum requeue any cell asked for.
+    pub(super) requeue: Option<std::time::Duration>,
+    /// Whether any cell waits behind its repository's verify cap (#892).
+    pub(super) queue: VerifyQueueState,
+}
+
 /// See [`VerifySteps`].
 pub(super) async fn run_verify_steps(
     config: &SnapshotPolicy,
     ctx: &Context,
     namespace: &str,
     steps: &VerifySteps<'_>,
-) -> Result<Option<std::time::Duration>> {
+) -> Result<VerifyStepsOutcome> {
     let VerifySteps {
         ready,
         folded,
@@ -218,13 +229,13 @@ pub(super) async fn run_verify_steps(
         has_successful_snapshot,
     } = *steps;
     if config.spec.verification.is_none() {
-        return Ok(None);
+        return Ok(VerifyStepsOutcome::default());
     }
     // A `pvcSelector` that matched nothing: spawn nothing, stamp nothing (the
     // caller warned). Mirrors `SlotMintPlan::NothingMatched` on the backup side
     // — emphatically NOT a pathless run, which is what #456 was.
     if verify_members.is_empty() {
-        return Ok(None);
+        return Ok(VerifyStepsOutcome::default());
     }
     let is_multi = kopiur_api::is_multi_repo(&config.spec);
     let stamps = config
@@ -233,6 +244,7 @@ pub(super) async fn run_verify_steps(
         .map(|s| s.verification_stamps.clone())
         .unwrap_or_default();
     let mut min_requeue: Option<std::time::Duration> = None;
+    let mut queue = VerifyQueueState::default();
     let mut deep_hold = false;
     for t in ready {
         let repo_key = is_multi.then(|| kopiur_api::common::repo_key(&t.rref, namespace));
@@ -301,12 +313,16 @@ pub(super) async fn run_verify_steps(
             )
             .await?;
             deep_hold |= out.deep_active;
+            queue = queue.observe(out.outcome, &t.repo.repository_ref());
             if let Some(rq) = out.requeue {
                 min_requeue = Some(min_requeue.map_or(rq, |c: std::time::Duration| c.min(rq)));
             }
         }
     }
-    Ok(min_requeue)
+    Ok(VerifyStepsOutcome {
+        requeue: min_requeue,
+        queue,
+    })
 }
 
 /// The verification member grid (#456), out of the pass's ONE member

@@ -102,13 +102,28 @@ pub async fn observe_live_pool(
     if caps.is_uncapped() {
         return Ok(ObservedPool::default());
     }
-    let selector = format!("{REPO_POOL_LABEL},{MANAGED_BY_LABEL}={MANAGED_BY_VALUE}");
+    let jobs = list_managed_jobs(ctx, REPO_POOL_LABEL).await?;
+    Ok(observe_pool(&jobs, repo_pool_value))
+}
+
+/// The quorum LIST behind every pool observation: kopiur-managed Jobs in the
+/// [`Context::watch_scope`](crate::context::Context::watch_scope) matching
+/// `selector` (a label selector such as an exists-selector on
+/// [`REPO_POOL_LABEL`], or `verify-pool=<value>`). The managed-by clause is
+/// always added, so a foreign Job that happens to carry the key cannot inflate
+/// a count.
+///
+/// **INVARIANT: a quorum read** — no `resourceVersion`, `.at("0")` or
+/// `version_match`, for the reason [`observe_live_pool`] spells out: a ledger
+/// releases a reservation the moment its Job is `seen`, so a stale read could
+/// undercount and re-admit into the same slot.
+pub(super) async fn list_managed_jobs(ctx: &Context, selector: &str) -> Result<Vec<Job>> {
+    let selector = format!("{selector},{MANAGED_BY_LABEL}={MANAGED_BY_VALUE}");
     let job_api: Api<Job> = crate::controllers::scoped_api(&ctx.client, &ctx.watch_scope);
-    let jobs = job_api
+    Ok(job_api
         .list(&ListParams::default().labels(&selector))
         .await?
-        .items;
-    Ok(observe_pool(&jobs, repo_pool_value))
+        .items)
 }
 
 /// One LIST's worth of pool truth: the two counts [`pool_verdict`] is measured
@@ -143,22 +158,26 @@ pub fn job_key(namespace: &str, name: &str) -> String {
 }
 
 /// The in-memory half of [`observe_live_pool`], split out so the filtering rules
-/// are unit-testable without a cluster.
-///
-/// A Job with no [`REPO_POOL_LABEL`] contributes to NEITHER count and is not
-/// `seen`. The LIST's exists-selector already excludes those, so this is
-/// belt-and-braces — but it is the belt that keeps the upgrade-skew contract
-/// true if this ever grows a store-backed caller whose input is not
-/// pre-filtered.
+/// are unit-testable without a cluster. [`observe_labelled`] over
+/// [`REPO_POOL_LABEL`].
 pub fn observe_pool(jobs: &[Job], repo_pool_value: &str) -> ObservedPool {
+    observe_labelled(jobs, REPO_POOL_LABEL, repo_pool_value)
+}
+
+/// One LIST's [`ObservedPool`] for the pool `label`: every Job carrying the
+/// label is `seen` and, if it occupies a slot ([`job_occupies_slot`]), counts
+/// toward `global_live`; those whose value is `value` count toward
+/// `repo_live` too. Shared by the mover pool ([`REPO_POOL_LABEL`]) and the
+/// verify cap (`VERIFY_POOL_LABEL`).
+///
+/// A Job without the label contributes to NEITHER count and is not `seen`.
+/// The LIST's selector already excludes those, so this is belt-and-braces —
+/// but it is the belt that keeps the upgrade-skew contract (a Job minted
+/// before the label existed is never counted) true for any input.
+pub fn observe_labelled(jobs: &[Job], label: &str, value: &str) -> ObservedPool {
     let mut observed = ObservedPool::default();
     for job in jobs {
-        let Some(value) = job
-            .metadata
-            .labels
-            .as_ref()
-            .and_then(|l| l.get(REPO_POOL_LABEL))
-        else {
+        let Some(job_value) = job.metadata.labels.as_ref().and_then(|l| l.get(label)) else {
             continue;
         };
         if let Some(name) = job.metadata.name.as_deref() {
@@ -167,12 +186,9 @@ pub fn observe_pool(jobs: &[Job], repo_pool_value: &str) -> ObservedPool {
                 name,
             ));
         }
-        if !job_occupies_slot(job) {
-            continue;
-        }
-        observed.global_live += 1;
-        if value == repo_pool_value {
-            observed.repo_live += 1;
+        if job_occupies_slot(job) {
+            observed.global_live += 1;
+            observed.repo_live += usize::from(job_value == value);
         }
     }
     observed

@@ -56,9 +56,13 @@ pub enum MoverJobKind {
 /// - **Maintenance** is the *cure* for an overloaded repository (it compacts
 ///   indexes and drops unreferenced blobs). Queuing it behind a saturated
 ///   backup pool would make a struggling repository permanently unmaintainable.
-/// - **Verification** and **Pin** are cheap metadata operations; a pin is a
-///   single manifest rewrite, and both are operator/housekeeping-driven rather
-///   than user-scheduled load.
+/// - **Verification** is NOT cheap — every `kopia snapshot verify` lists the
+///   whole repository first — but it must neither queue behind backups nor
+///   hold backups up, so it has its own per-repository cap instead
+///   (`spec.concurrency.maxConcurrentVerifyJobs`, default 4, enforced by
+///   [`VerifyAdmissionLedger`], issue #892).
+/// - **Pin** is a cheap metadata operation: a single manifest rewrite,
+///   operator/housekeeping-driven rather than user-scheduled load.
 /// - **SnapshotDeleteBatch** has its own per-repository cap
 ///   (`spec.concurrency.maxConcurrentDeleteJobs`, default 1, enforced by
 ///   [`DeleteAdmissionLedger`]), and it *reduces* repository load; holding a

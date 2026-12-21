@@ -131,6 +131,12 @@ allow:
     reason: >-
       Consumed by CatalogBounds::effective_refresh_interval
       (api/src/common/cache.rs), called from controller/src/catalog/cadence.rs.
+  - path: "*.concurrency.maxConcurrentVerifyJobs"
+    reason: >-
+      Consumed by kopiur_api::consts::effective_max_concurrent_verify_jobs
+      (api/src/consts/defaults.rs, #892: absent → 4, 0 → unlimited), called
+      from controller/src/verification/step.rs (spawn_if_slot_free) for the
+      per-repository verify cap.
   - path: SnapshotPolicy.spec.deletion.onPolicyDelete
     reason: >-
       Consumed by kopiur_api::snapshot_policy::effective_on_policy_delete,
