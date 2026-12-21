@@ -27,7 +27,7 @@ const GUARDED_WRITE_ATTEMPTS: usize = 3;
 ///
 /// So this GETs the object, hands its conditions to `build`, and PATCHes the
 /// returned array with the read's `resourceVersion`; a `409` (someone wrote in
-/// between) re-reads and rebuilds, up to [`GUARDED_WRITE_ATTEMPTS`] times. It
+/// between) re-reads and rebuilds, up to three times in all. It
 /// is the controller-side twin of the mover's read-modify-write
 /// (`kopiur_mover::status::conditions_merge`).
 ///
