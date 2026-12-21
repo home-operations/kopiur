@@ -10,6 +10,7 @@ pub mod builders;
 pub mod cli;
 pub mod common;
 pub mod consts;
+pub mod port_forward;
 pub mod pvc;
 pub mod slow_mover;
 pub mod ui;
