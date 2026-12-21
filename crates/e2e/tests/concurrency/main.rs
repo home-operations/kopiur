@@ -100,24 +100,36 @@ const INVARIANT_POLL: Duration = Duration::from_secs(1);
 
 // --- shared plumbing ---------------------------------------------------------
 
-/// Whether a mover `Job` is TERMINAL (`Complete`/`Failed` = True). Mirrors the
-/// controller's `job_terminal_state`; spelled here for the same reason the env
-/// name is.
+/// Whether a mover `Job` is TERMINAL, by the OPERATOR's rule
+/// (`io::mover_job_terminal`, which its pool and verify counts use):
+/// `Complete` or `Failed` = True, **or** `status.succeeded >= 1`. Spelled here
+/// for the same reason the env name is.
+///
+/// The count fallback is not optional. The Job controller records the
+/// succeeded pod first and adds `Complete` in a later status write
+/// (`SuccessCriteriaMet` comes in between). The operator already treats the
+/// Job as finished in that gap and admits the next one, so a check on the
+/// conditions alone sees two "live" Jobs and reports a cap violation that did
+/// not happen.
 fn job_is_terminal(job: &Job) -> bool {
-    job.status
-        .as_ref()
-        .and_then(|s| s.conditions.as_ref())
-        .is_some_and(|cs| {
-            cs.iter()
-                .any(|c| (c.type_ == "Complete" || c.type_ == "Failed") && c.status == "True")
-        })
+    let Some(status) = job.status.as_ref() else {
+        return false;
+    };
+    let by_condition = status.conditions.as_ref().is_some_and(|cs| {
+        cs.iter()
+            .any(|c| (c.type_ == "Complete" || c.type_ == "Failed") && c.status == "True")
+    });
+    by_condition || status.succeeded.unwrap_or(0) >= 1
 }
 
 /// How many of `names` currently have a LIVE (existing, non-terminal) mover Job.
 ///
 /// A backup's mover Job is named after its `Snapshot` and a direct restore's
-/// after its `Restore`, so the CR name is the Job name — no label arithmetic,
-/// and nothing another scenario creates can be miscounted as ours.
+/// after its `Restore` whenever that name fits 57 characters (a longer one is
+/// cut short and hashed, #887). Every name these scenarios use is far shorter,
+/// so here the CR name IS the Job name — no label arithmetic, and nothing
+/// another scenario creates can be miscounted as ours. Do not pass a name
+/// over 57 characters: its Job would not be found and would count as not live.
 async fn live_jobs(jobs: &Api<Job>, names: &[&str]) -> Result<usize, kube::Error> {
     let mut live = 0;
     for n in names {

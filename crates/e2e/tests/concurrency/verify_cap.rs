@@ -116,9 +116,9 @@ async fn set_quick_verify(
 ///   interleave.
 /// * The waiting policy surfaces `VerificationQueued=True` /
 ///   `WaitingForVerifySlot`, so a held verify does not look stuck.
-/// * **Both** policies stamp `status.lastVerified`. A cap that serialized by
-///   starving one policy would pass the invariant and silently stop verifying
-///   its backups.
+/// * **Both** policies stamp a `status.lastVerified` NEWER than the one they
+///   had before the run. A cap that serialized by starving one policy would
+///   pass the invariant and silently stop verifying its backups.
 /// * Once nothing waits (verification turned off), the condition heals to
 ///   `False`: `NotWaitingForVerifySlot` (verification was removed, so no slot
 ///   was acquired), or `VerifySlotAcquired` if the last pass admitted a cell.
@@ -159,6 +159,15 @@ async fn a_verify_cap_serializes_verifications_across_policies() -> anyhow::Resu
 
     // Only verifies crawl, so the window under test is exactly the one the
     // verify cap governs.
+    // What each policy's `lastVerified` says BEFORE this run turns
+    // verification on. A rerun against a cluster a killed run left behind
+    // finds both policies already stamped; "is stamped" would then pass at
+    // once and prove nothing, so the run must see a NEWER value.
+    let baseline = [
+        last_verified(&policies, P1).await,
+        last_verified(&policies, P2).await,
+    ];
+
     let config = SlowMover::new(VERIFY_DELAY).ops(&[MoverOp::Verify]);
     let result = with_slow_mover_config(&world, config, || async {
         set_quick_verify(&policies, P1, true).await?;
@@ -187,13 +196,18 @@ async fn a_verify_cap_serializes_verifications_across_policies() -> anyhow::Resu
                 last_verified(&policies, P1).await,
                 last_verified(&policies, P2).await,
             ];
-            if !saw_queued.is_empty() && stamped.iter().all(Option::is_some) {
+            let both_verified_now = stamped
+                .iter()
+                .zip(&baseline)
+                .all(|(now, before)| now.is_some() && now != before);
+            if !saw_queued.is_empty() && both_verified_now {
                 break;
             }
             anyhow::ensure!(
                 Instant::now() < deadline,
-                "the capped verifies did not both stamp lastVerified (with a queue \
-                 observed) in time: lastVerified={stamped:?}, queued={saw_queued:?}"
+                "the capped verifies did not both stamp a NEW lastVerified (with a queue \
+                 observed) in time: lastVerified={stamped:?}, before the run={baseline:?}, \
+                 queued={saw_queued:?}"
             );
             tokio::time::sleep(INVARIANT_POLL).await;
         }
@@ -251,7 +265,17 @@ async fn a_verify_cap_serializes_verifications_across_policies() -> anyhow::Resu
     })
     .await;
 
-    result?;
+    // On EVERY path, as `with_slow_mover_config` restores the mover on every
+    // path: a failure above must not leave two policies verifying every
+    // minute in the shared cluster, where they would hold this repository's
+    // only verify slot and keep the slow mover's window busy for whatever
+    // runs next. Verification off first (so no new Job is minted while the
+    // objects are deleted), then the objects.
+    for p in [P1, P2] {
+        if let Err(e) = set_quick_verify(&policies, p, false).await {
+            eprintln!("[verify_cap] could not turn verification off on {p}: {e:#}");
+        }
+    }
     cleanup(&client, &[REPO], &[P1, P2], &[SEED1, SEED2]).await;
-    Ok(())
+    result
 }

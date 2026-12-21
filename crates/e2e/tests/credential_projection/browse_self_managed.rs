@@ -3,6 +3,38 @@
 
 use super::*;
 
+/// Whether `job` carries an owner reference with `uid`.
+fn owned_by_uid(job: &Job, uid: &str) -> bool {
+    !uid.is_empty() && job.owner_references().iter().any(|o| o.uid == uid)
+}
+
+/// Delete every browse-session Job that `owner_uid` owns and wait until they
+/// are gone, so a session a killed run left warm is not reused.
+async fn end_sessions_of(jobs: &Api<Job>, sessions: &kube::api::ListParams, owner_uid: &str) {
+    let owned = |items: Vec<Job>| -> Vec<String> {
+        items
+            .into_iter()
+            .filter(|j| owned_by_uid(j, owner_uid))
+            .map(|j| j.name_any())
+            .collect()
+    };
+    let stale = owned(jobs.list(sessions).await.expect("list session Jobs").items);
+    for name in &stale {
+        let _ = jobs.delete(name, &DeleteParams::background()).await;
+    }
+    wait_until(
+        "a previous attempt's browse sessions to be gone",
+        default_timeout(),
+        poll_interval(),
+        || async {
+            let left = owned(jobs.list(sessions).await?.items);
+            Ok::<_, kube::Error>(left.is_empty().then_some(()))
+        },
+    )
+    .await
+    .expect("a previous attempt's session Jobs should be deletable");
+}
+
 /// **Browse a self-managed Secret.** The `ClusterRepository` keeps its Secret in
 /// the operator namespace and does NOT allow projection; the policy does not opt
 /// in; the workload namespace holds a same-named Secret the user copied in by hand
@@ -42,7 +74,14 @@ async fn a_browse_session_uses_the_users_own_secret_when_projection_is_off() {
 
     // Rerun hygiene: a killed run leaves a warm session, a policy and a snapshot
     // behind. The repository (projection NOT allowed) is created once and kept.
-    let _ = run_cli(&["-n", WORKLOAD_NS, "session", "end", backup]);
+    //
+    // The session is ended through the API, by the repository's UID: `session
+    // end <snapshot>` resolves the Snapshot first, and at this point the
+    // Snapshot is about to be deleted (or already is), so the CLI call would
+    // fail and leave the warm session for step 3 to mistake for its own.
+    if let Some(existing) = crepos.get_opt(crepo).await.unwrap() {
+        end_sessions_of(&jobs, &sessions, &existing.uid().unwrap_or_default()).await;
+    }
     if crepos.get_opt(crepo).await.unwrap().is_none() {
         let mut repo = s3_cluster_repository_json(crepo, "kopiur-proj-selfmgd");
         repo["spec"]["credentialProjection"] = serde_json::json!({ "allowed": false });
@@ -110,18 +149,22 @@ async fn a_browse_session_uses_the_users_own_secret_when_projection_is_off() {
     );
 
     // 3. The session loads the user's Secret by its own name; nothing is copied.
+    // Picked by the repository's UID, not its name: a session Job of an
+    // earlier, deleted `ClusterRepository` of the same name is not this one's.
+    let crepo_uid = crepos
+        .get(crepo)
+        .await
+        .expect("get the ClusterRepository")
+        .uid()
+        .expect("the ClusterRepository has a UID");
     let session = jobs
         .list(&sessions)
         .await
         .expect("list session Jobs")
         .items
         .into_iter()
-        .find(|j| {
-            j.owner_references()
-                .iter()
-                .any(|o| o.kind == "ClusterRepository" && o.name == crepo)
-        })
-        .expect("ls must have started a session Job for the repository");
+        .find(|j| owned_by_uid(j, &crepo_uid))
+        .expect("ls must have started a session Job owned by the repository");
     let job_name = session.name_any();
     assert!(
         !session

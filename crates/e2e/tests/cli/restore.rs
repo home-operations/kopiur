@@ -397,4 +397,7 @@ async fn cli_restore_without_name_from_a_long_snapshot_name_completes() {
 
     let _ = restores.delete(&created, &DeleteParams::default()).await;
     delete_and_wait_gone(&snapshots, source).await;
+    // `--create-pvc` made the target; nothing owns it, so it is removed here
+    // as well as at the top (where it covers a killed run).
+    delete_and_wait_gone(&pvcs, target).await;
 }

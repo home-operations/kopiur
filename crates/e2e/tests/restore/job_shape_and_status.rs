@@ -325,7 +325,13 @@ async fn a_67_char_restore_completes_through_a_bounded_job_name() {
 
     let name = "e2e-r-long-primary-to-r2-copy-708106a99fb1e68b-88a67726-2026122112";
     assert_eq!(name.len(), 67, "the reporter's default-name length");
+    // `restore_json` restores into an operator-created `<name>-dst` PVC. It
+    // is not owned by the Restore, so it is deleted here, before (a rerun
+    // must not restore into a previous run's volume) and after.
+    let target_pvc = format!("{name}-dst");
+    let pvcs: Api<PersistentVolumeClaim> = Api::namespaced(client.clone(), E2E_NAMESPACE);
     cleanup_restore(&restores, name).await;
+    delete_pvc_and_wait_gone(&pvcs, &target_pvc).await;
     restores
         .create(
             &PostParams::default(),
@@ -385,4 +391,18 @@ async fn a_67_char_restore_completes_through_a_bounded_job_name() {
         "the Job is not named after the 67-char Restore"
     );
     cleanup_restore(&restores, name).await;
+    delete_pvc_and_wait_gone(&pvcs, &target_pvc).await;
+}
+
+/// Delete a PVC (if present) and wait until it is gone.
+async fn delete_pvc_and_wait_gone(pvcs: &Api<PersistentVolumeClaim>, name: &str) {
+    let _ = pvcs.delete(name, &DeleteParams::default()).await;
+    wait_until(
+        &format!("PVC {name} deleted"),
+        default_timeout(),
+        poll_interval(),
+        || async { Ok::<_, kube::Error>(pvcs.get_opt(name).await?.is_none().then_some(())) },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("target PVC {name} should delete: {e}"));
 }
