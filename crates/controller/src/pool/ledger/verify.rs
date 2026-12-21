@@ -4,12 +4,14 @@
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 
-use super::{AdmissionGuard, Reservations, insert_reservation, lock_reservations, sweep_observed};
+use super::{
+    AdmissionGuard, Reservations, insert_reservation, lock_absorbing, lock_swept, reserved_counts,
+};
 use crate::pool::observe::ObservedPool;
 
 // Sibling items, in scope for intra-doc links only.
@@ -21,20 +23,39 @@ use crate::pool::*;
 /// A queued cell re-polls on [`pool_wait_requeue`] (30–60s). 150s is more than
 /// twice the slowest of those polls, so a cell that IS still waiting never
 /// loses its place between two of its own polls, while a cell that stopped
-/// waiting (its policy was deleted, its verification turned off, or a newer
-/// slot replaced the one it was waiting on) is forgotten within a few minutes
-/// instead of holding the queue forever.
+/// waiting (its policy was deleted or suspended, its verification turned off,
+/// or it is no longer due) is forgotten within a few minutes instead of
+/// holding the queue forever.
 pub const VERIFY_WAITER_TTL: Duration = Duration::from_secs(150);
 
-/// One queued verify cell: the slot it is due for and when it last polled.
+/// One queued verify cell.
 #[derive(Debug, Clone, Copy)]
 struct Waiter {
-    due: DateTime<Utc>,
+    /// The due slot the cell FIRST queued for. Kept across the cell's slot
+    /// and tier changes, so a cell whose due slot rolls forward while it waits
+    /// keeps its place instead of going to the back of the queue.
+    first_due: DateTime<Utc>,
+    /// When the cell last polled; drives [`VERIFY_WAITER_TTL`].
     last_seen: Instant,
 }
 
-/// `pool key → job key → waiter`. Sorted maps for a readable `Debug` dump.
+/// `pool key → cell key → waiter`. Sorted maps for a readable `Debug` dump.
 type Waiters = BTreeMap<String, BTreeMap<String, Waiter>>;
+
+/// One verify cell's admission request.
+#[derive(Debug, Clone, Copy)]
+pub struct VerifyRequest<'a> {
+    /// The repository's verify-pool label value (the cap is per repository).
+    pub pool_key: &'a str,
+    /// The (policy, repository, member) cell, stable across the cell's slots
+    /// and tiers: what the queue ranks.
+    pub cell_key: &'a str,
+    /// The [`job_key`] of the verify Job this poll would create: what the
+    /// reservation is held under and swept by.
+    pub job_key: &'a str,
+    /// The slot the cell is due for now.
+    pub due: DateTime<Utc>,
+}
 
 /// [`VerifyAdmissionLedger::admit`]'s answer.
 #[derive(Debug)]
@@ -45,21 +66,11 @@ pub enum VerifyVerdict {
     /// [`pool_wait_requeue`].
     Queue {
         /// Effective live verifies against this repository: observed, plus
-        /// other cells' outstanding reservations.
+        /// other Jobs' outstanding reservations.
         live: usize,
-        /// Waiters with an older due slot that a free slot goes to first.
+        /// Waiters queued earlier that a free slot goes to first.
         ahead: usize,
     },
-}
-
-/// Take a lock, recovering from poison. The guarded maps hold plain strings
-/// and timestamps with no invariant a panicking holder could break, and a
-/// ledger that refused every admission after one panic would stop every
-/// verification for good.
-fn lock_absorbing<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
-    inner
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// The [`AdmissionLedger`] pattern for verification mover Jobs, plus a queue.
@@ -74,18 +85,28 @@ fn lock_absorbing<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Jobs and the apply that creates one are separated by the whole launch path,
 /// so two cells reconciling together could both see a free slot. Decide and
 /// reserve happen under ONE lock, and the reservation is an [`AdmissionGuard`]
-/// held across the create. It inherits the pool ledger's contracts: the guard
-/// releases on every exit, a Job the LIST can see sweeps its reservation, and
-/// a failover starts empty (over-admit once, never under-admit). A reservation
-/// never counts against its own Job key, so two reconciles of the same cell
-/// fall through to the idempotent apply instead of queueing behind each other.
+/// held across the create. It shares the pool ledgers' machinery and
+/// contracts: the guard releases on every exit, a Job the LIST can see sweeps
+/// its reservation, and a failover starts empty (over-admit once, never
+/// under-admit). A reservation never counts against its own Job key, so two
+/// reconciles of the same cell fall through to the idempotent apply.
 ///
-/// **Why a queue.** Without one, a freed slot goes to whichever cell happens
-/// to poll first, and a cell can lose that race indefinitely. So every cell
-/// that is refused registers as a waiter with its due slot, and a free slot is
-/// granted only to a cell with fewer older waiters than there are free slots:
-/// oldest due first, ties broken by Job key. Waiters that stop polling expire
-/// after [`VERIFY_WAITER_TTL`].
+/// **Why a queue, keyed by cell.** Without one, a freed slot goes to whichever
+/// cell happens to poll first, and a cell can lose that race indefinitely. So
+/// every refused cell registers as a waiter, and a slot is granted only to a
+/// cell with fewer earlier waiters than there are free slots: oldest first,
+/// ties broken by cell key. Waiters are keyed by the CELL (policy, repository,
+/// member), never by the per-slot Job key: a cell's due slot moves on every
+/// cron period until it verifies, and its tier can change while it waits. A
+/// per-slot key would leave a stale, older entry behind on every such move,
+/// and those entries would rank ahead of every live cell, the cell's own new
+/// key included; on a cron shorter than [`VERIFY_WAITER_TTL`] one was always
+/// alive, and no verify on the repository was ever admitted again. Waiters
+/// that stop polling expire after [`VERIFY_WAITER_TTL`].
+///
+/// Reservations stay keyed by Job: they exist only across one create, are
+/// released by the guard or swept once the Job is visible, and so cannot
+/// outlive a slot change.
 ///
 /// A separate ledger rather than a [`PoolClass`]: verification is excluded
 /// from the mover pool (see [`counts_toward_repo_pool`]), and sharing
@@ -102,72 +123,66 @@ pub struct VerifyAdmissionLedger {
 impl VerifyAdmissionLedger {
     /// Decide, rank and reserve atomically.
     ///
-    /// `pool_key` is the repository's verify-pool label value, `job_key` the
-    /// [`job_key`] of the verify Job this cell would create, and `due` the
-    /// slot it is due for. `observed.repo_live` counts LIVE verify Jobs of this
-    /// repository and `observed.seen` names every one the LIST returned. `now`
+    /// `observed.repo_live` counts LIVE verify Jobs of the request's
+    /// repository and `observed.seen` names every Job the LIST returned. `now`
     /// is a parameter so tests can drive the waiter TTL.
     pub fn admit(
         &self,
-        pool_key: &str,
-        job_key: &str,
-        due: DateTime<Utc>,
+        req: &VerifyRequest<'_>,
         observed: &ObservedPool,
         cap: NonZeroUsize,
         now: Instant,
     ) -> VerifyVerdict {
         let mut waiters = lock_absorbing(&self.waiters);
-        let mut held = lock_reservations(&self.reservations);
-        sweep_observed(&mut held, &observed.seen);
-        forget_stale_waiters(&mut waiters, &observed.seen, now);
+        let mut held = lock_swept(&self.reservations, &observed.seen);
+        forget_stale_waiters(&mut waiters, now);
 
-        let others = held
-            .get(pool_key)
-            .map_or(0, |pool| pool.iter().filter(|k| *k != job_key).count());
-        let live = observed.repo_live + others;
-        let free = cap.get().saturating_sub(live);
-
-        let queue = waiters.entry(pool_key.to_string()).or_default();
-        queue.insert(
-            job_key.to_string(),
-            Waiter {
-                due,
-                last_seen: now,
-            },
-        );
+        let live = observed.repo_live + reserved_counts(&held, req.pool_key, Some(req.job_key)).0;
+        let queue = waiters.entry(req.pool_key.to_string()).or_default();
+        let rank = (register(queue, req.cell_key, req.due, now), req.cell_key);
         let ahead = queue
             .iter()
-            .filter(|(key, w)| (w.due, key.as_str()) < (due, job_key))
+            .filter(|(key, w)| (w.first_due, key.as_str()) < rank)
             .count();
-        if ahead >= free {
+        if ahead >= cap.get().saturating_sub(live) {
             return VerifyVerdict::Queue { live, ahead };
         }
-        queue.remove(job_key);
+        queue.remove(req.cell_key);
         if queue.is_empty() {
-            waiters.remove(pool_key);
+            waiters.remove(req.pool_key);
         }
         VerifyVerdict::Admit(insert_reservation(
             &mut held,
             &self.reservations,
-            pool_key,
-            job_key,
+            req.pool_key,
+            req.job_key,
         ))
     }
 }
 
-/// Drop waiters that have not polled within [`VERIFY_WAITER_TTL`], and waiters
-/// whose Job the LIST already sees (it was created, so the cell is no longer
-/// waiting). Prunes emptied pools so the map does not grow per repository ever
-/// seen.
-fn forget_stale_waiters(
-    waiters: &mut Waiters,
-    seen: &std::collections::BTreeSet<String>,
+/// Record a poll of `cell_key`, keeping the due slot it FIRST queued for (the
+/// earlier of the stored and the current one), and return that slot: the
+/// cell's rank.
+fn register(
+    queue: &mut BTreeMap<String, Waiter>,
+    cell_key: &str,
+    due: DateTime<Utc>,
     now: Instant,
-) {
+) -> DateTime<Utc> {
+    let waiter = queue.entry(cell_key.to_string()).or_insert(Waiter {
+        first_due: due,
+        last_seen: now,
+    });
+    waiter.first_due = waiter.first_due.min(due);
+    waiter.last_seen = now;
+    waiter.first_due
+}
+
+/// Drop waiters that have not polled within [`VERIFY_WAITER_TTL`], pruning
+/// emptied pools so the map does not grow per repository ever seen.
+fn forget_stale_waiters(waiters: &mut Waiters, now: Instant) {
     waiters.retain(|_, queue| {
-        queue.retain(|key, w| {
-            now.saturating_duration_since(w.last_seen) <= VERIFY_WAITER_TTL && !seen.contains(key)
-        });
+        queue.retain(|_, w| now.saturating_duration_since(w.last_seen) <= VERIFY_WAITER_TTL);
         !queue.is_empty()
     });
 }

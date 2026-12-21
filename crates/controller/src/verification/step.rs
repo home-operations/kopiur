@@ -16,8 +16,8 @@ use std::time::Duration;
 
 use super::{
     VerifyTierKind, due_tier, has_active_verify_job, idle_requeue, next_verify_wakeup,
-    spawn_verify_job, verification_unlocked, verify_job_conflict_message, verify_job_name,
-    verify_name_key, verify_pool_key, verify_site,
+    spawn_verify_job, verification_unlocked, verify_cell_key, verify_job_conflict_message,
+    verify_job_name, verify_name_key, verify_pool_key, verify_site,
 };
 
 /// Requeue after a failed verify Job (re-check / bounded retry once TTL-reaped).
@@ -261,10 +261,13 @@ pub async fn verify_step(
 
     let site = verify_site(ctx, repo)?;
     let uid = config.uid().unwrap_or_default();
-    let job_name = verify_job_name(
-        &verify_name_key(&site, namespace, &name),
-        tier,
-        slot,
+    let name_key = verify_name_key(&site, namespace, &name);
+    let job_name = verify_job_name(&name_key, tier, slot, repo6.as_deref(), target.member_tag);
+    // #892: the verify queue's identity for this cell, the same across its
+    // slots and tiers (see [`verify_cell_key`]).
+    let cell_key = verify_cell_key(
+        site.namespace(namespace),
+        &name_key,
         repo6.as_deref(),
         target.member_tag,
     );
@@ -304,7 +307,7 @@ pub async fn verify_step(
                 target,
                 (namespace, &site),
                 &job_api,
-                (&name, &job_name),
+                (&name, &job_name, &cell_key),
                 verification,
                 tier,
                 slot,
@@ -325,13 +328,13 @@ async fn spawn_if_slot_free(
     target: &VerifyTarget<'_>,
     place: (&str, &io::RepoJobSite),
     job_api: &Api<Job>,
-    names: (&str, &str),
+    names: (&str, &str, &str),
     verification: &Verification,
     tier: VerifyTierKind,
     slot: DateTime<Utc>,
     repo6: Option<&str>,
 ) -> Result<VerifyStepResult> {
-    let (policy_name, job_name) = names;
+    let (policy_name, job_name, cell_key) = names;
     let (namespace, site) = place;
     let uid = config.uid().unwrap_or_default();
     let in_flight = |outcome| VerifyStepResult {
@@ -358,15 +361,15 @@ async fn spawn_if_slot_free(
     // #892: the per-repository verify cap, across every policy. After the
     // single-flight check (a held cell never takes a queue position it cannot
     // use) and before the spawn, whose apply the reservation covers.
-    let _reservation = match crate::pool::admit_verify(
-        ctx,
-        &verify_pool_key(target.repo),
-        &crate::pool::job_key(site.namespace(namespace), job_name),
-        slot,
-        kopiur_api::consts::effective_max_concurrent_verify_jobs(target.repo.concurrency.as_ref()),
-    )
-    .await?
-    {
+    let request = crate::pool::VerifyRequest {
+        pool_key: &verify_pool_key(target.repo),
+        cell_key,
+        job_key: &crate::pool::job_key(site.namespace(namespace), job_name),
+        due: slot,
+    };
+    let cap =
+        kopiur_api::consts::effective_max_concurrent_verify_jobs(target.repo.concurrency.as_ref());
+    let _reservation = match crate::pool::admit_verify(ctx, &request, cap).await? {
         crate::pool::VerifyAdmission::Uncapped => None,
         crate::pool::VerifyAdmission::Admitted(guard) => Some(guard),
         crate::pool::VerifyAdmission::Queued { live, cap, ahead } => {

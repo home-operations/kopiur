@@ -12,6 +12,7 @@ use super::identity::config_identity_for_path;
 use super::readiness::PolicyRepoTarget;
 use super::retention_view;
 use super::verify_fold::MultiVerification;
+use super::verify_queue::VerifyQueueState;
 use crate::context::Context;
 use crate::error::Result;
 
@@ -204,50 +205,13 @@ fn verify_verify_cells(
         .collect()
 }
 
-/// Where a policy's first queued verify cell is waiting (#892): the
-/// repository, as a pool message names it, and the counts it was refused at.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct VerifyQueuedOn {
-    /// `Repository` or `ClusterRepository`.
-    pub(super) repo_kind: &'static str,
-    /// [`crate::pool::repo_display`] of the repository.
-    pub(super) repo: String,
-    /// Effective live verify Jobs on it.
-    pub(super) live: usize,
-    /// Its verify cap.
-    pub(super) cap: std::num::NonZeroUsize,
-}
-
 /// [`run_verify_steps`]' answer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct VerifyStepsOutcome {
     /// The minimum requeue any cell asked for.
     pub(super) requeue: Option<std::time::Duration>,
-    /// The first cell queued behind its repository's verify cap, if any.
-    pub(super) queued: Option<VerifyQueuedOn>,
-}
-
-/// **Pure.** Fold one cell's outcome into the pass's queue roll-up: the first
-/// queued cell wins (its repository is what the condition names). Exhaustive
-/// over [`crate::verification::VerifyCellOutcome`], so a new outcome must
-/// decide here whether it means "waiting for a verify slot".
-pub(super) fn note_queued(
-    queued: &mut Option<VerifyQueuedOn>,
-    outcome: crate::verification::VerifyCellOutcome,
-    rref: &kopiur_api::common::RepositoryRef,
-) {
-    use crate::verification::VerifyCellOutcome as O;
-    match outcome {
-        O::Queued { live, cap } => {
-            queued.get_or_insert_with(|| VerifyQueuedOn {
-                repo_kind: rref.kind.kind_str(),
-                repo: crate::pool::repo_display(rref),
-                live,
-                cap,
-            });
-        }
-        O::Unconfigured | O::NotDue | O::Held | O::Running | O::Finished | O::Spawned => {}
-    }
+    /// Whether any cell waits behind its repository's verify cap (#892).
+    pub(super) queue: VerifyQueueState,
 }
 
 /// See [`VerifySteps`].
@@ -280,7 +244,7 @@ pub(super) async fn run_verify_steps(
         .map(|s| s.verification_stamps.clone())
         .unwrap_or_default();
     let mut min_requeue: Option<std::time::Duration> = None;
-    let mut queued: Option<VerifyQueuedOn> = None;
+    let mut queue = VerifyQueueState::default();
     let mut deep_hold = false;
     for t in ready {
         let repo_key = is_multi.then(|| kopiur_api::common::repo_key(&t.rref, namespace));
@@ -349,7 +313,7 @@ pub(super) async fn run_verify_steps(
             )
             .await?;
             deep_hold |= out.deep_active;
-            note_queued(&mut queued, out.outcome, &t.repo.repository_ref());
+            queue = queue.observe(out.outcome, &t.repo.repository_ref());
             if let Some(rq) = out.requeue {
                 min_requeue = Some(min_requeue.map_or(rq, |c: std::time::Duration| c.min(rq)));
             }
@@ -357,7 +321,7 @@ pub(super) async fn run_verify_steps(
     }
     Ok(VerifyStepsOutcome {
         requeue: min_requeue,
-        queued,
+        queue,
     })
 }
 

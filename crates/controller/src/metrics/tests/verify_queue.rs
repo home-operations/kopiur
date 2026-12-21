@@ -75,3 +75,12 @@ fn one_series_per_queued_policy_and_absent_once_healed() {
     let text = String::from_utf8(m.gather()).unwrap();
     assert!(!text.contains("name=\"q1\""), "absent, not 0: {text}");
 }
+
+/// A suspended policy is not waiting for anything, whatever a stale
+/// condition says, so it is never counted.
+#[test]
+fn a_suspended_policy_is_never_counted_as_waiting() {
+    let mut p = policy("apps", "s", Some("True"));
+    p.spec.suspend = true;
+    assert!(!verify_waiting_for_slot(&p));
+}

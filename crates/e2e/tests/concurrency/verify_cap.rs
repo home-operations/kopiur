@@ -120,7 +120,8 @@ async fn set_quick_verify(
 ///   starving one policy would pass the invariant and silently stop verifying
 ///   its backups.
 /// * Once nothing waits (verification turned off), the condition heals to
-///   `False` / `VerifySlotAcquired`.
+///   `False`: `NotWaitingForVerifySlot` (verification was removed, so no slot
+///   was acquired), or `VerifySlotAcquired` if the last pass admitted a cell.
 ///
 /// This would fail on the pre-#892 operator: both policies' verifies would
 /// run side by side (the invariant), and no `VerificationQueued` would appear.
@@ -209,8 +210,10 @@ async fn a_verify_cap_serializes_verifications_across_policies() -> anyhow::Resu
                 .cloned()
                 .unwrap_or_default();
             anyhow::ensure!(
-                cond["reason"].as_str() == Some("WaitingForVerifySlot")
-                    || cond["reason"].as_str() == Some("VerifySlotAcquired"),
+                matches!(
+                    cond["reason"].as_str(),
+                    Some("WaitingForVerifySlot" | "VerifySlotAcquired")
+                ),
                 "{p}: unexpected {QUEUED_CONDITION} reason: {cond}"
             );
         }
@@ -232,7 +235,10 @@ async fn a_verify_cap_serializes_verifications_across_policies() -> anyhow::Resu
                             a.iter().any(|c| {
                                 c["type"].as_str() == Some(QUEUED_CONDITION)
                                     && c["status"].as_str() == Some("False")
-                                    && c["reason"].as_str() == Some("VerifySlotAcquired")
+                                    && matches!(
+                                        c["reason"].as_str(),
+                                        Some("NotWaitingForVerifySlot" | "VerifySlotAcquired")
+                                    )
                             })
                         });
                         Ok(healed.then_some(()))

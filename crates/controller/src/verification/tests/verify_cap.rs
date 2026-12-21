@@ -234,3 +234,24 @@ async fn a_due_verify_queues_behind_another_policys_live_verify() {
         "the gate LISTs the verify pool cluster-wide: {calls:?}"
     );
 }
+
+/// The verify queue ranks a CELL, so its key must not change while the cell
+/// waits. It is built from no slot and no tier at all (so a new slot or a
+/// quick → deep change cannot produce a new key, #892 fix round), while every
+/// Job-name dimension that names a DIFFERENT cell changes it.
+#[test]
+fn the_verify_cell_key_names_the_cell_not_the_slot() {
+    let key = verify_cell_key("ns", "pg", Some("abc123"), Some("m00000000001"));
+    assert_eq!(key, "ns/pg|abc123|m00000000001");
+    assert_eq!(verify_cell_key("ns", "pg", None, None), "ns/pg|-|-");
+    for other in [
+        verify_cell_key("other-ns", "pg", Some("abc123"), Some("m00000000001")),
+        verify_cell_key("ns", "pg2", Some("abc123"), Some("m00000000001")),
+        verify_cell_key("ns", "pg", Some("def456"), Some("m00000000001")),
+        verify_cell_key("ns", "pg", None, Some("m00000000001")),
+        verify_cell_key("ns", "pg", Some("abc123"), Some("m00000000002")),
+        verify_cell_key("ns", "pg", Some("abc123"), None),
+    ] {
+        assert_ne!(other, key);
+    }
+}

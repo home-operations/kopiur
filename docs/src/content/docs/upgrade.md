@@ -10,7 +10,9 @@ This page covers upgrading the operator across releases. Most upgrades are a rou
 
 Each repository now caps how many verification Jobs, quick and deep together, run against it at once across all its policies: [`spec.concurrency.maxConcurrentVerifyJobs`](/repositories/#concurrency--cap-the-mover-jobs-one-repository-runs-at-once), **default `4`**. Before, there was no limit. A repository with more than 4 verifications due at the same time now **queues** the extras instead of starting them all: they wait with `VerificationQueued=True` on the policy and run, oldest due first, as slots free. Every verify lists the whole repository, so this bounds the load that stalled 61 concurrent verifies on one NFS repository (issue #892).
 
-Nothing is skipped; a queued verify runs late, not never. To restore the old unlimited behaviour, set `maxConcurrentVerifyJobs: 0` on the repository. Verify Jobs started by the previous version carry no `kopiur.home-operations.com/verify-pool` label and are not counted, so right after the upgrade a repository can briefly run more than its cap until those finish. Schedule `jitter` values now also accept compound durations such as `2h30m`.
+Nothing is skipped; a queued verify runs late, not never. To restore the old unlimited behaviour, set `maxConcurrentVerifyJobs: 0` on the repository.
+
+The cap costs API reads the previous version did not make: one label-selected Job LIST each time a due verify is admitted, and one more on every 30–60 second re-check of a queued verify. With `maxConcurrentVerifyJobs: 0` there are none. Verify Jobs started by the previous version carry no `kopiur.home-operations.com/verify-pool` label and are not counted, so right after the upgrade a repository can briefly run more than its cap until those finish. Schedule `jitter` values now also accept compound durations such as `2h30m`.
 
 ## After 0.11.2: the CLI names a namespaced repository `Repository/<namespace>/<name>` (only if you parse CLI output)
 

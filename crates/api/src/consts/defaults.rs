@@ -177,7 +177,7 @@ pub fn effective_max_concurrent_delete_jobs(
 /// `concurrency.maxConcurrentVerifyJobs` is absent: four verify Jobs at once
 /// (issue #892). See [`effective_max_concurrent_verify_jobs`].
 pub const DEFAULT_MAX_CONCURRENT_VERIFY_JOBS: std::num::NonZeroUsize =
-    std::num::NonZeroUsize::new(4).expect("4 is non-zero");
+    std::num::NonZeroUsize::MIN.saturating_add(3);
 
 /// The effective per-repository cap on live verification Jobs (quick and deep
 /// share it): `concurrency.maxConcurrentVerifyJobs` when positive,

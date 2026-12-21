@@ -377,7 +377,7 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
     // #892: surface a verify waiting behind its repository's verify cap as the
     // separate `VerificationQueued` condition (never on the mover-owned
     // `Verified`), on the transition only.
-    super::verify_queue::record_verification_queued(&pass, verify.queued.as_ref()).await?;
+    super::verify_queue::record_verification_queued(&pass, &verify.queue).await?;
     Ok(Action::requeue(policy_requeue(
         verify.requeue,
         all_ready,

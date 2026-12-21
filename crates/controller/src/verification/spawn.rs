@@ -78,6 +78,28 @@ pub(super) fn verify_pool_key(repo: &ResolvedRepository) -> String {
     kopiur_api::naming::capped_name(&repo_label(&repo.repository_ref()))
 }
 
+/// **Pure.** The verify queue's identity for one (policy, repository, member)
+/// cell: the parts of [`verify_job_name`] that do NOT change while the cell
+/// waits — the Job namespace, the policy segment ([`verify_name_key`]), the
+/// multi-repo tag and the member tag — and none of those that do (the tier
+/// and the unix slot).
+///
+/// The queue must rank by this, not by the per-slot Job key: a cell that has
+/// never verified is due for a NEW slot every cron period, and a cell can move
+/// from quick to deep while it waits (#892 fix round).
+pub(super) fn verify_cell_key(
+    job_namespace: &str,
+    name_key: &str,
+    repo6: Option<&str>,
+    member_tag: Option<&str>,
+) -> String {
+    format!(
+        "{job_namespace}/{name_key}|{}|{}",
+        repo6.unwrap_or("-"),
+        member_tag.unwrap_or("-")
+    )
+}
+
 /// **Pure.** The labels a verify Job carries before the mover identity adds
 /// its own: component, policy, the #456 member tag, the multi-repo tag, and
 /// the #892 verify-pool membership.

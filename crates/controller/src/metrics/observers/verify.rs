@@ -43,13 +43,15 @@ pub(super) fn register_verify_waiting_for_slot(m: &Meter, stores: &ResourceStore
 }
 
 /// Whether a policy currently reports a verification queued behind its
-/// repository's verify cap. Keyed on the condition alone: it has exactly one
-/// writer (the policy reconciler's verify queue roll-up). Pure so the counting
-/// rule is unit-tested off-OTel.
+/// repository's verify cap: `VerificationQueued=True` on a policy that is not
+/// suspended. A suspended policy waits for nothing; its next reconcile heals
+/// the condition, and excluding it here keeps the gauge right in between.
+/// Pure so the counting rule is unit-tested off-OTel.
 pub(in crate::metrics) fn verify_waiting_for_slot(p: &SnapshotPolicy) -> bool {
-    p.status.as_ref().is_some_and(|st| {
-        st.conditions
-            .iter()
-            .any(|c| c.type_ == crate::consts::VERIFICATION_QUEUED_CONDITION && c.status == "True")
-    })
+    !p.spec.suspend
+        && p.status.as_ref().is_some_and(|st| {
+            st.conditions.iter().any(|c| {
+                c.type_ == crate::consts::VERIFICATION_QUEUED_CONDITION && c.status == "True"
+            })
+        })
 }

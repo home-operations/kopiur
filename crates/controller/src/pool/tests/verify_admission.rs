@@ -7,16 +7,30 @@ use chrono::{DateTime, TimeZone, Utc};
 
 // --- #892: the per-repository verify cap and its oldest-due queue ----------
 
-fn cap(n: usize) -> NonZeroUsize {
+pub(super) fn cap(n: usize) -> NonZeroUsize {
     NonZeroUsize::new(n).unwrap()
 }
 
 /// A due slot `minutes` past a fixed epoch, so "older" reads as "smaller".
-fn due(minutes: i64) -> DateTime<Utc> {
+pub(super) fn due(minutes: i64) -> DateTime<Utc> {
     Utc.timestamp_opt(1_700_000_000 + minutes * 60, 0).unwrap()
 }
 
-fn is_admitted(v: &VerifyVerdict) -> bool {
+pub(super) fn req<'a>(
+    pool_key: &'a str,
+    cell_key: &'a str,
+    job_key: &'a str,
+    due: DateTime<Utc>,
+) -> VerifyRequest<'a> {
+    VerifyRequest {
+        pool_key,
+        cell_key,
+        job_key,
+        due,
+    }
+}
+
+pub(super) fn is_admitted(v: &VerifyVerdict) -> bool {
     matches!(v, VerifyVerdict::Admit(_))
 }
 
@@ -27,13 +41,13 @@ fn the_cap_holds_while_n_verifies_are_live() {
     let ledger = VerifyAdmissionLedger::default();
     let now = Instant::now();
     let live = observed(2, 0, &["ns/a", "ns/b"]);
-    let v = ledger.admit(POOL_A, "ns/c", due(0), &live, cap(2), now);
+    let v = ledger.admit(&req(POOL_A, "ns/c", "ns/c", due(0)), &live, cap(2), now);
     assert!(
         matches!(v, VerifyVerdict::Queue { live: 2, ahead: 0 }),
         "{v:?}"
     );
     // A raised cap admits the same cell.
-    let v = ledger.admit(POOL_A, "ns/c", due(0), &live, cap(3), now);
+    let v = ledger.admit(&req(POOL_A, "ns/c", "ns/c", due(0)), &live, cap(3), now);
     assert!(is_admitted(&v), "{v:?}");
 }
 
@@ -44,13 +58,23 @@ fn a_freed_slot_admits_the_next_waiter() {
     let ledger = VerifyAdmissionLedger::default();
     let now = Instant::now();
     let full = observed(1, 0, &["ns/running"]);
-    let v = ledger.admit(POOL_A, "ns/next", due(5), &full, cap(1), now);
+    let v = ledger.admit(
+        &req(POOL_A, "ns/next", "ns/next", due(5)),
+        &full,
+        cap(1),
+        now,
+    );
     assert!(matches!(v, VerifyVerdict::Queue { .. }), "{v:?}");
     // The running Job went terminal: the LIST still SEES it, but it no longer
     // occupies a slot.
     let freed = observed(0, 0, &["ns/running"]);
     let later = now + Duration::from_secs(40);
-    let v = ledger.admit(POOL_A, "ns/next", due(5), &freed, cap(1), later);
+    let v = ledger.admit(
+        &req(POOL_A, "ns/next", "ns/next", due(5)),
+        &freed,
+        cap(1),
+        later,
+    );
     assert!(is_admitted(&v), "{v:?}");
 }
 
@@ -61,29 +85,26 @@ fn a_freed_slot_admits_the_next_waiter() {
 fn concurrent_admissions_against_one_repository_admit_up_to_the_cap() {
     let ledger = VerifyAdmissionLedger::default();
     let now = Instant::now();
-    let VerifyVerdict::Admit(first) = ledger.admit(POOL_A, "ns/a", due(0), &empty(), cap(1), now)
+    let VerifyVerdict::Admit(first) =
+        ledger.admit(&req(POOL_A, "ns/a", "ns/a", due(0)), &empty(), cap(1), now)
     else {
         panic!("the first admission must pass");
     };
-    let second = ledger.admit(POOL_A, "ns/b", due(1), &empty(), cap(1), now);
+    let second = ledger.admit(&req(POOL_A, "ns/b", "ns/b", due(1)), &empty(), cap(1), now);
     assert!(
         matches!(second, VerifyVerdict::Queue { live: 1, .. }),
         "{second:?}"
     );
     // Another repository's verify cap is its own.
     assert!(is_admitted(&ledger.admit(
-        POOL_B,
-        "ns/c",
-        due(2),
+        &req(POOL_B, "ns/c", "ns/c", due(2)),
         &empty(),
         cap(1),
         now
     )));
     drop(first);
     assert!(is_admitted(&ledger.admit(
-        POOL_A,
-        "ns/b",
-        due(1),
+        &req(POOL_A, "ns/b", "ns/b", due(1)),
         &empty(),
         cap(1),
         now
@@ -97,11 +118,9 @@ fn concurrent_admissions_against_one_repository_admit_up_to_the_cap() {
 fn a_reservation_never_queues_its_own_job() {
     let ledger = VerifyAdmissionLedger::default();
     let now = Instant::now();
-    let _first = ledger.admit(POOL_A, "ns/a", due(0), &empty(), cap(1), now);
+    let _first = ledger.admit(&req(POOL_A, "ns/a", "ns/a", due(0)), &empty(), cap(1), now);
     assert!(is_admitted(&ledger.admit(
-        POOL_A,
-        "ns/a",
-        due(0),
+        &req(POOL_A, "ns/a", "ns/a", due(0)),
         &empty(),
         cap(1),
         now
@@ -117,8 +136,8 @@ fn a_free_slot_goes_to_the_oldest_due_waiter() {
     let t0 = Instant::now();
     let full = observed(1, 0, &["ns/running"]);
     // Both cells are due while the pool is full; both register.
-    let old = ledger.admit(POOL_A, "ns/old", due(0), &full, cap(1), t0);
-    let new = ledger.admit(POOL_A, "ns/new", due(10), &full, cap(1), t0);
+    let old = ledger.admit(&req(POOL_A, "ns/old", "ns/old", due(0)), &full, cap(1), t0);
+    let new = ledger.admit(&req(POOL_A, "ns/new", "ns/new", due(10)), &full, cap(1), t0);
     assert!(
         matches!(old, VerifyVerdict::Queue { ahead: 0, .. }),
         "{old:?}"
@@ -132,23 +151,39 @@ fn a_free_slot_goes_to_the_oldest_due_waiter() {
     // the slot from the older one.
     let freed = observed(0, 0, &["ns/running"]);
     let t1 = t0 + Duration::from_secs(35);
-    let v = ledger.admit(POOL_A, "ns/new", due(10), &freed, cap(1), t1);
+    let v = ledger.admit(
+        &req(POOL_A, "ns/new", "ns/new", due(10)),
+        &freed,
+        cap(1),
+        t1,
+    );
     assert!(
         matches!(v, VerifyVerdict::Queue { live: 0, ahead: 1 }),
         "{v:?}"
     );
     let t2 = t1 + Duration::from_secs(10);
-    let VerifyVerdict::Admit(guard) = ledger.admit(POOL_A, "ns/old", due(0), &freed, cap(1), t2)
+    let VerifyVerdict::Admit(guard) =
+        ledger.admit(&req(POOL_A, "ns/old", "ns/old", due(0)), &freed, cap(1), t2)
     else {
         panic!("the oldest waiter takes the free slot");
     };
     // While the old cell's reservation stands, the pool is full again.
-    let v = ledger.admit(POOL_A, "ns/new", due(10), &freed, cap(1), t2);
+    let v = ledger.admit(
+        &req(POOL_A, "ns/new", "ns/new", due(10)),
+        &freed,
+        cap(1),
+        t2,
+    );
     assert!(matches!(v, VerifyVerdict::Queue { live: 1, .. }), "{v:?}");
     // Its Job appears (live, seen): the reservation is spent, the count holds.
     drop(guard);
     let running_old = observed(1, 0, &["ns/running", "ns/old"]);
-    let v = ledger.admit(POOL_A, "ns/new", due(10), &running_old, cap(1), t2);
+    let v = ledger.admit(
+        &req(POOL_A, "ns/new", "ns/new", due(10)),
+        &running_old,
+        cap(1),
+        t2,
+    );
     assert!(
         matches!(v, VerifyVerdict::Queue { live: 1, ahead: 0 }),
         "{v:?}"
@@ -163,23 +198,23 @@ fn free_slots_go_to_the_oldest_waiters_in_order() {
     let t0 = Instant::now();
     let full = observed(2, 0, &["ns/r1", "ns/r2"]);
     for (key, minutes) in [("ns/w1", 1), ("ns/w2", 2), ("ns/w3", 3)] {
-        let v = ledger.admit(POOL_A, key, due(minutes), &full, cap(2), t0);
+        let v = ledger.admit(&req(POOL_A, key, key, due(minutes)), &full, cap(2), t0);
         assert!(matches!(v, VerifyVerdict::Queue { .. }), "{key}: {v:?}");
     }
     let freed = observed(0, 0, &["ns/r1", "ns/r2"]);
-    let v = ledger.admit(POOL_A, "ns/w3", due(3), &freed, cap(2), t0);
+    let v = ledger.admit(&req(POOL_A, "ns/w3", "ns/w3", due(3)), &freed, cap(2), t0);
     assert!(
         matches!(v, VerifyVerdict::Queue { live: 0, ahead: 2 }),
         "the newest waiter queues behind the two older ones: {v:?}"
     );
-    let g2 = ledger.admit(POOL_A, "ns/w2", due(2), &freed, cap(2), t0);
+    let g2 = ledger.admit(&req(POOL_A, "ns/w2", "ns/w2", due(2)), &freed, cap(2), t0);
     assert!(
         is_admitted(&g2),
         "w2 has one older waiter and two free slots"
     );
-    let g1 = ledger.admit(POOL_A, "ns/w1", due(1), &freed, cap(2), t0);
+    let g1 = ledger.admit(&req(POOL_A, "ns/w1", "ns/w1", due(1)), &freed, cap(2), t0);
     assert!(is_admitted(&g1), "w1 is the oldest");
-    let v = ledger.admit(POOL_A, "ns/w3", due(3), &freed, cap(2), t0);
+    let v = ledger.admit(&req(POOL_A, "ns/w3", "ns/w3", due(3)), &freed, cap(2), t0);
     assert!(
         matches!(v, VerifyVerdict::Queue { live: 2, ahead: 0 }),
         "{v:?}"
@@ -194,17 +229,32 @@ fn a_waiter_that_stops_polling_expires() {
     let ledger = VerifyAdmissionLedger::default();
     let t0 = Instant::now();
     let full = observed(1, 0, &["ns/running"]);
-    let _ = ledger.admit(POOL_A, "ns/gone", due(0), &full, cap(1), t0);
+    let _ = ledger.admit(
+        &req(POOL_A, "ns/gone", "ns/gone", due(0)),
+        &full,
+        cap(1),
+        t0,
+    );
     let freed = observed(0, 0, &["ns/running"]);
 
     // Inside the TTL the stale waiter still ranks ahead.
     let inside = t0 + VERIFY_WAITER_TTL - Duration::from_secs(1);
-    let v = ledger.admit(POOL_A, "ns/live", due(5), &freed, cap(1), inside);
+    let v = ledger.admit(
+        &req(POOL_A, "ns/live", "ns/live", due(5)),
+        &freed,
+        cap(1),
+        inside,
+    );
     assert!(matches!(v, VerifyVerdict::Queue { ahead: 1, .. }), "{v:?}");
 
     // Past it, the stale waiter is forgotten.
     let past = t0 + VERIFY_WAITER_TTL + Duration::from_secs(1);
-    let v = ledger.admit(POOL_A, "ns/live", due(5), &freed, cap(1), past);
+    let v = ledger.admit(
+        &req(POOL_A, "ns/live", "ns/live", due(5)),
+        &freed,
+        cap(1),
+        past,
+    );
     assert!(is_admitted(&v), "{v:?}");
 }
 
@@ -226,12 +276,12 @@ fn equal_due_slots_rank_deterministically() {
     let ledger = VerifyAdmissionLedger::default();
     let t0 = Instant::now();
     let full = observed(1, 0, &["ns/running"]);
-    let _ = ledger.admit(POOL_A, "ns/a", due(0), &full, cap(1), t0);
-    let _ = ledger.admit(POOL_A, "ns/b", due(0), &full, cap(1), t0);
+    let _ = ledger.admit(&req(POOL_A, "ns/a", "ns/a", due(0)), &full, cap(1), t0);
+    let _ = ledger.admit(&req(POOL_A, "ns/b", "ns/b", due(0)), &full, cap(1), t0);
     let freed = observed(0, 0, &["ns/running"]);
-    let b = ledger.admit(POOL_A, "ns/b", due(0), &freed, cap(1), t0);
+    let b = ledger.admit(&req(POOL_A, "ns/b", "ns/b", due(0)), &freed, cap(1), t0);
     assert!(matches!(b, VerifyVerdict::Queue { ahead: 1, .. }), "{b:?}");
-    let a = ledger.admit(POOL_A, "ns/a", due(0), &freed, cap(1), t0);
+    let a = ledger.admit(&req(POOL_A, "ns/a", "ns/a", due(0)), &freed, cap(1), t0);
     assert!(is_admitted(&a), "{a:?}");
 }
 
@@ -241,15 +291,14 @@ fn equal_due_slots_rank_deterministically() {
 fn verify_admission_sweeps_reservations_the_list_can_see() {
     let ledger = VerifyAdmissionLedger::default();
     let t0 = Instant::now();
-    let VerifyVerdict::Admit(guard) = ledger.admit(POOL_A, "ns/a", due(0), &empty(), cap(2), t0)
+    let VerifyVerdict::Admit(guard) =
+        ledger.admit(&req(POOL_A, "ns/a", "ns/a", due(0)), &empty(), cap(2), t0)
     else {
         panic!("first admits");
     };
     std::mem::forget(guard); // a guard somehow held past the Job's creation
     let v = ledger.admit(
-        POOL_A,
-        "ns/b",
-        due(1),
+        &req(POOL_A, "ns/b", "ns/b", due(1)),
         &observed(1, 0, &["ns/a"]),
         cap(2),
         t0,
@@ -283,9 +332,9 @@ fn finished(mut j: Job) -> Job {
 }
 
 /// Verify Jobs of one repository are counted across namespaces and the
-/// operator namespace (Central) alike; another repository's are not, a
-/// terminal Job occupies no slot, and an unlabelled (pre-upgrade) Job is
-/// invisible.
+/// operator namespace (Central) alike, deep ones included; another
+/// repository's count only globally; a terminal Job occupies no slot but is
+/// `seen`; an unlabelled (pre-upgrade) Job is invisible.
 #[test]
 fn the_verify_pool_counts_live_labelled_jobs_of_one_repository() {
     let jobs = vec![
@@ -296,17 +345,16 @@ fn the_verify_pool_counts_live_labelled_jobs_of_one_repository() {
         verify_job("p5-vfy-q-1", "apps", Some(POOL_B)),
         verify_job("legacy-vfy-q-1", "apps", None),
     ];
-    let observed = observe_verify_pool(&jobs, POOL_A);
+    let observed = observe_labelled(&jobs, VERIFY_POOL_LABEL, POOL_A);
     assert_eq!(observed.repo_live, 3, "{observed:?}");
+    assert_eq!(observed.global_live, 4, "{observed:?}");
     assert!(
         observed.seen.contains("apps/p4-vfy-q-1"),
         "terminal is seen"
     );
-    assert!(
-        !observed.seen.contains("apps/p5-vfy-q-1"),
-        "other repository"
-    );
     assert!(!observed.seen.contains("apps/legacy-vfy-q-1"), "unlabelled");
+    // The mover-pool label is a different pool: these Jobs are not in it.
+    assert_eq!(observe_pool(&jobs, POOL_A), ObservedPool::default());
 }
 
 // --- the composed verify gate (one quorum LIST, then the ledger) ---------
@@ -353,7 +401,7 @@ fn job_list_client(
 async fn the_uncapped_verify_gate_makes_no_api_call() {
     let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let ctx = Context::test_context(job_list_client(Vec::new(), log.clone()));
-    let v = admit_verify(&ctx, POOL_A, "ns/a", due(0), None)
+    let v = admit_verify(&ctx, &req(POOL_A, "ns/a", "ns/a", due(0)), None)
         .await
         .expect("uncapped admits");
     assert!(matches!(v, VerifyAdmission::Uncapped), "{v:?}");
@@ -371,9 +419,13 @@ async fn the_capped_verify_gate_lists_by_pool_value_and_queues_when_full() {
         verify_job("p2-abc-vfy-d-1", "kopiur-system", Some(POOL_A)),
     ];
     let ctx = Context::test_context(job_list_client(live, log.clone()));
-    let v = admit_verify(&ctx, POOL_A, "media/p3-vfy-q-1", due(0), Some(cap(2)))
-        .await
-        .expect("gate runs");
+    let v = admit_verify(
+        &ctx,
+        &req(POOL_A, "media/p3-vfy-q-1", "media/p3-vfy-q-1", due(0)),
+        Some(cap(2)),
+    )
+    .await
+    .expect("gate runs");
     assert!(
         matches!(
             v,
@@ -403,8 +455,12 @@ async fn the_capped_verify_gate_lists_by_pool_value_and_queues_when_full() {
     );
 
     // A third slot admits, and the reservation is held until the guard drops.
-    let v = admit_verify(&ctx, POOL_A, "media/p3-vfy-q-1", due(0), Some(cap(3)))
-        .await
-        .expect("gate runs");
+    let v = admit_verify(
+        &ctx,
+        &req(POOL_A, "media/p3-vfy-q-1", "media/p3-vfy-q-1", due(0)),
+        Some(cap(3)),
+    )
+    .await
+    .expect("gate runs");
     assert!(matches!(v, VerifyAdmission::Admitted(_)), "{v:?}");
 }

@@ -1,19 +1,78 @@
-//! The `VerificationQueued` policy condition (#892): written after the verify
-//! grid runs, only when a policy starts or stops waiting for a verify slot
-//! under its repository's `spec.concurrency.maxConcurrentVerifyJobs`.
+//! The `VerificationQueued` policy condition (#892): whether a due verify of
+//! this policy waits behind its repository's
+//! `spec.concurrency.maxConcurrentVerifyJobs`, written only on a transition.
 
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
 
 use super::reconcile::PolicyPass;
-use super::verify_schedule::VerifyQueuedOn;
 use crate::consts::{
-    VERIFICATION_QUEUED_CONDITION, VERIFY_SLOT_ACQUIRED_REASON, WAITING_FOR_VERIFY_SLOT_REASON,
+    NOT_WAITING_FOR_VERIFY_SLOT_REASON, VERIFICATION_QUEUED_CONDITION, VERIFY_SLOT_ACQUIRED_REASON,
+    WAITING_FOR_VERIFY_SLOT_REASON,
 };
 use crate::error::Result;
 use crate::io;
+use crate::verification::VerifyCellOutcome;
 
 /// The Event `action` for entering the verify queue.
 const WAIT_FOR_VERIFY_SLOT_ACTION: &str = "WaitForVerifySlot";
+
+/// Where a policy's first queued verify cell is waiting: the repository, as a
+/// pool message names it, and the counts it was refused at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct VerifyQueuedOn {
+    /// `Repository` or `ClusterRepository`.
+    pub(super) repo_kind: &'static str,
+    /// [`crate::pool::repo_display`] of the repository.
+    pub(super) repo: String,
+    /// Effective live verify Jobs on it.
+    pub(super) live: usize,
+    /// Its verify cap.
+    pub(super) cap: std::num::NonZeroUsize,
+}
+
+/// One pass's verify-queue state for the whole policy, folded over its cells.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) enum VerifyQueueState {
+    /// A cell waits for a verify slot (the first such cell).
+    Queued(VerifyQueuedOn),
+    /// No cell waits, and a cell was admitted (its Job created) this pass.
+    Acquired,
+    /// No cell waits and none was admitted: not due, held by the policy's own
+    /// sequencing, running, unconfigured — or the pass never ran the verify
+    /// grid at all (a suspended or fully parked policy).
+    #[default]
+    NotWaiting,
+}
+
+impl VerifyQueueState {
+    /// Fold one cell's outcome in: a waiting cell wins (the first one is
+    /// named), then an admitted one. Exhaustive over [`VerifyCellOutcome`], so
+    /// a new outcome must decide here what it means for the queue.
+    pub(super) fn observe(
+        self,
+        outcome: VerifyCellOutcome,
+        rref: &kopiur_api::common::RepositoryRef,
+    ) -> Self {
+        match (self, outcome) {
+            (queued @ Self::Queued(_), _) => queued,
+            (_, VerifyCellOutcome::Queued { live, cap }) => Self::Queued(VerifyQueuedOn {
+                repo_kind: rref.kind.kind_str(),
+                repo: crate::pool::repo_display(rref),
+                live,
+                cap,
+            }),
+            (_, VerifyCellOutcome::Spawned) => Self::Acquired,
+            (
+                state,
+                VerifyCellOutcome::Unconfigured
+                | VerifyCellOutcome::NotDue
+                | VerifyCellOutcome::Held
+                | VerifyCellOutcome::Running
+                | VerifyCellOutcome::Finished,
+            ) => state,
+        }
+    }
+}
 
 /// **Pure.** The user-facing message while a verify waits: which repository,
 /// how full its verify cap is, and that it needs no action. Counts are safe in
@@ -32,48 +91,67 @@ pub(super) fn verification_queued_message(on: &VerifyQueuedOn) -> String {
     )
 }
 
-/// The static message for the heal: nothing of this policy waits any more.
-pub(super) const VERIFY_SLOT_ACQUIRED_MESSAGE: &str =
-    "no verification of this policy is waiting for a verify slot";
-
 /// **Pure.** The FULL conditions array with `VerificationQueued` upserted, or
 /// `None` when nothing transitions:
 ///
-/// - queued, and the condition is not already `True` → `True` /
+/// - `Queued`, and the condition is not already `True` → `True` /
 ///   `WaitingForVerifySlot`;
-/// - not queued, and the condition is `True` → `False` / `VerifySlotAcquired`;
+/// - `Acquired` while `True` → `False` / `VerifySlotAcquired`;
+/// - `NotWaiting` while `True` → `False` / `NotWaitingForVerifySlot` (it
+///   stopped waiting without a verify starting, so claiming a slot would lie);
 /// - otherwise `None`. A policy that has never queued never grows the
-///   condition, and a steady queued (or steady healed) policy writes nothing,
-///   so a busy queue does not rewrite the status every 30–60s.
+///   condition, and a steady state writes nothing, so a busy queue does not
+///   rewrite the status every 30–60s.
 ///
 /// The whole array, not one element: a status merge patch replaces arrays.
 pub(super) fn verification_queued_conditions(
     existing: &[Condition],
-    queued: Option<&VerifyQueuedOn>,
+    state: &VerifyQueueState,
     generation: Option<i64>,
 ) -> Option<Vec<Condition>> {
     let is_true = existing
         .iter()
         .any(|c| c.type_ == VERIFICATION_QUEUED_CONDITION && c.status == "True");
-    match (queued, is_true) {
-        (Some(on), false) => Some(io::upsert_condition(
-            existing,
-            VERIFICATION_QUEUED_CONDITION,
+    let (status, reason, message) = match (state, is_true) {
+        (VerifyQueueState::Queued(on), false) => (
             true,
             WAITING_FOR_VERIFY_SLOT_REASON,
-            &verification_queued_message(on),
-            generation,
-        )),
-        (None, true) => Some(io::upsert_condition(
-            existing,
-            VERIFICATION_QUEUED_CONDITION,
+            verification_queued_message(on),
+        ),
+        (VerifyQueueState::Acquired, true) => (
             false,
             VERIFY_SLOT_ACQUIRED_REASON,
-            VERIFY_SLOT_ACQUIRED_MESSAGE,
-            generation,
-        )),
-        (Some(_), true) | (None, false) => None,
-    }
+            "a verification of this policy started; none is waiting for a verify slot".into(),
+        ),
+        (VerifyQueueState::NotWaiting, true) => (
+            false,
+            NOT_WAITING_FOR_VERIFY_SLOT_REASON,
+            "no verification of this policy is waiting for a verify slot".into(),
+        ),
+        (VerifyQueueState::Queued(_), true)
+        | (VerifyQueueState::Acquired | VerifyQueueState::NotWaiting, false) => return None,
+    };
+    Some(io::upsert_condition(
+        existing,
+        VERIFICATION_QUEUED_CONDITION,
+        status,
+        reason,
+        &message,
+        generation,
+    ))
+}
+
+/// **Pure.** For the parked paths that skip the verify grid (a suspended
+/// policy, a policy whose every repository is held): fold the neutral heal
+/// into the conditions they are about to write, so a standing
+/// `VerificationQueued=True` does not go on claiming a verify "starts on its
+/// own" while nothing will run. Unchanged when the condition is not `True`.
+pub(super) fn heal_parked_verification_queue(
+    conditions: Vec<Condition>,
+    generation: Option<i64>,
+) -> Vec<Condition> {
+    verification_queued_conditions(&conditions, &VerifyQueueState::NotWaiting, generation)
+        .unwrap_or(conditions)
 }
 
 /// Write `VerificationQueued` on a transition, with one `Normal` Event on
@@ -87,13 +165,13 @@ pub(super) fn verification_queued_conditions(
 /// `observedGeneration` stays the generation this pass observed.
 pub(super) async fn record_verification_queued(
     pass: &PolicyPass<'_>,
-    queued: Option<&VerifyQueuedOn>,
+    state: &VerifyQueueState,
 ) -> Result<()> {
-    if verification_queued_conditions(&pass.existing, queued, pass.generation).is_none() {
+    if verification_queued_conditions(&pass.existing, state, pass.generation).is_none() {
         return Ok(());
     }
     let live = io::live_conditions(&pass.api, &pass.name, pass.config).await;
-    let Some(conditions) = verification_queued_conditions(&live, queued, pass.generation) else {
+    let Some(conditions) = verification_queued_conditions(&live, state, pass.generation) else {
         return Ok(());
     };
     io::patch_status(
@@ -102,14 +180,13 @@ pub(super) async fn record_verification_queued(
         serde_json::json!({ "conditions": conditions }),
     )
     .await?;
-    if let Some(on) = queued {
-        let message = verification_queued_message(on);
+    if let VerifyQueueState::Queued(on) = state {
         io::publish_normal_event(
             pass.ctx,
             pass.config,
             WAITING_FOR_VERIFY_SLOT_REASON,
             WAIT_FOR_VERIFY_SLOT_ACTION,
-            &message,
+            &verification_queued_message(on),
         )
         .await;
         tracing::info!(

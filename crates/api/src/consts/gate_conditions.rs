@@ -219,8 +219,9 @@ pub const SLOT_ACQUIRED_REASON: &str = "SlotAcquired";
 /// verifications is queued behind its repository's verify cap
 /// (`spec.concurrency.maxConcurrentVerifyJobs`, issue #892). `True` with
 /// [`WAITING_FOR_VERIFY_SLOT_REASON`] while a due verify waits; healed to
-/// `False` with [`VERIFY_SLOT_ACQUIRED_REASON`] once nothing waits. A policy
-/// that has never been held never grows the condition.
+/// `False` once nothing waits, with [`VERIFY_SLOT_ACQUIRED_REASON`] when a
+/// verify was admitted or [`NOT_WAITING_FOR_VERIFY_SLOT_REASON`] otherwise. A
+/// policy that has never been held never grows the condition.
 ///
 /// **A separate condition, not a reason on `Verified`.** `Verified` is written
 /// by the verify mover when its run finishes, and the controller writing the
@@ -234,9 +235,15 @@ pub const VERIFICATION_QUEUED_CONDITION: &str = "VerificationQueued";
 /// `reason` for [`VERIFICATION_QUEUED_CONDITION`] = `True`: a due verify is
 /// waiting for a free slot under the repository's verify cap.
 pub const WAITING_FOR_VERIFY_SLOT_REASON: &str = "WaitingForVerifySlot";
-/// `reason` for [`VERIFICATION_QUEUED_CONDITION`] = `False`: no verify of this
-/// policy is waiting for a slot any more.
+/// `reason` for [`VERIFICATION_QUEUED_CONDITION`] = `False` when the policy
+/// stopped waiting because a verify of it was admitted (its Job was created).
 pub const VERIFY_SLOT_ACQUIRED_REASON: &str = "VerifySlotAcquired";
+/// `reason` for [`VERIFICATION_QUEUED_CONDITION`] = `False` when the policy
+/// stopped waiting for any OTHER reason: its verification was removed or is no
+/// longer due, the policy is suspended, or none of its repositories is ready.
+/// Deliberately distinct from [`VERIFY_SLOT_ACQUIRED_REASON`], which would
+/// claim a verify started when none did.
+pub const NOT_WAITING_FOR_VERIFY_SLOT_REASON: &str = "NotWaitingForVerifySlot";
 
 /// `SnapshotSchedule` condition recording that `concurrencyPolicy: Replace` is
 /// holding a due slot because the run it would replace is itself parked behind

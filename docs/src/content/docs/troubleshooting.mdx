@@ -161,7 +161,7 @@ $ kubectl get snapshotpolicy <name> -n <ns> \
 a due verification is waiting for a free verify slot on Repository billing/nas: 4/4 verify Jobs running (spec.concurrency.maxConcurrentVerifyJobs). ...
 ```
 
-The counts in the message are from the moment the policy started waiting; the condition is rewritten only when the policy starts or stops waiting. It heals to `False` with reason `VerifySlotAcquired` once nothing of the policy waits. The cap exists because every `kopia snapshot verify` lists the whole repository first, so a burst of simultaneous verifies on a slow backend can slow every one of them to a crawl. To see the verifies holding the slots:
+The counts in the message are from the moment the policy started waiting; the condition is rewritten only when the policy starts or stops waiting. It heals to `False` once nothing of the policy waits: reason `VerifySlotAcquired` when a verify was admitted, `NotWaitingForVerifySlot` when it stopped waiting without one (verification removed or no longer due, the policy suspended, or no repository ready). A suspended policy is never counted as waiting. Each queued verify re-checks every 30–60 seconds, and each re-check is one label-selected Job LIST. The cap exists because every `kopia snapshot verify` lists the whole repository first, so a burst of simultaneous verifies on a slow backend can slow every one of them to a crawl. To see the verifies holding the slots:
 
 ```console
 $ kubectl get jobs -A \

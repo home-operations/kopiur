@@ -40,18 +40,19 @@ mod verify_gate;
 
 pub use ledger::{
     AdmissionGuard, AdmissionLedger, DeleteAdmissionLedger, DeleteCaps, DeleteVerdict,
-    LedgerVerdict, VERIFY_WAITER_TTL, VerifyAdmissionLedger, VerifyVerdict,
+    LedgerVerdict, VERIFY_WAITER_TTL, VerifyAdmissionLedger, VerifyRequest, VerifyVerdict,
 };
 pub use membership::{MoverJobKind, counts_toward_repo_pool, repo_pool_label};
 pub use observe::{
-    ObservedPool, count_pool, job_key, job_occupies_slot, observe_live_pool, observe_pool,
+    ObservedPool, count_pool, job_key, job_occupies_slot, observe_labelled, observe_live_pool,
+    observe_pool,
 };
 pub use park::{
     POOL_WAIT_REQUEUE, admit_or_park, pool_wait_requeue, repo_display, reserve_slot,
     slot_acquired_message, slot_gate_is_false, waiting_for_slot_message,
 };
 pub use verdict::{PoolCaps, PoolClass, PoolVerdict, pool_verdict};
-pub use verify_gate::{VerifyAdmission, admit_verify, observe_verify_pool};
+pub use verify_gate::{VerifyAdmission, admit_verify};
 
 #[cfg(test)]
 mod tests;

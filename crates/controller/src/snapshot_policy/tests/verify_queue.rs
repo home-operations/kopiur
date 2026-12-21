@@ -4,12 +4,18 @@
 use super::*;
 
 use super::super::verify_queue::{
-    VERIFY_SLOT_ACQUIRED_MESSAGE, verification_queued_conditions, verification_queued_message,
+    VerifyQueueState, VerifyQueuedOn, heal_parked_verification_queue,
+    verification_queued_conditions, verification_queued_message,
 };
 use crate::consts::{
-    VERIFICATION_QUEUED_CONDITION, VERIFY_SLOT_ACQUIRED_REASON, WAITING_FOR_VERIFY_SLOT_REASON,
+    NOT_WAITING_FOR_VERIFY_SLOT_REASON, VERIFICATION_QUEUED_CONDITION, VERIFY_SLOT_ACQUIRED_REASON,
+    WAITING_FOR_VERIFY_SLOT_REASON,
 };
 use crate::verification::VerifyCellOutcome;
+
+fn queued() -> VerifyQueueState {
+    VerifyQueueState::Queued(on())
+}
 
 fn on() -> VerifyQueuedOn {
     VerifyQueuedOn {
@@ -37,7 +43,7 @@ fn ready() -> Vec<k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition> {
 #[test]
 fn a_policy_that_never_queues_never_grows_the_condition() {
     assert_eq!(
-        verification_queued_conditions(&ready(), None, Some(1)),
+        verification_queued_conditions(&ready(), &VerifyQueueState::NotWaiting, Some(1)),
         None
     );
 }
@@ -46,7 +52,7 @@ fn a_policy_that_never_queues_never_grows_the_condition() {
 /// other conditions; staying queued writes nothing.
 #[test]
 fn entering_the_queue_sets_true_once() {
-    let set = verification_queued_conditions(&ready(), Some(&on()), Some(1))
+    let set = verification_queued_conditions(&ready(), &queued(), Some(1))
         .expect("entering the queue is a transition");
     assert_eq!(
         queued_cond(&set),
@@ -57,7 +63,7 @@ fn entering_the_queue_sets_true_once() {
         "Ready preserved: {set:?}"
     );
     assert_eq!(
-        verification_queued_conditions(&set, Some(&on()), Some(1)),
+        verification_queued_conditions(&set, &queued(), Some(1)),
         None,
         "a steady queue rewrites nothing"
     );
@@ -67,8 +73,9 @@ fn entering_the_queue_sets_true_once() {
 /// a healed policy then writes nothing until it queues again.
 #[test]
 fn leaving_the_queue_heals_to_false() {
-    let set = verification_queued_conditions(&ready(), Some(&on()), Some(1)).unwrap();
-    let healed = verification_queued_conditions(&set, None, Some(1)).expect("heal");
+    let set = verification_queued_conditions(&ready(), &queued(), Some(1)).unwrap();
+    let healed =
+        verification_queued_conditions(&set, &VerifyQueueState::Acquired, Some(1)).expect("heal");
     assert_eq!(
         queued_cond(&healed),
         Some(("False".into(), VERIFY_SLOT_ACQUIRED_REASON.into()))
@@ -78,10 +85,13 @@ fn leaving_the_queue_heals_to_false() {
         .find(|c| c.type_ == VERIFICATION_QUEUED_CONDITION)
         .unwrap()
         .message;
-    assert_eq!(msg, VERIFY_SLOT_ACQUIRED_MESSAGE);
-    assert_eq!(verification_queued_conditions(&healed, None, Some(1)), None);
+    assert!(msg.contains("verify slot"), "{msg}");
+    assert_eq!(
+        verification_queued_conditions(&healed, &VerifyQueueState::Acquired, Some(1)),
+        None
+    );
     // Queueing again flips it back.
-    let again = verification_queued_conditions(&healed, Some(&on()), Some(1)).unwrap();
+    let again = verification_queued_conditions(&healed, &queued(), Some(1)).unwrap();
     assert_eq!(queued_cond(&again).unwrap().0, "True");
 }
 
@@ -102,9 +112,11 @@ fn the_queued_message_says_what_why_and_fix() {
     }
 }
 
-/// The roll-up keeps the FIRST queued cell and ignores every other outcome.
+/// The roll-up: no cell waiting and none admitted is `NotWaiting`; a cell
+/// admitted this pass (and none waiting) is `Acquired`; any waiting cell makes
+/// the pass `Queued`, naming the FIRST one, whatever else happened.
 #[test]
-fn the_queue_roll_up_keeps_the_first_queued_cell() {
+fn the_queue_roll_up_classifies_every_outcome() {
     let cap = std::num::NonZeroUsize::new(2).unwrap();
     let nas = RepositoryRef {
         kind: kopiur_api::common::RepositoryKind::Repository,
@@ -115,32 +127,107 @@ fn the_queue_roll_up_keeps_the_first_queued_cell() {
         name: "offsite".into(),
         ..nas.clone()
     };
-    let mut queued = None;
-    for outcome in [
+    let idle = [
         VerifyCellOutcome::Unconfigured,
         VerifyCellOutcome::NotDue,
         VerifyCellOutcome::Held,
         VerifyCellOutcome::Running,
         VerifyCellOutcome::Finished,
-        VerifyCellOutcome::Spawned,
-    ] {
-        note_queued(&mut queued, outcome, &nas);
-    }
-    assert_eq!(queued, None);
-    note_queued(
-        &mut queued,
-        VerifyCellOutcome::Queued { live: 2, cap },
-        &nas,
+    ];
+    let state = idle
+        .iter()
+        .fold(VerifyQueueState::default(), |s, o| s.observe(*o, &nas));
+    assert_eq!(state, VerifyQueueState::NotWaiting);
+
+    let state = state.observe(VerifyCellOutcome::Spawned, &nas);
+    assert_eq!(state, VerifyQueueState::Acquired);
+    let state = idle.iter().fold(state, |s, o| s.observe(*o, &nas));
+    assert_eq!(
+        state,
+        VerifyQueueState::Acquired,
+        "idle cells keep Acquired"
     );
-    note_queued(
-        &mut queued,
-        VerifyCellOutcome::Queued { live: 9, cap },
-        &offsite,
-    );
-    let got = queued.expect("queued");
+
+    let state = state
+        .observe(VerifyCellOutcome::Queued { live: 2, cap }, &nas)
+        .observe(VerifyCellOutcome::Queued { live: 9, cap }, &offsite)
+        .observe(VerifyCellOutcome::Spawned, &offsite);
+    let VerifyQueueState::Queued(got) = state else {
+        panic!("a waiting cell makes the pass Queued: {state:?}");
+    };
     assert_eq!(got.repo, "backups/nas");
     assert_eq!(got.repo_kind, "Repository");
     assert_eq!(got.live, 2);
+}
+
+/// A policy that stops waiting for any reason OTHER than being admitted
+/// (verification removed, the slot no longer due, the policy suspended or
+/// parked) heals with the neutral reason, never `VerifySlotAcquired`.
+#[test]
+fn leaving_the_queue_without_a_slot_heals_with_the_neutral_reason() {
+    let set = verification_queued_conditions(&ready(), &queued(), Some(1)).unwrap();
+    let healed =
+        verification_queued_conditions(&set, &VerifyQueueState::NotWaiting, Some(1)).unwrap();
+    assert_eq!(
+        queued_cond(&healed),
+        Some(("False".into(), NOT_WAITING_FOR_VERIFY_SLOT_REASON.into()))
+    );
+}
+
+/// The parked paths (suspended policy, every repository held) skip the verify
+/// grid, so they fold the neutral heal into their own condition write.
+#[test]
+fn a_parked_policy_heals_a_standing_queue_and_leaves_others_alone() {
+    let set = verification_queued_conditions(&ready(), &queued(), Some(1)).unwrap();
+    let healed = heal_parked_verification_queue(set, Some(1));
+    assert_eq!(
+        queued_cond(&healed),
+        Some(("False".into(), NOT_WAITING_FOR_VERIFY_SLOT_REASON.into()))
+    );
+    // Never grows the condition on a policy that never queued.
+    let never = ready();
+    assert_eq!(
+        heal_parked_verification_queue(never.clone(), Some(1)),
+        never
+    );
+}
+
+/// The suspend path end to end against the mock apiserver: a suspended
+/// policy that was queued gets ONE status write carrying the neutral heal.
+#[tokio::test]
+async fn a_suspended_policy_heals_its_verification_queue() {
+    let queued_conds = verification_queued_conditions(&ready(), &queued(), Some(1)).unwrap();
+    let mut policy = policy_with(queued_conds);
+    policy.spec.suspend = true;
+    let seen: Seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let client = echo_client(seen.clone(), serde_json::to_value(&policy).unwrap());
+    let ctx = crate::context::Context::test_context(client.clone());
+    let pass = crate::snapshot_policy::reconcile::PolicyPass::new(
+        &ctx,
+        &policy,
+        kube::Api::namespaced(client, "ns"),
+        "ns".into(),
+        "pg".into(),
+    );
+    super::super::readiness::park_suspended(&pass)
+        .await
+        .expect("park");
+    let log = seen.lock().unwrap().clone();
+    let patches: Vec<&serde_json::Value> = log
+        .iter()
+        .filter(|(m, p, _)| m == "PATCH" && p.ends_with("/status"))
+        .map(|(_, _, b)| b)
+        .collect();
+    assert_eq!(patches.len(), 1, "{log:?}");
+    let conds = patches[0]["status"]["conditions"].as_array().unwrap();
+    assert!(
+        conds
+            .iter()
+            .any(|c| c["type"] == VERIFICATION_QUEUED_CONDITION
+                && c["status"] == "False"
+                && c["reason"] == NOT_WAITING_FOR_VERIFY_SLOT_REASON),
+        "{conds:?}"
+    );
 }
 
 // --- the IO half: one transition-gated write on the LIVE array ------------
@@ -198,16 +285,16 @@ fn policy_with(
 
 async fn record(
     policy: &SnapshotPolicy,
-    queued: Option<&VerifyQueuedOn>,
+    state: &VerifyQueueState,
 ) -> Vec<(String, String, serde_json::Value)> {
-    record_against(policy, policy, queued).await
+    record_against(policy, policy, state).await
 }
 
 /// `policy` is the pass's (reconcile-start) copy, `live` what a re-read sees.
 async fn record_against(
     policy: &SnapshotPolicy,
     live: &SnapshotPolicy,
-    queued: Option<&VerifyQueuedOn>,
+    state: &VerifyQueueState,
 ) -> Vec<(String, String, serde_json::Value)> {
     let seen: Seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let client = echo_client(seen.clone(), serde_json::to_value(live).unwrap());
@@ -219,7 +306,7 @@ async fn record_against(
         "ns".into(),
         "pg".into(),
     );
-    super::super::verify_queue::record_verification_queued(&pass, queued)
+    super::super::verify_queue::record_verification_queued(&pass, state)
         .await
         .expect("record");
     seen.lock().unwrap().clone()
@@ -227,7 +314,7 @@ async fn record_against(
 
 #[tokio::test]
 async fn entering_the_queue_patches_once_and_announces_once() {
-    let log = record(&policy_with(ready()), Some(&on())).await;
+    let log = record(&policy_with(ready()), &queued()).await;
     let patches: Vec<&serde_json::Value> = log
         .iter()
         .filter(|(m, p, _)| m == "PATCH" && p.ends_with("/snapshotpolicies/pg/status"))
@@ -255,15 +342,19 @@ async fn entering_the_queue_patches_once_and_announces_once() {
 
 #[tokio::test]
 async fn a_steady_queue_or_a_never_queued_policy_makes_no_request() {
-    let queued = verification_queued_conditions(&ready(), Some(&on()), Some(1)).unwrap();
-    assert!(record(&policy_with(queued), Some(&on())).await.is_empty());
-    assert!(record(&policy_with(ready()), None).await.is_empty());
+    let conds = verification_queued_conditions(&ready(), &queued(), Some(1)).unwrap();
+    assert!(record(&policy_with(conds), &queued()).await.is_empty());
+    assert!(
+        record(&policy_with(ready()), &VerifyQueueState::NotWaiting)
+            .await
+            .is_empty()
+    );
 }
 
 #[tokio::test]
 async fn healing_patches_without_an_event() {
-    let queued = verification_queued_conditions(&ready(), Some(&on()), Some(1)).unwrap();
-    let log = record(&policy_with(queued), None).await;
+    let conds = verification_queued_conditions(&ready(), &queued(), Some(1)).unwrap();
+    let log = record(&policy_with(conds), &VerifyQueueState::Acquired).await;
     assert_eq!(
         log.iter().filter(|(m, _, _)| m == "PATCH").count(),
         1,
@@ -289,7 +380,7 @@ async fn the_write_keeps_a_verified_the_mover_wrote_meanwhile() {
         Some(0),
     );
     let live = policy_with(verified);
-    let log = record_against(&start, &live, Some(&on())).await;
+    let log = record_against(&start, &live, &queued()).await;
     let patch = log
         .iter()
         .find(|(m, p, _)| m == "PATCH" && p.ends_with("/status"))

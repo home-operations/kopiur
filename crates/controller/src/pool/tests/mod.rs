@@ -1,7 +1,7 @@
 use super::*;
 
 // Formerly in scope via the flat `pool.rs`.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use k8s_openapi::api::batch::v1::Job;
 use kopiur_api::common::RepositoryRef;
@@ -20,6 +20,7 @@ mod pool_verdict;
 mod restore_reservation;
 mod truth_tables_and_labels;
 mod verify_admission;
+mod verify_queue_slots;
 
 /// Every variant, so the truth-table tests below are provably exhaustive.
 /// Kept honest by [`assert_all_is_every_variant`], which destructures the
