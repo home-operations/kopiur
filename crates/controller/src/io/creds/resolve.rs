@@ -29,6 +29,7 @@ pub fn repo_creds(
 
 /// The credential Secret names a mover Job should load via `envFrom`, plus how
 /// many of them the operator actually projected (copied cross-namespace) this run.
+#[derive(Debug)]
 pub struct MoverCreds {
     /// Names to put in the Job's `envFrom`, in order.
     pub names: Vec<String>,
@@ -75,9 +76,10 @@ pub struct MoverCreds {
 /// instead of accumulating per-run copies (#231). Cleanup is uniform and
 /// best-effort (never fails the run): trailing indices beyond the current
 /// source set are always reaped first, and every ref this run does NOT project
-/// (same-namespace, projection disabled, unresolved source) reaps its own
-/// stable copy BEFORE verification — so a leftover plaintext copy never
-/// outlives the opt-in, the topology, or an in-progress migration.
+/// (same-namespace, projection disabled, denied by the owner, unresolved
+/// source) reaps its own stable copy BEFORE it verifies or refuses — so a
+/// leftover plaintext copy never outlives the opt-in, the owner's allow, the
+/// topology, or an in-progress migration.
 #[allow(clippy::too_many_arguments)]
 pub async fn resolve_mover_creds(
     client: &kube::Client,
@@ -120,15 +122,38 @@ pub async fn resolve_mover_creds(
             // Consumer opted in, but the repository owner does not allow it:
             // fail closed (ADR-0005 §8). RBAC is the third gate, enforced at
             // apply time as a 403 → actionable error.
+            // The copy from when the owner still allowed it is a plaintext
+            // credential the owner has now revoked: reap it BEFORE refusing,
+            // or it outlives the revocation for as long as this errors.
             CredsPlacement::Deny {
                 source_namespace: src_ns,
             } => {
+                let copy = prefix.secret_name(idx);
+                reap_quietly(
+                    &dst,
+                    &copy,
+                    &owner.uid,
+                    job_ns,
+                    "revoked (owner no longer allows)",
+                )
+                .await;
                 return Err(Error::MissingDependency(projection_denied_message(
                     &r.name, src_ns, job_ns, ctx,
                 )));
             }
-            // Consumer opted in, but there is no source namespace to copy from.
+            // Consumer opted in, but there is no source namespace to copy
+            // from. A copy made while there was one is a leftover: reap it
+            // before refusing, for the same reason.
             CredsPlacement::UnresolvedSource => {
+                let copy = prefix.secret_name(idx);
+                reap_quietly(
+                    &dst,
+                    &copy,
+                    &owner.uid,
+                    job_ns,
+                    "leftover (source unresolved)",
+                )
+                .await;
                 return Err(Error::MissingDependency(projection_unresolved_ns_message(
                     &r.name, ctx,
                 )));
