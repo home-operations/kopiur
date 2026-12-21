@@ -72,23 +72,39 @@ fn long_name_warnings(resp: &AdmissionResponse) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn a_long_snapshot_or_restore_name_is_admitted_with_a_job_name_warning() {
+async fn a_long_snapshot_name_is_admitted_with_a_job_name_warning() {
     let long = "n".repeat(58);
-    let snapshot = json!({ "policyRef": { "name": "nightly" } });
-    let restore = from_policy_restore(None);
-    for (kind, spec) in [("Snapshot", snapshot), ("Restore", restore)] {
-        let resp = dispatch(&named_create_request(kind, &long, spec.clone()), None).await;
-        assert!(resp.allowed, "{kind}: {:?}", resp.result.message);
-        let w = long_name_warnings(&resp);
-        assert_eq!(w.len(), 1, "{kind}: {:?}", resp.warnings);
-        assert!(w[0].starts_with(kind), "{w:?}");
+    let spec = json!({ "policyRef": { "name": "nightly" } });
+    let resp = dispatch(&named_create_request("Snapshot", &long, spec.clone()), None).await;
+    assert!(resp.allowed, "{:?}", resp.result.message);
+    let w = long_name_warnings(&resp);
+    assert_eq!(w.len(), 1, "{:?}", resp.warnings);
+    assert!(w[0].starts_with("Snapshot"), "{w:?}");
 
-        let short = dispatch(&named_create_request(kind, "db-1", spec), None).await;
-        assert!(short.allowed);
+    let short = dispatch(&named_create_request("Snapshot", "db-1", spec), None).await;
+    assert!(short.allowed);
+    assert!(
+        long_name_warnings(&short).is_empty(),
+        "{:?}",
+        short.warnings
+    );
+}
+
+#[tokio::test]
+async fn a_long_restore_name_is_admitted_without_a_job_name_warning() {
+    // #887: the controller bounds the restore Job's name itself, so a long
+    // Restore name is fine and no longer warns (the old warning was untrue).
+    for len in [58usize, 67, 100] {
+        let resp = dispatch(
+            &named_create_request("Restore", &"n".repeat(len), from_policy_restore(None)),
+            None,
+        )
+        .await;
+        assert!(resp.allowed, "{len}: {:?}", resp.result.message);
         assert!(
-            long_name_warnings(&short).is_empty(),
-            "{:?}",
-            short.warnings
+            long_name_warnings(&resp).is_empty(),
+            "{len}: {:?}",
+            resp.warnings
         );
     }
 }

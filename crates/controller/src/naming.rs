@@ -188,3 +188,27 @@ pub fn legacy_discovery_job_name(repo: &str) -> Option<String> {
 
 #[cfg(test)]
 mod discovery_job_name_tests;
+
+/// The direct `Restore`'s mover Job name, and the name the same Job had before
+/// #887 when that differs and could have been created.
+///
+/// The Job used to be named after the Restore itself, unbounded, so a Restore
+/// name over 63 characters (the CLI's default `restore-<source>-<ts>` for a
+/// replicated snapshot) produced a Job the apiserver rejected. `current` is
+/// [`capped_job_name`] of the Restore name — the identity up to 57 characters,
+/// so nearly every Restore keeps its historic Job name. `legacy` is `Some` only
+/// for Restore names of 58 to 63 characters, whose uncapped Job was valid and
+/// may be in flight across the upgrade: callers look it up FIRST and adopt it,
+/// so an upgrade never launches a second mover into the same target. Mirrors
+/// `snapshot::pin_jobs::pin_job_names`.
+///
+/// The ConfigMap work spec and the mover's job-name label follow `current`
+/// (they are named after the Job), so they are bounded too.
+pub fn restore_job_names(restore: &str) -> (String, Option<String>) {
+    let current = capped_job_name(restore);
+    let legacy = legacy_job_name(restore, &current);
+    (current, legacy)
+}
+
+#[cfg(test)]
+mod restore_job_name_tests;

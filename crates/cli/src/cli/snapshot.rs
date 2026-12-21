@@ -19,7 +19,8 @@ pub struct SnapshotNowArgs {
     #[arg(long, value_name = "NAME")]
     pub policy: String,
 
-    /// Name for the created Snapshot (default: <policy>-manual-<timestamp>).
+    /// Name for the created Snapshot (default: <policy>-manual-<timestamp>,
+    /// with <policy> truncated and hashed to keep the name within 57 characters).
     #[arg(long, value_name = "NAME")]
     pub name: Option<String>,
 

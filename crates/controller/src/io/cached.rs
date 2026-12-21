@@ -210,7 +210,8 @@ pub fn unresolved_repository_report(err: &Error, role: &str) -> Option<(&'static
         | Error::Invariant(_)
         | Error::WebhookSetup(_)
         | Error::WebhookCert(_)
-        | Error::CatalogExpiryIncomplete { .. } => None,
+        | Error::CatalogExpiryIncomplete { .. }
+        | Error::ChildRejected { .. } => None,
     }
 }
 

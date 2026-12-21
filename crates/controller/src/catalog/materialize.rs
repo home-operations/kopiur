@@ -59,15 +59,18 @@ pub(super) async fn create_discovered_rows(
             // A 4xx is THIS entry's problem (a schema-invalid name/field the
             // apiserver rejects) — skip it so one bad entry no longer wedges
             // the scan.
-            Err(Error::Kube(kube::Error::Api(ae))) if (400..500).contains(&ae.code) => {
+            // `api_code`, not a bare `Error::Kube(Api)` match: `io::apply` reports
+            // a 422/413 as `ChildRejected` (#887), which is exactly this case.
+            Err(e) if e.api_code().is_some_and(|code| (400..500).contains(&code)) => {
+                let code = e.api_code().unwrap_or_default();
                 outcome.create_failed += 1;
                 if outcome.create_failed == 1 {
                     tracing::warn!(
                         repo = repo_name,
                         namespace = %target_ns,
                         entry = %entry.id,
-                        code = ae.code,
-                        reason = %ae.message,
+                        code,
+                        reason = %e,
                         "API server rejected a discovered snapshot; skipping it (only the first is \
                          logged; see the scan summary for the total)"
                     );

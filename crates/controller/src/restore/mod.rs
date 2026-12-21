@@ -66,6 +66,7 @@ mod creds_reap;
 mod direct_restore;
 mod direct_target;
 mod fanout;
+mod job_name;
 mod mover;
 mod plan;
 mod prime;
@@ -91,6 +92,7 @@ use creds_reap::*;
 use direct_restore::*;
 use direct_target::*;
 use fanout::*;
+use job_name::*;
 use mover::*;
 use prime::*;
 use readiness_gate::*;
@@ -163,6 +165,7 @@ pub(crate) const PRODUCTION_SOURCES: &[(&str, &str)] = &[
     ("restore/retry.rs", include_str!("retry.rs")),
     ("restore/prime.rs", include_str!("prime.rs")),
     ("restore/anchor.rs", include_str!("anchor.rs")),
+    ("restore/job_name.rs", include_str!("job_name.rs")),
 ];
 
 #[cfg(test)]

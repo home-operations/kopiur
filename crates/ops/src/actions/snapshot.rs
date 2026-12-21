@@ -110,11 +110,16 @@ pub fn build_snapshot_for(
 }
 
 /// The requested name, or the `<policy>-manual-<timestamp>` derivation that is
-/// also the fan-out's base name. Pure.
+/// also the fan-out's base name, bounded to 57 characters by truncating and
+/// hashing the policy name (#887; a name that fits is unchanged). Pure.
 fn default_name(req: &SnapshotNowRequest, now: DateTime<Utc>) -> String {
-    req.name
-        .clone()
-        .unwrap_or_else(|| format!("{}-manual-{}", req.policy, now.format("%Y%m%d%H%M%S")))
+    req.name.clone().unwrap_or_else(|| {
+        kopiur_api::naming::bounded_default_name(
+            "",
+            &req.policy,
+            &format!("manual-{}", now.format("%Y%m%d%H%M%S")),
+        )
+    })
 }
 
 /// What a terminal phase means for this command. Exhaustive over

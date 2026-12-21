@@ -185,8 +185,11 @@ pub(super) async fn drive_direct_restore(
         )));
     }
 
-    // The Job is named after the Restore and writes into the explicit target PVC;
-    // the helper creates/tracks it, the phase writes stay here.
+    // The Job is named after the Restore — bounded to 57 characters, or its
+    // pre-#887 name when an in-flight Job still carries it — and writes into
+    // the explicit target PVC; the helper creates/tracks it, the phase writes
+    // stay here. Resolved ONCE and threaded into every Job-name use below.
+    let job_name = direct_restore_job_name(ctx, namespace, name).await?;
     let dispatch = RestoreDispatch {
         destination,
         source_target: source_target.cloned(),
@@ -199,7 +202,22 @@ pub(super) async fn drive_direct_restore(
         site: io::RestoreSite::InNamespace,
         pinned,
     };
-    match run_restore_mover(ctx, restore, api, namespace, name, selection, &dispatch).await? {
+    let outcome = match run_restore_mover(
+        ctx, restore, api, namespace, &job_name, selection, &dispatch,
+    )
+    .await
+    {
+        Ok(outcome) => outcome,
+        // #887: the apiserver refused the Job (or an object launched with
+        // it). The same spec rebuilds the same object, so this is final:
+        // `Failed` (Stalled=True) with the apiserver's reason, not a
+        // silent transient retry.
+        Err(err @ Error::ChildRejected { .. }) => {
+            return mover_job_rejected(ctx, restore, api, name, phase, &err).await;
+        }
+        Err(e) => return Err(e),
+    };
+    match outcome {
         MoverOutcome::Succeeded { duration_secs } => {
             if let Some(secs) = duration_secs {
                 ctx.metrics.set_restore_duration(restore, secs);
@@ -237,7 +255,8 @@ pub(super) async fn drive_direct_restore(
                 pod_attempts,
             };
             if let Some(action) =
-                direct_mover_failed(ctx, restore, api, namespace, name, Some(failed)).await?
+                direct_mover_failed(ctx, restore, api, namespace, name, &job_name, Some(failed))
+                    .await?
             {
                 return Ok(action);
             }
@@ -327,6 +346,64 @@ pub(super) async fn drive_direct_restore(
             Ok(Action::requeue(std::time::Duration::from_secs(120)))
         }
     }
+}
+
+/// Record a rejected restore mover Job (#887): `Failed` with reason
+/// [`MOVER_JOB_REJECTED_REASON`] (so `Stalled=True`), the apiserver's answer in
+/// the message, and a Warning Event. Written once: a Restore already `Failed`
+/// only requeues. Terminal by design — [`direct_retry_eligibility`] never
+/// re-runs a `MoverJobRejected` restore — and the slow requeue is just the
+/// steady heartbeat.
+pub(super) async fn mover_job_rejected(
+    ctx: &Context,
+    restore: &Restore,
+    api: &Api<Restore>,
+    name: &str,
+    phase: Option<&RestorePhase>,
+    err: &Error,
+) -> Result<Action> {
+    let requeue = Action::requeue(std::time::Duration::from_secs(600));
+    if phase == Some(&RestorePhase::Failed) {
+        return Ok(requeue);
+    }
+    let message = mover_job_rejected_message(err);
+    tracing::warn!(restore = %name, error = %err, "the API server rejected the restore mover Job");
+    // Live conditions base, like every terminal write here: this pass may
+    // already have patched launch-time conditions.
+    let live = io::live_conditions_source(api, name, restore)
+        .await
+        .unwrap_or_else(|| restore.clone());
+    io::patch_status(
+        api,
+        name,
+        restore_ready_status(
+            &live,
+            RestorePhase::Failed,
+            crate::consts::MOVER_JOB_REJECTED_REASON,
+            &message,
+        ),
+    )
+    .await?;
+    io::publish_warning_event(
+        ctx,
+        restore,
+        crate::consts::MOVER_JOB_REJECTED_REASON,
+        crate::consts::RECREATE_RESTORE_ACTION,
+        &message,
+    )
+    .await;
+    Ok(requeue)
+}
+
+/// The `Ready=False`/`Stalled=True` message for a rejected restore mover Job:
+/// what (the apiserver refused it), why (its own words, carried by `err`), and
+/// the fix (a shorter Restore name, recreated). **Pure.**
+pub(super) fn mover_job_rejected_message(err: &Error) -> String {
+    format!(
+        "the restore mover could not be created and this restore will not be retried: {err}. \
+         For a Restore, recreate it with a shorter name (`kubectl kopiur restore --name`, at \
+         most 57 characters), then delete this one"
+    )
 }
 
 /// The steady pass for a Restore already in a terminal phase (the entry guard):

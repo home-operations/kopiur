@@ -80,5 +80,55 @@ pub fn capped_name(full: &str) -> String {
     format!("{}-{}", prefix.trim_end_matches('-'), wide_hash(full))
 }
 
+/// A default CR name `{prefix}{token}-{stamp}` (e.g. `restore-<source>-<ts>`,
+/// `<policy>-manual-<ts>`) that fits [`crate::consts::JOB_NAME_MAX`] (57), so a
+/// controller that names a Job after the CR never has to rename it (#887).
+///
+/// A name that fits passes through byte-identical. A longer one keeps `prefix`
+/// and the WHOLE `stamp` (the part that tells two runs apart) and truncates
+/// `token`, appending `-` and [`short_hash`] of the full token so two long
+/// sources sharing a head stay distinct:
+/// `{prefix}{token-head}-{short_hash(token)}-{stamp}`. Deterministic: the same
+/// inputs always produce the same name. `token` is a Kubernetes object name or
+/// a kopia username, so it is already DNS-safe; a trailing `-`/`.` left by the
+/// cut is trimmed.
+pub fn bounded_default_name(prefix: &str, token: &str, stamp: &str) -> String {
+    use crate::consts::JOB_NAME_MAX;
+    let full = format!("{prefix}{token}-{stamp}");
+    if full.len() <= JOB_NAME_MAX {
+        return full;
+    }
+    let hash = short_hash(token);
+    // prefix + head + "-" + hash + "-" + stamp
+    let fixed = prefix.len() + 1 + hash.len() + 1 + stamp.len();
+    let keep = JOB_NAME_MAX.saturating_sub(fixed);
+    let head: String = token.chars().take(keep).collect();
+    let head = head.trim_end_matches(['-', '.']);
+    if head.is_empty() {
+        format!("{prefix}{hash}-{stamp}")
+    } else {
+        format!("{prefix}{head}-{hash}-{stamp}")
+    }
+}
+
+/// A Kubernetes LABEL VALUE derived from a CR name: [`capped_name`], so the
+/// identity for every name of at most 63 characters (the label-value limit) and
+/// a stable `<46-char head>-<wide_hash>` beyond it (#887).
+///
+/// CR names may be up to 253 characters, label values only 63. Every label that
+/// carries a CR name — on a child the operator writes, AND in every selector or
+/// comparison that reads it back — must go through this one function, so the
+/// writer and the reader can never disagree. A reader that compares the raw
+/// name against a capped label value silently finds nothing.
+///
+/// Upgrade-safe by construction: a value over 63 characters could never have
+/// been stored, so no live object carries a label this would spell differently.
+/// It is ONE-WAY: a hashed value cannot be parsed back into the name. A reader
+/// that needs the name must resolve it (match `label_value(candidate)` against
+/// the label) or read it from somewhere else.
+pub fn label_value(name: &str) -> String {
+    capped_name(name)
+}
+
 #[cfg(test)]
 mod tests;

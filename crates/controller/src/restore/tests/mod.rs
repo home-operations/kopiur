@@ -19,6 +19,7 @@ mod creds_reap;
 mod direct_retry;
 mod handover;
 mod handshake_and_wait;
+mod job_naming;
 mod legacy_adoption;
 mod legacy_claim_adoption;
 mod mirror_aggregate;

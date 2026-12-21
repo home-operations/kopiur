@@ -148,6 +148,38 @@ pub enum Error {
         first_error: String,
     },
 
+    /// The apiserver REJECTED a child object the operator built and applied
+    /// (a Job, ConfigMap, Secret, …): HTTP `422 Invalid` (a field breaks a
+    /// Kubernetes rule — most often a name or label value over 63 characters)
+    /// or `413` (the object is too large). Produced only by [`crate::io::apply`]
+    /// ([`crate::io::child_apply_error`]); every other apiserver answer stays
+    /// [`Error::Kube`].
+    ///
+    /// Structural, not transient (#887): the operator rebuilds the SAME object
+    /// from the SAME spec on every pass, so retrying cannot succeed — before
+    /// this variant the 422 was a plain `Kube` error, retried every ~30-60s
+    /// forever behind `Stalled=False`. A reconciler that owns the visible
+    /// outcome (the restore mover Job) turns it into a terminal phase instead.
+    #[error(
+        "the API server rejected {kind} `{namespace}/{name}` that kopiur built for this \
+         resource ({source}). Retrying cannot help: the object is rebuilt the same way from \
+         the same spec every time. Fix: if a name is too long, shorten the owning resource's \
+         name (names over 57 characters are the usual cause) and recreate it; otherwise fix \
+         the field the message names. If every name is short, this is a kopiur bug: please \
+         report it"
+    )]
+    ChildRejected {
+        /// The rejected object's kind (`Job`, `ConfigMap`, …).
+        kind: String,
+        /// Its namespace (empty for a cluster-scoped object).
+        namespace: String,
+        /// Its name.
+        name: String,
+        /// The apiserver's answer.
+        #[source]
+        source: kube::Error,
+    },
+
     /// A cron expression failed to parse at scheduling time. Structural.
     #[error("invalid schedule: {0}")]
     InvalidSchedule(String),
@@ -249,7 +281,42 @@ impl Error {
             | Error::Serialization(_)
             | Error::BuildJob(_)
             | Error::InvalidSchedule(_)
-            | Error::Invariant(_) => ErrorClass::Structural,
+            | Error::Invariant(_)
+            // #887: the apiserver refused an object we built; the next pass
+            // rebuilds it identically, so a fast retry only spins.
+            | Error::ChildRejected { .. } => ErrorClass::Structural,
+        }
+    }
+
+    /// The HTTP status the apiserver answered with, when this error IS an
+    /// apiserver answer ([`Error::Kube`] carrying a `Status`, or
+    /// [`Error::ChildRejected`]). For call sites that branch on a code after
+    /// an apply: matching `Error::Kube(kube::Error::Api(..))` alone would miss
+    /// the 422s [`crate::io::apply`] now reports as `ChildRejected`.
+    pub fn api_code(&self) -> Option<u16> {
+        match self {
+            Error::Kube(kube::Error::Api(status))
+            | Error::ChildRejected {
+                source: kube::Error::Api(status),
+                ..
+            } => Some(status.code),
+            Error::Kube(_)
+            | Error::ChildRejected { .. }
+            | Error::Kopia(_)
+            | Error::Validation(_)
+            | Error::MissingDependency(_)
+            | Error::MissingCaBundle(_)
+            | Error::BlockedOnGrant(_)
+            | Error::MissingRecordedIdentity(_)
+            | Error::MissingSourcePvc(_)
+            | Error::InheritSourceMissing(_)
+            | Error::Serialization(_)
+            | Error::BuildJob(_)
+            | Error::InvalidSchedule(_)
+            | Error::Invariant(_)
+            | Error::WebhookSetup(_)
+            | Error::WebhookCert(_)
+            | Error::CatalogExpiryIncomplete { .. } => None,
         }
     }
 
@@ -280,7 +347,8 @@ impl Error {
             | Error::Invariant(_)
             | Error::WebhookSetup(_)
             | Error::WebhookCert(_)
-            | Error::CatalogExpiryIncomplete { .. } => false,
+            | Error::CatalogExpiryIncomplete { .. }
+            | Error::ChildRejected { .. } => false,
         }
     }
 }
@@ -413,5 +481,7 @@ where
     }
 }
 
+#[cfg(test)]
+mod child_rejected_tests;
 #[cfg(test)]
 mod tests;

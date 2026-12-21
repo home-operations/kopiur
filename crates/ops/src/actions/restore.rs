@@ -46,7 +46,9 @@ pub struct RestoreRequest {
     /// Mover `Job` failure controls; `None` leaves the operator's defaults.
     pub failure_policy: Option<FailurePolicy>,
     /// Name for the created `Restore`; `None` derives
-    /// `restore-<source>-<timestamp>`.
+    /// `restore-<source>-<timestamp>`, with `<source>` truncated and hashed
+    /// when the whole would exceed 57 characters
+    /// ([`kopiur_api::naming::bounded_default_name`]).
     pub name: Option<String>,
 }
 
@@ -66,11 +68,14 @@ fn source_token(source: &RestoreSource) -> &str {
 /// (no field may be dropped — the restore-options bug class is regression-
 /// tested below).
 pub fn build_restore(req: &RestoreRequest, namespace: &str, now: DateTime<Utc>) -> Restore {
+    // Bounded (#887): the controller names the mover Job after the Restore,
+    // so an unbounded `restore-<source>-<ts>` (67 chars for a replicated
+    // snapshot) became an invalid Job. A name that fits is unchanged.
     let name = req.name.clone().unwrap_or_else(|| {
-        format!(
-            "restore-{}-{}",
+        kopiur_api::naming::bounded_default_name(
+            "restore-",
             source_token(&req.source),
-            now.format("%Y%m%d%H%M%S")
+            &now.format("%Y%m%d%H%M%S").to_string(),
         )
     });
     let mut restore = Restore::new(
@@ -257,5 +262,7 @@ pub fn failure_detail(restore: &Restore) -> String {
     out
 }
 
+#[cfg(test)]
+mod default_name_tests;
 #[cfg(test)]
 mod tests;

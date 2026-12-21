@@ -220,7 +220,8 @@ pub struct RestoreArgs {
     pub pod_startup_deadline_seconds: Option<i64>,
 
     // --- invocation ---
-    /// Name for the created Restore (default: restore-<source>-<timestamp>).
+    /// Name for the created Restore (default: restore-<source>-<timestamp>,
+    /// with <source> truncated and hashed to keep the name within 57 characters).
     #[arg(long, value_name = "NAME")]
     pub name: Option<String>,
 

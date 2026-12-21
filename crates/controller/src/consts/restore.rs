@@ -61,6 +61,12 @@ pub const POPULATING_PRIME_PVC_REASON: &str = "PopulatingPrimePvc";
 pub const NO_SNAPSHOT_CONTINUE_REASON: &str = "NoSnapshotContinue";
 /// `Restore` failure reason when the mover `Job` failed.
 pub const MOVER_JOB_FAILED_REASON: &str = "MoverJobFailed";
+/// `Restore` failure reason when the apiserver REJECTED the mover `Job` (or an
+/// object launched with it) as invalid — `422 Invalid` / `413` (#887). Terminal:
+/// the same object would be rebuilt from the same spec on every retry.
+pub const MOVER_JOB_REJECTED_REASON: &str = "MoverJobRejected";
+/// Event action for a rejected restore mover Job: recreate the Restore.
+pub const RECREATE_RESTORE_ACTION: &str = "RecreateRestore";
 /// Event action for a restore that will run again after a repository outage.
 pub const RETRY_AFTER_REPOSITORY_OUTAGE_ACTION: &str = "RetryAfterRepositoryOutage";
 /// `Restore` failure reason when the mover `Job`'s pod could not be scheduled or
