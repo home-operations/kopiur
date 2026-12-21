@@ -40,7 +40,8 @@ mod verify_gate;
 
 pub use ledger::{
     AdmissionGuard, AdmissionLedger, DeleteAdmissionLedger, DeleteCaps, DeleteVerdict,
-    LedgerVerdict, VERIFY_WAITER_TTL, VerifyAdmissionLedger, VerifyRequest, VerifyVerdict,
+    LedgerVerdict, VERIFY_WAITER_TTL, VerifyAdmissionLedger, VerifyRequest, VerifySlotGuard,
+    VerifyVerdict,
 };
 pub use membership::{MoverJobKind, counts_toward_repo_pool, repo_pool_label};
 pub use observe::{

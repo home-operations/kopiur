@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 
 use kopiur_api::consts::VERIFY_POOL_LABEL;
 
-use super::ledger::{AdmissionGuard, VerifyRequest, VerifyVerdict};
+use super::ledger::{VerifyRequest, VerifySlotGuard, VerifyVerdict};
 use super::observe::{list_managed_jobs, observe_labelled};
 use crate::context::Context;
 use crate::error::Result;
@@ -20,8 +20,9 @@ use super::*;
 pub enum VerifyAdmission {
     /// `maxConcurrentVerifyJobs: 0`: no cap, so no LIST and no lock.
     Uncapped,
-    /// A slot is held. Keep the guard until the Job's apply returns.
-    Admitted(AdmissionGuard),
+    /// A slot is held. Keep the guard until the Job's apply returns, and call
+    /// [`VerifySlotGuard::created`] if it succeeded.
+    Admitted(VerifySlotGuard),
     /// The repository's verify cap is full, or earlier waiters are ahead.
     Queued {
         /// Effective live verify Jobs against this repository.

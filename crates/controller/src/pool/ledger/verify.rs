@@ -60,8 +60,9 @@ pub struct VerifyRequest<'a> {
 /// [`VerifyAdmissionLedger::admit`]'s answer.
 #[derive(Debug)]
 pub enum VerifyVerdict {
-    /// Create the verify Job now. Hold the guard until the create returns.
-    Admit(AdmissionGuard),
+    /// Create the verify Job now. Hold the guard until the create returns, and
+    /// call [`VerifySlotGuard::created`] once it succeeded.
+    Admit(VerifySlotGuard),
     /// Wait for a slot. The cell stays registered as a waiter; re-poll on
     /// [`pool_wait_requeue`].
     Queue {
@@ -147,16 +148,103 @@ impl VerifyAdmissionLedger {
         if ahead >= cap.get().saturating_sub(live) {
             return VerifyVerdict::Queue { live, ahead };
         }
-        queue.remove(req.cell_key);
+        let waiter = queue.remove(req.cell_key);
         if queue.is_empty() {
             waiters.remove(req.pool_key);
         }
-        VerifyVerdict::Admit(insert_reservation(
-            &mut held,
-            &self.reservations,
-            req.pool_key,
-            req.job_key,
-        ))
+        VerifyVerdict::Admit(VerifySlotGuard {
+            _reservation: insert_reservation(
+                &mut held,
+                &self.reservations,
+                req.pool_key,
+                req.job_key,
+            ),
+            restore: waiter.map(|waiter| WaiterRestore {
+                waiters: Arc::clone(&self.waiters),
+                pool_key: req.pool_key.to_string(),
+                cell_key: req.cell_key.to_string(),
+                waiter,
+            }),
+        })
+    }
+
+    /// Forget `cell_key`'s queue place: the cell stopped waiting (its verify
+    /// is no longer due, or the policy's own sequencing holds it), so its old
+    /// `first_due` must not keep ranking ahead of cells that ARE waiting and
+    /// idle a free slot for up to [`VERIFY_WAITER_TTL`]. A no-op for a cell
+    /// that is not queued.
+    pub fn withdraw(&self, pool_key: &str, cell_key: &str) {
+        let mut waiters = lock_absorbing(&self.waiters);
+        if let Some(queue) = waiters.get_mut(pool_key) {
+            queue.remove(cell_key);
+            if queue.is_empty() {
+                waiters.remove(pool_key);
+            }
+        }
+    }
+
+    /// The queued cell keys of one pool, in key order. Test-only: production
+    /// code reads the queue only through [`admit`](Self::admit).
+    #[cfg(test)]
+    pub(crate) fn waiting_cells_for_test(&self, pool_key: &str) -> Vec<String> {
+        lock_absorbing(&self.waiters)
+            .get(pool_key)
+            .map(|q| q.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+}
+
+/// An admitted verify cell's slot: the reservation, plus the cell's queue place
+/// held aside until the Job exists.
+///
+/// RAII in both halves. Dropping the guard releases the reservation (as the
+/// pool ledgers' [`AdmissionGuard`] does) and, UNLESS [`created`](Self::created)
+/// was called, puts the cell's waiter entry back with its original
+/// `first_due`: a create that failed must not cost the cell its place, or a
+/// later-due cell would overtake it on the retry. Every exit from the launch
+/// path (`?` on an error, an early return, a panic) therefore restores it.
+#[derive(Debug)]
+#[must_use = "call `created()` once the Job is applied; dropping the guard otherwise               restores the cell's queue place"]
+pub struct VerifySlotGuard {
+    // `Drop::drop` below runs, and releases the waiters lock, before
+    // `_reservation` drops and takes the reservations lock: the two locks are
+    // never held together here, so the lock order cannot invert.
+    /// Held only for its `Drop`, which releases the reservation.
+    _reservation: AdmissionGuard,
+    restore: Option<WaiterRestore>,
+}
+
+/// The queue place a [`VerifySlotGuard`] puts back if its create failed.
+#[derive(Debug)]
+struct WaiterRestore {
+    waiters: Arc<Mutex<Waiters>>,
+    pool_key: String,
+    cell_key: String,
+    waiter: Waiter,
+}
+
+impl VerifySlotGuard {
+    /// The Job was applied: the cell is no longer waiting, so its queue place
+    /// is discarded, and the reservation is released (the LIST counts the Job
+    /// from here on).
+    pub fn created(mut self) {
+        self.restore = None;
+    }
+}
+
+impl Drop for VerifySlotGuard {
+    fn drop(&mut self) {
+        let Some(r) = self.restore.take() else {
+            return;
+        };
+        let mut waiters = lock_absorbing(&r.waiters);
+        let entry = waiters
+            .entry(r.pool_key)
+            .or_default()
+            .entry(r.cell_key)
+            .or_insert(r.waiter);
+        // The cell may have re-polled meanwhile; keep the earlier place.
+        entry.first_due = entry.first_due.min(r.waiter.first_due);
     }
 }
 

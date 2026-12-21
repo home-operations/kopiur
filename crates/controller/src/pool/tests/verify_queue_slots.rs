@@ -114,7 +114,7 @@ fn two_never_verified_cells_on_a_one_minute_cron_both_keep_running() {
                 ledger.admit(&req(POOL_A, cell, &job, due(slot_min)), &obs, cap(1), now)
             {
                 assert_eq!(live, 0, "admitted {cell} beside a live verify at {now_s}s");
-                drop(guard); // the Job was created
+                guard.created(); // the Job was created
                 seen.push(job.clone());
                 running = Some((cell, job, now_s + 45));
                 *admitted.entry(cell).or_default() += 1;
@@ -131,4 +131,68 @@ fn two_never_verified_cells_on_a_one_minute_cron_both_keep_running() {
             "{cell} starved: {admitted:?}"
         );
     }
+}
+
+// --- re-review Minors: idle slots behind a silent cell, failed creates ----
+
+/// A queued cell that stops waiting (it became `Held` or `NotDue`) withdraws
+/// its entry, so a free slot goes to the next cell at once instead of idling
+/// for up to the waiter TTL behind the silent cell's old place.
+#[test]
+fn a_withdrawn_cell_no_longer_holds_its_place() {
+    let ledger = VerifyAdmissionLedger::default();
+    let t0 = Instant::now();
+    let full = observed(1, 0, &["ns/running"]);
+    let _ = ledger.admit(&req(POOL_A, "cell-a", "ns/a-0", due(0)), &full, cap(1), t0);
+    let _ = ledger.admit(&req(POOL_A, "cell-b", "ns/b-1", due(1)), &full, cap(1), t0);
+    assert_eq!(ledger.waiting_cells_for_test(POOL_A), ["cell-a", "cell-b"]);
+
+    ledger.withdraw(POOL_A, "cell-a");
+    assert_eq!(ledger.waiting_cells_for_test(POOL_A), ["cell-b"]);
+    let freed = observed(0, 0, &["ns/running"]);
+    let v = ledger.admit(&req(POOL_A, "cell-b", "ns/b-1", due(1)), &freed, cap(1), t0);
+    assert!(
+        is_admitted(&v),
+        "B must not idle behind the withdrawn A: {v:?}"
+    );
+    // Withdrawing an unknown cell, or from an unknown pool, is a no-op.
+    ledger.withdraw(POOL_A, "nobody");
+    ledger.withdraw(POOL_B, "cell-a");
+}
+
+/// An admitted cell whose Job create FAILS (the guard drops without
+/// `created()`) gets its ORIGINAL queue place back, so a later-due cell does
+/// not overtake it on the retry. A successful create removes the entry.
+#[test]
+fn a_failed_create_restores_the_cells_original_place() {
+    let ledger = VerifyAdmissionLedger::default();
+    let t0 = Instant::now();
+    let full = observed(1, 0, &["ns/running"]);
+    // A queues first (slot 0) while the pool is full.
+    let _ = ledger.admit(&req(POOL_A, "cell-a", "ns/a-0", due(0)), &full, cap(1), t0);
+    let freed = observed(0, 0, &["ns/running"]);
+    // A is admitted (now due at slot 2), and its create fails.
+    let VerifyVerdict::Admit(guard) =
+        ledger.admit(&req(POOL_A, "cell-a", "ns/a-2", due(2)), &freed, cap(1), t0)
+    else {
+        panic!("A is admitted");
+    };
+    assert!(ledger.waiting_cells_for_test(POOL_A).is_empty());
+    drop(guard); // the apply failed: no Job
+    assert_eq!(ledger.waiting_cells_for_test(POOL_A), ["cell-a"]);
+
+    // B, due at slot 1, polls before A retries: A's restored slot 0 is ahead.
+    let v = ledger.admit(&req(POOL_A, "cell-b", "ns/b-1", due(1)), &freed, cap(1), t0);
+    assert!(
+        matches!(v, VerifyVerdict::Queue { ahead: 1, .. }),
+        "A keeps slot 0 after its failed create: {v:?}"
+    );
+    // A retries, is admitted, and this time the create succeeds.
+    let VerifyVerdict::Admit(guard) =
+        ledger.admit(&req(POOL_A, "cell-a", "ns/a-2", due(2)), &freed, cap(1), t0)
+    else {
+        panic!("A is admitted on the retry");
+    };
+    guard.created();
+    assert_eq!(ledger.waiting_cells_for_test(POOL_A), ["cell-b"]);
 }

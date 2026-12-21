@@ -16,8 +16,8 @@ use std::time::Duration;
 
 use super::{
     VerifyTierKind, due_tier, has_active_verify_job, idle_requeue, next_verify_wakeup,
-    spawn_verify_job, verification_unlocked, verify_cell_key, verify_job_conflict_message,
-    verify_job_name, verify_name_key, verify_pool_key, verify_site,
+    spawn_verify_job, verification_unlocked, verify_job_conflict_message, verify_job_name,
+    verify_name_key, verify_pool_key, verify_site,
 };
 
 /// Requeue after a failed verify Job (re-check / bounded retry once TTL-reaped).
@@ -160,25 +160,18 @@ pub(super) fn queued_result(
     }
 }
 
-/// The verification scheduling step, called by the `SnapshotPolicy` reconciler
-/// (after it has confirmed the policy is non-suspended and this target's
-/// repository is Ready) — once per (READY repository x verification member)
-/// cell.
-///
-/// `deep_hold` is the sequential-deep guard: `true` once another member's deep
-/// Job is in flight this reconcile, which defers this cell's deep tier (see
-/// [`VerifyStepResult::deep_active`]).
-///
-/// `has_discovered` is the #168 escape-hatch probe result, hoisted to
-/// per-TARGET by the caller so the LIST is not repeated per member.
-pub async fn verify_step(
+/// The body of [`verify_step_at`](super::verify_step_at): decide, gate on the
+/// single-flight slot and the verify cap, spawn, and track to terminal.
+/// `flags` is `(has_discovered, deep_hold)`.
+pub(super) async fn verify_cell(
     config: &SnapshotPolicy,
     ctx: &Context,
     target: &VerifyTarget<'_>,
     namespace: &str,
-    has_discovered: bool,
-    deep_hold: bool,
+    flags: (bool, bool),
+    now: DateTime<Utc>,
 ) -> Result<VerifyStepResult> {
+    let (has_discovered, deep_hold) = flags;
     let Some(verification) = config.spec.verification.as_ref() else {
         return Ok(VerifyStepResult::unconfigured());
     };
@@ -197,7 +190,6 @@ pub async fn verify_step(
             target.source_path.unwrap_or_default()
         ),
     };
-    let now = Utc::now();
     let last_verified = target.last_verified;
     let repo6 = target.repo_key.as_deref().map(crate::naming::repo_tag6);
     // GitHub #174 item 3, both scheduling inputs: a per-cron `timezone` wins, else
@@ -261,16 +253,16 @@ pub async fn verify_step(
 
     let site = verify_site(ctx, repo)?;
     let uid = config.uid().unwrap_or_default();
-    let name_key = verify_name_key(&site, namespace, &name);
-    let job_name = verify_job_name(&name_key, tier, slot, repo6.as_deref(), target.member_tag);
-    // #892: the verify queue's identity for this cell, the same across its
-    // slots and tiers (see [`verify_cell_key`]).
-    let cell_key = verify_cell_key(
-        site.namespace(namespace),
-        &name_key,
+    let job_name = verify_job_name(
+        &verify_name_key(&site, namespace, &name),
+        tier,
+        slot,
         repo6.as_deref(),
         target.member_tag,
     );
+    // #892: the verify queue's identity for this cell, the same across its
+    // slots and tiers (see [`verify_cell_key`]).
+    let cell_key = super::cell_key_for(&site, namespace, &name, target);
     let job_api: Api<Job> = Api::namespaced(ctx.client.clone(), site.namespace(namespace));
     match job_api.get_opt(&job_name).await? {
         Some(job) if site.is_foreign(&job.metadata, io::is_policys(&job.metadata, &uid)) => {
@@ -369,7 +361,7 @@ async fn spawn_if_slot_free(
     };
     let cap =
         kopiur_api::consts::effective_max_concurrent_verify_jobs(target.repo.concurrency.as_ref());
-    let _reservation = match crate::pool::admit_verify(ctx, &request, cap).await? {
+    let slot_guard = match crate::pool::admit_verify(ctx, &request, cap).await? {
         crate::pool::VerifyAdmission::Uncapped => None,
         crate::pool::VerifyAdmission::Admitted(guard) => Some(guard),
         crate::pool::VerifyAdmission::Queued { live, cap, ahead } => {
@@ -397,6 +389,11 @@ async fn spawn_if_slot_free(
         slot,
     )
     .await?;
+    // The Job exists: release the queue place for good. On any error above,
+    // the guard drops instead and puts the cell's place back.
+    if let Some(guard) = slot_guard {
+        guard.created();
+    }
     tracing::info!(
         policy = %policy_name,
         ?tier,

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use kopiur_api::consts::VERIFY_POOL_LABEL;
 
-fn target<'a>(
+pub(super) fn target<'a>(
     rref: &'a kopiur_api::common::RepositoryRef,
     repo: &'a ResolvedRepository,
     repo_key: Option<String>,
@@ -24,7 +24,7 @@ fn target<'a>(
     }
 }
 
-fn named_repo(name: &str) -> ResolvedRepository {
+pub(super) fn named_repo(name: &str) -> ResolvedRepository {
     let mut repo = sample_repo();
     repo.owner_ref.name = name.into();
     repo
@@ -112,11 +112,11 @@ fn a_queued_cell_requeues_on_the_jittered_pool_cadence() {
 
 // --- the gate inside verify_step, against a hermetic apiserver -----------
 
-type Seen = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+pub(super) type Seen = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
 
 /// GET of the slot's Job → 404; the namespaced single-flight LIST → empty;
 /// the cluster-wide verify-pool LIST → `pool_jobs`. Records `"METHOD path"`.
-fn verify_apiserver(seen: Seen, pool_jobs: Vec<Job>) -> kube::Client {
+pub(super) fn verify_apiserver(seen: Seen, pool_jobs: Vec<Job>) -> kube::Client {
     use http::{Request, Response, StatusCode};
     use kube::client::Body;
     let svc = tower::service_fn(move |req: Request<Body>| {
@@ -157,7 +157,7 @@ fn verify_apiserver(seen: Seen, pool_jobs: Vec<Job>) -> kube::Client {
     kube::Client::new(svc, "ns")
 }
 
-fn live_verify_job(name: &str, namespace: &str, pool: &str) -> Job {
+pub(super) fn live_verify_job(name: &str, namespace: &str, pool: &str) -> Job {
     serde_json::from_value(serde_json::json!({
         "apiVersion": "batch/v1",
         "kind": "Job",

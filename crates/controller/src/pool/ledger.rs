@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 
 mod verify;
 
-pub use verify::{VERIFY_WAITER_TTL, VerifyAdmissionLedger, VerifyRequest, VerifyVerdict};
+pub use verify::{
+    VERIFY_WAITER_TTL, VerifyAdmissionLedger, VerifyRequest, VerifySlotGuard, VerifyVerdict,
+};
 
 use super::observe::ObservedPool;
 use super::verdict::{PoolCaps, PoolClass, PoolVerdict, pool_verdict};

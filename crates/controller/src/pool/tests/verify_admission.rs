@@ -102,7 +102,7 @@ fn concurrent_admissions_against_one_repository_admit_up_to_the_cap() {
         cap(1),
         now
     )));
-    drop(first);
+    first.created(); // the Job was created: the slot is the LIST's to count now
     assert!(is_admitted(&ledger.admit(
         &req(POOL_A, "ns/b", "ns/b", due(1)),
         &empty(),
@@ -176,7 +176,7 @@ fn a_free_slot_goes_to_the_oldest_due_waiter() {
     );
     assert!(matches!(v, VerifyVerdict::Queue { live: 1, .. }), "{v:?}");
     // Its Job appears (live, seen): the reservation is spent, the count holds.
-    drop(guard);
+    guard.created();
     let running_old = observed(1, 0, &["ns/running", "ns/old"]);
     let v = ledger.admit(
         &req(POOL_A, "ns/new", "ns/new", due(10)),

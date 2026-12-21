@@ -16,6 +16,7 @@
 //! The scheduling decisions ([`due_tier`], [`next_verify_wakeup`]) are **pure** and
 //! unit-tested; the Job spawn is thin IO.
 
+mod cell_queue;
 mod discovered;
 mod flight;
 mod fold;
@@ -26,6 +27,7 @@ mod step;
 mod tier;
 mod work_spec;
 
+pub use cell_queue::*;
 pub use discovered::*;
 use flight::*;
 pub use fold::*;
