@@ -109,12 +109,16 @@ pub async fn reconcile(schedule: Arc<SnapshotSchedule>, ctx: Arc<Context>) -> Re
     // (`schedule_owner_lookup`) can trust the store. See `Context::mark_schedule_synced`.
     ctx.mark_schedule_synced();
     let start = std::time::Instant::now();
-    let result = reconcile_inner(&schedule, &ctx).await;
     // #887: a child the apiserver rejected is surfaced as a non-terminal
-    // `Stalled=True`, and cleared once a pass gets through.
-    let result =
-        crate::io::surface_child_rejection_in_namespace(&ctx.client, schedule.as_ref(), result)
-            .await;
+    // `Stalled=True`, and cleared once a pass applies it.
+    let result = crate::io::surface_child_rejection_in_namespace(
+        &ctx.client,
+        schedule.as_ref(),
+        // Boxed: the pass's future is large, and moving it through the
+        // wrapper by value would put a copy of it on the stack.
+        Box::pin(reconcile_inner(&schedule, &ctx)),
+    )
+    .await;
     ctx.metrics
         .record_reconcile("SnapshotSchedule", start.elapsed().as_secs_f64());
     result

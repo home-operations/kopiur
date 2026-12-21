@@ -96,11 +96,16 @@ pub async fn reconcile(config: Arc<SnapshotPolicy>, ctx: Arc<Context>) -> Result
     // whose repository is missing can still drop its cache), and while one is
     // pending the policy comes back for it on a short cadence.
     let reset = cache_reset_step(&config, &ctx).await;
-    let result = reconcile_inner(&config, &ctx).await;
     // #887: a child the apiserver rejected (a verify Job, say) is surfaced as
-    // a non-terminal `Stalled=True`, and cleared once a pass gets through.
-    let result =
-        crate::io::surface_child_rejection_in_namespace(&ctx.client, config.as_ref(), result).await;
+    // a non-terminal `Stalled=True`, and cleared once a pass applies it.
+    let result = crate::io::surface_child_rejection_in_namespace(
+        &ctx.client,
+        config.as_ref(),
+        // Boxed: the pass's future is large, and moving it through the
+        // wrapper by value would put a copy of it on the stack.
+        Box::pin(reconcile_inner(&config, &ctx)),
+    )
+    .await;
     ctx.metrics
         .record_reconcile("SnapshotPolicy", start.elapsed().as_secs_f64());
     match (reset, result) {

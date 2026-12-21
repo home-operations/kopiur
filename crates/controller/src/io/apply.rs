@@ -21,15 +21,23 @@ where
     K: Resource + Serialize + DeserializeOwned + Clone + std::fmt::Debug,
 {
     let pp = PatchParams::apply(FIELD_MANAGER).force();
-    api.patch(name, &pp, &Patch::Apply(obj))
+    let applied = api
+        .patch(name, &pp, &Patch::Apply(obj))
         .await
-        .map_err(|e| child_apply_error(&applied_kind(obj), api.namespace().unwrap_or(""), name, e))
+        .map_err(|e| {
+            child_apply_error(&applied_kind(obj), api.namespace().unwrap_or(""), name, e)
+        })?;
+    // For a pass that started with a rejected child standing: this is the
+    // evidence that clears it (#887). Free otherwise.
+    super::child_rejected::note_child_applied(obj);
+    Ok(applied)
 }
 
 /// The kind of an object being applied, for an error message: its serialized
 /// `kind` (typed k8s-openapi objects, kube CRDs and `DynamicObject`s all carry
-/// one on the wire). Only read on the error path.
-fn applied_kind<K: Serialize>(obj: &K) -> String {
+/// one on the wire). Read on the error path, and on the rare pass that is
+/// tracking its applies to clear a standing rejection.
+pub(super) fn applied_kind<K: Serialize>(obj: &K) -> String {
     serde_json::to_value(obj)
         .ok()
         .and_then(|v| v.get("kind").and_then(|k| k.as_str()).map(str::to_string))

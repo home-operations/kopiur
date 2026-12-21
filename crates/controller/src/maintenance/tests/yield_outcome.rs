@@ -11,7 +11,7 @@ const EARLIER: &str = "2026-12-10T03:00:00Z";
 
 /// A Maintenance whose quick mode has a 2-long failure streak, last handled
 /// at [`EARLIER`], with the mover's `LeaseOwned` condition at `lease_status`.
-fn failing_maint(lease_status: &str, lease_reason: &str) -> Maintenance {
+pub(super) fn failing_maint(lease_status: &str, lease_reason: &str) -> Maintenance {
     let quick = RunStatus {
         last_outcome: Some(RunVerdict::Failed),
         consecutive_failures: Some(2),

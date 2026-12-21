@@ -61,11 +61,16 @@ pub async fn reconcile(repo: Arc<Repository>, ctx: Arc<Context>) -> Result<Actio
     // `ctx.repo_store` from here on — see `Context::mark_repo_synced`.
     ctx.mark_repo_synced();
     let start = std::time::Instant::now();
-    let result = reconcile_inner(&repo, &ctx).await;
     // #887: a child the apiserver rejected is surfaced as a non-terminal
-    // `Stalled=True`, and cleared once a pass gets through.
-    let result =
-        crate::io::surface_child_rejection_in_namespace(&ctx.client, repo.as_ref(), result).await;
+    // `Stalled=True`, and cleared once a pass applies it.
+    let result = crate::io::surface_child_rejection_in_namespace(
+        &ctx.client,
+        repo.as_ref(),
+        // Boxed: the pass's future is large, and moving it through the
+        // wrapper by value would put a copy of it on the stack.
+        Box::pin(reconcile_inner(&repo, &ctx)),
+    )
+    .await;
     ctx.metrics
         .record_reconcile("Repository", start.elapsed().as_secs_f64());
     status::record_status_metrics(repo.as_ref(), &ctx, result.is_ok()).await;
