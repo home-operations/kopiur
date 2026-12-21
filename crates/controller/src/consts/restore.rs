@@ -61,14 +61,16 @@ pub const POPULATING_PRIME_PVC_REASON: &str = "PopulatingPrimePvc";
 pub const NO_SNAPSHOT_CONTINUE_REASON: &str = "NoSnapshotContinue";
 /// `Restore` failure reason when the mover `Job` failed.
 pub const MOVER_JOB_FAILED_REASON: &str = "MoverJobFailed";
-/// `Restore` failure reason when the apiserver REJECTED the mover `Job` (or an
-/// object launched with it) as invalid — `422 Invalid` / `413` (#887). Terminal:
-/// the same object would be rebuilt from the same spec on every retry.
+/// `Restore` failure reason when the apiserver REJECTED the mover `Job` itself
+/// with field-validation causes — an invalid name or label value (#887).
+/// Terminal: the same Job would be rebuilt from the same spec on every retry.
 pub const MOVER_JOB_REJECTED_REASON: &str = "MoverJobRejected";
-/// `Restore` failure reason when the apiserver REJECTED an object launched
-/// WITH the mover Job — its ServiceAccount/Role/RoleBinding, credentials
-/// Secret, work-spec ConfigMap or cache PVC (#887). Terminal like
-/// [`MOVER_JOB_REJECTED_REASON`], but its fix is not "a shorter name".
+/// `Stalled` reason, on ANY kind, when the apiserver REJECTED an object
+/// launched WITH a mover Job — its ServiceAccount/Role/RoleBinding,
+/// credentials Secret, work-spec ConfigMap or cache PVC (#887). NOT terminal:
+/// it usually means an existing object with an immutable field, or an
+/// admission policy, and clears once that is dealt with
+/// ([`crate::io::surface_child_rejection`]).
 pub const MOVER_LAUNCH_REJECTED_REASON: &str = "MoverLaunchRejected";
 /// Event action for a rejected restore mover Job: recreate the Restore.
 pub const RECREATE_RESTORE_ACTION: &str = "RecreateRestore";

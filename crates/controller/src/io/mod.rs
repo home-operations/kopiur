@@ -10,6 +10,7 @@
 mod apply;
 mod cached;
 mod central;
+mod child_rejected;
 mod colocation;
 mod creds;
 mod detach;
@@ -27,6 +28,7 @@ mod staging;
 pub use apply::*;
 pub use cached::*;
 pub use central::*;
+pub use child_rejected::*;
 pub use colocation::*;
 pub use creds::*;
 pub use detach::*;

@@ -97,6 +97,10 @@ pub async fn reconcile(config: Arc<SnapshotPolicy>, ctx: Arc<Context>) -> Result
     // pending the policy comes back for it on a short cadence.
     let reset = cache_reset_step(&config, &ctx).await;
     let result = reconcile_inner(&config, &ctx).await;
+    // #887: a child the apiserver rejected (a verify Job, say) is surfaced as
+    // a non-terminal `Stalled=True`, and cleared once a pass gets through.
+    let result =
+        crate::io::surface_child_rejection_in_namespace(&ctx.client, config.as_ref(), result).await;
     ctx.metrics
         .record_reconcile("SnapshotPolicy", start.elapsed().as_secs_f64());
     match (reset, result) {

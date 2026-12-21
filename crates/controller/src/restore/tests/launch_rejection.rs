@@ -1,91 +1,120 @@
-//! #887 review: a rejection inside the restore mover launch is reported by
-//! WHICH object was refused — only the Job may be told to use a shorter name.
+//! #887 final review: only a rejection of the restore mover Job ITSELF that
+//! carries field-validation causes is final. An admission-policy denial (no
+//! causes) and a rejected launch object are left to the structural retry.
 
 use super::*;
 
-fn rejected(kind: &str) -> Error {
+fn rejected(kind: &str, fields: &[&str]) -> Error {
     io::child_apply_error(
         kind,
         "media",
         "obj",
-        kopiur_testkit::api_error(
-            422,
-            "Invalid",
-            "roleRef: Invalid value: cannot change roleRef",
+        kopiur_testkit::invalid_error(
+            "metadata.labels: must be no more than 63 characters",
+            fields,
         ),
     )
 }
 
 #[test]
-fn each_launch_object_kind_maps_to_its_own_rejection() {
-    for (kind, want) in [
-        ("Job", RejectedLaunchObject::MoverJob),
-        ("RoleBinding", RejectedLaunchObject::MoverIdentity),
-        ("Role", RejectedLaunchObject::MoverIdentity),
-        ("ServiceAccount", RejectedLaunchObject::MoverIdentity),
-        ("Secret", RejectedLaunchObject::MoverInputs),
-        ("ConfigMap", RejectedLaunchObject::MoverInputs),
-        ("PersistentVolumeClaim", RejectedLaunchObject::CacheClaim),
-        ("Deployment", RejectedLaunchObject::Other),
+fn only_a_job_rejected_for_its_own_fields_is_final() {
+    let field = ["metadata.labels"];
+    for (err, final_, why) in [
+        (
+            rejected("Job", &field),
+            true,
+            "the Job, with field causes (#887)",
+        ),
+        (
+            rejected("Job", &[]),
+            false,
+            "the Job, cause-less: an admission policy",
+        ),
+        (
+            rejected("RoleBinding", &field),
+            false,
+            "an immutable roleRef",
+        ),
+        (rejected("Secret", &field), false, "a launch input"),
+        (
+            rejected("PersistentVolumeClaim", &field),
+            false,
+            "the cache claim",
+        ),
+        (rejected("Deployment", &field), false, "any other kind"),
+        (
+            Error::Kube(kopiur_testkit::api_error(403, "Forbidden", "no")),
+            false,
+            "not a rejection at all",
+        ),
+        (
+            Error::Invariant("x".into()),
+            false,
+            "not an apiserver answer",
+        ),
     ] {
-        assert_eq!(RejectedLaunchObject::of_kind(kind), want, "{kind}");
+        assert_eq!(
+            restore_job_rejection_is_final(&err),
+            final_,
+            "{why}: {err:?}"
+        );
     }
 }
 
 #[test]
-fn only_a_rejected_job_is_reported_as_mover_job_rejected_with_a_name_fix() {
-    let job = RejectedLaunchObject::MoverJob;
-    assert_eq!(job.reason(), crate::consts::MOVER_JOB_REJECTED_REASON);
-    let msg = mover_job_rejected_message(job, &rejected("Job"));
-    assert!(msg.contains("--name"), "{msg}");
+fn the_final_rejection_message_says_what_why_and_fix() {
+    let msg = mover_job_rejected_message(&rejected("Job", &["metadata.labels"]));
     assert!(msg.contains("will not be retried"), "{msg}");
-
-    let rb = RejectedLaunchObject::MoverIdentity;
-    assert_eq!(rb.reason(), crate::consts::MOVER_LAUNCH_REJECTED_REASON);
-    let msg = mover_job_rejected_message(rb, &rejected("RoleBinding"));
     assert!(
-        !msg.contains("shorter"),
-        "a RoleBinding is not fixed by a name: {msg}"
+        msg.contains("Job `media/obj`"),
+        "names the refused Job: {msg}"
     );
-    assert!(msg.contains("roleRef"), "{msg}");
     assert!(
-        msg.contains("RoleBinding `media/obj`"),
-        "names the refused object: {msg}"
+        msg.contains("63 characters"),
+        "keeps the apiserver's words: {msg}"
     );
-    for other in [
-        RejectedLaunchObject::MoverInputs,
-        RejectedLaunchObject::CacheClaim,
-        RejectedLaunchObject::Other,
-    ] {
-        let msg = mover_job_rejected_message(other, &rejected("Secret"));
-        assert!(!msg.contains("shorter"), "{other:?}: {msg}");
-        assert!(msg.contains("Fix:"), "{other:?}: {msg}");
-    }
+    assert!(msg.contains("--name"), "{msg}");
 }
 
+/// `MoverLaunchRejected` is a non-terminal `Stalled` reason now, never a
+/// `Ready` reason on a `Failed` Restore, so it no longer blocks a retry of a
+/// Restore that failed for a repository outage.
 #[test]
-fn a_mover_launch_rejected_restore_is_never_retried() {
-    let restore: Restore = serde_json::from_value(serde_json::json!({
-        "apiVersion": "kopiur.home-operations.com/v1alpha1",
-        "kind": "Restore",
-        "metadata": { "name": "app", "namespace": "media", "uid": "u" },
-        "spec": {
-            "source": { "snapshotRef": { "name": "b" } },
-            "target": { "pvcRef": { "name": "data" } },
-        },
-        "status": {
-            "phase": "Failed",
-            "retry": { "attempts": 0 },
-            "failure": { "kopiaErrorClass": "RepositoryUnavailable", "message": "x",
-                         "retryRecommended": true, "op": "repository connect" },
-            "conditions": [{ "type": "Ready", "status": "False",
-                "reason": crate::consts::MOVER_LAUNCH_REJECTED_REASON, "message": "m",
-                "lastTransitionTime": "2026-12-01T00:00:00Z" }],
-        },
-    }))
-    .expect("restore");
+fn only_mover_job_rejected_is_a_final_ready_reason() {
+    let restore_with = |reason: &str| -> Restore {
+        serde_json::from_value(serde_json::json!({
+            "apiVersion": "kopiur.home-operations.com/v1alpha1",
+            "kind": "Restore",
+            "metadata": { "name": "app", "namespace": "media", "uid": "u" },
+            "spec": {
+                "source": { "snapshotRef": { "name": "b" } },
+                "target": { "pvcRef": { "name": "data" } },
+            },
+            "status": {
+                "phase": "Failed",
+                "retry": { "attempts": 0 },
+                "failure": { "kopiaErrorClass": "RepositoryUnavailable", "message": "x",
+                             "retryRecommended": true, "op": "repository connect" },
+                "conditions": [{ "type": "Ready", "status": "False",
+                    "reason": reason, "message": "m",
+                    "lastTransitionTime": "2026-12-01T00:00:00Z" }],
+            },
+        }))
+        .expect("restore")
+    };
     assert_eq!(
-        direct_retry_eligibility(&restore, chrono::Utc::now()),
+        direct_retry_eligibility(
+            &restore_with(crate::consts::MOVER_JOB_REJECTED_REASON),
+            chrono::Utc::now()
+        ),
         RetryEligibility::NotEligible
+    );
+    assert_ne!(
+        direct_retry_eligibility(
+            &restore_with(crate::consts::MOVER_JOB_FAILED_REASON),
+            chrono::Utc::now()
+        ),
+        RetryEligibility::NotEligible,
+        "an ordinary outage failure is still retried"
     );
 }

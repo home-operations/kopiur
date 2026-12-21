@@ -208,13 +208,15 @@ pub(super) async fn drive_direct_restore(
     .await
     {
         Ok(outcome) => outcome,
-        // #887: the apiserver refused the Job (or an object launched with
-        // it). The same spec rebuilds the same object, so this is final:
-        // `Failed` (Stalled=True) with the apiserver's reason, not a
-        // silent transient retry.
-        Err(ref err @ Error::ChildRejected { ref kind, .. }) => {
-            let rejected = RejectedLaunchObject::of_kind(kind);
-            return mover_job_rejected(ctx, restore, api, name, phase, rejected, err).await;
+        // #887: the apiserver refused the mover Job itself and named the
+        // fields that are invalid. The same spec rebuilds the same Job, so
+        // this is final: `Failed` (Stalled=True) with the apiserver's reason.
+        // Every other rejection (an admission-policy denial, which names no
+        // field; an object launched WITH the Job) can clear without a spec
+        // change, so it stays on the structural retry and the reconciler's
+        // wrapper surfaces it as a non-terminal `Stalled=True`.
+        Err(ref err) if restore_job_rejection_is_final(err) => {
+            return mover_job_rejected(ctx, restore, api, name, phase, err).await;
         }
         Err(e) => return Err(e),
     };

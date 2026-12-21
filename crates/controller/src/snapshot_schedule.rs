@@ -110,6 +110,11 @@ pub async fn reconcile(schedule: Arc<SnapshotSchedule>, ctx: Arc<Context>) -> Re
     ctx.mark_schedule_synced();
     let start = std::time::Instant::now();
     let result = reconcile_inner(&schedule, &ctx).await;
+    // #887: a child the apiserver rejected is surfaced as a non-terminal
+    // `Stalled=True`, and cleared once a pass gets through.
+    let result =
+        crate::io::surface_child_rejection_in_namespace(&ctx.client, schedule.as_ref(), result)
+            .await;
     ctx.metrics
         .record_reconcile("SnapshotSchedule", start.elapsed().as_secs_f64());
     result

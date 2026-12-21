@@ -20,6 +20,7 @@ mod direct_retry;
 mod handover;
 mod handshake_and_wait;
 mod job_naming;
+mod job_rejected_pass;
 mod launch_rejection;
 mod legacy_adoption;
 mod legacy_claim_adoption;

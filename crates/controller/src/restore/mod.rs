@@ -217,6 +217,11 @@ fn pinned_decision(resolved: Option<&ResolvedRestore>) -> Option<Resolution> {
 pub async fn reconcile(restore: Arc<Restore>, ctx: Arc<Context>) -> Result<Action> {
     let start = std::time::Instant::now();
     let result = reconcile_inner(&restore, &ctx).await;
+    // #887: a child the apiserver rejected is surfaced as a non-terminal
+    // `Stalled=True`, and cleared once a pass gets through.
+    let result =
+        crate::io::surface_child_rejection_in_namespace(&ctx.client, restore.as_ref(), result)
+            .await;
     // Reclaim the projected credential copy once no mover Job of this Restore
     // can still load it (#812). One call site for every path: a finished direct
     // restore, a populator between claims, a parked one. Cleanup never fails a

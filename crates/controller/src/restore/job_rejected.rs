@@ -1,7 +1,8 @@
 //! A direct restore's mover Job NAME and its REJECTION (#887): which name the
 //! Job goes by (bounded, with the pre-#887 name adopted when in flight), and
-//! the terminal `Failed` write when the apiserver refuses the Job or an object
-//! launched with it — with a reason and fix specific to WHICH object.
+//! the terminal `Failed` write when the apiserver refuses the Job for a field
+//! of its own. Every other rejection is non-terminal and surfaced by
+//! [`io::surface_child_rejection`].
 
 use super::*;
 
@@ -24,91 +25,62 @@ pub(super) async fn direct_restore_job_name(
     .await
 }
 
-/// Which object of a restore mover launch the apiserver refused (#887). Each
-/// gets its own reason and fix: only the Job itself is named after the
-/// `Restore`, so only it may say "use a shorter name".
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum RejectedLaunchObject {
-    /// The mover `Job`: built from the Restore's name and spec.
-    MoverJob,
-    /// The mover's `ServiceAccount`/`Role`/`RoleBinding`: an object of that
-    /// name already exists with an immutable field (`roleRef`) we cannot set.
-    MoverIdentity,
-    /// A credentials `Secret` or work-spec `ConfigMap` the mover loads.
-    MoverInputs,
-    /// The kopia cache `PersistentVolumeClaim` (`spec.mover.cache`).
-    CacheClaim,
-    /// Any other kind (reported generically, with the apiserver's words).
-    Other,
-}
-
-impl RejectedLaunchObject {
-    /// Classify the rejected object's `kind` (as carried by
-    /// [`Error::ChildRejected`]). **Pure.**
-    pub(super) fn of_kind(kind: &str) -> Self {
-        match kind {
-            "Job" => Self::MoverJob,
-            "ServiceAccount" | "Role" | "RoleBinding" => Self::MoverIdentity,
-            "Secret" | "ConfigMap" => Self::MoverInputs,
-            "PersistentVolumeClaim" => Self::CacheClaim,
-            _ => Self::Other,
+/// Whether a failed restore mover launch is FINAL (#887): the apiserver
+/// rejected the mover `Job` itself AND listed field-validation causes, i.e.
+/// the Job this Restore's spec builds is invalid and always will be (the
+/// reported case: a name or label value over the limit). **Pure.**
+///
+/// Not final, so left to the structural retry and
+/// [`io::surface_child_rejection`]:
+/// - a `422` with no causes: an admission policy (ValidatingAdmissionPolicy,
+///   webhook) denied the Job, and an admin can change the policy;
+/// - a rejected object launched WITH the Job (its RoleBinding, credentials
+///   Secret, cache PVC): the usual cause is an existing object with an
+///   immutable field, which deleting that object clears;
+/// - every error that is not a rejection at all.
+pub(super) fn restore_job_rejection_is_final(err: &Error) -> bool {
+    match err {
+        Error::ChildRejected { kind, source, .. } => {
+            io::RejectedChild::of_kind(kind) == io::RejectedChild::MoverJob
+                && io::has_field_causes(source)
         }
-    }
-
-    /// The `Ready` condition reason. Both are final for
-    /// [`direct_retry_eligibility`].
-    pub(super) fn reason(self) -> &'static str {
-        match self {
-            Self::MoverJob => crate::consts::MOVER_JOB_REJECTED_REASON,
-            Self::MoverIdentity | Self::MoverInputs | Self::CacheClaim | Self::Other => {
-                crate::consts::MOVER_LAUNCH_REJECTED_REASON
-            }
-        }
-    }
-
-    /// The "how to fix it" half of the message.
-    fn fix(self) -> &'static str {
-        match self {
-            Self::MoverJob => {
-                "Fix: correct the field the API server names. The Job is built from this \
-                 Restore's spec and its repository's `moverDefaults`; if the field is a name, \
-                 recreate the Restore with a shorter one (`kubectl kopiur restore --name`, at \
-                 most 57 characters). Then delete this Restore"
-            }
-            Self::MoverIdentity => {
-                "Fix: an object of that name already exists in the namespace with a field \
-                 Kubernetes will not let kopiur change (a RoleBinding's `roleRef` is immutable). \
-                 Delete that object so kopiur can recreate it, then recreate this Restore"
-            }
-            Self::MoverInputs => {
-                "Fix: the mover's credentials Secret or work spec was refused, usually for size. \
-                 Check the repository's credential Secrets and this Restore's `selection`, then \
-                 recreate this Restore"
-            }
-            Self::CacheClaim => {
-                "Fix: correct `spec.mover.cache` (or the repository's `moverDefaults.cache`), for \
-                 example its capacity or storage class, then recreate this Restore"
-            }
-            Self::Other => {
-                "Fix: correct the field the API server names, then recreate this Restore. If \
-                 nothing in the spec explains it, report it as a kopiur bug"
-            }
-        }
+        Error::Kube(_)
+        | Error::Kopia(_)
+        | Error::Validation(_)
+        | Error::MissingDependency(_)
+        | Error::MissingCaBundle(_)
+        | Error::BlockedOnGrant(_)
+        | Error::MissingRecordedIdentity(_)
+        | Error::MissingSourcePvc(_)
+        | Error::InheritSourceMissing(_)
+        | Error::Serialization(_)
+        | Error::BuildJob(_)
+        | Error::CatalogExpiryIncomplete { .. }
+        | Error::InvalidSchedule(_)
+        | Error::Invariant(_)
+        | Error::WebhookSetup(_)
+        | Error::WebhookCert(_) => false,
     }
 }
 
-/// Record a rejected restore mover launch (#887): `Failed` (so `Stalled=True`)
-/// with `rejected`'s reason, the apiserver's answer and `rejected`'s fix in the
+/// The "how to fix it" half of a final mover-Job rejection.
+const MOVER_JOB_REJECTED_FIX: &str = "Fix: correct the field the API server names. The Job is \
+     built from this Restore's spec and its repository's `moverDefaults`; if the field is a \
+     name, recreate the Restore with a shorter one (`kubectl kopiur restore --name`, at most 57 \
+     characters). Then delete this Restore";
+
+/// Record a FINAL rejection of the restore mover Job (#887, see
+/// [`restore_job_rejection_is_final`]): `Failed` (so `Stalled=True`) with
+/// reason `MoverJobRejected`, the apiserver's answer and the fix in the
 /// message, and a Warning Event. Written once: a Restore already `Failed` only
 /// requeues. Terminal by design — [`direct_retry_eligibility`] never re-runs
-/// either reason — and the slow requeue is just the steady heartbeat.
+/// it — and the slow requeue is just the steady heartbeat.
 pub(super) async fn mover_job_rejected(
     ctx: &Context,
     restore: &Restore,
     api: &Api<Restore>,
     name: &str,
     phase: Option<&RestorePhase>,
-    rejected: RejectedLaunchObject,
     err: &Error,
 ) -> Result<Action> {
     let requeue = Action::requeue(std::time::Duration::from_secs(600));
@@ -124,23 +96,27 @@ pub(super) async fn mover_job_rejected(
         )
         | None => {}
     }
-    let message = mover_job_rejected_message(rejected, err);
-    tracing::warn!(restore = %name, error = %err, ?rejected, "the API server rejected the restore mover launch");
+    let message = mover_job_rejected_message(err);
+    tracing::warn!(restore = %name, error = %err, "the API server rejected the restore mover Job");
     // Live conditions base, like every terminal write here: this pass may
     // already have patched launch-time conditions. Gone: nothing to record.
-    let Some(live) = io::live_conditions_source(api, name, restore).await else {
+    // A failed re-read is returned, never papered over with the pass-start
+    // copy: the patch replaces the whole conditions array, so building it on
+    // a stale one would erase what this pass already wrote.
+    let Some(live) = api.get_opt(name).await? else {
         return Ok(requeue);
     };
+    let reason = crate::consts::MOVER_JOB_REJECTED_REASON;
     io::patch_status(
         api,
         name,
-        restore_ready_status(&live, RestorePhase::Failed, rejected.reason(), &message),
+        restore_ready_status(&live, RestorePhase::Failed, reason, &message),
     )
     .await?;
     io::publish_warning_event(
         ctx,
         restore,
-        rejected.reason(),
+        reason,
         crate::consts::RECREATE_RESTORE_ACTION,
         &message,
     )
@@ -148,12 +124,12 @@ pub(super) async fn mover_job_rejected(
     Ok(requeue)
 }
 
-/// The `Ready=False`/`Stalled=True` message for a rejected restore mover
-/// launch: what (the apiserver refused it, and it will not be retried), why
-/// (the apiserver's own words, carried by `err`), and `rejected`'s fix. **Pure.**
-pub(super) fn mover_job_rejected_message(rejected: RejectedLaunchObject, err: &Error) -> String {
+/// The `Ready=False`/`Stalled=True` message for a finally rejected restore
+/// mover Job: what (the apiserver refused it, and it will not be retried), why
+/// (the apiserver's own words, carried by `err`), and the fix. **Pure.**
+pub(super) fn mover_job_rejected_message(err: &Error) -> String {
     format!(
-        "the restore mover could not be launched and this restore will not be retried: {err}. {}",
-        rejected.fix()
+        "the restore mover Job could not be created and this restore will not be retried: \
+         {err}. {MOVER_JOB_REJECTED_FIX}"
     )
 }

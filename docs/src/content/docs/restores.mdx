@@ -36,7 +36,11 @@ Any valid name works, up to 253 characters. The restore mover Job is named after
 
 `kubectl kopiur restore` and the console name a `Restore` for you when you don't: `restore-<source>-<timestamp>`, kept within 57 characters. See [the CLI reference](/cli/backup-restore/#restore).
 
-If the apiserver still refuses the mover Job as invalid, the `Restore` goes to `Failed` with reason `MoverJobRejected` and `Stalled=True`, and the message quotes the apiserver's reason. If it refuses an object launched with the Job instead (the mover's RoleBinding, a credentials Secret, the cache PVC), the reason is `MoverLaunchRejected` and the message gives the fix for that object. Neither is retried, because the same spec builds the same objects every time. See [Troubleshooting → `MoverJobRejected`](/troubleshooting/#restore-failed-with-moverjobrejected-or-moverlaunchrejected--the-apiserver-refused-the-mover-job).
+That paragraph is about a **direct** restore (`target.pvcRef`, `target.pvc`, a stream target). A **populator** restore (`target.populator`) runs one Job per claiming PVC, named `<restore>-populate-<hash>`. That name is kept within 63 characters, not 57: a `Restore` name over 45 characters is cut short before `-populate-`, and the 8-character hash of the claiming PVC is always kept whole.
+
+If the apiserver refuses a direct restore's mover Job as invalid and names the field at fault, the `Restore` goes to `Failed` with reason `MoverJobRejected` and `Stalled=True`, and the message quotes the apiserver's reason. It is not retried, because the same spec builds the same Job every time. See [Troubleshooting → `MoverJobRejected`](/troubleshooting/#restore-failed-with-moverjobrejected--the-apiserver-refused-the-mover-job).
+
+Every other rejection is retried every 5 minutes and does **not** fail the `Restore`: a populator restore's Job, a Job an admission policy denied, or an object launched with the Job (the mover's `RoleBinding`, a credentials `Secret`, the cache PVC). The `Restore` shows `Stalled=True` with reason `ChildRejected` or `MoverLaunchRejected` and a message with the fix, and the condition clears by itself once the object is accepted. See [Troubleshooting → `ChildRejected`](/troubleshooting/#stalledtrue-with-childrejected-or-moverlaunchrejected--the-apiserver-refused-an-object-kopiur-built).
 
 ## Where to restore _from_ — `source`
 

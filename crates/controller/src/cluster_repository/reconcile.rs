@@ -26,6 +26,14 @@ pub async fn reconcile(repo: Arc<ClusterRepository>, ctx: Arc<Context>) -> Resul
     ctx.mark_crepo_synced();
     let start = std::time::Instant::now();
     let result = reconcile_inner(&repo, &ctx).await;
+    // #887: a child the apiserver rejected is surfaced as a non-terminal
+    // `Stalled=True`, and cleared once a pass gets through.
+    let result = io::surface_child_rejection(
+        &Api::<ClusterRepository>::all(ctx.client.clone()),
+        repo.as_ref(),
+        result,
+    )
+    .await;
     ctx.metrics
         .record_reconcile("ClusterRepository", start.elapsed().as_secs_f64());
     status::record_status_metrics(repo.as_ref(), &ctx, result.is_ok()).await;

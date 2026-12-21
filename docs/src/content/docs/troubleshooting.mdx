@@ -168,6 +168,8 @@ $ kubectl get jobs -A \
     -l 'app.kubernetes.io/managed-by=kopiur,kopiur.home-operations.com/verify-pool' -o wide
 ```
 
+A verification that cannot start for a reason of its own never holds the queue. If its credential Secret is missing, its namespace has not opted in to privileged movers, or the apiserver refuses its Job, the policy reports that error, takes no slot and keeps no place, and the repository's other verifications run. Only a passing apiserver failure (a conflict, a `429`, a `5xx`, a dropped connection) keeps a verification's place for its next attempt.
+
 On `/metrics`, `count(kopiur_snapshot_verify_waiting_for_slot)` is how many policies are waiting. A queue that never drains means the cap is below what the verify schedules need, or one verify Job is wedged. Spread the verify crons with a `jitter` (for example `2h30m`) before raising the cap, since every extra concurrent verify is another full listing of the same backend. `maxConcurrentVerifyJobs: 0` removes the cap.
 
 ### `ReplacementHeld=True` — a `Replace` schedule stopped firing
@@ -431,15 +433,15 @@ spec:
     podStartupDeadlineSeconds: 900 # tolerate up to 15m to start
 ```
 
-## Restore `Failed` with `MoverJobRejected` or `MoverLaunchRejected` — the apiserver refused the mover Job
+## Restore `Failed` with `MoverJobRejected` — the apiserver refused the mover Job
 
-The restore mover **Job was never created**. The apiserver rejected it as invalid (HTTP `422 Invalid`) or too large (`413`). The same spec would build the same Job on every retry, so the `Restore` fails at once with `Stalled=True`. In 0.11.6 and earlier this retried silently and the `Restore` sat in `Resolving` for ever. The message quotes the apiserver's own reason:
+The restore mover **Job was never created**. The apiserver rejected it as invalid (HTTP `422 Invalid`) and named the fields that are wrong. The same spec would build the same Job on every retry, so the `Restore` fails at once with `Stalled=True`. In 0.11.6 and earlier this retried silently and the `Restore` sat in `Resolving` for ever. The message quotes the apiserver's own reason:
 
 ```console
 $ kubectl get restore <name> -n <ns> \
     -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}{"\n"}{.status.conditions[?(@.type=="Ready")].message}'
 MoverJobRejected
-the restore mover could not be launched and this restore will not be retried: the API server rejected Job `<ns>/<job>` …
+the restore mover Job could not be created and this restore will not be retried: the API server rejected Job `<ns>/<job>` …
 ```
 
 A Warning Event with the same reason is recorded on the `Restore`. Kopiur now keeps every Job name and label it builds within Kubernetes' limits, so names are no longer the usual cause. If you see this reason:
@@ -448,9 +450,30 @@ A Warning Event with the same reason is recorded on the `Restore`. Kopiur now ke
 2. If it is a name or label, recreate the `Restore` with a shorter name: `kubectl kopiur restore … --name <at most 57 characters>`. Delete the failed one.
 3. If every name is short, the field comes from the `Restore`'s spec or the repository's `moverDefaults`. Fix it there and recreate the `Restore`. If nothing in your spec explains it, [report a bug](https://github.com/home-operations/kopiur/issues) and include the message.
 
-`MoverLaunchRejected` means the Job was fine but an object launched **with** it was refused: the mover's `ServiceAccount`, `Role` or `RoleBinding`, a credentials `Secret`, the work-spec `ConfigMap`, or the cache PVC. The message names the object and gives the fix for that kind. A shorter name does not help here. The usual case is an existing `RoleBinding` of the same name whose `roleRef` points elsewhere: `roleRef` cannot be changed, so delete that `RoleBinding` and recreate the `Restore`. Neither reason is retried.
+This is the only rejection that fails a `Restore` for good. Everything else the apiserver refuses is retried: see the next section.
 
-Any other object Kopiur builds that the apiserver rejects the same way is reported as `ChildRejected`. It shows up as a Warning Event on the object and in the operator log. It is retried only every 5 minutes, because it cannot succeed until something changes.
+## `Stalled=True` with `ChildRejected` or `MoverLaunchRejected` — the apiserver refused an object Kopiur built
+
+Kopiur built an object for this resource (a mover Job, its `RoleBinding`, a credentials `Secret`, a cache PVC, a web-UI `Deployment`) and the apiserver refused it with HTTP `422 Invalid` or `413`. The resource is **not** failed. Kopiur retries every 5 minutes, sets `Stalled=True` so that `kubectl wait`, Flux and Argo see it, and records a Warning Event. The condition clears by itself on the first pass that gets through. Any kind can show it: `Snapshot`, `SnapshotPolicy` (a verify Job), `Maintenance`, `Restore`, both replications, `Repository` and `ClusterRepository`.
+
+```console
+$ kubectl get snapshot <name> -n <ns> \
+    -o jsonpath='{.status.conditions[?(@.type=="Stalled")].reason}{"\n"}{.status.conditions[?(@.type=="Stalled")].message}'
+ChildRejected
+the API server rejected Job `<ns>/<job>`, which kopiur built for this Snapshot (…). Fix: …
+```
+
+The message names the refused object, quotes the apiserver, and gives the fix for that kind of object. The three causes, most likely first:
+
+| What the message says                                                  | Cause                                                                                                                                                                                                                                               | Fix                                                                                                                                                 |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ValidatingAdmissionPolicy '…' denied request`, or a webhook's message | **An admission policy denied the object.** A `ValidatingAdmissionPolicy` answers with the same `422 Invalid` as a field error, but names no field. Policy engines that forbid, say, Jobs without resource limits or a given `securityContext` land here. | Change the policy, or the mover setting it objects to (`mover.resources`, `mover.securityContext`, the repository's `moverDefaults`). Nothing to recreate. |
+| Reason `MoverLaunchRejected`, a `RoleBinding`, and `roleRef`           | **An object of that name already exists** with a field Kubernetes will not let anyone change. A `RoleBinding`'s `roleRef` is immutable, so one left over from something else blocks Kopiur's.                                                         | Delete the existing object. Kopiur recreates it on the next pass.                                                                                   |
+| A field of the object, such as `spec.resources` or a storage class     | **A value in your spec is invalid** for that object: a cache capacity, a storage class, a resource quantity.                                                                                                                                         | Correct the field in the resource's spec or the repository's `moverDefaults`.                                                                       |
+
+`MoverLaunchRejected` is the reason when the refused object is one launched **with** a mover Job: its `ServiceAccount`, `Role` or `RoleBinding`, a credentials `Secret`, the work-spec `ConfigMap`, or the cache PVC. `ChildRejected` is the reason for a Job the apiserver refused without naming a field, and for every other kind. A shorter name does not help with either.
+
+A queued verification that hits this gives up its place in the [verify queue](/repositories/#concurrency--cap-the-mover-jobs-one-repository-runs-at-once) and rejoins at the back, so the repository's other verifications are not held up behind it.
 
 ## Mover pod stuck with `Multi-Attach error` (RWO PVC)
 
