@@ -296,7 +296,10 @@ pub(super) fn config_label_stamp(
         return None;
     }
 
-    Some(policy_ref.name.clone())
+    // The operator selects a policy's children by `label_value(name)` (#887):
+    // the name itself when it fits 63 characters, a stable hash past that (a
+    // raw over-long value would get the whole Snapshot rejected).
+    Some(api::naming::label_value(&policy_ref.name))
 }
 
 /// Build the JSON-patch op that stamps `CONFIG_LABEL = value` on a `Snapshot`,

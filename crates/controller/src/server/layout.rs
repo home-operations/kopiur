@@ -25,14 +25,92 @@ pub const SERVER_CACHE_DIR: &str = "/cache";
 /// kopia log dir, under [`SERVER_CACHE_DIR`] so it needs no volume of its own.
 pub const SERVER_LOG_DIR: &str = "/cache/logs";
 
-/// The `Deployment`/`Service`/`ConfigMap` name for a repository's server.
-pub fn server_object_name(instance: &str) -> String {
-    format!("{instance}-kopia-ui")
+/// Suffix of the `Deployment`/`Service`/`ConfigMap` name.
+const OBJECT_SUFFIX: &str = "-kopia-ui";
+/// Suffix of the generated-auth `Secret` name.
+const GENERATED_SECRET_SUFFIX: &str = "-kopia-ui-auth";
+/// Suffix stem of the mirrored-credentials `Secret` names (`-{idx}` appended
+/// past slot 0).
+pub(super) const MIRRORED_CREDS_SUFFIX: &str = "-kopia-ui-repo-creds";
+
+/// Whether `instance`'s historic server names are still used verbatim: its
+/// `Service` name `<instance>-kopia-ui` fits the 63-character DNS-label limit
+/// (instances of at most 54 characters). Such a server works today, so NONE of
+/// its object names may change — least of all the generated password Secret,
+/// whose rename would mint a new password (#887).
+fn historic_names_fit(instance: &str) -> bool {
+    instance.len() + OBJECT_SUFFIX.len() <= 63
 }
 
-/// The operator-owned `Secret` name for `Generate` auth.
+/// One server child name: `<instance><suffix>` verbatim when the server's
+/// historic names fit ([`historic_names_fit`]); otherwise bounded to 63 as
+/// `<instance-head>-<short_hash(instance)><suffix>` — suffix preserved, stem
+/// truncated, deterministic, and distinct for two long instances sharing a head.
+/// The bounded branch only ever applies to a server that could not have worked
+/// (its Service name was invalid), so it renames nothing in service.
+pub(super) fn server_child_name(instance: &str, suffix: &str) -> String {
+    if historic_names_fit(instance) {
+        return format!("{instance}{suffix}");
+    }
+    let hash = kopiur_api::naming::short_hash(instance);
+    let keep = 63usize.saturating_sub(suffix.len() + hash.len() + 1);
+    let head: String = instance.chars().take(keep).collect();
+    let head = head.trim_end_matches(['-', '.']);
+    format!("{head}-{hash}{suffix}")
+}
+
+/// The `Deployment`/`Service`/`ConfigMap` name for a repository's server:
+/// `<instance>-kopia-ui`, bounded to 63 characters for a long instance (#887).
+pub fn server_object_name(instance: &str) -> String {
+    server_child_name(instance, OBJECT_SUFFIX)
+}
+
+/// The operator-owned `Secret` name for `Generate` auth:
+/// `<instance>-kopia-ui-auth`, bounded like [`server_object_name`].
 pub fn generated_secret_name(instance: &str) -> String {
-    format!("{instance}-kopia-ui-auth")
+    server_child_name(instance, GENERATED_SECRET_SUFFIX)
+}
+
+/// The names a server's objects had before #887, for an instance whose names
+/// changed AND whose old objects could have been created — see
+/// [`legacy_server_names`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacyServerNames {
+    /// The old `Deployment`/`ConfigMap` (and never-valid `Service`) name.
+    pub object: String,
+    /// The old generated-auth `Secret` name.
+    pub generated_secret: String,
+    /// The old mirrored-credentials `Secret` names, slot by slot.
+    pub mirrored_creds: Vec<String>,
+}
+
+/// The pre-#887 names of `instance`'s server objects, when they differ from
+/// today's and may exist: `Some` only for an instance of 55 to 63 characters.
+///
+/// There `<instance>-kopia-ui` (64–72 characters) was a valid Deployment and
+/// ConfigMap name but never a valid Service name, so a Deployment could be
+/// running with no Service in front of it; those objects are reaped under
+/// these names. Past 63 characters the instance LABEL alone was invalid, so
+/// nothing was ever created; at 54 or fewer nothing was renamed.
+pub fn legacy_server_names(instance: &str) -> Option<LegacyServerNames> {
+    if historic_names_fit(instance) || instance.len() > 63 {
+        return None;
+    }
+    Some(LegacyServerNames {
+        object: format!("{instance}{OBJECT_SUFFIX}"),
+        generated_secret: format!("{instance}{GENERATED_SECRET_SUFFIX}"),
+        mirrored_creds: (0..=kopiur_api::creds::MAX_CREDS_IDX)
+            .map(|idx| legacy_mirrored_name(instance, idx))
+            .collect(),
+    })
+}
+
+/// The `idx`-th mirrored-credentials name with no bounding (the pre-#887 form).
+fn legacy_mirrored_name(instance: &str, idx: usize) -> String {
+    match idx {
+        0 => format!("{instance}{MIRRORED_CREDS_SUFFIX}"),
+        n => format!("{instance}{MIRRORED_CREDS_SUFFIX}-{n}"),
+    }
 }
 
 /// The selector labels shared by the Deployment, its pods, and the Service. These
@@ -40,7 +118,13 @@ pub fn generated_secret_name(instance: &str) -> String {
 pub fn selector_labels(instance: &str) -> BTreeMap<String, String> {
     BTreeMap::from([
         (SERVER_NAME_LABEL.to_string(), SERVER_NAME_VALUE.to_string()),
-        (SERVER_INSTANCE_LABEL.to_string(), instance.to_string()),
+        // Bounded (#887): identical to the instance up to 63 characters, and a
+        // longer instance could never have had a Deployment, so the immutable
+        // matchLabels of every live server are unchanged.
+        (
+            SERVER_INSTANCE_LABEL.to_string(),
+            kopiur_api::naming::label_value(instance),
+        ),
         (
             SERVER_COMPONENT_LABEL.to_string(),
             SERVER_COMPONENT_VALUE.to_string(),
@@ -56,7 +140,7 @@ pub fn selector_labels(instance: &str) -> BTreeMap<String, String> {
 /// `managed-by` is added to the object metadata only — NOT to [`selector_labels`],
 /// which the `Service` selector and `Deployment` matchLabels use for routing and
 /// must stay stable.
-pub(super) fn object_labels(
+pub(crate) fn object_labels(
     instance: &str,
     extra: &BTreeMap<String, String>,
 ) -> BTreeMap<String, String> {

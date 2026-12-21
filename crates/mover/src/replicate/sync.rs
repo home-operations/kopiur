@@ -222,16 +222,25 @@ pub async fn prune_copy_crs(
     Ok((pruned, failed))
 }
 
+/// The three-label selector for one replication's copies in one destination
+/// repository. **Pure.** The replication label is
+/// [`kopiur_api::naming::label_value`] of the CR name — what
+/// [`super::copy::build_copy_snapshot`] stamps (#887).
+pub(super) fn copy_rows_selector(repl_name: &str, dest_repo_uid: &str) -> String {
+    format!(
+        "{SNAPSHOT_REPLICATION_LABEL}={},{ORIGIN_LABEL}={},{REPOSITORY_UID_LABEL}={dest_repo_uid}",
+        kopiur_api::naming::label_value(repl_name),
+        Origin::Replicated.label_value(),
+    )
+}
+
 /// LIST the three-label candidate set and extract the prune-relevant rows.
 async fn list_copy_rows(
     api: &kube::Api<Snapshot>,
     repl_name: &str,
     dest_repo_uid: &str,
 ) -> Result<Vec<CopyRow>, kube::Error> {
-    let selector = format!(
-        "{SNAPSHOT_REPLICATION_LABEL}={repl_name},{ORIGIN_LABEL}={},{REPOSITORY_UID_LABEL}={dest_repo_uid}",
-        Origin::Replicated.label_value(),
-    );
+    let selector = copy_rows_selector(repl_name, dest_repo_uid);
     let list = api.list(&ListParams::default().labels(&selector)).await?;
     Ok(list
         .items

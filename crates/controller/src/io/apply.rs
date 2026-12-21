@@ -55,7 +55,7 @@ pub fn child_apply_error(kind: &str, namespace: &str, name: &str, err: kube::Err
             kind: kind.to_string(),
             namespace: namespace.to_string(),
             name: name.to_string(),
-            source: err,
+            source: Box::new(err),
         }
     } else {
         Error::Kube(err)

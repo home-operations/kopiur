@@ -13,6 +13,7 @@ use kopiur_api::{
 
 use kopiur_api::backend::{BackendAuth, FilesystemBackend, S3Backend};
 use kopiur_api::common::{SecretKeyRef, SecretRef};
+mod labeled_owner;
 mod references;
 mod replication_mappers;
 mod restore_and_snapshot_mappers;

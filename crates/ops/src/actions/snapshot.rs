@@ -102,7 +102,10 @@ pub fn build_snapshot_for(
                 ORIGIN_LABEL.to_string(),
                 Origin::Manual.label_value().to_string(),
             ),
-            (CONFIG_LABEL.to_string(), req.policy.clone()),
+            (
+                CONFIG_LABEL.to_string(),
+                kopiur_api::naming::label_value(&req.policy),
+            ),
         ]
         .into(),
     );

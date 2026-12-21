@@ -147,7 +147,11 @@ pub(in crate::snapshot) fn run_labels(
 ) -> BTreeMap<String, String> {
     let mut labels = BTreeMap::new();
     labels.insert(ORIGIN_LABEL.to_string(), origin.label_value().to_string());
-    labels.insert(CONFIG_LABEL.to_string(), config.name_any());
+    // Bounded (#887): identical to the policy name up to 63 characters.
+    labels.insert(
+        CONFIG_LABEL.to_string(),
+        kopiur_api::naming::label_value(&config.name_any()),
+    );
     labels
 }
 

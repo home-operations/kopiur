@@ -110,9 +110,11 @@ pub fn build_copy_snapshot(
     );
     labels.insert(SNAPSHOT_ID_LABEL.to_string(), dest_entry.id.clone());
     labels.insert(REPOSITORY_UID_LABEL.to_string(), dest_repo.uid.clone());
+    // Bounded (#887): the prune LIST (`sync::copy_rows_selector`) selects on
+    // this same `label_value`, identical to the name when it fits 63 chars.
     labels.insert(
         SNAPSHOT_REPLICATION_LABEL.to_string(),
-        repl_name.to_string(),
+        kopiur_api::naming::label_value(repl_name),
     );
 
     let mut snapshot = Snapshot::new(

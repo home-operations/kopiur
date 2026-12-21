@@ -197,3 +197,32 @@ fn wire_repo_refs_map_kinds_via_the_serde_values() {
     assert_eq!(s.kind, RepositoryKind::Repository);
     assert_eq!(s.namespace.as_deref(), Some("backups"));
 }
+
+// --- #887: a long replication name renders valid label values ----------------
+
+#[test]
+fn a_100_char_replication_name_stamps_a_valid_label_its_prune_selects() {
+    let long = "r".repeat(100);
+    let e = entry(
+        "destid1",
+        "mydb",
+        "prod",
+        "/pvc/mydb",
+        "2026-08-01T02:00:00Z",
+        "2026-08-01T02:05:00Z",
+    );
+    let (snap, _) =
+        build_copy_snapshot(&long, "backups", &dest_repo(), &source_repo(), &e, "srcid9");
+    let labels = snap.metadata.labels.as_ref().expect("labels");
+    for (k, v) in labels {
+        assert!(v.len() <= 63, "{k}={v} is {} chars", v.len());
+    }
+    let stamped = &labels[SNAPSHOT_REPLICATION_LABEL];
+    assert_eq!(*stamped, kopiur_api::naming::label_value(&long));
+    // The prune LIST selects on exactly what the copy carries.
+    let selector = super::super::sync::copy_rows_selector(&long, "dest-uid-1");
+    assert!(
+        selector.starts_with(&format!("{SNAPSHOT_REPLICATION_LABEL}={stamped},")),
+        "{selector}"
+    );
+}

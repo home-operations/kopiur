@@ -25,14 +25,21 @@ use super::*;
 /// so decoding full `Snapshot` objects on this trigger stream was pure
 /// apiserver/CPU waste. Rows without the label (discovered, raw-applied) map to
 /// nothing by design — see the CONFIG_LABEL data-safety contract in `consts`.
+///
+/// The label value is `label_value(policy)` (#887): the name when it fits 63
+/// characters, a one-way hash past that, so it is resolved through the policy
+/// `store` rather than read back as a name.
 pub fn snapshot_meta_to_policy(
+    store: &Store<SnapshotPolicy>,
     snapshot: &PartialObjectMeta<Snapshot>,
 ) -> Option<ObjectRef<SnapshotPolicy>> {
     match (
         snapshot.labels().get(crate::consts::CONFIG_LABEL),
         snapshot.namespace(),
     ) {
-        (Some(policy), Some(ns)) => Some(ObjectRef::<SnapshotPolicy>::new(policy).within(&ns)),
+        (Some(value), Some(ns)) => Some(super::labeled_owner::policy_for_config_label(
+            store, &ns, value,
+        )),
         (None, _) | (_, None) => None,
     }
 }

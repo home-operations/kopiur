@@ -6,6 +6,17 @@ sidebar:
 
 This page covers upgrading the operator across releases. Most upgrades are a routine `helm upgrade`, or a Flux or Argo reconcile: bump the chart version, roll the Deployments, done. The one exception so far is **0.5.x → 0.6.0**, which moves the CustomResourceDefinitions (CRDs) between two Helm mechanisms and needs one deliberate step to avoid data loss. Read that section before you cross it.
 
+## After 0.11.6: long names no longer break restores, mover Jobs or the web UI (no action needed)
+
+A name longer than Kubernetes allows used to reach the cluster as-is. The worst case was a restore of a replicated snapshot without `--name`: the default `restore-<source>-<timestamp>` came to 67 characters, the apiserver rejected the restore Job, and the `Restore` waited in `Resolving` for ever. Kopiur now shortens every such name itself. Names that already fit are unchanged.
+
+- **Default names from the CLI and the console.** `restore-<source>-<timestamp>` and `<policy>-manual-<timestamp>` stay within 57 characters. A long source or policy name is cut short and gets an 8-character hash. The timestamp is never cut. A `--name` you pass is used as given.
+- **The restore Job.** It takes the `Restore`'s name only when that fits 57 characters. A longer name is cut short and hashed. A `Restore` named 58 to 63 characters may have a Job running under its full name across the upgrade. The operator finds that Job and finishes it, so the restore never runs twice.
+- **Labels.** A label that carries a resource name gets the same treatment past 63 characters. That covers the policy and schedule labels on `Snapshot`s, the instance labels on maintenance, replication and verify Jobs, a repository's discovery Job and its web-UI server, and the replication label on copied snapshots. A name that long could never be stored in a label before, so no object you have today changes.
+- **The web-UI server** (`spec.server`). Its object names change only for a repository named over 54 characters, whose `<name>-kopia-ui` Service name was never valid. A server like that never worked. The operator now creates it under shorter names and deletes the Deployment, ConfigMap and Secrets it left under the old ones, but only if they belong to that repository. A generated password is regenerated in that case, because the old Secret is one of the objects replaced.
+- **A rejected mover Job fails the `Restore`.** If the apiserver still refuses a restore Job as invalid, the `Restore` now goes to `Failed` with reason `MoverJobRejected` and `Stalled=True`. It used to retry silently. See [`MoverJobRejected`](/troubleshooting/#restore-failed-with-moverjobrejected--the-apiserver-refused-the-mover-job).
+- **No more warning for long `Restore` names.** Admission used to warn when a `Restore` name was over 57 characters. That warning no longer applies and has been removed.
+
 ## After 0.11.2: the CLI names a namespaced repository `Repository/<namespace>/<name>` (only if you parse CLI output)
 
 `kubectl kopiur status`, `kubectl kopiur snapshots -o wide` (the `COPIED-FROM` column) and `doctor` now print a namespaced repository as `Repository/<namespace>/<name>` instead of its bare name, the same form the console uses; a cluster-scoped one stays `ClusterRepository/<name>`. See [`status`](/cli/operations/#status).
@@ -135,7 +146,7 @@ Kubernetes 1.37's `WorkloadWithJob` derives a `<job>-pgt-0` name from every Job,
 - **Snapshot-delete batches (`snapdel-*`)** get shorter names. In-flight batches are found by label and by their member list, never by name, so a batch running across the upgrade is still recognized and nothing is deleted twice.
 - **Pin Jobs (`<snapshot>-pin`), `runJob` hook Jobs, and repository discovery Jobs (`<repo>-discovery`)** only change for long names. The operator first looks for a Job under the old name, so one running across the upgrade is finished, not started a second time.
 
-A backup Job takes its `Snapshot`'s name and a restore Job takes its `Restore`'s name, so those cannot be shortened. Admission now **warns** when a `Snapshot` or `Restore` name is longer than 57 characters, or a `SnapshotSchedule` name is longer than 42 (each run is `<schedule>-<14-digit timestamp>`). Pick shorter names if your cluster runs Kubernetes 1.37 or later. Two generated names can still reach 63 characters and are not capped yet: fanned-out or multi-repository `Snapshot` children (and so their backup Jobs), and populator restore Jobs (`<restore>-populate-<hash>`, when the `Restore` name is over 39 characters).
+A backup Job takes its `Snapshot`'s name, so it cannot be shortened. (A restore Job is capped as well since 0.11.6; see [above](#after-0116-long-names-no-longer-break-restores-mover-jobs-or-the-web-ui-no-action-needed).) Admission now **warns** when a `Snapshot` name is longer than 57 characters, or a `SnapshotSchedule` name is longer than 42 (each run is `<schedule>-<14-digit timestamp>`). Pick shorter names if your cluster runs Kubernetes 1.37 or later. Two generated names can still reach 63 characters and are not capped yet: fanned-out or multi-repository `Snapshot` children (and so their backup Jobs), and populator restore Jobs (`<restore>-populate-<hash>`, when the `Restore` name is over 39 characters).
 
 ## Per-repository mover concurrency: what the first reconcile after the upgrade does
 

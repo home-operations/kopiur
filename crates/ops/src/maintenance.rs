@@ -92,7 +92,8 @@ pub fn failure_detail(maint: &Maintenance, requested_at: &str) -> String {
         .unwrap_or_default();
     format!(
         "maintenance {name} manual run (requested {requested_at}) failed{condition_msg}\n\
-         Find its Jobs with `kubectl get jobs -l kopiur.home-operations.com/maintenance={name}`\n"
+         Find its Jobs with `kubectl get jobs -l kopiur.home-operations.com/maintenance={}`\n",
+        kopiur_api::naming::label_value(name)
     )
 }
 

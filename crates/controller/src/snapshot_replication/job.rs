@@ -78,15 +78,7 @@ pub(super) async fn spawn_snapshot_replication_job(
     }
     let work_spec = build_snapshot_replication_work_spec(repl, source, dest, namespace, cr_name)?;
 
-    let mut labels = BTreeMap::new();
-    labels.insert(
-        COMPONENT_LABEL.to_string(),
-        SNAPSHOT_REPLICATION_COMPONENT.to_string(),
-    );
-    labels.insert(
-        SNAPSHOT_REPLICATION_INSTANCE_LABEL.to_string(),
-        cr_name.to_string(),
-    );
+    let mut labels = snapshot_replication_job_labels(cr_name);
     // Pool membership, on the SOURCE repository: `kopia snapshot migrate` reads
     // the source and writes the destination from ONE pod, and a Job carries one
     // pool label, so the source — the side whose read load the cap exists to
@@ -200,4 +192,20 @@ pub(super) async fn spawn_snapshot_replication_job(
 /// `<cr>-srepl-<unix_slot>` (truncate+hash long names, like maintenance).
 pub(super) fn snapshot_replication_job_name(cr: &str, slot: DateTime<Utc>) -> String {
     suffixed_job_name(cr, &format!("-srepl-{}", slot.timestamp()))
+}
+
+/// The component + instance labels a `SnapshotReplication` mover Job carries —
+/// exactly what `replication_run::job_selector` selects on. The instance value
+/// is [`kopiur_api::naming::label_value`] of the CR name (#887). Pure.
+pub(super) fn snapshot_replication_job_labels(cr_name: &str) -> BTreeMap<String, String> {
+    BTreeMap::from([
+        (
+            COMPONENT_LABEL.to_string(),
+            SNAPSHOT_REPLICATION_COMPONENT.to_string(),
+        ),
+        (
+            SNAPSHOT_REPLICATION_INSTANCE_LABEL.to_string(),
+            kopiur_api::naming::label_value(cr_name),
+        ),
+    ])
 }

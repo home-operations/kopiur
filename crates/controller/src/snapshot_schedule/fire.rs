@@ -162,6 +162,30 @@ pub(crate) fn slot_annotations(slot: DateTime<Utc>) -> std::collections::BTreeMa
 /// origin=scheduled). Server-side applied so re-firing the same slot converges
 /// instead of erroring. `cell` carries the per-child name, source pin, and —
 /// for a multi-repo fan-out child — the repository pin.
+/// The labels a scheduled `Snapshot` carries: origin, its schedule and its
+/// policy. **Pure.** Both owner values are [`kopiur_api::naming::label_value`]
+/// (#887) — identical to the name up to 63 characters — because the schedule's
+/// history and the policy's retention select their children by exactly that.
+pub(super) fn scheduled_backup_labels(
+    schedule: &str,
+    policy: &str,
+) -> std::collections::BTreeMap<String, String> {
+    std::collections::BTreeMap::from([
+        (
+            ORIGIN_LABEL.to_string(),
+            kopiur_api::Origin::Scheduled.label_value().to_string(),
+        ),
+        (
+            crate::consts::SCHEDULE_LABEL.to_string(),
+            kopiur_api::naming::label_value(schedule),
+        ),
+        (
+            crate::consts::CONFIG_LABEL.to_string(),
+            kopiur_api::naming::label_value(policy),
+        ),
+    ])
+}
+
 /// `default_deletion_policy` is resolved ONCE per policy by the caller
 /// ([`fire_for_targets`], the audit-M10 GET hoist), not re-fetched per child.
 /// `slot` is stamped via [`slot_annotations`] (#871).
@@ -176,19 +200,7 @@ async fn create_scheduled_backup(
 ) -> Result<()> {
     let backup_name = cell.name.as_str();
     let owner = io::owner_ref_for(schedule, "SnapshotSchedule")?;
-    let mut labels = std::collections::BTreeMap::new();
-    labels.insert(
-        ORIGIN_LABEL.to_string(),
-        kopiur_api::Origin::Scheduled.label_value().to_string(),
-    );
-    labels.insert(
-        crate::consts::SCHEDULE_LABEL.to_string(),
-        schedule.name_any(),
-    );
-    labels.insert(
-        crate::consts::CONFIG_LABEL.to_string(),
-        policy_ref.name.clone(),
-    );
+    let labels = scheduled_backup_labels(&schedule.name_any(), &policy_ref.name);
 
     // The schedule's effective cascade policy, stamped explicitly onto the child.
     let on_schedule_delete = kopiur_api::snapshot_schedule::effective_on_schedule_delete(

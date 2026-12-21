@@ -135,3 +135,17 @@ fn each_kind_points_at_its_own_job_label() {
         "the two kinds must never point at one label"
     );
 }
+
+#[test]
+fn the_logs_hint_for_a_long_name_selects_the_bounded_label_value() {
+    // #887: the controller stamps `label_value(name)`; a hint quoting the raw
+    // 100-char name would be an invalid selector that finds nothing.
+    let long = "r".repeat(100);
+    let out = failure_detail(&repl(None), &long, RAW);
+    let want = format!(
+        "{}={}",
+        kopiur_api::consts::REPLICATION_LABEL,
+        kopiur_api::naming::label_value(&long)
+    );
+    assert!(out.contains(&want), "{out}");
+}

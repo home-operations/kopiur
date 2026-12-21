@@ -266,7 +266,7 @@ async fn handle_policy_deletion(
     }
 
     let backup_api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), namespace);
-    let lp = ListParams::default().labels(&format!("{CONFIG_LABEL}={name}"));
+    let lp = ListParams::default().labels(&policy_children_selector(name));
     let children = backup_api.list(&lp).await?.items;
     let mode =
         kopiur_api::snapshot_policy::effective_on_policy_delete(config.spec.deletion.as_ref());
@@ -313,4 +313,11 @@ pub(super) async fn handle_policy_lifecycle(
         return Ok(Some(Action::requeue(std::time::Duration::from_secs(1))));
     }
     Ok(None)
+}
+
+/// The label selector for a policy's `Snapshot` children: [`CONFIG_LABEL`] =
+/// [`kopiur_api::naming::label_value`] of the policy name, what every writer
+/// stamps (#887). **Pure.**
+pub(super) fn policy_children_selector(policy: &str) -> String {
+    format!("{CONFIG_LABEL}={}", kopiur_api::naming::label_value(policy))
 }

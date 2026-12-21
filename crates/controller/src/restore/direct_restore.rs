@@ -363,8 +363,17 @@ pub(super) async fn mover_job_rejected(
     err: &Error,
 ) -> Result<Action> {
     let requeue = Action::requeue(std::time::Duration::from_secs(600));
-    if phase == Some(&RestorePhase::Failed) {
-        return Ok(requeue);
+    // Exhaustive: a new phase must decide whether a rejection rewrites it.
+    match phase {
+        Some(RestorePhase::Failed) => return Ok(requeue),
+        Some(
+            RestorePhase::Pending
+            | RestorePhase::Resolving
+            | RestorePhase::Restoring
+            | RestorePhase::Completed
+            | RestorePhase::Unknown(_),
+        )
+        | None => {}
     }
     let message = mover_job_rejected_message(err);
     tracing::warn!(restore = %name, error = %err, "the API server rejected the restore mover Job");

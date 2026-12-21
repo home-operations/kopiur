@@ -175,9 +175,10 @@ pub enum Error {
         namespace: String,
         /// Its name.
         name: String,
-        /// The apiserver's answer.
+        /// The apiserver's answer (boxed: three names beside it would
+        /// otherwise make every `Result<_, Error>` in the crate larger).
         #[source]
-        source: kube::Error,
+        source: Box<kube::Error>,
     },
 
     /// A cron expression failed to parse at scheduling time. Structural.
@@ -294,15 +295,10 @@ impl Error {
     /// an apply: matching `Error::Kube(kube::Error::Api(..))` alone would miss
     /// the 422s [`crate::io::apply`] now reports as `ChildRejected`.
     pub fn api_code(&self) -> Option<u16> {
-        match self {
-            Error::Kube(kube::Error::Api(status))
-            | Error::ChildRejected {
-                source: kube::Error::Api(status),
-                ..
-            } => Some(status.code),
-            Error::Kube(_)
-            | Error::ChildRejected { .. }
-            | Error::Kopia(_)
+        let kube = match self {
+            Error::Kube(e) => e,
+            Error::ChildRejected { source, .. } => source.as_ref(),
+            Error::Kopia(_)
             | Error::Validation(_)
             | Error::MissingDependency(_)
             | Error::MissingCaBundle(_)
@@ -316,7 +312,11 @@ impl Error {
             | Error::Invariant(_)
             | Error::WebhookSetup(_)
             | Error::WebhookCert(_)
-            | Error::CatalogExpiryIncomplete { .. } => None,
+            | Error::CatalogExpiryIncomplete { .. } => return None,
+        };
+        match kube {
+            kube::Error::Api(status) => Some(status.code),
+            _ => None,
         }
     }
 

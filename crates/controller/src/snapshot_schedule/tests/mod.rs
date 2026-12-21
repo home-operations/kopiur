@@ -31,6 +31,7 @@ mod concurrency_gate;
 mod degraded_pins;
 mod failed_history;
 mod inherited_defaults;
+mod label_values;
 mod next_fire_and_gates;
 mod other_run_blockers;
 mod other_run_holds;

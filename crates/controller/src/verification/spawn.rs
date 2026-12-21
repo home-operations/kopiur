@@ -17,6 +17,39 @@ use std::collections::BTreeMap;
 
 use super::{VerifyTarget, VerifyTierKind, build_verify_work_spec, scratch_volume, stamp_key};
 
+/// The identity labels a verify mover Job carries: component, the policy
+/// (instance), and the member/repository tags. **Pure.**
+///
+/// The instance value is [`kopiur_api::naming::label_value`] of the policy
+/// name (#887) — what [`super::flight::verify_flight_selector`] selects on.
+/// `member_tag` (#456 fan-out) lets the per-member single-flight tell sibling
+/// members apart client-side; present for every `pvcSelector` member (a
+/// one-match selector included), absent for a non-selector source, whose label
+/// set therefore stays byte-identical. `repo6` (multi-repo) scopes the
+/// single-flight selector per (policy, repository) so the N per-repo verifies
+/// run concurrently while each repository still gets at most one Job;
+/// single-repo Jobs deliberately stay unlabeled, matching in-flight Jobs from
+/// older operators.
+pub(super) fn verify_job_labels(
+    policy_name: &str,
+    member_tag: Option<&str>,
+    repo6: Option<String>,
+) -> BTreeMap<String, String> {
+    let mut labels = BTreeMap::new();
+    labels.insert(COMPONENT_LABEL.to_string(), VERIFY_COMPONENT.to_string());
+    labels.insert(
+        VERIFY_INSTANCE_LABEL.to_string(),
+        kopiur_api::naming::label_value(policy_name),
+    );
+    if let Some(m6) = member_tag {
+        labels.insert(VERIFY_MEMBER_LABEL.to_string(), m6.to_string());
+    }
+    if let Some(r6) = repo6 {
+        labels.insert(VERIFY_REPO_LABEL.to_string(), r6);
+    }
+    labels
+}
+
 /// How long a finished verify Job lingers before TTL-reaping.
 const VERIFY_JOB_TTL_SECS: i64 = 3600;
 
@@ -94,23 +127,11 @@ pub(super) async fn spawn_verify_job(
         stamp_key(target.repo_key.as_deref(), target.member_tag),
     )?;
 
-    let mut labels = BTreeMap::new();
-    labels.insert(COMPONENT_LABEL.to_string(), VERIFY_COMPONENT.to_string());
-    labels.insert(VERIFY_INSTANCE_LABEL.to_string(), policy_name.to_string());
-    // #456 fan-out: label the member so the per-member single-flight can tell
-    // sibling members apart client-side. Present for every `pvcSelector`
-    // member (a one-match selector included); absent only for a non-selector
-    // source, whose label set therefore stays byte-identical.
-    if let Some(m6) = target.member_tag {
-        labels.insert(VERIFY_MEMBER_LABEL.to_string(), m6.to_string());
-    }
-    // Multi-repo: scope the single-flight selector per (policy, repository) so
-    // the N per-repo verifies run concurrently while each repository still gets
-    // at most one Job. Single-repo Jobs deliberately stay unlabeled, matching
-    // in-flight Jobs from older operators.
-    if let Some(r6) = target.repo_key.as_deref().map(crate::naming::repo_tag6) {
-        labels.insert(VERIFY_REPO_LABEL.to_string(), r6);
-    }
+    let mut labels = verify_job_labels(
+        policy_name,
+        target.member_tag,
+        target.repo_key.as_deref().map(crate::naming::repo_tag6),
+    );
     let mut annotations = BTreeMap::new();
     annotations.insert(VERIFY_SLOT_ANNOTATION.to_string(), slot.to_rfc3339());
 

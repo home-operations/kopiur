@@ -42,8 +42,11 @@ fn the_reporters_snapshot_name_yields_a_job_sized_restore_name() {
         "{name} is {} chars (was 67 before #887)",
         name.len()
     );
-    assert!(name.starts_with("restore-primary-to-r2-copy-"), "{name}");
-    assert!(name.ends_with("-20261221120000"), "{name}");
+    // Pinned: the docs (`cli/backup-restore.md`) quote this exact name.
+    assert_eq!(
+        name,
+        "restore-primary-to-r2-copy-708106-3a22eeb8-20261221120000"
+    );
     // Deterministic: the same request at the same instant names the same CR.
     let again = build_restore(&request(REPORTER_SNAPSHOT), "kopiur-system", at());
     assert_eq!(again.metadata.name.as_deref(), Some(name.as_str()));
