@@ -46,6 +46,10 @@ pub enum SessionCreds {
         /// Where the repository's original lives (`None` when the reference
         /// pins no namespace). Only for messages: nothing reads it there.
         source_namespace: Option<String>,
+        /// Where the repository's movers run. Only for messages: under
+        /// `Central` nothing is ever copied, so "enable projection" is not a
+        /// fix to offer for a missing Secret.
+        execution: ExecutionMode,
     },
 }
 
@@ -82,9 +86,12 @@ pub fn session_creds(target: &BrowseTarget, job_name: &str) -> Result<Vec<Sessio
     // A Central mover runs in the operator namespace, where a projected copy
     // could have no owner to be reaped with: the backup path turns projection
     // off there, and so does the session.
-    let consumer_enabled = match repo.execution {
-        ExecutionMode::InNamespace => target.projection.opted_in,
-        ExecutionMode::Central => false,
+    // Decided by where the session RUNS ([`central_session`]), exactly as the
+    // controller decides it by the mover's site: a namespaced `Repository`
+    // never runs centrally, whatever its handle's `execution` says.
+    let consumer_enabled = match super::central_session(repo) {
+        false => target.projection.opted_in,
+        true => false,
     };
     // Only a ClusterRepository's owner can allow a copy; a namespaced
     // Repository's gate is closed whatever `projection` says, as the
@@ -110,6 +117,7 @@ pub fn session_creds(target: &BrowseTarget, job_name: &str) -> Result<Vec<Sessio
             CredsPlacement::SelfManaged => SessionCreds::SelfManaged {
                 name: r.name.clone(),
                 source_namespace: r.namespace.clone(),
+                execution: repo.execution,
             },
             CredsPlacement::Project { source_namespace } => SessionCreds::Projected {
                 source_namespace: source_namespace.to_string(),

@@ -17,14 +17,13 @@ pub(super) async fn resolve_restore_creds(
     let repo_ref = restore.spec.repository.as_ref();
     // A central mover loads the Secret(s) from the operator namespace. Projection
     // is off there: a projected copy must be owned by a CR in the Job's namespace.
-    let projects = match l.dispatch.site {
-        io::RestoreSite::InNamespace => restore
+    let projects = l.dispatch.site.projects_credentials(
+        restore
             .spec
             .credential_projection
             .as_ref()
             .is_some_and(|p| p.enabled),
-        io::RestoreSite::Central { .. } => false,
-    };
+    );
     let creds = match io::resolve_mover_creds_for(
         &ctx.client,
         l.mover_ns,

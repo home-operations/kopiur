@@ -31,6 +31,7 @@ testutil = []
 [dev-dependencies]
 kopiur-api = { workspace = true, features = ["testutil"] }
 serde-saphyr = { workspace = true }
-# The mock kube client in `src/testutil.rs` (`tower::service_fn`).
-tower = { workspace = true, features = ["util"] }
+# The mock kube client in `src/testutil.rs` is the workspace's shared
+# `routed_client`.
+kopiur-testkit = { workspace = true }
 http = { workspace = true }

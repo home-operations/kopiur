@@ -80,8 +80,9 @@ impl ExecSession {
             .map_err(|e| classify_kube("list", "Job", "jobs", Some(&ns), None, e))?
             .items
             .into_iter()
-            // The session-repo LABEL clamps at 63 chars, so two long repo
-            // names can share it — the deterministic NAME disambiguates.
+            // The session-repo LABEL is selected for, but the deterministic
+            // NAME is what identifies the session: an older client's label
+            // was a bare 63-byte cut that two long repository names shared.
             .find(|j| j.metadata.name.as_deref() == Some(expected_name.as_str()));
 
         // `created`: whether this call made the Job, so anything the operator

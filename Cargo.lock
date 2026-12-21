@@ -1798,6 +1798,7 @@ dependencies = [
  "kopiur-api",
  "kopiur-kopia",
  "kopiur-mover",
+ "kopiur-ops",
  "kopiur-serve",
  "kopiur-telemetry",
  "kopiur-testkit",
@@ -1906,13 +1907,13 @@ dependencies = [
  "kopiur-api",
  "kopiur-kopia",
  "kopiur-mover",
+ "kopiur-testkit",
  "kube",
  "serde",
  "serde-saphyr",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
- "tower",
  "tracing",
 ]
 

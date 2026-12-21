@@ -17,6 +17,10 @@ pub enum MissingSessionSecret {
     SelfManaged {
         /// Where the repository's original lives, when its reference pins one.
         source_namespace: Option<String>,
+        /// Where the repository's movers run, which decides the fixes on
+        /// offer: projection can copy the Secret for an `InNamespace`
+        /// repository, and never does under `Central`.
+        execution: kopiur_api::ExecutionMode,
     },
     /// This snapshot's run opted into projection, so it would have been given
     /// the operator's copy, but it joined a session another, not opted-in
@@ -39,18 +43,33 @@ impl MissingSessionSecret {
                     .to_string()
             }
             MissingSessionSecret::InNamespace => format!("create it in {namespace}, then retry"),
-            MissingSessionSecret::SelfManaged { source_namespace } => {
+            MissingSessionSecret::SelfManaged {
+                source_namespace,
+                execution,
+            } => {
                 let keys = match source_namespace {
                     Some(src) => format!("the same keys as the one in namespace {src}"),
                     None => "the repository credentials".to_string(),
                 };
-                format!(
-                    "create Secret {secret:?} in namespace {namespace} with {keys} (backups in \
-                     {namespace} load that Secret too), or set \
-                     spec.credentialProjection.allowed: true on the ClusterRepository and \
-                     spec.credentialProjection.enabled: true on the SnapshotPolicy so the \
-                     operator copies it, and browse a snapshot taken after that; then retry"
-                )
+                // Exhaustive: a new execution mode must say which fixes apply.
+                match execution {
+                    kopiur_api::ExecutionMode::InNamespace => format!(
+                        "create Secret {secret:?} in namespace {namespace} with {keys} (backups \
+                         in {namespace} load that Secret too), or set \
+                         spec.credentialProjection.allowed: true on the ClusterRepository and \
+                         spec.credentialProjection.enabled: true on the SnapshotPolicy so the \
+                         operator copies it, and browse a snapshot taken after that; then retry"
+                    ),
+                    // Under Central the session runs in the operator namespace
+                    // and nothing is ever copied there: creating the Secret is
+                    // the only fix, and projection settings change nothing.
+                    kopiur_api::ExecutionMode::Central => format!(
+                        "create Secret {secret:?} in namespace {namespace}, the operator \
+                         namespace, with {keys}. This repository runs its movers there \
+                         (execution.mode: Central), where credentials are never copied, so \
+                         credentialProjection does not apply; then retry"
+                    ),
+                }
             }
             MissingSessionSecret::JoinedSelfManaged { source_namespace } => format!(
                 "this snapshot joined a session another snapshot started, which loads \

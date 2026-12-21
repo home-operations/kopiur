@@ -92,6 +92,7 @@ async fn a_self_managed_snapshot_joins_the_running_session() {
         vec![SessionCreds::SelfManaged {
             name: "creds".into(),
             source_namespace: Some("kopiur".into()),
+            execution: kopiur_api::ExecutionMode::InNamespace,
         }],
         "the plan loads the user's own Secret"
     );

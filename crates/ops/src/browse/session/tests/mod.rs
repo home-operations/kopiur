@@ -111,9 +111,41 @@ fn session_labels_carry_the_wire_contract_keys() {
     assert_eq!(labels[SESSION_REPO_LABEL], "Repository-nas");
     let labels = session_labels(RepositoryKind::ClusterRepository, "shared");
     assert_eq!(labels[SESSION_REPO_LABEL], "ClusterRepository-shared");
-    // Label values are clamped to the k8s 63-char limit.
+    // Label values are bounded to the k8s 63-char limit.
     let long = session_repo_label_value(RepositoryKind::Repository, &"y".repeat(100));
-    assert_eq!(long.len(), 63);
+    assert!(long.len() <= 63, "{long}");
+}
+
+/// #887 final review: a bare 63-byte cut can end on `-` or `.`, which is not
+/// a valid label value: the apiserver answered the session Job with a 422.
+/// The shared bound always ends on an alphanumeric, keeps two long names
+/// distinct, and leaves every value that fits exactly as it was.
+#[test]
+fn a_long_session_repo_label_is_always_a_valid_label_value() {
+    // `Repository-` is 11 bytes: byte 63 of the value is name byte 52.
+    for seam in ['-', '.'] {
+        let name = format!("{}{seam}{}", "y".repeat(51), "z".repeat(30));
+        let value = session_repo_label_value(RepositoryKind::Repository, &name);
+        assert!(value.len() <= 63, "{value}");
+        assert!(
+            value.ends_with(|c: char| c.is_ascii_alphanumeric()),
+            "a label value must end alphanumeric: {value}"
+        );
+        assert!(
+            value.starts_with(|c: char| c.is_ascii_alphanumeric()),
+            "{value}"
+        );
+    }
+    // Two long names sharing their first 63 bytes used to share a value.
+    let a = session_repo_label_value(RepositoryKind::Repository, &format!("{}a", "y".repeat(80)));
+    let b = session_repo_label_value(RepositoryKind::Repository, &format!("{}b", "y".repeat(80)));
+    assert_ne!(a, b);
+    // Byte-identical for a value that fits, right up to the limit.
+    let fits = "y".repeat(63 - "Repository-".len());
+    assert_eq!(
+        session_repo_label_value(RepositoryKind::Repository, &fits),
+        format!("Repository-{fits}")
+    );
 }
 
 #[test]
@@ -241,6 +273,7 @@ fn a_session_loading_a_copy_is_marked_for_the_operator() {
     let self_managed = [SessionCreds::SelfManaged {
         name: "creds".into(),
         source_namespace: Some("kopiur".into()),
+        execution: kopiur_api::ExecutionMode::InNamespace,
     }];
     assert_eq!(
         session_projection_metadata(&self_managed, "db-1"),

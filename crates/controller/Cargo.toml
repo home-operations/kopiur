@@ -64,6 +64,10 @@ sha2 = "0.11"
 json-patch = { workspace = true }
 
 [dev-dependencies]
+# ONLY for `io::tests::placement_parity`: one table that runs the browse
+# session's credential placement (`kopiur_ops`) beside the mover's, so the two
+# cannot drift apart again (#893). Never a `[dependencies]` entry.
+kopiur-ops = { workspace = true }
 # Shared hermetic mock kube clients (`logging_client`, `json_client`, …).
 kopiur-testkit = { workspace = true }
 serial_test = { workspace = true }

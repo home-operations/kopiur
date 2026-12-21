@@ -218,14 +218,13 @@ pub(super) async fn prepare_verify_job(
         &creds_prefix,
         &owner,
         repo,
-        match site {
-            io::RepoJobSite::InNamespace => config
+        site.projects_credentials(
+            config
                 .spec
                 .credential_projection
                 .as_ref()
                 .is_some_and(|p| p.enabled),
-            io::RepoJobSite::Central { .. } => false,
-        },
+        ),
         target.rref.kind.kind_str(),
         &target.rref.name,
     )

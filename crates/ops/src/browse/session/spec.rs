@@ -87,12 +87,14 @@ pub struct SessionPodMetadata {
     pub pod_annotations: Option<BTreeMap<String, String>>,
 }
 
-/// The `session-repo` label value, `<Kind>-<name>`, clamped to the 63-char
-/// label-value limit (the hashed Job name keeps clamped repositories distinct).
+/// The `session-repo` label value: `<Kind>-<name>`, bounded by the shared
+/// [`kopiur_api::naming::label_value`] (#887). Byte-identical for every value
+/// that fits 63 characters; a longer one keeps its head and gets a hash of the
+/// whole value, so it is always a VALID label value (a bare 63-byte cut could
+/// end in `-` or `.`, which the apiserver rejects with a 422, and could split
+/// a multi-byte character) and two long repository names stay distinct.
 pub fn session_repo_label_value(kind: RepositoryKind, name: &str) -> String {
-    let mut v = format!("{}-{name}", kind.kind_str());
-    v.truncate(63);
-    v
+    kopiur_api::naming::label_value(&format!("{}-{name}", kind.kind_str()))
 }
 
 /// Whether a session Job is already finished/failed/being-deleted (so a new

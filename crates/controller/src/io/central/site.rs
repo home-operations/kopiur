@@ -49,6 +49,19 @@ impl MoverSite {
         }
     }
 
+    /// Whether a mover at this site may be handed a PROJECTED copy of a
+    /// credential Secret, given the consumer's `credentialProjection.enabled`.
+    /// Never at a central site: the copy must be owned by a CR in the Job's
+    /// namespace, and the operator namespace holds none. Browse sessions
+    /// follow the same rule (`kopiur_ops::browse::resolve::session_creds`);
+    /// `io::tests::placement_parity` pins the two together.
+    pub fn projects_credentials(&self, opted_in: bool) -> bool {
+        match self {
+            MoverSite::InNamespace => opted_in,
+            MoverSite::Central(_) => false,
+        }
+    }
+
     /// The namespace of the mover Job, its pods, and the staged PVC.
     pub fn namespace<'a>(&'a self, snapshot_ns: &'a str) -> &'a str {
         match self {
@@ -222,6 +235,19 @@ impl RepoJobSite {
             }
             (RepositoryKind::ClusterRepository, ExecutionMode::InNamespace)
             | (RepositoryKind::Repository, _) => Ok(RepoJobSite::InNamespace),
+        }
+    }
+
+    /// Whether a mover at this site may be handed a PROJECTED copy of a
+    /// credential Secret, given the consumer's `credentialProjection.enabled`.
+    /// Never at a central site: the copy must be owned by a CR in the Job's
+    /// namespace, and the operator namespace holds none. Browse sessions
+    /// follow the same rule (`kopiur_ops::browse::resolve::session_creds`);
+    /// `io::tests::placement_parity` pins the two together.
+    pub fn projects_credentials(&self, opted_in: bool) -> bool {
+        match self {
+            RepoJobSite::InNamespace => opted_in,
+            RepoJobSite::Central { .. } => false,
         }
     }
 

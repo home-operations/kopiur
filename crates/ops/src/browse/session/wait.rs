@@ -183,8 +183,10 @@ pub(super) fn missing_kind(
             SessionCreds::SelfManaged {
                 name,
                 source_namespace,
+                execution,
             } => (name == secret).then(|| MissingSessionSecret::SelfManaged {
                 source_namespace: source_namespace.clone(),
+                execution: *execution,
             }),
             SessionCreds::Projected {
                 source_namespace,

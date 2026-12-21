@@ -169,6 +169,7 @@ mod managed_maintenance;
 mod merge_noop;
 mod mover_identity;
 mod pins_identity;
+mod placement_parity;
 mod privilege_messages;
 mod pvc_consumer;
 mod read_only_mounts;

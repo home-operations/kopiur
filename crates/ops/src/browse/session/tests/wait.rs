@@ -142,6 +142,7 @@ fn a_reused_session_trusts_a_refusal_only_once_the_operator_could_recheck_it() {
 fn a_missing_secret_of_the_namespace_itself_ends_the_wait_after_the_grace() {
     let self_managed = MissingSessionSecret::SelfManaged {
         source_namespace: Some("kopiur".into()),
+        execution: kopiur_api::ExecutionMode::InNamespace,
     };
     for missing in [OWN, self_managed] {
         assert!(verdict("creds", &missing, None, true, 5).is_none());
@@ -163,6 +164,7 @@ fn a_missing_secret_is_classified_from_the_name_and_the_plan() {
         SessionCreds::SelfManaged {
             name: "creds".into(),
             source_namespace: Some("kopiur".into()),
+            execution: kopiur_api::ExecutionMode::InNamespace,
         },
     ];
     assert_eq!(missing_kind(job, &format!("{job}-creds-1"), &plan), COPY);
@@ -170,7 +172,8 @@ fn a_missing_secret_is_classified_from_the_name_and_the_plan() {
     assert_eq!(
         missing_kind(job, "creds", &plan),
         MissingSessionSecret::SelfManaged {
-            source_namespace: Some("kopiur".into())
+            source_namespace: Some("kopiur".into()),
+            execution: kopiur_api::ExecutionMode::InNamespace,
         }
     );
     assert_eq!(missing_kind(job, "unknown", &plan), OWN);
@@ -217,6 +220,7 @@ fn a_missing_self_managed_secret_names_both_remedies() {
         "kopia-rustfs-creds",
         &MissingSessionSecret::SelfManaged {
             source_namespace: Some("kopiur".into()),
+            execution: kopiur_api::ExecutionMode::InNamespace,
         },
     )
     .to_string();
@@ -239,6 +243,7 @@ fn a_missing_self_managed_secret_names_both_remedies() {
         "creds",
         &MissingSessionSecret::SelfManaged {
             source_namespace: None,
+            execution: kopiur_api::ExecutionMode::InNamespace,
         },
     )
     .to_string();
@@ -271,5 +276,53 @@ fn an_opted_in_snapshot_in_a_self_managed_session_is_told_to_end_it_or_create_th
     assert!(
         !msg.contains("browse a snapshot taken after that"),
         "this run already opted in, so a newer snapshot is not the fix: {msg}"
+    );
+}
+
+/// #893 final review: under `execution.mode: Central` nothing is ever copied,
+/// so the fix for a missing self-managed Secret is to create it in the
+/// operator namespace. Offering "enable credentialProjection" would send the
+/// user to change two specs for nothing.
+#[test]
+fn a_missing_self_managed_secret_under_central_offers_only_the_fix_that_applies() {
+    let msg = stuck_on_secret(
+        JOB,
+        "kopiur-system",
+        "kopia-rustfs-creds",
+        &MissingSessionSecret::SelfManaged {
+            source_namespace: Some("secrets".into()),
+            execution: kopiur_api::ExecutionMode::Central,
+        },
+    )
+    .to_string();
+    assert!(
+        msg.contains("create Secret \"kopia-rustfs-creds\" in namespace kopiur-system"),
+        "{msg}"
+    );
+    assert!(msg.contains("the operator namespace"), "{msg}");
+    assert!(msg.contains("the one in namespace secrets"), "{msg}");
+    assert!(msg.contains("execution.mode: Central"), "{msg}");
+    assert!(
+        !msg.contains("credentialProjection.allowed: true")
+            && !msg.contains("credentialProjection.enabled: true"),
+        "projection is not a fix under Central: {msg}"
+    );
+    assert!(msg.contains("credentialProjection does not apply"), "{msg}");
+}
+
+/// The execution mode reaches the message through the session's plan.
+#[test]
+fn the_missing_kind_carries_the_plans_execution_mode() {
+    let plan = [SessionCreds::SelfManaged {
+        name: "creds".into(),
+        source_namespace: Some("secrets".into()),
+        execution: kopiur_api::ExecutionMode::Central,
+    }];
+    assert_eq!(
+        missing_kind(JOB, "creds", &plan),
+        MissingSessionSecret::SelfManaged {
+            source_namespace: Some("secrets".into()),
+            execution: kopiur_api::ExecutionMode::Central,
+        }
     );
 }

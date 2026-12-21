@@ -34,7 +34,7 @@ status:
 "#,
     );
     assert_eq!(
-        policy_of(&mid_adoption),
+        policy_of(&mid_adoption).and_then(|p| p.name()),
         Some("nightly"),
         "sanity: the display precedence really does say nightly"
     );

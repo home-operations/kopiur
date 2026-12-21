@@ -2,9 +2,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use http::{Method, Request, Response, StatusCode};
+use http::{Method, StatusCode};
 use kube::Client;
-use kube::client::Body;
 
 use kopiur_api::backend::{Backend, S3Backend};
 use kopiur_api::common::{Encryption, RepositoryKind, SecretKeyRef};
@@ -15,32 +14,21 @@ use crate::browse::resolve::RepoHandle;
 pub(crate) type RequestLog = Arc<Mutex<Vec<String>>>;
 
 /// A kube `Client` that answers every request from `respond(method, path)`,
-/// recording each one in `log`. No network: the repo's `tower::service_fn`
-/// pattern.
+/// recording each one in `log`. No network: a thin adapter over the
+/// workspace's shared [`kopiur_testkit::routed_client`].
 pub(crate) fn mock_client<F>(log: RequestLog, respond: F) -> Client
 where
-    F: Fn(&Method, &str) -> (StatusCode, serde_json::Value) + Clone + Send + Sync + 'static,
+    F: Fn(&Method, &str) -> (StatusCode, serde_json::Value) + Send + Sync + 'static,
 {
-    let svc = tower::service_fn(move |req: Request<Body>| {
-        let log = log.clone();
-        let respond = respond.clone();
-        async move {
-            let uri = req.uri();
-            let line = match uri.query() {
-                Some(query) => format!("{} {}?{query}", req.method(), uri.path()),
-                None => format!("{} {}", req.method(), uri.path()),
-            };
-            log.lock().expect("request log").push(line);
-            let (status, body) = respond(req.method(), uri.path());
-            let response = Response::builder()
-                .status(status)
-                .header("content-type", "application/json")
-                .body(Body::from(body.to_string().into_bytes()))
-                .expect("a mock response builds");
-            Ok::<_, std::convert::Infallible>(response)
-        }
-    });
-    Client::new(svc, "test-ns")
+    kopiur_testkit::routed_client("test-ns", move |req| {
+        let line = match req.query.as_str() {
+            "" => format!("{} {}", req.method, req.path),
+            query => format!("{} {}?{query}", req.method, req.path),
+        };
+        log.lock().expect("request log").push(line);
+        let method: Method = req.method.parse().expect("an HTTP method");
+        respond(&method, &req.path)
+    })
 }
 
 /// The `Status` body the apiserver sends with a 403.

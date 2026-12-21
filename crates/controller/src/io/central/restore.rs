@@ -38,6 +38,19 @@ impl RestoreSite {
         }
     }
 
+    /// Whether a mover at this site may be handed a PROJECTED copy of a
+    /// credential Secret, given the consumer's `credentialProjection.enabled`.
+    /// Never at a central site: the copy must be owned by a CR in the Job's
+    /// namespace, and the operator namespace holds none. Browse sessions
+    /// follow the same rule (`kopiur_ops::browse::resolve::session_creds`);
+    /// `io::tests::placement_parity` pins the two together.
+    pub fn projects_credentials(&self, opted_in: bool) -> bool {
+        match self {
+            RestoreSite::InNamespace => opted_in,
+            RestoreSite::Central { .. } => false,
+        }
+    }
+
     /// The namespace of the prime PVCs, the mover Jobs and their pods.
     pub fn namespace<'a>(&'a self, restore_ns: &'a str) -> &'a str {
         match self {

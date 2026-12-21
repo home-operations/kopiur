@@ -30,7 +30,7 @@ use crate::api::{
     NamespaceQuery, UiPath, UiQuery, client_for, conditions_view, gate_hits, repo_ref_display,
 };
 use crate::auth::CurrentIdentity;
-use kopiur_ops::snapshots::policy_of;
+use kopiur_ops::snapshots::taken_under;
 
 /// How many recent runs the detail screen shows.
 const RECENT_SNAPSHOTS: usize = 10;
@@ -182,7 +182,7 @@ pub fn view_detail(
 
     let mut recent: Vec<Arc<Snapshot>> = snapshots
         .iter()
-        .filter(|s| policy_of(s) == Some(name.as_str()))
+        .filter(|s| taken_under(s, &name))
         .cloned()
         .collect();
     recent.sort_by(|a, b| newest_first(a, b));

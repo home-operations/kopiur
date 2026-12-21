@@ -125,14 +125,13 @@ pub(super) async fn reconcile_pin(
         &io::CredsPrefix::snapshot_pin(name),
         &owner,
         &repo,
-        match &site {
-            io::RepoJobSite::InNamespace => config
+        site.projects_credentials(
+            config
                 .spec
                 .credential_projection
                 .as_ref()
                 .is_some_and(|p| p.enabled),
-            io::RepoJobSite::Central { .. } => false,
-        },
+        ),
         repo_ref.kind.kind_str(),
         &repo_ref.name,
     )

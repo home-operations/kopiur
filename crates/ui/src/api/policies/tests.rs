@@ -302,3 +302,57 @@ fn not_found_text_for_namespaced_and_cluster_scope() {
     assert_eq!(repo.0.what, "There is no ClusterRepository called shared.");
     assert_eq!(repo.0.fix, "reload the repositories list");
 }
+
+/// #887 final review: a policy named over 63 characters is labelled with a
+/// hash. Its detail page must still list a run that carries only that label
+/// (no `spec.policyRef`), and must not list another policy's runs.
+#[test]
+fn the_detail_lists_a_long_policys_label_only_runs() {
+    let long = "p".repeat(100);
+    let mut policy = multi_repo();
+    policy.metadata.name = Some(long.clone());
+    let label = kopiur_api::naming::label_value(&long);
+    let run = |name: &str, label: &str, policy_ref: Option<&str>| {
+        let spec = match policy_ref {
+            Some(p) => format!("{{ policyRef: {{ name: {p} }} }}"),
+            None => "{}".to_string(),
+        };
+        Arc::new(from_yaml::<Snapshot>(&format!(
+            r#"
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Snapshot
+metadata:
+  name: {name}
+  namespace: media
+  labels: {{ "kopiur.home-operations.com/config": {label} }}
+spec: {spec}
+status:
+  phase: Succeeded
+  timing: {{ startTime: "2026-09-01T02:00:00Z" }}
+"#
+        )))
+    };
+    let snapshots = vec![
+        run("label-only", &label, None),
+        run("with-ref", &label, Some(&long)),
+        run("other-policy", "nightly", Some("nightly")),
+    ];
+    let detail = view_detail(&policy, &[], &snapshots);
+    let mut names: Vec<&str> = detail
+        .recent_snapshots
+        .iter()
+        .map(|s| s.name.as_str())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["label-only", "with-ref"]);
+    // The label-only row's policy column says it is a hash, not a name.
+    let label_only = detail
+        .recent_snapshots
+        .iter()
+        .find(|s| s.name == "label-only")
+        .expect("listed");
+    assert_eq!(
+        label_only.policy.as_deref(),
+        Some(format!("{label} (hashed)").as_str())
+    );
+}

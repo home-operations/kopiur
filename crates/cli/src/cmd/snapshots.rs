@@ -122,7 +122,7 @@ pub fn row(snap: &Snapshot, now: DateTime<Utc>, all_namespaces: bool, wide: bool
     // Shared with the web UI so one row cannot name two different policies
     // depending on which front end drew it.
     let policy = kopiur_ops::snapshots::policy_of(snap)
-        .map_or_else(|| EMPTY_CELL.to_string(), str::to_string);
+        .map_or_else(|| EMPTY_CELL.to_string(), |p| p.to_string());
     let stats = status.and_then(|s| s.stats.as_ref());
     let size = stats
         .and_then(|s| s.size_bytes)

@@ -31,7 +31,7 @@ pub fn view_row(snap: &Snapshot) -> SnapshotRow {
             .and_then(|s| s.phase.as_ref())
             .map(snapshot_phase_view),
         origin: status.and_then(|s| s.origin).map(origin_view),
-        policy: policy_of(snap).map(str::to_string),
+        policy: policy_of(snap).map(|p| p.to_string()),
         repository: repository_ref_for(snap).map(|r| repo_ref_display(&r, Some(&namespace))),
         kopia_snapshot_id: info.map(|i| i.kopia_snapshot_id.clone()),
         identity: info.map(|i| kopiur_api::identity::identity_string(&i.identity)),

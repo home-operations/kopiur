@@ -64,6 +64,43 @@ pub fn label_selector(filter: &SnapshotListFilter) -> Option<String> {
     }
 }
 
+/// The `SnapshotPolicy` a Snapshot was taken under, as far as the row itself
+/// can say.
+///
+/// Two cases, because a name label is one-way past 63 characters
+/// ([`kopiur_api::naming::label_value`], #887): a front end must not show a
+/// hash as if it were a policy's name, nor look a policy up by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PolicyOf<'a> {
+    /// The policy's name: `spec.policyRef.name`, or a [`CONFIG_LABEL`] that is
+    /// a name verbatim.
+    Named(&'a str),
+    /// Only a HASHED [`CONFIG_LABEL`] is left (no `spec.policyRef`), so the
+    /// name cannot be recovered from the row. Carries the label value.
+    HashedLabel(&'a str),
+}
+
+impl<'a> PolicyOf<'a> {
+    /// The policy's name, when the row gives one.
+    pub fn name(self) -> Option<&'a str> {
+        match self {
+            PolicyOf::Named(name) => Some(name),
+            PolicyOf::HashedLabel(_) => None,
+        }
+    }
+}
+
+/// What the front ends print in a policy column: the name, or the label value
+/// marked `(hashed)` so it is not read, copied or searched for as a name.
+impl std::fmt::Display for PolicyOf<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PolicyOf::Named(name) => f.write_str(name),
+            PolicyOf::HashedLabel(label) => write!(f, "{label} (hashed)"),
+        }
+    }
+}
+
 /// The `SnapshotPolicy` a Snapshot was taken under, as the front ends display
 /// it. **Pure.**
 ///
@@ -74,19 +111,43 @@ pub fn label_selector(filter: &SnapshotListFilter) -> Option<String> {
 /// two sources differ only on a row whose label was rewritten without its spec
 /// — an adopted snapshot mid-adoption — and the spec is what the user wrote.
 ///
-/// `None` for a discovered snapshot that no policy claims. The label fallback
-/// is the policy NAME only when it fits 63 characters: past that the operator
-/// stamps a one-way hash ([`kopiur_api::naming::label_value`], #887), which is
-/// shown as-is because nothing on the row can recover the name.
-pub fn policy_of(snap: &Snapshot) -> Option<&str> {
+/// `None` for a discovered snapshot that no policy claims. A label that has
+/// the hashed shape is reported as [`PolicyOf::HashedLabel`], never as a name.
+/// (A policy literally named in that shape reads as hashed here only on a row
+/// with no `spec.policyRef`, which no kopiur writer produces.)
+pub fn policy_of(snap: &Snapshot) -> Option<PolicyOf<'_>> {
     if let Some(policy_ref) = snap.spec.policy_ref.as_ref() {
-        return Some(policy_ref.name.as_str());
+        return Some(PolicyOf::Named(policy_ref.name.as_str()));
     }
-    snap.metadata
+    let label = snap
+        .metadata
         .labels
         .as_ref()
-        .and_then(|l| l.get(CONFIG_LABEL))
-        .map(String::as_str)
+        .and_then(|l| l.get(CONFIG_LABEL))?;
+    Some(match kopiur_api::naming::has_hashed_label_shape(label) {
+        true => PolicyOf::HashedLabel(label),
+        false => PolicyOf::Named(label),
+    })
+}
+
+/// Whether `snap` was taken under the policy named `policy`. **Pure.**
+///
+/// The membership test to use when the policy's NAME is known (a policy's own
+/// page listing its snapshots): `spec.policyRef.name` decides when present,
+/// else the [`CONFIG_LABEL`] compared against
+/// [`kopiur_api::naming::label_value`] of the name — the value every writer
+/// stamps. Comparing [`policy_of`] against the name instead would drop every
+/// label-only row of a policy named over 63 characters, whose label is a hash.
+pub fn taken_under(snap: &Snapshot, policy: &str) -> bool {
+    match snap.spec.policy_ref.as_ref() {
+        Some(policy_ref) => policy_ref.name == policy,
+        None => snap
+            .metadata
+            .labels
+            .as_ref()
+            .and_then(|l| l.get(CONFIG_LABEL))
+            .is_some_and(|label| *label == kopiur_api::naming::label_value(policy)),
+    }
 }
 
 /// Does this Snapshot satisfy the label-backed half of a list query? **Pure.**

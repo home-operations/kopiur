@@ -101,6 +101,9 @@ fn a_central_repositorys_session_never_asks_for_a_copied_secret() {
             vec![SessionCreds::SelfManaged {
                 name: "creds".into(),
                 source_namespace: Some(elsewhere.into()),
+                // Carried so a missing Secret is not answered with "enable
+                // projection", which never applies under Central (#893).
+                execution: kopiur_api::ExecutionMode::Central,
             }],
             "a Central session never asks for a copy"
         );
@@ -140,6 +143,7 @@ fn a_cluster_repository_secret_elsewhere_is_self_managed_when_projection_is_off(
             vec![SessionCreds::SelfManaged {
                 name: "creds".into(),
                 source_namespace: Some("kopiur".into()),
+                execution: kopiur_api::ExecutionMode::InNamespace,
             }],
             "{projection:?}"
         );
@@ -220,6 +224,7 @@ fn a_namespaced_repository_elsewhere_is_refused_without_offering_projection() {
         vec![SessionCreds::SelfManaged {
             name: "creds".into(),
             source_namespace: Some("backups".into()),
+            execution: kopiur_api::ExecutionMode::InNamespace,
         }]
     );
 }
@@ -300,6 +305,7 @@ fn a_cluster_repository_secret_pinned_to_the_session_namespace_loads_directly() 
         vec![SessionCreds::SelfManaged {
             name: "creds".into(),
             source_namespace: None,
+            execution: kopiur_api::ExecutionMode::InNamespace,
         }]
     );
 }
