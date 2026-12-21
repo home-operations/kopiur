@@ -177,3 +177,29 @@ fn slow_mover_dockerfile_wires_the_entrypoint_script() {
         "{script_path} must end by exec'ing /usr/local/bin/kopiur-mover with the original argv"
     );
 }
+
+/// A scenario that binds an isolated repo over a subpath nobody seeded must
+/// be refused BEFORE its PV exists. The PV is `hostPath.type: Directory`, so
+/// the alternative is a discovery pod stuck in `ContainerCreating` and a
+/// `BootstrapDeadlineExceeded` eight minutes later that reads like a kopia
+/// problem — which is exactly how `conc-verify-cap` (#892) failed.
+#[test]
+#[should_panic(expected = "is not in REPO_SUBPATHS")]
+fn an_unseeded_repo_subpath_is_refused_with_the_fix() {
+    assert_repo_subpath_is_seeded("never-seeded-by-anyone");
+}
+
+#[test]
+fn every_declared_repo_subpath_passes_the_seeded_guard() {
+    for subpath in REPO_SUBPATHS {
+        assert_repo_subpath_is_seeded(subpath);
+    }
+}
+
+/// The verify-cap scenario (#892, `tests/concurrency/verify_cap.rs`) owns
+/// its repository; its directory must be declared so the node-seed lockstep
+/// test above forces the mise loop to create it.
+#[test]
+fn the_verify_cap_scenario_repo_is_declared() {
+    assert!(REPO_SUBPATHS.contains(&"conc-verify-cap"));
+}
