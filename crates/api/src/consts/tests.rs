@@ -99,3 +99,20 @@ fn the_verification_queued_condition_is_deliberately_not_a_structural_gate() {
     // And it is not the mover-owned `Verified` condition it sits beside.
     assert_ne!(VERIFICATION_QUEUED_CONDITION, "Verified");
 }
+
+#[test]
+fn the_legacy_server_cleanup_condition_is_deliberately_not_a_structural_gate() {
+    // It blocks no backup, restore or maintenance: only the cleanup of web-UI
+    // server objects left under pre-#887 names (#887 final review). A
+    // structural gate is a park of WORK that `doctor` reports as blocked.
+    assert!(
+        !crate::gates::STRUCTURAL_GATES
+            .iter()
+            .any(|g| g.condition == LEGACY_SERVER_OBJECTS_REAPED_CONDITION),
+        "LegacyServerObjectsReaped must not be a structural gate"
+    );
+    assert_ne!(
+        LEGACY_SERVER_REAP_FAILED_REASON, LEGACY_SERVER_OBJECTS_REAPED_REASON,
+        "the two polarities carry different reasons"
+    );
+}

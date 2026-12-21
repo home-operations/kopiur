@@ -79,3 +79,21 @@ pub const TRIGGER_WAITING_FOR_POLICY_REASON: &str = "WaitingForPolicy";
 /// (e.g. two matched PVCs resolving to the same kopia source path). Nothing was
 /// created; fix the sources, then set a new token.
 pub const TRIGGER_SOURCES_INVALID_REASON: &str = "SourcesInvalid";
+
+/// `Repository`/`ClusterRepository` condition recording whether the web-UI
+/// server objects that kopiur 0.11.6 and earlier left under names no longer
+/// used (#887) are gone. Present only on a repository that had such objects
+/// and could not delete them at once: `False` carries what is left and how to
+/// remove it.
+///
+/// Here, not controller-side, so `kubectl kopiur` and the console read the
+/// same string the operator writes. Deliberately NOT a structural gate
+/// ([`crate::gates`]): it holds no backup, restore or maintenance. What it
+/// holds is CLEANUP (a server teardown, a `ClusterRepository`'s deletion
+/// finalizer), and the operator also publishes it as a Warning Event and
+/// returns it as the reconcile's error.
+pub const LEGACY_SERVER_OBJECTS_REAPED_CONDITION: &str = "LegacyServerObjectsReaped";
+/// `reason` for [`LEGACY_SERVER_OBJECTS_REAPED_CONDITION`] = `False`.
+pub const LEGACY_SERVER_REAP_FAILED_REASON: &str = "LegacyServerReapFailed";
+/// `reason` for [`LEGACY_SERVER_OBJECTS_REAPED_CONDITION`] = `True`.
+pub const LEGACY_SERVER_OBJECTS_REAPED_REASON: &str = "LegacyServerObjectsReaped";
