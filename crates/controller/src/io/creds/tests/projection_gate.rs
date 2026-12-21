@@ -30,27 +30,22 @@ fn projection_denied_when_consumer_not_opted_in() {
 }
 
 #[test]
-fn projection_denied_message_names_the_unmet_gate() {
-    let owner_msg = projection_denied_message(
-        "repo-pw",
-        "kopiur-system",
-        "team-a",
-        ProjectionDenyReason::OwnerNotAllowed,
-        &ctx(),
+fn projection_denied_message_names_the_owner_gate_and_both_fixes() {
+    let msg = projection_denied_message("repo-pw", "kopiur-system", "team-a", &ctx());
+    assert!(msg.contains("owner has not allowed"), "{msg}");
+    assert!(msg.contains("credentialProjection.allowed: true"), "{msg}");
+    assert!(msg.contains("`repo-pw`"), "{msg}");
+    assert!(msg.contains("from `kopiur-system`"), "{msg}");
+    assert!(msg.contains("mover namespace `team-a`"), "{msg}");
+    // The other way out: stop asking for the copy and place the Secret.
+    assert!(
+        msg.contains("turn `spec.credentialProjection.enabled` off"),
+        "{msg}"
     );
-    assert!(owner_msg.contains("owner has not allowed"));
-    assert!(owner_msg.contains("credentialProjection.allowed: true"));
-    assert!(owner_msg.contains("`repo-pw`"));
-
-    let consumer_msg = projection_denied_message(
-        "repo-pw",
-        "kopiur-system",
-        "team-a",
-        ProjectionDenyReason::ConsumerNotOptedIn,
-        &ctx(),
+    assert!(
+        msg.contains("create the Secret in the mover namespace yourself"),
+        "{msg}"
     );
-    assert!(consumer_msg.contains("consumer has not opted in"));
-    assert!(consumer_msg.contains("credentialProjection.enabled: true"));
 }
 
 #[test]

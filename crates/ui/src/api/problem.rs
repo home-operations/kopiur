@@ -334,7 +334,10 @@ fn ui_fix(error: &OpsError) -> Option<&'static str> {
                  it takes after that"
             }
             ProjectionBlock::NotAClusterRepository => {
-                "keep the Repository and its credential Secret in the snapshot's namespace"
+                "keep the Repository and its credential Secret in the snapshot's namespace; or \
+                 turn `spec.credentialProjection.enabled` off on the SnapshotPolicy, create the \
+                 credential Secret in the snapshot's namespace yourself, and browse a snapshot \
+                 it takes after that"
             }
         }),
 

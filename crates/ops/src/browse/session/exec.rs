@@ -63,15 +63,16 @@ impl ExecSession {
         );
         // Sessions are shared per repository and namespace, so this snapshot
         // may join one another snapshot started, whatever credentials that
-        // session loads: a snapshot whose run did not opt into projection is
+        // session loads. A snapshot whose run did not opt into projection is
         // self-managed, and may share a session whose copy another snapshot
         // earned: the session reads the same repository either way, and the
         // caller execs into it as themselves, so their own access to this
-        // namespace is what admits them. Its own refusal still applies: a run
-        // that opted in to a
-        // ClusterRepository that does not allow it is refused here, before
-        // joining anything. The plan also says, if the pod is stuck on a
-        // missing Secret, which kind it is.
+        // namespace is what admits them.
+        //
+        // This snapshot's own refusal still applies: a run that opted in, of a
+        // ClusterRepository that does not allow it, is refused here, before
+        // joining anything. The plan also says which kind of Secret a pod
+        // stuck on a missing one is waiting for.
         let creds = session_creds(target, &expected_name)?;
         let existing = jobs_api
             .list(&ListParams::default().labels(&selector))

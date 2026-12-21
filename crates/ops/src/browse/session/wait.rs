@@ -159,10 +159,10 @@ pub(super) fn is_session_pod(pod: &Pod, job_uid: &str) -> bool {
 /// The operator's copies are told by name (`{job}-creds-N`), so a reused
 /// session started by another snapshot classifies its copy right whatever
 /// this snapshot's plan says. Any other name is looked up in `creds`: a
-/// self-managed Secret (or the original of one this plan would copy, in a
-/// session another, not opted-in snapshot started) names where the
-/// repository keeps it; one the repository references in this namespace, or
-/// a name the plan does not know, is the namespace's own.
+/// self-managed Secret names where the repository keeps it; the original of
+/// one this plan would copy means this opted-in snapshot joined a session
+/// another, not opted-in snapshot started; one the repository references in
+/// this namespace, or a name the plan does not know, is the namespace's own.
 pub(super) fn missing_kind(
     job: &str,
     secret: &str,
@@ -187,8 +187,8 @@ pub(super) fn missing_kind(
                 source_namespace,
                 source_name,
                 ..
-            } => (source_name == secret).then(|| MissingSessionSecret::SelfManaged {
-                source_namespace: Some(source_namespace.clone()),
+            } => (source_name == secret).then(|| MissingSessionSecret::JoinedSelfManaged {
+                source_namespace: source_namespace.clone(),
             }),
         })
         .unwrap_or(MissingSessionSecret::InNamespace)
@@ -219,10 +219,13 @@ pub(super) fn stuck_verdict(
             reason: reason.to_string(),
         }),
         (MissingSessionSecret::OperatorCopy, None) => None,
-        (MissingSessionSecret::InNamespace | MissingSessionSecret::SelfManaged { .. }, _) => {
-            (waited > MISSING_SECRET_GRACE)
-                .then(|| stuck_on_secret(job, namespace, secret, missing))
-        }
+        (
+            MissingSessionSecret::InNamespace
+            | MissingSessionSecret::SelfManaged { .. }
+            | MissingSessionSecret::JoinedSelfManaged { .. },
+            _,
+        ) => (waited > MISSING_SECRET_GRACE)
+            .then(|| stuck_on_secret(job, namespace, secret, missing)),
     }
 }
 

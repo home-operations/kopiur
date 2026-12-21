@@ -18,6 +18,14 @@ pub enum MissingSessionSecret {
         /// Where the repository's original lives, when its reference pins one.
         source_namespace: Option<String>,
     },
+    /// This snapshot's run opted into projection, so it would have been given
+    /// the operator's copy, but it joined a session another, not opted-in
+    /// snapshot started, which loads the original's name from the namespace
+    /// and so needs the user's own same-named Secret.
+    JoinedSelfManaged {
+        /// Where the repository's original lives.
+        source_namespace: String,
+    },
 }
 
 impl MissingSessionSecret {
@@ -44,6 +52,14 @@ impl MissingSessionSecret {
                      operator copies it, and browse a snapshot taken after that; then retry"
                 )
             }
+            MissingSessionSecret::JoinedSelfManaged { source_namespace } => format!(
+                "this snapshot joined a session another snapshot started, which loads \
+                 Secret {secret:?} from namespace {namespace} itself instead of the \
+                 operator's copy. Create Secret {secret:?} in namespace {namespace} with the \
+                 same keys as the one in namespace {source_namespace}, or end that session \
+                 (`kubectl kopiur session end`, or stop it in the console) and retry, so a \
+                 session with the operator's copy is started"
+            ),
         }
     }
 }

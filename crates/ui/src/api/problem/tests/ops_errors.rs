@@ -122,7 +122,10 @@ fn a_session_that_cannot_load_its_credentials_names_the_setting_not_a_flag() {
     let namespaced = refused(ProjectionBlock::NotAClusterRepository);
     assert_eq!(
         namespaced.0.fix,
-        "keep the Repository and its credential Secret in the snapshot's namespace"
+        "keep the Repository and its credential Secret in the snapshot's namespace; or turn \
+             `spec.credentialProjection.enabled` off on the SnapshotPolicy, create the credential \
+             Secret in the snapshot's namespace yourself, and browse a snapshot it takes after \
+             that"
     );
     for api in [owner, namespaced] {
         assert!(!api.0.fix.contains("--local"), "{}", api.0.fix);

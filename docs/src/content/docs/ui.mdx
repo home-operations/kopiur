@@ -532,7 +532,9 @@ yourself, and browse a snapshot it takes after that.
 
 Sessions are shared per repository and namespace. A snapshot may join a session
 another snapshot of the same repository started, whichever way that session got
-its credentials.
+its credentials. So an opted-in snapshot can land in a session that loads your
+own Secret. If that Secret is missing, the console says so: create it, or end
+that session and retry, which starts one with the operator's copy.
 
 ## Caps, and what a user sees when they hit one
 

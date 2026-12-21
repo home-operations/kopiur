@@ -211,8 +211,7 @@ fn a_missing_secret_is_classified_from_the_name_and_the_plan() {
     );
     assert_eq!(missing_kind(job, "unknown", &plan), OWN);
     // This snapshot would have a copy made, but it joined a session another,
-    // not opted-in, snapshot started, which loads the original's name: that
-    // one is self-managed.
+    // not opted-in, snapshot started, which loads the original's name.
     let projected = [SessionCreds::Projected {
         source_namespace: "kopiur".into(),
         source_name: "creds".into(),
@@ -220,8 +219,8 @@ fn a_missing_secret_is_classified_from_the_name_and_the_plan() {
     }];
     assert_eq!(
         missing_kind(job, "creds", &projected),
-        MissingSessionSecret::SelfManaged {
-            source_namespace: Some("kopiur".into())
+        MissingSessionSecret::JoinedSelfManaged {
+            source_namespace: "kopiur".into()
         }
     );
     // And the other way round: a copy is a copy whatever the plan says.
@@ -279,5 +278,51 @@ fn a_missing_self_managed_secret_names_both_remedies() {
     assert!(
         unpinned.contains("the repository credentials"),
         "{unpinned}"
+    );
+}
+
+/// An opted-in snapshot that joined a self-managed session another snapshot
+/// started: enabling projection and taking a new snapshot would not help it
+/// (its run already opted in). The two real ways out are creating the Secret
+/// or ending that session so a session with the operator's copy is started.
+#[test]
+fn an_opted_in_snapshot_in_a_self_managed_session_is_told_to_end_it_or_create_the_secret() {
+    let job = "kopiur-browse-nas-0123abcd";
+    let joined = MissingSessionSecret::JoinedSelfManaged {
+        source_namespace: "kopiur".into(),
+    };
+    assert!(
+        stuck_verdict(
+            job,
+            "media",
+            "creds",
+            &joined,
+            None,
+            false,
+            Duration::from_secs(5)
+        )
+        .is_none()
+    );
+    let msg = stuck_verdict(
+        job,
+        "media",
+        "creds",
+        &joined,
+        None,
+        false,
+        Duration::from_secs(31),
+    )
+    .expect("a Secret only a person creates ends the wait after the grace")
+    .to_string();
+    assert!(
+        msg.contains("Create Secret \"creds\" in namespace media"),
+        "{msg}"
+    );
+    assert!(msg.contains("the one in namespace kopiur"), "{msg}");
+    assert!(msg.contains("kubectl kopiur session end"), "{msg}");
+    assert!(msg.contains("session with the operator's copy"), "{msg}");
+    assert!(
+        !msg.contains("browse a snapshot taken after that"),
+        "this run already opted in, so a newer snapshot is not the fix: {msg}"
     );
 }

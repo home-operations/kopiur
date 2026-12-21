@@ -224,6 +224,16 @@ fn a_namespaced_repository_elsewhere_is_refused_without_offering_projection() {
     let msg = err.to_string();
     assert!(msg.contains("namespace backups"), "{msg}");
     assert!(msg.contains("--local"), "{msg}");
+    // Both ways out: keep them together, or stop asking for the copy.
+    assert!(msg.contains("keep the Repository and its Secret"), "{msg}");
+    assert!(
+        msg.contains("turn spec.credentialProjection.enabled off on the SnapshotPolicy"),
+        "{msg}"
+    );
+    assert!(
+        msg.contains("create Secret \"creds\" in namespace media yourself"),
+        "{msg}"
+    );
 
     // Without the opt-in it is self-managed, as that run's backup was.
     let t = target(

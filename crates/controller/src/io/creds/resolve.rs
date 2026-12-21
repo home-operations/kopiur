@@ -124,11 +124,7 @@ pub async fn resolve_mover_creds(
                 source_namespace: src_ns,
             } => {
                 return Err(Error::MissingDependency(projection_denied_message(
-                    &r.name,
-                    src_ns,
-                    job_ns,
-                    ProjectionDenyReason::OwnerNotAllowed,
-                    ctx,
+                    &r.name, src_ns, job_ns, ctx,
                 )));
             }
             // Consumer opted in, but there is no source namespace to copy from.
@@ -277,32 +273,23 @@ pub async fn resolve_mover_creds_for(
 }
 
 /// Actionable message when a cross-namespace credential projection is denied by the
-/// fail-closed §8 gate. Names the unmet gate (consumer opt-in vs. repository-owner
-/// allow), the Secret + namespaces, and the concrete fix. The what/why/fix rule.
+/// fail-closed §8 gate: the consumer opted in, but the repository owner has not
+/// allowed it. That is the only denial that reaches here, since a consumer that
+/// did not opt in is self-managed ([`CredsPlacement::SelfManaged`]), never
+/// denied ([`CredsPlacement::Deny`] carries no other reason). Names the Secret +
+/// namespaces and both fixes. The what/why/fix rule.
 pub(super) fn projection_denied_message(
     secret: &str,
     src_ns: &str,
     job_ns: &str,
-    reason: ProjectionDenyReason,
     ctx: &CredsContext,
 ) -> String {
-    let (why, fix) = match reason {
-        ProjectionDenyReason::ConsumerNotOptedIn => (
-            "the consumer has not opted in to credential projection",
-            "set `spec.credentialProjection.enabled: true` on this SnapshotPolicy/Restore (the \
-             repository must also set `credentialProjection.allowed: true`), or create the \
-             Secret in the mover namespace yourself",
-        ),
-        ProjectionDenyReason::OwnerNotAllowed => (
-            "the ClusterRepository owner has not allowed credential projection",
-            "ask the repository owner to set `credentialProjection.allowed: true` on the \
-             ClusterRepository, or turn `spec.credentialProjection.enabled` off on this \
-             SnapshotPolicy/Restore and create the Secret in the mover namespace yourself",
-        ),
-    };
     format!(
-        "cannot copy Secret `{secret}` from `{src_ns}` to the mover namespace `{job_ns}`: {why} \
-         ({kind} `{name}`). Fix: {fix}.",
+        "cannot copy Secret `{secret}` from `{src_ns}` to the mover namespace `{job_ns}`: the \
+         ClusterRepository owner has not allowed credential projection ({kind} `{name}`). \
+         Fix: ask the repository owner to set `credentialProjection.allowed: true` on the \
+         ClusterRepository, or turn `spec.credentialProjection.enabled` off on this \
+         SnapshotPolicy/Restore and create the Secret in the mover namespace yourself.",
         kind = ctx.repo_kind,
         name = ctx.repo_name,
     )
