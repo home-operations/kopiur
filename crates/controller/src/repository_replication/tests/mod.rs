@@ -14,6 +14,7 @@ use crate::snapshot_schedule::{jitter_defaults, tz_defaults};
 use kopiur_api::backend::{Backend, FilesystemBackend, S3Backend};
 use kopiur_api::common::{Encryption, RepositoryKind, RepositoryMode, RepositoryRef, SecretKeyRef};
 use kopiur_api::{RepositoryReplicationSpec, RepositoryReplicationStatus};
+mod label_values;
 mod scheduling;
 mod suspend_mid_run;
 mod work_spec;

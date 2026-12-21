@@ -75,7 +75,7 @@ pub(super) fn verify_job_name(
 /// sites (in-namespace and Central), which is what makes one selector count
 /// them all.
 pub(super) fn verify_pool_key(repo: &ResolvedRepository) -> String {
-    kopiur_api::naming::capped_name(&repo_label(&repo.repository_ref()))
+    kopiur_api::naming::label_value(&repo_label(&repo.repository_ref()))
 }
 
 /// **Pure.** The verify queue's identity for one (policy, repository, member)
@@ -103,13 +103,19 @@ pub(super) fn verify_cell_key(
 /// **Pure.** The labels a verify Job carries before the mover identity adds
 /// its own: component, policy, the #456 member tag, the multi-repo tag, and
 /// the #892 verify-pool membership.
+///
+/// The instance value is [`kopiur_api::naming::label_value`] of the policy
+/// name (#887) — what [`super::flight::verify_flight_selector`] selects on.
 pub(super) fn verify_job_labels(
     policy_name: &str,
     target: &VerifyTarget<'_>,
 ) -> BTreeMap<String, String> {
     let mut labels = BTreeMap::new();
     labels.insert(COMPONENT_LABEL.to_string(), VERIFY_COMPONENT.to_string());
-    labels.insert(VERIFY_INSTANCE_LABEL.to_string(), policy_name.to_string());
+    labels.insert(
+        VERIFY_INSTANCE_LABEL.to_string(),
+        kopiur_api::naming::label_value(policy_name),
+    );
     // #456 fan-out: label the member so the per-member single-flight can tell
     // sibling members apart client-side. Present for every `pvcSelector`
     // member (a one-match selector included); absent only for a non-selector

@@ -30,6 +30,14 @@ You must set both `source` and `target`. `options` and `policy` are optional and
 
 A restore is "pick a row, write it somewhere". In the common case there is no timestamp arithmetic to do. A `Restore` resolves its source **once**, the first time the operator reconciles it, and records the answer in its status. It never quietly switches to a different snapshot later.
 
+### Naming a `Restore`, and its mover Job
+
+Any valid name works, up to 253 characters. The restore mover Job is named after the `Restore` when the name fits 57 characters, the longest Job name Kubernetes 1.37 accepts. A longer name is cut short and followed by a hash, so the Job is always valid. To find the Job, use `kubectl kopiur logs restore <name>` or look for the Job that the `Restore` owns. Don't rely on the Job having the `Restore`'s name.
+
+`kubectl kopiur restore` and the console name a `Restore` for you when you don't: `restore-<source>-<timestamp>`, kept within 57 characters. See [the CLI reference](/cli/backup-restore/#restore).
+
+If the apiserver still refuses the mover Job as invalid, the `Restore` goes to `Failed` with reason `MoverJobRejected` and `Stalled=True`, and the message quotes the apiserver's reason. If it refuses an object launched with the Job instead (the mover's RoleBinding, a credentials Secret, the cache PVC), the reason is `MoverLaunchRejected` and the message gives the fix for that object. Neither is retried, because the same spec builds the same objects every time. See [Troubleshooting → `MoverJobRejected`](/troubleshooting/#restore-failed-with-moverjobrejected-or-moverlaunchrejected--the-apiserver-refused-the-mover-job).
+
 ## Where to restore _from_ — `source`
 
 Set exactly one of three keys. The keys are externally tagged, so you write one key and its options underneath.

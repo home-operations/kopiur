@@ -153,3 +153,26 @@ async fn snapshot_children_unset_store_falls_back_to_live_list() {
     assert!(got.is_empty());
     assert_eq!(log.lock().unwrap().len(), 1, "unset store must LIST live");
 }
+
+#[tokio::test]
+async fn snapshot_children_of_a_long_owner_select_its_bounded_label_value() {
+    // #887: a 100-char policy's children carry `label_value(name)`, never the
+    // raw name (which the apiserver rejects). The enumeration takes the CR
+    // NAME and must select on that same bounded value — a raw-name compare
+    // would read the policy's whole population as empty, and GFS retention
+    // would see no children at all.
+    let long = "p".repeat(100);
+    let value = kopiur_api::naming::label_value(&long);
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let client = logging_client(log.clone(), StatusCode::NOT_FOUND, not_found_body());
+    let ctx = Context::test_context(client);
+    prime_snapshot_store(
+        &ctx,
+        vec![snapshot_row("team-a", "child", &[(CONFIG_LABEL, &value)])],
+        true,
+    );
+    let got = snapshot_children(&ctx, "team-a", CONFIG_LABEL, &long)
+        .await
+        .unwrap();
+    assert_eq!(got.len(), 1, "the long policy's child is found");
+}

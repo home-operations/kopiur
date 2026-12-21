@@ -23,15 +23,43 @@ fn snapshot_meta_maps_to_owning_policy_via_config_label() {
         .expect("snapshot meta fixture")
     }
 
-    // Labeled + namespaced → the owning policy in the Snapshot's namespace.
-    let mapped = snapshot_meta_to_policy(&meta("s1", Some("apps"), Some("daily")))
+    let (store, _writer) = kube::runtime::reflector::store::<SnapshotPolicy>();
+    // Labeled + namespaced → the owning policy in the Snapshot's namespace
+    // (a value that fits IS the name; no store lookup needed).
+    let mapped = snapshot_meta_to_policy(&store, &meta("s1", Some("apps"), Some("daily")))
         .expect("labeled snapshot maps");
     assert_eq!(mapped.name, "daily");
     assert_eq!(mapped.namespace.as_deref(), Some("apps"));
     // No config label (discovered / raw-applied rows) → no trigger.
-    assert!(snapshot_meta_to_policy(&meta("s2", Some("apps"), None)).is_none());
+    assert!(snapshot_meta_to_policy(&store, &meta("s2", Some("apps"), None)).is_none());
     // No namespace (defensive; Snapshots are namespaced) → no trigger.
-    assert!(snapshot_meta_to_policy(&meta("s3", None, Some("daily"))).is_none());
+    assert!(snapshot_meta_to_policy(&store, &meta("s3", None, Some("daily"))).is_none());
+
+    // #887: a policy name over 63 characters is stamped HASHED, so the label
+    // value cannot be read back as the name. The mapper resolves it against
+    // the policy store instead (a raw ref would enqueue a policy that does
+    // not exist, and retention would never re-run promptly).
+    let long = "p".repeat(100);
+    let (store, mut writer) = kube::runtime::reflector::store::<SnapshotPolicy>();
+    for (ns, name) in [
+        ("apps", long.as_str()),
+        ("other", long.as_str()),
+        ("apps", "daily"),
+    ] {
+        let policy: SnapshotPolicy = serde_json::from_value(serde_json::json!({
+            "apiVersion": "kopiur.home-operations.com/v1alpha1",
+            "kind": "SnapshotPolicy",
+            "metadata": { "name": name, "namespace": ns },
+            "spec": { "repository": { "name": "repo" } },
+        }))
+        .expect("policy fixture");
+        writer.apply_watcher_event(&kube::runtime::watcher::Event::Apply(policy));
+    }
+    let hashed = kopiur_api::naming::label_value(&long);
+    let mapped = snapshot_meta_to_policy(&store, &meta("s4", Some("apps"), Some(&hashed)))
+        .expect("hashed label maps");
+    assert_eq!(mapped.name, long, "resolved to the real (long) policy name");
+    assert_eq!(mapped.namespace.as_deref(), Some("apps"));
 }
 
 /// A `Namespace` metadata event, as the namespace watch delivers it.

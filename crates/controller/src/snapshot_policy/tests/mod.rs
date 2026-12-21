@@ -27,6 +27,7 @@ use http::StatusCode;
 mod adoption;
 mod cache_reset;
 mod failure_history;
+mod label_values;
 mod multi_repo;
 mod policy_cascade;
 mod provenance;

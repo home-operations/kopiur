@@ -38,7 +38,12 @@ pub(super) async fn reconcile_cluster_server(
 
     let uid = repo.uid().unwrap_or_default();
     let extra_labels = BTreeMap::from([
-        (CLUSTER_REPOSITORY_LABEL.to_string(), name.to_string()),
+        // Bounded (#887); mapped back to the CR through the store
+        // (`watch::server_child_to_cluster_repository`), never read as a name.
+        (
+            CLUSTER_REPOSITORY_LABEL.to_string(),
+            kopiur_api::naming::label_value(name),
+        ),
         (CLUSTER_REPOSITORY_UID_LABEL.to_string(), uid),
     ]);
 
@@ -108,6 +113,15 @@ pub(super) async fn handle_cluster_deletion(
         )
         .await?;
         delete_mirrored_creds(&ctx.client, &ns, name).await?;
+        // A server named under the pre-#887 scheme (55-63-char name) may
+        // have left objects the current names miss. Best-effort.
+        crate::server::reap_legacy_server_objects(
+            &ctx.client,
+            &ns,
+            name,
+            &repo.uid().unwrap_or_default(),
+        )
+        .await;
     }
 
     // An in-flight bootstrap Job outlives its `ClusterRepository` (#380). A

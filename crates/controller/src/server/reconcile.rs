@@ -120,10 +120,12 @@ pub async fn reconcile_server(rc: &ServerReconcileCtx<'_>) -> crate::error::Resu
         ServerAction::Migrate { from, to } => {
             teardown_in(rc, &from, &name, &gen_secret).await?;
             let pin = ensure_in(rc, &to).await?;
+            reap_legacy(rc, &to).await;
             Ok(ServerOutcome::Active(pin))
         }
         ServerAction::Ensure { namespace } => {
             let pin = ensure_in(rc, &namespace).await?;
+            reap_legacy(rc, &namespace).await;
             Ok(ServerOutcome::Active(pin))
         }
     }
@@ -154,6 +156,27 @@ pub(super) fn map_server_secret_error(
     e
 }
 
+/// The UID that marks this repository's server objects: the owner reference's
+/// (namespaced `Repository`) or the `ClusterRepository` back-reference label's.
+/// Empty when neither is known, which owns nothing.
+fn owner_uid<'a>(rc: &'a ServerReconcileCtx<'_>) -> &'a str {
+    rc.owner
+        .as_ref()
+        .map(|o| o.uid.as_str())
+        .or_else(|| {
+            rc.extra_labels
+                .get(crate::consts::CLUSTER_REPOSITORY_UID_LABEL)
+                .map(String::as_str)
+        })
+        .unwrap_or_default()
+}
+
+/// Best-effort reap of objects left under pre-#887 names (#887).
+async fn reap_legacy(rc: &ServerReconcileCtx<'_>, namespace: &str) {
+    super::legacy::reap_legacy_server_objects(rc.client, namespace, rc.instance, owner_uid(rc))
+        .await;
+}
+
 async fn teardown_in(
     rc: &ServerReconcileCtx<'_>,
     namespace: &str,
@@ -172,6 +195,7 @@ async fn teardown_in(
     if rc.is_cluster {
         delete_mirrored_creds(rc.client, namespace, rc.instance).await?;
     }
+    reap_legacy(rc, namespace).await;
     Ok(())
 }
 

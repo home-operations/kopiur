@@ -23,7 +23,7 @@ pub fn prime_pvc_name(consumer_uid: &str) -> String {
 /// writing to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobNameReuse {
-    /// One run, one name — a direct restore (`{restore}`) or a per-claim
+    /// One run, one name — a direct restore (the bounded `{restore}`) or a per-claim
     /// populate (`{restore}-populate-{short_hash(uid)}`, #443). A terminating Job
     /// under this name IS this run's, and its mover writes
     /// `status.claims.<pvc>`.

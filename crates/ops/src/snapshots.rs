@@ -47,7 +47,12 @@ pub struct SnapshotListFilter {
 pub fn label_selector(filter: &SnapshotListFilter) -> Option<String> {
     let mut parts = Vec::new();
     if let Some(policy) = &filter.policy {
-        parts.push(format!("{CONFIG_LABEL}={policy}"));
+        // The operator stamps `label_value(policy)` (#887): identical for a
+        // name that fits, a stable hash for one over 63 characters.
+        parts.push(format!(
+            "{CONFIG_LABEL}={}",
+            kopiur_api::naming::label_value(policy)
+        ));
     }
     if let Some(origin) = filter.origin {
         parts.push(format!("{ORIGIN_LABEL}={}", origin.label_value()));
@@ -69,7 +74,10 @@ pub fn label_selector(filter: &SnapshotListFilter) -> Option<String> {
 /// two sources differ only on a row whose label was rewritten without its spec
 /// — an adopted snapshot mid-adoption — and the spec is what the user wrote.
 ///
-/// `None` for a discovered snapshot that no policy claims.
+/// `None` for a discovered snapshot that no policy claims. The label fallback
+/// is the policy NAME only when it fits 63 characters: past that the operator
+/// stamps a one-way hash ([`kopiur_api::naming::label_value`], #887), which is
+/// shown as-is because nothing on the row can recover the name.
 pub fn policy_of(snap: &Snapshot) -> Option<&str> {
     if let Some(policy_ref) = snap.spec.policy_ref.as_ref() {
         return Some(policy_ref.name.as_str());
@@ -101,7 +109,7 @@ pub fn matches_filter(snap: &Snapshot, filter: &SnapshotListFilter) -> bool {
             .map(String::as_str)
     };
     if let Some(policy) = &filter.policy
-        && label(CONFIG_LABEL) != Some(policy.as_str())
+        && label(CONFIG_LABEL) != Some(kopiur_api::naming::label_value(policy).as_str())
     {
         return false;
     }
@@ -264,5 +272,7 @@ pub async fn list_snapshots(
     Ok(snaps)
 }
 
+#[cfg(test)]
+mod label_value_tests;
 #[cfg(test)]
 mod tests;

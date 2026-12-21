@@ -56,12 +56,12 @@ pub fn plan_server(desired_ns: Option<&str>, observed_ns: Option<&str>) -> Serve
 ///
 /// ON-CLUSTER NAME: idx 0 keeps the exact pre-#416 single-mirror name so every
 /// deployed single-secret cluster server upgrades with an SSA no-op (no orphaned
-/// copy, no pod roll); higher indices append `-{idx}`.
+/// copy, no pod roll); higher indices append `-{idx}`. Bounded to 63 characters
+/// for an instance whose server could not have worked (#887; see
+/// [`super::layout::server_child_name`]).
 pub fn mirrored_creds_secret_name(instance: &str, idx: usize) -> String {
-    match idx {
-        0 => format!("{instance}-kopia-ui-repo-creds"),
-        n => format!("{instance}-kopia-ui-repo-creds-{n}"),
-    }
+    use super::layout::{mirrored_creds_suffix, server_child_name};
+    server_child_name(instance, &mirrored_creds_suffix(idx))
 }
 
 /// How the server Deployment obtains one credential Secret for `envFrom`.

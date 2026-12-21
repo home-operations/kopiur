@@ -309,8 +309,8 @@ pub(super) async fn capture_job(
 ) -> Result<Option<Job>> {
     match site {
         io::MoverSite::InNamespace => {
-            let current = crate::naming::capped_job_name(snapshot);
-            if let Some(legacy) = crate::naming::legacy_job_name(snapshot, &current)
+            let (current, legacy) = crate::naming::job_names(snapshot);
+            if let Some(legacy) = legacy
                 && let Some(job) = jobs.get_opt(&legacy).await?
             {
                 return own_job(site, job, uid).map(Some);

@@ -133,6 +133,7 @@ mod coverage;
 
 mod absence_expiry;
 mod bootstrap_create;
+mod entry_rejection;
 mod foreign_ignored;
 mod placement;
 mod placement_pass;

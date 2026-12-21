@@ -100,6 +100,12 @@ $ kubectl get deploy,svc,cm,secret -n apps \
 
 The controller manages `Deployments`, `Services`, `ConfigMaps`, and `Secrets` for this feature.
 
+:::note[Repository names over 54 characters]
+
+A `Service` name may be at most 63 characters, so `<repo>-kopia-ui` only works for a repository name of up to 54 characters. For a longer name, every object above is named `<repo-head>-<hash>-kopia-ui` (and `…-kopia-ui-auth` and so on), kept within 63 characters. The `app.kubernetes.io/instance` label is shortened with a hash past 63 characters too. In 0.11.6 and earlier, a server for a repository that long did not work, because its `Service` could not be created. On upgrade the operator deletes the objects it left under the old names, but only those that belong to that repository, and creates a new generated password. Read the current names from `status.server` and `status.server.generatedSecretRef`, not from the repository name.
+
+:::
+
 For a namespaced `Repository`, the objects carry an `ownerReference` back to the repository. A `ClusterRepository` cleans them up with a finalizer instead. See [ClusterRepository server](#clusterrepository-server).
 
 ### How the server gets the repository credentials

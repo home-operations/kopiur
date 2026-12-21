@@ -235,7 +235,10 @@ pub(super) fn policy_controller(w: &Wiring) -> impl Future<Output = ()> + use<> 
         // `.owns(Snapshot)` on the schedule controller is already metadata via kube).
         .watches_stream(
             referent_meta::<Snapshot>(scoped_api(client, scope), cfg, &ctx.metrics),
-            |s| watch::snapshot_meta_to_policy(&s),
+            {
+                let store = config_store.clone();
+                move |s| watch::snapshot_meta_to_policy(&store, &s)
+            },
         )
         // Watch the backing repository: when it becomes Ready (e.g. a credential was
         // fixed) the policy re-reconciles at once instead of waiting out its requeue.

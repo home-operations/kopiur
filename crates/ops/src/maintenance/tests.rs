@@ -320,3 +320,15 @@ fn the_run_request_patch_is_attributed_to_the_contexts_field_manager() {
     assert_eq!(ui.field_manager.as_deref(), Some("kopiur-web-ui"));
     assert!(!cli.force, "a run request must not force-take ownership");
 }
+
+#[test]
+fn the_logs_hint_for_a_long_name_selects_the_bounded_label_value() {
+    // #887: the controller stamps `label_value(name)` on maintenance Jobs.
+    let long = "m".repeat(100);
+    let detail = failure_detail(&base(&long, "Repository", "nas"), "2026-06-11T12:00:00Z");
+    let want = format!(
+        "kopiur.home-operations.com/maintenance={}",
+        kopiur_api::naming::label_value(&long)
+    );
+    assert!(detail.contains(&want), "{detail}");
+}

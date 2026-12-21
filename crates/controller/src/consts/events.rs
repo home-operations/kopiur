@@ -18,6 +18,9 @@ pub const CHECK_API_SERVER_ACTION: &str = "CheckApiServer";
 pub const CATALOG_EXPIRY_INCOMPLETE_REASON: &str = "CatalogExpiryIncomplete";
 /// Event `reason` when defensive re-validation rejected the object's spec.
 pub const INVALID_SPEC_REASON: &str = "InvalidSpec";
+/// Event `reason` when the apiserver rejected (422 `Invalid` / 413) a child
+/// object the operator built — [`crate::error::Error::ChildRejected`] (#887).
+pub const CHILD_REJECTED_REASON: &str = "ChildRejected";
 /// `action` for a spec that failed validation: the user must fix the spec.
 pub const FIX_SPEC_ACTION: &str = "FixSpec";
 /// Event `reason` when a referenced object (Repository, SnapshotPolicy, …) was

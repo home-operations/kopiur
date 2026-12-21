@@ -151,8 +151,9 @@ struct Launch<'a> {
     /// reference the Restore itself; the Job/ConfigMap/cache are named after
     /// `job_name` instead.
     name: &'a str,
-    /// The Job this dispatch applies (`{restore}` for a direct restore, the
-    /// claim's populate Job for a populator).
+    /// The Job this dispatch applies: [`direct_restore_job_name`] (the Restore
+    /// name, bounded to 57) for a direct restore, the claim's populate Job for
+    /// a populator.
     job_name: &'a str,
     selection: &'a RestoreSelection,
     dispatch: &'a RestoreDispatch<'a>,
@@ -408,7 +409,8 @@ pub(super) fn restore_target_pvc_race_error(pvc_ns: &str, pvc_name: &str) -> Err
 /// only once its Job exists.
 ///
 /// `job_name` MUST be the name of the Job this dispatch actually applies — the
-/// direct restore's (`{restore}`) or the populator's (`{restore}-populate`).
+/// direct restore's ([`direct_restore_job_name`], the bounded Restore name) or
+/// the populator's (`{restore}-populate`).
 /// [`run_restore_mover`] threads ONE binding into both this call and
 /// `apply_mover_objects`, which is what keeps the reservation matchable by the
 /// ledger's observed-Job sweep; a second spelling could drift and leave a

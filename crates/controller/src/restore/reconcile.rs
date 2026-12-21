@@ -78,8 +78,10 @@ pub(super) async fn reconcile_inner(restore: &Restore, ctx: &Context) -> Result<
             // is not finished. Exhaustive, so a new eligibility must decide.
             match direct_retry_eligibility(restore, chrono::Utc::now()) {
                 RetryEligibility::Eligible => {
+                    let job_name = direct_restore_job_name(ctx, &namespace, &name).await?;
                     if let Some(action) =
-                        direct_mover_failed(ctx, restore, &api, &namespace, &name, None).await?
+                        direct_mover_failed(ctx, restore, &api, &namespace, &name, &job_name, None)
+                            .await?
                     {
                         return Ok(action);
                     }

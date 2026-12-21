@@ -185,8 +185,11 @@ pub(super) async fn drive_direct_restore(
         )));
     }
 
-    // The Job is named after the Restore and writes into the explicit target PVC;
-    // the helper creates/tracks it, the phase writes stay here.
+    // The Job is named after the Restore — bounded to 57 characters, or its
+    // pre-#887 name when an in-flight Job still carries it — and writes into
+    // the explicit target PVC; the helper creates/tracks it, the phase writes
+    // stay here. Resolved ONCE and threaded into every Job-name use below.
+    let job_name = direct_restore_job_name(ctx, namespace, name).await?;
     let dispatch = RestoreDispatch {
         destination,
         source_target: source_target.cloned(),
@@ -199,7 +202,23 @@ pub(super) async fn drive_direct_restore(
         site: io::RestoreSite::InNamespace,
         pinned,
     };
-    match run_restore_mover(ctx, restore, api, namespace, name, selection, &dispatch).await? {
+    let outcome = match run_restore_mover(
+        ctx, restore, api, namespace, &job_name, selection, &dispatch,
+    )
+    .await
+    {
+        Ok(outcome) => outcome,
+        // #887: the apiserver refused the Job (or an object launched with
+        // it). The same spec rebuilds the same object, so this is final:
+        // `Failed` (Stalled=True) with the apiserver's reason, not a
+        // silent transient retry.
+        Err(ref err @ Error::ChildRejected { ref kind, .. }) => {
+            let rejected = RejectedLaunchObject::of_kind(kind);
+            return mover_job_rejected(ctx, restore, api, name, phase, rejected, err).await;
+        }
+        Err(e) => return Err(e),
+    };
+    match outcome {
         MoverOutcome::Succeeded { duration_secs } => {
             if let Some(secs) = duration_secs {
                 ctx.metrics.set_restore_duration(restore, secs);
@@ -237,7 +256,8 @@ pub(super) async fn drive_direct_restore(
                 pod_attempts,
             };
             if let Some(action) =
-                direct_mover_failed(ctx, restore, api, namespace, name, Some(failed)).await?
+                direct_mover_failed(ctx, restore, api, namespace, name, &job_name, Some(failed))
+                    .await?
             {
                 return Ok(action);
             }

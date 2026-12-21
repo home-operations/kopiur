@@ -26,6 +26,7 @@ use kopiur_api::snapshot_replication::{
 use kopiur_api::{SnapshotReplicationSpec, SnapshotReplicationStatus};
 mod duplicate_reap;
 mod identity_overlap;
+mod label_values;
 mod scheduling;
 mod suspend_mid_run;
 mod work_spec_and_creds;

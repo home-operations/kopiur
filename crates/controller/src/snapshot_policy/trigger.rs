@@ -138,7 +138,11 @@ pub(super) fn trigger_child(policy: &SnapshotPolicy, token: &str, cell: &MintCel
             ORIGIN_LABEL.to_string(),
             Origin::Manual.label_value().to_string(),
         ),
-        (CONFIG_LABEL.to_string(), policy_name),
+        // Bounded (#887): what the retention LIST selects on.
+        (
+            CONFIG_LABEL.to_string(),
+            kopiur_api::naming::label_value(&policy_name),
+        ),
     ]);
     child.metadata = crate::io::child_meta(
         &cell.name,

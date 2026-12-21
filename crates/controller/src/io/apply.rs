@@ -12,12 +12,54 @@ pub const FIELD_MANAGER: &str = "kopiur.home-operations.com/controller";
 /// controller owns the fields it sets; reapplying converges. Uses
 /// [`FIELD_MANAGER`] with `force` so the controller reliably re-takes ownership
 /// of fields after a restart (ADR §5.2).
+///
+/// A `422 Invalid` / `413` answer is [`Error::ChildRejected`] (structural: the
+/// same object is rebuilt the same way next pass, so it can never succeed);
+/// every other failure is [`Error::Kube`] — see [`child_apply_error`].
 pub async fn apply<K>(api: &Api<K>, name: &str, obj: &K) -> Result<K>
 where
     K: Resource + Serialize + DeserializeOwned + Clone + std::fmt::Debug,
 {
     let pp = PatchParams::apply(FIELD_MANAGER).force();
-    Ok(api.patch(name, &pp, &Patch::Apply(obj)).await?)
+    api.patch(name, &pp, &Patch::Apply(obj))
+        .await
+        .map_err(|e| child_apply_error(&applied_kind(obj), api.namespace().unwrap_or(""), name, e))
+}
+
+/// The kind of an object being applied, for an error message: its serialized
+/// `kind` (typed k8s-openapi objects, kube CRDs and `DynamicObject`s all carry
+/// one on the wire). Only read on the error path.
+fn applied_kind<K: Serialize>(obj: &K) -> String {
+    serde_json::to_value(obj)
+        .ok()
+        .and_then(|v| v.get("kind").and_then(|k| k.as_str()).map(str::to_string))
+        .unwrap_or_else(|| "object".to_string())
+}
+
+/// Classify a failed apply of the child `kind` `namespace/name`. **Pure.**
+///
+/// [`Error::ChildRejected`] for an apiserver verdict ON THE OBJECT — `422`
+/// with reason `Invalid` (a field breaks a validation rule) or `413` (too
+/// large) — which the same spec will reproduce on every pass. Everything else
+/// (`400`, `403`, `409`, `429`, `5xx`, transport failures) is [`Error::Kube`]
+/// and keeps its transient retry: RBAC, conflicts and outages do heal.
+pub fn child_apply_error(kind: &str, namespace: &str, name: &str, err: kube::Error) -> Error {
+    let rejected = match &err {
+        kube::Error::Api(status) => {
+            (status.code == 422 && status.reason == "Invalid") || status.code == 413
+        }
+        _ => false,
+    };
+    if rejected {
+        Error::ChildRejected {
+            kind: kind.to_string(),
+            namespace: namespace.to_string(),
+            name: name.to_string(),
+            source: Box::new(err),
+        }
+    } else {
+        Error::Kube(err)
+    }
 }
 
 /// Delete `name` with `dp`, treating `404 NotFound` as success (idempotent

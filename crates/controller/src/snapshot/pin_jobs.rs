@@ -230,10 +230,7 @@ pub(super) fn own_pin_job(site: &io::RepoJobSite, job: Job, backup: &Snapshot) -
 /// when that differs, the uncapped pre-#547 name an in-flight pin Job may still
 /// carry (looked up first, so an upgrade never launches a second pin mover).
 pub(crate) fn pin_job_names(snapshot: &str) -> (String, Option<String>) {
-    let full = format!("{snapshot}-pin");
-    let current = crate::naming::capped_job_name(&full);
-    let legacy = crate::naming::legacy_job_name(&full, &current);
-    (current, legacy)
+    crate::naming::job_names(&format!("{snapshot}-pin"))
 }
 
 /// Whether a `{name}-pin` mover Job may exist for this Snapshot — the cheap,

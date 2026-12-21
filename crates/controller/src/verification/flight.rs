@@ -82,8 +82,11 @@ pub(super) fn job_blocks_cell(job: &Job, tier: VerifyTierKind, member_tag: Optio
 /// ([`tests::the_flight_selector_never_narrows_by_member`]) rather than left to
 /// a reviewer noticing a one-line change.
 pub(super) fn verify_flight_selector(policy_name: &str, repo6: Option<&str>) -> String {
-    let mut selector =
-        format!("{COMPONENT_LABEL}={VERIFY_COMPONENT},{VERIFY_INSTANCE_LABEL}={policy_name}");
+    // `label_value`: what `spawn::verify_job_labels` stamps (#887).
+    let mut selector = format!(
+        "{COMPONENT_LABEL}={VERIFY_COMPONENT},{VERIFY_INSTANCE_LABEL}={}",
+        kopiur_api::naming::label_value(policy_name)
+    );
     if let Some(r6) = repo6 {
         selector.push_str(&format!(",{VERIFY_REPO_LABEL}={r6}"));
     }

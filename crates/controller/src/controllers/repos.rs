@@ -158,16 +158,14 @@ pub(super) fn cluster_repository_controller(
             // carry an ownerReference to a cluster-scoped owner, so `.owns()` would never
             // fire. Map child events back to the parent via the back-reference label
             // instead (scoped to the managed-by label, same as everything else).
-            .watches(
-                Api::<Deployment>::all(client.clone()),
-                owned_cfg.clone(),
-                map_to_cluster_repository,
-            )
-            .watches(
-                Api::<Service>::all(client.clone()),
-                owned_cfg.clone(),
-                map_to_cluster_repository,
-            )
+            .watches(Api::<Deployment>::all(client.clone()), owned_cfg.clone(), {
+                let store = crepo_store.clone();
+                move |d: Deployment| map_to_cluster_repository(&store, d)
+            })
+            .watches(Api::<Service>::all(client.clone()), owned_cfg.clone(), {
+                let store = crepo_store.clone();
+                move |s: Service| map_to_cluster_repository(&store, s)
+            })
             .watches_stream(
                 referent_meta::<Secret>(Api::all(client.clone()), cfg, &ctx.metrics),
                 {

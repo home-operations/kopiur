@@ -45,6 +45,7 @@ mod inherit_heal;
 #[cfg(test)]
 mod inherit_verdict_tests;
 mod job_placement;
+mod label_values;
 mod launch_holds;
 mod missing_source_pvc;
 mod mover_job_rendering;

@@ -71,48 +71,35 @@ fn long_name_warnings(resp: &AdmissionResponse) -> Vec<String> {
         .collect()
 }
 
+/// #887: the controller caps every mover Job name at 57 (`capped_job_name`),
+/// so a long Snapshot, Restore or SnapshotSchedule name is admitted with no
+/// Job-name warning — the old #547 warnings claimed the Job takes the exact
+/// name, which was no longer true.
 #[tokio::test]
-async fn a_long_snapshot_or_restore_name_is_admitted_with_a_job_name_warning() {
-    let long = "n".repeat(58);
-    let snapshot = json!({ "policyRef": { "name": "nightly" } });
-    let restore = from_policy_restore(None);
-    for (kind, spec) in [("Snapshot", snapshot), ("Restore", restore)] {
-        let resp = dispatch(&named_create_request(kind, &long, spec.clone()), None).await;
-        assert!(resp.allowed, "{kind}: {:?}", resp.result.message);
-        let w = long_name_warnings(&resp);
-        assert_eq!(w.len(), 1, "{kind}: {:?}", resp.warnings);
-        assert!(w[0].starts_with(kind), "{w:?}");
-
-        let short = dispatch(&named_create_request(kind, "db-1", spec), None).await;
-        assert!(short.allowed);
-        assert!(
-            long_name_warnings(&short).is_empty(),
-            "{:?}",
-            short.warnings
-        );
+async fn long_names_are_admitted_without_a_job_name_warning() {
+    let cases = [
+        ("Snapshot", json!({ "policyRef": { "name": "nightly" } })),
+        ("Restore", from_policy_restore(None)),
+        (
+            "SnapshotSchedule",
+            json!({ "policyRef": { "name": "pg" }, "schedule": { "cron": "0 2 * * *" } }),
+        ),
+    ];
+    for (kind, spec) in cases {
+        for len in [43usize, 58, 67, 100] {
+            let resp = dispatch(
+                &named_create_request(kind, &"n".repeat(len), spec.clone()),
+                None,
+            )
+            .await;
+            assert!(resp.allowed, "{kind} {len}: {:?}", resp.result.message);
+            assert!(
+                long_name_warnings(&resp).is_empty(),
+                "{kind} {len}: {:?}",
+                resp.warnings
+            );
+        }
     }
-}
-
-#[tokio::test]
-async fn a_long_schedule_name_warns_about_its_runs_job_names() {
-    let spec = json!({
-        "policyRef": { "name": "pg" },
-        "schedule": { "cron": "0 2 * * *" },
-    });
-    let resp = dispatch(
-        &named_create_request("SnapshotSchedule", &"s".repeat(43), spec.clone()),
-        None,
-    )
-    .await;
-    assert!(resp.allowed, "{:?}", resp.result.message);
-    assert_eq!(long_name_warnings(&resp).len(), 1, "{:?}", resp.warnings);
-
-    let fits = dispatch(
-        &named_create_request("SnapshotSchedule", &"s".repeat(42), spec),
-        None,
-    )
-    .await;
-    assert!(long_name_warnings(&fits).is_empty(), "{:?}", fits.warnings);
 }
 
 #[tokio::test]

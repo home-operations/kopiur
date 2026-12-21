@@ -139,9 +139,11 @@ pub fn effective_max_concurrent_jobs(
 /// `<job>-pgt-0` for each Job, and that name must itself fit the 63-character
 /// DNS-label limit, so a Job name may use at most `63 - len("-pgt-0")` = 57.
 /// (Pod names are not the constraint: they come from `generateName`, which the
-/// apiserver truncates.) Generated Job names are capped to this; a Job whose name
-/// IS a user-chosen CR name (a `Snapshot`'s backup Job, a `Restore`'s Job) cannot
-/// be renamed, so admission warns when such a name is longer.
+/// apiserver truncates.) Every generated Job name is capped to this, including
+/// a `Restore`'s mover Job, which since #887 is the Restore name only when that
+/// fits and a truncated-and-hashed form of it otherwise. The CLI and console
+/// also bound the DEFAULT `Restore`/`Snapshot` names they derive to it
+/// ([`crate::naming::bounded_default_name`]).
 pub const JOB_NAME_MAX: usize = 57;
 
 /// The per-repository snapshot-delete batch default when

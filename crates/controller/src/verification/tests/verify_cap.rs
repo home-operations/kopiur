@@ -37,7 +37,7 @@ fn every_verify_job_is_labelled_into_its_repository_verify_pool() {
     let repo = named_repo("nas");
     let spec_ref = rref("Repository", None, "nas");
     let expected =
-        kopiur_api::naming::capped_name(&crate::naming::repo_label(&repo.repository_ref()));
+        kopiur_api::naming::label_value(&crate::naming::repo_label(&repo.repository_ref()));
     for (repo_key, member) in [
         (None, None),
         (Some("Repository/ns/nas".to_string()), None),

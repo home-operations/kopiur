@@ -24,9 +24,9 @@ pub fn snapshot_matches(s: &Snapshot, namespace: &str, label_key: &str, label_va
         && s.labels().get(label_key).map(String::as_str) == Some(label_value)
 }
 
-/// Enumerate the `Snapshot` children in `namespace` carrying
-/// `label_key=label_value`, served from the Snapshot reflector store when it
-/// is published AND synced, else via today's live label-selector LIST (#382
+/// Enumerate the `Snapshot` children in `namespace` of the owner CR named
+/// `owner_name` — those carrying `label_key=label_value(owner_name)` — served
+/// from the Snapshot reflector store when it is published AND synced, else via today's live label-selector LIST (#382
 /// M3 — this replaces the per-reconcile full-collection LISTs that were the
 /// headline apiserver load).
 ///
@@ -40,12 +40,19 @@ pub fn snapshot_matches(s: &Snapshot, namespace: &str, label_key: &str, label_va
 ///
 /// Consumers that select rows for DESTRUCTION from this population must
 /// live-verify each selected row first ([`confirm_row_live`], audit C2).
+///
+/// **#887**: takes the owner's NAME and applies
+/// [`kopiur_api::naming::label_value`] itself — the one bounding every writer
+/// uses — so no caller can compare a raw over-long name against a hashed label
+/// (which would read a policy's whole population as empty).
 pub(crate) async fn snapshot_children(
     ctx: &Context,
     namespace: &str,
     label_key: &str,
-    label_value: &str,
+    owner_name: &str,
 ) -> Result<Vec<Snapshot>> {
+    let label_value = kopiur_api::naming::label_value(owner_name);
+    let label_value = label_value.as_str();
     if let Some(store) = ctx.synced_snapshot_store() {
         return Ok(store
             .state()

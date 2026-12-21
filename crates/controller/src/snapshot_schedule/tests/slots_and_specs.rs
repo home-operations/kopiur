@@ -1,19 +1,18 @@
 use super::*;
 
-/// #547: the admission warning's `<schedule>-<slot>` arithmetic must match
-/// the name this controller actually mints, or it would warn at the wrong length.
+/// #887: a scheduled run's Snapshot is `<schedule>-<slot>`, and its backup
+/// Job — named through `MoverSite::job_name` — fits 57 however long that gets,
+/// which is why admission no longer warns about long schedule names.
 #[test]
-fn the_schedule_name_warning_matches_the_minted_snapshot_name_length() {
+fn a_long_schedules_run_gets_a_bounded_backup_job_name() {
     let slot = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
-    for len in [42, 43] {
-        let schedule = "s".repeat(len);
-        let minted = scheduled_backup_name(&schedule, slot);
-        let warns = kopiur_api::validate::scheduled_job_name_length_warning(&schedule).is_some();
-        assert_eq!(
-            warns,
-            minted.len() > kopiur_api::consts::JOB_NAME_MAX,
-            "{minted} ({} chars)",
-            minted.len()
+    for len in [42, 43, 100] {
+        let minted = scheduled_backup_name(&"s".repeat(len), slot);
+        let job = crate::io::MoverSite::InNamespace.job_name(&minted);
+        assert!(
+            job.len() <= kopiur_api::consts::JOB_NAME_MAX,
+            "{job} ({} chars)",
+            job.len()
         );
     }
 }

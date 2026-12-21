@@ -25,6 +25,7 @@ mod due_scheduling;
 mod fold;
 mod jitter;
 mod job_naming;
+mod label_values;
 mod member_fan_out;
 mod scratch_volume;
 mod single_flight;

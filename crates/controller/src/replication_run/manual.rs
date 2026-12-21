@@ -51,12 +51,16 @@ fn strings(kind: ReplicationKind) -> KindStrings {
     }
 }
 
-/// The single-flight / counting label selector for one CR's mover Jobs.
+/// The single-flight / counting label selector for one CR's mover Jobs. The
+/// instance value is [`kopiur_api::naming::label_value`] of the CR name, what
+/// the Job builders stamp (#887).
 pub fn job_selector(kind: ReplicationKind, cr_name: &str) -> String {
     let s = strings(kind);
     format!(
-        "{COMPONENT_LABEL}={},{}={cr_name}",
-        s.component, s.instance_label
+        "{COMPONENT_LABEL}={},{}={}",
+        s.component,
+        s.instance_label,
+        kopiur_api::naming::label_value(cr_name)
     )
 }
 
