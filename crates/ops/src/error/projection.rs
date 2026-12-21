@@ -21,24 +21,23 @@ impl ProjectionBlock {
     /// The changes that would let the session load `secret` in
     /// `session_namespace`.
     pub fn fix(&self, secret: &str, session_namespace: &str) -> String {
-        match self {
-            // Both ways out, here and below: make the copy unnecessary (or let
-            // the operator make it), or stop asking for a copy and place the
-            // Secret yourself. A self-placed Secret alone does not do it, since
-            // the run asked for the copy; a backup of it is refused the same way.
-            ProjectionBlock::NotAClusterRepository => format!(
-                "keep the Repository and its Secret in the snapshot's namespace, or turn \
-                 spec.credentialProjection.enabled off on the SnapshotPolicy, create Secret \
-                 {secret:?} in namespace {session_namespace} yourself, and browse a snapshot \
-                 it takes after that"
-            ),
+        // Both ways out: make the copy unnecessary (or let the operator make
+        // it), or stop asking for a copy and place the Secret yourself. A
+        // self-placed Secret alone does not do it, since the run asked for the
+        // copy; a backup of it is refused the same way.
+        let allow_or_avoid_the_copy = match self {
+            ProjectionBlock::NotAClusterRepository => {
+                "keep the Repository and its Secret in the snapshot's namespace".to_string()
+            }
             ProjectionBlock::OwnerNotAllowed { repository } => format!(
-                "set spec.credentialProjection.allowed: true on ClusterRepository {repository}, \
-                 or turn spec.credentialProjection.enabled off on the SnapshotPolicy, create \
-                 Secret {secret:?} in namespace {session_namespace} yourself, and browse a \
-                 snapshot it takes after that"
+                "set spec.credentialProjection.allowed: true on ClusterRepository {repository}"
             ),
-        }
+        };
+        format!(
+            "{allow_or_avoid_the_copy}, or turn spec.credentialProjection.enabled off on the \
+             SnapshotPolicy, create Secret {secret:?} in namespace {session_namespace} \
+             yourself, and browse a snapshot it takes after that"
+        )
     }
 }
 

@@ -6,6 +6,11 @@ use http::{Method, Request, Response, StatusCode};
 use kube::Client;
 use kube::client::Body;
 
+use kopiur_api::backend::{Backend, S3Backend};
+use kopiur_api::common::{Encryption, RepositoryKind, SecretKeyRef};
+
+use crate::browse::resolve::RepoHandle;
+
 /// The requests a [`mock_client`] received, as `METHOD /path?query`.
 pub(crate) type RequestLog = Arc<Mutex<Vec<String>>>;
 
@@ -52,4 +57,38 @@ pub(crate) fn forbidden_status(message: &str) -> (StatusCode, serde_json::Value)
             "code": 403,
         }),
     )
+}
+
+/// An in-namespace S3 repository `name` of `kind` (living in `ns`; `None` for
+/// a `ClusterRepository`) whose password Secret `creds` is pinned to
+/// `secret_ns`: the browse tests' repository.
+pub(crate) fn s3_repo_handle(
+    kind: RepositoryKind,
+    name: &str,
+    ns: Option<&str>,
+    secret_ns: Option<&str>,
+) -> RepoHandle {
+    RepoHandle {
+        kind,
+        name: name.into(),
+        uid: "u1".into(),
+        namespace: ns.map(str::to_string),
+        execution: kopiur_api::ExecutionMode::InNamespace,
+        backend: Backend::S3(S3Backend {
+            bucket: "b".into(),
+            prefix: None,
+            endpoint: None,
+            region: None,
+            auth: None,
+            tls: None,
+        }),
+        encryption: Encryption {
+            password_secret_ref: SecretKeyRef {
+                name: "creds".into(),
+                key: Some("KOPIA_PASSWORD".into()),
+                namespace: secret_ns.map(str::to_string),
+            },
+        },
+        mover_defaults: None,
+    }
 }

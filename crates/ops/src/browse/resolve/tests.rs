@@ -1,8 +1,7 @@
 use super::*;
 
 use kopiur_api::Snapshot;
-use kopiur_api::backend::Backend;
-use kopiur_api::common::{Encryption, RepositoryKind};
+use kopiur_api::common::RepositoryKind;
 
 use crate::error::{OpsError, ProjectionBlock};
 
@@ -51,31 +50,7 @@ fn running_or_statusless_snapshot_is_not_browsable_with_the_phase_named() {
 }
 
 fn repo_handle(kind: RepositoryKind, ns: Option<&str>, secret_ns: Option<&str>) -> RepoHandle {
-    use kopiur_api::backend::S3Backend;
-    use kopiur_api::common::SecretKeyRef;
-    RepoHandle {
-        kind,
-        name: "nas".into(),
-        uid: "u1".into(),
-        namespace: ns.map(str::to_string),
-        execution: kopiur_api::ExecutionMode::InNamespace,
-        backend: Backend::S3(S3Backend {
-            bucket: "b".into(),
-            prefix: None,
-            endpoint: None,
-            region: None,
-            auth: None,
-            tls: None,
-        }),
-        encryption: Encryption {
-            password_secret_ref: SecretKeyRef {
-                name: "creds".into(),
-                key: Some("KOPIA_PASSWORD".into()),
-                namespace: secret_ns.map(str::to_string),
-            },
-        },
-        mover_defaults: None,
-    }
+    crate::testutil::s3_repo_handle(kind, "nas", ns, secret_ns)
 }
 
 fn target(repo: RepoHandle, projection: SessionProjection) -> BrowseTarget {

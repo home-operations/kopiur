@@ -168,7 +168,10 @@ pub(super) fn missing_kind(
     secret: &str,
     creds: &[SessionCreds],
 ) -> MissingSessionSecret {
-    if secret.starts_with(&format!("{job}-creds-")) {
+    let is_operator_copy = secret
+        .strip_prefix(job)
+        .is_some_and(|rest| rest.starts_with("-creds-"));
+    if is_operator_copy {
         return MissingSessionSecret::OperatorCopy;
     }
     creds

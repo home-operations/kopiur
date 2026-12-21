@@ -6,11 +6,9 @@ use super::*;
 use std::sync::{Arc, Mutex};
 
 use http::{Method, StatusCode};
-use kopiur_api::backend::{Backend, S3Backend};
-use kopiur_api::common::{Encryption, SecretKeyRef};
 
 use crate::browse::resolve::{SessionProjection, session_creds};
-use crate::testutil::{RequestLog, mock_client};
+use crate::testutil::{RequestLog, mock_client, s3_repo_handle};
 
 const NS: &str = "vaultwarden";
 
@@ -38,29 +36,12 @@ fn target(snapshot: &str, projection: SessionProjection) -> BrowseTarget {
         namespace: NS.into(),
         session_namespace: NS.into(),
         kopia_snapshot_id: "kdead".into(),
-        repo: RepoHandle {
-            kind: RepositoryKind::ClusterRepository,
-            name: "rustfs".into(),
-            uid: "u1".into(),
-            namespace: None,
-            execution: kopiur_api::ExecutionMode::InNamespace,
-            backend: Backend::S3(S3Backend {
-                bucket: "b".into(),
-                prefix: None,
-                endpoint: None,
-                region: None,
-                auth: None,
-                tls: None,
-            }),
-            encryption: Encryption {
-                password_secret_ref: SecretKeyRef {
-                    name: "creds".into(),
-                    key: None,
-                    namespace: Some("kopiur".into()),
-                },
-            },
-            mover_defaults: None,
-        },
+        repo: s3_repo_handle(
+            RepositoryKind::ClusterRepository,
+            "rustfs",
+            None,
+            Some("kopiur"),
+        ),
         ca_bundle_pem: None,
         projection,
     }
