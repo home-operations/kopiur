@@ -20,6 +20,7 @@ mod pool_verdict;
 mod restore_reservation;
 mod truth_tables_and_labels;
 mod verify_admission;
+mod verify_place;
 mod verify_queue_slots;
 
 /// Every variant, so the truth-table tests below are provably exhaustive.

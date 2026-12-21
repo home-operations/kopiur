@@ -100,10 +100,22 @@ fn withdraw_from_verify_queue(
     if !capped {
         return;
     }
-    if let Ok(site) = verify_site(ctx, target.repo) {
-        let cell_key = cell_key_for(&site, namespace, &config.name_any(), target);
-        ctx.verify_admissions
-            .withdraw(&verify_pool_key(target.repo), &cell_key);
+    match verify_site(ctx, target.repo) {
+        Ok(site) => {
+            let cell_key = cell_key_for(&site, namespace, &config.name_any(), target);
+            ctx.verify_admissions
+                .withdraw(&verify_pool_key(target.repo), &cell_key);
+        }
+        // No site, so no cell key to withdraw. Such a cell cannot have queued
+        // under THIS site (the step fails on the same call before it asks for
+        // a slot); a place left from before the site became unusable expires
+        // by the waiter TTL.
+        Err(err) => tracing::debug!(
+            policy = %config.name_any(),
+            %namespace,
+            error = %err,
+            "verify queue: no job site for this repository, so no queue place to withdraw"
+        ),
     }
 }
 
@@ -126,4 +138,35 @@ pub(super) fn cell_key_for(
             .as_deref(),
         target.member_tag,
     )
+}
+
+/// Apply a prepared verify Job under its slot, then settle the slot by how
+/// the apply ended (#892):
+///
+/// - applied: the queue place is spent ([`VerifySlotGuard::created`]);
+/// - failed in a way a plain retry gets past (a lost create race, an
+///   overloaded or failing apiserver, a dead connection): the guard drops and
+///   puts the cell's place back, so a later-due cell cannot overtake it;
+/// - failed for good (the apiserver rejected the Job, RBAC denies it): the
+///   place is forfeited, so the cell re-queues behind the others instead of
+///   being admitted first and failing again on every poll.
+///
+/// `slot` is `None` on an uncapped repository, which has no queue.
+///
+/// [`VerifySlotGuard::created`]: crate::pool::VerifySlotGuard::created
+pub(super) async fn apply_under_slot(
+    ctx: &Context,
+    job_ns: &str,
+    job_name: &str,
+    prepared: &super::PreparedVerifyJob,
+    slot: Option<crate::pool::VerifySlotGuard>,
+) -> Result<()> {
+    let applied = super::apply_verify_job(ctx, job_ns, job_name, prepared).await;
+    match (&applied, slot) {
+        (_, None) => {}
+        (Ok(()), Some(guard)) => guard.created(),
+        (Err(err), Some(guard)) if err.apply_retry_may_succeed() => drop(guard),
+        (Err(_), Some(guard)) => guard.forfeit(),
+    }
+    applied
 }

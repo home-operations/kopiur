@@ -15,9 +15,9 @@ use kube::{Api, ResourceExt};
 use std::time::Duration;
 
 use super::{
-    VerifyTierKind, due_tier, has_active_verify_job, idle_requeue, next_verify_wakeup,
-    spawn_verify_job, verification_unlocked, verify_job_conflict_message, verify_job_name,
-    verify_name_key, verify_pool_key, verify_site,
+    VerifyTierKind, apply_under_slot, due_tier, has_active_verify_job, idle_requeue,
+    next_verify_wakeup, prepare_verify_job, verification_unlocked, verify_job_conflict_message,
+    verify_job_name, verify_name_key, verify_pool_key, verify_site,
 };
 
 /// Requeue after a failed verify Job (re-check / bounded retry once TTL-reaped).
@@ -350,11 +350,40 @@ async fn spawn_if_slot_free(
     {
         return Ok(in_flight(VerifyCellOutcome::Held));
     }
-    // #892: the per-repository verify cap, across every policy. After the
+    // #892: the pre-flight runs BEFORE the cell asks for a slot. Everything
+    // in it can fail for a reason only a human clears (a credential Secret
+    // that is not there, a namespace that has not opted in to privileged
+    // movers); a cell that failed it while holding a slot or a queue place
+    // would be admitted first, fail, and take its place back on every poll,
+    // with every other cell of the repository waiting behind it.
+    let pool_key = verify_pool_key(target.repo);
+    let prepared = match prepare_verify_job(
+        config,
+        ctx,
+        target,
+        (namespace, site),
+        policy_name,
+        job_name,
+        verification,
+        tier,
+        slot,
+    )
+    .await
+    {
+        Ok(prepared) => prepared,
+        Err(err) => {
+            // It may have queued on an earlier pass, before the pre-flight
+            // started failing: that place goes too.
+            ctx.verify_admissions.withdraw(&pool_key, cell_key);
+            return Err(err);
+        }
+    };
+    // The per-repository verify cap, across every policy. After the
     // single-flight check (a held cell never takes a queue position it cannot
-    // use) and before the spawn, whose apply the reservation covers.
+    // use) and the pre-flight, and before the apply, which is all the
+    // reservation covers.
     let request = crate::pool::VerifyRequest {
-        pool_key: &verify_pool_key(target.repo),
+        pool_key: &pool_key,
         cell_key,
         job_key: &crate::pool::job_key(site.namespace(namespace), job_name),
         due: slot,
@@ -377,23 +406,14 @@ async fn spawn_if_slot_free(
             return Ok(queued_result(namespace, policy_name, tier, live, cap));
         }
     };
-    spawn_verify_job(
-        config,
+    apply_under_slot(
         ctx,
-        target,
-        (namespace, site),
-        policy_name,
+        site.namespace(namespace),
         job_name,
-        verification,
-        tier,
-        slot,
+        &prepared,
+        slot_guard,
     )
     .await?;
-    // The Job exists: release the queue place for good. On any error above,
-    // the guard drops instead and puts the cell's place back.
-    if let Some(guard) = slot_guard {
-        guard.created();
-    }
     tracing::info!(
         policy = %policy_name,
         ?tier,

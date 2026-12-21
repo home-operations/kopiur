@@ -158,11 +158,14 @@ pub(super) fn heal_parked_verification_queue(
 /// entering the queue.
 ///
 /// Runs AFTER the pass's main status patch, so it is a second condition writer
-/// in this reconcile: the cheap pre-check uses the pass-start conditions (no
-/// GET on the common no-transition pass), and the array it writes is built on
-/// the LIVE conditions ([`io::live_conditions`]) so it neither undoes the main
-/// patch nor erases a `Verified` the verify mover upserted meanwhile.
-/// `observedGeneration` stays the generation this pass observed.
+/// in this reconcile, and it shares the array with the verify mover's
+/// `Verified` upsert. The cheap pre-check uses the pass-start conditions (no
+/// GET on the common no-transition pass); the write itself goes through
+/// [`io::rewrite_live_conditions`], which builds on the LIVE array under a
+/// `resourceVersion` precondition, so it neither undoes the main patch nor
+/// erases a `Verified` the mover upserted meanwhile. A failed re-read is
+/// returned as the error it is: nothing is ever patched from the pass-start
+/// copy. `observedGeneration` stays the generation this pass observed.
 pub(super) async fn record_verification_queued(
     pass: &PolicyPass<'_>,
     state: &VerifyQueueState,
@@ -170,16 +173,13 @@ pub(super) async fn record_verification_queued(
     if verification_queued_conditions(&pass.existing, state, pass.generation).is_none() {
         return Ok(());
     }
-    let live = io::live_conditions(&pass.api, &pass.name, pass.config).await;
-    let Some(conditions) = verification_queued_conditions(&live, state, pass.generation) else {
-        return Ok(());
-    };
-    io::patch_status(
-        &pass.api,
-        &pass.name,
-        serde_json::json!({ "conditions": conditions }),
-    )
+    let written = io::rewrite_live_conditions(&pass.api, &pass.name, |live| {
+        verification_queued_conditions(live, state, pass.generation)
+    })
     .await?;
+    if !written {
+        return Ok(());
+    }
     if let VerifyQueueState::Queued(on) = state {
         io::publish_normal_event(
             pass.ctx,

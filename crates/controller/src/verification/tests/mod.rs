@@ -33,6 +33,7 @@ mod snapshot_gate;
 mod stamp_keys;
 mod verify_cap;
 mod verify_cap_polls;
+mod verify_cap_spawn;
 mod work_spec;
 
 /// A verification tier's slot: the shared [`cron_spec_slot`] with no shared zone

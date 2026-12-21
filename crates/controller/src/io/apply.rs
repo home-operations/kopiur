@@ -14,7 +14,7 @@ pub const FIELD_MANAGER: &str = "kopiur.home-operations.com/controller";
 /// of fields after a restart (ADR §5.2).
 ///
 /// A `422 Invalid` / `413` answer is [`Error::ChildRejected`] (structural: the
-/// same object is rebuilt the same way next pass, so it can never succeed);
+/// same object is rebuilt the same way next pass, so a fast retry only spins);
 /// every other failure is [`Error::Kube`] — see [`child_apply_error`].
 pub async fn apply<K>(api: &Api<K>, name: &str, obj: &K) -> Result<K>
 where
@@ -39,17 +39,18 @@ fn applied_kind<K: Serialize>(obj: &K) -> String {
 /// Classify a failed apply of the child `kind` `namespace/name`. **Pure.**
 ///
 /// [`Error::ChildRejected`] for an apiserver verdict ON THE OBJECT — `422`
-/// with reason `Invalid` (a field breaks a validation rule) or `413` (too
-/// large) — which the same spec will reproduce on every pass. Everything else
+/// with reason `Invalid` (a field breaks a validation rule, an admission
+/// policy denies it, or it collides with an existing object's immutable
+/// field) or `413` (too large) — which the same spec reproduces until a human
+/// changes the spec, the policy or the colliding object. Everything else
 /// (`400`, `403`, `409`, `429`, `5xx`, transport failures) is [`Error::Kube`]
 /// and keeps its transient retry: RBAC, conflicts and outages do heal.
 pub fn child_apply_error(kind: &str, namespace: &str, name: &str, err: kube::Error) -> Error {
-    let rejected = match &err {
-        kube::Error::Api(status) => {
-            (status.code == 422 && status.reason == "Invalid") || status.code == 413
-        }
-        _ => false,
-    };
+    // `kube_api_status` is exhaustive over `kube::Error`: only an apiserver
+    // ANSWER can be a verdict on the object.
+    let rejected = crate::error::kube_api_status(&err).is_some_and(|status| {
+        (status.code == 422 && status.reason == "Invalid") || status.code == 413
+    });
     if rejected {
         Error::ChildRejected {
             kind: kind.to_string(),

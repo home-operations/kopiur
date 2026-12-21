@@ -13,7 +13,7 @@ use crate::consts::{
 };
 use crate::verification::VerifyCellOutcome;
 
-fn queued() -> VerifyQueueState {
+pub(super) fn queued() -> VerifyQueueState {
     VerifyQueueState::Queued(on())
 }
 
@@ -35,7 +35,7 @@ fn queued_cond(
         .map(|c| (c.status.clone(), c.reason.clone()))
 }
 
-fn ready() -> Vec<k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition> {
+pub(super) fn ready() -> Vec<k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition> {
     io::upsert_condition(&[], "Ready", true, "Reconciled", "ok", Some(1))
 }
 
@@ -249,7 +249,7 @@ fn echo_client(seen: Seen, live: serde_json::Value) -> kube::Client {
     })
 }
 
-fn policy_with(
+pub(super) fn policy_with(
     conditions: Vec<k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition>,
 ) -> SnapshotPolicy {
     serde_json::from_value(serde_json::json!({

@@ -82,7 +82,7 @@ fn a_freed_slot_admits_the_next_waiter() {
 /// at once. The first admission's reservation queues the second until the
 /// guard drops.
 #[test]
-fn concurrent_admissions_against_one_repository_admit_up_to_the_cap() {
+fn sequential_admissions_against_one_repository_admit_up_to_the_cap() {
     let ledger = VerifyAdmissionLedger::default();
     let now = Instant::now();
     let VerifyVerdict::Admit(first) =
@@ -359,16 +359,13 @@ fn the_verify_pool_counts_live_labelled_jobs_of_one_repository() {
 
 // --- the composed verify gate (one quorum LIST, then the ledger) ---------
 
-/// Answers every request with `jobs` as a `JobList`, recording each request's
-/// path and query.
+/// Answers every request with `jobs` as a `JobList`, recording each request.
 fn job_list_client(
     jobs: Vec<Job>,
-    log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    log: std::sync::Arc<std::sync::Mutex<Vec<kopiur_testkit::SeenRequest>>>,
 ) -> kube::Client {
     kopiur_testkit::routed_client("default", move |req| {
-        log.lock()
-            .expect("log")
-            .push(format!("{} {}?{}", req.method, req.path, req.query));
+        log.lock().expect("log").push(req.clone());
         (http::StatusCode::OK, kopiur_testkit::job_list_body(&jobs))
     })
 }
@@ -417,18 +414,22 @@ async fn the_capped_verify_gate_lists_by_pool_value_and_queues_when_full() {
     let calls = log.lock().expect("log").clone();
     assert_eq!(calls.len(), 1, "exactly one LIST: {calls:?}");
     let call = &calls[0];
-    assert!(call.starts_with("GET /apis/batch/v1/jobs?"), "{call}");
-    let decoded = call
-        .replace("%2F", "/")
-        .replace("%3D", "=")
-        .replace("%2C", ",");
-    assert!(
-        decoded.contains(&format!("{VERIFY_POOL_LABEL}={POOL_A}")),
-        "{decoded}"
+    assert_eq!(
+        (call.method.as_str(), call.path.as_str()),
+        ("GET", "/apis/batch/v1/jobs"),
+        "{call:?}"
     );
+    let selector = call.query_param("labelSelector").unwrap_or_default();
     assert!(
-        !decoded.contains("resourceVersion"),
-        "quorum read: {decoded}"
+        selector
+            .split(',')
+            .any(|term| term == format!("{VERIFY_POOL_LABEL}={POOL_A}")),
+        "{call:?}"
+    );
+    assert_eq!(
+        call.query_param("resourceVersion"),
+        None,
+        "quorum read: {call:?}"
     );
 
     // A third slot admits, and the reservation is held until the guard drops.

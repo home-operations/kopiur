@@ -136,9 +136,28 @@ pub(super) fn verify_job_labels(
     labels
 }
 
-/// Build + apply the per-slot verification mover Job.
+/// A verify Job that passed its pre-flight and is ready to apply.
+#[derive(Debug)]
+pub(super) struct PreparedVerifyJob {
+    /// The built mover Job.
+    job: k8s_openapi::api::batch::v1::Job,
+    /// Credential Secrets projected while preparing it, for the
+    /// `kopiur_secrets_projected` metric — counted only once the Job exists,
+    /// so a cell that prepares on every poll while it queues is not counted
+    /// per poll.
+    projected: u64,
+}
+
+/// The fallible pre-flight of one per-slot verification mover Job: the work
+/// spec, the mover identity, the repository credentials, the central
+/// privilege gate and the Job build — everything EXCEPT the apply.
+///
+/// Split from [`apply_verify_job`] so the caller can run it BEFORE taking a
+/// verify slot (#892): a cell whose pre-flight keeps failing (its credential
+/// Secret is missing, its privileged opt-in is absent) then never holds a slot
+/// or a queue place, and cannot stall the repository's other cells.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn spawn_verify_job(
+pub(super) async fn prepare_verify_job(
     config: &SnapshotPolicy,
     ctx: &Context,
     target: &VerifyTarget<'_>,
@@ -148,7 +167,7 @@ pub(super) async fn spawn_verify_job(
     verification: &Verification,
     tier: VerifyTierKind,
     slot: DateTime<Utc>,
-) -> Result<()> {
+) -> Result<PreparedVerifyJob> {
     // `namespace` is the policy's: the identity and the status the mover
     // patches live there. `job_ns` is where the Job, its ServiceAccount and the
     // repository credentials are.
@@ -211,9 +230,7 @@ pub(super) async fn spawn_verify_job(
         &target.rref.name,
     )
     .await?;
-    if creds.projected > 0 {
-        ctx.metrics.inc_secrets_projected(job_ns, creds.projected);
-    }
+    let projected = creds.projected;
     let creds_secrets = io::repo_creds(creds.names, &repo.encryption);
 
     // The verify mover inherits the repository's moverDefaults (security context,
@@ -294,7 +311,22 @@ pub(super) async fn spawn_verify_job(
             &config.uid().unwrap_or_default(),
         ),
     }
-    io::apply_mover_objects(&ctx.client, job_ns, job_name, None, &job).await?;
+    Ok(PreparedVerifyJob { job, projected })
+}
+
+/// Apply a [`PreparedVerifyJob`]: the one step of the launch that runs under
+/// the verify-slot reservation.
+pub(super) async fn apply_verify_job(
+    ctx: &Context,
+    job_ns: &str,
+    job_name: &str,
+    prepared: &PreparedVerifyJob,
+) -> Result<()> {
+    io::apply_mover_objects(&ctx.client, job_ns, job_name, None, &prepared.job).await?;
+    if prepared.projected > 0 {
+        ctx.metrics
+            .inc_secrets_projected(job_ns, prepared.projected);
+    }
     Ok(())
 }
 

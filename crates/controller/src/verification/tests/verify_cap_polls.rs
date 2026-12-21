@@ -25,11 +25,15 @@ fn full_repo_ctx() -> (crate::context::Context, ResolvedRepository) {
 }
 
 fn every_minute_policy(tier: &str) -> SnapshotPolicy {
-    policy_json(serde_json::json!({
+    let mut policy = policy_json(serde_json::json!({
         "repository": { "name": "nas" },
         "sources": [{ "pvc": { "name": "data" } }],
         "verification": { tier: { "schedule": { "cron": "* * * * *" } } },
-    }))
+    }));
+    // The pre-flight builds the Job, whose owner reference needs a UID. The
+    // name, so the cron seed is what it was without one.
+    policy.metadata.uid = Some("pg".into());
+    policy
 }
 
 fn at(unix: i64) -> DateTime<Utc> {

@@ -115,6 +115,7 @@ fn a_queued_cell_requeues_on_the_jittered_pool_cadence() {
 pub(super) type Seen = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
 
 /// GET of the slot's Job → 404; the namespaced single-flight LIST → empty;
+/// the credential Secret → present;
 /// the cluster-wide verify-pool LIST → `pool_jobs`. Records `"METHOD path"`.
 pub(super) fn verify_apiserver(seen: Seen, pool_jobs: Vec<Job>) -> kube::Client {
     use http::StatusCode;
@@ -127,6 +128,15 @@ pub(super) fn verify_apiserver(seen: Seen, pool_jobs: Vec<Job>) -> kube::Client 
             "/apis/batch/v1/namespaces/ns/jobs" => {
                 (StatusCode::OK, kopiur_testkit::job_list_body::<Job>(&[]))
             }
+            // The pre-flight reads the repository's credential Secret before
+            // the cell asks for a slot.
+            path if path.contains("/secrets/") => (
+                StatusCode::OK,
+                serde_json::json!({
+                    "apiVersion": "v1", "kind": "Secret",
+                    "metadata": { "name": "s", "namespace": "ns" },
+                }),
+            ),
             _ => (
                 StatusCode::NOT_FOUND,
                 serde_json::json!({
@@ -171,11 +181,13 @@ async fn a_due_verify_queues_behind_another_policys_live_verify() {
         seen.clone(),
         vec![live_verify_job("other-vfy-q-1", "media", &pool)],
     ));
-    let policy = policy_json(serde_json::json!({
+    let mut policy = policy_json(serde_json::json!({
         "repository": { "name": "nas" },
         "sources": [{ "pvc": { "name": "data" } }],
         "verification": { "quick": { "schedule": { "cron": "0 3 * * *" } } },
     }));
+    // The pre-flight builds the Job, whose owner reference needs a UID.
+    policy.metadata.uid = Some("pg".into());
     let spec_ref = rref("Repository", None, "nas");
     let out = verify_step(
         &policy,

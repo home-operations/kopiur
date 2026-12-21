@@ -373,11 +373,16 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
             has_successful_snapshot,
         },
     )
-    .await?;
+    .await;
     // #892: surface a verify waiting behind its repository's verify cap as the
     // separate `VerificationQueued` condition (never on the mover-owned
-    // `Verified`), on the transition only.
-    super::verify_queue::record_verification_queued(&pass, &verify.queue).await?;
+    // `Verified`), on the transition only. Recorded even when a cell failed,
+    // so a standing `True` heals; the cell's error is returned after it.
+    let recorded = super::verify_queue::record_verification_queued(&pass, &verify.queue).await;
+    if let Some(err) = verify.error {
+        return Err(err);
+    }
+    recorded?;
     Ok(Action::requeue(policy_requeue(
         verify.requeue,
         all_ready,

@@ -64,8 +64,14 @@ fn the_child_rejected_message_says_what_why_and_fix() {
         msg.contains("63 characters"),
         "the apiserver's reason is kept: {msg}"
     );
-    assert!(msg.contains("Retrying cannot help"), "{msg}");
+    assert!(msg.contains("retries only every 5 minutes"), "{msg}");
     assert!(msg.contains("Fix:"), "{msg}");
+    // An admission-policy denial lands here too, and says so.
+    assert!(msg.contains("admission policy"), "{msg}");
+    // Aligned with troubleshooting.mdx: kopiur bounds every derived name, so
+    // a long name is no longer what the user should look for first.
+    assert!(msg.contains("Names are no longer the usual cause"), "{msg}");
+    assert!(!msg.contains("names over 57 characters"), "{msg}");
     // The source chain stays inspectable.
     let err = rejected(422, "Invalid");
     assert!(std::error::Error::source(&err).is_some());
@@ -76,4 +82,32 @@ fn child_rejected_reads_its_api_code() {
     assert_eq!(rejected(422, "Invalid").api_code(), Some(422));
     assert_eq!(rejected(403, "Forbidden").api_code(), Some(403));
     assert_eq!(Error::Invariant("x".into()).api_code(), None);
+}
+
+/// The verify queue (#892) keeps a cell's place only for an apply failure a
+/// plain retry gets past.
+#[test]
+fn only_a_race_or_an_ailing_apiserver_is_worth_an_unchanged_retry() {
+    for (code, reason, retry) in [
+        (409, "Conflict", true),
+        (429, "TooManyRequests", true),
+        (500, "InternalError", true),
+        (503, "ServiceUnavailable", true),
+        (400, "BadRequest", false),
+        (403, "Forbidden", false),
+        (404, "NotFound", false),
+        (422, "Invalid", false),
+        (413, "RequestEntityTooLarge", false),
+    ] {
+        assert_eq!(
+            rejected(code, reason).apply_retry_may_succeed(),
+            retry,
+            "{code} {reason}"
+        );
+    }
+    // A dead connection: the same apply may well succeed once it is back.
+    assert!(Error::Kube(kube::Error::TlsRequired).apply_retry_may_succeed());
+    // A failure of our own making is not the apiserver's to heal.
+    assert!(!Error::MissingDependency("x".into()).apply_retry_may_succeed());
+    assert!(!Error::Invariant("x".into()).apply_retry_may_succeed());
 }

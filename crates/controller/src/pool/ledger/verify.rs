@@ -191,11 +191,11 @@ impl VerifyAdmissionLedger {
 /// RAII in both halves. Dropping the guard releases the reservation (as the
 /// pool ledgers' [`AdmissionGuard`] does) and, UNLESS [`created`](Self::created)
 /// was called, puts the cell's waiter entry back with its original
-/// `first_due`: a create that failed must not cost the cell its place, or a
-/// later-due cell would overtake it on the retry. Every exit from the launch
-/// path (`?` on an error, an early return, a panic) therefore restores it.
+/// `first_due`: a create that failed TRANSIENTLY must not cost the cell its
+/// place, or a later-due cell would overtake it on the retry. A create that
+/// failed for good gives the place up through [`forfeit`](Self::forfeit).
 #[derive(Debug)]
-#[must_use = "call `created()` once the Job is applied; dropping the guard otherwise restores the cell's queue place"]
+#[must_use = "call `created()` once the Job is applied, or `forfeit()` when the apply failed for good; dropping the guard otherwise restores the cell's queue place"]
 pub struct VerifySlotGuard {
     // `Drop::drop` below runs, and releases the waiters lock, before
     // `_reservation` drops and takes the reservations lock: the two locks are
@@ -219,6 +219,20 @@ impl VerifySlotGuard {
     /// is discarded, and the reservation is released (the LIST counts the Job
     /// from here on).
     pub fn created(mut self) {
+        self.restore = None;
+    }
+
+    /// The create failed in a way a retry of the same object will repeat (the
+    /// apiserver rejected the Job, RBAC denies it): give the queue place up.
+    /// The cell re-queues on its next poll, behind the cells already waiting,
+    /// instead of being admitted first and failing again while they wait
+    /// behind it (#892 final review).
+    ///
+    /// Dropping the guard WITHOUT calling this keeps the place, which is right
+    /// only for a failure a plain retry gets past: a lost create race, an
+    /// overloaded or failing apiserver, a dead connection
+    /// ([`Error::apply_retry_may_succeed`](crate::error::Error::apply_retry_may_succeed)).
+    pub fn forfeit(mut self) {
         self.restore = None;
     }
 }
