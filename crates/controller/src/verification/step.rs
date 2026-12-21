@@ -17,7 +17,7 @@ use std::time::Duration;
 use super::{
     VerifyTierKind, due_tier, has_active_verify_job, idle_requeue, next_verify_wakeup,
     spawn_verify_job, verification_unlocked, verify_job_conflict_message, verify_job_name,
-    verify_name_key, verify_site,
+    verify_name_key, verify_pool_key, verify_site,
 };
 
 /// Requeue after a failed verify Job (re-check / bounded retry once TTL-reaped).
@@ -65,6 +65,37 @@ pub struct VerifyTarget<'a> {
     pub member_tag: Option<&'a str>,
 }
 
+/// What happened to one (repository x member) verify cell this pass.
+///
+/// Exhaustive so the policy reconciler's roll-up (today: "is anything queued
+/// behind the verify cap?") must place every outcome; a new one cannot
+/// compile until it is classified there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VerifyCellOutcome {
+    /// `spec.verification` is absent.
+    Unconfigured,
+    /// No tier is due yet, or the #168 gate is still locked.
+    NotDue,
+    /// A due tier is held by this policy's own sequencing: another member's
+    /// deep Job is running, or a Job already holds this cell's single-flight
+    /// slot.
+    Held,
+    /// This slot's Job is running.
+    Running,
+    /// This slot's Job has finished, successfully or not.
+    Finished,
+    /// This pass created the slot's Job.
+    Spawned,
+    /// A due verify is waiting for a slot under the repository's
+    /// `spec.concurrency.maxConcurrentVerifyJobs` (#892).
+    Queued {
+        /// Effective live verify Jobs on the repository when it was refused.
+        live: usize,
+        /// The cap it was refused against.
+        cap: std::num::NonZeroUsize,
+    },
+}
+
 /// What one (repository x member) verify cell asked of the reconciler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VerifyStepResult {
@@ -79,7 +110,13 @@ pub struct VerifyStepResult {
     /// Correctness is never at stake (the scratch volume is per-Job — an
     /// `Ephemeral` PVC or an `emptyDir`, never a shared one); this is a cost
     /// guard.
+    ///
+    /// A deep cell QUEUED behind the verify cap also sets this: the deep hold
+    /// must keep holding while the drill waits, or a sibling member's deep
+    /// verify could start ahead of it in the same pass.
     pub deep_active: bool,
+    /// What happened to the cell.
+    pub outcome: VerifyCellOutcome,
 }
 
 impl VerifyStepResult {
@@ -88,14 +125,38 @@ impl VerifyStepResult {
         Self {
             requeue: None,
             deep_active: false,
+            outcome: VerifyCellOutcome::Unconfigured,
         }
     }
     /// A requeue with no deep Job in flight.
-    fn requeue(d: Duration) -> Self {
+    fn requeue(d: Duration, outcome: VerifyCellOutcome) -> Self {
         Self {
             requeue: Some(d),
             deep_active: false,
+            outcome,
         }
+    }
+}
+
+/// **Pure.** The answer for a due cell refused by the verify cap: re-poll on
+/// the jittered pool cadence ([`crate::pool::pool_wait_requeue`], 30–60s per
+/// policy) rather than a flat 30s, so a queue of policies that all became due
+/// together does not re-synchronize into one herd every cycle.
+pub(super) fn queued_result(
+    policy_namespace: &str,
+    policy_name: &str,
+    tier: VerifyTierKind,
+    live: usize,
+    cap: std::num::NonZeroUsize,
+) -> VerifyStepResult {
+    VerifyStepResult {
+        requeue: Some(crate::pool::pool_wait_requeue(
+            "SnapshotPolicy",
+            Some(policy_namespace),
+            policy_name,
+        )),
+        deep_active: tier == VerifyTierKind::Deep,
+        outcome: VerifyCellOutcome::Queued { live, cap },
     }
 }
 
@@ -168,14 +229,17 @@ pub async fn verify_step(
                 "verification waiting for the first successful backup"
             );
         }
-        return Ok(VerifyStepResult::requeue(idle_requeue(
-            verification,
-            &seed,
-            last_verified,
-            now,
-            repo_defaults,
-            unlocked,
-        )));
+        return Ok(VerifyStepResult::requeue(
+            idle_requeue(
+                verification,
+                &seed,
+                last_verified,
+                now,
+                repo_defaults,
+                unlocked,
+            ),
+            VerifyCellOutcome::NotDue,
+        ));
     };
 
     // Sequential deep tier: another member's deep Job is already running this
@@ -191,6 +255,7 @@ pub async fn verify_step(
         return Ok(VerifyStepResult {
             requeue: Some(REQUEUE_RUNNING),
             deep_active: true,
+            outcome: VerifyCellOutcome::Held,
         });
     }
 
@@ -218,13 +283,18 @@ pub async fn verify_step(
             Some(true) => Ok(VerifyStepResult::requeue(
                 next_verify_wakeup(verification, &seed, Some(now), now, repo_defaults)
                     .min(REQUEUE_CAP),
+                VerifyCellOutcome::Finished,
             )),
             // Failure: the failed Job lingers to its TTL as the bounded-retry
             // backoff (and keeps the pod logs).
-            Some(false) => Ok(VerifyStepResult::requeue(REQUEUE_FAILED)),
+            Some(false) => Ok(VerifyStepResult::requeue(
+                REQUEUE_FAILED,
+                VerifyCellOutcome::Finished,
+            )),
             None => Ok(VerifyStepResult {
                 requeue: Some(REQUEUE_RUNNING),
                 deep_active: tier == VerifyTierKind::Deep,
+                outcome: VerifyCellOutcome::Running,
             }),
         },
         None => {
@@ -264,9 +334,10 @@ async fn spawn_if_slot_free(
     let (policy_name, job_name) = names;
     let (namespace, site) = place;
     let uid = config.uid().unwrap_or_default();
-    let held = VerifyStepResult {
+    let in_flight = |outcome| VerifyStepResult {
         requeue: Some(REQUEUE_RUNNING),
         deep_active: tier == VerifyTierKind::Deep,
+        outcome,
     };
     // The deep tier's single-flight is member-AGNOSTIC but tier-SCOPED
     // ([`job_blocks_cell`](super::job_blocks_cell)): that is what makes deep members sequential ACROSS
@@ -282,8 +353,35 @@ async fn spawn_if_slot_free(
     )
     .await?
     {
-        return Ok(held);
+        return Ok(in_flight(VerifyCellOutcome::Held));
     }
+    // #892: the per-repository verify cap, across every policy. After the
+    // single-flight check (a held cell never takes a queue position it cannot
+    // use) and before the spawn, whose apply the reservation covers.
+    let _reservation = match crate::pool::admit_verify(
+        ctx,
+        &verify_pool_key(target.repo),
+        &crate::pool::job_key(site.namespace(namespace), job_name),
+        slot,
+        kopiur_api::consts::effective_max_concurrent_verify_jobs(target.repo.concurrency.as_ref()),
+    )
+    .await?
+    {
+        crate::pool::VerifyAdmission::Uncapped => None,
+        crate::pool::VerifyAdmission::Admitted(guard) => Some(guard),
+        crate::pool::VerifyAdmission::Queued { live, cap, ahead } => {
+            tracing::debug!(
+                policy = %policy_name,
+                ?tier,
+                live,
+                cap = cap.get(),
+                ahead,
+                slot = %slot.to_rfc3339(),
+                "verification queued: the repository's verify cap is full"
+            );
+            return Ok(queued_result(namespace, policy_name, tier, live, cap));
+        }
+    };
     spawn_verify_job(
         config,
         ctx,
@@ -305,5 +403,5 @@ async fn spawn_if_slot_free(
         slot = %slot.to_rfc3339(),
         "spawned verification Job"
     );
-    Ok(held)
+    Ok(in_flight(VerifyCellOutcome::Spawned))
 }

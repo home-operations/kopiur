@@ -1,10 +1,15 @@
 //! The admission ledgers: in-process reservations that make
 //! observe → decide → create atomic for mover Jobs ([`AdmissionLedger`]) and
-//! snapshot-delete batches ([`DeleteAdmissionLedger`]).
+//! snapshot-delete batches ([`DeleteAdmissionLedger`]), and verification Jobs
+//! with their oldest-due queue ([`VerifyAdmissionLedger`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
+
+mod verify;
+
+pub use verify::{VERIFY_WAITER_TTL, VerifyAdmissionLedger, VerifyVerdict};
 
 use super::observe::ObservedPool;
 use super::verdict::{PoolCaps, PoolClass, PoolVerdict, pool_verdict};

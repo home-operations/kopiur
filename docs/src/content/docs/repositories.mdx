@@ -558,7 +558,7 @@ Precedence is resolved at reconcile time, not pinned at admission: the consuming
 
 ### What `jitter` buys you
 
-`jitter` spreads each firing over a window instead of stacking every schedule on the top of the hour. The spread is **deterministic**, derived from the schedule's UID and the slot rather than drawn at random. The same slot always lands on the same instant, so a controller restart or an HA failover never re-rolls it, and every replica computes the same answer. Setting `jitter: 10m` once on a repository de-synchronizes every schedule that repository serves, which is the cheapest thing you can do to stop a 02:00 thundering herd against one backend.
+`jitter` spreads each firing over a window instead of stacking every schedule on the top of the hour. The spread is **deterministic**, derived from the schedule's UID and the slot rather than drawn at random. The same slot always lands on the same instant, so a controller restart or an HA failover never re-rolls it, and every replica computes the same answer. Setting `jitter: 10m` once on a repository de-synchronizes every schedule that repository serves, which is the cheapest thing you can do to stop a 02:00 thundering herd against one backend. A jitter is a Go-style duration: a single unit (`150m`) or a compound of whole `h`, `m` and `s` units (`2h30m`). Decimals and `ms` are not accepted.
 
 :::caution[Jitter is a spread within a period, not a schedule offset]
 
@@ -609,6 +609,20 @@ spec:
 ```
 
 See [Backups → how a deletion actually runs](/backups/#how-a-deletion-actually-runs--batched-not-one-job-per-snapshot).
+
+Verifications have a third limit, `maxConcurrentVerifyJobs`: how many verification Jobs, quick and deep together, may run against this repository at once, across **every** `SnapshotPolicy` that verifies it. **Absent means `4`**, and `0` means unlimited.
+
+Verification is not cheap metadata work. Every `kopia snapshot verify` starts by listing every blob in the repository, whichever snapshots it then checks. So 60 policies with a quick verify on one repository are 60 full listings of the same backend per verify window. On a slow backend, such as a filesystem repository on NFS, those listings slow each other down until none of them finishes. The cap keeps that bounded:
+
+```yaml
+spec:
+  concurrency:
+    maxConcurrentVerifyJobs: 2 # absent = 4 (the default); 0 = unlimited
+```
+
+A due verify that finds the cap full waits its turn. It creates no Job, the policy shows `VerificationQueued=True` with reason `WaitingForVerifySlot` (naming the repository and the counts), and it starts by itself once a running verify finishes. Waiting verifies are admitted **oldest due slot first**, so a policy cannot be starved by others that happen to poll at the right moment. Once nothing of the policy waits, the condition heals to `False` (`VerifySlotAcquired`). The verify cap is a separate budget from `maxConcurrentJobs`: verification never queues behind backups, and backups never queue behind verification.
+
+Spreading the verify crons is still worth doing, because the cap bounds the overlap but does not shorten the queue. Give the verify schedules a `jitter` (or set `scheduleDefaults.jitter`) so they do not all come due in the same minute. Compound durations such as `2h30m` are accepted.
 
 ### A tuned repository, end to end
 
@@ -926,6 +940,7 @@ A complete, apply-ready example is [`deploy/examples/02-cluster-repository.yaml`
 | `scheduleDefaults.timezone`                            | Cron timezone inherited by verification/replication/maintenance and `SnapshotSchedule` crons.                                                                                                                                                                                                             |
 | `scheduleDefaults.jitter`                              | Deterministic firing spread (e.g. `10m`, max 24h) inherited by the same crons; it de-synchronizes a whole repository's schedules in one line.                                                                                                                                                             |
 | `concurrency.maxConcurrentJobs`                        | Ceiling on this repository's in-flight mover Jobs (backups + restores + replication source side). Absent/`0` = unlimited.                                                                                                                                                                                 |
+| `concurrency.maxConcurrentVerifyJobs`                  | Ceiling on this repository's in-flight verification Jobs across every policy, quick and deep together. Absent = `4`, `0` = unlimited. Each verify lists the whole repository, so many policies on one repository need this.                                                                              |
 | `moverDefaults.podLabels` / `podAnnotations`           | Extra labels/annotations on every mover pod: a Kueue queue name, a `NetworkPolicy` selector, a sidecar-injection opt-out.                                                                                                                                                                                 |
 | `onNamespaceDelete`                                    | `Orphan` (default) / `Delete` on namespace delete.                                                                                                                                                                                                                                                        |
 | `deletionProtection.threshold`                         | Mass-deletion breaker: HOLD external destructive Snapshot deletions at/above this count (default 10; `0` disables).                                                                                                                                                                                       |

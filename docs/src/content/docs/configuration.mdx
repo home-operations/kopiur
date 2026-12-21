@@ -173,7 +173,11 @@ This is the operator itself. The settings worth knowing:
   admitted and never queued, though a running restore still occupies a slot.
   Maintenance, verification, pin and snapshot-delete Jobs are outside the pool
   entirely. Leaving it at `0` costs nothing: with no cap set anywhere the
-  operator performs no extra API calls at all.
+  operator performs no extra API calls at all. Verification has its own
+  per-repository cap instead,
+  [`spec.concurrency.maxConcurrentVerifyJobs`](/repositories/#concurrency--cap-the-mover-jobs-one-repository-runs-at-once)
+  (default `4`, `0` = unlimited), with no cluster-wide Helm value; while it is
+  on, each due verify costs one Job LIST.
 - **`maxConcurrentDeleteJobs`**: cluster-wide cap on concurrent `snapdel-*`
   batch-delete Jobs, default `0` which means no cluster-wide cap. Each repository is
   already limited on its own by `spec.concurrency.maxConcurrentDeleteJobs` (default

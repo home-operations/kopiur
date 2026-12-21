@@ -78,6 +78,7 @@ fn concurrency_round_trips_on_cluster_repository() {
         Some(ConcurrencySpec {
             max_concurrent_jobs: Some(4),
             max_concurrent_delete_jobs: None,
+            max_concurrent_verify_jobs: None,
         })
     );
     assert_eq!(

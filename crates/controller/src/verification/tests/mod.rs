@@ -30,6 +30,7 @@ mod scratch_volume;
 mod single_flight;
 mod snapshot_gate;
 mod stamp_keys;
+mod verify_cap;
 mod work_spec;
 
 /// A verification tier's slot: the shared [`cron_spec_slot`] with no shared zone

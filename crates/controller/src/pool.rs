@@ -36,10 +36,11 @@ mod membership;
 mod observe;
 mod park;
 mod verdict;
+mod verify_gate;
 
 pub use ledger::{
     AdmissionGuard, AdmissionLedger, DeleteAdmissionLedger, DeleteCaps, DeleteVerdict,
-    LedgerVerdict,
+    LedgerVerdict, VERIFY_WAITER_TTL, VerifyAdmissionLedger, VerifyVerdict,
 };
 pub use membership::{MoverJobKind, counts_toward_repo_pool, repo_pool_label};
 pub use observe::{
@@ -50,6 +51,7 @@ pub use park::{
     slot_acquired_message, slot_gate_is_false, waiting_for_slot_message,
 };
 pub use verdict::{PoolCaps, PoolClass, PoolVerdict, pool_verdict};
+pub use verify_gate::{VerifyAdmission, admit_verify, observe_verify_pool};
 
 #[cfg(test)]
 mod tests;

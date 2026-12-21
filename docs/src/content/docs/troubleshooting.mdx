@@ -151,6 +151,25 @@ While a schedule's previous run is queued, `concurrencyPolicy: Forbid`, the defa
 
 :::
 
+### `VerificationQueued=True` — a verification is waiting for a verify slot
+
+The verification is **queued, not stuck**. Its repository's [`concurrency.maxConcurrentVerifyJobs`](/repositories/#concurrency--cap-the-mover-jobs-one-repository-runs-at-once) (default `4`) is full, counted across every `SnapshotPolicy` that verifies that repository. No verify Job was created for the waiting slot. It starts by itself when a running verify finishes, and waiting verifies go oldest due slot first.
+
+```console
+$ kubectl get snapshotpolicy <name> -n <ns> \
+    -o jsonpath='{.status.conditions[?(@.type=="VerificationQueued")].message}{"\n"}'
+a due verification is waiting for a free verify slot on Repository billing/nas: 4/4 verify Jobs running (spec.concurrency.maxConcurrentVerifyJobs). ...
+```
+
+The counts in the message are from the moment the policy started waiting; the condition is rewritten only when the policy starts or stops waiting. It heals to `False` with reason `VerifySlotAcquired` once nothing of the policy waits. The cap exists because every `kopia snapshot verify` lists the whole repository first, so a burst of simultaneous verifies on a slow backend can slow every one of them to a crawl. To see the verifies holding the slots:
+
+```console
+$ kubectl get jobs -A \
+    -l 'app.kubernetes.io/managed-by=kopiur,kopiur.home-operations.com/verify-pool' -o wide
+```
+
+On `/metrics`, `count(kopiur_snapshot_verify_waiting_for_slot)` is how many policies are waiting. A queue that never drains means the cap is below what the verify schedules need, or one verify Job is wedged. Spread the verify crons with a `jitter` (for example `2h30m`) before raising the cap, since every extra concurrent verify is another full listing of the same backend. `maxConcurrentVerifyJobs: 0` removes the cap.
+
 ### `ReplacementHeld=True` — a `Replace` schedule stopped firing
 
 A `SnapshotSchedule` with `concurrencyPolicy: Replace` normally cancels its unfinished previous run and starts the new one. It refuses to when that previous run is itself **parked** behind the repository's concurrency cap. Cancelling a queued run frees no capacity, and the replacement would go straight to the back of the same line. So `Replace` degrades to `Forbid`-like waiting, and says so.

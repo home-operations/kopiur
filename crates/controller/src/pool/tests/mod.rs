@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use k8s_openapi::api::batch::v1::Job;
 use kopiur_api::common::RepositoryRef;
-use kopiur_api::consts::REPO_POOL_LABEL;
+use kopiur_api::consts::{REPO_POOL_LABEL, VERIFY_POOL_LABEL};
 
 use crate::context::Context;
 use crate::naming::repo_label;
@@ -19,6 +19,7 @@ mod messages_and_requeue;
 mod pool_verdict;
 mod restore_reservation;
 mod truth_tables_and_labels;
+mod verify_admission;
 
 /// Every variant, so the truth-table tests below are provably exhaustive.
 /// Kept honest by [`assert_all_is_every_variant`], which destructures the

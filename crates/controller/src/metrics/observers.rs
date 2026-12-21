@@ -17,6 +17,7 @@ use super::Metrics;
 pub(super) mod policy;
 pub(super) mod repository;
 pub(super) mod snapshot;
+pub(super) mod verify;
 
 /// The reflector `Store` handles the observable-gauge callbacks read at collection
 /// time. `Store<K>` is `Clone` (a shared cache handle); the callbacks clone the
@@ -101,6 +102,7 @@ impl Metrics {
         policy::register_policy_snapshots_live(m, &stores);
         snapshot::register_snapshot_gated(m, &stores);
         snapshot::register_snapshot_waiting_for_slot(m, &stores);
+        verify::register_verify_waiting_for_slot(m, &stores);
         repository::register_repository_consecutive_failures(m, &stores);
         repository::register_breaker_open_since(m, &stores);
         repository::register_breaker_open(m, &stores);

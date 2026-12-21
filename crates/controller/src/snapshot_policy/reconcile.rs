@@ -361,7 +361,7 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
     // OWN per-repo lastVerified. When absent, `verify_step` is a no-op (None) and
     // the steady 300s requeue applies. Otherwise requeue on the shorter of the
     // steady cadence and the verify cadence so a due verification fires on time.
-    let verify_requeue = run_verify_steps(
+    let verify = run_verify_steps(
         config,
         ctx,
         &pass.namespace,
@@ -374,8 +374,12 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
         },
     )
     .await?;
+    // #892: surface a verify waiting behind its repository's verify cap as the
+    // separate `VerificationQueued` condition (never on the mover-owned
+    // `Verified`), on the transition only.
+    super::verify_queue::record_verification_queued(&pass, verify.queued.as_ref()).await?;
     Ok(Action::requeue(policy_requeue(
-        verify_requeue,
+        verify.requeue,
         all_ready,
         adoption_requeue,
         super::trigger::trigger_pending(trigger_status.as_ref().and_then(|t| t.phase.as_ref())),

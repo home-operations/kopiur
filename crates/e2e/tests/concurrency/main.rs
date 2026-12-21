@@ -16,7 +16,7 @@
 //! the fixture RESHAPES THE RUNNING OPERATOR (a Deployment rollout), and scenario
 //! 4 additionally patches the controller's env, this file owns its own CI shard.
 //!
-//! The six scenarios:
+//! The scenarios:
 //!
 //! 1. `a_repository_cap_serializes_its_backups` — cap 1, two backups: never two
 //!    live at once, the loser surfaces `RepositorySlotAvailable=False`, BOTH
@@ -42,6 +42,12 @@
 //!    that is DEMONSTRABLY firing at that moment (a decoy wave of manifest-owning
 //!    Snapshots is held on the same repository throughout) — the
 //!    `pruned-by: replaced-run` operator-prune exemption.
+//!
+//! 6. `a_verify_cap_serializes_verifications_across_policies` (#892) —
+//!    `maxConcurrentVerifyJobs: 1` with two policies on one repository: never
+//!    two live verify Jobs, the waiting policy shows `VerificationQueued=True`,
+//!    both still stamp `lastVerified`, and the condition heals once nothing
+//!    waits.
 //!
 //! Scenario 5 lives here rather than beside the other schedule scenarios
 //! because it needs the same slow-mover fixture (a real backup finishes long
@@ -71,6 +77,7 @@ mod env_backstop;
 mod replace;
 mod repository_cap;
 mod restore_priority;
+mod verify_cap;
 
 /// Env carrying the CLUSTER-WIDE pooled-mover-Job backstop
 /// (`crate::config::MAX_CONCURRENT_JOBS_ENV`). Spelled as a literal rather than

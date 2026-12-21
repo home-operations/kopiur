@@ -151,3 +151,4 @@ mod pure_functions;
 mod registration;
 mod repo_catalog;
 mod snapshot_series;
+mod verify_queue;

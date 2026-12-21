@@ -365,6 +365,24 @@ fn repository_concurrency_rejects_a_zero_delete_job_cap() {
     assert!(validate_repository_concurrency(Some(&pool_zero), "Repository").is_empty());
 }
 
+/// #892: every `maxConcurrentVerifyJobs` value is meaningful — `0` is the
+/// documented "unlimited" opt-out, not an error, and any positive value is a
+/// cap — so admission accepts them all.
+#[test]
+fn repository_concurrency_accepts_every_verify_job_cap() {
+    use crate::common::ConcurrencySpec;
+    for n in [0, 1, 4, 64, u32::MAX] {
+        let c = ConcurrencySpec {
+            max_concurrent_verify_jobs: Some(n),
+            ..Default::default()
+        };
+        assert!(
+            validate_repository_concurrency(Some(&c), "Repository").is_empty(),
+            "maxConcurrentVerifyJobs: {n} must admit"
+        );
+    }
+}
+
 /// WI-40: both repository aggregates run ONE shared body over the fields the
 /// kinds share, so the same bad shared field yields the same error variant for
 /// each kind — and any context string names the kind it came from.

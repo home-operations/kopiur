@@ -3,13 +3,13 @@
 
 use crate::consts::{
     COMPONENT_LABEL, VERIFY_COMPONENT, VERIFY_INSTANCE_LABEL, VERIFY_MEMBER_LABEL,
-    VERIFY_REPO_LABEL, VERIFY_SLOT_ANNOTATION,
+    VERIFY_POOL_LABEL, VERIFY_REPO_LABEL, VERIFY_SLOT_ANNOTATION,
 };
 use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::io::{self, ResolvedRepository};
 use crate::jobs::{self, JobLimits, MoverJobInputs};
-use crate::naming::{short_hash, suffixed_job_name};
+use crate::naming::{repo_label, short_hash, suffixed_job_name};
 use chrono::{DateTime, Utc};
 use kopiur_api::{SnapshotPolicy, Verification};
 use kube::ResourceExt;
@@ -63,6 +63,51 @@ pub(super) fn verify_job_name(
     suffixed_job_name(policy, &suffix)
 }
 
+/// **Pure.** The repository identity a verify Job is counted under for
+/// `spec.concurrency.maxConcurrentVerifyJobs` (#892): the
+/// [`VERIFY_POOL_LABEL`] value, and the key the verify ledger reserves and
+/// queues under.
+///
+/// Built from the RESOLVED repository's normalized ref, never the spec's ref:
+/// a `Repository` ref written without a namespace would otherwise hash to a
+/// different value and split one repository's cap in two. The same value
+/// therefore comes out for every policy, every policy namespace, and both job
+/// sites (in-namespace and Central), which is what makes one selector count
+/// them all.
+pub(super) fn verify_pool_key(repo: &ResolvedRepository) -> String {
+    kopiur_api::naming::capped_name(&repo_label(&repo.repository_ref()))
+}
+
+/// **Pure.** The labels a verify Job carries before the mover identity adds
+/// its own: component, policy, the #456 member tag, the multi-repo tag, and
+/// the #892 verify-pool membership.
+pub(super) fn verify_job_labels(
+    policy_name: &str,
+    target: &VerifyTarget<'_>,
+) -> BTreeMap<String, String> {
+    let mut labels = BTreeMap::new();
+    labels.insert(COMPONENT_LABEL.to_string(), VERIFY_COMPONENT.to_string());
+    labels.insert(VERIFY_INSTANCE_LABEL.to_string(), policy_name.to_string());
+    // #456 fan-out: label the member so the per-member single-flight can tell
+    // sibling members apart client-side. Present for every `pvcSelector`
+    // member (a one-match selector included); absent only for a non-selector
+    // source, whose label set therefore stays byte-identical.
+    if let Some(m6) = target.member_tag {
+        labels.insert(VERIFY_MEMBER_LABEL.to_string(), m6.to_string());
+    }
+    // Multi-repo: scope the single-flight selector per (policy, repository) so
+    // the N per-repo verifies run concurrently while each repository still gets
+    // at most one Job. Single-repo Jobs deliberately stay unlabeled, matching
+    // in-flight Jobs from older operators.
+    if let Some(r6) = target.repo_key.as_deref().map(crate::naming::repo_tag6) {
+        labels.insert(VERIFY_REPO_LABEL.to_string(), r6);
+    }
+    // #892: every verify Job, capped or not, so turning the cap on later (or
+    // the next operator) counts Jobs already in flight.
+    labels.insert(VERIFY_POOL_LABEL.to_string(), verify_pool_key(target.repo));
+    labels
+}
+
 /// Build + apply the per-slot verification mover Job.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn spawn_verify_job(
@@ -94,23 +139,7 @@ pub(super) async fn spawn_verify_job(
         stamp_key(target.repo_key.as_deref(), target.member_tag),
     )?;
 
-    let mut labels = BTreeMap::new();
-    labels.insert(COMPONENT_LABEL.to_string(), VERIFY_COMPONENT.to_string());
-    labels.insert(VERIFY_INSTANCE_LABEL.to_string(), policy_name.to_string());
-    // #456 fan-out: label the member so the per-member single-flight can tell
-    // sibling members apart client-side. Present for every `pvcSelector`
-    // member (a one-match selector included); absent only for a non-selector
-    // source, whose label set therefore stays byte-identical.
-    if let Some(m6) = target.member_tag {
-        labels.insert(VERIFY_MEMBER_LABEL.to_string(), m6.to_string());
-    }
-    // Multi-repo: scope the single-flight selector per (policy, repository) so
-    // the N per-repo verifies run concurrently while each repository still gets
-    // at most one Job. Single-repo Jobs deliberately stay unlabeled, matching
-    // in-flight Jobs from older operators.
-    if let Some(r6) = target.repo_key.as_deref().map(crate::naming::repo_tag6) {
-        labels.insert(VERIFY_REPO_LABEL.to_string(), r6);
-    }
+    let mut labels = verify_job_labels(policy_name, target);
     let mut annotations = BTreeMap::new();
     annotations.insert(VERIFY_SLOT_ANNOTATION.to_string(), slot.to_rfc3339());
 
