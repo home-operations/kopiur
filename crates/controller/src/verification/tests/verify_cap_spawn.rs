@@ -324,9 +324,10 @@ async fn a_transient_apply_failure_keeps_the_original_queue_place() {
     );
 }
 
-/// F1(b): an apply the apiserver refuses for good (403) forfeits the place,
-/// so the next cell is admitted instead of waiting behind a cell that fails
-/// the same way on every poll.
+/// F1(b): an apply the apiserver refuses for good (403) sends the cell to the
+/// back of the queue, so the next cell is admitted instead of waiting behind
+/// a cell that fails the same way on every poll. (`zz` sorts and is due no
+/// earlier than `ok`: only the forfeit puts it ahead.)
 #[tokio::test]
 async fn a_permanent_apply_failure_forfeits_the_queue_place() {
     let repo = capped_repo();
@@ -339,7 +340,11 @@ async fn a_permanent_apply_failure_forfeits_the_queue_place() {
             .await
             .expect_err("the apply is forbidden");
         assert_eq!(err.api_code(), Some(403), "{err:?}");
-        assert!(waiting(&ctx, &repo).is_empty(), "the place is forfeited");
+        assert_eq!(
+            waiting(&ctx, &repo),
+            [cell(HEALTHY_NS)],
+            "it stays queued, but at the back"
+        );
     }
     *api.job_apply.lock().unwrap() = 200;
     let out = poll(&ctx, &repo, LATER_NS, now).await.expect("step");

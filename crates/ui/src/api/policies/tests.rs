@@ -345,14 +345,17 @@ status:
         .collect();
     names.sort_unstable();
     assert_eq!(names, ["label-only", "with-ref"]);
-    // The label-only row's policy column says it is a hash, not a name.
-    let label_only = detail
-        .recent_snapshots
-        .iter()
-        .find(|s| s.name == "label-only")
-        .expect("listed");
-    assert_eq!(
-        label_only.policy.as_deref(),
-        Some(format!("{label} (hashed)").as_str())
-    );
+    // `SnapshotRow.policy` is an object-reference NAME for the SPA. The
+    // label-only row has none to give: never the hash, never a decorated one.
+    let policy_of_row = |name: &str| {
+        detail
+            .recent_snapshots
+            .iter()
+            .find(|s| s.name == name)
+            .expect("listed")
+            .policy
+            .clone()
+    };
+    assert_eq!(policy_of_row("label-only"), None);
+    assert_eq!(policy_of_row("with-ref"), Some(long.clone()));
 }

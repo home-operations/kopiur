@@ -8,10 +8,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 use std::time::Instant;
 
-/// An admitted cell whose create fails FOR GOOD forfeits its place. Without
-/// that, the guard put the cell back at the head of the queue on every poll:
-/// it was admitted first, failed, was restored, and no other cell of the
-/// repository was ever admitted.
+/// An admitted cell whose create fails FOR GOOD goes to the BACK of the
+/// queue. Before, the guard put it back at the head on every poll: it was
+/// admitted first, failed, was restored, and no other cell of the repository
+/// was ever admitted.
 #[test]
 fn a_cell_whose_create_fails_for_good_does_not_hold_the_queue() {
     let ledger = VerifyAdmissionLedger::default();
@@ -26,10 +26,6 @@ fn a_cell_whose_create_fails_for_good_does_not_hold_the_queue() {
             panic!("the only cell takes the free slot");
         };
         broken.forfeit();
-        assert!(
-            ledger.waiting_cells_for_test(POOL_A).is_empty(),
-            "a forfeited place is gone"
-        );
     }
     // The healthy cell is due LATER than the broken one, and is admitted.
     assert!(is_admitted(&ledger.admit(
@@ -38,6 +34,79 @@ fn a_cell_whose_create_fails_for_good_does_not_hold_the_queue() {
         cap(1),
         now,
     )));
+}
+
+/// Re-review: forfeiting must put the cell BEHIND the others, not merely drop
+/// its place. With the place only dropped, the failing cell's next poll
+/// registered it again for the same (oldest) due slot, so it was first in
+/// line once more and each freed slot went to it, and idled, for a poll.
+#[test]
+fn a_forfeited_cell_rejoins_behind_every_other_waiter() {
+    let ledger = VerifyAdmissionLedger::default();
+    let now = Instant::now();
+    let VerifyVerdict::Admit(broken) = ledger.admit(
+        &req(POOL_A, "ns/broken", "ns/broken", due(0)),
+        &empty(),
+        cap(1),
+        now,
+    ) else {
+        panic!("the only cell takes the free slot");
+    };
+    broken.forfeit();
+    assert_eq!(
+        ledger.waiting_cells_for_test(POOL_A),
+        ["ns/broken"],
+        "it is still queued, at the back"
+    );
+
+    // A healthy cell queues behind a full pool, due LATER than the broken one.
+    let full = observed(1, 0, &["ns/running"]);
+    let v = ledger.admit(
+        &req(POOL_A, "ns/healthy", "ns/healthy", due(10)),
+        &full,
+        cap(1),
+        now,
+    );
+    assert!(
+        matches!(v, VerifyVerdict::Queue { ahead: 0, .. }),
+        "nothing is ahead of the healthy cell: {v:?}"
+    );
+
+    // The slot frees and the BROKEN cell polls first, for its old due slot.
+    // It must not take the slot from the healthy cell.
+    let freed = observed(0, 0, &["ns/running"]);
+    let v = ledger.admit(
+        &req(POOL_A, "ns/broken", "ns/broken", due(0)),
+        &freed,
+        cap(1),
+        now,
+    );
+    assert!(
+        matches!(v, VerifyVerdict::Queue { live: 0, ahead: 1 }),
+        "the forfeited cell waits behind the healthy one: {v:?}"
+    );
+    let VerifyVerdict::Admit(healthy) = ledger.admit(
+        &req(POOL_A, "ns/healthy", "ns/healthy", due(10)),
+        &freed,
+        cap(1),
+        now,
+    ) else {
+        panic!("the healthy cell takes the freed slot");
+    };
+    healthy.created();
+
+    // With nobody else waiting, the forfeited cell gets its turn again, and
+    // once its Job is created it is an ordinary cell the next time it queues.
+    let VerifyVerdict::Admit(retry) = ledger.admit(
+        &req(POOL_A, "ns/broken", "ns/broken", due(0)),
+        &freed,
+        cap(1),
+        now,
+    ) else {
+        panic!("the forfeited cell is admitted when no one else waits");
+    };
+    retry.created();
+    assert!(ledger.waiting_cells_for_test(POOL_A).is_empty());
 }
 
 /// An admitted cell whose create fails TRANSIENTLY (the guard just drops)

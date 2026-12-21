@@ -148,8 +148,9 @@ pub(super) fn cell_key_for(
 ///   overloaded or failing apiserver, a dead connection): the guard drops and
 ///   puts the cell's place back, so a later-due cell cannot overtake it;
 /// - failed for good (the apiserver rejected the Job, RBAC denies it): the
-///   place is forfeited, so the cell re-queues behind the others instead of
-///   being admitted first and failing again on every poll.
+///   place is forfeited, and the cell rejoins the queue at the back, behind
+///   every cell that has not, instead of being admitted first and failing
+///   again on every poll.
 ///
 /// `slot` is `None` on an uncapped repository, which has no queue.
 ///

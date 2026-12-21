@@ -37,6 +37,20 @@ struct Waiter {
     first_due: DateTime<Utc>,
     /// When the cell last polled; drives [`VERIFY_WAITER_TTL`].
     last_seen: Instant,
+    /// The cell was admitted and its create failed for good
+    /// ([`VerifySlotGuard::forfeit`]), so it rejoined at the BACK: it ranks
+    /// behind every waiter that has not, whatever its `first_due`. Cleared
+    /// only by leaving the queue (its Job is created, it withdraws, or it
+    /// stops polling for [`VERIFY_WAITER_TTL`]).
+    rejoined: bool,
+}
+
+impl Waiter {
+    /// The queue order: cells that never forfeited first, oldest due slot
+    /// first, ties broken by cell key.
+    fn rank<'a>(&self, cell_key: &'a str) -> (bool, DateTime<Utc>, &'a str) {
+        (self.rejoined, self.first_due, cell_key)
+    }
 }
 
 /// `pool key → cell key → waiter`. Sorted maps for a readable `Debug` dump.
@@ -96,7 +110,8 @@ pub enum VerifyVerdict {
 /// cell happens to poll first, and a cell can lose that race indefinitely. So
 /// every refused cell registers as a waiter, and a slot is granted only to a
 /// cell with fewer earlier waiters than there are free slots: oldest first,
-/// ties broken by cell key. Waiters are keyed by the CELL (policy, repository,
+/// ties broken by cell key, and a cell whose create failed for good behind
+/// all the others ([`VerifySlotGuard::forfeit`]). Waiters are keyed by the CELL (policy, repository,
 /// member), never by the per-slot Job key: a cell's due slot moves on every
 /// cron period until it verifies, and its tier can change while it waits. A
 /// per-slot key would leave a stale, older entry behind on every such move,
@@ -140,11 +155,8 @@ impl VerifyAdmissionLedger {
 
         let live = observed.repo_live + reserved_counts(&held, req.pool_key, Some(req.job_key)).0;
         let queue = waiters.entry(req.pool_key.to_string()).or_default();
-        let rank = (register(queue, req.cell_key, req.due, now), req.cell_key);
-        let ahead = queue
-            .iter()
-            .filter(|(key, w)| (w.first_due, key.as_str()) < rank)
-            .count();
+        let rank = register(queue, req.cell_key, req.due, now).rank(req.cell_key);
+        let ahead = queue.iter().filter(|(key, w)| w.rank(key) < rank).count();
         if ahead >= cap.get().saturating_sub(live) {
             return VerifyVerdict::Queue { live, ahead };
         }
@@ -223,17 +235,25 @@ impl VerifySlotGuard {
     }
 
     /// The create failed in a way a retry of the same object will repeat (the
-    /// apiserver rejected the Job, RBAC denies it): give the queue place up.
-    /// The cell re-queues on its next poll, behind the cells already waiting,
-    /// instead of being admitted first and failing again while they wait
-    /// behind it (#892 final review).
+    /// apiserver rejected the Job, RBAC denies it): the cell goes to the BACK
+    /// of the queue. It stays registered, marked as rejoined, and ranks
+    /// behind every cell that has not forfeited — the ones waiting now and
+    /// the ones that queue later — so it is offered a slot only when none of
+    /// them wants it (#892 final review).
+    ///
+    /// Merely dropping its place would not do that: the cell's next poll
+    /// would register it again for the same due slot, at the head, and each
+    /// freed slot would idle for a poll while it failed once more.
     ///
     /// Dropping the guard WITHOUT calling this keeps the place, which is right
     /// only for a failure a plain retry gets past: a lost create race, an
     /// overloaded or failing apiserver, a dead connection
     /// ([`Error::apply_retry_may_succeed`](crate::error::Error::apply_retry_may_succeed)).
     pub fn forfeit(mut self) {
-        self.restore = None;
+        if let Some(restore) = self.restore.as_mut() {
+            restore.waiter.rejoined = true;
+        }
+        // `Drop` puts the (now rejoined) waiter back.
     }
 }
 
@@ -248,27 +268,30 @@ impl Drop for VerifySlotGuard {
             .or_default()
             .entry(r.cell_key)
             .or_insert(r.waiter);
-        // The cell may have re-polled meanwhile; keep the earlier place.
+        // The cell may have re-polled meanwhile; keep the earlier due slot,
+        // and a forfeit is never undone by that poll.
         entry.first_due = entry.first_due.min(r.waiter.first_due);
+        entry.rejoined |= r.waiter.rejoined;
     }
 }
 
 /// Record a poll of `cell_key`, keeping the due slot it FIRST queued for (the
-/// earlier of the stored and the current one), and return that slot: the
-/// cell's rank.
+/// earlier of the stored and the current one) and whether it rejoined after
+/// a forfeit, and return the waiter as it now stands.
 fn register(
     queue: &mut BTreeMap<String, Waiter>,
     cell_key: &str,
     due: DateTime<Utc>,
     now: Instant,
-) -> DateTime<Utc> {
+) -> Waiter {
     let waiter = queue.entry(cell_key.to_string()).or_insert(Waiter {
         first_due: due,
         last_seen: now,
+        rejoined: false,
     });
     waiter.first_due = waiter.first_due.min(due);
     waiter.last_seen = now;
-    waiter.first_due
+    *waiter
 }
 
 /// Remove `cell_key`'s waiter from `pool_key`'s queue and return it, pruning

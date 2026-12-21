@@ -168,7 +168,7 @@ $ kubectl get jobs -A \
     -l 'app.kubernetes.io/managed-by=kopiur,kopiur.home-operations.com/verify-pool' -o wide
 ```
 
-A verification that cannot start for a reason of its own never holds the queue. If its credential Secret is missing, its namespace has not opted in to privileged movers, or the apiserver refuses its Job, the policy reports that error, takes no slot and keeps no place, and the repository's other verifications run. Only a passing apiserver failure (a conflict, a `429`, a `5xx`, a dropped connection) keeps a verification's place for its next attempt.
+A verification that cannot start for a reason of its own never holds the queue. If its credential Secret is missing or its namespace has not opted in to privileged movers, the policy reports that error, takes no slot and keeps no place, and the repository's other verifications run. A verification whose Job the apiserver refuses for good goes to the back of the queue, behind every other waiting verification. Only a passing apiserver failure (a conflict, a `429`, a `5xx`, a dropped connection) keeps a verification's place for its next attempt.
 
 On `/metrics`, `count(kopiur_snapshot_verify_waiting_for_slot)` is how many policies are waiting. A queue that never drains means the cap is below what the verify schedules need, or one verify Job is wedged. Spread the verify crons with a `jitter` (for example `2h30m`) before raising the cap, since every extra concurrent verify is another full listing of the same backend. `maxConcurrentVerifyJobs: 0` removes the cap.
 
@@ -454,7 +454,7 @@ This is the only rejection that fails a `Restore` for good. Everything else the 
 
 ## `Stalled=True` with `ChildRejected` or `MoverLaunchRejected` — the apiserver refused an object Kopiur built
 
-Kopiur built an object for this resource (a mover Job, its `RoleBinding`, a credentials `Secret`, a cache PVC, a web-UI `Deployment`) and the apiserver refused it with HTTP `422 Invalid` or `413`. The resource is **not** failed. Kopiur retries every 5 minutes, sets `Stalled=True` so that `kubectl wait`, Flux and Argo see it, and records a Warning Event. The condition clears by itself on the first pass that gets through. Any kind can show it: `Snapshot`, `SnapshotPolicy` (a verify Job), `Maintenance`, `Restore`, both replications, `Repository` and `ClusterRepository`.
+Kopiur built an object for this resource (a mover Job, its `RoleBinding`, a credentials `Secret`, a cache PVC, a web-UI `Deployment`) and the apiserver refused it with HTTP `422 Invalid` or `413`. The resource is **not** failed. Kopiur retries every 5 minutes, sets `Stalled=True` so that `kubectl wait`, Flux and Argo see it, and records a Warning Event. The condition clears by itself once Kopiur applies the object it was refused, or once you change the spec so that object is no longer needed. Any kind can show it: `Snapshot`, `SnapshotPolicy` (a verify Job), `Maintenance`, `Restore`, both replications, `Repository` and `ClusterRepository`.
 
 ```console
 $ kubectl get snapshot <name> -n <ns> \
@@ -471,9 +471,17 @@ The message names the refused object, quotes the apiserver, and gives the fix fo
 | Reason `MoverLaunchRejected`, a `RoleBinding`, and `roleRef`           | **An object of that name already exists** with a field Kubernetes will not let anyone change. A `RoleBinding`'s `roleRef` is immutable, so one left over from something else blocks Kopiur's.                                                         | Delete the existing object. Kopiur recreates it on the next pass.                                                                                   |
 | A field of the object, such as `spec.resources` or a storage class     | **A value in your spec is invalid** for that object: a cache capacity, a storage class, a resource quantity.                                                                                                                                         | Correct the field in the resource's spec or the repository's `moverDefaults`.                                                                       |
 
+:::caution[`Ready=True` and `Stalled=True` can both be set]
+
+`Stalled=True` here does not change `Ready`. A `SnapshotPolicy` that is otherwise healthy keeps `Ready=True` while its verify Job is denied, and a `Ready` repository keeps it while its web-UI `Deployment` is refused. `kubectl wait --for=condition=Ready` therefore still succeeds. Tools that follow kstatus do not look at `Ready` first: Flux and Argo CD see `Stalled=True` and report the resource as **failed**. That is intended, because something you asked for is not running, but it means a health check can go red on a resource whose backups are fine. Read the `Stalled` message to see which object was refused.
+
+If the resource is already `Stalled` for a reason of its own (a `Maintenance` whose runs keep failing under `readiness.mode: RunOutcome`, say), that reason stays on the condition and the rejection is reported by the Warning Event only, until the first reason clears.
+
+:::
+
 `MoverLaunchRejected` is the reason when the refused object is one launched **with** a mover Job: its `ServiceAccount`, `Role` or `RoleBinding`, a credentials `Secret`, the work-spec `ConfigMap`, or the cache PVC. `ChildRejected` is the reason for a Job the apiserver refused without naming a field, and for every other kind. A shorter name does not help with either.
 
-A queued verification that hits this gives up its place in the [verify queue](/repositories/#concurrency--cap-the-mover-jobs-one-repository-runs-at-once) and rejoins at the back, so the repository's other verifications are not held up behind it.
+A verification whose Job is refused this way goes to the back of the [verify queue](/repositories/#concurrency--cap-the-mover-jobs-one-repository-runs-at-once): it is offered a slot again only when no other verification of that repository is waiting for one, so the others are not held up behind it.
 
 ## Mover pod stuck with `Multi-Attach error` (RWO PVC)
 

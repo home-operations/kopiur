@@ -90,8 +90,10 @@ impl<'a> PolicyOf<'a> {
     }
 }
 
-/// What the front ends print in a policy column: the name, or the label value
-/// marked `(hashed)` so it is not read, copied or searched for as a name.
+/// What a TEXT front end (`kubectl kopiur snapshots list`) prints in a policy
+/// column: the name, or the label value marked `(hashed)` so it is not read,
+/// copied or searched for as a name. A front end that uses the value as an
+/// object reference (the console) must take [`PolicyOf::name`] instead.
 impl std::fmt::Display for PolicyOf<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
