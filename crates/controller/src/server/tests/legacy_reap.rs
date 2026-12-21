@@ -15,53 +15,40 @@ fn mock(log: Log, legacy: String) -> kube::Client {
 
 /// [`mock`], or — with `fail` — an apiserver answering every request 500.
 fn mock_with(log: Log, legacy: String, fail: bool) -> kube::Client {
-    use http::{Request, Response, StatusCode};
-    use kube::client::Body;
-    let svc = tower::service_fn(move |req: Request<Body>| {
-        let (log, legacy) = (log.clone(), legacy.clone());
-        async move {
-            let method = req.method().to_string();
-            let path = req.uri().path().to_string();
-            log.lock().expect("log").push(format!("{method} {path}"));
-            let meta = |owner: &str| {
-                serde_json::json!({
-                    "name": legacy, "namespace": "apps", "uid": format!("obj-{owner}"),
-                    "ownerReferences": [{ "apiVersion": "kopiur.home-operations.com/v1alpha1",
-                        "kind": "Repository", "name": "r", "uid": owner }],
-                })
-            };
-            let (status, body) = match method.as_str() {
-                _ if fail => (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    serde_json::json!({ "kind": "Status", "apiVersion": "v1", "status": "Failure",
-                        "reason": "InternalError", "code": 500 }),
-                ),
-                "GET" if path.ends_with(&format!("/deployments/{legacy}")) => (
-                    StatusCode::OK,
-                    serde_json::json!({ "apiVersion": "apps/v1", "kind": "Deployment",
-                        "metadata": meta("uid-repo") }),
-                ),
-                "GET" if path.ends_with(&format!("/configmaps/{legacy}")) => (
-                    StatusCode::OK,
-                    serde_json::json!({ "apiVersion": "v1", "kind": "ConfigMap",
-                        "metadata": meta("uid-someone-else") }),
-                ),
-                "DELETE" => (
-                    StatusCode::OK,
-                    serde_json::json!({ "kind": "Status", "apiVersion": "v1", "status": "Success" }),
-                ),
-                _ => (StatusCode::NOT_FOUND, kopiur_testkit::not_found_body()),
-            };
-            Ok::<_, std::convert::Infallible>(
-                Response::builder()
-                    .status(status)
-                    .header("content-type", "application/json")
-                    .body(Body::from(serde_json::to_vec(&body).expect("json")))
-                    .expect("response"),
-            )
+    use http::StatusCode;
+    kopiur_testkit::routed_client("apps", move |req| {
+        let (method, path) = (req.method.as_str(), req.path.as_str());
+        log.lock().expect("log").push(format!("{method} {path}"));
+        let meta = |owner: &str| {
+            serde_json::json!({
+                "name": legacy, "namespace": "apps", "uid": format!("obj-{owner}"),
+                "ownerReferences": [{ "apiVersion": "kopiur.home-operations.com/v1alpha1",
+                    "kind": "Repository", "name": "r", "uid": owner }],
+            })
+        };
+        match method {
+            _ if fail => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                serde_json::json!({ "kind": "Status", "apiVersion": "v1", "status": "Failure",
+                    "reason": "InternalError", "code": 500 }),
+            ),
+            "GET" if path.ends_with(&format!("/deployments/{legacy}")) => (
+                StatusCode::OK,
+                serde_json::json!({ "apiVersion": "apps/v1", "kind": "Deployment",
+                    "metadata": meta("uid-repo") }),
+            ),
+            "GET" if path.ends_with(&format!("/configmaps/{legacy}")) => (
+                StatusCode::OK,
+                serde_json::json!({ "apiVersion": "v1", "kind": "ConfigMap",
+                    "metadata": meta("uid-someone-else") }),
+            ),
+            "DELETE" => (
+                StatusCode::OK,
+                serde_json::json!({ "kind": "Status", "apiVersion": "v1", "status": "Success" }),
+            ),
+            _ => (StatusCode::NOT_FOUND, kopiur_testkit::not_found_body()),
         }
-    });
-    kube::Client::new(svc, "apps")
+    })
 }
 
 #[tokio::test]

@@ -80,13 +80,14 @@ where
 /// reconciles skip the GETs entirely. In memory on purpose — a restart or a
 /// new leader sweeps once more (a handful of 404s) and settles again; no
 /// persistent state is needed for something that is cleanup, not correctness.
-fn confirmed_reaped()
--> &'static std::sync::Mutex<std::collections::HashSet<(String, String, String)>> {
-    static SETTLED: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashSet<(String, String, String)>>,
-    > = std::sync::OnceLock::new();
+fn confirmed_reaped() -> &'static SettledServers {
+    static SETTLED: std::sync::OnceLock<SettledServers> = std::sync::OnceLock::new();
     SETTLED.get_or_init(Default::default)
 }
+
+/// `(namespace, instance, owner UID)` of every server [`confirmed_reaped`]
+/// has recorded.
+type SettledServers = std::sync::Mutex<std::collections::HashSet<(String, String, String)>>;
 
 /// Reap `instance`'s pre-#887 server objects in `namespace`: the Deployment,
 /// ConfigMap and (never-valid, deleted for completeness) Service, the generated

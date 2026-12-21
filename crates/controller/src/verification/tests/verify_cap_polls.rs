@@ -5,6 +5,7 @@ use super::verify_cap::{Seen, live_verify_job, named_repo, target, verify_apiser
 use super::*;
 
 use kopiur_api::common::ConcurrencySpec;
+use kube::ResourceExt;
 
 /// A context whose repository has a verify cap of 1, already taken by another
 /// policy's live verify Job, so every due cell of ours queues.
@@ -35,10 +36,13 @@ fn at(unix: i64) -> DateTime<Utc> {
     DateTime::<Utc>::from_timestamp(unix, 0).unwrap()
 }
 
-/// This policy's cell key, as `verify_step` computes it for an in-namespace,
+/// `policy`'s cell key, as `verify_step` computes it for an in-namespace,
 /// single-repository, non-selector cell.
-fn our_cell() -> String {
-    verify_cell_key("ns", "pg", None, None)
+fn our_cell(policy: &SnapshotPolicy) -> String {
+    let namespace = policy
+        .namespace()
+        .expect("the fixture policy is namespaced");
+    verify_cell_key(&namespace, &policy.name_any(), None, None)
 }
 
 /// A never-verified cell on an every-minute cron is due for a NEW slot (a new
@@ -71,7 +75,7 @@ async fn one_cell_polled_across_two_slots_holds_one_queue_place() {
     assert_eq!(
         ctx.verify_admissions
             .waiting_cells_for_test(&verify_pool_key(&repo)),
-        [our_cell()],
+        [our_cell(&policy)],
         "one cell, one queue place"
     );
 }

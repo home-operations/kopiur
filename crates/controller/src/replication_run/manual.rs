@@ -57,10 +57,9 @@ fn strings(kind: ReplicationKind) -> KindStrings {
 pub fn job_selector(kind: ReplicationKind, cr_name: &str) -> String {
     let s = strings(kind);
     format!(
-        "{COMPONENT_LABEL}={},{}={}",
+        "{COMPONENT_LABEL}={},{}",
         s.component,
-        s.instance_label,
-        kopiur_api::naming::label_value(cr_name)
+        kopiur_api::naming::name_label_selector(s.instance_label, cr_name)
     )
 }
 

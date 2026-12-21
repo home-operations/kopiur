@@ -135,6 +135,16 @@ fn label_value_is_the_identity_up_to_63_and_capped_beyond() {
     }
 }
 
+#[test]
+fn name_label_selector_selects_the_label_value() {
+    assert_eq!(name_label_selector("k/owner", "pg"), "k/owner=pg");
+    let long = "n".repeat(100);
+    assert_eq!(
+        name_label_selector("k/owner", &long),
+        format!("k/owner={}", label_value(&long))
+    );
+}
+
 // --- the two shared bounding schemes ------------------------------------------
 
 #[test]

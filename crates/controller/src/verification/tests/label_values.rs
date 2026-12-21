@@ -26,9 +26,7 @@ fn a_100_char_policy_name_renders_valid_verify_label_values() {
             Some(m6.as_str()),
         ),
     );
-    for (k, v) in &labels {
-        assert!(v.len() <= 63, "{k}={v} is {} chars", v.len());
-    }
+    kopiur_testkit::assert_label_values_fit(&labels);
     let stamped = &labels[VERIFY_INSTANCE_LABEL];
     for repo6 in [None, Some(r6.as_str())] {
         let selector = verify_flight_selector(&name, repo6);

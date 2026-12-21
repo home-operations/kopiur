@@ -72,9 +72,7 @@ pub async fn discovery_job_name_in_use(
     namespace: &str,
     repo: &str,
 ) -> Result<String> {
-    let current = crate::naming::discovery_job_name(repo);
-    let legacy = crate::naming::legacy_discovery_job_name(repo);
-    job_name_in_use(client, namespace, (current, legacy)).await
+    job_name_in_use(client, namespace, crate::naming::discovery_job_names(repo)).await
 }
 
 /// Which of a by-name Job's two names is live: `legacy` when a Job of that name

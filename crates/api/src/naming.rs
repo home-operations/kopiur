@@ -153,5 +153,13 @@ pub fn label_value(name: &str) -> String {
     capped_name(name)
 }
 
+/// The equality selector `{key}={label_value(name)}`: what every reader that
+/// selects an owner's children by a name label must send, so it matches the
+/// value the writers stamped (see [`label_value`]). Byte-identical to the raw
+/// `{key}={name}` for every name of at most 63 characters.
+pub fn name_label_selector(key: &str, name: &str) -> String {
+    format!("{key}={}", label_value(name))
+}
+
 #[cfg(test)]
 mod tests;

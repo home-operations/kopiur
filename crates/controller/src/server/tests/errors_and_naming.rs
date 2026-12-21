@@ -109,12 +109,8 @@ fn every_server_label_value_fits_for_a_100_char_instance() {
         crate::consts::CLUSTER_REPOSITORY_LABEL.to_string(),
         kopiur_api::naming::label_value(&instance),
     )]);
-    for (k, v) in selector_labels(&instance)
-        .iter()
-        .chain(object_labels(&instance, &extra).iter())
-    {
-        assert!(v.len() <= 63, "{k}={v} is {} chars", v.len());
-    }
+    kopiur_testkit::assert_label_values_fit(&selector_labels(&instance));
+    kopiur_testkit::assert_label_values_fit(&object_labels(&instance, &extra));
 }
 
 #[test]

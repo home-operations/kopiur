@@ -9,9 +9,7 @@ use crate::replication_run::job_selector;
 fn a_100_char_replication_name_renders_valid_label_values() {
     let name = "r".repeat(100);
     let labels = replication_job_labels(&name);
-    for (k, v) in &labels {
-        assert!(v.len() <= 63, "{k}={v} is {} chars", v.len());
-    }
+    kopiur_testkit::assert_label_values_fit(&labels);
     let stamped = &labels[crate::consts::REPLICATION_INSTANCE_LABEL];
     let selector = job_selector(ReplicationKind::Repository, &name);
     assert!(

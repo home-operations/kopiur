@@ -345,8 +345,8 @@ pub(super) fn maintenance_job_name(cr: &str, mode: MaintenanceMode, slot: DateTi
 /// bounded `label_value` it selects on.
 pub(crate) fn maintenance_job_selector(cr_name: &str) -> String {
     format!(
-        "{COMPONENT_LABEL}={MAINTENANCE_COMPONENT},{MAINTENANCE_INSTANCE_LABEL}={}",
-        kopiur_api::naming::label_value(cr_name)
+        "{COMPONENT_LABEL}={MAINTENANCE_COMPONENT},{}",
+        kopiur_api::naming::name_label_selector(MAINTENANCE_INSTANCE_LABEL, cr_name)
     )
 }
 

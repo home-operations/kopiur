@@ -214,9 +214,7 @@ fn a_100_char_replication_name_stamps_a_valid_label_its_prune_selects() {
     let (snap, _) =
         build_copy_snapshot(&long, "backups", &dest_repo(), &source_repo(), &e, "srcid9");
     let labels = snap.metadata.labels.as_ref().expect("labels");
-    for (k, v) in labels {
-        assert!(v.len() <= 63, "{k}={v} is {} chars", v.len());
-    }
+    kopiur_testkit::assert_label_values_fit(labels);
     let stamped = &labels[SNAPSHOT_REPLICATION_LABEL];
     assert_eq!(*stamped, kopiur_api::naming::label_value(&long));
     // The prune LIST selects on exactly what the copy carries.

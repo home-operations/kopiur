@@ -49,9 +49,9 @@ pub fn label_selector(filter: &SnapshotListFilter) -> Option<String> {
     if let Some(policy) = &filter.policy {
         // The operator stamps `label_value(policy)` (#887): identical for a
         // name that fits, a stable hash for one over 63 characters.
-        parts.push(format!(
-            "{CONFIG_LABEL}={}",
-            kopiur_api::naming::label_value(policy)
+        parts.push(kopiur_api::naming::name_label_selector(
+            CONFIG_LABEL,
+            policy,
         ));
     }
     if let Some(origin) = filter.origin {

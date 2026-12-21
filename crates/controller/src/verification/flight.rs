@@ -84,8 +84,8 @@ pub(super) fn job_blocks_cell(job: &Job, tier: VerifyTierKind, member_tag: Optio
 pub(super) fn verify_flight_selector(policy_name: &str, repo6: Option<&str>) -> String {
     // `label_value`: what `spawn::verify_job_labels` stamps (#887).
     let mut selector = format!(
-        "{COMPONENT_LABEL}={VERIFY_COMPONENT},{VERIFY_INSTANCE_LABEL}={}",
-        kopiur_api::naming::label_value(policy_name)
+        "{COMPONENT_LABEL}={VERIFY_COMPONENT},{}",
+        kopiur_api::naming::name_label_selector(VERIFY_INSTANCE_LABEL, policy_name)
     );
     if let Some(r6) = repo6 {
         selector.push_str(&format!(",{VERIFY_REPO_LABEL}={r6}"));

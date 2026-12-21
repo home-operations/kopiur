@@ -11,49 +11,27 @@ type Log = Arc<Mutex<Vec<(String, String, serde_json::Value)>>>;
 /// answers that Job; a GET/PATCH of a Restore answers `restore`; an Event POST
 /// is echoed; everything else is a 404.
 fn mock(log: Log, live_job: Option<String>, restore: serde_json::Value) -> kube::Client {
-    use http::{Request, Response, StatusCode};
-    use kube::client::Body;
-    let svc = tower::service_fn(move |req: Request<Body>| {
-        let (log, live_job, restore) = (log.clone(), live_job.clone(), restore.clone());
-        async move {
-            let method = req.method().to_string();
-            let path = req.uri().path().to_string();
-            let bytes = http_body_util::BodyExt::collect(req.into_body())
-                .await
-                .expect("body")
-                .to_bytes();
-            let body: serde_json::Value =
-                serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
-            log.lock()
-                .expect("log")
-                .push((method.clone(), path.clone(), body.clone()));
-            let not_found = serde_json::json!({ "kind": "Status", "apiVersion": "v1",
-                "status": "Failure", "reason": "NotFound", "code": 404 });
-            let job_hit = live_job
-                .as_deref()
-                .is_some_and(|j| path.ends_with(&format!("/jobs/{j}")));
-            let (status, out) = match method.as_str() {
-                "GET" if job_hit => (
-                    StatusCode::OK,
-                    serde_json::json!({
-                        "apiVersion": "batch/v1", "kind": "Job",
-                        "metadata": { "name": live_job, "namespace": "media" },
-                    }),
-                ),
-                "GET" | "PATCH" if path.contains("/restores/") => (StatusCode::OK, restore),
-                "POST" if path.ends_with("/events") => (StatusCode::CREATED, body),
-                _ => (StatusCode::NOT_FOUND, not_found),
-            };
-            Ok::<_, std::convert::Infallible>(
-                Response::builder()
-                    .status(status)
-                    .header("content-type", "application/json")
-                    .body(Body::from(serde_json::to_vec(&out).expect("json")))
-                    .expect("response"),
-            )
+    use http::StatusCode;
+    kopiur_testkit::routed_client("media", move |req| {
+        log.lock()
+            .expect("log")
+            .push((req.method.clone(), req.path.clone(), req.body.clone()));
+        let job_hit = live_job
+            .as_deref()
+            .is_some_and(|j| req.path.ends_with(&format!("/jobs/{j}")));
+        match req.method.as_str() {
+            "GET" if job_hit => (
+                StatusCode::OK,
+                serde_json::json!({
+                    "apiVersion": "batch/v1", "kind": "Job",
+                    "metadata": { "name": live_job, "namespace": "media" },
+                }),
+            ),
+            "GET" | "PATCH" if req.path.contains("/restores/") => (StatusCode::OK, restore.clone()),
+            "POST" if req.path.ends_with("/events") => (StatusCode::CREATED, req.body.clone()),
+            _ => (StatusCode::NOT_FOUND, kopiur_testkit::not_found_body()),
         }
-    });
-    kube::Client::new(svc, "media")
+    })
 }
 
 fn restore_named(name: &str) -> Restore {

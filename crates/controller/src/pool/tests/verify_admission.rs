@@ -365,35 +365,12 @@ fn job_list_client(
     jobs: Vec<Job>,
     log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 ) -> kube::Client {
-    use http::Response;
-    use kube::client::Body;
-    let svc = tower::service_fn(move |req: http::Request<Body>| {
-        let log = log.clone();
-        let jobs = jobs.clone();
-        async move {
-            log.lock().expect("log").push(format!(
-                "{} {}?{}",
-                req.method(),
-                req.uri().path(),
-                req.uri().query().unwrap_or_default()
-            ));
-            let body = serde_json::json!({
-                "apiVersion": "batch/v1",
-                "kind": "JobList",
-                "metadata": {},
-                "items": jobs,
-            })
-            .to_string();
-            Ok::<_, std::convert::Infallible>(
-                Response::builder()
-                    .status(http::StatusCode::OK)
-                    .header("content-type", "application/json")
-                    .body(Body::from(body.into_bytes()))
-                    .expect("response"),
-            )
-        }
-    });
-    kube::Client::new(svc, "default")
+    kopiur_testkit::routed_client("default", move |req| {
+        log.lock()
+            .expect("log")
+            .push(format!("{} {}?{}", req.method, req.path, req.query));
+        (http::StatusCode::OK, kopiur_testkit::job_list_body(&jobs))
+    })
 }
 
 /// `maxConcurrentVerifyJobs: 0` is unlimited: no LIST, no lock, no entry.

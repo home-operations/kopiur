@@ -7,9 +7,7 @@ use super::*;
 fn a_100_char_maintenance_name_renders_valid_label_values() {
     let name = "m".repeat(100);
     let labels = maintenance_job_labels(&name);
-    for (k, v) in &labels {
-        assert!(v.len() <= 63, "{k}={v} is {} chars", v.len());
-    }
+    kopiur_testkit::assert_label_values_fit(&labels);
     // The selector the reconciler lists by matches the stamped value.
     let stamped = &labels[crate::consts::MAINTENANCE_INSTANCE_LABEL];
     let selector = maintenance_job_selector(&name);

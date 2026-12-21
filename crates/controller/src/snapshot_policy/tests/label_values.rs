@@ -12,9 +12,7 @@ fn a_100_char_policys_trigger_child_carries_the_bounded_config_label() {
     let cell = &cells_for(&p, TOKEN, &[])[0];
     let c = trigger_child(&p, TOKEN, cell);
     let labels = c.metadata.labels.as_ref().expect("labels");
-    for (k, v) in labels {
-        assert!(v.len() <= 63, "{k}={v} is {} chars", v.len());
-    }
+    kopiur_testkit::assert_label_values_fit(labels);
     assert_eq!(
         labels[crate::consts::CONFIG_LABEL],
         kopiur_api::naming::label_value(&long)

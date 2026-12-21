@@ -109,3 +109,64 @@ fn api_error_carries_code_reason_and_message() {
         other => panic!("expected an Api error, got {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn routed_client_decodes_the_request_and_answers_the_route() {
+    let seen: Arc<Mutex<Vec<SeenRequest>>> = Arc::default();
+    let log = Arc::clone(&seen);
+    let client = routed_client("default", move |req| {
+        log.lock().unwrap().push(req.clone());
+        match req.method.as_str() {
+            "POST" => (StatusCode::CREATED, req.body.clone()),
+            _ => (StatusCode::NOT_FOUND, not_found_body()),
+        }
+    });
+    let created = api(client.clone())
+        .create(
+            &Default::default(),
+            &serde_json::from_value(configmap("cm")).unwrap(),
+        )
+        .await
+        .expect("201 echoes the body");
+    assert_eq!(created.metadata.name.as_deref(), Some("cm"));
+    assert!(api(client).get_opt("cm").await.expect("404").is_none());
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen[0].method, "POST");
+    assert_eq!(seen[0].body["metadata"]["name"], "cm");
+    assert_eq!(
+        (
+            seen[1].method.as_str(),
+            seen[1].path.as_str(),
+            &seen[1].body
+        ),
+        (
+            "GET",
+            "/api/v1/namespaces/team-a/configmaps/cm",
+            &Value::Null
+        )
+    );
+}
+
+#[test]
+fn job_list_body_wraps_its_items() {
+    let body = job_list_body(&[json!({ "metadata": { "name": "j" } })]);
+    assert_eq!(body["kind"], "JobList");
+    assert_eq!(body["items"][0]["metadata"]["name"], "j");
+}
+
+#[test]
+fn label_values_of_63_chars_fit() {
+    assert_label_values_fit(&std::collections::BTreeMap::from([(
+        "k".to_string(),
+        "v".repeat(63),
+    )]));
+}
+
+#[test]
+#[should_panic(expected = "k=")]
+fn a_64_char_label_value_does_not_fit() {
+    assert_label_values_fit(&std::collections::BTreeMap::from([(
+        "k".to_string(),
+        "v".repeat(64),
+    )]));
+}

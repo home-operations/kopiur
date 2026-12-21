@@ -319,5 +319,5 @@ pub(super) async fn handle_policy_lifecycle(
 /// [`kopiur_api::naming::label_value`] of the policy name, what every writer
 /// stamps (#887). **Pure.**
 pub(super) fn policy_children_selector(policy: &str) -> String {
-    format!("{CONFIG_LABEL}={}", kopiur_api::naming::label_value(policy))
+    kopiur_api::naming::name_label_selector(CONFIG_LABEL, policy)
 }

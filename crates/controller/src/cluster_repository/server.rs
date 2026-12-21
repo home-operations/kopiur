@@ -142,8 +142,8 @@ pub(super) async fn handle_cluster_deletion(
     ) {
         Ok(job_ns) => {
             // Both the current name and a pre-#547 uncapped one still in flight.
-            let names = std::iter::once(crate::naming::discovery_job_name(name))
-                .chain(crate::naming::legacy_discovery_job_name(name));
+            let (current, legacy) = crate::naming::discovery_job_names(name);
+            let names = std::iter::once(current).chain(legacy);
             for job_name in names {
                 if let Err(e) = io::delete_mover_run(&ctx.client, &job_ns, &job_name).await {
                     tracing::warn!(

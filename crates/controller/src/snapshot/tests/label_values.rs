@@ -9,9 +9,7 @@ fn a_100_char_policys_run_labels_are_valid() {
     let mut policy = sample_policy();
     policy.metadata.name = Some(long.clone());
     let labels = crate::snapshot::build::run_labels(&policy, kopiur_api::Origin::Manual);
-    for (k, v) in &labels {
-        assert!(v.len() <= 63, "{k}={v} is {} chars", v.len());
-    }
+    kopiur_testkit::assert_label_values_fit(&labels);
     assert_eq!(
         labels[crate::consts::CONFIG_LABEL],
         kopiur_api::naming::label_value(&long)

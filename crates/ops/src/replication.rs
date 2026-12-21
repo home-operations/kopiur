@@ -141,10 +141,9 @@ pub fn failure_detail<K: ReplicationTarget>(obj: &K, name: &str, requested_at: &
         .unwrap_or_default();
     format!(
         "{} {name} requested run ({requested_at}) failed{condition_msg}\n\
-         Find its Jobs with `kubectl get jobs -l {}={}`\n",
+         Find its Jobs with `kubectl get jobs -l {}`\n",
         K::KIND,
-        K::INSTANCE_LABEL,
-        kopiur_api::naming::label_value(name),
+        kopiur_api::naming::name_label_selector(K::INSTANCE_LABEL, name),
     )
 }
 

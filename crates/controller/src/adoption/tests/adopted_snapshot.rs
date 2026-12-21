@@ -334,9 +334,7 @@ fn an_adopted_row_of_a_100_char_policy_carries_the_bounded_config_label() {
         &cand,
         kopiur_api::single_repository_ref(&policy.spec).unwrap(),
     );
-    for (k, v) in snap.labels() {
-        assert!(v.len() <= 63, "{k}={v} is {} chars", v.len());
-    }
+    kopiur_testkit::assert_label_values_fit(snap.labels());
     assert_eq!(
         snap.labels().get(CONFIG_LABEL),
         Some(&kopiur_api::naming::label_value(&long))

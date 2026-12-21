@@ -237,34 +237,16 @@ type Seen = std::sync::Arc<std::sync::Mutex<Vec<(String, String, serde_json::Val
 /// Records every request. A GET or PATCH of the policy answers with `live`
 /// (the object as the apiserver holds it); anything else echoes its body.
 fn echo_client(seen: Seen, live: serde_json::Value) -> kube::Client {
-    use http::{Request, Response, StatusCode};
-    use kube::client::Body;
-    let svc = tower::service_fn(move |req: Request<Body>| {
-        let seen = seen.clone();
-        let live = live.clone();
-        async move {
-            let method = req.method().to_string();
-            let path = req.uri().path().to_string();
-            let bytes = http_body_util::BodyExt::collect(req.into_body())
-                .await
-                .expect("body")
-                .to_bytes();
-            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
-            let reply = match path.contains("/snapshotpolicies/pg") {
-                true => live.clone(),
-                false => body.clone(),
-            };
-            seen.lock().expect("log").push((method, path, body));
-            Ok::<_, std::convert::Infallible>(
-                Response::builder()
-                    .status(StatusCode::OK)
-                    .header("content-type", "application/json")
-                    .body(Body::from(reply.to_string().into_bytes()))
-                    .expect("response"),
-            )
-        }
-    });
-    kube::Client::new(svc, "ns")
+    kopiur_testkit::routed_client("ns", move |req| {
+        let reply = match req.path.contains("/snapshotpolicies/pg") {
+            true => live.clone(),
+            false => req.body.clone(),
+        };
+        seen.lock()
+            .expect("log")
+            .push((req.method.clone(), req.path.clone(), req.body.clone()));
+        (http::StatusCode::OK, reply)
+    })
 }
 
 fn policy_with(

@@ -1950,8 +1950,10 @@ name = "kopiur-testkit"
 version = "0.1.0"
 dependencies = [
  "http",
+ "http-body-util",
  "k8s-openapi",
  "kube",
+ "serde",
  "serde_json",
  "tokio",
  "tower",

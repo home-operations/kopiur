@@ -123,6 +123,64 @@ pub fn status_client(code: u16, reason: &'static str, default_ns: &str) -> Clien
     Client::new(svc, default_ns)
 }
 
+/// One request a [`routed_client`] received, decoded for its router.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeenRequest {
+    /// The HTTP method, e.g. `"GET"`.
+    pub method: String,
+    /// The URI path.
+    pub path: String,
+    /// The URI query, `""` when there is none.
+    pub query: String,
+    /// The JSON request body; `Null` when the body is empty or not JSON.
+    pub body: Value,
+}
+
+/// A client that decodes every request into a [`SeenRequest`] and answers it
+/// with the status and JSON body `route` returns. The router is where a test
+/// records what it saw and picks a reply per method/path; `default_ns` is the
+/// client's default namespace.
+pub fn routed_client<F>(default_ns: &str, route: F) -> Client
+where
+    F: Fn(&SeenRequest) -> (StatusCode, Value) + Send + Sync + 'static,
+{
+    let route = Arc::new(route);
+    let svc = tower::service_fn(move |req: Request<Body>| {
+        let route = Arc::clone(&route);
+        async move {
+            let method = req.method().to_string();
+            let path = req.uri().path().to_string();
+            let query = req.uri().query().unwrap_or_default().to_string();
+            let bytes = http_body_util::BodyExt::collect(req.into_body())
+                .await
+                .expect("a mock request body is readable")
+                .to_bytes();
+            let seen = SeenRequest {
+                method,
+                path,
+                query,
+                body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+            };
+            let (status, body) = route(&seen);
+            Ok::<_, std::convert::Infallible>(json_response(status, &body))
+        }
+    });
+    Client::new(svc, default_ns)
+}
+
+/// A `batch/v1` `JobList` body carrying `items`, as a Job LIST answers.
+pub fn job_list_body<T: serde::Serialize>(items: &[T]) -> Value {
+    json!({ "apiVersion": "batch/v1", "kind": "JobList", "metadata": {}, "items": items })
+}
+
+/// Assert every value of `labels` fits the 63-character Kubernetes label-value
+/// limit, naming the offending label when one does not.
+pub fn assert_label_values_fit(labels: &std::collections::BTreeMap<String, String>) {
+    for (k, v) in labels {
+        assert!(v.len() <= 63, "{k}={v} is {} chars", v.len());
+    }
+}
+
 /// The `Status` body the apiserver returns for a GET of an absent object.
 pub fn not_found_body() -> Value {
     json!({

@@ -148,10 +148,7 @@ impl VerifyAdmissionLedger {
         if ahead >= cap.get().saturating_sub(live) {
             return VerifyVerdict::Queue { live, ahead };
         }
-        let waiter = queue.remove(req.cell_key);
-        if queue.is_empty() {
-            waiters.remove(req.pool_key);
-        }
+        let waiter = take_waiter(&mut waiters, req.pool_key, req.cell_key);
         VerifyVerdict::Admit(VerifySlotGuard {
             _reservation: insert_reservation(
                 &mut held,
@@ -174,13 +171,7 @@ impl VerifyAdmissionLedger {
     /// idle a free slot for up to [`VERIFY_WAITER_TTL`]. A no-op for a cell
     /// that is not queued.
     pub fn withdraw(&self, pool_key: &str, cell_key: &str) {
-        let mut waiters = lock_absorbing(&self.waiters);
-        if let Some(queue) = waiters.get_mut(pool_key) {
-            queue.remove(cell_key);
-            if queue.is_empty() {
-                waiters.remove(pool_key);
-            }
-        }
+        take_waiter(&mut lock_absorbing(&self.waiters), pool_key, cell_key);
     }
 
     /// The queued cell keys of one pool, in key order. Test-only: production
@@ -204,7 +195,7 @@ impl VerifyAdmissionLedger {
 /// later-due cell would overtake it on the retry. Every exit from the launch
 /// path (`?` on an error, an early return, a panic) therefore restores it.
 #[derive(Debug)]
-#[must_use = "call `created()` once the Job is applied; dropping the guard otherwise               restores the cell's queue place"]
+#[must_use = "call `created()` once the Job is applied; dropping the guard otherwise restores the cell's queue place"]
 pub struct VerifySlotGuard {
     // `Drop::drop` below runs, and releases the waiters lock, before
     // `_reservation` drops and takes the reservations lock: the two locks are
@@ -264,6 +255,18 @@ fn register(
     waiter.first_due = waiter.first_due.min(due);
     waiter.last_seen = now;
     waiter.first_due
+}
+
+/// Remove `cell_key`'s waiter from `pool_key`'s queue and return it, pruning
+/// the pool once its queue is empty so the map does not keep a key per
+/// repository ever seen.
+fn take_waiter(waiters: &mut Waiters, pool_key: &str, cell_key: &str) -> Option<Waiter> {
+    let queue = waiters.get_mut(pool_key)?;
+    let waiter = queue.remove(cell_key);
+    if queue.is_empty() {
+        waiters.remove(pool_key);
+    }
+    waiter
 }
 
 /// Drop waiters that have not polled within [`VERIFY_WAITER_TTL`], pruning

@@ -20,6 +20,8 @@ k8s-openapi = { workspace = true, features = ["v1_33"] }
 # rather than through feature unification with kube-client.
 tower = { workspace = true, features = ["util"] }
 http = { workspace = true }
+http-body-util = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]

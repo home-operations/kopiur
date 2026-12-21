@@ -117,44 +117,25 @@ pub(super) type Seen = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
 /// GET of the slot's Job → 404; the namespaced single-flight LIST → empty;
 /// the cluster-wide verify-pool LIST → `pool_jobs`. Records `"METHOD path"`.
 pub(super) fn verify_apiserver(seen: Seen, pool_jobs: Vec<Job>) -> kube::Client {
-    use http::{Request, Response, StatusCode};
-    use kube::client::Body;
-    let svc = tower::service_fn(move |req: Request<Body>| {
-        let seen = seen.clone();
-        let pool_jobs = pool_jobs.clone();
-        async move {
-            let path = req.uri().path().to_string();
-            seen.lock()
-                .expect("log")
-                .push(format!("{} {path}", req.method()));
-            let list = |items: Vec<Job>| {
+    use http::StatusCode;
+    kopiur_testkit::routed_client("ns", move |req| {
+        seen.lock()
+            .expect("log")
+            .push(format!("{} {}", req.method, req.path));
+        match req.path.as_str() {
+            "/apis/batch/v1/jobs" => (StatusCode::OK, kopiur_testkit::job_list_body(&pool_jobs)),
+            "/apis/batch/v1/namespaces/ns/jobs" => {
+                (StatusCode::OK, kopiur_testkit::job_list_body::<Job>(&[]))
+            }
+            _ => (
+                StatusCode::NOT_FOUND,
                 serde_json::json!({
-                    "apiVersion": "batch/v1", "kind": "JobList", "metadata": {}, "items": items,
-                })
-            };
-            let (status, body) = if path == "/apis/batch/v1/jobs" {
-                (StatusCode::OK, list(pool_jobs))
-            } else if path == "/apis/batch/v1/namespaces/ns/jobs" {
-                (StatusCode::OK, list(Vec::new()))
-            } else {
-                (
-                    StatusCode::NOT_FOUND,
-                    serde_json::json!({
-                        "kind": "Status", "apiVersion": "v1", "status": "Failure",
-                        "reason": "NotFound", "code": 404, "message": "not found",
-                    }),
-                )
-            };
-            Ok::<_, std::convert::Infallible>(
-                Response::builder()
-                    .status(status)
-                    .header("content-type", "application/json")
-                    .body(Body::from(body.to_string().into_bytes()))
-                    .expect("response"),
-            )
+                    "kind": "Status", "apiVersion": "v1", "status": "Failure",
+                    "reason": "NotFound", "code": 404, "message": "not found",
+                }),
+            ),
         }
-    });
-    kube::Client::new(svc, "ns")
+    })
 }
 
 pub(super) fn live_verify_job(name: &str, namespace: &str, pool: &str) -> Job {

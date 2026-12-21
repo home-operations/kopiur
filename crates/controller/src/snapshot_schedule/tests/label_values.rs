@@ -8,9 +8,7 @@ fn a_scheduled_child_of_long_names_carries_valid_labels() {
     let schedule = "s".repeat(100);
     let policy = "p".repeat(100);
     let labels = scheduled_backup_labels(&schedule, &policy);
-    for (k, v) in &labels {
-        assert!(v.len() <= 63, "{k}={v} is {} chars", v.len());
-    }
+    kopiur_testkit::assert_label_values_fit(&labels);
     assert_eq!(
         labels[crate::consts::SCHEDULE_LABEL],
         kopiur_api::naming::label_value(&schedule)

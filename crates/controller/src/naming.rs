@@ -177,7 +177,13 @@ pub fn discovery_job_name(repo: &str) -> String {
 /// [`discovery_job_name`] and could have been created (≤ 63 characters):
 /// `Some` only for repository names of 48 to 53 characters.
 pub fn legacy_discovery_job_name(repo: &str) -> Option<String> {
-    job_names(&format!("{repo}-discovery")).1
+    discovery_job_names(repo).1
+}
+
+/// [`job_names`] of the discovery Job: `(discovery_job_name(repo),
+/// legacy_discovery_job_name(repo))`, derived once.
+pub fn discovery_job_names(repo: &str) -> (String, Option<String>) {
+    job_names(&format!("{repo}-discovery"))
 }
 
 #[cfg(test)]
