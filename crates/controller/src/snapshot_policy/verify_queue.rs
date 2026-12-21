@@ -200,3 +200,31 @@ pub(super) async fn record_verification_queued(
     }
     Ok(())
 }
+
+/// Record the pass's verify-queue state, THEN fail the pass with the first
+/// error a verify cell returned, if one did.
+///
+/// In that order so a failing cell never leaves a stale
+/// `VerificationQueued=True` behind. Only one error can be returned: the
+/// cell's is the one the user has to act on, so when recording fails as well
+/// that second error is logged at `warn`, never dropped.
+pub(super) async fn record_queue_then_fail(
+    pass: &PolicyPass<'_>,
+    state: &VerifyQueueState,
+    cell_error: Option<crate::error::Error>,
+) -> Result<()> {
+    let recorded = record_verification_queued(pass, state).await;
+    let Some(cell_error) = cell_error else {
+        return recorded;
+    };
+    if let Err(record_error) = recorded {
+        tracing::warn!(
+            policy = %pass.name,
+            namespace = %pass.namespace,
+            error = %record_error,
+            "could not record the VerificationQueued condition in a pass where a \
+             verification also failed; the next pass retries"
+        );
+    }
+    Err(cell_error)
+}

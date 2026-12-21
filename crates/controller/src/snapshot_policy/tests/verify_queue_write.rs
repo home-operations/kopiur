@@ -158,3 +158,49 @@ async fn a_lost_write_race_rereads_and_rebuilds() {
         "the mover's condition survives: {conds:?}"
     );
 }
+
+/// Re-review: a verify cell failed AND the queue bookkeeping failed. The
+/// cell's error is the one returned (it is what the user must act on); the
+/// bookkeeping error is logged, and the bookkeeping was still attempted first.
+#[tokio::test]
+async fn a_cell_error_is_returned_even_when_recording_the_queue_fails_too() {
+    let seen: Seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let client = kopiur_testkit::routed_client("ns", move |req| {
+        log.lock()
+            .expect("log")
+            .push((req.method.clone(), req.path.clone(), req.body.clone()));
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            status_body(500, "InternalError"),
+        )
+    });
+    let ctx = crate::context::Context::test_context(client.clone());
+    let policy = policy_with(ready());
+    let pass = crate::snapshot_policy::reconcile::PolicyPass::new(
+        &ctx,
+        &policy,
+        kube::Api::namespaced(client, "ns"),
+        "ns".into(),
+        "pg".into(),
+    );
+    let cell_error = crate::error::Error::MissingDependency("the cell's own failure".into());
+    let err =
+        super::super::verify_queue::record_queue_then_fail(&pass, &queued(), Some(cell_error))
+            .await
+            .expect_err("the pass fails");
+    assert!(
+        matches!(&err, crate::error::Error::MissingDependency(m) if m.contains("cell's own")),
+        "the cell's error wins over the bookkeeping's 500: {err:?}"
+    );
+    assert!(
+        seen.lock().expect("log").iter().any(|(m, _, _)| m == "GET"),
+        "the queue state was still attempted before failing"
+    );
+
+    // With no cell error, the bookkeeping's own error is what fails the pass.
+    let err = super::super::verify_queue::record_queue_then_fail(&pass, &queued(), None)
+        .await
+        .expect_err("recording failed");
+    assert_eq!(err.api_code(), Some(500), "{err:?}");
+}

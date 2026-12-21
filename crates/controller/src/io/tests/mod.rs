@@ -161,6 +161,7 @@ mod stale_work_condition_clear;
 mod backend_failure_events;
 mod bootstrap_failures;
 mod child_rejected;
+mod child_rejected_wrapper;
 mod conditions;
 mod gate_writers;
 mod inherit_hold;

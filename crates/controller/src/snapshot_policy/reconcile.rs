@@ -378,22 +378,7 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
     // separate `VerificationQueued` condition (never on the mover-owned
     // `Verified`), on the transition only. Recorded even when a cell failed,
     // so a standing `True` heals; the cell's error is returned after it.
-    let recorded = super::verify_queue::record_verification_queued(&pass, &verify.queue).await;
-    if let Some(err) = verify.error {
-        // Only one error can be returned. The cell's is the one the user has
-        // to act on; the bookkeeping failure is logged, not lost.
-        if let Err(record_err) = recorded {
-            tracing::warn!(
-                policy = %pass.name,
-                namespace = %pass.namespace,
-                error = %record_err,
-                "could not record the VerificationQueued condition in a pass where a \
-                 verification also failed; the next pass retries"
-            );
-        }
-        return Err(err);
-    }
-    recorded?;
+    super::verify_queue::record_queue_then_fail(&pass, &verify.queue, verify.error).await?;
     Ok(Action::requeue(policy_requeue(
         verify.requeue,
         all_ready,
