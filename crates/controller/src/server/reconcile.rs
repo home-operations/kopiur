@@ -34,8 +34,33 @@ pub enum ServerOutcome {
     Active(ServerStatusPin),
     /// The server was torn down; clear `status.server`.
     Cleared,
+    /// The server's current objects were deleted, but objects it left under
+    /// pre-#887 names could not be ([`ServerReconciled::legacy`] says why).
+    /// `status.server` is KEPT, so the next reconcile plans the teardown again
+    /// and retries, instead of forgetting a running Deployment and a copy of
+    /// the repository's credentials.
+    TeardownIncomplete,
     /// Nothing to do (no server desired, none observed).
     Noop,
+}
+
+/// What [`reconcile_server`] did: the status outcome, and the legacy sweep
+/// that ran with it.
+#[derive(Debug)]
+pub struct ServerReconciled {
+    /// What to do with `status.server`.
+    pub outcome: ServerOutcome,
+    /// The sweep of objects left under pre-#887 names.
+    pub legacy: super::legacy::LegacyReap,
+}
+
+impl ServerReconciled {
+    fn plain(outcome: ServerOutcome) -> Self {
+        Self {
+            outcome,
+            legacy: Default::default(),
+        }
+    }
 }
 
 /// Everything the orchestration needs, computed by each reconciler (which differ on
@@ -96,7 +121,7 @@ pub fn server_status_json(outcome: &ServerOutcome) -> Option<serde_json::Value> 
             }
         })),
         ServerOutcome::Cleared => Some(serde_json::json!({ "server": null })),
-        ServerOutcome::Noop => None,
+        ServerOutcome::TeardownIncomplete | ServerOutcome::Noop => None,
     }
 }
 
@@ -104,7 +129,9 @@ pub fn server_status_json(outcome: &ServerOutcome) -> Option<serde_json::Value> 
 /// Deployment+Service+ConfigMap (+ generated Secret, + mirrored creds for cluster
 /// repos) per [`plan_server`]. The pure builders above do the object construction;
 /// this is the thin IO that the unit tests don't exercise.
-pub async fn reconcile_server(rc: &ServerReconcileCtx<'_>) -> crate::error::Result<ServerOutcome> {
+pub async fn reconcile_server(
+    rc: &ServerReconcileCtx<'_>,
+) -> crate::error::Result<ServerReconciled> {
     let name = server_object_name(rc.instance);
     let gen_secret = generated_secret_name(rc.instance);
 
@@ -112,21 +139,36 @@ pub async fn reconcile_server(rc: &ServerReconcileCtx<'_>) -> crate::error::Resu
         rc.target_namespace.as_deref(),
         rc.observed_namespace.as_deref(),
     ) {
-        ServerAction::Noop => Ok(ServerOutcome::Noop),
+        ServerAction::Noop => Ok(ServerReconciled::plain(ServerOutcome::Noop)),
         ServerAction::Teardown { namespace } => {
-            teardown_in(rc, &namespace, &name, &gen_secret).await?;
-            Ok(ServerOutcome::Cleared)
+            let legacy = teardown_in(rc, &namespace, &name, &gen_secret).await?;
+            // Not `Cleared` until the legacy objects are gone too: clearing
+            // the status would be the last time anyone looked for them.
+            let outcome = match legacy.unsettled {
+                Some(_) => ServerOutcome::TeardownIncomplete,
+                None => ServerOutcome::Cleared,
+            };
+            Ok(ServerReconciled { outcome, legacy })
         }
         ServerAction::Migrate { from, to } => {
-            teardown_in(rc, &from, &name, &gen_secret).await?;
+            // The old namespace must be clean before the server moves on: once
+            // the status pins `to`, nothing looks in `from` again.
+            let left = teardown_in(rc, &from, &name, &gen_secret).await?;
+            if let Some(err) = left.unsettled {
+                return Err(err);
+            }
             let pin = ensure_in(rc, &to).await?;
-            reap_legacy(rc, &to).await;
-            Ok(ServerOutcome::Active(pin))
+            Ok(ServerReconciled {
+                outcome: ServerOutcome::Active(pin),
+                legacy: reap_legacy(rc, &to).await,
+            })
         }
         ServerAction::Ensure { namespace } => {
             let pin = ensure_in(rc, &namespace).await?;
-            reap_legacy(rc, &namespace).await;
-            Ok(ServerOutcome::Active(pin))
+            Ok(ServerReconciled {
+                outcome: ServerOutcome::Active(pin),
+                legacy: reap_legacy(rc, &namespace).await,
+            })
         }
     }
 }
@@ -171,18 +213,21 @@ fn owner_uid<'a>(rc: &'a ServerReconcileCtx<'_>) -> &'a str {
         .unwrap_or_default()
 }
 
-/// Best-effort reap of objects left under pre-#887 names (#887).
-async fn reap_legacy(rc: &ServerReconcileCtx<'_>, namespace: &str) {
+/// Reap the objects this server left under pre-#887 names (#887).
+async fn reap_legacy(rc: &ServerReconcileCtx<'_>, namespace: &str) -> super::legacy::LegacyReap {
     super::legacy::reap_legacy_server_objects(rc.client, namespace, rc.instance, owner_uid(rc))
-        .await;
+        .await
 }
 
+/// Delete the server's objects in `namespace`, current names and pre-#887
+/// ones. `Err` for a failure on the current objects; a legacy object that
+/// could not be reaped is reported in the returned sweep.
 async fn teardown_in(
     rc: &ServerReconcileCtx<'_>,
     namespace: &str,
     name: &str,
     gen_secret: &str,
-) -> crate::error::Result<()> {
+) -> crate::error::Result<super::legacy::LegacyReap> {
     use crate::io;
     // Deployment + Service + ConfigMap + the generated-auth Secret. A 403 here is the
     // Secret delete (Deployment/Service/ConfigMap delete is always granted); map it to
@@ -195,8 +240,7 @@ async fn teardown_in(
     if rc.is_cluster {
         delete_mirrored_creds(rc.client, namespace, rc.instance).await?;
     }
-    reap_legacy(rc, namespace).await;
-    Ok(())
+    Ok(reap_legacy(rc, namespace).await)
 }
 
 /// Delete every credential-mirror slot (`0..=MAX_CREDS_IDX`) of `instance`'s

@@ -210,3 +210,83 @@ fn cluster_bootstrap_work_spec_maintenance_owner_gating() {
     assert_eq!(build(false, false, false, None).maintenance_owner, None);
     assert_eq!(build(false, true, true, None).maintenance_owner, None);
 }
+
+/// #887 final review: the deletion finalizer must not be released while a
+/// web-UI server object left under a pre-#887 name is still there. Once the
+/// `ClusterRepository` is gone nothing looks for it again, and it is a running
+/// Deployment or a copy of the repository's credentials.
+#[tokio::test]
+async fn the_finalizer_is_held_until_the_legacy_server_objects_are_reaped() {
+    use http::StatusCode;
+    use kopiur_api::ClusterRepository;
+    use kube::Api;
+    use std::sync::{Arc, Mutex};
+
+    let name = "d".repeat(60);
+    let legacy = format!("{name}-kopia-ui");
+    let repo_json = serde_json::json!({
+        "apiVersion": "kopiur.home-operations.com/v1alpha1",
+        "kind": "ClusterRepository",
+        "metadata": {
+            "name": name, "uid": "uid-crepo", "generation": 1, "resourceVersion": "3",
+            "finalizers": [crate::consts::SERVER_CLEANUP_FINALIZER],
+            "deletionTimestamp": "2026-12-21T00:00:00Z",
+        },
+        "spec": {
+            "backend": { "filesystem": { "path": "/repo" } },
+            "encryption": { "passwordSecretRef": { "name": "s", "namespace": "kopiur-system" } },
+            "allowedNamespaces": { "all": true },
+        },
+        "status": { "server": { "namespace": "apps" } },
+    });
+    let repo: ClusterRepository = serde_json::from_value(repo_json.clone()).expect("crepo");
+    let log: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+    let seen = log.clone();
+    let legacy_path = format!("/deployments/{legacy}");
+    let client = kopiur_testkit::routed_client("kopiur-system", move |req| {
+        seen.lock()
+            .expect("log")
+            .push((req.method.clone(), req.path.clone()));
+        let path = req.path.as_str();
+        match req.method.as_str() {
+            _ if path.contains("/clusterrepositories/") => (StatusCode::OK, repo_json.clone()),
+            "GET" if path.ends_with(&legacy_path) => (
+                StatusCode::OK,
+                serde_json::json!({ "metadata": {
+                    "name": legacy, "namespace": "apps", "uid": "obj-1",
+                    "labels": { crate::consts::CLUSTER_REPOSITORY_UID_LABEL: "uid-crepo" },
+                } }),
+            ),
+            "DELETE" if path.ends_with(&legacy_path) => (
+                StatusCode::FORBIDDEN,
+                kopiur_testkit::status_body(403, "Forbidden", "deployments is forbidden"),
+            ),
+            "POST" => (StatusCode::CREATED, req.body.clone()),
+            _ => (StatusCode::NOT_FOUND, kopiur_testkit::not_found_body()),
+        }
+    });
+    let ctx = crate::context::Context::test_context(client.clone());
+    let api: Api<ClusterRepository> = Api::all(client);
+    let err = handle_cluster_deletion(&ctx, &repo, &name, &api)
+        .await
+        .expect_err("the deletion is retried until the legacy objects are gone");
+    assert!(matches!(err, Error::MissingDependency(_)), "{err:?}");
+    assert!(
+        err.to_string().contains("kubectl delete deployment"),
+        "{err}"
+    );
+
+    let log = log.lock().expect("log");
+    let on_repo: Vec<&(String, String)> = log
+        .iter()
+        .filter(|(m, p)| m == "PATCH" && p.contains("/clusterrepositories/"))
+        .collect();
+    assert!(
+        on_repo.iter().all(|(_, p)| p.ends_with("/status")),
+        "the finalizer must not be removed (only the status may be written): {on_repo:?}"
+    );
+    assert!(
+        on_repo.iter().any(|(_, p)| p.ends_with("/status")),
+        "the reason is recorded on the status: {log:?}"
+    );
+}

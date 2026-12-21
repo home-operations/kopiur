@@ -18,6 +18,7 @@ mod layout;
 mod legacy;
 mod plan;
 mod reconcile;
+mod settle;
 
 pub use build::{
     build_generated_secret, build_server_config_map, build_server_deployment, build_server_service,
@@ -33,15 +34,16 @@ pub use layout::{
     SERVER_SPEC_ENV, SERVER_SPEC_FILE, SERVER_SPEC_MOUNT, generated_secret_name,
     legacy_server_names, selector_labels, server_object_name,
 };
-pub use legacy::{owned_by_instance, reap_legacy_server_objects};
+pub use legacy::{LegacyReap, owned_by_instance, reap_legacy_server_objects};
 pub use plan::{
     ServerAction, ServerCredsPlan, ServerCredsSource, mirrored_creds_secret_name, plan_server,
     plan_server_creds,
 };
 pub use reconcile::{
-    ServerOutcome, ServerReconcileCtx, ServerStatusPin, delete_mirrored_creds, reconcile_server,
-    server_status_json,
+    ServerOutcome, ServerReconcileCtx, ServerReconciled, ServerStatusPin, delete_mirrored_creds,
+    reconcile_server, server_status_json,
 };
+pub use settle::{record_legacy_reap, settle_server};
 
 #[cfg(test)]
 mod tests;

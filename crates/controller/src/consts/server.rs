@@ -29,3 +29,18 @@ pub const SERVER_INSTANCE_LABEL: &str = "app.kubernetes.io/instance";
 pub const SERVER_NAME_LABEL: &str = "app.kubernetes.io/name";
 /// `app.kubernetes.io/name` value for server objects.
 pub const SERVER_NAME_VALUE: &str = "kopiur-server";
+
+/// Repository condition recording whether the web-UI server objects that
+/// kopiur 0.11.6 and earlier left under names no longer used (#887) are gone.
+/// Present only on a repository that had such objects and could not delete
+/// them at once: `False` carries what is left and how to remove it.
+pub const LEGACY_SERVER_OBJECTS_REAPED_CONDITION: &str = "LegacyServerObjectsReaped";
+/// `reason` for [`LEGACY_SERVER_OBJECTS_REAPED_CONDITION`] = `False`.
+pub const LEGACY_SERVER_REAP_FAILED_REASON: &str = "LegacyServerReapFailed";
+/// `reason` for [`LEGACY_SERVER_OBJECTS_REAPED_CONDITION`] = `True`.
+pub const LEGACY_SERVER_OBJECTS_REAPED_REASON: &str = "LegacyServerObjectsReaped";
+/// Event `reason` when deleting the pre-#887 generated web-UI password Secret
+/// left the server on a newly generated password.
+pub const SERVER_PASSWORD_REGENERATED_REASON: &str = "ServerPasswordRegenerated";
+/// Event `action` for [`SERVER_PASSWORD_REGENERATED_REASON`].
+pub const READ_NEW_SERVER_PASSWORD_ACTION: &str = "ReadNewServerPassword";

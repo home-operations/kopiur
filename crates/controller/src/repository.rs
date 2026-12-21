@@ -205,7 +205,7 @@ async fn reconcile_repository_server(
     namespace: &str,
     name: &str,
 ) -> Result<()> {
-    use crate::server::{ServerReconcileCtx, reconcile_server, server_status_json};
+    use crate::server::{ServerReconcileCtx, reconcile_server, settle_server};
 
     let desired_ns = repo.spec.server.as_ref().map(|_| namespace.to_string());
     let observed_ns = repo
@@ -235,12 +235,9 @@ async fn reconcile_repository_server(
         service_account: ctx.mover_service_account.as_deref(),
     };
 
-    let outcome = reconcile_server(&rc).await?;
-    if let Some(status) = server_status_json(&outcome) {
-        let api: Api<Repository> = Api::namespaced(ctx.client.clone(), namespace);
-        io::patch_status(&api, name, status).await?;
-    }
-    Ok(())
+    let reconciled = reconcile_server(&rc).await?;
+    let api: Api<Repository> = Api::namespaced(ctx.client.clone(), namespace);
+    settle_server(ctx, &api, repo, reconciled).await
 }
 
 /// The namespaced kind's scope: everything lives in the repository's own
