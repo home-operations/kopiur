@@ -158,21 +158,22 @@ pub(super) fn map_server_secret_error(
 
 /// The UID that marks this repository's server objects: the owner reference's
 /// (namespaced `Repository`) or the `ClusterRepository` back-reference label's.
-fn owner_uid(rc: &ServerReconcileCtx<'_>) -> String {
+/// Empty when neither is known, which owns nothing.
+fn owner_uid<'a>(rc: &'a ServerReconcileCtx<'_>) -> &'a str {
     rc.owner
         .as_ref()
-        .map(|o| o.uid.clone())
+        .map(|o| o.uid.as_str())
         .or_else(|| {
             rc.extra_labels
                 .get(crate::consts::CLUSTER_REPOSITORY_UID_LABEL)
-                .cloned()
+                .map(String::as_str)
         })
         .unwrap_or_default()
 }
 
 /// Best-effort reap of objects left under pre-#887 names (#887).
 async fn reap_legacy(rc: &ServerReconcileCtx<'_>, namespace: &str) {
-    super::legacy::reap_legacy_server_objects(rc.client, namespace, rc.instance, &owner_uid(rc))
+    super::legacy::reap_legacy_server_objects(rc.client, namespace, rc.instance, owner_uid(rc))
         .await;
 }
 

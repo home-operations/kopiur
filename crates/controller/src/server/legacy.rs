@@ -34,29 +34,45 @@ pub fn owned_by_instance(meta: &ObjectMeta, owner_uid: &str) -> bool {
     by_ref || by_label
 }
 
-/// Delete `name` through `api` if it exists and [`owned_by_instance`]. Returns
-/// whether it deleted something; a foreign object of that name is left alone.
-async fn reap_one<K>(api: &Api<K>, name: &str, owner_uid: &str) -> crate::error::Result<bool>
+/// Delete `name` through `api` if it exists and [`owned_by_instance`]; a
+/// foreign object of that name is left alone. Best-effort: the outcome is
+/// logged, never returned — the current objects are already applied, and a
+/// leftover is retried on the next pass.
+async fn reap_one<K>(api: &Api<K>, name: &str, owner_uid: &str)
 where
     K: kube::Resource + Clone + serde::de::DeserializeOwned + std::fmt::Debug,
 {
-    let Some(obj) = api.get_opt(name).await? else {
-        return Ok(false);
+    let reaped = async {
+        let Some(obj) = api.get_opt(name).await? else {
+            return Ok(false);
+        };
+        if !owned_by_instance(obj.meta(), owner_uid) {
+            return Ok(false);
+        }
+        crate::io::delete_exact(api, obj.meta())
+            .await
+            .map(|()| true)
     };
-    if !owned_by_instance(obj.meta(), owner_uid) {
-        return Ok(false);
+    match reaped.await {
+        Ok(true) => tracing::info!(
+            object = %name,
+            "reaped a kopia web-UI server object left under its pre-#887 name"
+        ),
+        Ok(false) => {}
+        Err(e) => tracing::warn!(
+            object = %name, error = %e,
+            "could not reap a kopia web-UI server object left under its pre-#887 name; \
+             will retry on the next reconcile"
+        ),
     }
-    crate::io::delete_exact(api, obj.meta()).await?;
-    Ok(true)
 }
 
 /// Reap `instance`'s pre-#887 server objects in `namespace`: the Deployment,
 /// ConfigMap and (never-valid, deleted for completeness) Service, the generated
 /// password Secret and the credential mirrors. A no-op for every instance whose
-/// names did not change ([`legacy_server_names`] is `None`).
-///
-/// BEST-EFFORT: a failure is logged and the reconcile carries on — the current
-/// objects are already applied, and a leftover is retried on the next pass.
+/// names did not change ([`legacy_server_names`] is `None`). Best-effort, like
+/// [`reap_one`].
+#[tracing::instrument(skip(client, owner_uid))]
 pub async fn reap_legacy_server_objects(
     client: &kube::Client,
     namespace: &str,
@@ -66,47 +82,27 @@ pub async fn reap_legacy_server_objects(
     let Some(legacy) = legacy_server_names(instance) else {
         return;
     };
-    let results = [
-        reap_one(
-            &Api::<Deployment>::namespaced(client.clone(), namespace),
-            &legacy.object,
-            owner_uid,
-        )
-        .await,
-        reap_one(
-            &Api::<Service>::namespaced(client.clone(), namespace),
-            &legacy.object,
-            owner_uid,
-        )
-        .await,
-        reap_one(
-            &Api::<ConfigMap>::namespaced(client.clone(), namespace),
-            &legacy.object,
-            owner_uid,
-        )
-        .await,
-    ];
+    let object = legacy.object.as_str();
+    reap_one(
+        &Api::<Deployment>::namespaced(client.clone(), namespace),
+        object,
+        owner_uid,
+    )
+    .await;
+    reap_one(
+        &Api::<Service>::namespaced(client.clone(), namespace),
+        object,
+        owner_uid,
+    )
+    .await;
+    reap_one(
+        &Api::<ConfigMap>::namespaced(client.clone(), namespace),
+        object,
+        owner_uid,
+    )
+    .await;
     let secrets: Api<Secret> = Api::namespaced(client.clone(), namespace);
-    let mut secret_results = Vec::new();
     for name in std::iter::once(&legacy.generated_secret).chain(&legacy.mirrored_creds) {
-        secret_results.push((name.clone(), reap_one(&secrets, name, owner_uid).await));
-    }
-    let outcomes = results
-        .into_iter()
-        .map(|r| (legacy.object.clone(), r))
-        .chain(secret_results);
-    for (name, outcome) in outcomes {
-        match outcome {
-            Ok(true) => tracing::info!(
-                %namespace, %instance, object = %name,
-                "reaped a kopia web-UI server object left under its pre-#887 name"
-            ),
-            Ok(false) => {}
-            Err(e) => tracing::warn!(
-                %namespace, %instance, object = %name, error = %e,
-                "could not reap a kopia web-UI server object left under its pre-#887 name; \
-                 will retry on the next reconcile"
-            ),
-        }
+        reap_one(&secrets, name, owner_uid).await;
     }
 }

@@ -134,3 +134,53 @@ fn label_value_is_the_identity_up_to_63_and_capped_beyond() {
         assert_eq!(v, capped_name(&name));
     }
 }
+
+// --- the two shared bounding schemes ------------------------------------------
+
+#[test]
+fn bounded_name_keeps_the_whole_suffix_and_hashes_the_stem() {
+    assert_eq!(bounded_name("nas", "-kopia-ui", 63), "nas-kopia-ui");
+    let stem = "s".repeat(80);
+    let n = bounded_name(&stem, "-kopia-ui-auth", 63);
+    assert_eq!(n.len(), 63, "{n}");
+    assert!(
+        n.ends_with(&format!("-{}-kopia-ui-auth", short_hash(&stem))),
+        "{n}"
+    );
+    assert_eq!(
+        n,
+        bounded_name(&stem, "-kopia-ui-auth", 63),
+        "deterministic"
+    );
+}
+
+#[test]
+fn bounded_name_drops_a_dot_seam_but_keeps_a_dash() {
+    // max 21 = a 10-char head + "-" + 8 hex + "-x": the cut lands right
+    // after the separator. After a `.` it would leave `x.-<hash>`, never a
+    // valid name.
+    let dotted = format!("{}.{}", "a".repeat(9), "b".repeat(60));
+    let n = bounded_name(&dotted, "-x", 21);
+    assert!(!n.contains(".-"), "{n}");
+    assert!(n.starts_with("aaaaaaaaa-"), "{n}");
+    // A `-` before the hash is valid (`--`) and is a lookup key elsewhere.
+    let dashed = format!("{}-{}", "a".repeat(9), "b".repeat(60));
+    assert!(bounded_name(&dashed, "-x", 21).starts_with("aaaaaaaaa--"));
+}
+
+#[test]
+fn bounded_name_with_no_room_for_a_head_is_hash_and_suffix() {
+    let suffix = "-".to_string() + &"x".repeat(20);
+    assert_eq!(
+        bounded_name("stem-too-long", &suffix, 25),
+        format!("{}{suffix}", short_hash("stem-too-long"))
+    );
+}
+
+#[test]
+fn capped_name_is_the_wide_hash_scheme_at_63() {
+    for len in [10usize, 63, 64, 100] {
+        let s = "c".repeat(len);
+        assert_eq!(capped_name(&s), capped_with_wide_hash(&s, 63, &['-']));
+    }
+}

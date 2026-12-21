@@ -60,11 +60,8 @@ pub fn plan_server(desired_ns: Option<&str>, observed_ns: Option<&str>) -> Serve
 /// for an instance whose server could not have worked (#887; see
 /// [`super::layout::server_child_name`]).
 pub fn mirrored_creds_secret_name(instance: &str, idx: usize) -> String {
-    use super::layout::{MIRRORED_CREDS_SUFFIX, server_child_name};
-    match idx {
-        0 => server_child_name(instance, MIRRORED_CREDS_SUFFIX),
-        n => server_child_name(instance, &format!("{MIRRORED_CREDS_SUFFIX}-{n}")),
-    }
+    use super::layout::{mirrored_creds_suffix, server_child_name};
+    server_child_name(instance, &mirrored_creds_suffix(idx))
 }
 
 /// How the server Deployment obtains one credential Secret for `envFrom`.

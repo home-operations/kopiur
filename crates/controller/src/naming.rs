@@ -19,6 +19,18 @@ use kopiur_api::common::{RepositoryKind, RepositoryRef};
 /// rename live objects.
 pub use kopiur_api::naming::{capped_name, short_hash, wide_hash};
 
+/// A Job looked up by name, under its bounded `current` name, and — when it
+/// differs and could have been created — its pre-cap `legacy` name
+/// ([`legacy_job_name`]): `(capped_job_name(full), legacy)`. The ONE derivation
+/// behind every "find an in-flight Job under its old name before creating the
+/// new one" upgrade path (pin, discovery, restore); `io::job_name_in_use`
+/// resolves which of the two is live.
+pub fn job_names(full: &str) -> (String, Option<String>) {
+    let current = capped_job_name(full);
+    let legacy = legacy_job_name(full, &current);
+    (current, legacy)
+}
+
 /// Cap a generated **Job** name at [`kopiur_api::consts::JOB_NAME_MAX`] (57) so the
 /// `<job>-pgt-0` pod-group template Kubernetes 1.37's `WorkloadWithJob` derives
 /// from it is still a valid 63-character name (#547). Short names pass through
@@ -31,18 +43,7 @@ pub use kopiur_api::naming::{capped_name, short_hash, wide_hash};
 /// under its old name (see [`legacy_job_name`]) unless the name is never a lookup
 /// key.
 pub fn capped_job_name(full: &str) -> String {
-    use kopiur_api::consts::JOB_NAME_MAX;
-    if full.len() <= JOB_NAME_MAX {
-        return full.to_string();
-    }
-    // 16 hex + the joining dash.
-    let keep = JOB_NAME_MAX - 17;
-    let prefix: String = full.chars().take(keep).collect();
-    format!(
-        "{}-{}",
-        prefix.trim_end_matches(['-', '.']),
-        wide_hash(full)
-    )
+    kopiur_api::naming::capped_with_wide_hash(full, kopiur_api::consts::JOB_NAME_MAX, &['-', '.'])
 }
 
 /// Deterministic, ≤52-byte, DNS-1123-safe slot/run Job name: `<stem><suffix>`,
@@ -56,14 +57,7 @@ pub fn capped_job_name(full: &str) -> String {
 /// are LOOKUP KEYS for in-flight Jobs, so the output must never change.
 pub fn suffixed_job_name(stem: &str, suffix: &str) -> String {
     const SLOT_JOB_NAME_MAX: usize = 52;
-    let budget = SLOT_JOB_NAME_MAX.saturating_sub(suffix.len());
-    if stem.len() <= budget {
-        return format!("{stem}{suffix}");
-    }
-    let hash = short_hash(stem); // 8 hex chars
-    let keep = budget.saturating_sub(hash.len() + 1); // room for "-<hash>"
-    let head: String = stem.chars().take(keep).collect();
-    format!("{head}-{hash}{suffix}")
+    kopiur_api::naming::bounded_name(stem, suffix, SLOT_JOB_NAME_MAX)
 }
 
 /// The name a Job that is looked up by name had under the previous scheme, when
@@ -183,7 +177,7 @@ pub fn discovery_job_name(repo: &str) -> String {
 /// [`discovery_job_name`] and could have been created (≤ 63 characters):
 /// `Some` only for repository names of 48 to 53 characters.
 pub fn legacy_discovery_job_name(repo: &str) -> Option<String> {
-    legacy_job_name(&format!("{repo}-discovery"), &discovery_job_name(repo))
+    job_names(&format!("{repo}-discovery")).1
 }
 
 #[cfg(test)]
@@ -205,9 +199,7 @@ mod discovery_job_name_tests;
 /// The ConfigMap work spec and the mover's job-name label follow `current`
 /// (they are named after the Job), so they are bounded too.
 pub fn restore_job_names(restore: &str) -> (String, Option<String>) {
-    let current = capped_job_name(restore);
-    let legacy = legacy_job_name(restore, &current);
-    (current, legacy)
+    job_names(restore)
 }
 
 #[cfg(test)]

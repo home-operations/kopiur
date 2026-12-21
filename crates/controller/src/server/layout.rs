@@ -31,7 +31,16 @@ const OBJECT_SUFFIX: &str = "-kopia-ui";
 const GENERATED_SECRET_SUFFIX: &str = "-kopia-ui-auth";
 /// Suffix stem of the mirrored-credentials `Secret` names (`-{idx}` appended
 /// past slot 0).
-pub(super) const MIRRORED_CREDS_SUFFIX: &str = "-kopia-ui-repo-creds";
+const MIRRORED_CREDS_SUFFIX: &str = "-kopia-ui-repo-creds";
+
+/// The suffix of the `idx`-th mirrored-credentials `Secret`: slot 0 keeps the
+/// exact pre-#416 single-mirror suffix, higher slots append `-{idx}`.
+pub(super) fn mirrored_creds_suffix(idx: usize) -> String {
+    match idx {
+        0 => MIRRORED_CREDS_SUFFIX.to_string(),
+        n => format!("{MIRRORED_CREDS_SUFFIX}-{n}"),
+    }
+}
 
 /// Whether `instance`'s historic server names are still used verbatim: its
 /// `Service` name `<instance>-kopia-ui` fits the 63-character DNS-label limit
@@ -43,8 +52,9 @@ fn historic_names_fit(instance: &str) -> bool {
 }
 
 /// One server child name: `<instance><suffix>` verbatim when the server's
-/// historic names fit ([`historic_names_fit`]); otherwise bounded to 63 as
-/// `<instance-head>-<short_hash(instance)><suffix>` — suffix preserved, stem
+/// historic names fit ([`historic_names_fit`]); otherwise
+/// [`kopiur_api::naming::bounded_name`] to 63 —
+/// `<instance-head>-<short_hash(instance)><suffix>`, suffix preserved, stem
 /// truncated, deterministic, and distinct for two long instances sharing a head.
 /// The bounded branch only ever applies to a server that could not have worked
 /// (its Service name was invalid), so it renames nothing in service.
@@ -52,11 +62,9 @@ pub(super) fn server_child_name(instance: &str, suffix: &str) -> String {
     if historic_names_fit(instance) {
         return format!("{instance}{suffix}");
     }
-    let hash = kopiur_api::naming::short_hash(instance);
-    let keep = 63usize.saturating_sub(suffix.len() + hash.len() + 1);
-    let head: String = instance.chars().take(keep).collect();
-    let head = head.trim_end_matches(['-', '.']);
-    format!("{head}-{hash}{suffix}")
+    // Every suffix is at least `-kopia-ui`, so an instance that does not fit
+    // above always overflows 63 here and takes the bounded form.
+    kopiur_api::naming::bounded_name(instance, suffix, 63)
 }
 
 /// The `Deployment`/`Service`/`ConfigMap` name for a repository's server:
@@ -100,17 +108,9 @@ pub fn legacy_server_names(instance: &str) -> Option<LegacyServerNames> {
         object: format!("{instance}{OBJECT_SUFFIX}"),
         generated_secret: format!("{instance}{GENERATED_SECRET_SUFFIX}"),
         mirrored_creds: (0..=kopiur_api::creds::MAX_CREDS_IDX)
-            .map(|idx| legacy_mirrored_name(instance, idx))
+            .map(|idx| format!("{instance}{}", mirrored_creds_suffix(idx)))
             .collect(),
     })
-}
-
-/// The `idx`-th mirrored-credentials name with no bounding (the pre-#887 form).
-fn legacy_mirrored_name(instance: &str, idx: usize) -> String {
-    match idx {
-        0 => format!("{instance}{MIRRORED_CREDS_SUFFIX}"),
-        n => format!("{instance}{MIRRORED_CREDS_SUFFIX}-{n}"),
-    }
 }
 
 /// The selector labels shared by the Deployment, its pods, and the Service. These
