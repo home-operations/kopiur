@@ -19,7 +19,12 @@ fn a_100_char_policy_name_renders_valid_verify_label_values() {
     let spec_ref = rref("Repository", None, "nas");
     let labels = verify_job_labels(
         &name,
-        &target(&spec_ref, &repo, Some(repo_key.to_string()), Some(m6.as_str())),
+        &target(
+            &spec_ref,
+            &repo,
+            Some(repo_key.to_string()),
+            Some(m6.as_str()),
+        ),
     );
     for (k, v) in &labels {
         assert!(v.len() <= 63, "{k}={v} is {} chars", v.len());
