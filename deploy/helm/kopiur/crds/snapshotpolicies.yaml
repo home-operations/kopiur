@@ -2139,7 +2139,9 @@ spec:
                             description: The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter.
                             type: string
                           jitter:
-                            description: Optional deterministic jitter window as a Go-style duration string (e.g. `30m`).
+                            description: |-
+                              Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or
+                              a compound value such as `2h30m`).
                             nullable: true
                             type: string
                           timezone:
@@ -2198,7 +2200,9 @@ spec:
                             description: The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter.
                             type: string
                           jitter:
-                            description: Optional deterministic jitter window as a Go-style duration string (e.g. `30m`).
+                            description: |-
+                              Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or
+                              a compound value such as `2h30m`).
                             nullable: true
                             type: string
                           timezone:

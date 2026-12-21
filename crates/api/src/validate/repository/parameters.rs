@@ -56,8 +56,8 @@ pub fn validate_repository_parameters(
             None => errs.push(ValidationError::InvalidFieldValue {
                 field,
                 reason: format!(
-                    "{raw:?} is not a valid duration. Fix: use a Go-style duration with a \
-                     single unit, like 6h, 90m, or 30s; omit the field to keep kopia's current \
+                    "{raw:?} is not a valid duration. Fix: use a Go-style duration of \
+                     whole h, m, or s units, like 6h, 90m, 30s, or 2h30m; omit the field to keep kopia's current \
                      value"
                 ),
             }),

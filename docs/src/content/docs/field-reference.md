@@ -498,7 +498,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `cron` | string | **required** | The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter. |
-| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`). |
+| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or a compound value such as `2h30m`). |
 | `timezone` | string | — | IANA timezone the cron is evaluated in (e.g. `America/Chicago`); absent uses the enclosing schedule's timezone, else the controller default (UTC). |
 
 ###### Repository `spec.maintenance.schedule.quick`
@@ -506,7 +506,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `cron` | string | **required** | The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter. |
-| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`). |
+| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or a compound value such as `2h30m`). |
 | `timezone` | string | — | IANA timezone the cron is evaluated in (e.g. `America/Chicago`); absent uses the enclosing schedule's timezone, else the controller default (UTC). |
 
 #### Repository `spec.moverDefaults`
@@ -623,7 +623,7 @@ Externally tagged — set **exactly one** of: `compliance` · `disabled` · `gov
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `jitter` | string | — | Deterministic jitter window (Go-style duration, e.g. `10m`) applied to every consuming cron that doesn't set its own `jitter` — `SnapshotSchedule`, `Maintenance` (quick and full), `SnapshotPolicy` verification (quick and deep), and both replication kinds. Set once here instead of repeating it on every cron, so a whole repository's schedules spread their load off the top-of-the-hour thundering herd.<br>The spread is deterministic per `(scheduleUID, slot)`, not random: the same slot always lands on the same instant, so a restart never re-rolls it. Capped at 24h by validation — jitter is a spread WITHIN a cron period, not a schedule offset. |
+| `jitter` | string | — | Deterministic jitter window (Go-style duration, e.g. `10m` or `1h30m`) applied to every consuming cron that doesn't set its own `jitter` — `SnapshotSchedule`, `Maintenance` (quick and full), `SnapshotPolicy` verification (quick and deep), and both replication kinds. Set once here instead of repeating it on every cron, so a whole repository's schedules spread their load off the top-of-the-hour thundering herd.<br>The spread is deterministic per `(scheduleUID, slot)`, not random: the same slot always lands on the same instant, so a restart never re-rolls it. Capped at 24h by validation — jitter is a spread WITHIN a cron period, not a schedule offset. |
 | `timezone` | string | — | IANA timezone name applied to every consuming cron that doesn't set its own `timezone` (e.g. `America/New_York`). Set once here instead of repeating it on every `SnapshotPolicy.verification`, `RepositoryReplication.schedule`, and `Maintenance.schedule` cron. |
 
 #### Repository `spec.seed`
@@ -1619,7 +1619,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `cron` | string | **required** | The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter. |
-| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`). |
+| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or a compound value such as `2h30m`). |
 | `timezone` | string | — | IANA timezone the cron is evaluated in (e.g. `America/Chicago`); absent uses the enclosing schedule's timezone, else the controller default (UTC). |
 
 ###### ClusterRepository `spec.maintenance.schedule.quick`
@@ -1627,7 +1627,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `cron` | string | **required** | The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter. |
-| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`). |
+| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or a compound value such as `2h30m`). |
 | `timezone` | string | — | IANA timezone the cron is evaluated in (e.g. `America/Chicago`); absent uses the enclosing schedule's timezone, else the controller default (UTC). |
 
 #### ClusterRepository `spec.moverDefaults`
@@ -1744,7 +1744,7 @@ Externally tagged — set **exactly one** of: `compliance` · `disabled` · `gov
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `jitter` | string | — | Deterministic jitter window (Go-style duration, e.g. `10m`) applied to every consuming cron that doesn't set its own `jitter` — `SnapshotSchedule`, `Maintenance` (quick and full), `SnapshotPolicy` verification (quick and deep), and both replication kinds. Set once here instead of repeating it on every cron, so a whole repository's schedules spread their load off the top-of-the-hour thundering herd.<br>The spread is deterministic per `(scheduleUID, slot)`, not random: the same slot always lands on the same instant, so a restart never re-rolls it. Capped at 24h by validation — jitter is a spread WITHIN a cron period, not a schedule offset. |
+| `jitter` | string | — | Deterministic jitter window (Go-style duration, e.g. `10m` or `1h30m`) applied to every consuming cron that doesn't set its own `jitter` — `SnapshotSchedule`, `Maintenance` (quick and full), `SnapshotPolicy` verification (quick and deep), and both replication kinds. Set once here instead of repeating it on every cron, so a whole repository's schedules spread their load off the top-of-the-hour thundering herd.<br>The spread is deterministic per `(scheduleUID, slot)`, not random: the same slot always lands on the same instant, so a restart never re-rolls it. Capped at 24h by validation — jitter is a spread WITHIN a cron period, not a schedule offset. |
 | `timezone` | string | — | IANA timezone name applied to every consuming cron that doesn't set its own `timezone` (e.g. `America/New_York`). Set once here instead of repeating it on every `SnapshotPolicy.verification`, `RepositoryReplication.schedule`, and `Maintenance.schedule` cron. |
 
 #### ClusterRepository `spec.seed`
@@ -2651,7 +2651,7 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc` · `pvcSelector` ·
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `cron` | string | **required** | The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter. |
-| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`). |
+| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or a compound value such as `2h30m`). |
 | `timezone` | string | — | IANA timezone the cron is evaluated in (e.g. `America/Chicago`); absent uses the enclosing schedule's timezone, else the controller default (UTC). |
 
 ##### SnapshotPolicy `spec.verification.quick`
@@ -2669,7 +2669,7 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc` · `pvcSelector` ·
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `cron` | string | **required** | The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter. |
-| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`). |
+| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or a compound value such as `2h30m`). |
 | `timezone` | string | — | IANA timezone the cron is evaluated in (e.g. `America/Chicago`); absent uses the enclosing schedule's timezone, else the controller default (UTC). |
 
 ### SnapshotPolicy `status`
@@ -3707,7 +3707,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `cron` | string | **required** | The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter. |
-| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`). |
+| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or a compound value such as `2h30m`). |
 | `timezone` | string | — | IANA timezone the cron is evaluated in (e.g. `America/Chicago`); absent uses the enclosing schedule's timezone, else the controller default (UTC). |
 
 ##### Maintenance `spec.schedule.quick`
@@ -3715,7 +3715,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `cron` | string | **required** | The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter. |
-| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`). |
+| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or a compound value such as `2h30m`). |
 | `timezone` | string | — | IANA timezone the cron is evaluated in (e.g. `America/Chicago`); absent uses the enclosing schedule's timezone, else the controller default (UTC). |
 
 #### Maintenance `spec.credentialProjection`
@@ -4138,7 +4138,7 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc`.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `cron` | string | **required** | The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter. |
-| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`). |
+| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or a compound value such as `2h30m`). |
 | `timezone` | string | — | IANA timezone the cron is evaluated in (e.g. `America/Chicago`); absent uses the enclosing schedule's timezone, else the controller default (UTC). |
 
 #### RepositoryReplication `spec.sourceRef`
@@ -4295,7 +4295,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `cron` | string | **required** | The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter. |
-| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`). |
+| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or a compound value such as `2h30m`). |
 | `timezone` | string | — | IANA timezone the cron is evaluated in (e.g. `America/Chicago`); absent uses the enclosing schedule's timezone, else the controller default (UTC). |
 
 #### SnapshotReplication `spec.sourceRef`

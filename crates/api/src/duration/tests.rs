@@ -77,3 +77,53 @@ fn rendering_is_what_makes_a_bare_number_safe_for_kopias_cli() {
         "a rendered duration must always carry a unit for kopia: {rendered}"
     );
 }
+
+/// #892 aside: Go's `time.ParseDuration` accepts compound durations
+/// (`2h30m`), and `schedule.jitter` is documented as a Go-style duration, so
+/// `2h30m` must admit. Bare seconds stay accepted; decimals and `ms` (which
+/// Go accepts but no CRD field needs) stay refused.
+#[test]
+fn parse_go_duration_accepts_compound_durations() {
+    let ok: &[(&str, u64)] = &[
+        ("2h30m", 9000),
+        ("1h30m15s", 5415),
+        // Go accepts any unit order and repeats; so do we.
+        ("30m2h", 9000),
+        ("1h1h", 7200),
+        ("0h0m0s", 0),
+        (" 2h30m ", 9000),
+        ("150m", 9000),
+        ("3600", 3600),
+    ];
+    for (raw, secs) in ok {
+        assert_eq!(
+            parse_go_duration(raw),
+            Some(Duration::from_secs(*secs)),
+            "{raw:?} must parse to {secs}s"
+        );
+    }
+    let refused = [
+        // A trailing bare number inside a compound value has no unit.
+        "1h30",
+        // A unit with no number.
+        "h",
+        "1hm",
+        "m30",
+        // Decimals and milliseconds stay outside the grammar.
+        "1.5h",
+        "1h0.5m",
+        "500ms",
+        "1h500ms",
+        // Signs and inner whitespace in a compound value.
+        "-1h30m",
+        "1h -30m",
+        "1h 30m",
+        // Overflow on the multiply or on the sum is refused, never wrapped.
+        "9999999999999999h1s",
+        &format!("{}s1s", u64::MAX),
+        &format!("1h{}s", u64::MAX),
+    ];
+    for raw in refused {
+        assert_eq!(parse_go_duration(raw), None, "{raw:?} must be refused");
+    }
+}

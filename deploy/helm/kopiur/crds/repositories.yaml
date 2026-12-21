@@ -1985,7 +1985,9 @@ spec:
                             description: The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter.
                             type: string
                           jitter:
-                            description: Optional deterministic jitter window as a Go-style duration string (e.g. `30m`).
+                            description: |-
+                              Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or
+                              a compound value such as `2h30m`).
                             nullable: true
                             type: string
                           timezone:
@@ -2004,7 +2006,9 @@ spec:
                             description: The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter.
                             type: string
                           jitter:
-                            description: Optional deterministic jitter window as a Go-style duration string (e.g. `30m`).
+                            description: |-
+                              Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or
+                              a compound value such as `2h30m`).
                             nullable: true
                             type: string
                           timezone:
@@ -3257,7 +3261,7 @@ spec:
                 properties:
                   jitter:
                     description: |-
-                      Deterministic jitter window (Go-style duration, e.g. `10m`) applied to every
+                      Deterministic jitter window (Go-style duration, e.g. `10m` or `1h30m`) applied to every
                       consuming cron that doesn't set its own `jitter` — `SnapshotSchedule`,
                       `Maintenance` (quick and full), `SnapshotPolicy` verification (quick and
                       deep), and both replication kinds. Set once here instead of repeating it on
