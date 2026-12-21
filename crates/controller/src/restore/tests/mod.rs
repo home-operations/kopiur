@@ -24,6 +24,7 @@ mod job_rejected_pass;
 mod launch_rejection;
 mod legacy_adoption;
 mod legacy_claim_adoption;
+mod legacy_retry_delete;
 mod mirror_aggregate;
 mod no_snapshot_and_wait_anchor;
 mod outage_retry;

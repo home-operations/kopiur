@@ -27,6 +27,7 @@ use std::time::Duration as StdDuration;
 use http::{Request, Response, StatusCode};
 use kopiur_testkit::LogFormat;
 use kube::client::Body;
+mod compound_jitter;
 mod concurrency_gate;
 mod degraded_pins;
 mod failed_history;
