@@ -412,15 +412,15 @@ spec:
     podStartupDeadlineSeconds: 900 # tolerate up to 15m to start
 ```
 
-## Restore `Failed` with `MoverJobRejected` — the apiserver refused the mover Job
+## Restore `Failed` with `MoverJobRejected` or `MoverLaunchRejected` — the apiserver refused the mover Job
 
-The restore mover **Job was never created**. The apiserver rejected it as invalid (HTTP `422 Invalid`) or too large (`413`). The same spec would build the same Job on every retry, so the `Restore` fails at once with `Stalled=True`. Before 0.11.6 this retried silently and the `Restore` sat in `Resolving` for ever. The message quotes the apiserver's own reason:
+The restore mover **Job was never created**. The apiserver rejected it as invalid (HTTP `422 Invalid`) or too large (`413`). The same spec would build the same Job on every retry, so the `Restore` fails at once with `Stalled=True`. In 0.11.6 and earlier this retried silently and the `Restore` sat in `Resolving` for ever. The message quotes the apiserver's own reason:
 
 ```console
 $ kubectl get restore <name> -n <ns> \
     -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}{"\n"}{.status.conditions[?(@.type=="Ready")].message}'
 MoverJobRejected
-the restore mover could not be created and this restore will not be retried: the API server rejected Job `<ns>/<job>` …
+the restore mover could not be launched and this restore will not be retried: the API server rejected Job `<ns>/<job>` …
 ```
 
 A Warning Event with the same reason is recorded on the `Restore`. Kopiur now keeps every Job name and label it builds within Kubernetes' limits, so names are no longer the usual cause. If you see this reason:
@@ -428,6 +428,8 @@ A Warning Event with the same reason is recorded on the `Restore`. Kopiur now ke
 1. Read the apiserver's reason in the message. It names the field it refused.
 2. If it is a name or label, recreate the `Restore` with a shorter name: `kubectl kopiur restore … --name <at most 57 characters>`. Delete the failed one.
 3. If every name is short, the field comes from the `Restore`'s spec or the repository's `moverDefaults`. Fix it there and recreate the `Restore`. If nothing in your spec explains it, [report a bug](https://github.com/home-operations/kopiur/issues) and include the message.
+
+`MoverLaunchRejected` means the Job was fine but an object launched **with** it was refused: the mover's `ServiceAccount`, `Role` or `RoleBinding`, a credentials `Secret`, the work-spec `ConfigMap`, or the cache PVC. The message names the object and gives the fix for that kind. A shorter name does not help here. The usual case is an existing `RoleBinding` of the same name whose `roleRef` points elsewhere: `roleRef` cannot be changed, so delete that `RoleBinding` and recreate the `Restore`. Neither reason is retried.
 
 Any other object Kopiur builds that the apiserver rejects the same way is reported as `ChildRejected`. It shows up as a Warning Event on the object and in the operator log. It is retried only every 5 minutes, because it cannot succeed until something changes.
 

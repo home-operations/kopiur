@@ -36,7 +36,7 @@ Any valid name works, up to 253 characters. The restore mover Job is named after
 
 `kubectl kopiur restore` and the console name a `Restore` for you when you don't: `restore-<source>-<timestamp>`, kept within 57 characters. See [the CLI reference](/cli/backup-restore/#restore).
 
-If the apiserver still refuses the mover Job as invalid, the `Restore` goes to `Failed` with reason `MoverJobRejected` and `Stalled=True`, and the message quotes the apiserver's reason. It is not retried, because the same spec builds the same Job every time. See [Troubleshooting → `MoverJobRejected`](/troubleshooting/#restore-failed-with-moverjobrejected--the-apiserver-refused-the-mover-job).
+If the apiserver still refuses the mover Job as invalid, the `Restore` goes to `Failed` with reason `MoverJobRejected` and `Stalled=True`, and the message quotes the apiserver's reason. If it refuses an object launched with the Job instead (the mover's RoleBinding, a credentials Secret, the cache PVC), the reason is `MoverLaunchRejected` and the message gives the fix for that object. Neither is retried, because the same spec builds the same objects every time. See [Troubleshooting → `MoverJobRejected`](/troubleshooting/#restore-failed-with-moverjobrejected-or-moverlaunchrejected--the-apiserver-refused-the-mover-job).
 
 ## Where to restore _from_ — `source`
 

@@ -212,8 +212,9 @@ pub(super) async fn drive_direct_restore(
         // it). The same spec rebuilds the same object, so this is final:
         // `Failed` (Stalled=True) with the apiserver's reason, not a
         // silent transient retry.
-        Err(err @ Error::ChildRejected { .. }) => {
-            return mover_job_rejected(ctx, restore, api, name, phase, &err).await;
+        Err(ref err @ Error::ChildRejected { ref kind, .. }) => {
+            let rejected = RejectedLaunchObject::of_kind(kind);
+            return mover_job_rejected(ctx, restore, api, name, phase, rejected, err).await;
         }
         Err(e) => return Err(e),
     };

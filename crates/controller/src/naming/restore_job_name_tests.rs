@@ -49,3 +49,16 @@ fn the_reporters_67_char_default_name_now_fits() {
     assert!(current.len() <= JOB_NAME_MAX, "{current}");
     assert_eq!(legacy, None);
 }
+
+#[test]
+fn job_names_is_the_derivation_every_legacy_lookup_used_inline() {
+    // #887 review: pin, discovery, restore and the snapshot capture lookup all
+    // go through `job_names`; it must equal the pair they used to spell out.
+    use super::{capped_job_name, job_names, legacy_job_name};
+    for len in [1usize, 57, 58, 63, 64, 100] {
+        let full = "n".repeat(len);
+        let current = capped_job_name(&full);
+        let legacy = legacy_job_name(&full, &current);
+        assert_eq!(job_names(&full), (current, legacy), "len {len}");
+    }
+}

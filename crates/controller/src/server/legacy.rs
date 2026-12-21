@@ -36,9 +36,9 @@ pub fn owned_by_instance(meta: &ObjectMeta, owner_uid: &str) -> bool {
 
 /// Delete `name` through `api` if it exists and [`owned_by_instance`]; a
 /// foreign object of that name is left alone. Best-effort: the outcome is
-/// logged, never returned — the current objects are already applied, and a
-/// leftover is retried on the next pass.
-async fn reap_one<K>(api: &Api<K>, name: &str, owner_uid: &str)
+/// logged, and the return says only whether this object is SETTLED (gone, not
+/// ours, or just deleted) — `false` means it must be tried again.
+async fn reap_one<K>(api: &Api<K>, name: &str, owner_uid: &str) -> bool
 where
     K: kube::Resource + Clone + serde::de::DeserializeOwned + std::fmt::Debug,
 {
@@ -54,24 +54,48 @@ where
             .map(|()| true)
     };
     match reaped.await {
-        Ok(true) => tracing::info!(
-            object = %name,
-            "reaped a kopia web-UI server object left under its pre-#887 name"
-        ),
-        Ok(false) => {}
-        Err(e) => tracing::warn!(
-            object = %name, error = %e,
-            "could not reap a kopia web-UI server object left under its pre-#887 name; \
-             will retry on the next reconcile"
-        ),
+        Ok(deleted) => {
+            if deleted {
+                tracing::info!(
+                    object = %name,
+                    "reaped a kopia web-UI server object left under its pre-#887 name"
+                );
+            }
+            true
+        }
+        Err(e) => {
+            tracing::warn!(
+                object = %name, error = %e,
+                "could not reap a kopia web-UI server object left under its pre-#887 name; \
+                 will retry on the next reconcile"
+            );
+            false
+        }
     }
+}
+
+/// The `(namespace, instance, owner UID)` servers whose legacy objects this
+/// process has CONFIRMED gone. Nothing ever creates a pre-#887 name again, so
+/// once a sweep settles every object there is nothing left to look for: later
+/// reconciles skip the GETs entirely. In memory on purpose — a restart or a
+/// new leader sweeps once more (a handful of 404s) and settles again; no
+/// persistent state is needed for something that is cleanup, not correctness.
+fn confirmed_reaped()
+-> &'static std::sync::Mutex<std::collections::HashSet<(String, String, String)>> {
+    static SETTLED: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashSet<(String, String, String)>>,
+    > = std::sync::OnceLock::new();
+    SETTLED.get_or_init(Default::default)
 }
 
 /// Reap `instance`'s pre-#887 server objects in `namespace`: the Deployment,
 /// ConfigMap and (never-valid, deleted for completeness) Service, the generated
-/// password Secret and the credential mirrors. A no-op for every instance whose
-/// names did not change ([`legacy_server_names`] is `None`). Best-effort, like
-/// [`reap_one`].
+/// password Secret and the credential mirrors.
+///
+/// Costs nothing in the steady state: a no-op for every instance whose names
+/// did not change ([`legacy_server_names`] is `None`), and for one this process
+/// already swept to completion (`confirmed_reaped`). A sweep with any failed
+/// object is NOT recorded, so it is retried on the next reconcile. Best-effort.
 #[tracing::instrument(skip(client, owner_uid))]
 pub async fn reap_legacy_server_objects(
     client: &kube::Client,
@@ -82,27 +106,42 @@ pub async fn reap_legacy_server_objects(
     let Some(legacy) = legacy_server_names(instance) else {
         return;
     };
+    let key = (
+        namespace.to_string(),
+        instance.to_string(),
+        owner_uid.to_string(),
+    );
+    if confirmed_reaped()
+        .lock()
+        .is_ok_and(|settled| settled.contains(&key))
+    {
+        return;
+    }
     let object = legacy.object.as_str();
-    reap_one(
+    let secrets: Api<Secret> = Api::namespaced(client.clone(), namespace);
+    let mut settled = true;
+    settled &= reap_one(
         &Api::<Deployment>::namespaced(client.clone(), namespace),
         object,
         owner_uid,
     )
     .await;
-    reap_one(
+    settled &= reap_one(
         &Api::<Service>::namespaced(client.clone(), namespace),
         object,
         owner_uid,
     )
     .await;
-    reap_one(
+    settled &= reap_one(
         &Api::<ConfigMap>::namespaced(client.clone(), namespace),
         object,
         owner_uid,
     )
     .await;
-    let secrets: Api<Secret> = Api::namespaced(client.clone(), namespace);
     for name in std::iter::once(&legacy.generated_secret).chain(&legacy.mirrored_creds) {
-        reap_one(&secrets, name, owner_uid).await;
+        settled &= reap_one(&secrets, name, owner_uid).await;
+    }
+    if settled && let Ok(mut done) = confirmed_reaped().lock() {
+        done.insert(key);
     }
 }

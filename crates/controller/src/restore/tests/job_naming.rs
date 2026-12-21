@@ -147,9 +147,17 @@ async fn a_rejected_mover_job_marks_the_restore_failed_and_stalled() {
         kopiur_testkit::api_error(422, "Invalid", "metadata.name: Invalid value"),
     );
     let phase = restore.status.as_ref().and_then(|s| s.phase.as_ref());
-    let action = mover_job_rejected(&ctx, &restore, &api, "app", phase, &err)
-        .await
-        .expect("the rejection is recorded");
+    let action = mover_job_rejected(
+        &ctx,
+        &restore,
+        &api,
+        "app",
+        phase,
+        RejectedLaunchObject::MoverJob,
+        &err,
+    )
+    .await
+    .expect("the rejection is recorded");
     assert_eq!(action, Action::requeue(std::time::Duration::from_secs(600)));
 
     let log = log.lock().unwrap();
@@ -193,6 +201,7 @@ async fn an_already_failed_restore_is_not_rewritten_on_a_repeat_rejection() {
         &api,
         "app",
         Some(&RestorePhase::Failed),
+        RejectedLaunchObject::MoverJob,
         &err,
     )
     .await

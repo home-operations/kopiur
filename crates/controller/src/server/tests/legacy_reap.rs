@@ -10,6 +10,11 @@ type Log = Arc<Mutex<Vec<String>>>;
 /// legacy ConfigMap answers a FOREIGN one; every other GET is a 404; DELETE
 /// succeeds. Logs `METHOD path` per request.
 fn mock(log: Log, legacy: String) -> kube::Client {
+    mock_with(log, legacy, false)
+}
+
+/// [`mock`], or — with `fail` — an apiserver answering every request 500.
+fn mock_with(log: Log, legacy: String, fail: bool) -> kube::Client {
     use http::{Request, Response, StatusCode};
     use kube::client::Body;
     let svc = tower::service_fn(move |req: Request<Body>| {
@@ -26,6 +31,11 @@ fn mock(log: Log, legacy: String) -> kube::Client {
                 })
             };
             let (status, body) = match method.as_str() {
+                _ if fail => (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    serde_json::json!({ "kind": "Status", "apiVersion": "v1", "status": "Failure",
+                        "reason": "InternalError", "code": 500 }),
+                ),
                 "GET" if path.ends_with(&format!("/deployments/{legacy}")) => (
                     StatusCode::OK,
                     serde_json::json!({ "apiVersion": "apps/v1", "kind": "Deployment",
@@ -94,4 +104,65 @@ async fn an_instance_whose_names_did_not_change_costs_no_request() {
     )
     .await;
     assert!(log.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_settled_sweep_is_not_repeated_on_later_reconciles() {
+    // #887 review: the sweep must cost nothing in the steady state.
+    let instance = "j".repeat(60);
+    let legacy = format!("{instance}-kopia-ui");
+    let first: Log = Arc::default();
+    reap_legacy_server_objects(
+        &mock(first.clone(), legacy.clone()),
+        "apps-steady",
+        &instance,
+        "uid-repo",
+    )
+    .await;
+    assert!(!first.lock().unwrap().is_empty(), "the first pass sweeps");
+    let later: Log = Arc::default();
+    reap_legacy_server_objects(
+        &mock(later.clone(), legacy),
+        "apps-steady",
+        &instance,
+        "uid-repo",
+    )
+    .await;
+    assert!(
+        later.lock().unwrap().is_empty(),
+        "{:?}",
+        later.lock().unwrap()
+    );
+}
+
+#[tokio::test]
+async fn a_failed_sweep_is_retried_on_the_next_reconcile() {
+    let instance = "k".repeat(60);
+    let legacy = format!("{instance}-kopia-ui");
+    let failing: Log = Arc::default();
+    reap_legacy_server_objects(
+        &mock_with(failing.clone(), legacy.clone(), true),
+        "apps-retry",
+        &instance,
+        "uid-repo",
+    )
+    .await;
+    assert!(!failing.lock().unwrap().is_empty());
+    let retry: Log = Arc::default();
+    reap_legacy_server_objects(
+        &mock(retry.clone(), legacy),
+        "apps-retry",
+        &instance,
+        "uid-repo",
+    )
+    .await;
+    assert!(
+        retry
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("DELETE")),
+        "a sweep that failed is not memoized: {:?}",
+        retry.lock().unwrap()
+    );
 }

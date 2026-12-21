@@ -334,6 +334,7 @@ pub(in crate::restore) fn direct_retry_eligibility(
         c.type_ == crate::consts::READY_CONDITION
             && (c.reason == crate::consts::MOVER_POD_WEDGED_REASON
                 || c.reason == crate::consts::MOVER_JOB_REJECTED_REASON
+                || c.reason == crate::consts::MOVER_LAUNCH_REJECTED_REASON
                 || c.reason == crate::consts::REPOSITORY_RETRIES_EXHAUSTED_REASON)
     });
     if final_reason {

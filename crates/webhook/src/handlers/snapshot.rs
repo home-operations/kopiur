@@ -80,12 +80,8 @@ pub(super) async fn handle_snapshot(
     // warning above), because `with_warnings` REPLACES the list rather than appending —
     // building a fresh Vec here would silently drop that warning.
     let mut warnings: Vec<String> = resp.warnings.clone().unwrap_or_default();
-    // #547: the backup Job takes this Snapshot's name.
-    if req.operation == Operation::Create
-        && let Some(name) = obj.metadata.name.as_deref()
-    {
-        warnings.extend(api::validate::job_name_length_warning("Snapshot", name));
-    }
+    // No Job-name-length warning (#887): the controller caps every backup
+    // Job name at 57 (`capped_job_name`), whatever the Snapshot is called.
     if req.operation == Operation::Create
         && let Some(client) = client
         && let Some(policy_ref) = spec.policy_ref.as_ref()
