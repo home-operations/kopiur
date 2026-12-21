@@ -33,7 +33,6 @@ use super::trigger_gate::trigger_prune_hold;
 use super::trigger_mint::run_trigger_pass;
 use super::verify_fold::{fold_multi_verification, record_verified_gauge};
 use super::verify_schedule::{VerifySteps, run_verify_steps, verify_members_logged};
-use crate::consts::CONFIG_LABEL;
 use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::io;
@@ -204,7 +203,8 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
     // running (e.g. the repository left `Ready`, exactly when the streak matters
     // most), and a deleted policy's series vanish instead of lingering (#172/#175).
     let backup_api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), &pass.namespace);
-    let backups = io::snapshot_children(ctx, &pass.namespace, CONFIG_LABEL, &pass.name).await?;
+    let backups =
+        io::snapshot_children(ctx, &pass.namespace, io::ChildOwner::Policy(&pass.name)).await?;
 
     // §2 dependent gating, refined to the READY SUBSET (#368 M10): partition
     // the targets by repository readiness. The ready subset keeps processing

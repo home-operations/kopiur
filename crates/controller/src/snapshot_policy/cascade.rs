@@ -267,7 +267,10 @@ async fn handle_policy_deletion(
 
     let backup_api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), namespace);
     let lp = ListParams::default().labels(&policy_children_selector(name));
-    let children = backup_api.list(&lp).await?.items;
+    let mut children = backup_api.list(&lp).await?.items;
+    // The label alone is not proof of ownership (#887: a hashed label value
+    // can equal another policy's literal name). This list is DELETED from.
+    children.retain(|child| io::ChildOwner::Policy(name).owns(child));
     let mode =
         kopiur_api::snapshot_policy::effective_on_policy_delete(config.spec.deletion.as_ref());
     let plan = plan_policy_cascade(&children, mode);

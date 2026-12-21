@@ -194,3 +194,44 @@ fn capped_name_is_the_wide_hash_scheme_at_63() {
         assert_eq!(capped_name(&s), capped_with_wide_hash(&s, 63, &['-']));
     }
 }
+
+/// Every value `label_value` had to hash has the hashed shape (so a reader
+/// that searches only on that shape never misses one), and an ordinary name
+/// does not (so it never searches for nothing).
+#[test]
+fn the_hashed_label_shape_covers_every_hashed_value_and_no_ordinary_name() {
+    for long in [
+        "p".repeat(64),
+        "p".repeat(100),
+        "p".repeat(253),
+        // The 46-character head ends in dashes, which the cap trims: the
+        // value is then shorter than 63 and must still be recognized.
+        format!("{}{}", "a".repeat(40), "-".repeat(40)),
+    ] {
+        let value = label_value(&long);
+        assert!(value.len() <= 63, "{value}");
+        assert!(has_hashed_label_shape(&value), "{value}");
+    }
+    for plain in [
+        "",
+        "nas",
+        "postgres-daily",
+        // 16 hex with nothing before the dash is not a head plus a hash.
+        "-0123456789abcdef",
+        "0123456789abcdef",
+        // Not hex, upper-case hex, and one digit short.
+        "policy-0123456789abcdeg",
+        "policy-0123456789ABCDEF",
+        "policy-0123456789abcde",
+    ] {
+        assert!(!has_hashed_label_shape(plain), "{plain:?}");
+    }
+    // A name may happen to have the shape; the predicate cannot tell, which is
+    // why a reader tries the value as a name first.
+    assert!(has_hashed_label_shape("policy-0123456789abcdef"));
+    // Over the label limit: no label value at all.
+    assert!(!has_hashed_label_shape(&format!(
+        "{}-0123456789abcdef",
+        "p".repeat(60)
+    )));
+}

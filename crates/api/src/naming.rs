@@ -153,6 +153,29 @@ pub fn label_value(name: &str) -> String {
     capped_name(name)
 }
 
+/// Whether `value` has the SHAPE [`label_value`] gives a name it had to hash:
+/// it ends in `-` plus the 16 lowercase hex digits of a [`wide_hash`], with a
+/// non-empty head before it.
+///
+/// `false` means `value` is certainly a name verbatim (no name over 63
+/// characters produces it). `true` means it MAY be a hash: a CR can also be
+/// named in exactly this shape, so a caller that gets `true` must still try
+/// the value as a name first. What this buys a reader is the negative: an
+/// ordinary label value never needs a search for the long name behind it.
+pub fn has_hashed_label_shape(value: &str) -> bool {
+    const HASH: usize = 16;
+    let Some(split) = value.len().checked_sub(HASH + 1) else {
+        return false;
+    };
+    split > 0
+        && value.len() <= 63
+        && value.is_char_boundary(split)
+        && value.as_bytes()[split] == b'-'
+        && value[split + 1..]
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 /// The equality selector `{key}={label_value(name)}`: what every reader that
 /// selects an owner's children by a name label must send, so it matches the
 /// value the writers stamped (see [`label_value`]). Byte-identical to the raw

@@ -35,7 +35,7 @@ pub(super) async fn schedule_children(
     namespace: &str,
     schedule: &str,
 ) -> Result<Vec<Snapshot>> {
-    io::snapshot_children(ctx, namespace, crate::consts::SCHEDULE_LABEL, schedule).await
+    io::snapshot_children(ctx, namespace, io::ChildOwner::Schedule(schedule)).await
 }
 
 /// A Snapshot's terminal time — the one ordering key for Failed-history pruning,

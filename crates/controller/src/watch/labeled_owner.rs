@@ -13,12 +13,22 @@ use kube::runtime::reflector::{ObjectRef, Store};
 use kopiur_api::{ClusterRepository, SnapshotPolicy};
 
 /// The owner in `namespace` whose [`kopiur_api::naming::label_value`] is
-/// `value`. A CR NAMED `value` wins (the value of every name that fits is the
-/// name, so that is the common case and costs one map lookup); otherwise the
-/// store is scanned for the long name that hashes to it. When nothing matches —
-/// a cold store, or the owner is gone — `value` itself is returned: correct for
-/// every name that fits, and a harmless no-op enqueue otherwise.
-fn labeled_owner<K>(store: &Store<K>, namespace: Option<&str>, value: &str) -> ObjectRef<K>
+/// `value`, or `None` when the value cannot be resolved to one.
+///
+/// 1. A CR NAMED `value` wins: the value of every name that fits is the name,
+///    so this is the common case and costs one map lookup.
+/// 2. A value WITHOUT the hashed shape
+///    ([`kopiur_api::naming::has_hashed_label_shape`]) is a name verbatim and
+///    nothing else. It is returned even when the store does not hold it yet (a
+///    cold store): the enqueue is right, and at worst a no-op for an owner
+///    that is gone. The store is never scanned for it.
+/// 3. A value WITH the hashed shape that is no CR's name is looked up as a
+///    hash: the store is scanned for the long name it stands for. If nothing
+///    matches (a cold store, or the owner is gone) the answer is `None`: the
+///    hash is not a name, so enqueueing it would only start a reconcile of an
+///    object that cannot exist. The periodic requeue covers the cold-store
+///    case.
+fn labeled_owner<K>(store: &Store<K>, namespace: Option<&str>, value: &str) -> Option<ObjectRef<K>>
 where
     K: kube::Resource<DynamicType = ()> + Clone + 'static,
 {
@@ -26,18 +36,26 @@ where
         Some(ns) => ObjectRef::<K>::new(value).within(ns),
         None => ObjectRef::<K>::new(value),
     };
-    if store.get(&direct).is_some() {
-        return direct;
+    if store.get(&direct).is_some() || !kopiur_api::naming::has_hashed_label_shape(value) {
+        return Some(direct);
     }
-    store
+    let resolved = store
         .state()
         .iter()
         .find(|o| {
             o.meta().namespace.as_deref() == namespace
                 && kopiur_api::naming::label_value(&o.name_any()) == value
         })
-        .map(|o| ObjectRef::from_obj(o.as_ref()))
-        .unwrap_or(direct)
+        .map(|o| ObjectRef::from_obj(o.as_ref()));
+    if resolved.is_none() {
+        tracing::debug!(
+            kind = %K::kind(&()),
+            namespace = namespace.unwrap_or(""),
+            %value,
+            "a hashed owner label matches no known owner; not enqueueing it as a name"
+        );
+    }
+    resolved
 }
 
 /// The `SnapshotPolicy` (in the Snapshot's namespace) a config-label value
@@ -46,7 +64,7 @@ pub(super) fn policy_for_config_label(
     store: &Store<SnapshotPolicy>,
     namespace: &str,
     value: &str,
-) -> ObjectRef<SnapshotPolicy> {
+) -> Option<ObjectRef<SnapshotPolicy>> {
     labeled_owner(store, Some(namespace), value)
 }
 
@@ -62,5 +80,5 @@ pub fn server_child_to_cluster_repository(
 ) -> Option<ObjectRef<ClusterRepository>> {
     labels
         .get(crate::consts::CLUSTER_REPOSITORY_LABEL)
-        .map(|value| labeled_owner(store, None, value))
+        .and_then(|value| labeled_owner(store, None, value))
 }

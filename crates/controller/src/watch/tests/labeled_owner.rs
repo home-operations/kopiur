@@ -53,3 +53,33 @@ fn a_server_child_of_a_long_cluster_repository_maps_back_to_it() {
     // No back-reference label → nothing.
     assert!(server_child_to_cluster_repository(&reader, &server_child(&[])).is_none());
 }
+
+/// A hashed label that matches no owner (a cold store, or the owner is gone)
+/// is NOT enqueued: the hash is not the name of any object. Before, it came
+/// back as an `ObjectRef` named by the hash and started a reconcile of a CR
+/// that cannot exist.
+#[test]
+fn an_unresolvable_hashed_label_is_not_enqueued_as_a_name() {
+    let hashed = kopiur_api::naming::label_value(&"c".repeat(100));
+    let labels = server_child(&[(crate::consts::CLUSTER_REPOSITORY_LABEL, &hashed)]);
+    let (cold, _w) = store::<ClusterRepository>();
+    assert_eq!(server_child_to_cluster_repository(&cold, &labels), None);
+
+    let (reader, mut writer) = store::<ClusterRepository>();
+    writer.apply_watcher_event(&Event::Apply(cluster_repo("nas", "uid-nas")));
+    assert_eq!(server_child_to_cluster_repository(&reader, &labels), None);
+}
+
+/// A CR may itself be named in the hashed shape (63 characters ending in
+/// `-<16 hex>`). Its label value is its name verbatim, and it maps to itself.
+#[test]
+fn a_cr_named_in_the_hashed_shape_maps_to_itself() {
+    let name = kopiur_api::naming::label_value(&"c".repeat(100));
+    let (reader, mut writer) = store::<ClusterRepository>();
+    writer.apply_watcher_event(&Event::Apply(cluster_repo(&name, "uid")));
+    let labels = server_child(&[(crate::consts::CLUSTER_REPOSITORY_LABEL, &name)]);
+    assert_eq!(
+        server_child_to_cluster_repository(&reader, &labels).map(|r| r.name),
+        Some(name)
+    );
+}

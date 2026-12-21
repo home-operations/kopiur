@@ -37,9 +37,7 @@ pub fn snapshot_meta_to_policy(
         snapshot.labels().get(crate::consts::CONFIG_LABEL),
         snapshot.namespace(),
     ) {
-        (Some(value), Some(ns)) => Some(super::labeled_owner::policy_for_config_label(
-            store, &ns, value,
-        )),
+        (Some(value), Some(ns)) => super::labeled_owner::policy_for_config_label(store, &ns, value),
         (None, _) | (_, None) => None,
     }
 }

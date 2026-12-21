@@ -42,7 +42,7 @@ mod snapshots;
 mod tenancy;
 pub(crate) use kernel::fetch_cached;
 pub use kernel::read_from_store;
-pub(crate) use snapshots::{confirm_row_live, namespace_snapshots, snapshot_children};
+pub(crate) use snapshots::{ChildOwner, confirm_row_live, namespace_snapshots, snapshot_children};
 pub use snapshots::{live_row_actionable, snapshot_matches};
 pub use tenancy::{consumer_tenancy_refusal, ensure_consumer_tenancy};
 
