@@ -1,8 +1,10 @@
-//! [`ProjectionBlock`]: why a credential Secret is not projected into a
-//! browse session's namespace.
+//! [`ProjectionBlock`]: why a credential Secret an opted-in snapshot asked the
+//! operator to copy into a browse session's namespace is not copied.
 
 /// Why the operator will not copy a credential Secret into a browse session's
-/// namespace: the gates a backup's projection passes, read for the session.
+/// namespace when the snapshot's run opted into projection (one that did not is
+/// self-managed instead, never refused): the owner's allow, the gate a backup's
+/// projection also passes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectionBlock {
     /// Only a `ClusterRepository`'s Secrets are ever projected; a namespaced
@@ -13,38 +15,25 @@ pub enum ProjectionBlock {
         /// The `ClusterRepository`'s name.
         repository: String,
     },
-    /// The run that took this `Snapshot` did not opt into projection, so the
-    /// session may not either: browsing never widens what the backup was allowed.
-    ConsumerNotOptedIn {
-        /// The `Snapshot`'s name.
-        snapshot: String,
-    },
-    /// The `ClusterRepository` sets `execution.mode: Central`: its session
-    /// runs in the operator namespace, and its Secrets are never copied.
-    CentralExecution {
-        /// The `ClusterRepository`'s name.
-        repository: String,
-    },
 }
 
 impl ProjectionBlock {
-    /// The change that would let the operator copy it.
-    pub fn fix(&self) -> String {
+    /// The changes that would let the session load `secret` in
+    /// `session_namespace`.
+    pub fn fix(&self, secret: &str, session_namespace: &str) -> String {
         match self {
             ProjectionBlock::NotAClusterRepository => {
                 "keep the Repository and its Secret in the snapshot's namespace".to_string()
             }
+            // Both ways out: let the operator copy it, or stop asking for a copy
+            // and place the Secret yourself. A self-placed Secret alone does not
+            // do it, since the run asked for the copy; a backup of it is refused
+            // the same way.
             ProjectionBlock::OwnerNotAllowed { repository } => format!(
-                "set spec.credentialProjection.allowed: true on ClusterRepository {repository}"
-            ),
-            ProjectionBlock::ConsumerNotOptedIn { .. } => {
-                "set spec.credentialProjection.enabled: true on the SnapshotPolicy, and \
-                 browse a snapshot it takes after that"
-                    .to_string()
-            }
-            ProjectionBlock::CentralExecution { repository } => format!(
-                "move the Secret into the operator namespace and point ClusterRepository \
-                 {repository} at it there"
+                "set spec.credentialProjection.allowed: true on ClusterRepository {repository}, \
+                 or turn spec.credentialProjection.enabled off on the SnapshotPolicy, create \
+                 Secret {secret:?} in namespace {session_namespace} yourself, and browse a \
+                 snapshot it takes after that"
             ),
         }
     }
@@ -58,18 +47,8 @@ impl std::fmt::Display for ProjectionBlock {
             }
             ProjectionBlock::OwnerNotAllowed { repository } => write!(
                 f,
-                "ClusterRepository {repository} does not allow its Secrets to be copied \
-                 into other namespaces"
-            ),
-            ProjectionBlock::ConsumerNotOptedIn { snapshot } => write!(
-                f,
-                "Snapshot {snapshot} was taken without credentialProjection, so its \
-                 credentials are not copied for a session either"
-            ),
-            ProjectionBlock::CentralExecution { repository } => write!(
-                f,
-                "ClusterRepository {repository} sets execution.mode: Central, so its \
-                 credentials stay in the operator namespace and are never copied"
+                "The snapshot's run opted into credentialProjection, but ClusterRepository \
+                 {repository} does not allow its Secrets to be copied into other namespaces"
             ),
         }
     }

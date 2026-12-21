@@ -324,22 +324,17 @@ fn ui_fix(error: &OpsError) -> Option<&'static str> {
             "set `kind` in the request body to `RepositoryReplication` or `SnapshotReplication`",
         ),
         // The CLI text ends "or use --local", which a browser has no way to do.
-        // The console names the setting that lets the operator copy the Secret.
+        // The console names the settings that let the session load the Secret.
         OpsError::CredsOutsideSessionNamespace { blocked_by, .. } => Some(match blocked_by {
             ProjectionBlock::OwnerNotAllowed { .. } => {
                 "set `spec.credentialProjection.allowed: true` on the ClusterRepository, so the \
-                 operator copies its credentials for the session as it does for backups"
-            }
-            ProjectionBlock::ConsumerNotOptedIn { .. } => {
-                "set `spec.credentialProjection.enabled: true` on the SnapshotPolicy; snapshots \
-                 it takes after that can be browsed"
+                 operator copies its credentials for the session as it does for backups; or \
+                 turn `spec.credentialProjection.enabled` off on the SnapshotPolicy, create the \
+                 credential Secret in the snapshot's namespace yourself, and browse a snapshot \
+                 it takes after that"
             }
             ProjectionBlock::NotAClusterRepository => {
                 "keep the Repository and its credential Secret in the snapshot's namespace"
-            }
-            ProjectionBlock::CentralExecution { .. } => {
-                "move the credential Secret into the operator namespace and point the \
-                 ClusterRepository at it there"
             }
         }),
 

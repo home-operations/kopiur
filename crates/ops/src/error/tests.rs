@@ -229,6 +229,15 @@ fn cross_namespace_creds_offer_three_outs() {
         msg.contains("set spec.credentialProjection.allowed: true on ClusterRepository shared"),
         "{msg}"
     );
+    // The other way out: stop asking for the copy and place the Secret.
+    assert!(
+        msg.contains("turn spec.credentialProjection.enabled off on the SnapshotPolicy"),
+        "{msg}"
+    );
+    assert!(
+        msg.contains("create Secret \"s3-creds\" in namespace media yourself"),
+        "{msg}"
+    );
     assert!(msg.contains("namespace backups"), "{msg}");
     assert!(
         msg.contains("cannot load a Secret from another namespace"),

@@ -1,0 +1,49 @@
+//! [`MissingSessionSecret`]: which kind of credential Secret a browse session
+//! pod is stuck waiting for, so the error names the one fix that applies.
+
+/// The kind of credential Secret a session pod cannot start without. A session
+/// reads no Secrets itself (the console's ServiceAccount holds no `secrets`
+/// verbs, by design), so a missing one is only learnt from the stuck pod.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MissingSessionSecret {
+    /// The operator's copy (`{job}-creds-N`) of a Secret from another
+    /// namespace: the operator writes it when the session starts.
+    OperatorCopy,
+    /// The repository references this Secret in the session's own namespace.
+    InNamespace,
+    /// The repository keeps this Secret elsewhere and nothing copies it, so the
+    /// user is expected to have placed a same-named one in the session's
+    /// namespace, as for backups of it.
+    SelfManaged {
+        /// Where the repository's original lives, when its reference pins one.
+        source_namespace: Option<String>,
+    },
+}
+
+impl MissingSessionSecret {
+    /// The fix for a session in `namespace` stuck on `secret`.
+    pub fn fix(&self, secret: &str, namespace: &str) -> String {
+        match self {
+            MissingSessionSecret::OperatorCopy => {
+                "the operator copies it in when a session starts; check that the chart \
+                 enables features.credentialProjection.enabled and that the operator is \
+                 running, then retry"
+                    .to_string()
+            }
+            MissingSessionSecret::InNamespace => format!("create it in {namespace}, then retry"),
+            MissingSessionSecret::SelfManaged { source_namespace } => {
+                let keys = match source_namespace {
+                    Some(src) => format!("the same keys as the one in namespace {src}"),
+                    None => "the repository credentials".to_string(),
+                };
+                format!(
+                    "create Secret {secret:?} in namespace {namespace} with {keys} (backups in \
+                     {namespace} load that Secret too), or set \
+                     spec.credentialProjection.allowed: true on the ClusterRepository and \
+                     spec.credentialProjection.enabled: true on the SnapshotPolicy so the \
+                     operator copies it, and browse a snapshot taken after that; then retry"
+                )
+            }
+        }
+    }
+}

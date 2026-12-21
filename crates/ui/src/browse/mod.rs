@@ -27,10 +27,11 @@
 //! No handler here reads a `Secret`. The session Job names credential Secrets for
 //! the kubelet to mount (`kopiur_ops::browse::resolve::session_creds` only
 //! produces names); the backend CA bundle is a `ConfigMap`. When a
-//! `ClusterRepository` keeps its Secret in another namespace, the Job names a
-//! copy that the operator writes beside it, under the same gates a backup's
-//! projection passes; neither the console nor the person browsing reads or
-//! writes it.
+//! `ClusterRepository` keeps its Secret in another namespace, the Job names
+//! what a backup's mover would load: the same-named Secret the user placed in
+//! the session's namespace (self-managed), or, when the snapshot's run opted
+//! into projection and the repository allows it, a copy the operator writes
+//! beside it. Neither the console nor the person browsing reads or writes it.
 
 use std::time::Duration;
 

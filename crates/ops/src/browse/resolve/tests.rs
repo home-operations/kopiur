@@ -93,9 +93,10 @@ fn target(repo: RepoHandle, projection: SessionProjection) -> BrowseTarget {
 const JOB: &str = "kopiur-browse-nas-0123abcd";
 
 /// A Central ClusterRepository's session runs in the operator namespace,
-/// where its Secrets are: they load directly, and one that is anywhere
-/// else is refused, never copied. Copying it is exactly what
-/// `execution.mode: Central` promises not to do.
+/// where its Secrets are: they load directly. One that is anywhere else is
+/// never copied (`execution.mode: Central` promises that), so, as for that
+/// repository's central backup mover, it is self-managed: the session loads
+/// the same-named Secret someone placed in the operator namespace.
 #[test]
 fn a_central_repositorys_session_never_asks_for_a_copied_secret() {
     let central = |secret_ns: &str| {
@@ -120,17 +121,14 @@ fn a_central_repositorys_session_never_asks_for_a_copied_secret() {
     );
     // The Secret is in the Snapshot's namespace, or anywhere else.
     for elsewhere in ["media", "secrets"] {
-        match session_creds(&central(elsewhere), JOB) {
-            Err(OpsError::CredsOutsideSessionNamespace {
-                session_namespace,
-                blocked_by: ProjectionBlock::CentralExecution { repository },
-                ..
-            }) => {
-                assert_eq!(session_namespace, "kopiur-system");
-                assert_eq!(repository, "nas");
-            }
-            other => panic!("expected a CentralExecution refusal, got {other:?}"),
-        }
+        assert_eq!(
+            session_creds(&central(elsewhere), JOB).unwrap(),
+            vec![SessionCreds::SelfManaged {
+                name: "creds".into(),
+                source_namespace: Some(elsewhere.into()),
+            }],
+            "a Central session never asks for a copy"
+        );
     }
 
     // Every other repository's session runs beside the Snapshot.
@@ -144,6 +142,50 @@ fn a_central_repositorys_session_never_asks_for_a_copied_secret() {
     namespaced.execution = kopiur_api::ExecutionMode::Central;
     assert!(!central_session(&namespaced));
 }
+
+/// #893: a ClusterRepository keeps its Secret in `kopiur`, projection is off,
+/// and the user copied the Secret into `media` by hand. Backups of `media`
+/// use that copy; a browse session of a snapshot in `media` must too, not
+/// refuse it for want of projection.
+#[test]
+fn a_cluster_repository_secret_elsewhere_is_self_managed_when_projection_is_off() {
+    for projection in [
+        SessionProjection::default(),
+        SessionProjection {
+            allowed: true,
+            opted_in: false,
+        },
+    ] {
+        let t = target(
+            repo_handle(RepositoryKind::ClusterRepository, None, Some("kopiur")),
+            projection,
+        );
+        assert_eq!(
+            session_creds(&t, JOB).unwrap(),
+            vec![SessionCreds::SelfManaged {
+                name: "creds".into(),
+                source_namespace: Some("kopiur".into()),
+            }],
+            "{projection:?}"
+        );
+    }
+}
+
+#[test]
+fn a_self_managed_session_asks_for_no_projection() {
+    let t = target(
+        repo_handle(RepositoryKind::ClusterRepository, None, Some("kopiur")),
+        SessionProjection::default(),
+    );
+    let creds = session_creds(&t, JOB).unwrap();
+    assert_eq!(creds[0].env_from_name(), "creds", "the user's own Secret");
+    assert_eq!(
+        crate::browse::session::session_projection_metadata(&creds, "db-1"),
+        crate::browse::session::SessionProjectionMetadata::default(),
+        "the operator is not asked to copy anything"
+    );
+}
+
 const BOTH: SessionProjection = SessionProjection {
     allowed: true,
     opted_in: true,
@@ -163,9 +205,10 @@ fn same_namespace_secret_loads_directly() {
 
 #[test]
 fn a_namespaced_repository_elsewhere_is_refused_without_offering_projection() {
-    // Repository in `backups`, session (snapshot) in `media`: the secret
-    // falls back to the repository's namespace, which the session pod
-    // cannot envFrom, and only a ClusterRepository may project.
+    // Repository in `backups`, session (snapshot) in `media`, and the run
+    // opted into projection: the secret falls back to the repository's
+    // namespace, which the session pod cannot envFrom, and only a
+    // ClusterRepository may project.
     let t = target(
         repo_handle(RepositoryKind::Repository, Some("backups"), None),
         BOTH,
@@ -181,6 +224,19 @@ fn a_namespaced_repository_elsewhere_is_refused_without_offering_projection() {
     let msg = err.to_string();
     assert!(msg.contains("namespace backups"), "{msg}");
     assert!(msg.contains("--local"), "{msg}");
+
+    // Without the opt-in it is self-managed, as that run's backup was.
+    let t = target(
+        repo_handle(RepositoryKind::Repository, Some("backups"), None),
+        SessionProjection::default(),
+    );
+    assert_eq!(
+        session_creds(&t, JOB).unwrap(),
+        vec![SessionCreds::SelfManaged {
+            name: "creds".into(),
+            source_namespace: Some("backups".into()),
+        }]
+    );
 }
 
 #[test]
@@ -199,12 +255,14 @@ fn a_cluster_repository_secret_elsewhere_is_projected_when_both_gates_hold() {
     );
 }
 
+/// The run opted in, so it asked for the operator's copy, and the owner does
+/// not allow one: refused, never quietly downgraded to a self-managed Secret
+/// (the backup of that run was refused too). The message names both ways out.
 #[test]
-fn each_closed_gate_is_named_in_the_refusal() {
-    let repo = || repo_handle(RepositoryKind::ClusterRepository, None, Some("kopiur"));
+fn an_opted_in_snapshot_the_owner_does_not_allow_is_refused_naming_both_remedies() {
     let owner_closed = session_creds(
         &target(
-            repo(),
+            repo_handle(RepositoryKind::ClusterRepository, None, Some("kopiur")),
             SessionProjection {
                 allowed: false,
                 opted_in: true,
@@ -220,36 +278,12 @@ fn each_closed_gate_is_named_in_the_refusal() {
             ..
         } if repository == "nas"
     ));
+    let msg = owner_closed.to_string();
+    assert!(msg.contains("spec.credentialProjection.allowed"), "{msg}");
+    assert!(msg.contains("spec.credentialProjection.enabled"), "{msg}");
     assert!(
-        owner_closed
-            .to_string()
-            .contains("spec.credentialProjection.allowed"),
-        "{owner_closed}"
-    );
-
-    let consumer_closed = session_creds(
-        &target(
-            repo(),
-            SessionProjection {
-                allowed: true,
-                opted_in: false,
-            },
-        ),
-        JOB,
-    )
-    .unwrap_err();
-    assert!(matches!(
-        &consumer_closed,
-        OpsError::CredsOutsideSessionNamespace {
-            blocked_by: ProjectionBlock::ConsumerNotOptedIn { snapshot },
-            ..
-        } if snapshot == "db-1"
-    ));
-    assert!(
-        consumer_closed
-            .to_string()
-            .contains("spec.credentialProjection.enabled"),
-        "{consumer_closed}"
+        msg.contains("create Secret \"creds\" in namespace media"),
+        "{msg}"
     );
 }
 
@@ -263,13 +297,26 @@ fn a_cluster_repository_secret_pinned_to_the_session_namespace_loads_directly() 
         session_creds(&t, JOB).unwrap(),
         vec![SessionCreds::Direct("creds".into())]
     );
-    // No namespace at all on a cluster repo ref: names the CRD field.
+    // No namespace at all on a cluster repo ref, and a copy asked for:
+    // nothing to copy from, so it names the CRD field.
     let t = target(
         repo_handle(RepositoryKind::ClusterRepository, None, None),
         BOTH,
     );
     let msg = session_creds(&t, JOB).unwrap_err().to_string();
     assert!(msg.contains("secretRef.namespace"), "{msg}");
+    // No copy asked for: the same-named Secret here, as for a backup.
+    let t = target(
+        repo_handle(RepositoryKind::ClusterRepository, None, None),
+        SessionProjection::default(),
+    );
+    assert_eq!(
+        session_creds(&t, JOB).unwrap(),
+        vec![SessionCreds::SelfManaged {
+            name: "creds".into(),
+            source_namespace: None,
+        }]
+    );
 }
 
 #[test]

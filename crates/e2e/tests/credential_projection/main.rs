@@ -46,6 +46,13 @@
 //!    retry through. With the repository's `allowed` turned off, a new session is
 //!    refused, naming that setting.
 //!
+//! 9. **Projection off: a browse session uses the user's own Secret (#893).** A
+//!    `ClusterRepository` that does NOT allow projection, a policy that does not opt
+//!    in, and the same-named Secret placed in the workload namespace by hand (the
+//!    `kopiur-e2e-xns` fixture's own copy): the backup there succeeds on it, and so
+//!    must browsing it, with no `-creds-N` copy and no projection label on the
+//!    session Job. Before #893 the session was refused for want of projection.
+//!
 //! Scenario 7 is the ordering the others structurally cannot catch: every one of them
 //! deletes the Snapshot before the policy, keeping the recipe alive exactly as long as
 //! the delete path happens to need it. That is not a property of the operator — it is a
@@ -73,10 +80,11 @@ use kopiur_e2e::cli::run_cli;
 use kopiur_e2e::common::{
     cr, retain, snapshot_json_unlabelled, snapshot_policy_json, status_json, wait_phase,
 };
-use kopiur_e2e::consts::{PROJECTION_NS, SECRET_S3_CREDS};
+use kopiur_e2e::consts::{PROJECTION_NS, SECRET_S3_CREDS, WORKLOAD_NS};
 use kopiur_e2e::{E2E_NAMESPACE, Need, World, default_timeout, poll_interval, wait_until};
 
 mod backup;
+mod browse_self_managed;
 mod browse_session;
 mod maintenance;
 mod restore;

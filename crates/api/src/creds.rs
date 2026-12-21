@@ -6,6 +6,10 @@
 use crate::backend::{Backend, WorkloadIdentity};
 use crate::common::Encryption;
 
+mod placement;
+
+pub use placement::*;
+
 /// The backend credentials Secret name for an object-store backend, if any.
 ///
 /// Exhaustive over [`Backend`] (ADR §5.5): a new backend cannot compile until its

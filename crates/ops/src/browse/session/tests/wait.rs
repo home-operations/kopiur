@@ -3,6 +3,11 @@
 
 use super::*;
 
+use crate::error::MissingSessionSecret;
+
+const COPY: MissingSessionSecret = MissingSessionSecret::OperatorCopy;
+const OWN: MissingSessionSecret = MissingSessionSecret::InNamespace;
+
 fn waiting_pod(reason: &str, message: &str) -> Pod {
     serde_json::from_value(serde_json::json!({
         "metadata": { "name": "kopiur-browse-nas-0123abcd-x7k2p" },
@@ -51,13 +56,14 @@ fn a_missing_copy_waits_out_the_operators_retry_unless_it_refused() {
     let copy = format!("{job}-creds-0");
     let long = Duration::from_secs(120);
     assert!(
-        stuck_verdict(job, "vaultwarden", &copy, None, true, long).is_none(),
+        stuck_verdict(job, "vaultwarden", &copy, &COPY, None, true, long).is_none(),
         "a copy not written yet may be a retry away: keep waiting"
     );
     let refused = stuck_verdict(
         job,
         "vaultwarden",
         &copy,
+        &COPY,
         Some("namespace vaultwarden is not in allowedNamespaces. Fix: add it there"),
         true,
         Duration::from_secs(2),
@@ -105,11 +111,42 @@ fn a_reused_session_trusts_a_refusal_only_once_the_operator_could_recheck_it() {
     let copy = format!("{job}-creds-0");
     let refusal = Some("not allowed. Fix: allow it");
     // A session this call created: any refusal on it is about it.
-    assert!(stuck_verdict(job, "ns", &copy, refusal, true, Duration::from_secs(1)).is_some());
-    // A reused one may carry a refusal from before the gate was fixed.
-    assert!(stuck_verdict(job, "ns", &copy, refusal, false, Duration::from_secs(1)).is_none());
     assert!(
-        stuck_verdict(job, "ns", &copy, refusal, false, Duration::from_secs(25)).is_some(),
+        stuck_verdict(
+            job,
+            "ns",
+            &copy,
+            &COPY,
+            refusal,
+            true,
+            Duration::from_secs(1)
+        )
+        .is_some()
+    );
+    // A reused one may carry a refusal from before the gate was fixed.
+    assert!(
+        stuck_verdict(
+            job,
+            "ns",
+            &copy,
+            &COPY,
+            refusal,
+            false,
+            Duration::from_secs(1)
+        )
+        .is_none()
+    );
+    assert!(
+        stuck_verdict(
+            job,
+            "ns",
+            &copy,
+            &COPY,
+            refusal,
+            false,
+            Duration::from_secs(25)
+        )
+        .is_some(),
         "past the operator's re-check, a refusal still there is current"
     );
 }
@@ -117,24 +154,130 @@ fn a_reused_session_trusts_a_refusal_only_once_the_operator_could_recheck_it() {
 #[test]
 fn a_missing_secret_of_the_namespace_itself_ends_the_wait_after_the_grace() {
     let job = "kopiur-browse-nas-0123abcd";
-    assert!(stuck_verdict(job, "media", "creds", None, true, Duration::from_secs(5)).is_none());
-    assert!(matches!(
-        stuck_verdict(job, "media", "creds", None, true, Duration::from_secs(31)),
-        Some(OpsError::SessionCredsMissing {
-            projected: false,
-            ..
-        })
-    ));
+    let self_managed = MissingSessionSecret::SelfManaged {
+        source_namespace: Some("kopiur".into()),
+    };
+    for missing in [OWN, self_managed] {
+        assert!(
+            stuck_verdict(
+                job,
+                "media",
+                "creds",
+                &missing,
+                None,
+                true,
+                Duration::from_secs(5)
+            )
+            .is_none()
+        );
+        // A refusal on the Job is about a copy, never about a Secret a person
+        // creates: the grace still decides.
+        assert!(
+            stuck_verdict(
+                job,
+                "media",
+                "creds",
+                &missing,
+                Some("refused. Fix: x"),
+                true,
+                Duration::from_secs(5)
+            )
+            .is_none()
+        );
+        assert!(matches!(
+            stuck_verdict(job, "media", "creds", &missing, None, true, Duration::from_secs(31)),
+            Some(OpsError::SessionCredsMissing { missing: m, .. }) if m == missing
+        ));
+    }
+}
+
+#[test]
+fn a_missing_secret_is_classified_from_the_name_and_the_plan() {
+    let job = "kopiur-browse-nas-0123abcd";
+    let plan = [
+        SessionCreds::Direct("local".into()),
+        SessionCreds::SelfManaged {
+            name: "creds".into(),
+            source_namespace: Some("kopiur".into()),
+        },
+    ];
+    assert_eq!(missing_kind(job, &format!("{job}-creds-1"), &plan), COPY);
+    assert_eq!(missing_kind(job, "local", &plan), OWN);
+    assert_eq!(
+        missing_kind(job, "creds", &plan),
+        MissingSessionSecret::SelfManaged {
+            source_namespace: Some("kopiur".into())
+        }
+    );
+    assert_eq!(missing_kind(job, "unknown", &plan), OWN);
+    // This snapshot would have a copy made, but it joined a session another,
+    // not opted-in, snapshot started, which loads the original's name: that
+    // one is self-managed.
+    let projected = [SessionCreds::Projected {
+        source_namespace: "kopiur".into(),
+        source_name: "creds".into(),
+        copy_name: format!("{job}-creds-0"),
+    }];
+    assert_eq!(
+        missing_kind(job, "creds", &projected),
+        MissingSessionSecret::SelfManaged {
+            source_namespace: Some("kopiur".into())
+        }
+    );
+    // And the other way round: a copy is a copy whatever the plan says.
+    assert_eq!(missing_kind(job, &format!("{job}-creds-0"), &plan), COPY);
 }
 
 #[test]
 fn a_missing_copy_points_at_the_operator_and_a_missing_secret_at_the_namespace() {
     let job = "kopiur-browse-nas-0123abcd";
-    let copy = stuck_on_secret(job, "vaultwarden", &format!("{job}-creds-0")).to_string();
+    let copy = stuck_on_secret(job, "vaultwarden", &format!("{job}-creds-0"), &COPY).to_string();
     assert!(
         copy.contains("features.credentialProjection.enabled"),
         "{copy}"
     );
-    let own = stuck_on_secret(job, "vaultwarden", "creds").to_string();
+    let own = stuck_on_secret(job, "vaultwarden", "creds", &OWN).to_string();
     assert!(own.contains("create it in vaultwarden"), "{own}");
+}
+
+/// #893: the user's self-managed copy is missing from the session's namespace.
+/// The message says which Secret to create where, and the alternative.
+#[test]
+fn a_missing_self_managed_secret_names_both_remedies() {
+    let job = "kopiur-browse-nas-0123abcd";
+    let msg = stuck_on_secret(
+        job,
+        "vaultwarden",
+        "kopia-rustfs-creds",
+        &MissingSessionSecret::SelfManaged {
+            source_namespace: Some("kopiur".into()),
+        },
+    )
+    .to_string();
+    assert!(
+        msg.contains("create Secret \"kopia-rustfs-creds\" in namespace vaultwarden"),
+        "{msg}"
+    );
+    assert!(msg.contains("the one in namespace kopiur"), "{msg}");
+    assert!(
+        msg.contains("spec.credentialProjection.allowed: true"),
+        "{msg}"
+    );
+    assert!(
+        msg.contains("spec.credentialProjection.enabled: true"),
+        "{msg}"
+    );
+    let unpinned = stuck_on_secret(
+        job,
+        "vaultwarden",
+        "creds",
+        &MissingSessionSecret::SelfManaged {
+            source_namespace: None,
+        },
+    )
+    .to_string();
+    assert!(
+        unpinned.contains("the repository credentials"),
+        "{unpinned}"
+    );
 }
