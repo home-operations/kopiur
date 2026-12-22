@@ -59,8 +59,32 @@ pub(super) fn legacy_reap_conditions(
     ))
 }
 
+/// **Pure.** Whether this pass's own copy of the repository shows a
+/// legacy-cleanup condition transition to write ([`legacy_reap_conditions`]
+/// over `obj`'s conditions).
+///
+/// The gate in front of the guarded write, whose first step is a live GET of
+/// the repository. In the steady state — the sweep had nothing to do and the
+/// repository carries no condition, or one already healed — there is no
+/// transition, and every server pass of every repository (a
+/// [`ServerOutcome::Noop`] included) would otherwise pay that GET to learn so.
+///
+/// `obj` is the copy the reconcile started from, so it can trail the live
+/// object. That only DEFERS a write: a condition written by an earlier pass
+/// reaches the next pass's copy through the same watch that triggers it, and
+/// the write itself still builds on the live array. An object that cannot be
+/// serialized is treated as "may need a write", so the live path decides.
+fn legacy_reap_needs_write<K: serde::Serialize>(obj: &K, legacy: &LegacyReap) -> bool {
+    let Ok(value) = serde_json::to_value(obj) else {
+        return true;
+    };
+    let standing = io::conditions_from_status(value.get("status"));
+    legacy_reap_conditions(&standing, legacy.unsettled.as_ref(), None).is_some()
+}
+
 /// Surface one legacy sweep on `obj`: the condition (a guarded write on the
-/// LIVE conditions), and one Normal Event when the sweep deleted the old
+/// LIVE conditions, skipped when [`legacy_reap_needs_write`] sees nothing to
+/// change), and one Normal Event when the sweep deleted the old
 /// generated-password Secret. Best-effort: a failure to record is logged and
 /// the sweep's own outcome is unaffected.
 pub async fn record_legacy_reap<K>(ctx: &Context, api: &Api<K>, obj: &K, legacy: &LegacyReap)
@@ -68,17 +92,19 @@ where
     K: Resource<DynamicType = ()> + Clone + serde::Serialize + DeserializeOwned + std::fmt::Debug,
 {
     let name = obj.name_any();
-    let generation = obj.meta().generation;
-    let written = io::rewrite_live_conditions(api, &name, |live| {
-        legacy_reap_conditions(live, legacy.unsettled.as_ref(), generation)
-    })
-    .await;
-    if let Err(err) = written {
-        tracing::warn!(
-            repo = %name,
-            error = %err,
-            "could not record the legacy web-UI server cleanup on the repository's status"
-        );
+    if legacy_reap_needs_write(obj, legacy) {
+        let generation = obj.meta().generation;
+        let written = io::rewrite_live_conditions(api, &name, |live| {
+            legacy_reap_conditions(live, legacy.unsettled.as_ref(), generation)
+        })
+        .await;
+        if let Err(err) = written {
+            tracing::warn!(
+                repo = %name,
+                error = %err,
+                "could not record the legacy web-UI server cleanup on the repository's status"
+            );
+        }
     }
     if let Some(old) = &legacy.rotated_password_from {
         io::publish_normal_event(
