@@ -14,7 +14,7 @@ use crate::pool::*;
 /// that Job.
 ///
 /// A created reservation is normally retired by the first LIST that sees its
-/// Job ([`sweep`]). This is the backstop for a Job that is gone before any
+/// Job (`sweep`, below). This is the backstop for a Job that is gone before any
 /// LIST saw it (deleted by hand, or finished and reaped by its TTL while
 /// nothing else was being admitted): without it that reservation would hold a
 /// slot until the operator restarted.
