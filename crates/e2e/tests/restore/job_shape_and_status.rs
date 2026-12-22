@@ -323,7 +323,7 @@ async fn a_67_char_restore_completes_through_a_bounded_job_name() {
     let restores: Api<Restore> = Api::namespaced(client.clone(), E2E_NAMESPACE);
     let jobs: Api<Job> = Api::namespaced(client.clone(), E2E_NAMESPACE);
 
-    let name = "e2e-r-long-primary-to-r2-copy-708106a99fb1e68b-88a67726-2026122112";
+    let name = "e2e-r-long-primary-to-r2-copy-708106a99fb1e68b-88a67726-20261221120";
     assert_eq!(name.len(), 67, "the reporter's default-name length");
     // `restore_json` restores into an operator-created `<name>-dst` PVC. It
     // is not owned by the Restore, so it is deleted here, before (a rerun
