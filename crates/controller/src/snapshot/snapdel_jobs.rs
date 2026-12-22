@@ -234,3 +234,23 @@ pub(super) async fn resolve_terminating_namespaces(
         unreadable,
     }
 }
+
+/// **Pure.** The [`crate::pool::job_key`] of every batch Job in `views` that
+/// has FINISHED (succeeded or failed) — what the delete ledger may release a
+/// created reservation for, because the Job no longer occupies a slot.
+///
+/// Exhaustive over [`BatchJobState`]: a new state cannot compile until it is
+/// decided here whether its Job still holds its repository's delete slot.
+pub(super) fn finished_batch_job_keys(
+    job_ns: &str,
+    views: &[BatchJobView],
+) -> std::collections::BTreeSet<String> {
+    views
+        .iter()
+        .filter(|v| match v.state {
+            BatchJobState::Live => false,
+            BatchJobState::Succeeded | BatchJobState::Failed => true,
+        })
+        .map(|v| crate::pool::job_key(job_ns, &v.name))
+        .collect()
+}

@@ -127,7 +127,7 @@ pub(super) async fn fire_batch(
         ))),
         BatchFire::Fire(members) => {
             let job_name = batch_job_name(repo_ref, &members);
-            match admit_batch(ctx, job_ns, repo_ref, repo, views, &job_name).await? {
+            match admit_batch(ctx, job_ns, repo_ref, repo, &job_name).await? {
                 crate::pool::DeleteVerdict::Park {
                     repo_live,
                     global_live,
@@ -173,17 +173,30 @@ pub(super) async fn fire_batch(
 /// concurrently reconciling members cannot each LIST "nothing running" and each
 /// launch a batch, which is how #477 got ~33 Jobs on one repository.
 ///
-/// `views` is this repository's quorum LIST from the same reconcile. The
-/// cluster-wide LIST runs only when the global cap is set, so the default
-/// install pays nothing extra.
+/// The repository's batch Jobs are LISTed HERE, under the repository's
+/// admission lock ([`crate::pool::PoolLocks`]), and not taken from the
+/// reconcile's earlier LIST: LIST → decide must be one critical section per
+/// repository, or a sibling member's newer LIST could retire a created wave's
+/// reservation while this pass still judged a list that predates that wave's
+/// Job. It costs one more LIST only when a wave is actually ready to fire.
+/// The cluster-wide LIST runs only when the global cap is set, so the default
+/// install pays nothing more. The lock is released on return, before the
+/// caller creates the Job.
 pub(super) async fn admit_batch(
     ctx: &Context,
     job_ns: &str,
     repo_ref: &RepositoryRef,
     repo: &ResolvedRepository,
-    views: &[BatchJobView],
     job_name: &str,
 ) -> Result<crate::pool::DeleteVerdict> {
+    let caps = crate::pool::DeleteCaps {
+        repo: kopiur_api::consts::effective_max_concurrent_delete_jobs(repo.concurrency.as_ref()),
+        global: ctx.max_concurrent_delete_jobs,
+    };
+    let repo_key = repo_label(repo_ref);
+    let _serialized = ctx.delete_admissions.serialize(&repo_key, caps).await;
+    let job_api: Api<Job> = Api::namespaced(ctx.client.clone(), job_ns);
+    let views = super::snapdel_jobs::list_repo_batch_jobs(&job_api, repo_ref).await?;
     let mut observed = crate::pool::ObservedPool {
         repo_live: views
             .iter()
@@ -200,12 +213,8 @@ pub(super) async fn admit_batch(
         observed.global_live = live;
         observed.seen.extend(seen);
     }
-    let caps = crate::pool::DeleteCaps {
-        repo: kopiur_api::consts::effective_max_concurrent_delete_jobs(repo.concurrency.as_ref()),
-        global: ctx.max_concurrent_delete_jobs,
-    };
     Ok(ctx.delete_admissions.admit(
-        &repo_label(repo_ref),
+        &repo_key,
         &crate::pool::job_key(job_ns, job_name),
         &observed,
         caps,

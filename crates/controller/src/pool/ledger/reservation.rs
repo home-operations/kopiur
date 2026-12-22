@@ -6,6 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[cfg(doc)]
+use super::serialize::PoolLocks;
+use super::serialize::PoolScope;
+
 // Sibling items, in scope for intra-doc links only.
 #[cfg(doc)]
 use crate::pool::*;
@@ -150,10 +154,11 @@ impl Drop for AdmissionGuard {
 pub(super) fn lock_swept<'a>(
     inner: &'a Mutex<Reservations>,
     seen: &BTreeSet<String>,
+    scope: PoolScope<'_>,
     now: Instant,
 ) -> std::sync::MutexGuard<'a, Reservations> {
     let mut held = lock_absorbing(inner);
-    sweep(&mut held, seen, now);
+    sweep(&mut held, seen, scope, now);
     held
 }
 
@@ -212,20 +217,31 @@ pub(super) fn insert_reservation(
 
 /// Retire every reservation that no longer stands for an unseen Job:
 ///
-/// - one whose Job the LIST can now SEE. A reservation is a promise that a Job
+/// - one IN `scope` whose Job the LIST can now SEE. A reservation is a promise that a Job
 ///   exists or is about to; once a LIST shows it, the observation counts it
 ///   and the promise is spent. Sweeping on the Job's existence — not its
 ///   liveness — is deliberate: a Job already terminal (or TTL-suspended) means
 ///   the run it stood for is over, so its reservation is stale either way.
 ///   This is the ONLY way a created Job's reservation is normally released.
-/// - a `Created` one older than [`CREATED_RESERVATION_TTL`]: its Job vanished
-///   before any LIST showed it.
+///   It is limited to `scope` — the pools whose admissions the caller's
+///   [`PoolLocks`] lock excludes — because retiring a reservation is only safe
+///   against LISTs that cannot still be in flight (see [`PoolLocks`]). A seen
+///   Job in another pool keeps its reservation until that pool's own
+///   admission, or the expiry, retires it.
+/// - a `Created` one, in any pool, older than [`CREATED_RESERVATION_TTL`]: its
+///   Job vanished before any LIST showed it.
 ///
 /// A `Launching` reservation is never expired here; its guard releases it.
-pub(super) fn sweep(held: &mut Reservations, seen: &BTreeSet<String>, now: Instant) {
-    held.retain(|_, pool| {
+pub(super) fn sweep(
+    held: &mut Reservations,
+    seen: &BTreeSet<String>,
+    scope: PoolScope<'_>,
+    now: Instant,
+) {
+    held.retain(|pool_key, pool| {
+        let in_scope = scope.covers(pool_key);
         pool.retain(|job, state| {
-            if seen.contains(job) {
+            if in_scope && seen.contains(job) {
                 return false;
             }
             match state {
@@ -234,6 +250,18 @@ pub(super) fn sweep(held: &mut Reservations, seen: &BTreeSet<String>, now: Insta
                     now.saturating_duration_since(*at) <= CREATED_RESERVATION_TTL
                 }
             }
+        });
+        !pool.is_empty()
+    });
+}
+
+/// Release every `Created` reservation whose Job is in `finished`, in any
+/// pool: the Job no longer occupies a slot. A `Launching` one is left to its
+/// guard.
+pub(super) fn release_created(held: &mut Reservations, finished: &BTreeSet<String>) {
+    held.retain(|_, pool| {
+        pool.retain(|job, state| {
+            !(finished.contains(job) && matches!(state, ReservationState::Created { .. }))
         });
         !pool.is_empty()
     });

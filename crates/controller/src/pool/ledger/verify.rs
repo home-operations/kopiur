@@ -12,6 +12,7 @@ use chrono::{DateTime, Utc};
 use super::reservation::{
     AdmissionGuard, Reservations, insert_reservation, lock_absorbing, lock_swept, reserved_counts,
 };
+use super::serialize::{PoolLockGuard, PoolLocks, PoolScope};
 use crate::pool::observe::ObservedPool;
 
 // Sibling items, in scope for intra-doc links only.
@@ -103,8 +104,9 @@ pub enum VerifyVerdict {
 /// held across the create. It shares the pool ledgers' machinery and
 /// contracts: the guard releases on every exit that created no Job, a created
 /// Job's reservation is kept until a LIST shows the Job (or
-/// [`CREATED_RESERVATION_TTL`] passes), and a failover starts empty (over-admit
-/// once, never under-admit). A reservation never counts against its own Job
+/// [`CREATED_RESERVATION_TTL`] passes), LIST and decision are one critical
+/// section per repository ([`serialize`](Self::serialize), see [`PoolLocks`]),
+/// and a failover starts empty (over-admit once, never under-admit). A reservation never counts against its own Job
 /// key, so two reconciles of the same cell fall through to the idempotent
 /// apply.
 ///
@@ -131,12 +133,16 @@ pub enum VerifyVerdict {
 /// from the mover pool (see [`counts_toward_repo_pool`]), and sharing
 /// reservations would let verifies occupy backup slots.
 ///
-/// **Lock order**: `waiters`, then `reservations`. An [`AdmissionGuard`]'s
+/// **Lock order**: the async pool lock ([`serialize`](Self::serialize), held
+/// by the gate across LIST → admit), then `waiters`, then `reservations`. The
+/// two `std` mutexes are taken only inside the synchronous
+/// [`admit`](Self::admit), never across an `.await`. An [`AdmissionGuard`]'s
 /// `Drop` takes only `reservations`, so the order can never invert.
 #[derive(Debug, Clone, Default)]
 pub struct VerifyAdmissionLedger {
     reservations: Arc<Mutex<Reservations>>,
     waiters: Arc<Mutex<Waiters>>,
+    locks: PoolLocks,
 }
 
 impl VerifyAdmissionLedger {
@@ -153,7 +159,8 @@ impl VerifyAdmissionLedger {
         now: Instant,
     ) -> VerifyVerdict {
         let mut waiters = lock_absorbing(&self.waiters);
-        let mut held = lock_swept(&self.reservations, &observed.seen, now);
+        let scope = PoolScope::Pool(req.pool_key);
+        let mut held = lock_swept(&self.reservations, &observed.seen, scope, now);
         forget_stale_waiters(&mut waiters, now);
 
         let live = observed.repo_live + reserved_counts(&held, req.pool_key, Some(req.job_key)).0;
@@ -178,6 +185,21 @@ impl VerifyAdmissionLedger {
                 waiter,
             }),
         })
+    }
+
+    /// Wait for the lock that serializes this repository's observe → decide
+    /// ([`PoolLocks`]). The gate holds the guard across its verify-Job LIST
+    /// and the [`admit`](Self::admit) that judges it, and drops it before
+    /// creating the Job. The verify cap is per repository only, so two
+    /// repositories never wait on each other.
+    pub async fn serialize(&self, pool_key: &str) -> PoolLockGuard {
+        self.locks.lock(PoolScope::Pool(pool_key)).await
+    }
+
+    /// The pool-lock registry. Test-only.
+    #[cfg(test)]
+    pub(crate) fn locks_for_test(&self) -> &PoolLocks {
+        &self.locks
     }
 
     /// Forget `cell_key`'s queue place: the cell stopped waiting (its verify

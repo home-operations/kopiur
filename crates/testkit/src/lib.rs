@@ -15,8 +15,11 @@ use kube::Client;
 use kube::client::Body;
 use serde_json::{Value, json};
 
+mod stalled;
 #[cfg(test)]
 mod tests;
+
+pub use stalled::{StalledJobList, stalled_job_list_client};
 
 /// The request log a [`logging_client`] appends one line to per request.
 pub type RequestLog = Arc<Mutex<Vec<String>>>;

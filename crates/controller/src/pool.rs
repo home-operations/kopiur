@@ -18,7 +18,9 @@
 //! [`pool_verdict`] — pure, exhaustive, no IO — decides whether a run may mint
 //! its mover Job now or must park, and [`AdmissionLedger`] makes the
 //! observe→decide→create sequence atomic so two simultaneous reconciles cannot
-//! both read an empty pool. The pieces are deliberately split so every
+//! both read an empty pool: observe→decide is one critical section per pool
+//! ([`PoolLocks`]), and the reservation it leaves covers the create until a
+//! later LIST shows the Job. The pieces are deliberately split so every
 //! interesting case is a table-driven unit test rather than a cluster fixture.
 //!
 //! **Every admitted run reserves, restores included.** "Never parked" and "never
@@ -40,8 +42,8 @@ mod verify_gate;
 
 pub use ledger::{
     AdmissionGuard, AdmissionLedger, CREATED_RESERVATION_TTL, DeleteAdmissionLedger, DeleteCaps,
-    DeleteVerdict, LedgerVerdict, VERIFY_WAITER_TTL, VerifyAdmissionLedger, VerifyRequest,
-    VerifySlotGuard, VerifyVerdict,
+    DeleteVerdict, LedgerVerdict, PoolLockGuard, PoolLocks, PoolScope, VERIFY_WAITER_TTL,
+    VerifyAdmissionLedger, VerifyRequest, VerifySlotGuard, VerifyVerdict,
 };
 pub use membership::{MoverJobKind, counts_toward_repo_pool, repo_pool_label};
 pub use observe::{

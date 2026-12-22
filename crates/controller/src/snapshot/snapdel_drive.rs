@@ -23,8 +23,8 @@ use crate::io::{self, ResolvedRepository};
 
 use super::{
     DeleteJobPlacement, DeletionRequeue, MemberDisposition, batch_job_placement, capped_name,
-    deletion_requeue, finalizer_holding_snapshot_uids, fire_batch, job_terminal_state,
-    list_repo_batch_jobs, member_disposition, orphan_snapshot, reap_batch_jobs,
+    deletion_requeue, finalizer_holding_snapshot_uids, finished_batch_job_keys, fire_batch,
+    job_terminal_state, list_repo_batch_jobs, member_disposition, orphan_snapshot, reap_batch_jobs,
 };
 
 /// The per-repository BATCH delete dispatcher (mass-deletion protection), run by
@@ -128,15 +128,11 @@ pub(super) async fn dispatch_batch_for_member(
     let state = store.state();
     let job_api: Api<Job> = Api::namespaced(ctx.client.clone(), job_ns);
     let views = list_repo_batch_jobs(&job_api, repo_ref).await?;
-    // This LIST shows every batch Job it returned to the delete ledger, so a
-    // created wave's reservation is retired before the reap below can delete
-    // its Job unseen (see `DeleteAdmissionLedger::observed`).
-    ctx.delete_admissions.observed(
-        &views
-            .iter()
-            .map(|v| crate::pool::job_key(job_ns, &v.name))
-            .collect(),
-    );
+    // Tell the delete ledger which batch Jobs this LIST shows FINISHED, so a
+    // created wave's reservation is released before the reap below deletes its
+    // Job (see `DeleteAdmissionLedger::finished`).
+    ctx.delete_admissions
+        .finished(&finished_batch_job_keys(job_ns, &views));
     // Reap the drained/aged terminal Jobs (the SINGLE whole-Job metric point),
     // then classify THIS CR against the SAME list.
     reap_batch_jobs(

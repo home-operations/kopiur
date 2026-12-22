@@ -79,7 +79,7 @@ async fn exactly_one_of_many_racing_runs_is_admitted() {
 async fn racing_backups_all_park_on_an_in_flight_restores_reservation() {
     const BACKUPS: usize = 15;
     let ledger = AdmissionLedger::default();
-    let restore_guard = ledger.reserve(POOL_A, "ns/restore", &ObservedPool::default());
+    let restore_guard = ledger.reserve(POOL_A, "ns/restore", &ObservedPool::default(), repo_cap(1));
     let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(BACKUPS));
     let admitted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
 
@@ -150,7 +150,7 @@ async fn racing_restores_are_all_admitted_and_all_counted() {
         let observed = observed.clone();
         handles.push(tokio::spawn(async move {
             barrier.wait().await;
-            ledger.reserve(POOL_A, &format!("ns/restore-{i}"), &observed)
+            ledger.reserve(POOL_A, &format!("ns/restore-{i}"), &observed, repo_cap(1))
         }));
     }
     let mut guards = Vec::new();

@@ -24,6 +24,12 @@ use super::*;
 /// caps `None` short-circuits to `Admit { reservation: None }` before the LIST,
 /// so an install that never asked for a cap pays one branch.
 ///
+/// **The LIST and the decision are one critical section** — per repository,
+/// or across every repository when the cluster-wide cap is set
+/// ([`AdmissionLedger::serialize`], [`PoolLocks`]). The lock is released when
+/// this returns, before the caller creates the Job; the reservation covers
+/// that window. The uncapped path above takes no lock.
+///
 /// **INVARIANT: the LIST inside [`observe_live_pool`] must be a quorum read**
 /// (no `resourceVersion`/`.at("0")`/`version_match`). [`AdmissionLedger::admit`]
 /// keeps a created Job's reservation until the Job shows up in
@@ -42,6 +48,9 @@ pub async fn admit_or_park(
     if caps.is_uncapped() {
         return Ok(LedgerVerdict::Admit { reservation: None });
     }
+    // Held across LIST → admit, released on return: before the caller creates
+    // the Job (see `PoolLocks` for why a newer LIST must not overtake this one).
+    let _serialized = ctx.pool_admissions.serialize(pool_key, caps).await;
     let observed = observe_live_pool(ctx, pool_key, caps).await?;
     Ok(ctx
         .pool_admissions
@@ -82,9 +91,13 @@ pub async fn reserve_slot(
     if caps.is_uncapped() {
         return Ok(None);
     }
+    // A restore never waits for a SLOT, but its LIST retires reservations
+    // like any other, so it is serialized with the pool's other admissions.
+    let _serialized = ctx.pool_admissions.serialize(pool_key, caps).await;
     let observed = observe_live_pool(ctx, pool_key, caps).await?;
     Ok(Some(
-        ctx.pool_admissions.reserve(pool_key, job_key, &observed),
+        ctx.pool_admissions
+            .reserve(pool_key, job_key, &observed, caps),
     ))
 }
 

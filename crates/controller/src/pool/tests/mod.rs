@@ -19,6 +19,7 @@ mod live_observation;
 mod messages_and_requeue;
 mod pool_verdict;
 mod restore_reservation;
+mod serialized_gates;
 mod truth_tables_and_labels;
 mod verify_admission;
 mod verify_place;

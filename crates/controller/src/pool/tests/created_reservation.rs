@@ -126,7 +126,7 @@ fn a_reservation_still_being_launched_never_expires() {
 fn a_created_restore_reservation_parks_a_backup_on_a_stale_list() {
     let ledger = AdmissionLedger::default();
     let stale = empty();
-    let r = ledger.reserve(POOL_A, "ns/restore", &empty());
+    let r = ledger.reserve(POOL_A, "ns/restore", &empty(), repo_cap(1));
     r.created();
     drop(r);
     let b = admit_backup(&ledger, POOL_A, "ns/b", &stale, repo_cap(1));
@@ -207,22 +207,35 @@ fn a_delete_list_that_sees_the_created_job_counts_it_once_and_expiry_frees_it() 
     assert!(matches!(b, DeleteVerdict::Admit(_)), "{b:?}");
 }
 
-/// The dispatcher's per-reconcile LIST retires a created wave's reservation
-/// even though no new wave is being admitted, so the Job can be reaped without
-/// the next wave waiting out the expiry.
+/// The dispatcher reports the batch Jobs its LIST shows FINISHED, which
+/// releases a created wave's reservation even though no new wave is being
+/// admitted, so the Job can be reaped without the next wave waiting out the
+/// expiry.
 #[test]
-fn the_dispatchers_list_retires_a_created_delete_reservation() {
+fn a_finished_batch_job_releases_its_created_reservation() {
     let ledger = DeleteAdmissionLedger::default();
     delete_a_created(&ledger);
-    ledger.observed(&observed(0, 0, &["ns/unrelated"]).seen);
+    ledger.finished(&observed(0, 0, &["ns/unrelated"]).seen);
     let b = ledger.admit("repo", "ns/wave-b", &empty(), delete_cap_1());
     assert!(
         matches!(b, DeleteVerdict::Park { .. }),
-        "not seen yet: {b:?}"
+        "not finished: {b:?}"
     );
-    ledger.observed(&observed(0, 0, &["ns/wave-a"]).seen);
+    ledger.finished(&observed(0, 0, &["ns/wave-a"]).seen);
     let b = ledger.admit("repo", "ns/wave-b", &empty(), delete_cap_1());
     assert!(matches!(b, DeleteVerdict::Admit(_)), "{b:?}");
+}
+
+/// A reservation still being launched is not released by a finished Job of
+/// the same name: its wave has not created its Job yet.
+#[test]
+fn a_finished_job_does_not_release_a_reservation_still_launching() {
+    let ledger = DeleteAdmissionLedger::default();
+    let a = ledger.admit("repo", "ns/wave-a", &empty(), delete_cap_1());
+    ledger.finished(&observed(0, 0, &["ns/wave-a"]).seen);
+    let b = ledger.admit("repo", "ns/wave-b", &empty(), delete_cap_1());
+    assert!(matches!(b, DeleteVerdict::Park { .. }), "{b:?}");
+    drop(a);
 }
 
 #[test]

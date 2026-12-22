@@ -9,10 +9,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 mod reservation;
+mod serialize;
 mod verify;
 
 pub use reservation::{AdmissionGuard, CREATED_RESERVATION_TTL};
 use reservation::{Reservations, insert_reservation, lock_swept, reserved_counts};
+pub use serialize::{PoolLockGuard, PoolLocks, PoolScope};
 
 pub use verify::{
     VERIFY_WAITER_TTL, VerifyAdmissionLedger, VerifyRequest, VerifySlotGuard, VerifyVerdict,
@@ -70,11 +72,21 @@ use crate::naming::repo_label;
 /// So a reservation cannot leak, and the one way the ledger can hold a slot
 /// nothing occupies is the last case, bounded by that TTL.
 ///
+/// **LIST and decision are one critical section per pool.** Keeping a created
+/// Job's reservation until a LIST shows it is not sufficient alone: the LIST
+/// that retires the reservation can be a NEWER one than a LIST still in
+/// flight that predates the Job, and that older one would then find neither.
+/// Every gate therefore holds [`serialize`](Self::serialize)'s async lock from
+/// before its LIST until this ledger has decided, and releases it before the
+/// Job is created. [`PoolLocks`] has the argument for why that closes it, and
+/// why an admission retires only the reservations inside its lock's scope.
+///
 /// Cheap to clone (one `Arc`), and never touched at all on the uncapped default
 /// path — [`admit_or_park`] checks [`PoolCaps::is_uncapped`] before the lock.
 #[derive(Debug, Clone, Default)]
 pub struct AdmissionLedger {
     inner: Arc<Mutex<Reservations>>,
+    locks: PoolLocks,
 }
 
 /// The [`AdmissionLedger`]'s answer for one run: [`pool_verdict`]'s decision
@@ -126,7 +138,8 @@ impl AdmissionLedger {
         class: PoolClass,
         caps: PoolCaps,
     ) -> LedgerVerdict {
-        let mut held = lock_swept(&self.inner, &observed.seen, Instant::now());
+        let scope = PoolScope::of(pool_key, caps.global.is_some());
+        let mut held = lock_swept(&self.inner, &observed.seen, scope, Instant::now());
         let (repo_reserved, global_reserved) = reserved_counts(&held, pool_key, None);
         let repo_live = observed.repo_live + repo_reserved;
         let global_live = observed.global_live + global_reserved;
@@ -171,16 +184,35 @@ impl AdmissionLedger {
     /// unrepresentable in the type the restore path actually holds, which is
     /// the property this repo trades Go for.
     ///
-    /// Sweeps spent reservations first, exactly as [`admit`](Self::admit) does,
-    /// so an unconditional admission cannot let a stale promise accumulate.
+    /// Sweeps spent reservations first, exactly as [`admit`](Self::admit) does
+    /// (and in the same [`PoolScope`], which is why it takes `caps`), so an
+    /// unconditional admission cannot let a stale promise accumulate.
     pub fn reserve(
         &self,
         pool_key: &str,
         job_key: &str,
         observed: &ObservedPool,
+        caps: PoolCaps,
     ) -> AdmissionGuard {
-        let mut held = lock_swept(&self.inner, &observed.seen, Instant::now());
+        let scope = PoolScope::of(pool_key, caps.global.is_some());
+        let mut held = lock_swept(&self.inner, &observed.seen, scope, Instant::now());
         insert_reservation(&mut held, &self.inner, pool_key, job_key)
+    }
+
+    /// Wait for the lock that serializes this pool's observe → decide
+    /// ([`PoolLocks`]). The gate holds the guard across its Job LIST and the
+    /// [`admit`](Self::admit) / [`reserve`](Self::reserve) that judges it, with
+    /// the SAME `pool_key` and `caps`, and drops it before creating the Job.
+    pub async fn serialize(&self, pool_key: &str, caps: PoolCaps) -> PoolLockGuard {
+        self.locks
+            .lock(PoolScope::of(pool_key, caps.global.is_some()))
+            .await
+    }
+
+    /// The pool-lock registry. Test-only.
+    #[cfg(test)]
+    pub(crate) fn locks_for_test(&self) -> &PoolLocks {
+        &self.locks
     }
 
     /// Outstanding reservations, `pool key → job keys`, whatever their state.
@@ -206,7 +238,12 @@ impl AdmissionLedger {
     /// [`CREATED_RESERVATION_TTL`] without sleeping.
     #[cfg(test)]
     pub(super) fn expire_for_test(&self, now: Instant) {
-        drop(lock_swept(&self.inner, &BTreeSet::new(), now));
+        drop(lock_swept(
+            &self.inner,
+            &BTreeSet::new(),
+            PoolScope::AllPools,
+            now,
+        ));
     }
 }
 
@@ -253,8 +290,11 @@ pub enum DeleteVerdict {
 /// reuses the pool's reservation primitives and inherits their contracts (the
 /// guard releases on every exit that created no Job, a created Job's
 /// reservation is kept until a LIST shows the Job or
-/// [`CREATED_RESERVATION_TTL`] passes, and a failover starts empty but can only
-/// over-admit, never under-admit).
+/// [`CREATED_RESERVATION_TTL`] passes, LIST and decision are one critical
+/// section per repository ([`serialize`](Self::serialize), see [`PoolLocks`]),
+/// and a failover starts empty but can only over-admit, never under-admit).
+/// A wave's reservation is also released as soon as its Job is known to have
+/// FINISHED ([`finished`](Self::finished)).
 ///
 /// One difference: a reservation never counts against the Job it was taken
 /// for. Two reconciles of the SAME wave derive the same deterministic Job
@@ -263,6 +303,7 @@ pub enum DeleteVerdict {
 #[derive(Debug, Clone, Default)]
 pub struct DeleteAdmissionLedger {
     inner: Arc<Mutex<Reservations>>,
+    locks: PoolLocks,
 }
 
 impl DeleteAdmissionLedger {
@@ -277,7 +318,8 @@ impl DeleteAdmissionLedger {
         observed: &ObservedPool,
         caps: DeleteCaps,
     ) -> DeleteVerdict {
-        let mut held = lock_swept(&self.inner, &observed.seen, Instant::now());
+        let scope = PoolScope::of(repo_key, caps.global.is_some());
+        let mut held = lock_swept(&self.inner, &observed.seen, scope, Instant::now());
         let (repo_reserved, global_reserved) = reserved_counts(&held, repo_key, Some(job_key));
         let repo_live = observed.repo_live + repo_reserved;
         let global_live = observed.global_live + global_reserved;
@@ -297,24 +339,46 @@ impl DeleteAdmissionLedger {
         ))
     }
 
-    /// Retire the reservations of every batch Job a LIST just returned
-    /// (`seen`: their [`job_key`]s), without admitting anything.
+    /// Wait for the lock that serializes this repository's observe → decide
+    /// ([`PoolLocks`]). The gate holds the guard across its batch-Job LIST and
+    /// the [`admit`](Self::admit) that judges it, with the SAME `repo_key` and
+    /// `caps`, and drops it before creating the Job.
+    pub async fn serialize(&self, repo_key: &str, caps: DeleteCaps) -> PoolLockGuard {
+        self.locks
+            .lock(PoolScope::of(repo_key, caps.global.is_some()))
+            .await
+    }
+
+    /// Release the reservations of batch Jobs known to have FINISHED
+    /// (`finished`: their [`job_key`]s), without admitting anything.
     ///
     /// The deletion dispatcher LISTs a repository's batch Jobs on every member
     /// reconcile and REAPS the finished ones from that same list, while
     /// [`admit`](Self::admit) runs only when a new wave is ready to fire. Left
     /// to `admit` alone, a wave's created reservation would usually still be
     /// held when its Job was reaped, and the repository's next wave would wait
-    /// out [`CREATED_RESERVATION_TTL`]. Feeding every such LIST through here
-    /// retires the reservation the first time the Job is seen.
-    pub fn observed(&self, seen: &BTreeSet<String>) {
-        drop(lock_swept(&self.inner, seen, Instant::now()));
+    /// out [`CREATED_RESERVATION_TTL`].
+    ///
+    /// Unlike the sweep, this needs no [`PoolLocks`] lock, because it retires
+    /// a reservation for a different reason: not "a LIST counts this Job now"
+    /// but "this Job occupies no slot any more". An older LIST still in flight
+    /// that lacks the Job is then simply right about it. For the same reason
+    /// only a `Created` reservation is released — one still `Launching`
+    /// belongs to a wave that has not created its Job, whatever a finished
+    /// Job of the same name says.
+    pub fn finished(&self, finished: &BTreeSet<String>) {
+        reservation::release_created(&mut reservation::lock_absorbing(&self.inner), finished);
     }
 
     /// Run the sweep's expiry as of `now`. Test-only, as
     /// [`AdmissionLedger::expire_for_test`].
     #[cfg(test)]
     pub(super) fn expire_for_test(&self, now: Instant) {
-        drop(lock_swept(&self.inner, &BTreeSet::new(), now));
+        drop(lock_swept(
+            &self.inner,
+            &BTreeSet::new(),
+            PoolScope::AllPools,
+            now,
+        ));
     }
 }

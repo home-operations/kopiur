@@ -40,7 +40,7 @@ pub enum VerifyAdmission {
 /// closes.
 ///
 /// `cap: None` (`maxConcurrentVerifyJobs: 0`) returns [`VerifyAdmission::Uncapped`]
-/// without touching the apiserver or the lock. Otherwise it costs ONE
+/// without touching the apiserver or any lock. Otherwise it costs ONE
 /// label-selected Job LIST per call — per admission attempt, so a queued cell
 /// pays one on every 30–60s re-poll.
 ///
@@ -49,7 +49,10 @@ pub enum VerifyAdmission {
 /// issue it before either creates a Job, and the slower response then arrives
 /// after the other cell's create. That is why a created Job keeps its
 /// reservation until a LIST shows it ([`VerifySlotGuard::created`]) instead of
-/// releasing it on the create.
+/// releasing it on the create — and why the LIST and the decision are one
+/// critical section per repository ([`PoolLocks`]): otherwise a third cell's
+/// newer LIST could retire that reservation while the slow response is still
+/// on its way. Cells of different repositories never wait on each other.
 /// It covers the policy namespaces and the operator namespace (Central
 /// verifies) alike, because the selector is on the label VALUE, not a
 /// namespace. Under a namespaced install a `ClusterRepository`'s cap bounds the
@@ -62,6 +65,9 @@ pub async fn admit_verify(
     let Some(cap) = cap else {
         return Ok(VerifyAdmission::Uncapped);
     };
+    // Held across LIST → admit, released on return: before the caller creates
+    // the Job.
+    let _serialized = ctx.verify_admissions.serialize(req.pool_key).await;
     let jobs = list_managed_jobs(ctx, &format!("{VERIFY_POOL_LABEL}={}", req.pool_key)).await?;
     let observed = observe_labelled(&jobs, VERIFY_POOL_LABEL, req.pool_key);
     let verdict = ctx
