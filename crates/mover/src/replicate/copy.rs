@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use kopiur_api::common::{DeletionPolicy, RepositoryKind, RepositoryRef};
 use kopiur_api::consts::{
     ORIGIN_LABEL, REPOSITORY_UID_LABEL, SNAPSHOT_ID_LABEL, SNAPSHOT_REPLICATION_LABEL,
+    SNAPSHOT_REPLICATION_NAME_ANNOTATION,
 };
 use kopiur_api::naming::{capped_name, short_hash};
 use kopiur_api::recorded::truncate_utf8;
@@ -85,8 +86,11 @@ fn truncated_description(s: &str) -> Option<String> {
 ///
 /// - **Labels at birth**: `origin: replicated`, `SNAPSHOT_ID_LABEL` = the
 ///   DESTINATION manifest id, `REPOSITORY_UID_LABEL` = the destination repo
-///   CR's uid, `SNAPSHOT_REPLICATION_LABEL` = the replication CR's name (the
-///   three-label conjunction is the pruning candidate set).
+///   CR's uid, `SNAPSHOT_REPLICATION_LABEL` = the replication CR's name,
+///   bounded (the three-label conjunction is the pruning candidate set).
+/// - **Annotation at birth**: `SNAPSHOT_REPLICATION_NAME_ANNOTATION` = the
+///   replication CR's FULL name, which the pruning pass requires of every
+///   candidate before it deletes (the bounded label is not unique).
 /// - **Spec**: `repository` = the destination ref stamped at create (the
 ///   cross-feature contract), `policyRef: None` (never a policy child),
 ///   `deletionPolicy: Delete` (the CR owns its migrated manifest).
@@ -137,6 +141,12 @@ pub fn build_copy_snapshot(
     snapshot.metadata.name = Some(cr_name);
     snapshot.metadata.namespace = Some(namespace.to_string());
     snapshot.metadata.labels = Some(labels);
+    // The label above is bounded and so not unique; the full name here is what
+    // the pruning pass checks before it deletes (`prune::copy_owned_by`).
+    snapshot.metadata.annotations = Some(BTreeMap::from([(
+        SNAPSHOT_REPLICATION_NAME_ANNOTATION.to_string(),
+        repl_name.to_string(),
+    )]));
     // NO ownerReferences: deleting the SnapshotReplication CR never deletes
     // the copies (they are catalog history, owned by their own finalizer).
 

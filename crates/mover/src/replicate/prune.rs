@@ -5,6 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use kopiur_api::common::Retention;
+#[cfg(doc)]
+use kopiur_api::consts::SNAPSHOT_REPLICATION_LABEL;
+use kopiur_api::consts::SNAPSHOT_REPLICATION_NAME_ANNOTATION;
 use kopiur_api::retention::{SnapshotLike, select_kept};
 use kopiur_api::snapshot::Snapshot;
 
@@ -49,6 +52,45 @@ pub fn copy_row_from_snapshot(snap: &Snapshot) -> Option<CopyRow> {
         end_time: timing.and_then(|t| parse(&t.end_time)),
         pinned: snap.spec.pin,
     })
+}
+
+/// **Pure.** Whether a copy CR that matched `repl_name`'s label is really one
+/// of its copies.
+///
+/// The label ([`SNAPSHOT_REPLICATION_LABEL`]) holds
+/// [`label_value`](kopiur_api::naming::label_value) of the replication name,
+/// which is bounded to 63 characters and so not unique: a replication with a
+/// long name and one whose name IS the first's bounded value stamp the same
+/// label, and with one destination repository the prune LIST returns both
+/// sets. Pruning deletes, so each row is also checked against the name it
+/// records ([`SNAPSHOT_REPLICATION_NAME_ANNOTATION`], stamped at creation by
+/// [`super::build_copy_snapshot`]):
+///
+/// - the row records a name: it must be `repl_name`;
+/// - it records none (a copy written before the annotation existed, or one
+///   whose annotation was removed): the label is all there is. It is trusted
+///   only when it is `repl_name` VERBATIM — the name fits a label unhashed, so
+///   the row was stamped for exactly this name. A hashed label on a row that
+///   names no replication could be anyone's, and the row is left alone.
+///
+/// The same rule the policy and schedule cascades apply to their children.
+pub fn copy_owned_by(snap: &Snapshot, repl_name: &str) -> bool {
+    use kube::ResourceExt;
+    match snap.annotations().get(SNAPSHOT_REPLICATION_NAME_ANNOTATION) {
+        Some(recorded) => recorded == repl_name,
+        None => kopiur_api::naming::label_value(repl_name) == repl_name,
+    }
+}
+
+/// The prune-relevant rows of the copies in `copies` that `repl_name` owns
+/// ([`copy_owned_by`]). **Pure**: the whole decision between "the LIST
+/// returned it" and "pruning may consider it".
+pub fn owned_copy_rows(copies: &[Snapshot], repl_name: &str) -> Vec<CopyRow> {
+    copies
+        .iter()
+        .filter(|s| copy_owned_by(s, repl_name))
+        .filter_map(copy_row_from_snapshot)
+        .collect()
 }
 
 /// A [`SnapshotLike`] view over a [`CopyRow`] with a resolved end time, so the

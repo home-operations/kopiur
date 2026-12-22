@@ -55,6 +55,19 @@ pub const SCHEDULE_LABEL: &str = "kopiur.home-operations.com/schedule";
 /// milestone of #368.)
 pub const SNAPSHOT_REPLICATION_LABEL: &str = "kopiur.home-operations.com/snapshot-replication";
 
+/// Annotation on a replicated copy `Snapshot` recording the FULL name of the
+/// `SnapshotReplication` that created it.
+///
+/// [`SNAPSHOT_REPLICATION_LABEL`] carries
+/// [`label_value`](crate::naming::label_value) of that name, which is bounded
+/// to 63 characters and therefore not unique: a replication with a long name
+/// and a second one whose name IS the first's bounded label value stamp the
+/// same label. The pruning pass deletes copies, so it selects by the label and
+/// then keeps only the rows whose annotation names it. An annotation rather
+/// than a label because a name can exceed a label value's length.
+pub const SNAPSHOT_REPLICATION_NAME_ANNOTATION: &str =
+    "kopiur.home-operations.com/snapshot-replication-name";
+
 /// Label tying a blob-replication mover Job back to its owning
 /// `RepositoryReplication` — the single-flight selector the controller uses,
 /// and the selector `kubectl kopiur replication run` prints when a requested
