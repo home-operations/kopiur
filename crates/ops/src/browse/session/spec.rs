@@ -37,8 +37,10 @@ pub fn session_job_name(kind: RepositoryKind, namespace: Option<&str>, name: &st
     format!("kopiur-browse-{short}-{}", &hash8[..8])
 }
 
-/// The labels stamped on a session Job (and selected on to find it):
-/// `session=browse` + `session-repo=<Kind>-<name>`.
+/// The labels stamped on a session Job: `session=browse` +
+/// `session-repo=<Kind>-<name>` (bounded, see [`session_repo_label_value`]).
+/// They describe the Job to a human and to the operator's watch; a session is
+/// FOUND by its name ([`session_job_name`]), not by selecting on these.
 pub fn session_labels(kind: RepositoryKind, name: &str) -> BTreeMap<String, String> {
     BTreeMap::from([
         (SESSION_LABEL.to_string(), SESSION_BROWSE.to_string()),
@@ -93,6 +95,10 @@ pub struct SessionPodMetadata {
 /// whole value, so it is always a VALID label value (a bare 63-byte cut could
 /// end in `-` or `.`, which the apiserver rejects with a 422, and could split
 /// a multi-byte character) and two long repository names stay distinct.
+///
+/// A value over 63 characters therefore differs from what a client before
+/// #887 stamped (the bare cut). Nothing may select on this value to find a
+/// session: Jobs created by that client are still running under the old one.
 pub fn session_repo_label_value(kind: RepositoryKind, name: &str) -> String {
     kopiur_api::naming::label_value(&format!("{}-{name}", kind.kind_str()))
 }

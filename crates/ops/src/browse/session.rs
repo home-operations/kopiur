@@ -17,9 +17,10 @@ use wait::*;
 
 use k8s_openapi::api::batch::v1::Job;
 use k8s_openapi::api::core::v1::ConfigMap;
-use kube::api::{Api, DeleteParams, ListParams};
+use kube::api::{Api, DeleteParams};
 
 use kopiur_api::common::RepositoryKind;
+use kopiur_api::consts::{SESSION_BROWSE, SESSION_LABEL};
 
 use crate::ctx::OpsCtx;
 use crate::error::{OpsError, classify_kube};
@@ -92,22 +93,43 @@ pub async fn find_session_job(
     repo_name: &str,
 ) -> Result<Option<Job>, OpsError> {
     let jobs_api: Api<Job> = Api::namespaced(ctx.client.clone(), namespace);
-    let labels = session_labels(kind, repo_name);
-    let selector = labels
-        .iter()
-        .map(|(k, v)| format!("{k}={v}"))
-        .collect::<Vec<_>>()
-        .join(",");
     let expected = session_job_name(kind, repo_namespace, repo_name);
-    let list = jobs_api
-        .list(&ListParams::default().labels(&selector))
+    session_job_named(&jobs_api, namespace, &expected).await
+}
+
+/// The browse session Job called `job_name` in `namespace`, or `None`.
+///
+/// **The one lookup behind `session end`, reuse and join.** A session is
+/// identified by its deterministic Job NAME ([`session_job_name`]), fetched
+/// with a GET, and never by selecting on the `session-repo` label: that
+/// label's VALUE changed (#887) from a bare 63-byte cut of `<Kind>-<name>` to
+/// [`kopiur_api::naming::label_value`], so for a repository whose
+/// `<Kind>-<name>` is longer than 63 characters a session created by the
+/// previous client carries a value today's client never computes. A
+/// label-selected LIST misses that Job; `end` then reported nothing to stop
+/// while the session kept running, and a reuse tried to create a Job that
+/// already existed. The name did not change, and it is unique per
+/// (kind, namespace, name).
+///
+/// The Job must still BE a browse session (`session=browse`, a label whose
+/// value never changed): the name is deterministic, so something else could
+/// hold it, and `end` deletes what this returns.
+pub(crate) async fn session_job_named(
+    jobs_api: &Api<Job>,
+    namespace: &str,
+    job_name: &str,
+) -> Result<Option<Job>, OpsError> {
+    let job = jobs_api
+        .get_opt(job_name)
         .await
-        .map_err(|e| classify_kube("list", "Job", "jobs", Some(namespace), None, e))?;
-    // Same clamped-label caveat as `ensure`: confirm by deterministic name.
-    Ok(list
-        .items
-        .into_iter()
-        .find(|j| j.metadata.name.as_deref() == Some(expected.as_str())))
+        .map_err(|e| classify_kube("get", "Job", "jobs", Some(namespace), Some(job_name), e))?;
+    Ok(job.filter(|j| {
+        j.metadata
+            .labels
+            .as_ref()
+            .and_then(|l| l.get(SESSION_LABEL))
+            .is_some_and(|v| v == SESSION_BROWSE)
+    }))
 }
 
 /// Delete a session Job (background propagation reaps its pod). The session's

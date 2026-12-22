@@ -7,7 +7,7 @@ use std::time::Duration;
 use k8s_openapi::api::batch::v1::Job;
 use k8s_openapi::api::core::v1::Pod;
 use kube::ResourceExt;
-use kube::api::{Api, AttachParams, DeleteParams, ListParams, PostParams};
+use kube::api::{Api, AttachParams, DeleteParams, PostParams};
 use tokio::io::AsyncReadExt;
 
 use kopiur_kopia::SessionCmd;
@@ -50,11 +50,6 @@ impl ExecSession {
         let ns = target.session_namespace.clone();
         let jobs_api: Api<Job> = Api::namespaced(ctx.client.clone(), &ns);
         let labels = session_labels(target.repo.kind, &target.repo.name);
-        let selector = labels
-            .iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect::<Vec<_>>()
-            .join(",");
 
         let expected_name = session_job_name(
             target.repo.kind,
@@ -74,16 +69,9 @@ impl ExecSession {
         // joining anything. The plan also says which kind of Secret a pod
         // stuck on a missing one is waiting for.
         let creds = session_creds(target, &expected_name)?;
-        let existing = jobs_api
-            .list(&ListParams::default().labels(&selector))
-            .await
-            .map_err(|e| classify_kube("list", "Job", "jobs", Some(&ns), None, e))?
-            .items
-            .into_iter()
-            // The session-repo LABEL is selected for, but the deterministic
-            // NAME is what identifies the session: an older client's label
-            // was a bare 63-byte cut that two long repository names shared.
-            .find(|j| j.metadata.name.as_deref() == Some(expected_name.as_str()));
+        // By NAME, never by the `session-repo` label: a session an older
+        // client created carries that label's previous value.
+        let existing = super::session_job_named(&jobs_api, &ns, &expected_name).await?;
 
         // `created`: whether this call made the Job, so anything the operator
         // later records on it is about this session (see `stuck_verdict`).

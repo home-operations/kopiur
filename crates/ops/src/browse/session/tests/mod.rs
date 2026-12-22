@@ -19,6 +19,7 @@ use crate::ctx::OpsCtx;
 use crate::error::OpsError;
 
 mod join;
+mod lookup;
 mod wait;
 
 /// #725: a browse session loaded the password through `envFrom` alone, so
