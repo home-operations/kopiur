@@ -10,6 +10,7 @@ pub mod builders;
 pub mod cli;
 pub mod common;
 pub mod consts;
+pub mod metrics;
 pub mod port_forward;
 pub mod pvc;
 pub mod slow_mover;
@@ -17,6 +18,7 @@ pub mod ui;
 pub mod wait;
 pub mod world;
 
+pub use metrics::scrape_controller_metrics;
 pub use world::{Need, World};
 
 /// The namespace the e2e harness installs the operator and runs scenarios in.
@@ -105,17 +107,6 @@ pub fn default_timeout() -> Duration {
 /// Default poll interval.
 pub fn poll_interval() -> Duration {
     Duration::from_secs(3)
-}
-
-/// Scrape the controller's `/metrics` through the API server's Service-proxy
-/// subresource (no port-forward / `ws` feature needed). The chart names the
-/// controller metrics Service `kopiur-controller-metrics` on port 8081.
-pub async fn scrape_controller_metrics(client: &Client) -> anyhow::Result<String> {
-    let path = format!(
-        "/api/v1/namespaces/{E2E_NAMESPACE}/services/kopiur-controller-metrics:8081/proxy/metrics"
-    );
-    let req = http::Request::get(path).body(Vec::new())?;
-    Ok(client.request_text(req).await?)
 }
 
 /// Flap the kind control-plane's kube-apiserver: kill its process `kills`

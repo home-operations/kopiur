@@ -11,6 +11,12 @@
 //! 4. the NEW leader actually reconciles (a backup runs to `Succeeded`) — the
 //!    assertion that would have timed out forever on a standby that never
 //!    started its controllers.
+//!
+//! The scenario shares the harness's filesystem repository (`kopiur-e2e-repo`)
+//! and its credentials Secret, so it must leave both exactly as `World`
+//! provisioned them: it never rewrites the Secret, and it scales the operator
+//! back to one replica on EVERY exit — a failed run that left two replicas
+//! made every later `/metrics` scrape land on a random pod.
 
 #![cfg(all(unix, feature = "e2e"))]
 
@@ -26,16 +32,12 @@ use k8s_openapi::api::core::v1::Pod;
 
 use kopiur_api::{Repository, Snapshot, SnapshotPolicy};
 use kopiur_e2e::common::cr;
-use kopiur_e2e::consts::CONTROLLER_DEPLOYMENT;
-use kopiur_e2e::{
-    E2E_NAMESPACE, Need, World, apply_secret, default_timeout, poll_interval, wait_until,
-};
+use kopiur_e2e::consts::{CONTROLLER_DEPLOYMENT, KEY_KOPIA_PASSWORD, SECRET_FS_CREDS};
+use kopiur_e2e::{E2E_NAMESPACE, Need, World, default_timeout, poll_interval, wait_until};
 
 /// The election Lease name: the chart sets `KOPIUR_LEASE_NAME` to the release
 /// fullname, and the harness installs release `kopiur`.
 const LEASE_NAME: &str = "kopiur";
-/// The repository password Secret the chart-installed operator reads.
-const CREDS_SECRET: &str = "kopia-creds";
 
 async fn lease_holder(api: &Api<Lease>) -> Option<String> {
     api.get_opt(LEASE_NAME)
@@ -81,6 +83,19 @@ async fn leader_election_holds_and_fails_over() -> anyhow::Result<()> {
     world.ensure(&[Need::Filesystem]).await?;
     let client = world.client();
 
+    let outcome = failover_scenario(client).await;
+    // Scale back down on EVERY path, so any later binary sees the default
+    // shape. A failed scenario must not leave two replicas behind: the metrics
+    // Service would then answer from either pod, and every counter-delta
+    // assertion after it (steady_state's hot-loop bound) reads garbage.
+    let restored = scale_controller(client, 1).await;
+    outcome?;
+    restored
+}
+
+/// Steps 1–4 of the module docs. Leaves the operator at two replicas; the
+/// caller scales it back whatever this returns.
+async fn failover_scenario(client: &kube::Client) -> anyhow::Result<()> {
     let leases: Api<Lease> = Api::namespaced(client.clone(), E2E_NAMESPACE);
     let pods: Api<Pod> = Api::namespaced(client.clone(), E2E_NAMESPACE);
 
@@ -126,13 +141,14 @@ async fn leader_election_holds_and_fails_over() -> anyhow::Result<()> {
 
     // 4. The new leader RECONCILES — the load-bearing assertion. A standby that
     //    never started its controllers would leave this Snapshot Pending forever.
-    apply_secret(
-        client,
-        E2E_NAMESPACE,
-        CREDS_SECRET,
-        &[("KOPIA_PASSWORD", "e2e-password")],
-    )
-    .await?;
+    //
+    //    The repository is the harness's shared one, opened with the Secret
+    //    `World` provisioned. This used to re-apply that Secret with a password
+    //    of its own: harmless on the fresh cluster of a dedicated CI shard
+    //    (the scenario then CREATED the repository with it), but in a full run
+    //    the repository already existed under the harness password, so the
+    //    connect failed `AuthFailure` — and the Secret stayed wrong for
+    //    whatever ran next.
     let repos: Api<Repository> = Api::namespaced(client.clone(), E2E_NAMESPACE);
     let repo: Repository = cr(serde_json::json!({
         "apiVersion": "kopiur.home-operations.com/v1alpha1",
@@ -140,7 +156,7 @@ async fn leader_election_holds_and_fails_over() -> anyhow::Result<()> {
         "metadata": { "name": "leader-repo", "namespace": E2E_NAMESPACE },
         "spec": {
             "backend": { "filesystem": { "path": "/repo", "volume": { "pvc": { "name": "kopiur-e2e-repo" } } } },
-            "encryption": { "passwordSecretRef": { "name": CREDS_SECRET, "key": "KOPIA_PASSWORD" } },
+            "encryption": { "passwordSecretRef": { "name": SECRET_FS_CREDS, "key": KEY_KOPIA_PASSWORD } },
             "create": { "enabled": true }
         }
     }));
@@ -174,9 +190,6 @@ async fn leader_election_holds_and_fails_over() -> anyhow::Result<()> {
     // The new leader's identity must now be recorded on the Lease it renews.
     let final_holder = lease_holder(&leases).await.expect("lease still held");
     assert_eq!(final_holder, new_holder, "failover leader keeps the lease");
-
-    // Scale back down so any later binary in this shard sees the default shape.
-    scale_controller(client, 1).await?;
     Ok(())
 }
 
