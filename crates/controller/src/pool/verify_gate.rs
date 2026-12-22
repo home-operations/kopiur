@@ -45,6 +45,11 @@ pub enum VerifyAdmission {
 /// pays one on every 30–60s re-poll.
 ///
 /// The LIST is a quorum read in the watch scope (see `observe::list_managed_jobs`).
+/// A quorum read still describes the moment it was SERVED: two cells can both
+/// issue it before either creates a Job, and the slower response then arrives
+/// after the other cell's create. That is why a created Job keeps its
+/// reservation until a LIST shows it ([`VerifySlotGuard::created`]) instead of
+/// releasing it on the create.
 /// It covers the policy namespaces and the operator namespace (Central
 /// verifies) alike, because the selector is on the label VALUE, not a
 /// namespace. Under a namespaced install a `ClusterRepository`'s cap bounds the

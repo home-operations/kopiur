@@ -95,8 +95,11 @@ fn a_forfeited_cell_rejoins_behind_every_other_waiter() {
     };
     healthy.created();
 
-    // With nobody else waiting, the forfeited cell gets its turn again, and
-    // once its Job is created it is an ordinary cell the next time it queues.
+    // With nobody else waiting, the forfeited cell gets its turn again (the
+    // healthy cell's verify has finished: the LIST shows its terminal Job),
+    // and once its Job is created it is an ordinary cell the next time it
+    // queues.
+    let freed = observed(0, 0, &["ns/running", "ns/healthy"]);
     let VerifyVerdict::Admit(retry) = ledger.admit(
         &req(POOL_A, "ns/broken", "ns/broken", due(0)),
         &freed,

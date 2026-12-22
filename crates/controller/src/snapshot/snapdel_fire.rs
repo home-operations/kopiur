@@ -143,11 +143,21 @@ pub(super) async fn fire_batch(
                         DeletionRequeue::Throttled,
                     )))
                 }
-                // `_reservation` (not `_`) keeps the slot reserved until the
-                // create below has returned and the next LIST can see the Job.
-                crate::pool::DeleteVerdict::Admit(_reservation) => {
+                // The reservation holds the slot across the create;
+                // `launch_batch_job` keeps it for the Job once created, and
+                // every other exit releases it by dropping it.
+                crate::pool::DeleteVerdict::Admit(reservation) => {
                     launch_batch_job(
-                        backup, ctx, api, namespace, name, job_ns, repo_ref, repo, &members,
+                        backup,
+                        ctx,
+                        api,
+                        namespace,
+                        name,
+                        job_ns,
+                        repo_ref,
+                        repo,
+                        &members,
+                        &reservation,
                     )
                     .await
                 }
@@ -243,6 +253,7 @@ pub(super) async fn launch_batch_job(
     repo_ref: &RepositoryRef,
     repo: &ResolvedRepository,
     members: &[PendingMember],
+    reservation: &crate::pool::AdmissionGuard,
 ) -> Result<Action> {
     let job_name = batch_job_name(repo_ref, members);
     let job = build_batch_job(
@@ -251,7 +262,9 @@ pub(super) async fn launch_batch_job(
     .await?;
     let job_api: Api<Job> = Api::namespaced(ctx.client.clone(), job_ns);
     match job_api.create(&PostParams::default(), &job).await {
-        Ok(_) => {}
+        // The Job exists: its slot stays reserved until a LIST shows it, even
+        // if the status patch below fails.
+        Ok(_) => reservation.created(),
         Err(kube::Error::Api(e)) if e.code == 409 => {
             return Ok(Action::requeue(deletion_requeue(DeletionRequeue::LiveJob)));
         }

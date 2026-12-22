@@ -13,6 +13,7 @@ use kopiur_api::common::RepositoryKind;
 mod admission_ledger;
 mod composed_gate;
 mod concurrent_admission;
+mod created_reservation;
 mod delete_admission;
 mod live_observation;
 mod messages_and_requeue;

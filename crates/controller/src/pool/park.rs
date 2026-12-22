@@ -26,11 +26,12 @@ use super::*;
 ///
 /// **INVARIANT: the LIST inside [`observe_live_pool`] must be a quorum read**
 /// (no `resourceVersion`/`.at("0")`/`version_match`). [`AdmissionLedger::admit`]
-/// releases a run's reservation the moment its Job shows up in
-/// `observed.seen`; if that LIST could serve a stale watch-cache view, a
-/// just-created Job's reservation could already be dropped while the Job
-/// itself stays invisible to the next caller's count — undercounting the pool
-/// and reopening the admission race this ledger closed.
+/// keeps a created Job's reservation until the Job shows up in
+/// `observed.seen`, with a bounded expiry ([`CREATED_RESERVATION_TTL`]) sized
+/// for a LIST that was merely in flight across the create. If that LIST could
+/// serve an arbitrarily stale watch-cache view, the reservation could expire
+/// while the Job stays invisible to the next caller's count — undercounting
+/// the pool and reopening the admission race this ledger closed.
 pub async fn admit_or_park(
     ctx: &Context,
     pool_key: &str,
@@ -66,7 +67,9 @@ pub async fn admit_or_park(
 /// run actually applies — the direct restore's (`{restore}`) or the populator's
 /// (`{restore}-populate`). The sweep matches reservations against
 /// [`ObservedPool::seen`] by that key, so a mismatched one is a reservation only
-/// the guard's `Drop` can clear.
+/// the guard's `Drop` (or, once the Job is created,
+/// [`CREATED_RESERVATION_TTL`]) can clear. Call [`AdmissionGuard::created`] on
+/// the returned guard once the Job is applied.
 ///
 /// **INVARIANT: the LIST inside [`observe_live_pool`] must be a quorum read** —
 /// see [`admit_or_park`], which this shares the reservation-release story with.

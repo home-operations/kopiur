@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 
-use super::{
+use super::reservation::{
     AdmissionGuard, Reservations, insert_reservation, lock_absorbing, lock_swept, reserved_counts,
 };
 use crate::pool::observe::ObservedPool;
@@ -101,10 +101,12 @@ pub enum VerifyVerdict {
 /// so two cells reconciling together could both see a free slot. Decide and
 /// reserve happen under ONE lock, and the reservation is an [`AdmissionGuard`]
 /// held across the create. It shares the pool ledgers' machinery and
-/// contracts: the guard releases on every exit, a Job the LIST can see sweeps
-/// its reservation, and a failover starts empty (over-admit once, never
-/// under-admit). A reservation never counts against its own Job key, so two
-/// reconciles of the same cell fall through to the idempotent apply.
+/// contracts: the guard releases on every exit that created no Job, a created
+/// Job's reservation is kept until a LIST shows the Job (or
+/// [`CREATED_RESERVATION_TTL`] passes), and a failover starts empty (over-admit
+/// once, never under-admit). A reservation never counts against its own Job
+/// key, so two reconciles of the same cell fall through to the idempotent
+/// apply.
 ///
 /// **Why a queue, keyed by cell.** Without one, a freed slot goes to whichever
 /// cell happens to poll first, and a cell can lose that race indefinitely. So
@@ -120,9 +122,10 @@ pub enum VerifyVerdict {
 /// alive, and no verify on the repository was ever admitted again. Waiters
 /// that stop polling expire after [`VERIFY_WAITER_TTL`].
 ///
-/// Reservations stay keyed by Job: they exist only across one create, are
-/// released by the guard or swept once the Job is visible, and so cannot
-/// outlive a slot change.
+/// Reservations stay keyed by Job: they exist only from the admission until a
+/// LIST shows the created Job (or the guard releases them, or
+/// [`CREATED_RESERVATION_TTL`] passes), and so cannot outlive a slot change
+/// for long.
 ///
 /// A separate ledger rather than a [`PoolClass`]: verification is excluded
 /// from the mover pool (see [`counts_toward_repo_pool`]), and sharing
@@ -150,7 +153,7 @@ impl VerifyAdmissionLedger {
         now: Instant,
     ) -> VerifyVerdict {
         let mut waiters = lock_absorbing(&self.waiters);
-        let mut held = lock_swept(&self.reservations, &observed.seen);
+        let mut held = lock_swept(&self.reservations, &observed.seen, now);
         forget_stale_waiters(&mut waiters, now);
 
         let live = observed.repo_live + reserved_counts(&held, req.pool_key, Some(req.job_key)).0;
@@ -162,7 +165,7 @@ impl VerifyAdmissionLedger {
         }
         let waiter = take_waiter(&mut waiters, req.pool_key, req.cell_key);
         VerifyVerdict::Admit(VerifySlotGuard {
-            _reservation: insert_reservation(
+            reservation: insert_reservation(
                 &mut held,
                 &self.reservations,
                 req.pool_key,
@@ -200,20 +203,21 @@ impl VerifyAdmissionLedger {
 /// An admitted verify cell's slot: the reservation, plus the cell's queue place
 /// held aside until the Job exists.
 ///
-/// RAII in both halves. Dropping the guard releases the reservation (as the
-/// pool ledgers' [`AdmissionGuard`] does) and, UNLESS [`created`](Self::created)
-/// was called, puts the cell's waiter entry back with its original
-/// `first_due`: a create that failed TRANSIENTLY must not cost the cell its
-/// place, or a later-due cell would overtake it on the retry. A create that
-/// failed for good gives the place up through [`forfeit`](Self::forfeit).
+/// RAII in both halves. UNLESS [`created`](Self::created) was called, dropping
+/// the guard releases the reservation (as the pool ledgers' [`AdmissionGuard`]
+/// does) and puts the cell's waiter entry back with its original `first_due`:
+/// a create that failed TRANSIENTLY must not cost the cell its place, or a
+/// later-due cell would overtake it on the retry. A create that failed for
+/// good gives the place up through [`forfeit`](Self::forfeit).
 #[derive(Debug)]
 #[must_use = "call `created()` once the Job is applied, or `forfeit()` when the apply failed for good; dropping the guard otherwise restores the cell's queue place"]
 pub struct VerifySlotGuard {
     // `Drop::drop` below runs, and releases the waiters lock, before
-    // `_reservation` drops and takes the reservations lock: the two locks are
+    // `reservation` drops and takes the reservations lock: the two locks are
     // never held together here, so the lock order cannot invert.
-    /// Held only for its `Drop`, which releases the reservation.
-    _reservation: AdmissionGuard,
+    /// The slot: released by its `Drop`, or kept for the created Job by
+    /// [`created`](Self::created).
+    reservation: AdmissionGuard,
     restore: Option<WaiterRestore>,
 }
 
@@ -228,10 +232,13 @@ struct WaiterRestore {
 
 impl VerifySlotGuard {
     /// The Job was applied: the cell is no longer waiting, so its queue place
-    /// is discarded, and the reservation is released (the LIST counts the Job
-    /// from here on).
+    /// is discarded. The reservation is KEPT until a LIST shows the Job
+    /// ([`AdmissionGuard::created`]): a cell whose LIST was issued before this
+    /// create and answers after it sees no Job, and must still find the slot
+    /// taken.
     pub fn created(mut self) {
         self.restore = None;
+        self.reservation.created();
     }
 
     /// The create failed in a way a retry of the same object will repeat (the

@@ -45,12 +45,20 @@ pub(super) struct Recipe {
 }
 
 /// A run admitted past every side-effect-free gate: its recipe, the mover site
-/// it launches on, and whether a standing pool park must be healed in the
-/// Job-creation patch (see [`fold_slot_heal`]).
+/// it launches on, whether a standing pool park must be healed in the
+/// Job-creation patch (see [`fold_slot_heal`]), and its pool reservation.
 pub(super) struct Admitted {
     pub(super) recipe: Recipe,
     pub(super) site: io::MoverSite,
     pub(super) slot_heal: bool,
+    /// The pool RESERVATION (`None` on an uncapped repository). It holds this
+    /// run's claim on the repository from the admission decision on, so a
+    /// concurrently reconciling Snapshot cannot LIST a pool that does not yet
+    /// show us. Every exit that created no Job — including the `?`s —
+    /// releases it by dropping this struct; `create_mover_job` calls
+    /// [`crate::pool::AdmissionGuard::created`] once the Job exists, which
+    /// keeps the slot until a LIST shows the Job.
+    pub(super) slot: Option<crate::pool::AdmissionGuard>,
 }
 
 /// No Job yet: resolve the recipe, clear the pre-launch gates, take a pool
@@ -69,13 +77,8 @@ pub(super) async fn launch_run(pass: &Pass<'_>, origin: Origin) -> Result<Action
     // projected credential Secrets, a quiesced database, a CSI VolumeSnapshot
     // and its staged PVC. Gating Job CREATION is the whole design — a parked run
     // takes no locks and holds no resources, it simply is not started yet.
-    // `_slot` is the pool RESERVATION, and its binding is load-bearing: it holds
-    // this run's claim on the repository for the whole window between the
-    // admission decision and the Job's creation (`create_mover_job`), so a concurrently
-    // reconciling Snapshot cannot LIST a pool that does not yet show us. Bound
-    // with a name (not `_`) so it lives to the end of `launch_run` — past the
-    // Job creation in `launch_admitted` — rather than dropping immediately;
-    // every exit from here on — including the `?`s — releases it exactly once.
+    // The reservation the gate hands back travels in `Admitted::slot` (see its
+    // doc) to the Job's creation in `create_mover_job`.
     let site = match confirm_launch_site(pass, &recipe).await? {
         Step::Go(site) => site,
         Step::Stop(action) => return Ok(action),
@@ -84,7 +87,7 @@ pub(super) async fn launch_run(pass: &Pass<'_>, origin: Origin) -> Result<Action
     // Job under (in `create_mover_job`), which is what lets the ledger sweep recognize it.
     let pool_job = crate::pool::job_key(site.namespace(namespace), &site.job_name(name));
     let (repo_ref, repo) = (&recipe.repo_ref, &recipe.repo);
-    let (slot_heal, _slot) =
+    let (slot_heal, slot) =
         match pool_gate(ctx, api, backup, name, &pool_job, repo_ref, repo).await? {
             PoolGate::Parked(action) => return Ok(action),
             PoolGate::Admit { heal, reservation } => (heal, reservation),
@@ -94,6 +97,7 @@ pub(super) async fn launch_run(pass: &Pass<'_>, origin: Origin) -> Result<Action
         recipe,
         site,
         slot_heal,
+        slot,
     };
     launch_admitted(pass, origin, &admitted).await
 }

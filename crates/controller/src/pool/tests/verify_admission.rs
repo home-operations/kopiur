@@ -102,10 +102,14 @@ fn sequential_admissions_against_one_repository_admit_up_to_the_cap() {
         cap(1),
         now
     )));
-    first.created(); // the Job was created: the slot is the LIST's to count now
+    // The Job was created: its slot stays taken until a LIST shows the Job,
+    // and is free once that Job is terminal.
+    first.created();
+    let v = ledger.admit(&req(POOL_A, "ns/b", "ns/b", due(1)), &empty(), cap(1), now);
+    assert!(matches!(v, VerifyVerdict::Queue { live: 1, .. }), "{v:?}");
     assert!(is_admitted(&ledger.admit(
         &req(POOL_A, "ns/b", "ns/b", due(1)),
-        &empty(),
+        &observed(0, 0, &["ns/a"]),
         cap(1),
         now
     )));

@@ -88,12 +88,13 @@ fn job_is_suspended(job: &Job) -> bool {
 /// **INVARIANT: this LIST must be a quorum read.** The `ListParams` below must
 /// never set `resourceVersion`, `.at("0")`, or a `version_match` — that is not
 /// an oversight to "optimize" later. [`AdmissionLedger::admit`]'s
-/// reservation-release story depends on this call seeing a just-created Job
-/// the instant it exists: a watch-cache read can lag behind the apiserver, so
-/// it could miss a Job whose reservation was already dropped (because minting
-/// that Job was itself the release). The next reconcile's LIST would then
-/// undercount, re-admit into the same slot, and reopen the exact double-
-/// admission race the ledger exists to close.
+/// reservation-release story depends on it: a created Job's reservation is
+/// kept until a LIST shows the Job, and expires after
+/// [`CREATED_RESERVATION_TTL`] on the grounds that every LIST issued after the
+/// create would have shown it. A watch-cache read can lag behind the apiserver
+/// by more than any bound, so it could still miss the Job after the
+/// reservation expired, undercount, re-admit into the same slot, and reopen the
+/// exact double-admission race the ledger exists to close.
 pub async fn observe_live_pool(
     ctx: &Context,
     repo_pool_value: &str,
@@ -115,8 +116,9 @@ pub async fn observe_live_pool(
 ///
 /// **INVARIANT: a quorum read** — no `resourceVersion`, `.at("0")` or
 /// `version_match`, for the reason [`observe_live_pool`] spells out: a ledger
-/// releases a reservation the moment its Job is `seen`, so a stale read could
-/// undercount and re-admit into the same slot.
+/// releases a created Job's reservation once the Job is `seen` or its bounded
+/// expiry passes, so an arbitrarily stale read could undercount and re-admit
+/// into the same slot.
 pub(super) async fn list_managed_jobs(ctx: &Context, selector: &str) -> Result<Vec<Job>> {
     let selector = format!("{selector},{MANAGED_BY_LABEL}={MANAGED_BY_VALUE}");
     let job_api: Api<Job> = crate::controllers::scoped_api(&ctx.client, &ctx.watch_scope);
@@ -130,8 +132,9 @@ pub(super) async fn list_managed_jobs(ctx: &Context, selector: &str) -> Result<V
 /// against, plus the identity of every pooled Job the LIST actually returned.
 ///
 /// `seen` is the half [`AdmissionLedger`] needs and the counts cannot supply. A
-/// reservation exists only to cover the window between "this reconcile decided
-/// to create a Job" and "that Job is visible to a LIST"; the moment the Job IS
+/// reservation covers the window between "this reconcile decided to create a
+/// Job" and "a LIST has shown that Job" (it outlives the create itself, for
+/// the LISTs already in flight when the Job appeared); the moment the Job IS
 /// visible, the observation already accounts for it and the reservation must
 /// not be added on top. `seen` therefore holds EVERY pooled Job returned —
 /// terminal and suspended ones included, which the counts deliberately exclude
@@ -152,7 +155,7 @@ pub struct ObservedPool {
 /// One spelling, shared by [`observe_pool`] and every gate call site: two
 /// spellings of "which Job is this" could drift, and a drifted key would make
 /// the [`AdmissionLedger`] sweep miss — leaking a reservation until its RAII
-/// guard drops.
+/// guard drops or, for a created Job, [`CREATED_RESERVATION_TTL`] passes.
 pub fn job_key(namespace: &str, name: &str) -> String {
     format!("{namespace}/{name}")
 }
