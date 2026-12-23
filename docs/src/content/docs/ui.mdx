@@ -465,7 +465,10 @@ deliberate action.
 A `ClusterRepository` with
 [`execution.mode: Central`](/central-execution/) keeps its credentials in the
 operator namespace. Its session pod runs there too, and the operator writes no
-copy of the Secret.
+copy of the Secret. If the repository references its Secret in some other
+namespace, the session loads a Secret of the same name from the operator
+namespace instead, exactly as the repository's central backups do, so that is
+where it has to exist.
 
 The console creates the `Job` and execs into its pod as you. You therefore need
 the browse permissions in the operator namespace, as well as in the namespace of
@@ -478,17 +481,32 @@ request fails and the console shows the refusal.
 The session pod loads the repository's credentials from its own namespace,
 because a pod cannot load a Secret from anywhere else. A `ClusterRepository`
 usually keeps its Secret in the operator's namespace, so for a snapshot in an app
-namespace the session asks for a **copy**, and the operator writes it. The
-console and the person browsing never touch the Secret.
+namespace the session loads the same Secret a backup in that namespace loads.
+That is one of two things, decided by
+[the same rule as backups](/movers/#the-credentials-secret):
 
-The operator copies it only under the gates a backup's
+- **The Secret you placed there yourself (self-managed, the default).** When the
+  run that took the snapshot did not opt into projection, the session loads a
+  Secret of the same name from the snapshot's namespace, the one its backups
+  already use. Nothing is copied, and `credentialProjection.allowed` on the
+  repository does not matter.
+- **A copy the operator writes (projection).** When the run opted in, the session
+  asks for a **copy**, and the operator writes it.
+
+The console and the person browsing never touch the Secret either way. The
+console cannot check that a self-managed Secret exists, because it cannot read
+Secrets. If it is missing, the session pod cannot start, and after about 30
+seconds the console says which Secret to create in which namespace, or which
+settings would let the operator copy it instead.
+
+The operator copies a Secret only under the gates a backup's
 [credential projection](/movers/) passes, checked again against the live
 objects:
 
 - the `ClusterRepository` sets `spec.credentialProjection.allowed: true`;
 - the run that took the snapshot opted in, through its `SnapshotPolicy`'s
-  `spec.credentialProjection.enabled: true` (a snapshot taken before that stays
-  unbrowsable this way: browsing never widens what the backup was allowed);
+  `spec.credentialProjection.enabled: true` (a snapshot taken before that is
+  self-managed, as above: browsing never widens what the backup was allowed);
 - the snapshot's namespace is in the repository's `allowedNamespaces`;
 - the chart grants the operator Secret writes
   (`features.credentialProjection.enabled`).
@@ -500,6 +518,23 @@ carries a Warning Event saying the same. The operator checks a refused session
 again every 15 seconds while it lives, so fixing the gate and retrying lets it
 start without ending the session first. If you would rather not copy credentials
 at all, `kubectl kopiur browse --local` reads from your own machine instead.
+
+:::caution[An opted-in snapshot needs the copy]
+
+A snapshot whose run opted into projection is refused while the
+`ClusterRepository` does not allow it, even if you placed the Secret in the
+namespace yourself. The backup of that run was refused the same way. Either set
+`spec.credentialProjection.allowed: true` on the `ClusterRepository`, or turn
+`spec.credentialProjection.enabled` off on the `SnapshotPolicy`, place the Secret
+yourself, and browse a snapshot it takes after that.
+
+:::
+
+Sessions are shared per repository and namespace. A snapshot may join a session
+another snapshot of the same repository started, whichever way that session got
+its credentials. So an opted-in snapshot can land in a session that loads your
+own Secret. If that Secret is missing, the console says so: create it, or end
+that session and retry, which starts one with the operator's copy.
 
 ## Caps, and what a user sees when they hit one
 

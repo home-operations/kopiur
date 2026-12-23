@@ -22,6 +22,8 @@
 //! - `adoption_pass` / `adopt` — auto-adoption of discovered snapshots.
 //! - `verify_fold` / `verify_schedule` — the verification status fold, and the
 //!   verify scheduling grid.
+//! - `verify_queue` — the `VerificationQueued` condition for verifies waiting
+//!   behind a repository's verify cap (#892).
 //! - `status` — condition projection and the final status body.
 //! - `identity` — identity resolution and the `status.resolved` mirror.
 
@@ -53,6 +55,7 @@ mod trigger_gate;
 mod trigger_mint;
 mod trigger_run_hash;
 mod verify_fold;
+mod verify_queue;
 mod verify_schedule;
 
 use cache_reset::{CACHE_RESET_RETRY, CacheReset, cache_reset_step};
@@ -93,7 +96,16 @@ pub async fn reconcile(config: Arc<SnapshotPolicy>, ctx: Arc<Context>) -> Result
     // whose repository is missing can still drop its cache), and while one is
     // pending the policy comes back for it on a short cadence.
     let reset = cache_reset_step(&config, &ctx).await;
-    let result = reconcile_inner(&config, &ctx).await;
+    // #887: a child the apiserver rejected (a verify Job, say) is surfaced as
+    // a non-terminal `Stalled=True`, and cleared once a pass applies it.
+    let result = crate::io::surface_child_rejection_in_namespace(
+        &ctx.client,
+        config.as_ref(),
+        // Boxed: the pass's future is large, and moving it through the
+        // wrapper by value would put a copy of it on the stack.
+        Box::pin(reconcile_inner(&config, &ctx)),
+    )
+    .await;
     ctx.metrics
         .record_reconcile("SnapshotPolicy", start.elapsed().as_secs_f64());
     match (reset, result) {

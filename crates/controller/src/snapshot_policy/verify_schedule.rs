@@ -12,6 +12,7 @@ use super::identity::config_identity_for_path;
 use super::readiness::PolicyRepoTarget;
 use super::retention_view;
 use super::verify_fold::MultiVerification;
+use super::verify_queue::VerifyQueueState;
 use crate::context::Context;
 use crate::error::Result;
 
@@ -138,7 +139,8 @@ pub(super) fn verify_cell_anchor(
 /// member provisions its own `deep.capacity` of scratch, so a 4-PVC policy at
 /// `500Gi` would otherwise ask for 2 TiB of ephemeral storage at once.
 ///
-/// Returns the minimum requested requeue.
+/// Returns the minimum requested requeue and, when a due verify is waiting
+/// behind a repository's verify cap (#892), where.
 pub(super) struct VerifySteps<'a> {
     /// The READY repository targets, in spec order.
     pub(super) ready: &'a [&'a PolicyRepoTarget],
@@ -203,28 +205,66 @@ fn verify_verify_cells(
         .collect()
 }
 
-/// See [`VerifySteps`].
+/// [`run_verify_steps`]' answer.
+#[derive(Debug, Default)]
+pub(super) struct VerifyStepsOutcome {
+    /// The minimum requeue any cell asked for.
+    pub(super) requeue: Option<std::time::Duration>,
+    /// Whether any cell waits behind its repository's verify cap (#892),
+    /// folded over the cells that were evaluated.
+    pub(super) queue: VerifyQueueState,
+    /// The first error a repository or a cell failed with. The grid does NOT
+    /// stop at it: the remaining cells still run and [`Self::queue`] still
+    /// describes them, so one failing cell neither starves its siblings nor
+    /// leaves a stale `VerificationQueued=True` behind. The caller records the
+    /// queue state, then returns this.
+    pub(super) error: Option<crate::error::Error>,
+}
+
+impl VerifyStepsOutcome {
+    /// Keep the first error; log the later ones (only one can be returned).
+    fn failed(&mut self, policy: &str, err: crate::error::Error) {
+        match self.error {
+            None => self.error = Some(err),
+            Some(_) => tracing::warn!(
+                %policy,
+                error = %err,
+                "another verification cell failed in the same pass"
+            ),
+        }
+    }
+
+    /// Fold one evaluated cell in. Returns its `deep_active`.
+    fn observe(
+        &mut self,
+        out: crate::verification::VerifyStepResult,
+        rref: &kopiur_api::common::RepositoryRef,
+    ) -> bool {
+        self.queue = std::mem::take(&mut self.queue).observe(out.outcome, rref);
+        if let Some(rq) = out.requeue {
+            self.requeue = Some(self.requeue.map_or(rq, |c| c.min(rq)));
+        }
+        out.deep_active
+    }
+}
+
+/// See [`VerifySteps`]. Infallible by design: every failure is carried in
+/// [`VerifyStepsOutcome::error`] beside the state of the cells that did run.
 pub(super) async fn run_verify_steps(
     config: &SnapshotPolicy,
     ctx: &Context,
     namespace: &str,
     steps: &VerifySteps<'_>,
-) -> Result<Option<std::time::Duration>> {
-    let VerifySteps {
-        ready,
-        folded,
-        members: verify_members,
-        backups,
-        has_successful_snapshot,
-    } = *steps;
+) -> VerifyStepsOutcome {
+    let mut outcome = VerifyStepsOutcome::default();
     if config.spec.verification.is_none() {
-        return Ok(None);
+        return outcome;
     }
     // A `pvcSelector` that matched nothing: spawn nothing, stamp nothing (the
     // caller warned). Mirrors `SlotMintPlan::NothingMatched` on the backup side
     // — emphatically NOT a pathless run, which is what #456 was.
-    if verify_members.is_empty() {
-        return Ok(None);
+    if steps.members.is_empty() {
+        return outcome;
     }
     let is_multi = kopiur_api::is_multi_repo(&config.spec);
     let stamps = config
@@ -232,13 +272,56 @@ pub(super) async fn run_verify_steps(
         .as_ref()
         .map(|s| s.verification_stamps.clone())
         .unwrap_or_default();
-    let mut min_requeue: Option<std::time::Duration> = None;
+    let policy = config.name_any();
     let mut deep_hold = false;
-    for t in ready {
+    for t in steps.ready {
         let repo_key = is_multi.then(|| kopiur_api::common::repo_key(&t.rref, namespace));
+        let grid = RepoGrid {
+            config,
+            ctx,
+            namespace,
+            steps,
+            stamps: &stamps,
+            target: t,
+            repo_key,
+        };
+        if let Err(err) = grid.run(&mut outcome, &mut deep_hold).await {
+            outcome.failed(&policy, err);
+        }
+    }
+    outcome
+}
+
+/// One READY repository's column of the verify grid.
+struct RepoGrid<'a> {
+    config: &'a SnapshotPolicy,
+    ctx: &'a Context,
+    namespace: &'a str,
+    steps: &'a VerifySteps<'a>,
+    stamps: &'a std::collections::BTreeMap<String, String>,
+    target: &'a PolicyRepoTarget,
+    /// `Some(normalized repo key)` for a multi-repository policy.
+    repo_key: Option<String>,
+}
+
+impl RepoGrid<'_> {
+    /// Step every member cell of this repository. `Err` only for a failure
+    /// of the repository's shared inputs (its cells cannot be evaluated at
+    /// all); a single cell's failure is folded into `outcome` and the next
+    /// cell still runs.
+    async fn run(&self, outcome: &mut VerifyStepsOutcome, deep_hold: &mut bool) -> Result<()> {
+        let Self {
+            config,
+            ctx,
+            namespace,
+            steps,
+            stamps,
+            target: t,
+            repo_key,
+        } = self;
         let repo_has_successful = match repo_key.as_deref() {
-            Some(key) => multi_repo_has_success(backups, key),
-            None => has_successful_snapshot,
+            Some(key) => multi_repo_has_success(steps.backups, key),
+            None => steps.has_successful_snapshot,
         };
         // #456: the #168 gate is per (repository x member). A member has a
         // verifiable snapshot when a Succeeded child of this policy covers ITS
@@ -249,9 +332,9 @@ pub(super) async fn run_verify_steps(
             config,
             namespace,
             t,
-            verify_members,
+            steps.members,
             VerifyCellInputs {
-                backups,
+                backups: steps.backups,
                 repo_key: repo_key.as_deref(),
                 repo_has_successful,
             },
@@ -269,8 +352,7 @@ pub(super) async fn run_verify_steps(
             &crate::verification::probe_identities(&cells),
         )
         .await?;
-        for (member, (has_successful, identity)) in verify_members.iter().zip(cells.iter()) {
-            let has_successful = *has_successful;
+        for (member, (has_successful, identity)) in steps.members.iter().zip(cells.iter()) {
             let has_discovered = discovered.contains(identity);
             let key =
                 crate::verification::stamp_key(repo_key.as_deref(), member.member_tag.as_deref());
@@ -280,33 +362,33 @@ pub(super) async fn run_verify_steps(
                 repo_key: repo_key.clone(),
                 last_verified: verify_cell_anchor(
                     config,
-                    folded,
-                    &stamps,
+                    steps.folded,
+                    stamps,
                     key.as_deref(),
                     member.member_tag.is_some(),
                     repo_key.as_deref(),
                     namespace,
                 ),
-                has_successful,
+                has_successful: *has_successful,
                 source_path: member.source_path.as_deref(),
                 member_tag: member.member_tag.as_deref(),
             };
-            let out = crate::verification::verify_step(
+            let step = crate::verification::verify_step(
                 config,
                 ctx,
                 &vt,
                 namespace,
                 has_discovered,
-                deep_hold,
+                *deep_hold,
             )
-            .await?;
-            deep_hold |= out.deep_active;
-            if let Some(rq) = out.requeue {
-                min_requeue = Some(min_requeue.map_or(rq, |c: std::time::Duration| c.min(rq)));
+            .await;
+            match step {
+                Ok(out) => *deep_hold |= outcome.observe(out, &t.repo.repository_ref()),
+                Err(err) => outcome.failed(&config.name_any(), err),
             }
         }
+        Ok(())
     }
-    Ok(min_requeue)
 }
 
 /// The verification member grid (#456), out of the pass's ONE member

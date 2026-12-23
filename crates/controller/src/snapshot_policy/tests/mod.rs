@@ -27,6 +27,7 @@ use http::StatusCode;
 mod adoption;
 mod cache_reset;
 mod failure_history;
+mod label_values;
 mod multi_repo;
 mod policy_cascade;
 mod provenance;
@@ -40,6 +41,9 @@ mod trigger_child;
 mod trigger_lost;
 mod trigger_mint;
 mod verification_status;
+mod verify_grid;
+mod verify_queue;
+mod verify_queue_write;
 
 /// No run has completed and nothing is triggered — the default-mode
 /// run-outcome input for tests that are not about #871.

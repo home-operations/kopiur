@@ -216,7 +216,7 @@ spec:
   policyRef: { name: as-written }
 "#,
     );
-    assert_eq!(policy_of(&both), Some("as-written"));
+    assert_eq!(policy_of(&both), Some(PolicyOf::Named("as-written")));
 
     let label_only: Snapshot = from_yaml(
         r#"
@@ -227,7 +227,7 @@ metadata:
 spec: {}
 "#,
     );
-    assert_eq!(policy_of(&label_only), Some("nightly"));
+    assert_eq!(policy_of(&label_only), Some(PolicyOf::Named("nightly")));
 
     let neither: Snapshot = from_yaml(
         r#"

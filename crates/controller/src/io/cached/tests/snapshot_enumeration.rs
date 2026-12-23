@@ -1,6 +1,6 @@
 use super::*;
 
-fn prime_snapshot_store(ctx: &Context, objs: Vec<Snapshot>, synced: bool) {
+pub(super) fn prime_snapshot_store(ctx: &Context, objs: Vec<Snapshot>, synced: bool) {
     let (store, mut writer) = kube::runtime::reflector::store::<Snapshot>();
     for o in objs {
         writer.apply_watcher_event(&watcher::Event::Apply(o));
@@ -10,9 +10,9 @@ fn prime_snapshot_store(ctx: &Context, objs: Vec<Snapshot>, synced: bool) {
     ctx.snapshot_synced.store(synced, Ordering::Release);
 }
 
-const CONFIG_LABEL: &str = kopiur_api::consts::CONFIG_LABEL;
+pub(super) const CONFIG_LABEL: &str = kopiur_api::consts::CONFIG_LABEL;
 
-const SCHEDULE_LABEL: &str = kopiur_api::consts::SCHEDULE_LABEL;
+pub(super) const SCHEDULE_LABEL: &str = kopiur_api::consts::SCHEDULE_LABEL;
 
 #[test]
 fn snapshot_matches_requires_namespace_and_label() {
@@ -55,7 +55,7 @@ async fn snapshot_children_store_hit_filters_ns_and_label_without_http() {
         true,
     );
 
-    let mut got: Vec<String> = snapshot_children(&ctx, "team-a", CONFIG_LABEL, "pg")
+    let mut got: Vec<String> = snapshot_children(&ctx, "team-a", ChildOwner::Policy("pg"))
         .await
         .unwrap()
         .iter()
@@ -84,7 +84,7 @@ async fn snapshot_children_store_hit_schedule_label_excludes_intruders() {
         ],
         true,
     );
-    let got = snapshot_children(&ctx, "team-a", SCHEDULE_LABEL, "nightly")
+    let got = snapshot_children(&ctx, "team-a", ChildOwner::Schedule("nightly"))
         .await
         .unwrap();
     assert_eq!(got.len(), 1);
@@ -133,7 +133,7 @@ async fn snapshot_children_cold_store_falls_back_to_live_list() {
         false,
     );
 
-    let got = snapshot_children(&ctx, "team-a", CONFIG_LABEL, "pg")
+    let got = snapshot_children(&ctx, "team-a", ChildOwner::Policy("pg"))
         .await
         .unwrap();
     assert_eq!(got.len(), 1);
@@ -147,9 +147,34 @@ async fn snapshot_children_unset_store_falls_back_to_live_list() {
     let client = logging_client(log.clone(), StatusCode::OK, snapshot_list_body(vec![]));
     let ctx = Context::test_context(client);
 
-    let got = snapshot_children(&ctx, "team-a", CONFIG_LABEL, "pg")
+    let got = snapshot_children(&ctx, "team-a", ChildOwner::Policy("pg"))
         .await
         .unwrap();
     assert!(got.is_empty());
     assert_eq!(log.lock().unwrap().len(), 1, "unset store must LIST live");
+}
+
+#[tokio::test]
+async fn snapshot_children_of_a_long_owner_select_its_bounded_label_value() {
+    // #887: a 100-char policy's children carry `label_value(name)`, never the
+    // raw name (which the apiserver rejects). The enumeration takes the CR
+    // NAME and must select on that same bounded value — a raw-name compare
+    // would read the policy's whole population as empty, and GFS retention
+    // would see no children at all.
+    let long = "p".repeat(100);
+    let value = kopiur_api::naming::label_value(&long);
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let client = logging_client(log.clone(), StatusCode::NOT_FOUND, not_found_body());
+    let ctx = Context::test_context(client);
+    // As every writer does, the child also records its policy by full name.
+    let mut child = snapshot_row("team-a", "child", &[(CONFIG_LABEL, &value)]);
+    child.spec.policy_ref = Some(kopiur_api::common::PolicyRef {
+        name: long.clone(),
+        namespace: None,
+    });
+    prime_snapshot_store(&ctx, vec![child], true);
+    let got = snapshot_children(&ctx, "team-a", ChildOwner::Policy(&long))
+        .await
+        .unwrap();
+    assert_eq!(got.len(), 1, "the long policy's child is found");
 }

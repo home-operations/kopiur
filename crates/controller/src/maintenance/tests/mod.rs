@@ -249,7 +249,9 @@ fn jobs_client(
 mod due_slots;
 mod foreign_job;
 mod full_heals_quick;
+mod label_values;
 mod manual_runs;
+mod rejected_child;
 mod run_outcome;
 mod schedule_defaults;
 mod settle_jobs;

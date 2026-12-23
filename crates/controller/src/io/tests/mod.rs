@@ -160,6 +160,8 @@ mod stale_work_condition_clear;
 
 mod backend_failure_events;
 mod bootstrap_failures;
+mod child_rejected;
+mod child_rejected_wrapper;
 mod conditions;
 mod gate_writers;
 mod inherit_hold;
@@ -168,6 +170,7 @@ mod managed_maintenance;
 mod merge_noop;
 mod mover_identity;
 mod pins_identity;
+mod placement_parity;
 mod privilege_messages;
 mod pvc_consumer;
 mod read_only_mounts;

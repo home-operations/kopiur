@@ -154,6 +154,13 @@ pub(crate) fn reconcile_failure_event(err: &Error, uid: u32) -> FailureEvent {
                  object's YAML."
             ),
         ),
+        // The apiserver refused an object the operator built (#887). The
+        // message already carries what/why/fix; the hold is structural.
+        Error::ChildRejected { .. } => (
+            crate::consts::CHILD_REJECTED_REASON,
+            FIX_SPEC_ACTION,
+            err.to_string(),
+        ),
         // The message already carries what/why/fix; the scan retries on its own.
         Error::CatalogExpiryIncomplete { .. } => (
             crate::consts::CATALOG_EXPIRY_INCOMPLETE_REASON,

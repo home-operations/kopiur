@@ -100,6 +100,28 @@ $ kubectl get deploy,svc,cm,secret -n apps \
 
 The controller manages `Deployments`, `Services`, `ConfigMaps`, and `Secrets` for this feature.
 
+:::note[Repository names over 54 characters]
+
+A `Service` name may be at most 63 characters, so `<repo>-kopia-ui` only works for a repository name of up to 54 characters. For a longer name, every object above is named `<repo-head>-<hash>-kopia-ui` (and `…-kopia-ui-auth` and so on), kept within 63 characters. The `app.kubernetes.io/instance` label is shortened with a hash past 63 characters too. In 0.11.6 and earlier, a server for a repository that long did not work, because its `Service` could not be created. On upgrade the operator deletes the objects it left under the old names, but only those that belong to that repository. Read the current names from `status.server` and `status.server.generatedSecretRef`, not from the repository name.
+
+:::caution[The generated password changes once on that upgrade]
+
+For a repository name of 55 to 63 characters using generated credentials (`auth.generate`, the default), the old `<repo>-kopia-ui-auth` Secret is deleted and the server starts on a **new** generated password in the Secret under the new name. The old password stops working. The repository gets a `Normal` Event with reason `ServerPasswordRegenerated` when that happens:
+
+```console
+$ kubectl get events -n <ns> --field-selector reason=ServerPasswordRegenerated
+$ kubectl get secret -n <ns> "$(kubectl get repository <repo> -n <ns> -o jsonpath='{.status.server.generatedSecretRef.name}')" \
+    -o jsonpath='{.data.password}' | base64 -d
+```
+
+Repositories with shorter names, and any repository using `auth.secretRef`, keep their password.
+
+:::
+
+If the operator is not allowed to delete one of the old objects, it keeps trying and says so on the repository: the condition `LegacyServerObjectsReaped=False` names the object and gives the command to delete it by hand. That matters because the leftovers are a running Deployment and copies of the repository's credentials. While that condition is `False`, removing `spec.server` does not clear `status.server`, and deleting a `ClusterRepository` waits on its finalizer, so the leftovers are never forgotten. The condition turns `True` once they are gone. A repository that never had such objects never shows it.
+
+:::
+
 For a namespaced `Repository`, the objects carry an `ownerReference` back to the repository. A `ClusterRepository` cleans them up with a finalizer instead. See [ClusterRepository server](#clusterrepository-server).
 
 ### How the server gets the repository credentials

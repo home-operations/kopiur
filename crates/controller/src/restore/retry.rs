@@ -150,13 +150,16 @@ pub(super) fn arm_direct_retry(status: &mut serde_json::Value, live: &Restore) {
 ///   the Job has finished: a later pod may yet succeed.
 ///
 /// `observed` is the failed Job when the caller already looked at it; `None`
-/// (the reconcile-entry guard) looks it up.
+/// (the reconcile-entry guard) looks it up. `name` is the Restore's (status
+/// writes); `job_name` its mover Job's, which differs for a Restore name over
+/// 57 characters (#887, [`direct_restore_job_name`]).
 pub(super) async fn direct_mover_failed(
     ctx: &Context,
     restore: &Restore,
     api: &Api<Restore>,
     namespace: &str,
     name: &str,
+    job_name: &str,
     observed: Option<FailedMoverJob>,
 ) -> Result<Option<Action>> {
     use k8s_openapi::api::batch::v1::Job;
@@ -165,7 +168,7 @@ pub(super) async fn direct_mover_failed(
         Some(failed) => failed,
         None => {
             let job_api: Api<Job> = Api::namespaced(ctx.client.clone(), namespace);
-            match job_api.get_opt(name).await? {
+            match job_api.get_opt(job_name).await? {
                 None => FailedMoverJob {
                     job_uid: None,
                     pod_attempts: None,
@@ -228,7 +231,7 @@ pub(super) async fn direct_mover_failed(
                     | RestorePhase::Unknown(_),
                 )
                 | None => {
-                    io::delete_mover_run(&ctx.client, namespace, name).await?;
+                    io::delete_mover_run(&ctx.client, namespace, job_name).await?;
                     Ok(Some(Action::requeue(std::time::Duration::from_secs(5))))
                 }
             }
@@ -270,7 +273,7 @@ pub(super) async fn direct_mover_failed(
             // a crash before the delete replays the delete instead of counting
             // the same failure again.
             io::patch_status(api, name, status).await?;
-            io::delete_mover_run(&ctx.client, namespace, name).await?;
+            io::delete_mover_run(&ctx.client, namespace, job_name).await?;
             ctx.metrics.inc_restore_repository_retries(namespace);
             tracing::warn!(%namespace, restore = %name, "{message}");
             io::publish_warning_event(

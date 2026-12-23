@@ -57,7 +57,11 @@ pub(crate) fn maintenance_job_labels(cr_name: &str) -> BTreeMap<String, String> 
         COMPONENT_LABEL.to_string(),
         MAINTENANCE_COMPONENT.to_string(),
     );
-    labels.insert(MAINTENANCE_INSTANCE_LABEL.to_string(), cr_name.to_string());
+    // Bounded (#887): identical to the name up to 63 characters.
+    labels.insert(
+        MAINTENANCE_INSTANCE_LABEL.to_string(),
+        kopiur_api::naming::label_value(cr_name),
+    );
     labels
 }
 
@@ -337,9 +341,13 @@ pub(super) fn maintenance_job_name(cr: &str, mode: MaintenanceMode, slot: DateTi
 }
 
 /// The label selector matching every mover Job of the `Maintenance` CR
-/// `cr_name` (cron and manual alike) — see [`maintenance_job_labels`].
-pub(super) fn maintenance_job_selector(cr_name: &str) -> String {
-    format!("{COMPONENT_LABEL}={MAINTENANCE_COMPONENT},{MAINTENANCE_INSTANCE_LABEL}={cr_name}")
+/// `cr_name` (cron and manual alike) — see [`maintenance_job_labels`], whose
+/// bounded `label_value` it selects on.
+pub(crate) fn maintenance_job_selector(cr_name: &str) -> String {
+    format!(
+        "{COMPONENT_LABEL}={MAINTENANCE_COMPONENT},{}",
+        kopiur_api::naming::name_label_selector(MAINTENANCE_INSTANCE_LABEL, cr_name)
+    )
 }
 
 /// Whether any non-terminal maintenance Job carries this `Maintenance` CR's

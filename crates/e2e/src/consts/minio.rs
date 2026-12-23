@@ -65,6 +65,9 @@ pub const BUCKETS: &[&str] = &[
     "kopiur-proj-stable",
     // A browse session reads through the operator's copy, which goes with it.
     "kopiur-proj-browse",
+    // #893: with projection off, a browse session loads the same-named Secret
+    // the user placed in the namespace, as that namespace's backups do.
+    "kopiur-proj-selfmgd",
     // #255: the SnapshotPolicy is deleted BEFORE its Snapshot, so the delete Job must
     // re-project credentials against the opt-in pinned at run time.
     "kopiur-proj-orphan",

@@ -103,7 +103,13 @@ pub fn stalled_since(
 ) -> Option<String> {
     conditions
         .iter()
-        .find(|c| c.type_ == kopiur_api::consts::STALLED_CONDITION && c.status == "True")
+        // A standing child rejection (#887) is not the repository going
+        // terminal: the operator is still retrying it.
+        .find(|c| {
+            c.type_ == kopiur_api::consts::STALLED_CONDITION
+                && c.status == "True"
+                && !crate::io::is_child_rejection(c)
+        })
         .map(|c| c.last_transition_time.0.to_string())
 }
 

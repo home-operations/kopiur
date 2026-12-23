@@ -114,22 +114,20 @@ fn a_session_that_cannot_load_its_credentials_names_the_setting_not_a_flag() {
     assert_eq!(
         owner.0.fix,
         "set `spec.credentialProjection.allowed: true` on the ClusterRepository, so the \
-             operator copies its credentials for the session as it does for backups"
-    );
-    let consumer = refused(ProjectionBlock::ConsumerNotOptedIn {
-        snapshot: "vaultwarden-1".to_string(),
-    });
-    assert_eq!(
-        consumer.0.fix,
-        "set `spec.credentialProjection.enabled: true` on the SnapshotPolicy; snapshots it \
-             takes after that can be browsed"
+             operator copies its credentials for the session as it does for backups; or turn \
+             `spec.credentialProjection.enabled` off on the SnapshotPolicy, create the \
+             credential Secret in the snapshot's namespace yourself, and browse a snapshot it \
+             takes after that"
     );
     let namespaced = refused(ProjectionBlock::NotAClusterRepository);
     assert_eq!(
         namespaced.0.fix,
-        "keep the Repository and its credential Secret in the snapshot's namespace"
+        "keep the Repository and its credential Secret in the snapshot's namespace; or turn \
+             `spec.credentialProjection.enabled` off on the SnapshotPolicy, create the credential \
+             Secret in the snapshot's namespace yourself, and browse a snapshot it takes after \
+             that"
     );
-    for api in [owner, consumer, namespaced] {
+    for api in [owner, namespaced] {
         assert!(!api.0.fix.contains("--local"), "{}", api.0.fix);
         assert!(
             api.0.what.contains("kopiur"),

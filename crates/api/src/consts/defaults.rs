@@ -111,16 +111,16 @@ pub fn effective_mass_deletion_threshold(p: Option<&crate::common::DeletionProte
 /// // No block at all, no field, and an explicit 0 are the same state: uncapped.
 /// assert_eq!(effective_max_concurrent_jobs(None), None);
 /// assert_eq!(
-///     effective_max_concurrent_jobs(Some(&ConcurrencySpec { max_concurrent_jobs: None, max_concurrent_delete_jobs: None })),
+///     effective_max_concurrent_jobs(Some(&ConcurrencySpec { max_concurrent_jobs: None, ..Default::default() })),
 ///     None,
 /// );
 /// assert_eq!(
-///     effective_max_concurrent_jobs(Some(&ConcurrencySpec { max_concurrent_jobs: Some(0), max_concurrent_delete_jobs: None })),
+///     effective_max_concurrent_jobs(Some(&ConcurrencySpec { max_concurrent_jobs: Some(0), ..Default::default() })),
 ///     None,
 /// );
 /// // A positive value caps the pool.
 /// assert_eq!(
-///     effective_max_concurrent_jobs(Some(&ConcurrencySpec { max_concurrent_jobs: Some(3), max_concurrent_delete_jobs: None }))
+///     effective_max_concurrent_jobs(Some(&ConcurrencySpec { max_concurrent_jobs: Some(3), ..Default::default() }))
 ///         .map(|n| n.get()),
 ///     Some(3),
 /// );
@@ -139,9 +139,11 @@ pub fn effective_max_concurrent_jobs(
 /// `<job>-pgt-0` for each Job, and that name must itself fit the 63-character
 /// DNS-label limit, so a Job name may use at most `63 - len("-pgt-0")` = 57.
 /// (Pod names are not the constraint: they come from `generateName`, which the
-/// apiserver truncates.) Generated Job names are capped to this; a Job whose name
-/// IS a user-chosen CR name (a `Snapshot`'s backup Job, a `Restore`'s Job) cannot
-/// be renamed, so admission warns when such a name is longer.
+/// apiserver truncates.) Every generated Job name is capped to this, including
+/// a `Restore`'s mover Job, which since #887 is the Restore name only when that
+/// fits and a truncated-and-hashed form of it otherwise. The CLI and console
+/// also bound the DEFAULT `Restore`/`Snapshot` names they derive to it
+/// ([`crate::naming::bounded_default_name`]).
 pub const JOB_NAME_MAX: usize = 57;
 
 /// The per-repository snapshot-delete batch default when
@@ -171,6 +173,41 @@ pub fn effective_max_concurrent_delete_jobs(
     spec.and_then(|c| c.max_concurrent_delete_jobs)
         .and_then(|n| std::num::NonZeroUsize::new(n as usize))
         .unwrap_or(DEFAULT_MAX_CONCURRENT_DELETE_JOBS)
+}
+
+/// The per-repository verification cap when
+/// `concurrency.maxConcurrentVerifyJobs` is absent: four verify Jobs at once
+/// (issue #892). See [`effective_max_concurrent_verify_jobs`].
+pub const DEFAULT_MAX_CONCURRENT_VERIFY_JOBS: std::num::NonZeroUsize =
+    std::num::NonZeroUsize::MIN.saturating_add(3);
+
+/// The effective per-repository cap on live verification Jobs (quick and deep
+/// share it): `concurrency.maxConcurrentVerifyJobs` when positive,
+/// [`DEFAULT_MAX_CONCURRENT_VERIFY_JOBS`] (4) when absent, and `None`
+/// (unlimited) for an explicit `0`.
+///
+/// Unlike [`effective_max_concurrent_jobs`], absent is NOT unlimited: each
+/// verify lists the whole repository, so an unbounded fleet of policies on one
+/// repository is the self-feeding slowdown of issue #892. `0` stays available
+/// as the explicit opt-out.
+///
+/// ```
+/// use kopiur_api::common::ConcurrencySpec;
+/// use kopiur_api::consts::effective_max_concurrent_verify_jobs;
+///
+/// assert_eq!(effective_max_concurrent_verify_jobs(None).map(|n| n.get()), Some(4));
+/// let zero = ConcurrencySpec { max_concurrent_verify_jobs: Some(0), ..Default::default() };
+/// assert_eq!(effective_max_concurrent_verify_jobs(Some(&zero)), None);
+/// let two = ConcurrencySpec { max_concurrent_verify_jobs: Some(2), ..Default::default() };
+/// assert_eq!(effective_max_concurrent_verify_jobs(Some(&two)).map(|n| n.get()), Some(2));
+/// ```
+pub fn effective_max_concurrent_verify_jobs(
+    spec: Option<&crate::common::ConcurrencySpec>,
+) -> Option<std::num::NonZeroUsize> {
+    match spec.and_then(|c| c.max_concurrent_verify_jobs) {
+        None => Some(DEFAULT_MAX_CONCURRENT_VERIFY_JOBS),
+        Some(n) => std::num::NonZeroUsize::new(n as usize),
+    }
 }
 
 /// Default kopia **content** cache budget, as a percentage of the mover cache

@@ -225,7 +225,16 @@ pub async fn reconcile(backup: Arc<Snapshot>, ctx: Arc<Context>) -> Result<Actio
     // This is the RELIABLE synced signal — see `Context::mark_snapshot_synced`.
     ctx.mark_snapshot_synced();
     let start = std::time::Instant::now();
-    let result = reconcile_inner(&backup, &ctx).await;
+    // #887: a child the apiserver rejected is surfaced as a non-terminal
+    // `Stalled=True`, and cleared once a pass applies it.
+    let result = crate::io::surface_child_rejection_in_namespace(
+        &ctx.client,
+        backup.as_ref(),
+        // Boxed: the pass's future is large, and moving it through the
+        // wrapper by value would put a copy of it on the stack.
+        Box::pin(reconcile_inner(&backup, &ctx)),
+    )
+    .await;
     ctx.metrics
         .record_reconcile("Snapshot", start.elapsed().as_secs_f64());
     result
@@ -242,11 +251,12 @@ fn backup_policy(backup: &Snapshot) -> Option<&str> {
 /// `Failed` has no such condition (the mover writes only `phase`), which is the seam
 /// the TerminalFailed heal + completion count keys on.
 fn snapshot_stalled(backup: &Snapshot) -> bool {
-    backup.status.as_ref().is_some_and(|s| {
-        s.conditions
-            .iter()
-            .any(|c| c.type_ == crate::consts::STALLED_CONDITION && c.status == "True")
-    })
+    // A standing child rejection (#887) is `Stalled=True` too, but it is a
+    // retry in progress, not a finalized terminal failure.
+    backup
+        .status
+        .as_ref()
+        .is_some_and(|s| io::terminally_stalled(&s.conditions))
 }
 
 /// Whether a Snapshot's failure looks repository-shaped (the backend, not the

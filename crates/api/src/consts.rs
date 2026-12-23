@@ -55,6 +55,19 @@ pub const SCHEDULE_LABEL: &str = "kopiur.home-operations.com/schedule";
 /// milestone of #368.)
 pub const SNAPSHOT_REPLICATION_LABEL: &str = "kopiur.home-operations.com/snapshot-replication";
 
+/// Annotation on a replicated copy `Snapshot` recording the FULL name of the
+/// `SnapshotReplication` that created it.
+///
+/// [`SNAPSHOT_REPLICATION_LABEL`] carries
+/// [`label_value`](crate::naming::label_value) of that name, which is bounded
+/// to 63 characters and therefore not unique: a replication with a long name
+/// and a second one whose name IS the first's bounded label value stamp the
+/// same label. The pruning pass deletes copies, so it selects by the label and
+/// then keeps only the rows whose annotation names it. An annotation rather
+/// than a label because a name can exceed a label value's length.
+pub const SNAPSHOT_REPLICATION_NAME_ANNOTATION: &str =
+    "kopiur.home-operations.com/snapshot-replication-name";
+
 /// Label tying a blob-replication mover Job back to its owning
 /// `RepositoryReplication` — the single-flight selector the controller uses,
 /// and the selector `kubectl kopiur replication run` prints when a requested
@@ -288,6 +301,22 @@ pub const MANAGED_BY_VALUE: &str = "kopiur";
 /// housekeeping (or an interactive session), excluded from the pool so a
 /// saturated backup queue can never starve them.
 pub const REPO_POOL_LABEL: &str = "kopiur.home-operations.com/repo-pool";
+
+/// Verify-pool membership label stamped on every verification mover `Job`, so
+/// one selector counts a repository's in-flight verifies for
+/// `spec.concurrency.maxConcurrentVerifyJobs` (issue #892) across every policy,
+/// namespace and execution site.
+///
+/// The value is `kopiur_controller::naming::repo_label` over the repository's
+/// **normalized** ref, passed through [`crate::naming::capped_name`] — the same
+/// repository identity [`REPO_POOL_LABEL`] carries, for the same reason (a
+/// namespace-blind spelling would merge two same-named repositories' caps).
+/// A separate key, not [`REPO_POOL_LABEL`]: verification is excluded from the
+/// mover pool, and sharing the key would let verifies occupy backup slots.
+///
+/// Verify Jobs minted by an operator that predates this label carry no value
+/// and are not counted, so an upgrade can briefly over-admit once.
+pub const VERIFY_POOL_LABEL: &str = "kopiur.home-operations.com/verify-pool";
 
 mod conditions;
 mod defaults;

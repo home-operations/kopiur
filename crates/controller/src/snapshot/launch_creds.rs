@@ -44,14 +44,13 @@ pub(super) async fn resolve_launch_creds(
         &io::CredsPrefix::snapshot_backup(name),
         owner,
         repo,
-        match site {
-            io::MoverSite::InNamespace => config
+        site.projects_credentials(
+            config
                 .spec
                 .credential_projection
                 .as_ref()
                 .is_some_and(|p| p.enabled),
-            io::MoverSite::Central(_) => false,
-        },
+        ),
         repo_ref.kind.kind_str(),
         &repo_ref.name,
     )

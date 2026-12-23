@@ -349,7 +349,8 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc`.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `maxConcurrentDeleteJobs` | integer | —<br><sub>min 1</sub> | Ceiling on how many snapshot-delete batch Jobs may run against this repository at once. **Absent means 1**: one batch at a time, and the next batch starts when the current one finishes.<br>A batch Job deletes hundreds of snapshots in a single kopia call. kopia serializes manifest deletes on the repository's index anyway, so running several batches in parallel adds no throughput. Each extra Job only loads the full index again against the same backend (issue #477). Raise it only for a fast local backend with a very large deletion backlog.<br>Must be at least 1. There is no "unlimited" value. Omit the field for the default. The controller-wide `maxConcurrentDeleteJobs` Helm value still caps delete Jobs across ALL repositories on top of this.<br>No schema `default:` is emitted (api-conventions §4a); the controller resolves absent to 1, so stored repositories carry no diff noise. |
-| `maxConcurrentJobs` | integer | —<br><sub>min 0</sub> | Ceiling on how many of this repository's mover Jobs may be in flight at once. Backup snapshots, restores, and replication runs that READ FROM this repository all draw from ONE pool — a repository's backend (and the bandwidth to it) is the shared resource, so splitting the budget per work kind would let three "safe" limits still saturate it.<br>Restores are **always admitted** and never parked: a restore is a recovery in progress, and holding one behind a queue of routine backups is exactly backwards. An in-flight restore still COUNTS toward the pool, so it displaces backups rather than adding to them.<br>Excluded from the pool entirely: maintenance (already single-flight per repository), verification, pin, and snapshot-delete batch Jobs. These are operator-driven housekeeping that must not be starved by a saturated backup pool. Delete batches have their own cap, `maxConcurrentDeleteJobs`.<br>Absent or `0` means unlimited — the default, and today's behavior.<br>No schema `default:` is emitted for this field (api-conventions §4a): absent and `0` are the SAME state (unlimited), so a materialized default would stamp `{maxConcurrentJobs: 0}` onto every stored repository — GitOps diff noise for a value that changes nothing. |
+| `maxConcurrentJobs` | integer | —<br><sub>min 0</sub> | Ceiling on how many of this repository's mover Jobs may be in flight at once. Backup snapshots, restores, and replication runs that READ FROM this repository all draw from ONE pool — a repository's backend (and the bandwidth to it) is the shared resource, so splitting the budget per work kind would let three "safe" limits still saturate it.<br>Restores are **always admitted** and never parked: a restore is a recovery in progress, and holding one behind a queue of routine backups is exactly backwards. An in-flight restore still COUNTS toward the pool, so it displaces backups rather than adding to them.<br>Excluded from the pool entirely: maintenance (already single-flight per repository), verification, pin, and snapshot-delete batch Jobs. These are operator-driven housekeeping that must not be starved by a saturated backup pool. Delete batches and verifications have their own caps, `maxConcurrentDeleteJobs` and `maxConcurrentVerifyJobs`.<br>Absent or `0` means unlimited — the default, and today's behavior.<br>No schema `default:` is emitted for this field (api-conventions §4a): absent and `0` are the SAME state (unlimited), so a materialized default would stamp `{maxConcurrentJobs: 0}` onto every stored repository — GitOps diff noise for a value that changes nothing. |
+| `maxConcurrentVerifyJobs` | integer | —<br><sub>min 0</sub> | Ceiling on how many verification Jobs (quick and deep together) may run against this repository at once, across every `SnapshotPolicy` that verifies it. **Absent means 4**; `0` means unlimited.<br>Verification is not cheap metadata work. Every `kopia snapshot verify` first lists every blob in the repository, whichever snapshots it then checks, so N policies verifying one repository are N full listings of the same backend. On a slow backend those listings slow each other down until none of them finishes (issue #892). Due verifies beyond the cap wait their turn, oldest due slot first, and the policy reports `VerificationQueued=True` while it waits.<br>A separate budget from `maxConcurrentJobs`, so verification never queues behind backups and backups never queue behind verification. Each policy still runs at most one verify per cell and its deep verifies one at a time; this cap bounds them across policies.<br>No schema `default:` is emitted (api-conventions §4a); the controller resolves absent to 4, so stored repositories carry no diff noise. |
 
 #### Repository `spec.create`
 
@@ -498,7 +499,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `cron` | string | **required** | The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter. |
-| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`). |
+| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or a compound value such as `2h30m`). |
 | `timezone` | string | — | IANA timezone the cron is evaluated in (e.g. `America/Chicago`); absent uses the enclosing schedule's timezone, else the controller default (UTC). |
 
 ###### Repository `spec.maintenance.schedule.quick`
@@ -506,7 +507,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `cron` | string | **required** | The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter. |
-| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`). |
+| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or a compound value such as `2h30m`). |
 | `timezone` | string | — | IANA timezone the cron is evaluated in (e.g. `America/Chicago`); absent uses the enclosing schedule's timezone, else the controller default (UTC). |
 
 #### Repository `spec.moverDefaults`
@@ -623,7 +624,7 @@ Externally tagged — set **exactly one** of: `compliance` · `disabled` · `gov
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `jitter` | string | — | Deterministic jitter window (Go-style duration, e.g. `10m`) applied to every consuming cron that doesn't set its own `jitter` — `SnapshotSchedule`, `Maintenance` (quick and full), `SnapshotPolicy` verification (quick and deep), and both replication kinds. Set once here instead of repeating it on every cron, so a whole repository's schedules spread their load off the top-of-the-hour thundering herd.<br>The spread is deterministic per `(scheduleUID, slot)`, not random: the same slot always lands on the same instant, so a restart never re-rolls it. Capped at 24h by validation — jitter is a spread WITHIN a cron period, not a schedule offset. |
+| `jitter` | string | — | Deterministic jitter window (Go-style duration, e.g. `10m` or `1h30m`) applied to every consuming cron that doesn't set its own `jitter` — `SnapshotSchedule`, `Maintenance` (quick and full), `SnapshotPolicy` verification (quick and deep), and both replication kinds. Set once here instead of repeating it on every cron, so a whole repository's schedules spread their load off the top-of-the-hour thundering herd.<br>The spread is deterministic per `(scheduleUID, slot)`, not random: the same slot always lands on the same instant, so a restart never re-rolls it. Capped at 24h by validation — jitter is a spread WITHIN a cron period, not a schedule offset. |
 | `timezone` | string | — | IANA timezone name applied to every consuming cron that doesn't set its own `timezone` (e.g. `America/New_York`). Set once here instead of repeating it on every `SnapshotPolicy.verification`, `RepositoryReplication.schedule`, and `Maintenance.schedule` cron. |
 
 #### Repository `spec.seed`
@@ -1458,7 +1459,8 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc`.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `maxConcurrentDeleteJobs` | integer | —<br><sub>min 1</sub> | Ceiling on how many snapshot-delete batch Jobs may run against this repository at once. **Absent means 1**: one batch at a time, and the next batch starts when the current one finishes.<br>A batch Job deletes hundreds of snapshots in a single kopia call. kopia serializes manifest deletes on the repository's index anyway, so running several batches in parallel adds no throughput. Each extra Job only loads the full index again against the same backend (issue #477). Raise it only for a fast local backend with a very large deletion backlog.<br>Must be at least 1. There is no "unlimited" value. Omit the field for the default. The controller-wide `maxConcurrentDeleteJobs` Helm value still caps delete Jobs across ALL repositories on top of this.<br>No schema `default:` is emitted (api-conventions §4a); the controller resolves absent to 1, so stored repositories carry no diff noise. |
-| `maxConcurrentJobs` | integer | —<br><sub>min 0</sub> | Ceiling on how many of this repository's mover Jobs may be in flight at once. Backup snapshots, restores, and replication runs that READ FROM this repository all draw from ONE pool — a repository's backend (and the bandwidth to it) is the shared resource, so splitting the budget per work kind would let three "safe" limits still saturate it.<br>Restores are **always admitted** and never parked: a restore is a recovery in progress, and holding one behind a queue of routine backups is exactly backwards. An in-flight restore still COUNTS toward the pool, so it displaces backups rather than adding to them.<br>Excluded from the pool entirely: maintenance (already single-flight per repository), verification, pin, and snapshot-delete batch Jobs. These are operator-driven housekeeping that must not be starved by a saturated backup pool. Delete batches have their own cap, `maxConcurrentDeleteJobs`.<br>Absent or `0` means unlimited — the default, and today's behavior.<br>No schema `default:` is emitted for this field (api-conventions §4a): absent and `0` are the SAME state (unlimited), so a materialized default would stamp `{maxConcurrentJobs: 0}` onto every stored repository — GitOps diff noise for a value that changes nothing. |
+| `maxConcurrentJobs` | integer | —<br><sub>min 0</sub> | Ceiling on how many of this repository's mover Jobs may be in flight at once. Backup snapshots, restores, and replication runs that READ FROM this repository all draw from ONE pool — a repository's backend (and the bandwidth to it) is the shared resource, so splitting the budget per work kind would let three "safe" limits still saturate it.<br>Restores are **always admitted** and never parked: a restore is a recovery in progress, and holding one behind a queue of routine backups is exactly backwards. An in-flight restore still COUNTS toward the pool, so it displaces backups rather than adding to them.<br>Excluded from the pool entirely: maintenance (already single-flight per repository), verification, pin, and snapshot-delete batch Jobs. These are operator-driven housekeeping that must not be starved by a saturated backup pool. Delete batches and verifications have their own caps, `maxConcurrentDeleteJobs` and `maxConcurrentVerifyJobs`.<br>Absent or `0` means unlimited — the default, and today's behavior.<br>No schema `default:` is emitted for this field (api-conventions §4a): absent and `0` are the SAME state (unlimited), so a materialized default would stamp `{maxConcurrentJobs: 0}` onto every stored repository — GitOps diff noise for a value that changes nothing. |
+| `maxConcurrentVerifyJobs` | integer | —<br><sub>min 0</sub> | Ceiling on how many verification Jobs (quick and deep together) may run against this repository at once, across every `SnapshotPolicy` that verifies it. **Absent means 4**; `0` means unlimited.<br>Verification is not cheap metadata work. Every `kopia snapshot verify` first lists every blob in the repository, whichever snapshots it then checks, so N policies verifying one repository are N full listings of the same backend. On a slow backend those listings slow each other down until none of them finishes (issue #892). Due verifies beyond the cap wait their turn, oldest due slot first, and the policy reports `VerificationQueued=True` while it waits.<br>A separate budget from `maxConcurrentJobs`, so verification never queues behind backups and backups never queue behind verification. Each policy still runs at most one verify per cell and its deep verifies one at a time; this cap bounds them across policies.<br>No schema `default:` is emitted (api-conventions §4a); the controller resolves absent to 4, so stored repositories carry no diff noise. |
 
 #### ClusterRepository `spec.create`
 
@@ -1619,7 +1621,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `cron` | string | **required** | The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter. |
-| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`). |
+| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or a compound value such as `2h30m`). |
 | `timezone` | string | — | IANA timezone the cron is evaluated in (e.g. `America/Chicago`); absent uses the enclosing schedule's timezone, else the controller default (UTC). |
 
 ###### ClusterRepository `spec.maintenance.schedule.quick`
@@ -1627,7 +1629,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `cron` | string | **required** | The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter. |
-| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`). |
+| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or a compound value such as `2h30m`). |
 | `timezone` | string | — | IANA timezone the cron is evaluated in (e.g. `America/Chicago`); absent uses the enclosing schedule's timezone, else the controller default (UTC). |
 
 #### ClusterRepository `spec.moverDefaults`
@@ -1744,7 +1746,7 @@ Externally tagged — set **exactly one** of: `compliance` · `disabled` · `gov
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `jitter` | string | — | Deterministic jitter window (Go-style duration, e.g. `10m`) applied to every consuming cron that doesn't set its own `jitter` — `SnapshotSchedule`, `Maintenance` (quick and full), `SnapshotPolicy` verification (quick and deep), and both replication kinds. Set once here instead of repeating it on every cron, so a whole repository's schedules spread their load off the top-of-the-hour thundering herd.<br>The spread is deterministic per `(scheduleUID, slot)`, not random: the same slot always lands on the same instant, so a restart never re-rolls it. Capped at 24h by validation — jitter is a spread WITHIN a cron period, not a schedule offset. |
+| `jitter` | string | — | Deterministic jitter window (Go-style duration, e.g. `10m` or `1h30m`) applied to every consuming cron that doesn't set its own `jitter` — `SnapshotSchedule`, `Maintenance` (quick and full), `SnapshotPolicy` verification (quick and deep), and both replication kinds. Set once here instead of repeating it on every cron, so a whole repository's schedules spread their load off the top-of-the-hour thundering herd.<br>The spread is deterministic per `(scheduleUID, slot)`, not random: the same slot always lands on the same instant, so a restart never re-rolls it. Capped at 24h by validation — jitter is a spread WITHIN a cron period, not a schedule offset. |
 | `timezone` | string | — | IANA timezone name applied to every consuming cron that doesn't set its own `timezone` (e.g. `America/New_York`). Set once here instead of repeating it on every `SnapshotPolicy.verification`, `RepositoryReplication.schedule`, and `Maintenance.schedule` cron. |
 
 #### ClusterRepository `spec.seed`
@@ -2651,7 +2653,7 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc` · `pvcSelector` ·
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `cron` | string | **required** | The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter. |
-| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`). |
+| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or a compound value such as `2h30m`). |
 | `timezone` | string | — | IANA timezone the cron is evaluated in (e.g. `America/Chicago`); absent uses the enclosing schedule's timezone, else the controller default (UTC). |
 
 ##### SnapshotPolicy `spec.verification.quick`
@@ -2669,7 +2671,7 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc` · `pvcSelector` ·
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `cron` | string | **required** | The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter. |
-| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`). |
+| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or a compound value such as `2h30m`). |
 | `timezone` | string | — | IANA timezone the cron is evaluated in (e.g. `America/Chicago`); absent uses the enclosing schedule's timezone, else the controller default (UTC). |
 
 ### SnapshotPolicy `status`
@@ -3707,7 +3709,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `cron` | string | **required** | The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter. |
-| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`). |
+| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or a compound value such as `2h30m`). |
 | `timezone` | string | — | IANA timezone the cron is evaluated in (e.g. `America/Chicago`); absent uses the enclosing schedule's timezone, else the controller default (UTC). |
 
 ##### Maintenance `spec.schedule.quick`
@@ -3715,7 +3717,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `cron` | string | **required** | The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter. |
-| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`). |
+| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or a compound value such as `2h30m`). |
 | `timezone` | string | — | IANA timezone the cron is evaluated in (e.g. `America/Chicago`); absent uses the enclosing schedule's timezone, else the controller default (UTC). |
 
 #### Maintenance `spec.credentialProjection`
@@ -4138,7 +4140,7 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc`.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `cron` | string | **required** | The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter. |
-| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`). |
+| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or a compound value such as `2h30m`). |
 | `timezone` | string | — | IANA timezone the cron is evaluated in (e.g. `America/Chicago`); absent uses the enclosing schedule's timezone, else the controller default (UTC). |
 
 #### RepositoryReplication `spec.sourceRef`
@@ -4295,7 +4297,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `cron` | string | **required** | The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter. |
-| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`). |
+| `jitter` | string | — | Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or a compound value such as `2h30m`). |
 | `timezone` | string | — | IANA timezone the cron is evaluated in (e.g. `America/Chicago`); absent uses the enclosing schedule's timezone, else the controller default (UTC). |
 
 #### SnapshotReplication `spec.sourceRef`

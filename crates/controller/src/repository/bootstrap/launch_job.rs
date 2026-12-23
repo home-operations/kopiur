@@ -178,8 +178,7 @@ pub(crate) async fn launch_job<R: RepoObject>(
             ctx.metrics.inc_secrets_projected(job_ns, s.projected);
         }
     }
-    let mut labels = BTreeMap::new();
-    labels.insert(R::OWNER_LABEL.to_string(), name.to_string());
+    let mut labels = bootstrap_job_labels(R::OWNER_LABEL, name);
     mover_identity.decorate_labels(&mut labels);
     // A filesystem backend mounts its repo volume (PVC / inline NFS) read-write so
     // the mover can create/connect the repository; object stores mount nothing.
@@ -379,4 +378,14 @@ pub(crate) async fn launch_job<R: RepoObject>(
     io::patch_status(api, name, create_status).await?;
     tracing::info!(repo = %name, repo_kind = R::KIND_STR, backend = backend.kind_str(), namespace = %job_ns, "launched repository bootstrap Job");
     Ok(Action::requeue(Duration::from_secs(15)))
+}
+
+/// The owner back-reference label a bootstrap/discovery Job carries:
+/// `owner_label` = [`kopiur_api::naming::label_value`] of the repository name
+/// (#887; identical up to 63 characters). Pure.
+pub(crate) fn bootstrap_job_labels(owner_label: &str, name: &str) -> BTreeMap<String, String> {
+    BTreeMap::from([(
+        owner_label.to_string(),
+        kopiur_api::naming::label_value(name),
+    )])
 }

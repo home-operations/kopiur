@@ -105,11 +105,7 @@ pub(super) async fn handle_restore(
         )
         .await,
     );
-    // #547: the restore Job takes this Restore's name.
-    if req.operation == Operation::Create
-        && let Some(name) = obj.metadata.name.as_deref()
-    {
-        warnings.extend(api::validate::job_name_length_warning("Restore", name));
-    }
+    // No Job-name-length warning here (#887): the controller derives a
+    // bounded (≤ 57-character) mover Job name from any Restore name.
     Ok(with_warnings(resp, warnings))
 }

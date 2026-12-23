@@ -18,7 +18,9 @@
 //! [`pool_verdict`] — pure, exhaustive, no IO — decides whether a run may mint
 //! its mover Job now or must park, and [`AdmissionLedger`] makes the
 //! observe→decide→create sequence atomic so two simultaneous reconciles cannot
-//! both read an empty pool. The pieces are deliberately split so every
+//! both read an empty pool: observe→decide is one critical section per pool
+//! ([`PoolLocks`]), and the reservation it leaves covers the create until a
+//! later LIST shows the Job. The pieces are deliberately split so every
 //! interesting case is a table-driven unit test rather than a cluster fixture.
 //!
 //! **Every admitted run reserves, restores included.** "Never parked" and "never
@@ -36,20 +38,24 @@ mod membership;
 mod observe;
 mod park;
 mod verdict;
+mod verify_gate;
 
 pub use ledger::{
-    AdmissionGuard, AdmissionLedger, DeleteAdmissionLedger, DeleteCaps, DeleteVerdict,
-    LedgerVerdict,
+    AdmissionGuard, AdmissionLedger, CREATED_RESERVATION_TTL, DeleteAdmissionLedger, DeleteCaps,
+    DeleteVerdict, LedgerVerdict, PoolLockGuard, PoolLocks, PoolScope, VERIFY_WAITER_TTL,
+    VerifyAdmissionLedger, VerifyRequest, VerifySlotGuard, VerifyVerdict,
 };
 pub use membership::{MoverJobKind, counts_toward_repo_pool, repo_pool_label};
 pub use observe::{
-    ObservedPool, count_pool, job_key, job_occupies_slot, observe_live_pool, observe_pool,
+    ObservedPool, count_pool, job_key, job_occupies_slot, observe_labelled, observe_live_pool,
+    observe_pool,
 };
 pub use park::{
     POOL_WAIT_REQUEUE, admit_or_park, pool_wait_requeue, repo_display, reserve_slot,
     slot_acquired_message, slot_gate_is_false, waiting_for_slot_message,
 };
 pub use verdict::{PoolCaps, PoolClass, PoolVerdict, pool_verdict};
+pub use verify_gate::{VerifyAdmission, admit_verify};
 
 #[cfg(test)]
 mod tests;

@@ -937,7 +937,9 @@ jobs:
             helm package deploy/helm/kopiur \
               --version "${version}" \
               --app-version "${apptag}"
-            helm push "kopiur-${version}.tgz" "oci://ghcr.io/${OWNER}/charts-preview"
+            # Retries the same archive: GHCR can briefly fail to read back a
+            # manifest it just stored, which fails the tag step (see the script).
+            scripts/helm-push-retry.sh "kopiur-${version}.tgz" "oci://ghcr.io/${OWNER}/charts-preview"
           done
           {
             echo "### Chart"

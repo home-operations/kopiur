@@ -65,7 +65,11 @@ pub fn validate_repository_health(
 /// (`context` names the kind for the message). `maxConcurrentDeleteJobs` must be
 /// at least 1: 0 would never delete anything, and there is deliberately no
 /// "unlimited" spelling. `maxConcurrentJobs` keeps its own contract (0 means
-/// unlimited), so it is not checked here.
+/// unlimited), so it is not checked here, and neither is
+/// `maxConcurrentVerifyJobs` (#892): every value of it is meaningful — `0` is
+/// its documented "unlimited" opt-out and any positive value is a cap — so
+/// there is no value to refuse. Its resolver is
+/// [`crate::consts::effective_max_concurrent_verify_jobs`].
 pub fn validate_repository_concurrency(
     concurrency: Option<&crate::common::ConcurrencySpec>,
     context: &str,

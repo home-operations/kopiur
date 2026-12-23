@@ -151,8 +151,9 @@ struct Launch<'a> {
     /// reference the Restore itself; the Job/ConfigMap/cache are named after
     /// `job_name` instead.
     name: &'a str,
-    /// The Job this dispatch applies (`{restore}` for a direct restore, the
-    /// claim's populate Job for a populator).
+    /// The Job this dispatch applies: [`direct_restore_job_name`] (the Restore
+    /// name, bounded to 57) for a direct restore, the claim's populate Job for
+    /// a populator.
     job_name: &'a str,
     selection: &'a RestoreSelection,
     dispatch: &'a RestoreDispatch<'a>,
@@ -240,10 +241,10 @@ pub(super) async fn run_restore_mover(
     // mints anything — so the reservation covers the WHOLE window between this
     // decision and `apply_mover_objects` far below.
     //
-    // `_slot` is bound with a NAME (not `_`) so it lives to the end of this
-    // function rather than dropping at the end of the statement; every exit
-    // from here on — the `?`s, the early returns, an unwinding panic — releases
-    // it exactly once. See [`reserve_restore_slot`] for why it is unconditional.
+    // `slot` lives to the end of this function; every exit that created no
+    // Job — the `?`s, the early returns, an unwinding panic — releases it
+    // exactly once, and `created()` below keeps it for the Job once applied.
+    // See [`reserve_restore_slot`] for why it is unconditional.
     // A central mover loads the repository's credential Secrets, and mounts a
     // filesystem repository's PVC, from the operator namespace BY NAME. Only a
     // ClusterRepository may supply those names: a namespaced Repository is
@@ -251,7 +252,7 @@ pub(super) async fn run_restore_mover(
     if let Some(msg) = io::central_repository_refusal(site, repo.kind, "Restore", name) {
         return Err(Error::Validation(msg));
     }
-    let _slot = reserve_restore_slot(ctx, &repo, mover_ns, job_name).await?;
+    let slot = reserve_restore_slot(ctx, &repo, mover_ns, job_name).await?;
 
     let mover_identity = identity::ensure_run_identity(&launch, &repo).await?;
     let resolved_mover = security::admit_mover_security(&launch, &repo).await?;
@@ -267,6 +268,10 @@ pub(super) async fn run_restore_mover(
     )
     .await?;
     io::apply_mover_objects(&ctx.client, mover_ns, job_name, None, &job).await?;
+    // The Job exists: its slot stays reserved until a LIST shows it.
+    if let Some(slot) = &slot {
+        slot.created();
+    }
     let source_label = match selection {
         RestoreSelection::Snapshot(id) => format!("snapshot {id}"),
         RestoreSelection::Resolve(sel) => {
@@ -408,7 +413,8 @@ pub(super) fn restore_target_pvc_race_error(pvc_ns: &str, pvc_name: &str) -> Err
 /// only once its Job exists.
 ///
 /// `job_name` MUST be the name of the Job this dispatch actually applies — the
-/// direct restore's (`{restore}`) or the populator's (`{restore}-populate`).
+/// direct restore's ([`direct_restore_job_name`], the bounded Restore name) or
+/// the populator's (`{restore}-populate`).
 /// [`run_restore_mover`] threads ONE binding into both this call and
 /// `apply_mover_objects`, which is what keeps the reservation matchable by the
 /// ledger's observed-Job sweep; a second spelling could drift and leave a

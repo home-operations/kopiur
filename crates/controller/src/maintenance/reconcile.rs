@@ -36,7 +36,16 @@ pub async fn reconcile(
     ctx: std::sync::Arc<Context>,
 ) -> Result<Action> {
     let start = std::time::Instant::now();
-    let result = reconcile_inner(&maint, &ctx).await;
+    // #887: a child the apiserver rejected is surfaced as a non-terminal
+    // `Stalled=True`, and cleared once a pass applies it.
+    let result = crate::io::surface_child_rejection_in_namespace(
+        &ctx.client,
+        maint.as_ref(),
+        // Boxed: the pass's future is large, and moving it through the
+        // wrapper by value would put a copy of it on the stack.
+        Box::pin(reconcile_inner(&maint, &ctx)),
+    )
+    .await;
     ctx.metrics
         .record_reconcile("Maintenance", start.elapsed().as_secs_f64());
     record_maintenance_status_metrics(&maint, &ctx, result.is_ok()).await;

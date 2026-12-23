@@ -7,42 +7,12 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 
 use crate::io::{CredsSecretRef, ResolvedRepository, apply, mover_creds_secret_refs};
 
-/// The decision for projecting a repository credential Secret across namespaces
-/// (ADR-0005 §8). Pure + exhaustive so the fail-closed authorization model is
-/// tested in one place. A same-namespace Secret is never a "projection" — it is a
-/// verify-in-place, decided separately by the caller (`src_ns == job_ns`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProjectionDecision {
-    /// Copy the source Secret into the Job's namespace.
-    Project,
-    /// Do not project: surface the reason. Carries which gate was unmet.
-    Deny(ProjectionDenyReason),
-}
-
-/// Why a cross-namespace credential projection was denied (ADR-0005 §8).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProjectionDenyReason {
-    /// The consumer never opted in (`credentialProjection.enabled` is false/absent).
-    ConsumerNotOptedIn,
-    /// The repository owner has not allowed projection
-    /// (`ClusterRepository.credentialProjection.allowed` is false/absent).
-    OwnerNotAllowed,
-}
-
-/// Decide whether to project a repository credential Secret into a **foreign**
-/// consumer namespace (ADR-0005 §8). Fail-closed: projection requires BOTH the
-/// consumer opt-in (`enabled`) AND the repository-owner allow (`allowed`); operator
-/// RBAC is enforced separately at apply time (a `403` → actionable error). Pure +
-/// exhaustively matched so the authorization model lives in one tested place.
-///
-/// (RBAC is the third gate but it is an apply-time IO outcome, not a pure input.)
-pub fn projection_decision(consumer_enabled: bool, owner_allowed: bool) -> ProjectionDecision {
-    match (consumer_enabled, owner_allowed) {
-        (true, true) => ProjectionDecision::Project,
-        (false, _) => ProjectionDecision::Deny(ProjectionDenyReason::ConsumerNotOptedIn),
-        (true, false) => ProjectionDecision::Deny(ProjectionDenyReason::OwnerNotAllowed),
-    }
-}
+// The placement rule and the §8 projection gate live in `kopiur-api`, so the
+// browse data plane (`kopiur_ops::browse::resolve::session_creds`) places a
+// Secret exactly as a backup's mover does (#893).
+pub use kopiur_api::creds::{
+    CredsPlacement, ProjectionDecision, ProjectionDenyReason, creds_placement, projection_decision,
+};
 
 /// A repository's resolved credential Secret names as `envFrom` entries, with
 /// the password Secret keyed when `passwordSecretRef.key` is not
@@ -59,6 +29,7 @@ pub fn repo_creds(
 
 /// The credential Secret names a mover Job should load via `envFrom`, plus how
 /// many of them the operator actually projected (copied cross-namespace) this run.
+#[derive(Debug)]
 pub struct MoverCreds {
     /// Names to put in the Job's `envFrom`, in order.
     pub names: Vec<String>,
@@ -69,7 +40,8 @@ pub struct MoverCreds {
 
 /// Resolve the credential Secret names a mover Job should load via `envFrom`,
 /// handling both the self-managed default and gated cross-namespace projection
-/// (ADR-0005 §8).
+/// (ADR-0005 §8). Each ref is placed by the shared [`creds_placement`] rule,
+/// which browse sessions follow too.
 ///
 /// `owner` MUST be a namespaced CR living in `job_ns`: the projected copy
 /// carries it as a controller ownerRef, and a cross-namespace (or
@@ -86,10 +58,12 @@ pub struct MoverCreds {
 ///   layout): the Secret is already where the mover needs it. Verify it is present
 ///   and use its original name — no projection, no gate (there is nothing to copy
 ///   across a trust boundary). A missing one yields an actionable error.
-/// - **Cross-namespace** (a shared `ClusterRepository`): projection is gated by
-///   [`projection_decision`] — it requires BOTH `consumer_enabled` AND
-///   `owner_allowed`, else it **fails closed** with an actionable
-///   [`Error::MissingDependency`] naming the unmet gate. When permitted, read the
+/// - **Cross-namespace, consumer not opted in** (self-managed): the user is
+///   expected to have placed a same-named Secret in `job_ns`; verify it as above.
+/// - **Cross-namespace, consumer opted in** (a shared `ClusterRepository`):
+///   projection is gated by [`projection_decision`] — it requires BOTH
+///   `consumer_enabled` AND `owner_allowed`, else it **fails closed** with an
+///   actionable [`Error::MissingDependency`] naming the unmet gate. When permitted, read the
 ///   source Secret and apply the **stable per-CR copy** (named
 ///   [`CredsPrefix::secret_name`], owned by `owner`) into `job_ns`. A missing
 ///   source Secret / unresolvable source namespace yields an actionable error; a
@@ -102,9 +76,10 @@ pub struct MoverCreds {
 /// instead of accumulating per-run copies (#231). Cleanup is uniform and
 /// best-effort (never fails the run): trailing indices beyond the current
 /// source set are always reaped first, and every ref this run does NOT project
-/// (same-namespace, projection disabled, unresolved source) reaps its own
-/// stable copy BEFORE verification — so a leftover plaintext copy never
-/// outlives the opt-in, the topology, or an in-progress migration.
+/// (same-namespace, projection disabled, denied by the owner, unresolved
+/// source) reaps its own stable copy BEFORE it verifies or refuses — so a
+/// leftover plaintext copy never outlives the opt-in, the owner's allow, the
+/// topology, or an in-progress migration.
 #[allow(clippy::too_many_arguments)]
 pub async fn resolve_mover_creds(
     client: &kube::Client,
@@ -124,102 +99,89 @@ pub async fn resolve_mover_creds(
     let mut names = Vec::with_capacity(refs.len());
     let mut projected = 0u64;
     for (idx, r) in refs.iter().enumerate() {
-        let src_ns = match r.namespace.as_deref() {
-            Some(ns) => ns,
-            // No resolvable source namespace. If the Secret happens to already be in
-            // the Job's namespace we'd have matched the same-namespace branch via an
-            // explicit ns; with none resolvable we can neither verify-in-place nor
-            // project. When the consumer didn't ask for projection, fall back to the
-            // self-managed verify in job_ns; otherwise it's the unresolved-source error.
-            None => {
-                if consumer_enabled {
-                    return Err(Error::MissingDependency(projection_unresolved_ns_message(
-                        &r.name, ctx,
-                    )));
-                }
-                reap_quietly(
-                    &dst,
-                    &prefix.secret_name(idx),
-                    &owner.uid,
-                    job_ns,
-                    "leftover (projection not in use)",
-                )
-                .await;
-                // Presence-only verify: a metadata GET keeps the Secret
-                // payload off the wire (#382 M2b).
-                if dst.get_metadata_opt(&r.name).await?.is_none() {
-                    return Err(Error::MissingDependency(missing_creds_message(
-                        &r.name, job_ns, ctx,
-                    )));
-                }
-                names.push(r.name.clone());
+        // Every ref this run does not project reaps its own stable copy BEFORE
+        // the verify, so a leftover plaintext copy never outlives the opt-in,
+        // the topology, or an in-progress migration, even while this errors.
+        let leftover = match creds_placement(
+            r.namespace.as_deref(),
+            job_ns,
+            consumer_enabled,
+            owner_allowed,
+        ) {
+            // Permitted: project the stable per-CR copy owned by the consuming CR.
+            CredsPlacement::Project {
+                source_namespace: src_ns,
+            } => {
+                names.push(
+                    project_one_ref(client, &dst, job_ns, prefix, idx, owner, r, src_ns, ctx)
+                        .await?,
+                );
+                projected += 1;
                 continue;
             }
-        };
-        // Already in the mover's namespace (the common namespaced-Repository case):
-        // nothing to copy across a trust boundary. Verify it is present — exactly the
-        // self-managed path — and use its original name. No owner/consumer gate here.
-        if src_ns == job_ns {
-            // A stable copy may linger from an earlier cross-namespace layout
-            // (the topology changed, not the opt-in) — reap it BEFORE the
-            // verify, so an incomplete migration still cleans up.
-            reap_quietly(
-                &dst,
-                &prefix.secret_name(idx),
-                &owner.uid,
-                job_ns,
-                "leftover (source is now same-namespace)",
-            )
-            .await;
-            // Presence-only verify — metadata GET (#382 M2b).
-            if dst.get_metadata_opt(&r.name).await?.is_none() {
-                return Err(Error::MissingDependency(missing_creds_message(
-                    &r.name, job_ns, ctx,
-                )));
-            }
-            names.push(r.name.clone());
-            continue;
-        }
-        // Cross-namespace. If the consumer never opted in, this is the self-managed
-        // path: the user is expected to have placed the Secret in the mover namespace
-        // themselves (e.g. a hand-copied ClusterRepository password). Verify it is
-        // present in `job_ns` and use its name — never silently project without opt-in.
-        if !consumer_enabled {
-            // Projection may have been enabled earlier: reap our leftover
-            // stable copy BEFORE the verify (an incomplete hand-migration must
-            // not leave the plaintext copy behind while this errors).
-            reap_quietly(
-                &dst,
-                &prefix.secret_name(idx),
-                &owner.uid,
-                job_ns,
-                "leftover (projection disabled)",
-            )
-            .await;
-            // Presence-only verify — metadata GET (#382 M2b).
-            if dst.get_metadata_opt(&r.name).await?.is_none() {
-                return Err(Error::MissingDependency(missing_creds_message(
-                    &r.name, job_ns, ctx,
-                )));
-            }
-            names.push(r.name.clone());
-            continue;
-        }
-        // Consumer opted in: projection is gated. Fail closed unless the repository
-        // owner also allows it (ADR-0005 §8). (RBAC is the third gate, enforced at
-        // apply time below as a 403 → actionable error.)
-        match projection_decision(consumer_enabled, owner_allowed) {
-            ProjectionDecision::Project => {}
-            ProjectionDecision::Deny(reason) => {
+            // Consumer opted in, but the repository owner does not allow it:
+            // fail closed (ADR-0005 §8). RBAC is the third gate, enforced at
+            // apply time as a 403 → actionable error.
+            // The copy from when the owner still allowed it is a plaintext
+            // credential the owner has now revoked: reap it BEFORE refusing,
+            // or it outlives the revocation for as long as this errors.
+            CredsPlacement::Deny {
+                source_namespace: src_ns,
+            } => {
+                let copy = prefix.secret_name(idx);
+                reap_quietly(
+                    &dst,
+                    &copy,
+                    &owner.uid,
+                    job_ns,
+                    "revoked (owner no longer allows)",
+                )
+                .await;
                 return Err(Error::MissingDependency(projection_denied_message(
-                    &r.name, src_ns, job_ns, reason, ctx,
+                    &r.name, src_ns, job_ns, ctx,
                 )));
             }
+            // Consumer opted in, but there is no source namespace to copy
+            // from. A copy made while there was one is a leftover: reap it
+            // before refusing, for the same reason.
+            CredsPlacement::UnresolvedSource => {
+                let copy = prefix.secret_name(idx);
+                reap_quietly(
+                    &dst,
+                    &copy,
+                    &owner.uid,
+                    job_ns,
+                    "leftover (source unresolved)",
+                )
+                .await;
+                return Err(Error::MissingDependency(projection_unresolved_ns_message(
+                    &r.name, ctx,
+                )));
+            }
+            // Already in the mover's namespace (the common namespaced-Repository
+            // case): nothing to copy across a trust boundary. A stable copy may
+            // linger from an earlier cross-namespace layout (the topology
+            // changed, not the opt-in).
+            CredsPlacement::InPlace => "leftover (source is now same-namespace)",
+            // Elsewhere (or unresolvable) and the consumer never opted in: the
+            // user is expected to have placed the Secret in the mover namespace
+            // themselves (e.g. a hand-copied ClusterRepository password). Never
+            // silently project without opt-in; projection may have been on
+            // earlier, so its copy is a leftover.
+            CredsPlacement::SelfManaged => match r.namespace {
+                Some(_) => "leftover (projection disabled)",
+                None => "leftover (projection not in use)",
+            },
+        };
+        reap_quietly(&dst, &prefix.secret_name(idx), &owner.uid, job_ns, leftover).await;
+        // Presence-only verify: a metadata GET keeps the Secret payload off
+        // the wire (#382 M2b).
+        if dst.get_metadata_opt(&r.name).await?.is_none() {
+            return Err(Error::MissingDependency(missing_creds_message(
+                &r.name, job_ns, ctx,
+            )));
         }
-        // Permitted: project the stable per-CR copy owned by the consuming CR.
-        names
-            .push(project_one_ref(client, &dst, job_ns, prefix, idx, owner, r, src_ns, ctx).await?);
-        projected += 1;
+        names.push(r.name.clone());
     }
     Ok(MoverCreds { names, projected })
 }
@@ -336,31 +298,23 @@ pub async fn resolve_mover_creds_for(
 }
 
 /// Actionable message when a cross-namespace credential projection is denied by the
-/// fail-closed §8 gate. Names the unmet gate (consumer opt-in vs. repository-owner
-/// allow), the Secret + namespaces, and the concrete fix. The what/why/fix rule.
+/// fail-closed §8 gate: the consumer opted in, but the repository owner has not
+/// allowed it. That is the only denial that reaches here, since a consumer that
+/// did not opt in is self-managed ([`CredsPlacement::SelfManaged`]), never
+/// denied ([`CredsPlacement::Deny`] carries no other reason). Names the Secret +
+/// namespaces and both fixes. The what/why/fix rule.
 pub(super) fn projection_denied_message(
     secret: &str,
     src_ns: &str,
     job_ns: &str,
-    reason: ProjectionDenyReason,
     ctx: &CredsContext,
 ) -> String {
-    let (why, fix) = match reason {
-        ProjectionDenyReason::ConsumerNotOptedIn => (
-            "the consumer has not opted in to credential projection",
-            "set `spec.credentialProjection.enabled: true` on this SnapshotPolicy/Restore (the \
-             repository must also set `credentialProjection.allowed: true`), or create the \
-             Secret in the mover namespace yourself",
-        ),
-        ProjectionDenyReason::OwnerNotAllowed => (
-            "the ClusterRepository owner has not allowed credential projection",
-            "ask the repository owner to set `credentialProjection.allowed: true` on the \
-             ClusterRepository, or create the Secret in the mover namespace yourself",
-        ),
-    };
     format!(
-        "cannot copy Secret `{secret}` from `{src_ns}` to the mover namespace `{job_ns}`: {why} \
-         ({kind} `{name}`). Fix: {fix}.",
+        "cannot copy Secret `{secret}` from `{src_ns}` to the mover namespace `{job_ns}`: the \
+         ClusterRepository owner has not allowed credential projection ({kind} `{name}`). \
+         Fix: ask the repository owner to set `credentialProjection.allowed: true` on the \
+         ClusterRepository, or turn `spec.credentialProjection.enabled` off on this \
+         SnapshotPolicy/Restore and create the Secret in the mover namespace yourself.",
         kind = ctx.repo_kind,
         name = ctx.repo_name,
     )

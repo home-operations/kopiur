@@ -9,6 +9,10 @@
 #     `kubectl kopiur browse` sessions do not. Absent or 0 means unlimited (the
 #     default). Restores are always admitted but still occupy a slot, so a
 #     restore displaces backups rather than adding to them.
+#   * spec.concurrency.maxConcurrentVerifyJobs — a SEPARATE cap on
+#     verification Jobs (quick + deep) across every policy on the repository.
+#     Absent means 4; 0 means unlimited. Each verify lists the whole
+#     repository, so many policies on one repository need it (issue #892).
 #   * spec.scheduleDefaults.{timezone,jitter} — inherited at reconcile time by
 #     every cron consumer that doesn't set its own value: SnapshotSchedule,
 #     SnapshotPolicy verification, Maintenance (quick + full), and both
@@ -63,12 +67,18 @@ spec:
   # `sum by (repository) (kopiur_snapshot_waiting_for_slot)`.
   concurrency:
     maxConcurrentJobs: 3
+    # At most two verifications at once, across every SnapshotPolicy on this
+    # repository. A due verify beyond that waits (VerificationQueued=True on
+    # its policy) and runs, oldest due first, when one finishes. Watch with
+    # `count(kopiur_snapshot_verify_waiting_for_slot)`.
+    maxConcurrentVerifyJobs: 2
 
   # Set once here, inherited by every cron below that omits its own value.
   # jitter is DETERMINISTIC per (schedule UID, slot) — a restart or an HA
   # failover never re-rolls it — and is capped at 24h at admission.
   scheduleDefaults:
     timezone: America/New_York
+    # A Go-style duration: one unit (90m) or compound whole units (1h30m).
     jitter: 10m
 
   moverDefaults:

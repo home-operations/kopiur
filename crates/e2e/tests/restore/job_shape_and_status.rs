@@ -304,3 +304,105 @@ async fn restore_options_flag_sweep_reaches_work_spec_and_completes() {
 
     cleanup_restore(&restores, name).await;
 }
+
+/// #887 regression: a `Restore` named 67 characters — the length the CLI's
+/// default `restore-<source>-<ts>` reached for a replicated snapshot — used to
+/// get a mover Job named after it verbatim; the apiserver rejected that Job
+/// (422, `job-name` label over 63) and the 422 was retried forever behind
+/// `Stalled=False`, so the Restore sat in `Resolving`. The controller now
+/// derives a bounded (≤ 57) Job name: the restore must COMPLETE.
+#[tokio::test]
+#[ignore = "requires the e2e harness (mise run //crates/e2e:test)"]
+async fn a_67_char_restore_completes_through_a_bounded_job_name() {
+    let Some(world) = World::connect().await else {
+        return;
+    };
+    world.ensure(&[Need::Filesystem]).await.expect("fixtures");
+    let client = world.client().clone();
+    ensure_seed_backup(&client).await;
+    let restores: Api<Restore> = Api::namespaced(client.clone(), E2E_NAMESPACE);
+    let jobs: Api<Job> = Api::namespaced(client.clone(), E2E_NAMESPACE);
+
+    let name = "e2e-r-long-primary-to-r2-copy-708106a99fb1e68b-88a67726-20261221120";
+    assert_eq!(name.len(), 67, "the reporter's default-name length");
+    // `restore_json` restores into an operator-created `<name>-dst` PVC. It
+    // is not owned by the Restore, so it is deleted here, before (a rerun
+    // must not restore into a previous run's volume) and after.
+    let target_pvc = format!("{name}-dst");
+    let pvcs: Api<PersistentVolumeClaim> = Api::namespaced(client.clone(), E2E_NAMESPACE);
+    cleanup_restore(&restores, name).await;
+    delete_pvc_and_wait_gone(&pvcs, &target_pvc).await;
+    restores
+        .create(
+            &PostParams::default(),
+            &cr(restore_json(name, serde_json::json!({}))),
+        )
+        .await
+        .expect("create a 67-char Restore");
+
+    wait_phase(&restores, name, "Completed")
+        .await
+        .expect("a 67-char Restore must complete (it hung in Resolving before #887)");
+    wait_condition(&restores, name, "Ready", "True")
+        .await
+        .expect("the completed Restore heals Ready=True");
+    let s = status_json(&restores, name).await;
+    assert_eq!(
+        condition_field(&s, "Stalled", "status").as_deref(),
+        Some("False"),
+        "status: {s}"
+    );
+
+    // Its mover Job: exactly one, owned by the Restore, with a bounded name.
+    let uid = restores
+        .get(name)
+        .await
+        .expect("get Restore")
+        .metadata
+        .uid
+        .expect("uid");
+    let owned: Vec<String> = jobs
+        .list(&kube::api::ListParams::default())
+        .await
+        .expect("list Jobs")
+        .items
+        .into_iter()
+        .filter(|j| {
+            j.metadata
+                .owner_references
+                .as_ref()
+                .is_some_and(|refs| refs.iter().any(|r| r.uid == uid))
+        })
+        .filter_map(|j| j.metadata.name)
+        .collect();
+    assert_eq!(
+        owned.len(),
+        1,
+        "one mover Job, never a duplicate: {owned:?}"
+    );
+    assert!(
+        owned[0].len() <= kopiur_api::consts::JOB_NAME_MAX,
+        "the mover Job name is bounded: {} ({} chars)",
+        owned[0],
+        owned[0].len()
+    );
+    assert_ne!(
+        owned[0], name,
+        "the Job is not named after the 67-char Restore"
+    );
+    cleanup_restore(&restores, name).await;
+    delete_pvc_and_wait_gone(&pvcs, &target_pvc).await;
+}
+
+/// Delete a PVC (if present) and wait until it is gone.
+async fn delete_pvc_and_wait_gone(pvcs: &Api<PersistentVolumeClaim>, name: &str) {
+    let _ = pvcs.delete(name, &DeleteParams::default()).await;
+    wait_until(
+        &format!("PVC {name} deleted"),
+        default_timeout(),
+        poll_interval(),
+        || async { Ok::<_, kube::Error>(pvcs.get_opt(name).await?.is_none().then_some(())) },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("target PVC {name} should delete: {e}"));
+}

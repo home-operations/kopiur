@@ -25,3 +25,18 @@ fn a_long_repository_name_fits_the_pod_group_template_budget() {
     // 60 chars: the old name (70) could never have been created.
     assert_eq!(super::legacy_discovery_job_name(&"r".repeat(60)), None);
 }
+
+#[test]
+fn discovery_job_names_pairs_the_current_and_legacy_names() {
+    for len in [3usize, 47, 48, 53, 54, 60] {
+        let repo = "r".repeat(len);
+        assert_eq!(
+            super::discovery_job_names(&repo),
+            (
+                super::discovery_job_name(&repo),
+                super::legacy_discovery_job_name(&repo)
+            ),
+            "len {len}"
+        );
+    }
+}

@@ -1,11 +1,11 @@
-//! Which credential Secrets a session pod loads, and the per-snapshot
-//! projection gates (namespace opt-in, snapshot opt-in) that guard them.
+//! Which credential Secrets a session pod loads: the placement rule a backup's
+//! mover follows (`kopiur_api::creds::creds_placement`), read for the session.
 
-use kopiur_api::Snapshot;
 use kopiur_api::common::RepositoryKind;
-use kopiur_api::creds::mover_creds_secret_refs;
+use kopiur_api::creds::{CredsPlacement, creds_placement, mover_creds_secret_refs};
+use kopiur_api::{ExecutionMode, Snapshot};
 
-use super::BrowseTarget;
+use super::{BrowseTarget, RepoHandle};
 use crate::error::{OpsError, ProjectionBlock};
 
 /// Whether the operator may copy a credential Secret from another namespace into
@@ -37,6 +37,20 @@ pub enum SessionCreds {
         /// The copy the pod loads.
         copy_name: String,
     },
+    /// The Secret lives elsewhere and the snapshot's run did not opt into
+    /// projection, so, as for that run's backup, the pod loads a Secret of the
+    /// same name the user placed in the session's namespace themselves.
+    SelfManaged {
+        /// The Secret's name, here and at its source.
+        name: String,
+        /// Where the repository's original lives (`None` when the reference
+        /// pins no namespace). Only for messages: nothing reads it there.
+        source_namespace: Option<String>,
+        /// Where the repository's movers run. Only for messages: under
+        /// `Central` nothing is ever copied, so "enable projection" is not a
+        /// fix to offer for a missing Secret.
+        execution: ExecutionMode,
+    },
 }
 
 impl SessionCreds {
@@ -45,51 +59,87 @@ impl SessionCreds {
         match self {
             SessionCreds::Direct(name) => name,
             SessionCreds::Projected { copy_name, .. } => copy_name,
+            SessionCreds::SelfManaged { name, .. } => name,
         }
     }
 }
 
-/// The credential Secrets the session Job `job_name` loads via `envFrom`. One in
-/// the session's namespace loads directly. One elsewhere is a copy the operator
-/// writes, when the repository is a `ClusterRepository` that allows it and the
-/// snapshot's run opted in, the same gates a backup passes; otherwise it is
-/// refused, naming the gate. Pure.
+/// The credential Secrets the session Job `job_name` loads via `envFrom`,
+/// placed by the rule a backup's mover follows ([`creds_placement`]), so a
+/// Secret a backup of this namespace uses is one a session can use (#893):
+///
+/// - one in the session's namespace loads directly;
+/// - one elsewhere, when the snapshot's run did not opt into projection (or the
+///   repository runs Central, where nothing is ever copied), is self-managed:
+///   the pod loads the same-named Secret the user placed in the session's
+///   namespace;
+/// - one elsewhere, when the run opted in and the `ClusterRepository` allows
+///   it, is a copy the operator writes;
+/// - one elsewhere, when the run opted in and the owner does not allow it, is
+///   refused, naming the gate, as that run's backup was.
+///
+/// Pure: whether a self-managed Secret really exists is only learnt from the
+/// pod (a session reads no Secrets), see the session wait.
 pub fn session_creds(target: &BrowseTarget, job_name: &str) -> Result<Vec<SessionCreds>, OpsError> {
     let repo = &target.repo;
     let session_namespace = target.session_namespace.as_str();
+    // A Central mover runs in the operator namespace, where a projected copy
+    // could have no owner to be reaped with: the backup path turns projection
+    // off there, and so does the session.
+    // Decided by where the session RUNS ([`central_session`]), exactly as the
+    // controller decides it by the mover's site: a namespaced `Repository`
+    // never runs centrally, whatever its handle's `execution` says.
+    let consumer_enabled = match super::central_session(repo) {
+        false => target.projection.opted_in,
+        true => false,
+    };
+    // Only a ClusterRepository's owner can allow a copy; a namespaced
+    // Repository's gate is closed whatever `projection` says, as the
+    // controller's resolved repository reports it.
+    let owner_allowed = match repo.kind {
+        RepositoryKind::Repository => false,
+        RepositoryKind::ClusterRepository => target.projection.allowed,
+    };
     let refs = mover_creds_secret_refs(&repo.backend, &repo.encryption, repo.namespace.as_deref());
     let mut creds = Vec::with_capacity(refs.len());
     // Indexed by the ref's position, as the operator's copies are, so a
     // same-namespace password beside a cross-namespace auth Secret still
     // names the copy `-creds-1`.
-    for (idx, r) in refs.into_iter().enumerate() {
-        let source_namespace = match r.namespace {
-            Some(ns) if ns == session_namespace => {
-                creds.push(SessionCreds::Direct(r.name));
-                continue;
+    for (idx, r) in refs.iter().enumerate() {
+        let placement = creds_placement(
+            r.namespace.as_deref(),
+            session_namespace,
+            consumer_enabled,
+            owner_allowed,
+        );
+        creds.push(match placement {
+            CredsPlacement::InPlace => SessionCreds::Direct(r.name.clone()),
+            CredsPlacement::SelfManaged => SessionCreds::SelfManaged {
+                name: r.name.clone(),
+                source_namespace: r.namespace.clone(),
+                execution: repo.execution,
+            },
+            CredsPlacement::Project { source_namespace } => SessionCreds::Projected {
+                source_namespace: source_namespace.to_string(),
+                source_name: r.name.clone(),
+                copy_name: kopiur_api::creds::browse_session_copy_name(job_name, idx),
+            },
+            CredsPlacement::Deny { source_namespace } => {
+                return Err(OpsError::CredsOutsideSessionNamespace {
+                    secret: r.name.clone(),
+                    secret_namespace: source_namespace.to_string(),
+                    session_namespace: session_namespace.to_string(),
+                    blocked_by: projection_block(repo),
+                });
             }
-            Some(ns) => ns,
             // Only reachable for a ClusterRepository reference that pins no
-            // namespace (the webhook normally refuses this).
-            None => {
+            // namespace (the webhook normally refuses this) on an opted-in run.
+            CredsPlacement::UnresolvedSource => {
                 return Err(OpsError::ClusterRepoSecretNamespaceMissing {
-                    secret: r.name,
+                    secret: r.name.clone(),
                     repository: repo.name.clone(),
                 });
             }
-        };
-        if let Some(blocked_by) = projection_block(target) {
-            return Err(OpsError::CredsOutsideSessionNamespace {
-                secret: r.name,
-                secret_namespace: source_namespace,
-                session_namespace: session_namespace.to_string(),
-                blocked_by,
-            });
-        }
-        creds.push(SessionCreds::Projected {
-            source_namespace,
-            source_name: r.name,
-            copy_name: kopiur_api::creds::browse_session_copy_name(job_name, idx),
         });
     }
     Ok(creds)
@@ -106,31 +156,14 @@ pub fn snapshot_opted_in(snap: &Snapshot) -> bool {
         .is_some_and(|p| p.enabled)
 }
 
-/// The first gate that keeps the operator from copying a Secret for this
-/// session, or `None` when it may.
-pub(super) fn projection_block(target: &BrowseTarget) -> Option<ProjectionBlock> {
-    match target.repo.kind {
-        RepositoryKind::Repository => Some(ProjectionBlock::NotAClusterRepository),
-        // A Central repository keeps its credentials in the operator
-        // namespace. The session already runs there, so a Secret that is
-        // somewhere else is a misplaced Secret, never one to copy.
-        RepositoryKind::ClusterRepository
-            if target.repo.execution == kopiur_api::ExecutionMode::Central =>
-        {
-            Some(ProjectionBlock::CentralExecution {
-                repository: target.repo.name.clone(),
-            })
-        }
-        RepositoryKind::ClusterRepository if !target.projection.allowed => {
-            Some(ProjectionBlock::OwnerNotAllowed {
-                repository: target.repo.name.clone(),
-            })
-        }
-        RepositoryKind::ClusterRepository if !target.projection.opted_in => {
-            Some(ProjectionBlock::ConsumerNotOptedIn {
-                snapshot: target.snapshot.clone(),
-            })
-        }
-        RepositoryKind::ClusterRepository => None,
+/// The gate that keeps the operator from copying a Secret an opted-in run
+/// asked it to copy, for the refusal: the owner's allow, which a namespaced
+/// `Repository` never grants (only a `ClusterRepository`'s Secrets are copied).
+fn projection_block(repo: &RepoHandle) -> ProjectionBlock {
+    match repo.kind {
+        RepositoryKind::Repository => ProjectionBlock::NotAClusterRepository,
+        RepositoryKind::ClusterRepository => ProjectionBlock::OwnerNotAllowed {
+            repository: repo.name.clone(),
+        },
     }
 }

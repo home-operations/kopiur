@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 pub struct CronSpec {
     /// The cron expression, parsed by `croner`; may contain an `H` placeholder for deterministic jitter.
     pub cron: String,
-    /// Optional deterministic jitter window as a Go-style duration string (e.g. `30m`).
+    /// Optional deterministic jitter window as a Go-style duration string (e.g. `30m`, or
+    /// a compound value such as `2h30m`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jitter: Option<String>,
     /// IANA timezone the cron is evaluated in (e.g. `America/Chicago`); absent uses
@@ -49,7 +50,7 @@ pub struct ScheduleDefaults {
     /// `Maintenance.schedule` cron.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timezone: Option<String>,
-    /// Deterministic jitter window (Go-style duration, e.g. `10m`) applied to every
+    /// Deterministic jitter window (Go-style duration, e.g. `10m` or `1h30m`) applied to every
     /// consuming cron that doesn't set its own `jitter` — `SnapshotSchedule`,
     /// `Maintenance` (quick and full), `SnapshotPolicy` verification (quick and
     /// deep), and both replication kinds. Set once here instead of repeating it on

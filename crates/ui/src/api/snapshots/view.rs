@@ -31,7 +31,11 @@ pub fn view_row(snap: &Snapshot) -> SnapshotRow {
             .and_then(|s| s.phase.as_ref())
             .map(snapshot_phase_view),
         origin: status.and_then(|s| s.origin).map(origin_view),
-        policy: policy_of(snap).map(str::to_string),
+        // A NAME or nothing: the SPA uses this as an object reference (a link
+        // to the policy, a filter value, a chart series key). A row that
+        // carries only a hashed label (#887) names no policy the console
+        // could resolve, so it shows none rather than a hash dressed as one.
+        policy: policy_of(snap).and_then(|p| p.name()).map(str::to_string),
         repository: repository_ref_for(snap).map(|r| repo_ref_display(&r, Some(&namespace))),
         kopia_snapshot_id: info.map(|i| i.kopia_snapshot_id.clone()),
         identity: info.map(|i| kopiur_api::identity::identity_string(&i.identity)),

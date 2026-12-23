@@ -16,7 +16,7 @@ use crate::workspec::{PruningSpec, ReplicationRepositoryRef, ReplicationSourceRe
 
 use super::{
     COPY_SYNC_CONCURRENCY, CopyCorrespondence, CopyRow, FIELD_MANAGER, SnapKey,
-    build_copy_snapshot, copy_row_from_snapshot, mirror_prune_names, retention_prune_names,
+    build_copy_snapshot, mirror_prune_names, owned_copy_rows, retention_prune_names,
 };
 
 /// Outcome counters of a copy-CR reconciliation wave.
@@ -183,8 +183,10 @@ async fn sync_one(
 
 /// Execute the carried pruning mode over the copy CRs whose labels carry ALL
 /// THREE of: this replication instance, `origin: replicated`, and the
-/// destination repo uid — the conjunction that makes any other row
-/// structurally unreachable to this prune. Returns `(pruned, failed)` counts.
+/// destination repo uid, AND which record this replication's full name
+/// ([`super::copy_owned_by`]: the instance label is bounded, so two
+/// replications can share it). Together they make any other row unreachable
+/// to this prune. Returns `(pruned, failed)` counts.
 ///
 /// `pruning: retention` stamps `pruned-by: replication-retention` BEFORE each
 /// delete (operator prune ⇒ breaker-exempt); `pruning: mirrorSource`
@@ -222,22 +224,30 @@ pub async fn prune_copy_crs(
     Ok((pruned, failed))
 }
 
-/// LIST the three-label candidate set and extract the prune-relevant rows.
+/// The three-label selector for one replication's copies in one destination
+/// repository. **Pure.** The replication label is
+/// [`kopiur_api::naming::label_value`] of the CR name — what
+/// [`super::copy::build_copy_snapshot`] stamps (#887). It is a CANDIDATE set
+/// only: a second replication can stamp the same bounded value, so
+/// [`list_copy_rows`] narrows it to the rows this replication owns.
+pub(super) fn copy_rows_selector(repl_name: &str, dest_repo_uid: &str) -> String {
+    format!(
+        "{SNAPSHOT_REPLICATION_LABEL}={},{ORIGIN_LABEL}={},{REPOSITORY_UID_LABEL}={dest_repo_uid}",
+        kopiur_api::naming::label_value(repl_name),
+        Origin::Replicated.label_value(),
+    )
+}
+
+/// LIST the three-label candidate set and extract the prune-relevant rows of
+/// the copies this replication owns ([`owned_copy_rows`]).
 async fn list_copy_rows(
     api: &kube::Api<Snapshot>,
     repl_name: &str,
     dest_repo_uid: &str,
 ) -> Result<Vec<CopyRow>, kube::Error> {
-    let selector = format!(
-        "{SNAPSHOT_REPLICATION_LABEL}={repl_name},{ORIGIN_LABEL}={},{REPOSITORY_UID_LABEL}={dest_repo_uid}",
-        Origin::Replicated.label_value(),
-    );
+    let selector = copy_rows_selector(repl_name, dest_repo_uid);
     let list = api.list(&ListParams::default().labels(&selector)).await?;
-    Ok(list
-        .items
-        .iter()
-        .filter_map(copy_row_from_snapshot)
-        .collect())
+    Ok(owned_copy_rows(&list.items, repl_name))
 }
 
 /// Delete one pruned copy CR, annotating `pruned-by: replication-retention`

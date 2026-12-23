@@ -29,7 +29,10 @@ pub use copy::{
     CopyCorrespondence, build_copy_snapshot, copy_cr_name, correspondence_set, dest_repository_ref,
     source_repository_ref,
 };
-pub use prune::{CopyRow, copy_row_from_snapshot, mirror_prune_names, retention_prune_names};
+pub use prune::{
+    CopyRow, copy_owned_by, copy_row_from_snapshot, mirror_prune_names, owned_copy_rows,
+    retention_prune_names,
+};
 pub use select::{
     IdentityTriple, SnapKey, all_keys, component_glob_matches, dest_keys, entry_triple,
     expected_keys, incomplete_skipped, matcher_matches, missing_after_migrate, missing_sample,

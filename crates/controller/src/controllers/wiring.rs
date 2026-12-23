@@ -15,7 +15,6 @@ use kopiur_api::ClusterRepository;
 
 use super::watcher_config;
 use crate::config;
-use crate::consts;
 use crate::context::Context;
 
 /// Everything a controller registration needs, resolved once in
@@ -181,15 +180,14 @@ where
 }
 
 /// Map a kopia web-UI server child (Deployment/Service) to its owning
-/// `ClusterRepository` via the back-reference label. Cluster-scoped owners can't be
-/// ownerReferences of a namespaced child, so `.owns()` won't fire — this label
-/// mapping replaces it.
+/// `ClusterRepository` via the back-reference label, resolved through the
+/// `ClusterRepository` store so a name over 63 characters (hashed in the label,
+/// #887) still maps back — see [`crate::watch::server_child_to_cluster_repository`].
 pub(super) fn map_to_cluster_repository<K: kube::Resource>(
+    store: &kube::runtime::reflector::Store<ClusterRepository>,
     obj: K,
 ) -> Option<ObjectRef<ClusterRepository>> {
-    obj.labels()
-        .get(consts::CLUSTER_REPOSITORY_LABEL)
-        .map(|name| ObjectRef::new(name))
+    crate::watch::server_child_to_cluster_repository(store, obj.labels())
 }
 
 /// Publish a controller's own reflector `Store` handle into the shared

@@ -23,6 +23,7 @@ mod access_modes_staging;
 mod backend;
 mod blob_retention;
 mod catalog;
+mod compound_jitter;
 mod cron_schedule;
 mod epoch_floors;
 mod epoch_parameters;

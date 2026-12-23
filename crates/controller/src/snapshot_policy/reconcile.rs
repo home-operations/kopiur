@@ -33,7 +33,6 @@ use super::trigger_gate::trigger_prune_hold;
 use super::trigger_mint::run_trigger_pass;
 use super::verify_fold::{fold_multi_verification, record_verified_gauge};
 use super::verify_schedule::{VerifySteps, run_verify_steps, verify_members_logged};
-use crate::consts::CONFIG_LABEL;
 use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::io;
@@ -204,7 +203,8 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
     // running (e.g. the repository left `Ready`, exactly when the streak matters
     // most), and a deleted policy's series vanish instead of lingering (#172/#175).
     let backup_api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), &pass.namespace);
-    let backups = io::snapshot_children(ctx, &pass.namespace, CONFIG_LABEL, &pass.name).await?;
+    let backups =
+        io::snapshot_children(ctx, &pass.namespace, io::ChildOwner::Policy(&pass.name)).await?;
 
     // §2 dependent gating, refined to the READY SUBSET (#368 M10): partition
     // the targets by repository readiness. The ready subset keeps processing
@@ -361,7 +361,7 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
     // OWN per-repo lastVerified. When absent, `verify_step` is a no-op (None) and
     // the steady 300s requeue applies. Otherwise requeue on the shorter of the
     // steady cadence and the verify cadence so a due verification fires on time.
-    let verify_requeue = run_verify_steps(
+    let verify = run_verify_steps(
         config,
         ctx,
         &pass.namespace,
@@ -373,9 +373,14 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
             has_successful_snapshot,
         },
     )
-    .await?;
+    .await;
+    // #892: surface a verify waiting behind its repository's verify cap as the
+    // separate `VerificationQueued` condition (never on the mover-owned
+    // `Verified`), on the transition only. Recorded even when a cell failed,
+    // so a standing `True` heals; the cell's error is returned after it.
+    super::verify_queue::record_queue_then_fail(&pass, &verify.queue, verify.error).await?;
     Ok(Action::requeue(policy_requeue(
-        verify_requeue,
+        verify.requeue,
         all_ready,
         adoption_requeue,
         super::trigger::trigger_pending(trigger_status.as_ref().and_then(|t| t.phase.as_ref())),

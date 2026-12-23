@@ -357,3 +357,20 @@ async fn a_foreign_match_names_selector_is_refused_without_listing() {
     assert!(!message.contains("admission webhook"), "{message}");
     assert!(log.lock().unwrap().is_empty(), "no PVC list was issued");
 }
+
+#[test]
+fn a_long_policy_name_yields_a_job_sized_default_snapshot_name() {
+    // #887: the manual-run default name is also the Snapshot's Job name stem.
+    let r = SnapshotNowRequest {
+        policy: "p".repeat(60),
+        ..req()
+    };
+    let snap = build_snapshot(&r, "media", at());
+    let name = snap.metadata.name.expect("a default name");
+    assert!(
+        name.len() <= kopiur_api::consts::JOB_NAME_MAX,
+        "{name} is {} chars",
+        name.len()
+    );
+    assert!(name.ends_with("-manual-20260611030012"), "{name}");
+}

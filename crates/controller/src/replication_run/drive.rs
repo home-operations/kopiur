@@ -284,15 +284,16 @@ pub(crate) async fn drive_schedule<D: ReplicationDriver>(pass: &Pass<'_, D>) -> 
             if pass.observed.has_active {
                 return Ok(Action::requeue(SLOT_REQUEUE_RUNNING));
             }
-            // `_slot` holds this run's pool reservation until the Job exists —
-            // see `crate::pool::AdmissionLedger`. Bound with a name so it lives
-            // past the spawn rather than dropping at the end of the `match`.
-            let (heal, _slot) = match pass.pool_gate(&job_name).await? {
+            // `reservation` holds this run's pool slot across the spawn — see
+            // `crate::pool::AdmissionLedger`. A failed spawn releases it by
+            // dropping it; `job_created` keeps it for the Job that now exists.
+            let (heal, reservation) = match pass.pool_gate(&job_name).await? {
                 ReplicationPoolGate::Parked(action) => return Ok(action),
                 ReplicationPoolGate::Admit { heal, reservation } => (heal, reservation),
             };
             let trigger = ReplicationRunTrigger::Cron;
             pass.driver.spawn(pass, &job_name, slot, trigger).await?;
+            job_created(reservation.as_ref());
             pass.heal(heal).await;
             tracing::info!(replication = %name, slot = %slot.to_rfc3339(), "spawned {} Job", D::NOUN);
             Ok(Action::requeue(SLOT_REQUEUE_RUNNING))
@@ -392,7 +393,7 @@ async fn spawn_requested<D: ReplicationDriver>(
     // Same pool gate as the cron path: a REQUESTED run is a cron run with a
     // different Job name, and must not bypass any guarantee the cron path has —
     // least of all the one that bounds backend load.
-    let (heal, _slot) = match pass.pool_gate(job_name).await? {
+    let (heal, reservation) = match pass.pool_gate(job_name).await? {
         ReplicationPoolGate::Parked(action) => {
             pass.manual(request, P::Pending).await?;
             return Ok(ManualRunVerdict::InFlight(action));
@@ -403,6 +404,7 @@ async fn spawn_requested<D: ReplicationDriver>(
     pass.driver
         .spawn(pass, job_name, request.at, trigger)
         .await?;
+    job_created(reservation.as_ref());
     pass.heal(heal).await;
     pass.manual(request, P::Running).await?;
     tracing::info!(
@@ -414,4 +416,13 @@ async fn spawn_requested<D: ReplicationDriver>(
     Ok(ManualRunVerdict::InFlight(Action::requeue(
         SLOT_REQUEUE_RUNNING,
     )))
+}
+
+/// The run's Job was spawned: keep its pool slot reserved until a LIST shows
+/// the Job ([`crate::pool::AdmissionGuard::created`]). `None` is the uncapped
+/// repository, which holds no reservation.
+fn job_created(reservation: Option<&crate::pool::AdmissionGuard>) {
+    if let Some(reservation) = reservation {
+        reservation.created();
+    }
 }

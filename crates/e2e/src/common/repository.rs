@@ -6,6 +6,7 @@ use super::*;
 /// `Repository`/`ClusterRepository` over `subpath` gets its OWN kopia repo (the PVC
 /// root). See the module docs for why a shared PVC + `path` subdir does not isolate.
 pub async fn ensure_repo(client: &Client, subpath: &str) {
+    consts::assert_repo_subpath_is_seeded(subpath);
     use crate::apply::{Fixture, apply_all};
     use crate::builders;
     let pv = consts::isolated_repo_pv(subpath);
@@ -27,6 +28,7 @@ pub async fn ensure_repo(client: &Client, subpath: &str) {
 /// by `ns` so multiple namespaces can each bind the shared hostPath (hostPath PVs bind
 /// 1:1 to a PVC). Idempotent.
 pub async fn ensure_repo_in_ns(client: &Client, subpath: &str, ns: &str) {
+    consts::assert_repo_subpath_is_seeded(subpath);
     use crate::apply::{Fixture, apply_all};
     use crate::builders;
     let pv = format!("{}-{ns}", consts::isolated_repo_pv(subpath));

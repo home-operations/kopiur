@@ -123,6 +123,12 @@ pub(super) async fn create_mover_job(
         return Ok(action);
     }
     io::apply_mover_objects(&ctx.client, job_namespace, &job_name, None, &job).await?;
+    // The Job exists: keep its pool slot reserved until a LIST shows it.
+    // BEFORE `record_launch`, whose failure must not release a slot a running
+    // Job occupies.
+    if let Some(slot) = &admitted.slot {
+        slot.created();
+    }
     record_launch(pass, origin, admitted, &work_spec, resolved_cache, recorded).await
 }
 

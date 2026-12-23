@@ -324,24 +324,30 @@ fn ui_fix(error: &OpsError) -> Option<&'static str> {
             "set `kind` in the request body to `RepositoryReplication` or `SnapshotReplication`",
         ),
         // The CLI text ends "or use --local", which a browser has no way to do.
-        // The console names the setting that lets the operator copy the Secret.
-        OpsError::CredsOutsideSessionNamespace { blocked_by, .. } => Some(match blocked_by {
-            ProjectionBlock::OwnerNotAllowed { .. } => {
-                "set `spec.credentialProjection.allowed: true` on the ClusterRepository, so the \
-                 operator copies its credentials for the session as it does for backups"
+        // The console names the settings that let the session load the Secret.
+        // The second way out, shared by both blocks: stop asking for the copy.
+        OpsError::CredsOutsideSessionNamespace { blocked_by, .. } => {
+            macro_rules! or_place_it_yourself {
+                ($allow_or_avoid_the_copy:literal) => {
+                    concat!(
+                        $allow_or_avoid_the_copy,
+                        "; or turn `spec.credentialProjection.enabled` off on the \
+                         SnapshotPolicy, create the credential Secret in the snapshot's \
+                         namespace yourself, and browse a snapshot it takes after that"
+                    )
+                };
             }
-            ProjectionBlock::ConsumerNotOptedIn { .. } => {
-                "set `spec.credentialProjection.enabled: true` on the SnapshotPolicy; snapshots \
-                 it takes after that can be browsed"
-            }
-            ProjectionBlock::NotAClusterRepository => {
-                "keep the Repository and its credential Secret in the snapshot's namespace"
-            }
-            ProjectionBlock::CentralExecution { .. } => {
-                "move the credential Secret into the operator namespace and point the \
-                 ClusterRepository at it there"
-            }
-        }),
+            Some(match blocked_by {
+                ProjectionBlock::OwnerNotAllowed { .. } => or_place_it_yourself!(
+                    "set `spec.credentialProjection.allowed: true` on the ClusterRepository, \
+                     so the operator copies its credentials for the session as it does for \
+                     backups"
+                ),
+                ProjectionBlock::NotAClusterRepository => or_place_it_yourself!(
+                    "keep the Repository and its credential Secret in the snapshot's namespace"
+                ),
+            })
+        }
 
         OpsError::SelectorMatchedNothing { .. }
         | OpsError::PolicyInvalid { .. }

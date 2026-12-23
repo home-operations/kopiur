@@ -21,6 +21,7 @@
 use kube::runtime::reflector::Store;
 
 mod deleting;
+mod labeled_owner;
 mod predicates;
 mod referents;
 mod repository;
@@ -31,6 +32,7 @@ pub use deleting::{
     namespace_to_restores, namespace_to_snapshots, repository_to_deleting_snapshots,
     repository_to_pending_snapshots,
 };
+pub use labeled_owner::server_child_to_cluster_repository;
 pub(crate) use predicates::{ref_targets_cluster, ref_targets_repository};
 pub use referents::{
     configmap_to_cluster_repositories, configmap_to_replications, configmap_to_repositories,

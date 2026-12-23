@@ -46,6 +46,7 @@ fn pooled_repo(cap: Option<u32>) -> crate::io::ResolvedRepository {
         concurrency: cap.map(|c| kopiur_api::common::ConcurrencySpec {
             max_concurrent_jobs: Some(c),
             max_concurrent_delete_jobs: None,
+            max_concurrent_verify_jobs: None,
         }),
         mass_deletion_ack: None,
         execution: kopiur_api::ExecutionMode::InNamespace,

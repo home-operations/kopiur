@@ -46,12 +46,7 @@ pub(super) async fn spawn_replication_job(
     let work_spec =
         build_replication_work_spec(repl, repo, namespace, cr_name, dest_ca_bundle_pem)?;
 
-    let mut labels = BTreeMap::new();
-    labels.insert(
-        COMPONENT_LABEL.to_string(),
-        REPLICATION_COMPONENT.to_string(),
-    );
-    labels.insert(REPLICATION_INSTANCE_LABEL.to_string(), cr_name.to_string());
+    let mut labels = replication_job_labels(cr_name);
     // Pool membership, on the SOURCE repository: a `sync-to` mirror reads the
     // source repository, so it counts toward the SOURCE's
     // `spec.concurrency.maxConcurrentJobs`. (The destination is an inline
@@ -252,4 +247,20 @@ pub(super) fn replication_creds_env_from(
 /// `<cr>-repl-<unix_slot>` (truncate+hash long names, like maintenance).
 pub(super) fn replication_job_name(cr: &str, slot: DateTime<Utc>) -> String {
     suffixed_job_name(cr, &format!("-repl-{}", slot.timestamp()))
+}
+
+/// The component + instance labels a `RepositoryReplication` mover Job carries
+/// — exactly what `replication_run::job_selector` selects on. The instance
+/// value is [`kopiur_api::naming::label_value`] of the CR name (#887). Pure.
+pub(super) fn replication_job_labels(cr_name: &str) -> BTreeMap<String, String> {
+    BTreeMap::from([
+        (
+            COMPONENT_LABEL.to_string(),
+            REPLICATION_COMPONENT.to_string(),
+        ),
+        (
+            REPLICATION_INSTANCE_LABEL.to_string(),
+            kopiur_api::naming::label_value(cr_name),
+        ),
+    ])
 }

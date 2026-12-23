@@ -373,6 +373,15 @@ pub fn set_ready(
         message,
         generation,
     );
+    // A standing child rejection (#887) is not this writer's to clear: the
+    // reconciler writes `Ready`/`Reconciling` BEFORE the apply that is being
+    // rejected, so clearing it here would flip `Stalled` False then True on
+    // every pass, and each flip is a watch event that starts the next pass.
+    // It stays until a pass gets through ([`super::surface_child_rejection`])
+    // or a terminal verdict replaces it.
+    if !stalled && conds.iter().any(super::is_child_rejection) {
+        return conds;
+    }
     upsert_condition(
         &conds,
         STALLED_CONDITION,
@@ -438,7 +447,12 @@ pub fn ready_set_current(
             .iter()
             .find(|c| c.type_ == *type_)
             .is_some_and(|c| {
-                c.status == status && c.reason == *why && c.observed_generation == generation
+                // A standing child rejection is what `set_ready` leaves in
+                // place for a non-stalled outcome, so it counts as current.
+                (!stalled && super::is_child_rejection(c))
+                    || (c.status == status
+                        && c.reason == *why
+                        && c.observed_generation == generation)
             })
     })
 }

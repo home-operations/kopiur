@@ -16,6 +16,7 @@ use kopiur_kopia::SnapshotListEntry;
 
 use crate::workspec::{IdentityMatcherSpec, ReplicationRepositoryRef, ReplicationSourceRef};
 
+mod copy_ownership;
 mod copy_snapshot;
 mod expected_and_missing;
 mod identity_selection;

@@ -39,6 +39,7 @@ fn well_known_strings_are_group_prefixed() {
         SLOT_ANNOTATION,
         TRIGGER_TOKEN_ANNOTATION,
         REPO_POOL_LABEL,
+        VERIFY_POOL_LABEL,
     ] {
         assert!(s.starts_with(crate::GROUP), "{s} must be group-prefixed");
     }
@@ -52,6 +53,7 @@ fn effective_max_concurrent_jobs_truth_table() {
         effective_max_concurrent_jobs(Some(&ConcurrencySpec {
             max_concurrent_jobs: n,
             max_concurrent_delete_jobs: None,
+            max_concurrent_verify_jobs: None,
         }))
         .map(|v| v.get())
     };
@@ -80,5 +82,37 @@ fn the_slot_condition_is_deliberately_not_a_structural_gate() {
             .iter()
             .any(|g| g.condition == REPOSITORY_SLOT_AVAILABLE_CONDITION),
         "RepositorySlotAvailable must not be a structural gate: it self-heals"
+    );
+}
+
+#[test]
+fn the_verification_queued_condition_is_deliberately_not_a_structural_gate() {
+    // Same reasoning as `RepositorySlotAvailable`: a verify waiting for a slot
+    // under `maxConcurrentVerifyJobs` (#892) is admitted as soon as a running
+    // verify finishes, with no human action.
+    assert!(
+        !crate::gates::STRUCTURAL_GATES
+            .iter()
+            .any(|g| g.condition == VERIFICATION_QUEUED_CONDITION),
+        "VerificationQueued must not be a structural gate: it self-heals"
+    );
+    // And it is not the mover-owned `Verified` condition it sits beside.
+    assert_ne!(VERIFICATION_QUEUED_CONDITION, "Verified");
+}
+
+#[test]
+fn the_legacy_server_cleanup_condition_is_deliberately_not_a_structural_gate() {
+    // It blocks no backup, restore or maintenance: only the cleanup of web-UI
+    // server objects left under pre-#887 names (#887 final review). A
+    // structural gate is a park of WORK that `doctor` reports as blocked.
+    assert!(
+        !crate::gates::STRUCTURAL_GATES
+            .iter()
+            .any(|g| g.condition == LEGACY_SERVER_OBJECTS_REAPED_CONDITION),
+        "LegacyServerObjectsReaped must not be a structural gate"
+    );
+    assert_ne!(
+        LEGACY_SERVER_REAP_FAILED_REASON, LEGACY_SERVER_OBJECTS_REAPED_REASON,
+        "the two polarities carry different reasons"
     );
 }

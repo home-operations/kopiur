@@ -161,7 +161,7 @@ fn the_unconditional_reserve_matches_what_the_class_dispatch_records() {
     assert!(is_admit(&held));
 
     let via_reserve = AdmissionLedger::default();
-    let guard = via_reserve.reserve(POOL_A, "ns/r", &empty());
+    let guard = via_reserve.reserve(POOL_A, "ns/r", &empty(), repo_cap(1));
     assert_eq!(via_class.outstanding(), via_reserve.outstanding());
     drop(guard);
     assert!(via_reserve.outstanding().is_empty());
@@ -180,7 +180,7 @@ fn the_unconditional_reserve_sweeps_spent_reservations_first() {
         global_live: 1,
         seen: ["ns/b".to_string()].into_iter().collect(),
     };
-    let guard = ledger.reserve(POOL_A, "ns/r", &observed);
+    let guard = ledger.reserve(POOL_A, "ns/r", &observed, repo_cap(1));
     assert_eq!(
         ledger.outstanding()[POOL_A],
         ["ns/r".to_string()].into_iter().collect::<BTreeSet<_>>(),

@@ -66,6 +66,7 @@ mod creds_reap;
 mod direct_restore;
 mod direct_target;
 mod fanout;
+mod job_rejected;
 mod mover;
 mod plan;
 mod prime;
@@ -91,6 +92,7 @@ use creds_reap::*;
 use direct_restore::*;
 use direct_target::*;
 use fanout::*;
+use job_rejected::*;
 use mover::*;
 use prime::*;
 use readiness_gate::*;
@@ -163,6 +165,7 @@ pub(crate) const PRODUCTION_SOURCES: &[(&str, &str)] = &[
     ("restore/retry.rs", include_str!("retry.rs")),
     ("restore/prime.rs", include_str!("prime.rs")),
     ("restore/anchor.rs", include_str!("anchor.rs")),
+    ("restore/job_rejected.rs", include_str!("job_rejected.rs")),
 ];
 
 #[cfg(test)]
@@ -213,7 +216,16 @@ fn pinned_decision(resolved: Option<&ResolvedRestore>) -> Option<Resolution> {
 #[tracing::instrument(skip(restore, ctx), fields(kind = "Restore", namespace = %restore.namespace().unwrap_or_default(), name = %restore.name_any()))]
 pub async fn reconcile(restore: Arc<Restore>, ctx: Arc<Context>) -> Result<Action> {
     let start = std::time::Instant::now();
-    let result = reconcile_inner(&restore, &ctx).await;
+    // #887: a child the apiserver rejected is surfaced as a non-terminal
+    // `Stalled=True`, and cleared once a pass applies it.
+    let result = crate::io::surface_child_rejection_in_namespace(
+        &ctx.client,
+        restore.as_ref(),
+        // Boxed: the pass's future is large, and moving it through the
+        // wrapper by value would put a copy of it on the stack.
+        Box::pin(reconcile_inner(&restore, &ctx)),
+    )
+    .await;
     // Reclaim the projected credential copy once no mover Job of this Restore
     // can still load it (#812). One call site for every path: a finished direct
     // restore, a populator between claims, a parked one. Cleanup never fails a

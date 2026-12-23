@@ -294,7 +294,9 @@ jobs:
 
       - name: Publish Helm chart to GHCR
         run: |-
-          helm push "kopiur-${VERSION}.tgz" "oci://ghcr.io/${{ github.repository_owner }}/charts"
+          # Retries the same archive: GHCR can briefly fail to read back a
+          # manifest it just stored, which fails the tag step (see the script).
+          scripts/helm-push-retry.sh "kopiur-${VERSION}.tgz" "oci://ghcr.io/${{ github.repository_owner }}/charts"
 
       - name: Sign the published chart with Cosign
         run: |-

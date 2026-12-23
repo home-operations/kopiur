@@ -107,9 +107,11 @@ pub(in crate::restore) fn kstatus_settled_for(restore: &Restore, phase: &Restore
         io::ReadyOutcome::Reconciling => RECONCILING_CONDITION,
     };
     restore.status.as_ref().is_some_and(|s| {
-        s.conditions
-            .iter()
-            .any(|c| c.type_ == distinctive && c.status == "True")
+        s.conditions.iter().any(|c| {
+            // A standing child rejection (#887) is `Stalled=True` without
+            // being this phase's settled verdict.
+            c.type_ == distinctive && c.status == "True" && !io::is_child_rejection(c)
+        })
     })
 }
 

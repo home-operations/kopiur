@@ -172,3 +172,14 @@ fn config_label_op_adds_just_the_key_when_the_map_already_exists() {
     );
     assert_eq!(op.value, json!("nightly"));
 }
+
+#[test]
+fn a_100_char_policy_name_stamps_the_bounded_label_value() {
+    // #887: a raw 100-char value would make the apiserver reject the whole
+    // Snapshot; the operator selects a policy's children by `label_value`.
+    let long = "p".repeat(100);
+    let r = policy_ref(&long, None);
+    let stamped = config_label_stamp(Origin::Manual, Some(&r), "billing", None).expect("stamps");
+    assert!(stamped.len() <= 63, "{stamped}");
+    assert_eq!(stamped, api::naming::label_value(&long));
+}

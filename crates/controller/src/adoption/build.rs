@@ -53,7 +53,11 @@ pub fn build_adopted_snapshot(
         ORIGIN_LABEL.to_string(),
         Origin::Adopted.label_value().to_string(),
     );
-    labels.insert(CONFIG_LABEL.to_string(), policy_name.clone());
+    // Bounded (#887): the retention population selects `label_value(policy)`.
+    labels.insert(
+        CONFIG_LABEL.to_string(),
+        kopiur_api::naming::label_value(&policy_name),
+    );
     labels.insert(SNAPSHOT_ID_LABEL.to_string(), candidate.snapshot_id.clone());
     labels.insert(REPOSITORY_UID_LABEL.to_string(), repo_uid.to_string());
 

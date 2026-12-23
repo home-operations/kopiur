@@ -3,13 +3,13 @@
 
 use crate::consts::{
     COMPONENT_LABEL, VERIFY_COMPONENT, VERIFY_INSTANCE_LABEL, VERIFY_MEMBER_LABEL,
-    VERIFY_REPO_LABEL, VERIFY_SLOT_ANNOTATION,
+    VERIFY_POOL_LABEL, VERIFY_REPO_LABEL, VERIFY_SLOT_ANNOTATION,
 };
 use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::io::{self, ResolvedRepository};
 use crate::jobs::{self, JobLimits, MoverJobInputs};
-use crate::naming::{short_hash, suffixed_job_name};
+use crate::naming::{repo_label, short_hash, suffixed_job_name};
 use chrono::{DateTime, Utc};
 use kopiur_api::{SnapshotPolicy, Verification};
 use kube::ResourceExt;
@@ -63,9 +63,101 @@ pub(super) fn verify_job_name(
     suffixed_job_name(policy, &suffix)
 }
 
-/// Build + apply the per-slot verification mover Job.
+/// **Pure.** The repository identity a verify Job is counted under for
+/// `spec.concurrency.maxConcurrentVerifyJobs` (#892): the
+/// [`VERIFY_POOL_LABEL`] value, and the key the verify ledger reserves and
+/// queues under.
+///
+/// Built from the RESOLVED repository's normalized ref, never the spec's ref:
+/// a `Repository` ref written without a namespace would otherwise hash to a
+/// different value and split one repository's cap in two. The same value
+/// therefore comes out for every policy, every policy namespace, and both job
+/// sites (in-namespace and Central), which is what makes one selector count
+/// them all.
+pub(super) fn verify_pool_key(repo: &ResolvedRepository) -> String {
+    kopiur_api::naming::label_value(&repo_label(&repo.repository_ref()))
+}
+
+/// **Pure.** The verify queue's identity for one (policy, repository, member)
+/// cell: the parts of [`verify_job_name`] that do NOT change while the cell
+/// waits — the Job namespace, the policy segment ([`verify_name_key`]), the
+/// multi-repo tag and the member tag — and none of those that do (the tier
+/// and the unix slot).
+///
+/// The queue must rank by this, not by the per-slot Job key: a cell that has
+/// never verified is due for a NEW slot every cron period, and a cell can move
+/// from quick to deep while it waits (#892 fix round).
+pub(super) fn verify_cell_key(
+    job_namespace: &str,
+    name_key: &str,
+    repo6: Option<&str>,
+    member_tag: Option<&str>,
+) -> String {
+    format!(
+        "{job_namespace}/{name_key}|{}|{}",
+        repo6.unwrap_or("-"),
+        member_tag.unwrap_or("-")
+    )
+}
+
+/// **Pure.** The labels a verify Job carries before the mover identity adds
+/// its own: component, policy, the #456 member tag, the multi-repo tag, and
+/// the #892 verify-pool membership.
+///
+/// The instance value is [`kopiur_api::naming::label_value`] of the policy
+/// name (#887) — what [`super::flight::verify_flight_selector`] selects on.
+pub(super) fn verify_job_labels(
+    policy_name: &str,
+    target: &VerifyTarget<'_>,
+) -> BTreeMap<String, String> {
+    let mut labels = BTreeMap::new();
+    labels.insert(COMPONENT_LABEL.to_string(), VERIFY_COMPONENT.to_string());
+    labels.insert(
+        VERIFY_INSTANCE_LABEL.to_string(),
+        kopiur_api::naming::label_value(policy_name),
+    );
+    // #456 fan-out: label the member so the per-member single-flight can tell
+    // sibling members apart client-side. Present for every `pvcSelector`
+    // member (a one-match selector included); absent only for a non-selector
+    // source, whose label set therefore stays byte-identical.
+    if let Some(m6) = target.member_tag {
+        labels.insert(VERIFY_MEMBER_LABEL.to_string(), m6.to_string());
+    }
+    // Multi-repo: scope the single-flight selector per (policy, repository) so
+    // the N per-repo verifies run concurrently while each repository still gets
+    // at most one Job. Single-repo Jobs deliberately stay unlabeled, matching
+    // in-flight Jobs from older operators.
+    if let Some(r6) = target.repo_key.as_deref().map(crate::naming::repo_tag6) {
+        labels.insert(VERIFY_REPO_LABEL.to_string(), r6);
+    }
+    // #892: every verify Job, capped or not, so turning the cap on later (or
+    // the next operator) counts Jobs already in flight.
+    labels.insert(VERIFY_POOL_LABEL.to_string(), verify_pool_key(target.repo));
+    labels
+}
+
+/// A verify Job that passed its pre-flight and is ready to apply.
+#[derive(Debug)]
+pub(super) struct PreparedVerifyJob {
+    /// The built mover Job.
+    job: k8s_openapi::api::batch::v1::Job,
+    /// Credential Secrets projected while preparing it, for the
+    /// `kopiur_secrets_projected` metric — counted only once the Job exists,
+    /// so a cell that prepares on every poll while it queues is not counted
+    /// per poll.
+    projected: u64,
+}
+
+/// The fallible pre-flight of one per-slot verification mover Job: the work
+/// spec, the mover identity, the repository credentials, the central
+/// privilege gate and the Job build — everything EXCEPT the apply.
+///
+/// Split from [`apply_verify_job`] so the caller can run it BEFORE taking a
+/// verify slot (#892): a cell whose pre-flight keeps failing (its credential
+/// Secret is missing, its privileged opt-in is absent) then never holds a slot
+/// or a queue place, and cannot stall the repository's other cells.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn spawn_verify_job(
+pub(super) async fn prepare_verify_job(
     config: &SnapshotPolicy,
     ctx: &Context,
     target: &VerifyTarget<'_>,
@@ -75,7 +167,7 @@ pub(super) async fn spawn_verify_job(
     verification: &Verification,
     tier: VerifyTierKind,
     slot: DateTime<Utc>,
-) -> Result<()> {
+) -> Result<PreparedVerifyJob> {
     // `namespace` is the policy's: the identity and the status the mover
     // patches live there. `job_ns` is where the Job, its ServiceAccount and the
     // repository credentials are.
@@ -94,23 +186,7 @@ pub(super) async fn spawn_verify_job(
         stamp_key(target.repo_key.as_deref(), target.member_tag),
     )?;
 
-    let mut labels = BTreeMap::new();
-    labels.insert(COMPONENT_LABEL.to_string(), VERIFY_COMPONENT.to_string());
-    labels.insert(VERIFY_INSTANCE_LABEL.to_string(), policy_name.to_string());
-    // #456 fan-out: label the member so the per-member single-flight can tell
-    // sibling members apart client-side. Present for every `pvcSelector`
-    // member (a one-match selector included); absent only for a non-selector
-    // source, whose label set therefore stays byte-identical.
-    if let Some(m6) = target.member_tag {
-        labels.insert(VERIFY_MEMBER_LABEL.to_string(), m6.to_string());
-    }
-    // Multi-repo: scope the single-flight selector per (policy, repository) so
-    // the N per-repo verifies run concurrently while each repository still gets
-    // at most one Job. Single-repo Jobs deliberately stay unlabeled, matching
-    // in-flight Jobs from older operators.
-    if let Some(r6) = target.repo_key.as_deref().map(crate::naming::repo_tag6) {
-        labels.insert(VERIFY_REPO_LABEL.to_string(), r6);
-    }
+    let mut labels = verify_job_labels(policy_name, target);
     let mut annotations = BTreeMap::new();
     annotations.insert(VERIFY_SLOT_ANNOTATION.to_string(), slot.to_rfc3339());
 
@@ -142,21 +218,18 @@ pub(super) async fn spawn_verify_job(
         &creds_prefix,
         &owner,
         repo,
-        match site {
-            io::RepoJobSite::InNamespace => config
+        site.projects_credentials(
+            config
                 .spec
                 .credential_projection
                 .as_ref()
                 .is_some_and(|p| p.enabled),
-            io::RepoJobSite::Central { .. } => false,
-        },
+        ),
         target.rref.kind.kind_str(),
         &target.rref.name,
     )
     .await?;
-    if creds.projected > 0 {
-        ctx.metrics.inc_secrets_projected(job_ns, creds.projected);
-    }
+    let projected = creds.projected;
     let creds_secrets = io::repo_creds(creds.names, &repo.encryption);
 
     // The verify mover inherits the repository's moverDefaults (security context,
@@ -237,7 +310,22 @@ pub(super) async fn spawn_verify_job(
             &config.uid().unwrap_or_default(),
         ),
     }
-    io::apply_mover_objects(&ctx.client, job_ns, job_name, None, &job).await?;
+    Ok(PreparedVerifyJob { job, projected })
+}
+
+/// Apply a [`PreparedVerifyJob`]: the one step of the launch that runs under
+/// the verify-slot reservation.
+pub(super) async fn apply_verify_job(
+    ctx: &Context,
+    job_ns: &str,
+    job_name: &str,
+    prepared: &PreparedVerifyJob,
+) -> Result<()> {
+    io::apply_mover_objects(&ctx.client, job_ns, job_name, None, &prepared.job).await?;
+    if prepared.projected > 0 {
+        ctx.metrics
+            .inc_secrets_projected(job_ns, prepared.projected);
+    }
     Ok(())
 }
 

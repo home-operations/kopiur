@@ -11,7 +11,8 @@ use kube::api::{Api, ListParams, LogParams};
 use kopiur_api::consts::SESSION_CREDS_REFUSED_ANNOTATION;
 
 use super::SessionProgress;
-use crate::error::{OpsError, classify_kube};
+use crate::browse::resolve::SessionCreds;
+use crate::error::{MissingSessionSecret, OpsError, classify_kube};
 
 /// The upstream label the Job controller stamps on its pods.
 pub(super) const JOB_NAME_LABEL: &str = "batch.kubernetes.io/job-name";
@@ -21,12 +22,15 @@ pub(super) const JOB_NAME_LABEL: &str = "batch.kubernetes.io/job-name";
 pub(super) const READY_WAIT: Duration = Duration::from_secs(300);
 /// Poll until the session Job's pod reports Ready (the mover wrote its
 /// readiness marker after the read-only connect), reporting each poll through
-/// `progress`. On pod failure, surfaces the pod's log tail.
+/// `progress`. On pod failure, surfaces the pod's log tail. `creds` is this
+/// snapshot's credential plan ([`crate::browse::resolve::session_creds`]),
+/// which says what kind of Secret a stuck pod is missing.
 pub(super) async fn wait_pod_ready(
     client: &kube::Client,
     namespace: &str,
     job_name: &str,
     created: bool,
+    creds: &[SessionCreds],
     progress: &dyn SessionProgress,
 ) -> Result<String, OpsError> {
     let pods: Api<Pod> = Api::namespaced(client.clone(), namespace);
@@ -36,12 +40,12 @@ pub(super) async fn wait_pod_ready(
     let deadline = started + READY_WAIT;
     // The Secret the pod was last seen waiting on, so a deadline reached while
     // waiting on the operator's copy says so rather than "timed out".
-    let mut stuck_on: Option<String> = None;
+    let mut stuck_on: Option<(String, MissingSessionSecret)> = None;
     progress.waiting(job_name);
     let result = loop {
         if std::time::Instant::now() > deadline {
-            break Err(match stuck_on.as_deref() {
-                Some(secret) => stuck_on_secret(job_name, namespace, secret),
+            break Err(match &stuck_on {
+                Some((secret, missing)) => stuck_on_secret(job_name, namespace, secret, missing),
                 None => OpsError::SessionNotReady {
                     job: job_name.to_string(),
                     after: format!("{}s", READY_WAIT.as_secs()),
@@ -74,17 +78,19 @@ pub(super) async fn wait_pod_ready(
             break Ok(pod.name_any());
         }
         if let Some(secret) = list.iter().find_map(missing_secret) {
+            let missing = missing_kind(job_name, &secret, creds);
             if let Some(stop) = stuck_verdict(
                 job_name,
                 namespace,
                 &secret,
+                &missing,
                 refusal.as_deref(),
                 created,
                 started.elapsed(),
             ) {
                 break Err(stop);
             }
-            stuck_on = Some(secret);
+            stuck_on = Some((secret, missing));
         }
         if let Some(failed) = list.iter().find(|p| pod_phase(p) == Some("Failed")) {
             let tail = pod_log_tail(&pods, &failed.name_any()).await;
@@ -102,7 +108,8 @@ pub(super) async fn wait_pod_ready(
 }
 
 /// How long a session pod may wait on a missing Secret of its own namespace
-/// before the wait gives up on it: nothing will create that one but a person.
+/// (one the repository references there, or a self-managed one) before the
+/// wait gives up on it: nothing will create that one but a person.
 /// A missing *copy* is waited out for the whole readiness budget instead, since
 /// the operator may be a retry away from writing it, unless it has said it
 /// will not ([`stuck_verdict`]).
@@ -146,10 +153,56 @@ pub(super) fn is_session_pod(pod: &Pod, job_uid: &str) -> bool {
             .any(|o| o.kind == "Job" && o.uid == job_uid)
 }
 
-/// **Pure.** Whether a session pod stuck on `secret` after `waited` should end
-/// the wait, and with what. A missing copy (`{job}-creds-*`) ends it only when
-/// the operator recorded a refusal on the Job; otherwise the operator may still
-/// write it, and the wait goes on. A missing Secret of the namespace itself ends
+/// **Pure.** What kind of Secret `secret`, which the session Job `job`'s pod
+/// is missing, is.
+///
+/// The operator's copies are told by name (`{job}-creds-N`), so a reused
+/// session started by another snapshot classifies its copy right whatever
+/// this snapshot's plan says. Any other name is looked up in `creds`: a
+/// self-managed Secret names where the repository keeps it; the original of
+/// one this plan would copy means this opted-in snapshot joined a session
+/// another, not opted-in snapshot started; one the repository references in
+/// this namespace, or a name the plan does not know, is the namespace's own.
+pub(super) fn missing_kind(
+    job: &str,
+    secret: &str,
+    creds: &[SessionCreds],
+) -> MissingSessionSecret {
+    let is_operator_copy = secret
+        .strip_prefix(job)
+        .is_some_and(|rest| rest.starts_with("-creds-"));
+    if is_operator_copy {
+        return MissingSessionSecret::OperatorCopy;
+    }
+    creds
+        .iter()
+        .find_map(|c| match c {
+            SessionCreds::Direct(name) => {
+                (name == secret).then_some(MissingSessionSecret::InNamespace)
+            }
+            SessionCreds::SelfManaged {
+                name,
+                source_namespace,
+                execution,
+            } => (name == secret).then(|| MissingSessionSecret::SelfManaged {
+                source_namespace: source_namespace.clone(),
+                execution: *execution,
+            }),
+            SessionCreds::Projected {
+                source_namespace,
+                source_name,
+                ..
+            } => (source_name == secret).then(|| MissingSessionSecret::JoinedSelfManaged {
+                source_namespace: source_namespace.clone(),
+            }),
+        })
+        .unwrap_or(MissingSessionSecret::InNamespace)
+}
+
+/// **Pure.** Whether a session pod stuck on `secret` (of kind `missing`) after
+/// `waited` should end the wait, and with what. A missing copy ends it only
+/// when the operator recorded a refusal on the Job; otherwise the operator may
+/// still write it, and the wait goes on. A Secret only a person can create ends
 /// it after [`MISSING_SECRET_GRACE`].
 ///
 /// A refusal on a session this call `created` is about it. One on a reused
@@ -159,32 +212,40 @@ pub(super) fn stuck_verdict(
     job: &str,
     namespace: &str,
     secret: &str,
+    missing: &MissingSessionSecret,
     refusal: Option<&str>,
     created: bool,
     waited: Duration,
 ) -> Option<OpsError> {
-    let projected = secret.starts_with(&format!("{job}-creds-"));
     let refusal = refusal.filter(|_| created || waited > STALE_REFUSAL);
-    match (projected, refusal) {
-        (true, Some(reason)) => Some(OpsError::SessionCredsRefused {
+    match (missing, refusal) {
+        (MissingSessionSecret::OperatorCopy, Some(reason)) => Some(OpsError::SessionCredsRefused {
             job: job.to_string(),
             reason: reason.to_string(),
         }),
-        (true, None) => None,
-        (false, _) => {
-            (waited > MISSING_SECRET_GRACE).then(|| stuck_on_secret(job, namespace, secret))
-        }
+        (MissingSessionSecret::OperatorCopy, None) => None,
+        (
+            MissingSessionSecret::InNamespace
+            | MissingSessionSecret::SelfManaged { .. }
+            | MissingSessionSecret::JoinedSelfManaged { .. },
+            _,
+        ) => (waited > MISSING_SECRET_GRACE)
+            .then(|| stuck_on_secret(job, namespace, secret, missing)),
     }
 }
 
-/// The error for a session pod stuck on `secret`: the operator's missing copy,
-/// or a Secret of the session's own namespace that is not there. Pure.
-pub(super) fn stuck_on_secret(job: &str, namespace: &str, secret: &str) -> OpsError {
+/// The error for a session pod stuck on `secret`, of kind `missing`. Pure.
+pub(super) fn stuck_on_secret(
+    job: &str,
+    namespace: &str,
+    secret: &str,
+    missing: &MissingSessionSecret,
+) -> OpsError {
     OpsError::SessionCredsMissing {
         job: job.to_string(),
         namespace: namespace.to_string(),
         secret: secret.to_string(),
-        projected: secret.starts_with(&format!("{job}-creds-")),
+        missing: missing.clone(),
     }
 }
 

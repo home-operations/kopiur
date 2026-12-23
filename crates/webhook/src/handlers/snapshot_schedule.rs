@@ -8,7 +8,7 @@ use super::decode::{decode_object_spec, raw_object};
 use super::response::with_warnings;
 use crate::error::{AdmissionError, AdmissionResult};
 use kube::core::DynamicObject;
-use kube::core::admission::{AdmissionRequest, AdmissionResponse, Operation};
+use kube::core::admission::{AdmissionRequest, AdmissionResponse};
 
 // --- SnapshotSchedule ---------------------------------------------------------
 
@@ -39,14 +39,10 @@ pub(super) fn handle_snapshot_schedule(
     // Snapshot CRs accumulate up to the retention window and each re-reconciles for
     // its whole life, so a sub-hourly schedule with a wide retention can pile up
     // thousands of CRs. A warning, not a rejection — sub-hourly is legitimate.
-    let mut warnings: Vec<String> = api::validate::schedule_cr_growth_warning(&spec.schedule.cron)
+    let warnings: Vec<String> = api::validate::schedule_cr_growth_warning(&spec.schedule.cron)
         .into_iter()
         .collect();
-    // #547: each run's Snapshot (and backup Job) is `<schedule>-<14 digits>`.
-    if req.operation == Operation::Create
-        && let Some(name) = obj.metadata.name.as_deref()
-    {
-        warnings.extend(api::validate::scheduled_job_name_length_warning(name));
-    }
+    // No Job-name-length warning (#887): each run's backup Job name is capped
+    // at 57 by the controller, however long `<schedule>-<14 digits>` gets.
     Ok(with_warnings(resp, warnings))
 }

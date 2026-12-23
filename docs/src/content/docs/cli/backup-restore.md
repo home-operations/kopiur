@@ -19,7 +19,7 @@ snapshot nightly-manual-20260611030012 succeeded: kopia id a1b2c3d4e5f6, 5.0 GiB
 | Flag                                                   | Effect                                                                                                    |
 | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
 | `--policy NAME`                                        | The SnapshotPolicy (recipe) to run. Checked up front, so a typo fails fast with a fix hint.               |
-| `--name NAME`                                          | Name the Snapshot (default `<policy>-manual-<timestamp>`).                                                |
+| `--name NAME`                                          | Name the Snapshot (default `<policy>-manual-<timestamp>`, kept within 57 characters).                     |
 | `--tag KEY=VALUE`                                      | kopia snapshot tag; repeatable.                                                                           |
 | `--deletion-policy delete\|retain\|orphan`             | What happens to the kopia snapshot when the CR is deleted.                                                |
 | `--pin`                                                | Exempt this snapshot from GFS retention until unpinned.                                                   |
@@ -56,6 +56,8 @@ $ kubectl kopiur restore --from-policy nightly --create-pvc data-restored --size
 restore.kopiur.home-operations.com/restore-nightly-20260611120001 created
 restore restore-nightly-20260611120001 completed: kopia id a1b2c3d4e5f6, 5.0 GiB / 1000 files into pvc/data-restored
 ```
+
+Without `--name`, the `Restore` is named `restore-<source>-<timestamp>`, where `<source>` is the snapshot, policy or identity username. That name is kept within 57 characters so the restore Job can be named after it. A longer `<source>` is cut short and followed by an 8-character hash. The timestamp is always kept whole. A replicated snapshot such as `primary-to-r2-copy-708106a99fb1e68b-88a67726` therefore restores as `restore-primary-to-r2-copy-708106-3a22eeb8-20261221120000` (57 characters). Pass `--name` to choose the name yourself.
 
 `--path <PATH>` restores only that file or directory out of the snapshot, to the same place in the target, and leaves everything else alone; repeat it for several paths. It sets `spec.selection.paths`, so the same rules apply (relative to the snapshot root, no `..`). See [Restores → selection](/restores/#restore-only-some-files--selection).
 

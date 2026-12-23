@@ -148,6 +148,45 @@ pub enum Error {
         first_error: String,
     },
 
+    /// The apiserver REJECTED a child object the operator built and applied
+    /// (a Job, ConfigMap, Secret, …): HTTP `422 Invalid` (a field breaks a
+    /// Kubernetes rule — most often a name or label value over 63 characters)
+    /// or `413` (the object is too large). Produced only by [`crate::io::apply`]
+    /// ([`crate::io::child_apply_error`]); every other apiserver answer stays
+    /// [`Error::Kube`].
+    ///
+    /// Structural, not transient (#887): the operator rebuilds the SAME object
+    /// from the SAME spec on every pass, so a fast retry only spins — before
+    /// this variant the 422 was a plain `Kube` error, retried every ~30-60s
+    /// forever behind `Stalled=False`. Not terminal either: an admission
+    /// policy denial and a collision with an existing object's immutable field
+    /// answer the same way and clear when an admin acts. Every reconciler
+    /// surfaces it as a non-terminal `Stalled=True`
+    /// ([`crate::io::surface_child_rejection`]); only a restore mover Job
+    /// refused with field-validation causes becomes a terminal `Failed`.
+    #[error(
+        "the API server rejected {kind} `{namespace}/{name}` that kopiur built for this \
+         resource ({source}). kopiur rebuilds the object the same way from the same spec, so \
+         it retries only every 5 minutes. Fix: correct the field the message names, in this \
+         resource's spec or its repository's `moverDefaults`. If the message names no field, \
+         an admission policy (a ValidatingAdmissionPolicy or a webhook) denied the object: \
+         change the policy or the setting it objects to. Names are no longer the usual \
+         cause: kopiur bounds every name and label it derives, so a rejected name is a \
+         kopiur bug: please report it"
+    )]
+    ChildRejected {
+        /// The rejected object's kind (`Job`, `ConfigMap`, …).
+        kind: String,
+        /// Its namespace (empty for a cluster-scoped object).
+        namespace: String,
+        /// Its name.
+        name: String,
+        /// The apiserver's answer (boxed: three names beside it would
+        /// otherwise make every `Result<_, Error>` in the crate larger).
+        #[source]
+        source: Box<kube::Error>,
+    },
+
     /// A cron expression failed to parse at scheduling time. Structural.
     #[error("invalid schedule: {0}")]
     InvalidSchedule(String),
@@ -249,38 +288,10 @@ impl Error {
             | Error::Serialization(_)
             | Error::BuildJob(_)
             | Error::InvalidSchedule(_)
-            | Error::Invariant(_) => ErrorClass::Structural,
-        }
-    }
-
-    /// Whether publishing a failure Event for this error is futile because the
-    /// SAME kube client the Recorder rides cannot currently complete requests.
-    ///
-    /// During an apiserver outage every reconcile fails with a transport error
-    /// at once; publishing a Warning about "the API server is unreachable" TO
-    /// the unreachable API server only opens another doomed socket per failure
-    /// (one of the fd-exhaustion amplifiers in the apiserver-outage incident).
-    /// Everything that is NOT a kube transport failure keeps publishing — the
-    /// Event is the user-visible breadcrumb, and for those the client works.
-    /// Exhaustive `match` (ADR §5.5): a new variant cannot compile unclassified.
-    pub fn event_publish_futile(&self) -> bool {
-        match self {
-            Error::Kube(e) => kube_error_is_transport(e),
-            Error::Kopia(_)
-            | Error::Validation(_)
-            | Error::MissingDependency(_)
-            | Error::MissingCaBundle(_)
-            | Error::BlockedOnGrant(_)
-            | Error::MissingRecordedIdentity(_)
-            | Error::MissingSourcePvc(_)
-            | Error::InheritSourceMissing(_)
-            | Error::Serialization(_)
-            | Error::BuildJob(_)
-            | Error::InvalidSchedule(_)
             | Error::Invariant(_)
-            | Error::WebhookSetup(_)
-            | Error::WebhookCert(_)
-            | Error::CatalogExpiryIncomplete { .. } => false,
+            // #887: the apiserver refused an object we built; the next pass
+            // rebuilds it identically, so a fast retry only spins.
+            | Error::ChildRejected { .. } => ErrorClass::Structural,
         }
     }
 }
@@ -310,43 +321,6 @@ pub(crate) fn jittered_transient_requeue(
     // slot_start_unix = 0: there is no schedule slot here; the seed alone
     // spreads objects. Whole-second resolution → 30 buckets over [30s, 60s).
     TRANSIENT_BACKOFF + kopiur_api::jitter_offset(&seed, 0, TRANSIENT_BACKOFF)
-}
-
-/// Transport/client-infrastructure failures, where an Event POST would ride
-/// the same broken path the failing call just used. Exhaustive over the
-/// `kube::Error` variants compiled under this workspace's kube features
-/// (`client`, `rustls-tls`, `ws`) — `kube::Error` is not `#[non_exhaustive]`,
-/// so a kube bump that adds a variant forces a classification decision here
-/// instead of silently defaulting.
-fn kube_error_is_transport(err: &kube::Error) -> bool {
-    match err {
-        // Futile: the client cannot complete ANY request right now — a dead or
-        // unreachable endpoint (`Service` is the incident's
-        // "ServiceError: client error (Connect)"), a connection that died
-        // mid-stream, an unusable TLS/auth/config layer.
-        kube::Error::Service(_)
-        | kube::Error::HyperError(_)
-        | kube::Error::ReadEvents(_)
-        | kube::Error::RustlsTls(_)
-        | kube::Error::TlsRequired
-        | kube::Error::Auth(_)
-        | kube::Error::InferConfig(_)
-        | kube::Error::InferKubeconfig(_)
-        | kube::Error::ProxyProtocolUnsupported { .. }
-        | kube::Error::ProxyProtocolDisabled { .. } => true,
-        // Publishable: the apiserver ANSWERED (`Api` — any code, including a
-        // 429/500/503 from a half-alive control plane) or the failure is local
-        // to THIS request's payload/URL — the transport itself works, so the
-        // Warning Event both can and should reach the user.
-        kube::Error::Api(_)
-        | kube::Error::FromUtf8(_)
-        | kube::Error::LinesCodecMaxLineLengthExceeded
-        | kube::Error::HttpError(_)
-        | kube::Error::SerdeError(_)
-        | kube::Error::BuildRequest(_)
-        | kube::Error::Discovery(_)
-        | kube::Error::UpgradeConnection(_) => false,
-    }
 }
 
 /// Result alias for reconcile functions.
@@ -413,5 +387,10 @@ where
     }
 }
 
+mod classify;
+pub(crate) use classify::kube_api_status;
+
+#[cfg(test)]
+mod child_rejected_tests;
 #[cfg(test)]
 mod tests;

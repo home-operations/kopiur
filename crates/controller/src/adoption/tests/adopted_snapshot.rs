@@ -308,3 +308,35 @@ fn adoption_skipped_event_message_states_count_identity_and_all_levers() {
     assert!(msg.contains("spec.adoption: Ignore"), "lever: opt out");
     assert!(msg.contains("discovered"), "states where the rows remain");
 }
+
+#[test]
+fn an_adopted_row_of_a_100_char_policy_carries_the_bounded_config_label() {
+    // #887: the adopted CR joins its policy's retention population, which is
+    // selected by `label_value(policy)`; the raw 100-char name is not a valid
+    // label value at all.
+    let mut policy = policy_fixture(None);
+    let long = "p".repeat(100);
+    policy.metadata.name = Some(long.clone());
+    let cand = AdoptionCandidate {
+        namespace: "disc-ns".into(),
+        name: "row-aaa".into(),
+        snapshot_id: "0123456789abcdef0123".into(),
+        identity: identity("app", "billing", Some("/data")),
+        timing: None,
+        stats: None,
+        pinned: false,
+        recorded: None,
+        description: None,
+    };
+    let (snap, _) = build_adopted_snapshot(
+        &policy,
+        "repo-uid-1",
+        &cand,
+        kopiur_api::single_repository_ref(&policy.spec).unwrap(),
+    );
+    kopiur_testkit::assert_label_values_fit(snap.labels());
+    assert_eq!(
+        snap.labels().get(CONFIG_LABEL),
+        Some(&kopiur_api::naming::label_value(&long))
+    );
+}

@@ -223,6 +223,10 @@ pub const REPO_SUBPATHS: &[&str] = &[
     "conc-uncapped",
     "conc-env-a",
     "conc-env-b",
+    // The verify cap (`maxConcurrentVerifyJobs`, #892, verify_cap.rs). Its own
+    // repo for the same reason: the scenario counts the verify Jobs live
+    // against ONE repository, and a neighbour's verify would occupy the slot.
+    "conc-verify-cap",
     // `concurrencyPolicy: Replace` (concurrency.rs scenario 5). Its own repo
     // because it arms the mass-deletion breaker at `threshold: 1` — the most
     // sensitive setting there is — and any other scenario's external Snapshot
@@ -274,6 +278,31 @@ pub fn isolated_repo_pv(subpath: &str) -> String {
 pub fn isolated_repo_pvc(subpath: &str) -> String {
     format!("kopiur-e2e-repo-{subpath}")
 }
+/// Refuse a scenario repo `subpath` that is not in [`REPO_SUBPATHS`].
+///
+/// The isolated repo PV is `hostPath.type: Directory`, and only the
+/// directories of [`REPO_SUBPATHS`] are created on the node (the `node-seed`
+/// mise task; a hermetic test keeps the two lists equal). A PV over any other
+/// subpath still binds, so nothing fails until the repository's first mover
+/// pod sits in `ContainerCreating` on `FailedMount` and the bootstrap Job runs
+/// out its deadline minutes later — a failure that reads like a kopia or
+/// permissions problem. Panicking here turns that into an immediate one that
+/// names the fix.
+///
+/// # Panics
+///
+/// When `subpath` is not in [`REPO_SUBPATHS`].
+pub fn assert_repo_subpath_is_seeded(subpath: &str) {
+    assert!(
+        REPO_SUBPATHS.contains(&subpath),
+        "repo subpath {subpath:?} is not in REPO_SUBPATHS, so the node-seed task never creates \
+         {HOSTPATH_REPOS_ROOT}/{subpath} and every mover pod of a repository over it would hang \
+         in ContainerCreating (hostPath type Directory). Add {subpath:?} to REPO_SUBPATHS in \
+         crates/e2e/src/consts/volumes.rs AND to the `for s in ...` loop of the node-seed task \
+         in crates/e2e/mise.toml, then re-run `mise run //crates/e2e:node-seed`"
+    );
+}
+
 /// The node-side hostPath dir backing a scenario's isolated repo (`subpath`).
 pub fn isolated_repo_hostpath(subpath: &str) -> String {
     format!("{HOSTPATH_REPOS_ROOT}/{subpath}")

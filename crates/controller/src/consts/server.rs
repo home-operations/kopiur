@@ -29,3 +29,9 @@ pub const SERVER_INSTANCE_LABEL: &str = "app.kubernetes.io/instance";
 pub const SERVER_NAME_LABEL: &str = "app.kubernetes.io/name";
 /// `app.kubernetes.io/name` value for server objects.
 pub const SERVER_NAME_VALUE: &str = "kopiur-server";
+
+/// Event `reason` when deleting the pre-#887 generated web-UI password Secret
+/// left the server on a newly generated password.
+pub const SERVER_PASSWORD_REGENERATED_REASON: &str = "ServerPasswordRegenerated";
+/// Event `action` for [`SERVER_PASSWORD_REGENERATED_REASON`].
+pub const READ_NEW_SERVER_PASSWORD_ACTION: &str = "ReadNewServerPassword";

@@ -108,6 +108,7 @@ fn snapshot_row(ns: &str, name: &str, labels: &[(&str, &str)]) -> Snapshot {
 }
 
 mod availability;
+mod child_owner;
 mod dispatcher_ratchet;
 mod fetch_kernel;
 mod live_verification;

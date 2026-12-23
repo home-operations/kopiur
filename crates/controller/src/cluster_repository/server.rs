@@ -9,7 +9,7 @@ use crate::error::Result;
 use crate::io;
 use crate::server::{
     ServerReconcileCtx, delete_mirrored_creds, generated_secret_name, reconcile_server,
-    server_object_name, server_status_json,
+    server_object_name, settle_server,
 };
 use kopiur_api::ClusterRepository;
 use kube::runtime::controller::Action;
@@ -38,7 +38,12 @@ pub(super) async fn reconcile_cluster_server(
 
     let uid = repo.uid().unwrap_or_default();
     let extra_labels = BTreeMap::from([
-        (CLUSTER_REPOSITORY_LABEL.to_string(), name.to_string()),
+        // Bounded (#887); mapped back to the CR through the store
+        // (`watch::server_child_to_cluster_repository`), never read as a name.
+        (
+            CLUSTER_REPOSITORY_LABEL.to_string(),
+            kopiur_api::naming::label_value(name),
+        ),
         (CLUSTER_REPOSITORY_UID_LABEL.to_string(), uid),
     ]);
 
@@ -67,11 +72,8 @@ pub(super) async fn reconcile_cluster_server(
         service_account: ctx.mover_service_account.as_deref(),
     };
 
-    let outcome = reconcile_server(&rc).await?;
-    if let Some(status) = server_status_json(&outcome) {
-        io::patch_status(api, name, status).await?;
-    }
-    Ok(())
+    let reconciled = reconcile_server(&rc).await?;
+    settle_server(ctx, api, repo, reconciled).await
 }
 
 /// On `ClusterRepository` deletion, tear down the server children in their
@@ -108,6 +110,24 @@ pub(super) async fn handle_cluster_deletion(
         )
         .await?;
         delete_mirrored_creds(&ctx.client, &ns, name).await?;
+        // A server named under the pre-#887 scheme (55-63-char name) may
+        // have left objects the current names miss. The finalizer is HELD
+        // until they are gone: once it is released nothing ever looks for
+        // them again, and they are a running Deployment and copies of the
+        // repository's credentials. The reason is recorded on the (still
+        // present) object's status and returned, so it is retried and shows
+        // as a Warning Event.
+        let legacy = crate::server::reap_legacy_server_objects(
+            &ctx.client,
+            &ns,
+            name,
+            &repo.uid().unwrap_or_default(),
+        )
+        .await;
+        crate::server::record_legacy_reap(ctx, api, repo, &legacy).await;
+        if let Some(err) = legacy.unsettled {
+            return Err(err);
+        }
     }
 
     // An in-flight bootstrap Job outlives its `ClusterRepository` (#380). A
@@ -128,8 +148,8 @@ pub(super) async fn handle_cluster_deletion(
     ) {
         Ok(job_ns) => {
             // Both the current name and a pre-#547 uncapped one still in flight.
-            let names = std::iter::once(crate::naming::discovery_job_name(name))
-                .chain(crate::naming::legacy_discovery_job_name(name));
+            let (current, legacy) = crate::naming::discovery_job_names(name);
+            let names = std::iter::once(current).chain(legacy);
             for job_name in names {
                 if let Err(e) = io::delete_mover_run(&ctx.client, &job_ns, &job_name).await {
                     tracing::warn!(

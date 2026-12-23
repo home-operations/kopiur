@@ -299,3 +299,105 @@ async fn cli_restore_from_policy_into_created_pvc() {
         .delete("e2e-cli-restore-miss", &DeleteParams::default())
         .await;
 }
+
+/// #887 regression, the reporter's exact flow: `kubectl kopiur restore
+/// --from-snapshot <replicated-copy-shaped name>` WITHOUT `--name`. The default
+/// name `restore-<source>-<ts>` was 67 characters, the mover Job was rejected
+/// and the Restore hung in `Resolving` until `--wait` timed out. The CLI now
+/// bounds the default name to 57 characters and the restore completes.
+#[tokio::test]
+#[ignore = "requires the e2e harness (mise run //crates/e2e:test): kind + MinIO + built images + helm install"]
+async fn cli_restore_without_name_from_a_long_snapshot_name_completes() {
+    use k8s_openapi::api::core::v1::PersistentVolumeClaim;
+    use kopiur_api::Restore;
+
+    let Some(world) = World::connect().await else {
+        return;
+    };
+    world
+        .ensure(&[Need::Minio, Need::Filesystem])
+        .await
+        .expect("provision MinIO + buckets + source PVC");
+    let client = world.client().clone();
+    ensure_cli_fixtures(&client).await;
+    let snapshots: Api<Snapshot> = Api::namespaced(client.clone(), E2E_NAMESPACE);
+    let restores: Api<Restore> = Api::namespaced(client.clone(), E2E_NAMESPACE);
+    let pvcs: Api<PersistentVolumeClaim> = Api::namespaced(client.clone(), E2E_NAMESPACE);
+
+    // A 44-char name shaped like a SnapshotReplication copy
+    // (`<replication>-copy-<hash>-<hash>`), as in the report.
+    let source = "e2e-cli-to-r2-copy-708106a99fb1e68b-88a67726";
+    assert_eq!(source.len(), 44);
+    let target = "e2e-cli-restored-long";
+    delete_and_wait_gone(&snapshots, source).await;
+    delete_and_wait_gone(&pvcs, target).await;
+
+    let out = run_cli(&[
+        "-n",
+        E2E_NAMESPACE,
+        "snapshot",
+        "now",
+        "--policy",
+        POLICY,
+        "--name",
+        source,
+        "--wait",
+        "--timeout",
+        "5m",
+    ]);
+    assert!(out.success, "snapshot for restore failed: {}", out.stderr);
+
+    // No `--name`: the default is derived from the long source.
+    let out = run_cli(&[
+        "-n",
+        E2E_NAMESPACE,
+        "restore",
+        "--from-snapshot",
+        source,
+        "--create-pvc",
+        target,
+        "--size",
+        "1Gi",
+        "--wait",
+        "--timeout",
+        "5m",
+    ]);
+    // The created name, from `restore.kopiur.home-operations.com/<name> created`.
+    let created = out
+        .stderr
+        .lines()
+        .find_map(|l| {
+            l.trim()
+                .strip_prefix("restore.kopiur.home-operations.com/")
+                .and_then(|rest| rest.strip_suffix(" created"))
+        })
+        .map(str::to_string)
+        .unwrap_or_else(|| panic!("no creation line on stderr: {}", out.stderr));
+    assert!(
+        out.success,
+        "a no-`--name` restore from a long snapshot name must complete (#887): \
+         restore={created} stdout={} stderr={}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        created.len() <= kopiur_api::consts::JOB_NAME_MAX,
+        "the default Restore name is bounded: {created} ({} chars)",
+        created.len()
+    );
+    assert!(
+        created.starts_with("restore-e2e-cli-to-r2-copy-"),
+        "{created}"
+    );
+    assert!(
+        out.stdout
+            .contains(&format!("restore {created} completed: kopia id ")),
+        "completion summary: {}",
+        out.stdout
+    );
+
+    let _ = restores.delete(&created, &DeleteParams::default()).await;
+    delete_and_wait_gone(&snapshots, source).await;
+    // `--create-pvc` made the target; nothing owns it, so it is removed here
+    // as well as at the top (where it covers a killed run).
+    delete_and_wait_gone(&pvcs, target).await;
+}

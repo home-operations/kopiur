@@ -2,43 +2,7 @@
 
 use super::*;
 
-/// Kill-on-drop guard for a background `kubectl port-forward`.
-struct PortForward(std::process::Child);
-
-impl Drop for PortForward {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-/// Spawn `kubectl port-forward` and wait until the local port accepts TCP.
-fn port_forward(namespace: &str, target: &str, local: u16, remote: u16) -> PortForward {
-    let child = std::process::Command::new("kubectl")
-        .args([
-            "-n",
-            namespace,
-            "port-forward",
-            target,
-            &format!("{local}:{remote}"),
-        ])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .expect("spawn kubectl port-forward (kubectl is on PATH via mise)");
-    let guard = PortForward(child);
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
-    loop {
-        if std::net::TcpStream::connect(("127.0.0.1", local)).is_ok() {
-            return guard;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "port-forward to {target} never started accepting on 127.0.0.1:{local}"
-        );
-        std::thread::sleep(Duration::from_millis(250));
-    }
-}
+use kopiur_e2e::port_forward::PortForward;
 
 /// M7: the snapshot data-plane — `ls`/`cat`/`download` through a warm
 /// read-only in-cluster session pod, the structural read-only guard, `session
@@ -237,8 +201,13 @@ async fn cli_browse_session_and_local() {
     // kopia on PATH for the harness) reads the SAME bucket through a
     // port-forward.
     //
+    // The host port is whatever the kernel hands kubectl (never a fixed
+    // number: 9100, which this used to hardcode, is node_exporter's default
+    // and is taken on any host that runs one), and the forward is only
+    // trusted once MinIO itself answers through it.
+    //
     // HONEST LIMITATION: the in-cluster operator cannot reach the host-only
-    // `localhost:9100` endpoint, so a Repository pointing at the port-forward
+    // `localhost:<port>` endpoint, so a Repository pointing at the port-forward
     // can never bootstrap/scan in-cluster. The "localview" Repository is
     // therefore created SUSPENDED (never reconciled), and the discovered-style
     // Snapshot it would have materialized is staged by the test: ownerRef to
@@ -246,7 +215,11 @@ async fn cli_browse_session_and_local() {
     // shape the catalog scan produces. The CLI's --local path (resolve →
     // ownerRef repo → fetch Secrets → local read-only connect → walk → cat)
     // is exercised end-to-end against the real bucket.
-    let _pf = port_forward(E2E_NAMESPACE, "svc/minio", 9100, 9000);
+    let mut pf = PortForward::kubectl(E2E_NAMESPACE, "svc/minio", 9000)
+        .unwrap_or_else(|e| panic!("start the MinIO port-forward: {e:#}"));
+    pf.wait_for_minio(Duration::from_secs(60))
+        .unwrap_or_else(|e| panic!("MinIO reachable through the port-forward: {e:#}"));
+    let local_endpoint = format!("localhost:{}", pf.local_port());
 
     let localview = serde_json::json!({
         "apiVersion": "kopiur.home-operations.com/v1alpha1",
@@ -255,7 +228,7 @@ async fn cli_browse_session_and_local() {
         "spec": {
             "backend": { "s3": {
                 "bucket": BUCKET,
-                "endpoint": "localhost:9100",
+                "endpoint": local_endpoint,
                 "region": "us-east-1",
                 "tls": { "disableTls": true },
                 "auth": { "secretRef": { "name": S3_CREDS, "namespace": E2E_NAMESPACE } }

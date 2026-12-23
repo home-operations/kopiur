@@ -77,8 +77,8 @@ pub(super) fn validate_blob_retention(
         None => errs.push(ValidationError::InvalidFieldValue {
             field: period_field,
             reason: format!(
-                "{:?} is not a valid duration. Fix: use a Go-style duration with a single \
-                 unit of h, m, or s — write 30 days as 720h, not 30d",
+                "{:?} is not a valid duration. Fix: use a Go-style duration of whole \
+                 h, m, or s units, like 720h or 2h30m — write 30 days as 720h, not 30d",
                 window.period
             ),
         }),

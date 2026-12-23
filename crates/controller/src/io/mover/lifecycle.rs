@@ -72,13 +72,26 @@ pub async fn discovery_job_name_in_use(
     namespace: &str,
     repo: &str,
 ) -> Result<String> {
-    if let Some(legacy) = crate::naming::legacy_discovery_job_name(repo) {
+    job_name_in_use(client, namespace, crate::naming::discovery_job_names(repo)).await
+}
+
+/// Which of a by-name Job's two names is live: `legacy` when a Job of that name
+/// exists in `namespace` (an in-flight Job from before a name cap, to be
+/// adopted, never duplicated), else `current`. The ONE resolution behind every
+/// upgrade path built on [`crate::naming::job_names`]; a `None` legacy (the
+/// common case, every name that already fit) costs no GET.
+pub async fn job_name_in_use(
+    client: &kube::Client,
+    namespace: &str,
+    (current, legacy): (String, Option<String>),
+) -> Result<String> {
+    if let Some(legacy) = legacy {
         let job_api: Api<Job> = Api::namespaced(client.clone(), namespace);
         if job_api.get_opt(&legacy).await?.is_some() {
             return Ok(legacy);
         }
     }
-    Ok(crate::naming::discovery_job_name(repo))
+    Ok(current)
 }
 
 async fn delete_mover_run_with(

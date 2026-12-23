@@ -22,6 +22,7 @@ use k8s_openapi::api::apps::v1::Deployment;
 
 use kopiur_api::{ClusterRepository, Repository, Snapshot, SnapshotPolicy};
 use kopiur_e2e::common::cr;
+use kopiur_e2e::consts::{KEY_KOPIA_PASSWORD, KOPIA_PASSWORD};
 use kopiur_e2e::{
     E2E_NAMESPACE, Need, World, apply_secret, default_timeout, ensure_namespace, poll_interval,
     wait_until,
@@ -95,7 +96,7 @@ async fn namespaced_install_reconciles_its_namespace_and_only_it() -> anyhow::Re
         client,
         E2E_NAMESPACE,
         CREDS_SECRET,
-        &[("KOPIA_PASSWORD", "e2e-password")],
+        &[(KEY_KOPIA_PASSWORD, KOPIA_PASSWORD)],
     )
     .await?;
     let repos: Api<Repository> = Api::namespaced(client.clone(), E2E_NAMESPACE);
@@ -134,7 +135,7 @@ async fn namespaced_install_reconciles_its_namespace_and_only_it() -> anyhow::Re
         client,
         OUTSIDE_NS,
         CREDS_SECRET,
-        &[("KOPIA_PASSWORD", "e2e-password")],
+        &[(KEY_KOPIA_PASSWORD, KOPIA_PASSWORD)],
     )
     .await?;
     let outside_repos: Api<Repository> = Api::namespaced(client.clone(), OUTSIDE_NS);

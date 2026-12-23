@@ -5,10 +5,12 @@
 
 mod classify;
 mod kind;
+mod missing_secret;
 mod projection;
 
 pub use classify::{KIND_NOT_FOUND_NEEDLE, classify_kube, scope_suffix};
 pub use kind::OpsErrorKind;
+pub use missing_secret::MissingSessionSecret;
 pub use projection::ProjectionBlock;
 
 /// Everything a kopiur operation can fail with. Exhaustive — a new failure mode
@@ -292,7 +294,7 @@ pub enum OpsError {
         "credential Secret {secret:?} is in namespace {secret_namespace}, but the \
          browse session runs in {session_namespace}, and a pod cannot load a Secret \
          from another namespace. {blocked_by}. Fix: {}, or use --local",
-        blocked_by.fix()
+        blocked_by.fix(secret, session_namespace)
     )]
     CredsOutsideSessionNamespace {
         /// The credential Secret name.
@@ -337,13 +339,7 @@ pub enum OpsError {
     #[error(
         "the browse session pod (Job {job}) cannot start: credential Secret {secret:?} \
          does not exist in namespace {namespace}. Fix: {}",
-        if *projected {
-            "the operator copies it in when a session starts; check that the chart \
-             enables features.credentialProjection.enabled and that the operator is \
-             running, then retry".to_string()
-        } else {
-            format!("create it in {namespace}, then retry")
-        }
+        missing.fix(secret, namespace)
     )]
     SessionCredsMissing {
         /// The session Job name.
@@ -352,8 +348,9 @@ pub enum OpsError {
         namespace: String,
         /// The Secret the pod is waiting for.
         secret: String,
-        /// Whether it is the operator's copy of a Secret from another namespace.
-        projected: bool,
+        /// Which kind of Secret it is: the operator's copy, or one a person
+        /// creates.
+        missing: MissingSessionSecret,
     },
 
     /// The operator will not copy the credentials a browse session needs, and

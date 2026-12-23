@@ -56,27 +56,36 @@ pub(super) async fn create_discovered_rows(
         .await
         {
             Ok(()) => outcome.created += 1,
-            // A 4xx is THIS entry's problem (a schema-invalid name/field the
-            // apiserver rejects) — skip it so one bad entry no longer wedges
-            // the scan.
-            Err(Error::Kube(kube::Error::Api(ae))) if (400..500).contains(&ae.code) => {
+            Err(e) => {
+                let Some(code) = entry_rejection_code(&e) else {
+                    return Err(e);
+                };
                 outcome.create_failed += 1;
                 if outcome.create_failed == 1 {
                     tracing::warn!(
                         repo = repo_name,
                         namespace = %target_ns,
                         entry = %entry.id,
-                        code = ae.code,
-                        reason = %ae.message,
+                        code,
+                        reason = %e,
                         "API server rejected a discovered snapshot; skipping it (only the first is \
                          logged; see the scan summary for the total)"
                     );
                 }
             }
-            Err(e) => return Err(e),
         }
     }
     Ok(())
+}
+
+/// The HTTP code of a discovered row's CREATE that the apiserver refused as
+/// THIS entry's problem (any 4xx: a schema-invalid name/field), so the scan
+/// skips it instead of wedging on one bad entry; `None` for anything else.
+/// Reads [`Error::api_code`], not a bare `Error::Kube(Api)` match:
+/// `io::apply` reports a 422/413 as [`Error::ChildRejected`] (#887), which is
+/// exactly this case. **Pure.**
+pub(super) fn entry_rejection_code(e: &Error) -> Option<u16> {
+    e.api_code().filter(|code| (400..500).contains(code))
 }
 
 /// The backfill half of [`scan`](super::scan): an already-materialized (or pre-feature

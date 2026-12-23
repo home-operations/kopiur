@@ -122,6 +122,7 @@ fn concurrency_round_trips_and_zero_is_unlimited() {
         Some(ConcurrencySpec {
             max_concurrent_jobs: Some(2),
             max_concurrent_delete_jobs: None,
+            max_concurrent_verify_jobs: None,
         })
     );
     assert_eq!(
@@ -152,6 +153,7 @@ fn concurrency_round_trips_and_zero_is_unlimited() {
         Some(ConcurrencySpec {
             max_concurrent_jobs: None,
             max_concurrent_delete_jobs: None,
+            max_concurrent_verify_jobs: None,
         })
     );
     assert_eq!(
@@ -169,4 +171,60 @@ fn concurrency_round_trips_and_zero_is_unlimited() {
             .is_none(),
         "absent concurrency must be elided"
     );
+}
+
+/// #892: verify Jobs are capped per repository. Absent means FOUR, `0` means
+/// unlimited, and a positive value is the cap verbatim. No schema `default:`,
+/// so stored repositories carry no diff noise and the resolver owns the 4.
+#[test]
+fn concurrency_max_concurrent_verify_jobs_truth_table() {
+    use crate::common::ConcurrencySpec;
+    use crate::consts::{DEFAULT_MAX_CONCURRENT_VERIFY_JOBS, effective_max_concurrent_verify_jobs};
+
+    let cap = |n: Option<u32>| {
+        effective_max_concurrent_verify_jobs(Some(&ConcurrencySpec {
+            max_concurrent_verify_jobs: n,
+            ..Default::default()
+        }))
+        .map(|v| v.get())
+    };
+    assert_eq!(DEFAULT_MAX_CONCURRENT_VERIFY_JOBS.get(), 4);
+    // Absent (no block, or a block without the field) is the default of 4.
+    assert_eq!(
+        effective_max_concurrent_verify_jobs(None).map(|v| v.get()),
+        Some(4)
+    );
+    assert_eq!(cap(None), Some(4));
+    // Explicit 0 is the opt-out: unlimited, today's pre-#892 behaviour.
+    assert_eq!(cap(Some(0)), None);
+    // A positive value is the cap verbatim.
+    assert_eq!(cap(Some(1)), Some(1));
+    assert_eq!(cap(Some(12)), Some(12));
+    assert_eq!(cap(Some(u32::MAX)), Some(u32::MAX as usize));
+
+    let head = "backend: { filesystem: { path: /repo } }\n\
+                    encryption: { passwordSecretRef: { name: s } }\n";
+    let spec: RepositorySpec = from_yaml(&format!(
+        "{head}concurrency:\n  maxConcurrentVerifyJobs: 2\n"
+    ));
+    assert_eq!(
+        spec.concurrency.and_then(|c| c.max_concurrent_verify_jobs),
+        Some(2)
+    );
+    let json = serde_json::to_value(&spec).expect("serialize");
+    assert_eq!(json["concurrency"]["maxConcurrentVerifyJobs"], 2);
+    let zero: RepositorySpec = from_yaml(&format!(
+        "{head}concurrency:\n  maxConcurrentVerifyJobs: 0\n"
+    ));
+    assert_eq!(
+        zero.concurrency.and_then(|c| c.max_concurrent_verify_jobs),
+        Some(0),
+        "0 survives the round trip as written"
+    );
+
+    let crd = serde_json::to_value(Repository::crd()).unwrap();
+    let field = &crd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"]["properties"]
+        ["concurrency"]["properties"]["maxConcurrentVerifyJobs"];
+    assert!(!field.is_null(), "the field must exist in the schema");
+    assert!(field.get("default").is_none(), "no schema default: {field}");
 }

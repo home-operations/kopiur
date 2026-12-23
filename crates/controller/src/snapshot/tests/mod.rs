@@ -45,6 +45,7 @@ mod inherit_heal;
 #[cfg(test)]
 mod inherit_verdict_tests;
 mod job_placement;
+mod label_values;
 mod launch_holds;
 mod missing_source_pvc;
 mod mover_job_rendering;
@@ -62,6 +63,7 @@ mod recorded_meta_tests;
 mod repository_shaped_failure_gate;
 mod run_decisions;
 mod snapdel_cache_and_throttle;
+mod snapdel_serialized_admission;
 mod staged_teardown_and_pin_jobs;
 mod tags_for_tests;
 

@@ -7,7 +7,7 @@ use std::time::Duration;
 use k8s_openapi::api::batch::v1::Job;
 use k8s_openapi::api::core::v1::Pod;
 use kube::ResourceExt;
-use kube::api::{Api, AttachParams, DeleteParams, ListParams, PostParams};
+use kube::api::{Api, AttachParams, DeleteParams, PostParams};
 use tokio::io::AsyncReadExt;
 
 use kopiur_kopia::SessionCmd;
@@ -50,31 +50,28 @@ impl ExecSession {
         let ns = target.session_namespace.clone();
         let jobs_api: Api<Job> = Api::namespaced(ctx.client.clone(), &ns);
         let labels = session_labels(target.repo.kind, &target.repo.name);
-        let selector = labels
-            .iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect::<Vec<_>>()
-            .join(",");
 
         let expected_name = session_job_name(
             target.repo.kind,
             target.repo.namespace.as_deref(),
             &target.repo.name,
         );
-        // Sessions are shared per repository, so this snapshot may join one
-        // another snapshot started. Its own credential gates still apply: a
-        // snapshot whose run never opted into projection is refused here, not
-        // let in through a session whose copy someone else's snapshot earned.
-        session_creds(target, &expected_name)?;
-        let existing = jobs_api
-            .list(&ListParams::default().labels(&selector))
-            .await
-            .map_err(|e| classify_kube("list", "Job", "jobs", Some(&ns), None, e))?
-            .items
-            .into_iter()
-            // The session-repo LABEL clamps at 63 chars, so two long repo
-            // names can share it — the deterministic NAME disambiguates.
-            .find(|j| j.metadata.name.as_deref() == Some(expected_name.as_str()));
+        // Sessions are shared per repository and namespace, so this snapshot
+        // may join one another snapshot started, whatever credentials that
+        // session loads. A snapshot whose run did not opt into projection is
+        // self-managed, and may share a session whose copy another snapshot
+        // earned: the session reads the same repository either way, and the
+        // caller execs into it as themselves, so their own access to this
+        // namespace is what admits them.
+        //
+        // This snapshot's own refusal still applies: a run that opted in, of a
+        // ClusterRepository that does not allow it, is refused here, before
+        // joining anything. The plan also says which kind of Secret a pod
+        // stuck on a missing one is waiting for.
+        let creds = session_creds(target, &expected_name)?;
+        // By NAME, never by the `session-repo` label: a session an older
+        // client created carries that label's previous value.
+        let existing = super::session_job_named(&jobs_api, &ns, &expected_name).await?;
 
         // `created`: whether this call made the Job, so anything the operator
         // later records on it is about this session (see `stuck_verdict`).
@@ -97,7 +94,7 @@ impl ExecSession {
             }
         };
 
-        let pod = wait_pod_ready(&ctx.client, &ns, &job_name, created, progress).await?;
+        let pod = wait_pod_ready(&ctx.client, &ns, &job_name, created, &creds, progress).await?;
         Ok(ExecSession {
             client: ctx.client.clone(),
             namespace: ns,
@@ -228,7 +225,8 @@ pub(super) async fn create_session_job(
         &target.repo.name,
     );
     // The browse session talks to a single repository; its Secret(s) load
-    // verbatim, from the operator's copies when they live elsewhere.
+    // verbatim: from the namespace (as the repository references them, or the
+    // user's self-managed ones), or from the operator's copies.
     let creds = session_creds(target, &name)?;
     let creds_secrets = session_env_from(&creds, &target.repo.encryption);
     let projection = session_projection_metadata(&creds, &target.snapshot);

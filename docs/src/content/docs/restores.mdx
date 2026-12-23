@@ -30,6 +30,18 @@ You must set both `source` and `target`. `options` and `policy` are optional and
 
 A restore is "pick a row, write it somewhere". In the common case there is no timestamp arithmetic to do. A `Restore` resolves its source **once**, the first time the operator reconciles it, and records the answer in its status. It never quietly switches to a different snapshot later.
 
+### Naming a `Restore`, and its mover Job
+
+Any valid name works, up to 253 characters. The restore mover Job is named after the `Restore` when the name fits 57 characters, the longest Job name Kubernetes 1.37 accepts. A longer name is cut short and followed by a hash, so the Job is always valid. To find the Job, use `kubectl kopiur logs restore <name>` or look for the Job that the `Restore` owns. Don't rely on the Job having the `Restore`'s name.
+
+`kubectl kopiur restore` and the console name a `Restore` for you when you don't: `restore-<source>-<timestamp>`, kept within 57 characters. See [the CLI reference](/cli/backup-restore/#restore).
+
+That paragraph is about a **direct** restore (`target.pvcRef`, `target.pvc`, a stream target). A **populator** restore (`target.populator`) runs one Job per claiming PVC, named `<restore>-populate-<hash>`. That name is kept within 63 characters, not 57: a `Restore` name over 45 characters is cut short before `-populate-`, and the 8-character hash of the claiming PVC is always kept whole.
+
+If the apiserver refuses a direct restore's mover Job as invalid and names the field at fault, the `Restore` goes to `Failed` with reason `MoverJobRejected` and `Stalled=True`, and the message quotes the apiserver's reason. It is not retried, because the same spec builds the same Job every time. See [Troubleshooting → `MoverJobRejected`](/troubleshooting/#restore-failed-with-moverjobrejected--the-apiserver-refused-the-mover-job).
+
+Every other rejection is retried every 5 minutes and does **not** fail the `Restore`: a populator restore's Job, a Job an admission policy denied, or an object launched with the Job (the mover's `RoleBinding`, a credentials `Secret`, the cache PVC). The `Restore` shows `Stalled=True` with reason `ChildRejected` or `MoverLaunchRejected` and a message with the fix, and the condition clears by itself once the object is accepted. See [Troubleshooting → `ChildRejected`](/troubleshooting/#stalledtrue-with-childrejected-or-moverlaunchrejected--the-apiserver-refused-an-object-kopiur-built).
+
 ## Where to restore _from_ — `source`
 
 Set exactly one of three keys. The keys are externally tagged, so you write one key and its options underneath.

@@ -88,12 +88,13 @@ fn job_is_suspended(job: &Job) -> bool {
 /// **INVARIANT: this LIST must be a quorum read.** The `ListParams` below must
 /// never set `resourceVersion`, `.at("0")`, or a `version_match` — that is not
 /// an oversight to "optimize" later. [`AdmissionLedger::admit`]'s
-/// reservation-release story depends on this call seeing a just-created Job
-/// the instant it exists: a watch-cache read can lag behind the apiserver, so
-/// it could miss a Job whose reservation was already dropped (because minting
-/// that Job was itself the release). The next reconcile's LIST would then
-/// undercount, re-admit into the same slot, and reopen the exact double-
-/// admission race the ledger exists to close.
+/// reservation-release story depends on it: a created Job's reservation is
+/// kept until a LIST shows the Job, and expires after
+/// [`CREATED_RESERVATION_TTL`] on the grounds that every LIST issued after the
+/// create would have shown it. A watch-cache read can lag behind the apiserver
+/// by more than any bound, so it could still miss the Job after the
+/// reservation expired, undercount, re-admit into the same slot, and reopen the
+/// exact double-admission race the ledger exists to close.
 pub async fn observe_live_pool(
     ctx: &Context,
     repo_pool_value: &str,
@@ -102,21 +103,38 @@ pub async fn observe_live_pool(
     if caps.is_uncapped() {
         return Ok(ObservedPool::default());
     }
-    let selector = format!("{REPO_POOL_LABEL},{MANAGED_BY_LABEL}={MANAGED_BY_VALUE}");
+    let jobs = list_managed_jobs(ctx, REPO_POOL_LABEL).await?;
+    Ok(observe_pool(&jobs, repo_pool_value))
+}
+
+/// The quorum LIST behind every pool observation: kopiur-managed Jobs in the
+/// [`Context::watch_scope`](crate::context::Context::watch_scope) matching
+/// `selector` (a label selector such as an exists-selector on
+/// [`REPO_POOL_LABEL`], or `verify-pool=<value>`). The managed-by clause is
+/// always added, so a foreign Job that happens to carry the key cannot inflate
+/// a count.
+///
+/// **INVARIANT: a quorum read** — no `resourceVersion`, `.at("0")` or
+/// `version_match`, for the reason [`observe_live_pool`] spells out: a ledger
+/// releases a created Job's reservation once the Job is `seen` or its bounded
+/// expiry passes, so an arbitrarily stale read could undercount and re-admit
+/// into the same slot.
+pub(super) async fn list_managed_jobs(ctx: &Context, selector: &str) -> Result<Vec<Job>> {
+    let selector = format!("{selector},{MANAGED_BY_LABEL}={MANAGED_BY_VALUE}");
     let job_api: Api<Job> = crate::controllers::scoped_api(&ctx.client, &ctx.watch_scope);
-    let jobs = job_api
+    Ok(job_api
         .list(&ListParams::default().labels(&selector))
         .await?
-        .items;
-    Ok(observe_pool(&jobs, repo_pool_value))
+        .items)
 }
 
 /// One LIST's worth of pool truth: the two counts [`pool_verdict`] is measured
 /// against, plus the identity of every pooled Job the LIST actually returned.
 ///
 /// `seen` is the half [`AdmissionLedger`] needs and the counts cannot supply. A
-/// reservation exists only to cover the window between "this reconcile decided
-/// to create a Job" and "that Job is visible to a LIST"; the moment the Job IS
+/// reservation covers the window between "this reconcile decided to create a
+/// Job" and "a LIST has shown that Job" (it outlives the create itself, for
+/// the LISTs already in flight when the Job appeared); the moment the Job IS
 /// visible, the observation already accounts for it and the reservation must
 /// not be added on top. `seen` therefore holds EVERY pooled Job returned —
 /// terminal and suspended ones included, which the counts deliberately exclude
@@ -137,28 +155,32 @@ pub struct ObservedPool {
 /// One spelling, shared by [`observe_pool`] and every gate call site: two
 /// spellings of "which Job is this" could drift, and a drifted key would make
 /// the [`AdmissionLedger`] sweep miss — leaking a reservation until its RAII
-/// guard drops.
+/// guard drops or, for a created Job, [`CREATED_RESERVATION_TTL`] passes.
 pub fn job_key(namespace: &str, name: &str) -> String {
     format!("{namespace}/{name}")
 }
 
 /// The in-memory half of [`observe_live_pool`], split out so the filtering rules
-/// are unit-testable without a cluster.
-///
-/// A Job with no [`REPO_POOL_LABEL`] contributes to NEITHER count and is not
-/// `seen`. The LIST's exists-selector already excludes those, so this is
-/// belt-and-braces — but it is the belt that keeps the upgrade-skew contract
-/// true if this ever grows a store-backed caller whose input is not
-/// pre-filtered.
+/// are unit-testable without a cluster. [`observe_labelled`] over
+/// [`REPO_POOL_LABEL`].
 pub fn observe_pool(jobs: &[Job], repo_pool_value: &str) -> ObservedPool {
+    observe_labelled(jobs, REPO_POOL_LABEL, repo_pool_value)
+}
+
+/// One LIST's [`ObservedPool`] for the pool `label`: every Job carrying the
+/// label is `seen` and, if it occupies a slot ([`job_occupies_slot`]), counts
+/// toward `global_live`; those whose value is `value` count toward
+/// `repo_live` too. Shared by the mover pool ([`REPO_POOL_LABEL`]) and the
+/// verify cap (`VERIFY_POOL_LABEL`).
+///
+/// A Job without the label contributes to NEITHER count and is not `seen`.
+/// The LIST's selector already excludes those, so this is belt-and-braces —
+/// but it is the belt that keeps the upgrade-skew contract (a Job minted
+/// before the label existed is never counted) true for any input.
+pub fn observe_labelled(jobs: &[Job], label: &str, value: &str) -> ObservedPool {
     let mut observed = ObservedPool::default();
     for job in jobs {
-        let Some(value) = job
-            .metadata
-            .labels
-            .as_ref()
-            .and_then(|l| l.get(REPO_POOL_LABEL))
-        else {
+        let Some(job_value) = job.metadata.labels.as_ref().and_then(|l| l.get(label)) else {
             continue;
         };
         if let Some(name) = job.metadata.name.as_deref() {
@@ -167,12 +189,9 @@ pub fn observe_pool(jobs: &[Job], repo_pool_value: &str) -> ObservedPool {
                 name,
             ));
         }
-        if !job_occupies_slot(job) {
-            continue;
-        }
-        observed.global_live += 1;
-        if value == repo_pool_value {
-            observed.repo_live += 1;
+        if job_occupies_slot(job) {
+            observed.global_live += 1;
+            observed.repo_live += usize::from(job_value == value);
         }
     }
     observed

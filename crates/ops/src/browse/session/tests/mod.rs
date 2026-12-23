@@ -18,6 +18,8 @@ use crate::browse::resolve::{BrowseTarget, RepoHandle, SessionCreds};
 use crate::ctx::OpsCtx;
 use crate::error::OpsError;
 
+mod join;
+mod lookup;
 mod wait;
 
 /// #725: a browse session loaded the password through `envFrom` alone, so
@@ -110,9 +112,41 @@ fn session_labels_carry_the_wire_contract_keys() {
     assert_eq!(labels[SESSION_REPO_LABEL], "Repository-nas");
     let labels = session_labels(RepositoryKind::ClusterRepository, "shared");
     assert_eq!(labels[SESSION_REPO_LABEL], "ClusterRepository-shared");
-    // Label values are clamped to the k8s 63-char limit.
+    // Label values are bounded to the k8s 63-char limit.
     let long = session_repo_label_value(RepositoryKind::Repository, &"y".repeat(100));
-    assert_eq!(long.len(), 63);
+    assert!(long.len() <= 63, "{long}");
+}
+
+/// #887 final review: a bare 63-byte cut can end on `-` or `.`, which is not
+/// a valid label value: the apiserver answered the session Job with a 422.
+/// The shared bound always ends on an alphanumeric, keeps two long names
+/// distinct, and leaves every value that fits exactly as it was.
+#[test]
+fn a_long_session_repo_label_is_always_a_valid_label_value() {
+    // `Repository-` is 11 bytes: byte 63 of the value is name byte 52.
+    for seam in ['-', '.'] {
+        let name = format!("{}{seam}{}", "y".repeat(51), "z".repeat(30));
+        let value = session_repo_label_value(RepositoryKind::Repository, &name);
+        assert!(value.len() <= 63, "{value}");
+        assert!(
+            value.ends_with(|c: char| c.is_ascii_alphanumeric()),
+            "a label value must end alphanumeric: {value}"
+        );
+        assert!(
+            value.starts_with(|c: char| c.is_ascii_alphanumeric()),
+            "{value}"
+        );
+    }
+    // Two long names sharing their first 63 bytes used to share a value.
+    let a = session_repo_label_value(RepositoryKind::Repository, &format!("{}a", "y".repeat(80)));
+    let b = session_repo_label_value(RepositoryKind::Repository, &format!("{}b", "y".repeat(80)));
+    assert_ne!(a, b);
+    // Byte-identical for a value that fits, right up to the limit.
+    let fits = "y".repeat(63 - "Repository-".len());
+    assert_eq!(
+        session_repo_label_value(RepositoryKind::Repository, &fits),
+        format!("Repository-{fits}")
+    );
 }
 
 #[test]
@@ -211,71 +245,6 @@ fn terminal_job_detection_covers_complete_failed_and_deleting() {
     assert!(job_is_terminal(&job(serde_json::json!([]), true)));
 }
 
-#[tokio::test]
-async fn joining_a_session_checks_this_snapshots_gates_too() {
-    // Sessions are shared per repository, so a second snapshot may find one
-    // already running. Its own gates must still be checked, before any
-    // apiserver call: this client points at nothing, so reaching it would
-    // be a connection error, not the refusal.
-    use kopiur_api::backend::{Backend, S3Backend};
-    use kopiur_api::common::{Encryption, SecretKeyRef};
-    let config = kube::Config::new("http://127.0.0.1:1".parse().unwrap());
-    let ctx = OpsCtx {
-        client: kube::Client::try_from(config).unwrap(),
-        namespace: "vaultwarden".into(),
-        scope: crate::ctx::Scope::Namespace("vaultwarden".into()),
-        field_manager: "test".into(),
-    };
-    let target = BrowseTarget {
-        snapshot: "never-opted-in".into(),
-        namespace: "vaultwarden".into(),
-        session_namespace: "vaultwarden".into(),
-        kopia_snapshot_id: "kdead".into(),
-        repo: RepoHandle {
-            kind: RepositoryKind::ClusterRepository,
-            name: "rustfs".into(),
-            uid: "u1".into(),
-            namespace: None,
-            execution: kopiur_api::ExecutionMode::InNamespace,
-            backend: Backend::S3(S3Backend {
-                bucket: "b".into(),
-                prefix: None,
-                endpoint: None,
-                region: None,
-                auth: None,
-                tls: None,
-            }),
-            encryption: Encryption {
-                password_secret_ref: SecretKeyRef {
-                    name: "creds".into(),
-                    key: None,
-                    namespace: Some("kopiur".into()),
-                },
-            },
-            mover_defaults: None,
-        },
-        ca_bundle_pem: None,
-        projection: crate::browse::resolve::SessionProjection {
-            allowed: true,
-            opted_in: false,
-        },
-    };
-    let err = ExecSession::ensure(
-        &ctx,
-        &target,
-        Duration::from_secs(60),
-        &MoverImageSource::Fixed("mover".into()),
-        &TracingProgress,
-    )
-    .await
-    .err()
-    .expect("a snapshot that never opted in must be refused");
-    assert!(
-        matches!(err, OpsError::CredsOutsideSessionNamespace { .. }),
-        "refused before touching the apiserver, got: {err}"
-    );
-}
-
 #[test]
 fn a_session_loading_a_copy_is_marked_for_the_operator() {
     let projected = [
@@ -301,6 +270,16 @@ fn a_session_loading_a_copy_is_marked_for_the_operator() {
         session_projection_metadata(&[SessionCreds::Direct("local".into())], "db-1"),
         SessionProjectionMetadata::default(),
         "a session that loads only its own namespace's Secrets asks for nothing"
+    );
+    let self_managed = [SessionCreds::SelfManaged {
+        name: "creds".into(),
+        source_namespace: Some("kopiur".into()),
+        execution: kopiur_api::ExecutionMode::InNamespace,
+    }];
+    assert_eq!(
+        session_projection_metadata(&self_managed, "db-1"),
+        SessionProjectionMetadata::default(),
+        "a self-managed Secret is the user's: the operator is asked to copy nothing"
     );
 }
 

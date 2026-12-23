@@ -13,8 +13,11 @@ use std::collections::BTreeMap;
 mod creds_plan;
 mod deployment;
 mod errors_and_naming;
+mod legacy_reap;
+mod legacy_settle;
 mod plan;
 mod pod_security;
+mod settle_quiet;
 mod work_spec;
 
 fn inputs<'a>(ns: &'a str, auth: ResolvedAuth) -> ServerBuildInputs<'a> {

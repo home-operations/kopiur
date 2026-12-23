@@ -357,7 +357,10 @@ Without that access, read the recorded log tail: `status.logTail` on a
 - **Browsing needs access to the operator namespace.** You create the session
   Job and exec into its pod as yourself. A user with no rights in the operator
   namespace cannot browse a snapshot of a central repository. Such a user can
-  still restore it.
+  still restore it. The session loads the repository's credentials from the
+  operator namespace and never asks for a copy. A Secret the repository
+  references in another namespace must exist under the same name in the
+  operator namespace, as it must for the central backups.
 - **A restore does not change site in the middle of its work.** A central
   `Restore` stays central if you remove the field. A `Restore` that has claims
   in progress or finished in its own namespace stays there if you set
@@ -538,3 +541,9 @@ Central execution adds one mover identity and one controller rule. See
 To browse a snapshot of a central repository, a user needs the browse
 permissions in the operator namespace. See
 [RBAC reference](/rbac/#browsing-snapshots-rbacbrowserole).
+
+The session pod loads the repository's credential Secret from the operator
+namespace, as a central backup does. If that Secret is kept in some other
+namespace, create a Secret of the same name and keys in the operator namespace:
+nothing copies credentials for a central repository, so `credentialProjection`
+does not help here, and the browse error says so.
