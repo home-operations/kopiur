@@ -2,7 +2,7 @@ import type { Dispatch, SetStateAction } from "react";
 
 import { NamespaceField } from "../ResourceFields";
 import { Field, Radio } from "./fields";
-import type { SourceInputs, SourceKind } from "./restoreBody";
+import { type SourceInputs, type SourceKind, sourceProblem } from "./restoreBody";
 
 /**
  * The restore form's Source question: the three sources the wire type allows
@@ -113,6 +113,7 @@ export function RestoreSourceFields({
             value={inputs.offset}
             set={field("offset")}
             placeholder="0 is the latest"
+            problem={sourceProblem(kind, inputs)}
           />
         </>
       ) : null}

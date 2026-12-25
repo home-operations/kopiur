@@ -17,13 +17,17 @@ export function Field({
   value,
   set,
   placeholder,
+  problem,
 }: {
   id: string;
   label: string;
   value: string;
   set: (value: string) => void;
   placeholder?: string | undefined;
+  /** What is wrong with what was typed; marks the input invalid and says so under it. */
+  problem?: string | undefined;
 }) {
+  const invalid = problem !== undefined && problem.length > 0;
   return (
     <div className="controls__field">
       <label htmlFor={id}>{label}</label>
@@ -32,10 +36,17 @@ export function Field({
         className="controls__input"
         value={value}
         placeholder={placeholder}
+        aria-invalid={invalid ? "true" : undefined}
+        aria-describedby={invalid ? `${id}-problem` : undefined}
         onChange={(event) => {
           set(event.target.value);
         }}
       />
+      {invalid ? (
+        <span className="controls__hint" data-invalid="true" id={`${id}-problem`}>
+          {problem}
+        </span>
+      ) : null}
     </div>
   );
 }

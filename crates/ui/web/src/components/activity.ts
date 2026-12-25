@@ -1,5 +1,6 @@
 import type {
   MaintenanceRow,
+  ReplicationPhaseView,
   ReplicationsView,
   RestoreRow,
   RunStatusView,
@@ -18,8 +19,8 @@ import { snapshotPhaseLamp } from "./snapshot";
  * kind, as one timeline — newest first, nothing held back.
  *
  * A row is one run: a snapshot or a restore (each is its own run), a
- * replication's last pass, a maintenance object's last quick and last full
- * run. Something that has never run has no place on a timeline and is left
+ * replication's last pass (or, while it is failing, the failure, dated from
+ * when it began), a maintenance object's last quick and last full run. Something that has never run has no place on a timeline and is left
  * out rather than dated "never".
  */
 export interface ActivityItem {
@@ -83,6 +84,40 @@ function maintenanceRun(
   };
 }
 
+/** As much of either replication row as dating its last pass needs. */
+interface ReplicationPass {
+  phase?: ReplicationPhaseView | null;
+  suspended: boolean;
+  lastReplicated?: string | null;
+  failingSince?: string | null;
+}
+
+/**
+ * A replication's place on the timeline: its lamp, and the instant that lamp
+ * is true of.
+ *
+ * `lastReplicated` is the last pass that *succeeded*. A replication that is
+ * failing now is not dated by it — that would print "Failed" beside the time
+ * of its last success, days ago, and sort a failure that began this morning
+ * under everything since. It is dated by `failingSince`, when it went wrong;
+ * and its counters, which also describe the last success, are left off.
+ *
+ * `null` leaves it off the timeline: it has never copied anything, or it is
+ * failing and the server did not say since when — it is still in "Needs
+ * attention", which does not need a date.
+ */
+function replicationRun(row: ReplicationPass): { lamp: Lamp; at: string; failing: boolean } | null {
+  const health = replicationHealth(row.phase, row.suspended);
+  const failing = health === "failed";
+  const at = failing ? row.failingSince : row.lastReplicated;
+  if (!at) return null;
+  return {
+    lamp: { ...healthLamp(health), word: replicationStateLabel(row.phase, row.suspended) },
+    at,
+    failing,
+  };
+}
+
 export function activity(sources: ActivitySources): ActivityItem[] {
   const items: ActivityItem[] = [];
   for (const s of sources.snapshots ?? []) {
@@ -114,34 +149,30 @@ export function activity(sources: ActivitySources): ActivityItem[] {
     });
   }
   for (const r of sources.replications?.repository ?? []) {
-    if (!r.lastReplicated) continue;
+    const run = replicationRun(r);
+    if (run === null) continue;
     items.push({
       target: { kind: "repositoryReplication", namespace: r.namespace, name: r.name },
-      lamp: {
-        ...healthLamp(replicationHealth(r.phase, r.suspended)),
-        word: replicationStateLabel(r.phase, r.suspended),
-      },
+      lamp: run.lamp,
       what: line(
         arrow(refName(r.source), r.destinationBackend ?? null),
-        bytes(r.lastReplicatedBytes),
+        run.failing ? null : bytes(r.lastReplicatedBytes),
       ),
-      at: r.lastReplicated,
+      at: run.at,
     });
   }
   for (const r of sources.replications?.snapshot ?? []) {
-    if (!r.lastReplicated) continue;
+    const run = replicationRun(r);
+    if (run === null) continue;
     const copied =
-      r.snapshotsCopied !== null && r.snapshotsCopied !== undefined
+      !run.failing && r.snapshotsCopied !== null && r.snapshotsCopied !== undefined
         ? `${String(r.snapshotsCopied)} copied`
         : null;
     items.push({
       target: { kind: "snapshotReplication", namespace: r.namespace, name: r.name },
-      lamp: {
-        ...healthLamp(replicationHealth(r.phase, r.suspended)),
-        word: replicationStateLabel(r.phase, r.suspended),
-      },
+      lamp: run.lamp,
       what: line(arrow(refName(r.source), refName(r.destination)), copied),
-      at: r.lastReplicated,
+      at: run.at,
     });
   }
   for (const m of sources.maintenance ?? []) {

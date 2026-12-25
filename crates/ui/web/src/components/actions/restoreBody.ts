@@ -25,6 +25,42 @@ export function splitPaths(lines: string): string[] {
     .filter((line) => line.trim().length > 0);
 }
 
+/** What the "Steps back" box holds: nothing, a usable count, or something else. */
+export type Offset = { state: "none" } | { state: "ok"; steps: number } | { state: "invalid" };
+
+/** Why an unusable "Steps back" holds the confirm button. */
+export const OFFSET_PROBLEM =
+  "Steps back must be a whole number, 0 or more: 0 is the latest snapshot, 1 the one before it.";
+
+/**
+ * Read the "Steps back" box. Only digits are a number: `parseInt` would read
+ * `2abc` as 2 and turn `-1` or `one` into nothing at all — and nothing is
+ * "the latest snapshot", which is not what anyone typing `one` asked to
+ * restore. Anything else is `invalid`, and the dialog refuses to send it.
+ */
+export function parseOffset(text: string): Offset {
+  const typed = text.trim();
+  if (typed.length === 0) {
+    return { state: "none" };
+  }
+  if (!/^\d+$/.test(typed)) {
+    return { state: "invalid" };
+  }
+  const steps = Number(typed);
+  return Number.isSafeInteger(steps) ? { state: "ok", steps } : { state: "invalid" };
+}
+
+/**
+ * What is wrong with a field of the chosen source that *was* filled in, or
+ * `undefined`. Distinct from an incomplete source: this is an answer the
+ * dialog must not send, said in its own words.
+ */
+export function sourceProblem(kind: SourceKind, input: SourceInputs): string | undefined {
+  return kind === "fromPolicy" && parseOffset(input.offset).state === "invalid"
+    ? OFFSET_PROBLEM
+    : undefined;
+}
+
 /** Every free-text field the source and target variants need. */
 export interface SourceInputs {
   snapshotName: string;
@@ -41,7 +77,8 @@ export interface SourceInputs {
 
 /**
  * The chosen source as the wire union, or `undefined` while a required field
- * of that variant is still empty.
+ * of that variant is still empty — or holds something that cannot be sent
+ * (`sourceProblem`).
  *
  * Exhaustive over `SourceKind`: a fourth source variant cannot be added to
  * the wire type and quietly go unbuilt here.
@@ -62,13 +99,16 @@ export function buildSource(kind: SourceKind, input: SourceInputs): RestoreSourc
       }
       const ns = input.policyNamespace.trim();
       const asOf = input.asOf.trim();
-      const steps = Number.parseInt(input.offset.trim(), 10);
+      const offset = parseOffset(input.offset);
+      if (offset.state === "invalid") {
+        return undefined;
+      }
       return {
         fromPolicy: {
           name,
           ...(ns.length > 0 ? { namespace: ns } : {}),
           ...(asOf.length > 0 ? { asOf } : {}),
-          ...(Number.isFinite(steps) && steps >= 0 ? { offset: steps } : {}),
+          ...(offset.state === "ok" ? { offset: offset.steps } : {}),
         },
       };
     }

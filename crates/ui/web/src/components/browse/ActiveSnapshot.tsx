@@ -4,10 +4,13 @@ import type { ReactNode } from "react";
 
 import { useSnapshot } from "../../api/hooks";
 import { ErrorState } from "../ErrorState";
+import { readState } from "../readState";
+import { StaleNotice } from "../StaleNotice";
 import { Facts, type Fact } from "../Facts";
 import { InspectLink } from "../InspectLink";
 import { SnapshotField } from "../ResourceFields";
 import { formatTimestamp, humanBytes, relativeTime } from "../../util/format";
+import { useNow } from "../../util/useNow";
 import { browseSearch, parseSnapshotParam } from "./browse";
 
 export interface ActiveSnapshotProps {
@@ -25,10 +28,13 @@ export interface ActiveSnapshotProps {
  */
 export function ActiveSnapshot({ target, value, scope, children }: ActiveSnapshotProps) {
   const navigate = useNavigate();
+  const now = useNow();
   const detail = useSnapshot(target?.namespace ?? "", target?.name ?? "", {
     enabled: target !== null,
   });
-  const row = target !== null && detail.isSuccess ? detail.data.row : null;
+  // The facts stay through a refresh that fails (`readState.ts`).
+  const read = readState(detail);
+  const row = target !== null && read.state === "ready" ? read.data.row : null;
   const facts: Fact[] = [];
   if (row !== null) {
     if (row.policy != null && row.policy.length > 0) {
@@ -43,7 +49,7 @@ export function ActiveSnapshot({ target, value, scope, children }: ActiveSnapsho
         term: "Taken",
         value: (
           <>
-            {formatTimestamp(at)} <span className="facts__age">({relativeTime(at)})</span>
+            {formatTimestamp(at)} <span className="facts__age">({relativeTime(at, now)})</span>
           </>
         ),
       });
@@ -80,13 +86,16 @@ export function ActiveSnapshot({ target, value, scope, children }: ActiveSnapsho
         ) : null}
       </div>
       {facts.length > 0 ? <Facts label="About this snapshot" facts={facts} /> : null}
-      {target !== null && detail.isError ? (
+      {target !== null && read.state === "failed" ? (
         // Browsing goes on without the facts, but never silently without them.
         <ErrorState
-          problem={detail.error.problem}
+          problem={read.problem}
           what={`the details of ${target.name}`}
           onRetry={() => void detail.refetch()}
         />
+      ) : null}
+      {target !== null && read.state === "ready" && read.stale !== null ? (
+        <StaleNotice stale={read.stale} onRetry={() => void detail.refetch()} />
       ) : null}
       <div className="browse-head__body">{children}</div>
     </section>

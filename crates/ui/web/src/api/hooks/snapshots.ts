@@ -12,14 +12,16 @@ import type {
   SnapshotNowBody,
   SnapshotRow,
 } from "../types";
+import { snapshotDetailBusy, snapshotsBusy } from "./busy";
 import { type ReadOptions, useApiMutation, useApiQuery } from "./core";
 import { type Namespace, paths, queryKeys, type SnapshotListParams, staleTime } from "./keys";
+import { POLL } from "./polling";
 
 export function useSnapshots(params: SnapshotListParams, options: ReadOptions = {}) {
   return useApiQuery<Page<SnapshotRow>>(
     queryKeys.snapshots(params),
     withQuery(paths.snapshots, { ...params }),
-    { staleTime: staleTime.list, ...options },
+    { staleTime: staleTime.list, poll: { idle: POLL.idle, busy: snapshotsBusy }, ...options },
   );
 }
 
@@ -35,7 +37,12 @@ export function useSnapshotSearch(q: string, namespace: Namespace, options: Read
   const term = q.trim();
   return useSnapshots(
     { q: term, namespace: namespace ?? undefined, limit: 10 },
-    { ...options, enabled: (options.enabled ?? true) && term.length >= SEARCH_MIN_CHARS },
+    {
+      // A search answers what was typed, once; it is not a list being watched.
+      refetchInterval: false,
+      ...options,
+      enabled: (options.enabled ?? true) && term.length >= SEARCH_MIN_CHARS,
+    },
   );
 }
 
@@ -43,7 +50,11 @@ export function useSnapshot(namespace: string, name: string, options: ReadOption
   return useApiQuery<SnapshotDetail>(
     queryKeys.snapshot(namespace, name),
     paths.snapshot(namespace, name),
-    { staleTime: staleTime.detail, ...options },
+    {
+      staleTime: staleTime.detail,
+      poll: { idle: POLL.idle, busy: snapshotDetailBusy },
+      ...options,
+    },
   );
 }
 
@@ -80,10 +91,8 @@ export function useDeleteSnapshot() {
     mutationFn: ({ namespace, name }, init) =>
       apiDelete<ActionReceipt>(paths.snapshot(namespace, name), init),
     describe: ({ namespace, name }) => `Delete snapshot ${namespace}/${name}`,
-    invalidates: ({ namespace, name }) => [
-      ["snapshots"],
-      queryKeys.snapshot(namespace, name),
-      ["status"],
-    ],
+    // `["snapshots"]` covers the list and this snapshot's own reads. The
+    // policy that took it counts its snapshots and lists its recent runs.
+    invalidates: () => [["snapshots"], ["policies"], ["repositories"], ["status"]],
   });
 }

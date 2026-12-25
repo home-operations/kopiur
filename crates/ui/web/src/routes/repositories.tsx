@@ -9,6 +9,7 @@ import { StatusCards } from "../components/StatusCards";
 import { HEALTH_ORDER, type HealthKey, healthLamp } from "../components/health";
 import { filterByHealth, isHealthKey } from "../components/repository";
 import { useCurrentNamespace } from "../util/namespace";
+import { useNow } from "../util/useNow";
 
 /**
  * Repositories — every `Repository` and `ClusterRepository` the caller may
@@ -56,6 +57,8 @@ export const Route = createFileRoute("/repositories")({
 
 function Repositories() {
   const namespace = useCurrentNamespace();
+  // The table's ages tick (`useNow`); it does not read the clock itself.
+  const now = useNow();
   // Re-read raw: the router hands the component the parsed value for a key
   // `validateSearch` dropped, so the declared `string` is not something render
   // may rely on (the same trap doctor's windows fell into).
@@ -115,7 +118,7 @@ function Repositories() {
                 health.
               </EmptyState>
             ) : (
-              <RepositoryTable repositories={rows} />
+              <RepositoryTable repositories={rows} now={now} />
             )
           }
         </QueryState>

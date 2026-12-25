@@ -16,6 +16,7 @@ import { targetFromGraphId } from "../components/drawer/graphFacts";
 import { inspectToken } from "../components/inspect";
 import { relativeTime } from "../util/format";
 import { namespaceFromSearch, useCurrentNamespace } from "../util/namespace";
+import { useNow } from "../util/useNow";
 
 /**
  * Topology — where the copies of your data are, and where a copy was
@@ -76,7 +77,14 @@ function Topology() {
   // An empty graph is never handed to the engine: there is nothing to lay
   // out, and the empty state says so better than an empty canvas would.
   const toLayOut = model !== null && model.nodes.length > 0 ? model : null;
-  const { layout, problem: layoutFailure, pending: laying } = useTopologyLayout(toLayOut);
+  // `drawn` is the model the layout's positions belong to: this read's, or —
+  // while a changed graph is still being laid out — the last one's.
+  const {
+    model: drawn,
+    layout,
+    problem: layoutFailure,
+    pending: laying,
+  } = useTopologyLayout(toLayOut);
 
   const board = graph.data !== undefined && graph.data.nodes.length > 0;
 
@@ -105,11 +113,11 @@ function Topology() {
               // No retry: the layout is deterministic, so the same graph would
               // fail the same way. The problem's fix names what to do instead.
               <ErrorState problem={layoutFailure} what="the topology" />
-            ) : laying || layout === null || model === null ? (
+            ) : laying || layout === null || drawn === null ? (
               <LoadingState what="the topology layout" rows={6} />
             ) : (
               <div className="topo-layout">
-                <Graph model={model} layout={layout} />
+                <Graph model={drawn} layout={layout} />
               </div>
             )
           }
@@ -131,6 +139,7 @@ function Topology() {
 /** The one sentence over the board, with the counts it is drawn from. */
 function Verdict({ model }: { model: ReturnType<typeof topologyModel> }) {
   const verdict = topologyVerdict(model);
+  const now = useNow();
   const lamp = healthLamp(verdict.health);
   const Icon = lamp.icon;
   const facts = [
@@ -146,7 +155,7 @@ function Verdict({ model }: { model: ReturnType<typeof topologyModel> }) {
       </span>
       <span className="verdict__text">{verdict.text}</span>
       <span className="verdict__meta">
-        {facts.join(" · ")} · drawn {relativeTime(model.generatedAt)}
+        {facts.join(" · ")} · drawn {relativeTime(model.generatedAt, now)}
       </span>
     </h2>
   );

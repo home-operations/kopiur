@@ -42,8 +42,11 @@
 
 /* In a drawer's foot the buttons sit at the bottom of the panel: a question
    opens upward, over the content it is about, and a tall one scrolls inside
-   itself. */
-.side-panel__foot .popover__panel {
+   itself. Not a panel pinned to the screen — a picker inside that question:
+   its inline style sets `top`, and a `bottom` from here as well would
+   stretch it between two edges further apart than the screen, to no height
+   at all (`styles.popover.test.ts`). */
+.side-panel__foot .popover__panel:not([data-strategy="fixed"]) {
   top: auto;
   bottom: calc(100% + 6px);
   max-height: 60vh;

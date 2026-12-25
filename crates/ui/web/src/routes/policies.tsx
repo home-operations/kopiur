@@ -6,6 +6,7 @@ import { EmptyState } from "../components/EmptyState";
 import { PolicyTable } from "../components/PolicyTable";
 import { QueryState } from "../components/QueryState";
 import { useCurrentNamespace } from "../util/namespace";
+import { useNow } from "../util/useNow";
 
 /**
  * Policies — every `SnapshotPolicy` the caller may see.
@@ -28,6 +29,8 @@ export const Route = createFileRoute("/policies")({
 
 function Policies() {
   const namespace = useCurrentNamespace();
+  // The table's ages tick (`useNow`); it does not read the clock itself.
+  const now = useNow();
   const policies = usePolicies(namespace);
   const scope = namespace ?? "all namespaces";
 
@@ -52,7 +55,7 @@ function Policies() {
             </EmptyState>
           }
         >
-          {(data) => <PolicyTable policies={data} />}
+          {(data) => <PolicyTable policies={data} now={now} />}
         </QueryState>
       </section>
     </div>

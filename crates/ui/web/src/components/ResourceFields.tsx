@@ -9,6 +9,7 @@ import { useNamespaceOptions } from "./namespaceOptions";
 import { repositoryKey } from "./pickerChoices";
 import { PickerField } from "./PickerField";
 import type { PickerOption } from "./PickerOptions";
+import { pickerStatus } from "./pickerStatus";
 
 /** Fetch only after the field's list is first opened. */
 function useOpened(): [boolean, () => void] {
@@ -40,13 +41,14 @@ export function NamespaceField({
   ...field
 }: FieldProps & { value: string; onChange: (value: string) => void }) {
   const [opened, onOpen] = useOpened();
-  const { options } = useNamespaceOptions(opened);
+  const { options, status } = useNamespaceOptions(opened);
   return (
     <PickerField
       {...field}
       value={value}
       onChange={onChange}
       options={options}
+      status={status}
       search="namespaces"
       freeform
       onOpen={onOpen}
@@ -67,7 +69,7 @@ export function PolicyField({
   const [opened, onOpen] = useOpened();
   const policies = usePolicies(useCurrentNamespace(), { enabled: opened });
   const where = new Map<string, string[]>();
-  for (const policy of policies.isSuccess ? policies.data : []) {
+  for (const policy of policies.data ?? []) {
     where.set(policy.name, [...(where.get(policy.name) ?? []), policy.namespace]);
   }
   const options: PickerOption[] = [...where].map(([name, namespaces]) => ({
@@ -83,6 +85,7 @@ export function PolicyField({
       value={value}
       onChange={onChange}
       options={options}
+      status={pickerStatus(policies)}
       search="policies"
       freeform
       onOpen={onOpen}
@@ -104,7 +107,7 @@ export function RepositoryField({
 }: FieldProps & { value: readonly string[]; onChange: (value: string[]) => void }) {
   const [opened, onOpen] = useOpened();
   const repositories = useRepositories(useCurrentNamespace(), { enabled: opened });
-  const options: PickerOption[] = (repositories.isSuccess ? repositories.data : []).map((repo) => {
+  const options: PickerOption[] = (repositories.data ?? []).map((repo) => {
     const cluster = repo.kindPath === "cluster-repository";
     return {
       value: repositoryKey(repo.kindPath, repo.namespace, repo.name),
@@ -120,6 +123,7 @@ export function RepositoryField({
       value={value}
       onChange={onChange}
       options={options}
+      status={pickerStatus(repositories)}
       search="repositories"
       freeform
       // Before the list is fetched, a key still reads as the name.
@@ -168,10 +172,7 @@ export function SnapshotField({
     { enabled: opened && term.length >= SEARCH_MIN_CHARS },
   );
   const rows = new Map<string, SnapshotRow>();
-  for (const row of [
-    ...(newest.isSuccess ? newest.data.items : []),
-    ...(named.isSuccess ? named.data.items : []),
-  ]) {
+  for (const row of [...(newest.data?.items ?? []), ...(named.data?.items ?? [])]) {
     rows.set(`${row.namespace}/${row.name}`, row);
   }
   const options: PickerOption[] = [...rows].map(([key, row]) => ({
@@ -193,6 +194,7 @@ export function SnapshotField({
       value={value}
       onChange={onChange}
       options={options}
+      status={pickerStatus(newest, named)}
       placeholder={placeholder}
       search="snapshots"
       onSearch={setTyped}

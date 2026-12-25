@@ -16,6 +16,7 @@ import {
   type OverwriteChoice,
   type SourceInputs,
   type SourceKind,
+  sourceProblem,
   splitPaths,
   type TargetInputs,
   type TargetKind,
@@ -69,6 +70,13 @@ import { RestoreTargetFields } from "./RestoreTargetFields";
  * controls are deployment policy; the handler leaves them unset so the
  * operator's defaults apply, exactly as a bare `kubectl kopiur restore` does.
  *
+ * # After it is sent
+ *
+ * An accepted restore empties the form: the next one is a different restore,
+ * and above all its `overwrite` must be answered again rather than inherited
+ * from the last. A refused one keeps every answer, so the one thing that was
+ * wrong can be corrected and the rest sent as it was.
+ *
  * # Credentials
  *
  * `credentialProjection` is offered, because without it a restore whose
@@ -89,13 +97,9 @@ export interface RestoreDialogProps {
   onOpenChange?: ((open: boolean) => void) | undefined;
 }
 
-export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: RestoreDialogProps) {
-  const fieldId = useId();
-  const restore = useCreateRestore();
-  const reason = useCapabilityReason(namespace, "createRestores");
-
-  const [sourceKind, setSourceKind] = useState<SourceKind>("snapshotRef");
-  const [sourceInputs, setSourceInputs] = useState<SourceInputs>({
+/** The source fields as the dialog opens them: empty, but for a snapshot it was opened on. */
+function blankSource(snapshot: RestoreDialogProps["snapshot"]): SourceInputs {
+  return {
     snapshotName: snapshot?.name ?? "",
     snapshotNamespace: snapshot?.namespace ?? "",
     policyName: "",
@@ -106,15 +110,21 @@ export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: Resto
     hostname: "",
     identityPath: "",
     snapshotId: "",
-  });
+  };
+}
+
+const BLANK_TARGET: TargetInputs = { claimName: "", newClaimName: "", storageClass: "", size: "" };
+
+export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: RestoreDialogProps) {
+  const fieldId = useId();
+  const restore = useCreateRestore();
+  const reason = useCapabilityReason(namespace, "createRestores");
+
+  const [sourceKind, setSourceKind] = useState<SourceKind>("snapshotRef");
+  const [sourceInputs, setSourceInputs] = useState<SourceInputs>(() => blankSource(snapshot));
 
   const [targetKind, setTargetKind] = useState<TargetKind>("pvcRef");
-  const [targetInputs, setTargetInputs] = useState<TargetInputs>({
-    claimName: "",
-    newClaimName: "",
-    storageClass: "",
-    size: "",
-  });
+  const [targetInputs, setTargetInputs] = useState<TargetInputs>(BLANK_TARGET);
 
   const [overwrite, setOverwrite] = useState<OverwriteChoice>("");
   const [projectCredentials, setProjectCredentials] = useState(false);
@@ -124,6 +134,22 @@ export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: Resto
   const [repositoryKind, setRepositoryKind] = useState("");
   const [repositoryName, setRepositoryName] = useState("");
   const [repositoryNamespace, setRepositoryNamespace] = useState("");
+
+  /** Back to how the dialog opens: every answer forgotten, `overwrite` unanswered. */
+  const reset = () => {
+    setSourceKind("snapshotRef");
+    setSourceInputs(blankSource(snapshot));
+    setTargetKind("pvcRef");
+    setTargetInputs(BLANK_TARGET);
+    setOverwrite("");
+    setProjectCredentials(false);
+    setRestoreName("");
+    setSourcePath("");
+    setPathLines("");
+    setRepositoryKind("");
+    setRepositoryName("");
+    setRepositoryNamespace("");
+  };
 
   const source = buildSource(sourceKind, sourceInputs);
   const target = buildTarget(targetKind, targetInputs);
@@ -157,11 +183,15 @@ export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: Resto
       variant="danger"
       disabledReason={reason}
       confirmLabel="Create the restore"
-      blockedReason={blockedReason(source, target, overwrite, repositoryKind, repositoryName)}
+      blockedReason={
+        // An answer that cannot be sent is named before one that is missing.
+        sourceProblem(sourceKind, sourceInputs) ??
+        blockedReason(source, target, overwrite, repositoryKind, repositoryName)
+      }
       running={restore.isPending}
       onConfirm={() => {
         if (body !== undefined) {
-          restore.mutate(body);
+          restore.mutate(body, { onSuccess: reset });
         }
       }}
       open={open}

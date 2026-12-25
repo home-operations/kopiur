@@ -109,8 +109,10 @@ describe("SidePanel", () => {
     );
     await userEvent.click(screen.getByText("inside"));
     expect(onClose).not.toHaveBeenCalled();
-    // A click on the ::backdrop lands on the dialog element itself.
-    fireEvent.click(screen.getByRole("dialog"));
+    // A click on the ::backdrop lands on the dialog element itself — press
+    // and release both, which is what a real click delivers
+    // (`SidePanel.backdrop.test.tsx` covers the ones that are not).
+    await userEvent.click(screen.getByRole("dialog"));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 

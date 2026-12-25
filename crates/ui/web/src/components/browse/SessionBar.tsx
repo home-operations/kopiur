@@ -5,6 +5,7 @@ import type { SessionInfo } from "../../api/types";
 import { ActionButton } from "../ActionButton";
 import { Facts } from "../Facts";
 import { useCapabilityReason } from "../useCapabilityReason";
+import { useNow } from "../../util/useNow";
 import { sessionExpiry } from "./browse";
 
 /**
@@ -54,6 +55,8 @@ export function SessionBar({ namespace, name, session, lapsed = false, now }: Se
   // nothing.
   const startReason = useCapabilityReason(namespace, ["createSessionJobs", "execSessions"]);
   const stopReason = useCapabilityReason(namespace, "deleteSessionJobs");
+  // The deadline counts down: its last two minutes are shown in seconds.
+  const ticking = useNow(1_000);
 
   if (session === null) {
     return (
@@ -83,7 +86,7 @@ export function SessionBar({ namespace, name, session, lapsed = false, now }: Se
     );
   }
 
-  const expiry = sessionExpiry(session, now);
+  const expiry = sessionExpiry(session, now ?? ticking);
   return (
     <section className="browse-session" data-running="true" aria-label="Browse session">
       <h2 className="browse-session__title">A browse session is running</h2>
