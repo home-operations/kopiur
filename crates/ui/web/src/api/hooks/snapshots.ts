@@ -13,7 +13,7 @@ import type {
   SnapshotRow,
 } from "../types";
 import { snapshotDetailBusy, snapshotsBusy } from "./busy";
-import { type ReadOptions, useApiMutation, useApiQuery } from "./core";
+import { type ActionOptions, type ReadOptions, useApiMutation, useApiQuery } from "./core";
 import { type Namespace, paths, queryKeys, type SnapshotListParams, staleTime } from "./keys";
 import { POLL } from "./polling";
 
@@ -68,8 +68,9 @@ export function useSnapshotRetention(namespace: string, name: string, options: R
 }
 
 /** `POST /actions/snapshot-now` → 201. `pin` is required and permanent; ask for it. */
-export function useSnapshotNow() {
+export function useSnapshotNow(options: ActionOptions<SnapshotNowBody> = {}) {
   return useApiMutation<ActionReceipt, SnapshotNowBody>({
+    onSuccess: (_receipt, body) => options.onAccepted?.(body),
     mutationFn: (body, init) => apiPost<ActionReceipt>(paths.actions.snapshotNow, body, init),
     describe: (body) => `Take a snapshot of ${body.namespace}/${body.policy}`,
     invalidates: (body) => [

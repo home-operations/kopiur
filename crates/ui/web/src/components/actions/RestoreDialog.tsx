@@ -23,6 +23,7 @@ import {
 } from "./restoreBody";
 import { RestoreSourceFields } from "./RestoreSourceFields";
 import { RestoreTargetFields } from "./RestoreTargetFields";
+import { useSubmission } from "./useSubmission";
 
 /**
  * Create a `Restore`: every source the wire type allows, every target it
@@ -75,7 +76,9 @@ import { RestoreTargetFields } from "./RestoreTargetFields";
  * An accepted restore empties the form: the next one is a different restore,
  * and above all its `overwrite` must be answered again rather than inherited
  * from the last. A refused one keeps every answer, so the one thing that was
- * wrong can be corrected and the rest sent as it was.
+ * wrong can be corrected and the rest sent as it was. The form empties at the
+ * moment of acceptance, and only for the submission that was accepted — never
+ * over something typed since (`useSubmission`).
  *
  * # Credentials
  *
@@ -117,7 +120,6 @@ const BLANK_TARGET: TargetInputs = { claimName: "", newClaimName: "", storageCla
 
 export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: RestoreDialogProps) {
   const fieldId = useId();
-  const restore = useCreateRestore();
   const reason = useCapabilityReason(namespace, "createRestores");
 
   const [sourceKind, setSourceKind] = useState<SourceKind>("snapshotRef");
@@ -150,6 +152,16 @@ export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: Resto
     setRepositoryName("");
     setRepositoryNamespace("");
   };
+
+  const submission = useSubmission<RestoreBody>(reset);
+  const restore = useCreateRestore({ onAccepted: submission.accepted });
+  /** An edit: whatever is in flight no longer owns the form. */
+  const edit =
+    <A extends unknown[]>(set: (...args: A) => void) =>
+    (...args: A) => {
+      submission.touched();
+      set(...args);
+    };
 
   const source = buildSource(sourceKind, sourceInputs);
   const target = buildTarget(targetKind, targetInputs);
@@ -191,7 +203,8 @@ export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: Resto
       running={restore.isPending}
       onConfirm={() => {
         if (body !== undefined) {
-          restore.mutate(body, { onSuccess: reset });
+          submission.send(body);
+          restore.mutate(body);
         }
       }}
       open={open}
@@ -207,20 +220,20 @@ export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: Resto
         fieldId={fieldId}
         namespace={namespace}
         kind={sourceKind}
-        onKind={setSourceKind}
+        onKind={edit(setSourceKind)}
         inputs={sourceInputs}
-        setInputs={setSourceInputs}
+        setInputs={edit(setSourceInputs)}
       />
 
       <RestoreTargetFields
         fieldId={fieldId}
         namespace={namespace}
         kind={targetKind}
-        onKind={setTargetKind}
+        onKind={edit(setTargetKind)}
         inputs={targetInputs}
-        setInputs={setTargetInputs}
+        setInputs={edit(setTargetInputs)}
         overwrite={overwrite}
-        onOverwrite={setOverwrite}
+        onOverwrite={edit(setOverwrite)}
       />
 
       <div className="controls__field">
@@ -232,7 +245,7 @@ export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: Resto
           value={pathLines}
           placeholder={"docs/report.odt\nmusic/album"}
           onChange={(event) => {
-            setPathLines(event.target.value);
+            edit(setPathLines)(event.target.value);
           }}
         />
         <p className="action__note">
@@ -251,7 +264,7 @@ export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: Resto
           id={`${fieldId}-spath`}
           label="Source path (optional)"
           value={sourcePath}
-          set={setSourcePath}
+          set={edit(setSourcePath)}
           placeholder="/pvc/data"
         />
       )}
@@ -260,7 +273,7 @@ export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: Resto
         id={`${fieldId}-repo-kind`}
         label="Repository (optional)"
         value={repositoryKind}
-        onChange={setRepositoryKind}
+        onChange={edit(setRepositoryKind)}
         options={[
           { value: "Repository", label: "Repository" },
           { value: "ClusterRepository", label: "ClusterRepository" },
@@ -274,14 +287,14 @@ export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: Resto
             id={`${fieldId}-repo-name`}
             label="Repository name"
             value={repositoryName}
-            set={setRepositoryName}
+            set={edit(setRepositoryName)}
           />
           {repositoryKind === "Repository" ? (
             <NamespaceField
               id={`${fieldId}-repo-ns`}
               label="Repository namespace"
               value={repositoryNamespace}
-              onChange={setRepositoryNamespace}
+              onChange={edit(setRepositoryNamespace)}
               emptyLabel={`${namespace} (the restore's)`}
             />
           ) : null}
@@ -300,7 +313,7 @@ export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: Resto
           group={`${fieldId}-creds`}
           checked={!projectCredentials}
           onPick={() => {
-            setProjectCredentials(false);
+            edit(setProjectCredentials)(false);
           }}
         >
           Use the <span className="mono">Secret</span> already in{" "}
@@ -311,7 +324,7 @@ export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: Resto
           group={`${fieldId}-creds`}
           checked={projectCredentials}
           onPick={() => {
-            setProjectCredentials(true);
+            edit(setProjectCredentials)(true);
           }}
         >
           Copy the repository&apos;s <span className="mono">Secret</span> into{" "}
@@ -325,7 +338,7 @@ export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: Resto
         id={`${fieldId}-name`}
         label="Restore name (optional)"
         value={restoreName}
-        set={setRestoreName}
+        set={edit(setRestoreName)}
         placeholder="the server generates one"
       />
     </ActionPanel>

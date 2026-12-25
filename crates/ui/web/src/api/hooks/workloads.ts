@@ -26,7 +26,7 @@ import {
   restoreDetailBusy,
   restoresBusy,
 } from "./busy";
-import { type ReadOptions, useApiMutation, useApiQuery } from "./core";
+import { type ActionOptions, type ReadOptions, useApiMutation, useApiQuery } from "./core";
 import { type Namespace, paths, queryKeys, staleTime } from "./keys";
 import { POLL } from "./polling";
 
@@ -91,8 +91,9 @@ export function useReplications(namespace: Namespace, options: ReadOptions = {})
 }
 
 /** `POST /actions/restore` → 201. The destructive lever is `overwrite`; name it. */
-export function useCreateRestore() {
+export function useCreateRestore(options: ActionOptions<RestoreBody> = {}) {
   return useApiMutation<ActionReceipt, RestoreBody>({
+    onSuccess: (_receipt, body) => options.onAccepted?.(body),
     mutationFn: (body, init) => apiPost<ActionReceipt>(paths.actions.restore, body, init),
     describe: (body) => `Create a restore in ${body.namespace}`,
     invalidates: (body) => [
