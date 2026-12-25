@@ -138,6 +138,9 @@ export const queryKeys = {
     ["snapshots", namespace, name, "retention"] as const,
   snapshotSession: (namespace: string, name: string) =>
     ["snapshots", namespace, name, "session"] as const,
+  /** Every directory listing of one snapshot, whatever its path and window. */
+  snapshotTrees: (namespace: string, name: string) =>
+    ["snapshots", namespace, name, "tree"] as const,
   snapshotTree: (namespace: string, name: string, params: TreeParams) =>
     ["snapshots", namespace, name, "tree", params] as const,
   policies: (namespace: Namespace) => ["policies", { namespace: namespace ?? null }] as const,

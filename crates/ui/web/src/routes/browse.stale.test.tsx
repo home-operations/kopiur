@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { jsonResponse, mountApp, problemResponse } from "../test-utils";
@@ -64,5 +64,52 @@ describe("Browse — a refresh that fails", () => {
     await waitFor(() => {
       expect(screen.queryByRole("table", { name: "Entries in the snapshot" })).toBeNull();
     });
+  });
+});
+
+describe("Browse — restarting a session that ended", () => {
+  it("drops the old listing's failure, so the new session shows its files", async () => {
+    let restarted = false;
+    mockBrowse({
+      session: {
+        GET: () => jsonResponse(SESSION),
+        POST: () => {
+          restarted = true;
+          return jsonResponse(SESSION, 201);
+        },
+      },
+      tree: () => (restarted ? jsonResponse(listing()) : problemResponse(sessionRequired(409))),
+    });
+    mountApp(ROUTE);
+    expect(await screen.findByText("The browse session has ended")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /Start a browse session/ }));
+    expect(await table()).toBeInTheDocument();
+    expect(screen.getByText("A browse session is running")).toBeInTheDocument();
+    expect(screen.queryByText("The browse session has ended")).toBeNull();
+  });
+
+  it("drops a listing failure that was not about the session, too", async () => {
+    let restarted = false;
+    let live = true;
+    mockBrowse({
+      session: {
+        GET: () => (live ? jsonResponse(SESSION) : problemResponse(sessionRequired(404))),
+        POST: () => {
+          restarted = true;
+          live = true;
+          return jsonResponse(SESSION, 201);
+        },
+      },
+      tree: () =>
+        restarted ? jsonResponse(listing()) : problemResponse(kopiurProblem("exec-failed", 502)),
+    });
+    const { client } = mountApp(ROUTE);
+    expect(await screen.findByText(/Could not load the contents of/)).toBeInTheDocument();
+    // The session then ends, and is started again.
+    live = false;
+    await act(() => client.refetchQueries({ queryKey: SESSION_KEY, exact: true }));
+    fireEvent.click(await screen.findByRole("button", { name: /Start a browse session/ }));
+    expect(await table()).toBeInTheDocument();
+    expect(screen.queryByText(/Could not load the contents of/)).toBeNull();
   });
 });

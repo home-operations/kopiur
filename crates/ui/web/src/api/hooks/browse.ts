@@ -66,8 +66,17 @@ export function useSnapshotTree(
   );
 }
 
-/** `POST /snapshots/{ns}/{name}/session` → 201 with the session. Needs two grants. */
+/**
+ * `POST /snapshots/{ns}/{name}/session` → 201 with the session. Needs two grants.
+ *
+ * A new session forgets every listing read through the last one. They are
+ * not merely stale: the listing that found the old session gone is cached as
+ * a *failure* (`409 session-required`), and the page reads "the session has
+ * ended" off that failure — so left in place it would go on saying so over
+ * the session that was just started.
+ */
 export function useStartSession() {
+  const client = useQueryClient();
   return useApiMutation<SessionInfo, { namespace: string; name: string; body: SessionCreateBody }>({
     mutationFn: ({ namespace, name, body }, init) =>
       apiPost<SessionInfo>(paths.snapshotSession(namespace, name), body, init),
@@ -81,6 +90,7 @@ export function useStartSession() {
     // The sidebar's Browse line turns red on a failed start, green once one runs.
     onSuccess: (_session, { namespace, name }) => {
       browsed.started(`${namespace}/${name}`, true);
+      void client.resetQueries({ queryKey: queryKeys.snapshotTrees(namespace, name) });
     },
     onError: (_error, { namespace, name }) => {
       browsed.started(`${namespace}/${name}`, false);
