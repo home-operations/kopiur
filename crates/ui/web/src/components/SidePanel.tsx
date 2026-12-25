@@ -40,7 +40,9 @@ import { useDragHandle } from "./useDragHandle";
  *
  * Panels stack: a resource opened from a panel opens its own on top. Each is
  * its own modal dialog, so the browser makes every lower one inert and a
- * click outside lands on the top one's backdrop, closing only it. Only the top
+ * click outside lands on the top one's backdrop, closing only it — a click
+ * that both started and ended there, and was not spent dismissing a question
+ * open inside the panel. Only the top
  * panel answers Escape and keeps focus at home; a lower one sits a little
  * further left (`panelsAbove`), so its edge shows past the one covering it.
  *
@@ -89,6 +91,9 @@ export interface SidePanelProps {
 const EXIT_TIMEOUT_MS = 400;
 
 const noop = () => undefined;
+
+/** A popover open inside the panel (`Popover.tsx`): a press outside it dismisses it. */
+const OPEN_POPOVER = ".popover__panel";
 
 /** The open panels, bottom first: only the last one answers Escape and holds focus. */
 const openPanels: HTMLDialogElement[] = [];
@@ -167,9 +172,21 @@ export function SidePanel({
       close.current();
     };
     // A click on the backdrop lands on the dialog itself; anything inside
-    // lands on the frame or deeper.
+    // lands on the frame or deeper. But `click` alone is not enough to go
+    // on: the browser also delivers it to the dialog when a press that began
+    // inside is released outside (a text selection dragged past the edge),
+    // because the dialog is the two elements' common ancestor. So the press
+    // has to have *started* on the backdrop — and not have been spent on
+    // dismissing a question open inside the panel, which a press anywhere
+    // outside that question does.
+    let pressedOnBackdrop = false;
+    const onPress = (event: MouseEvent) => {
+      pressedOnBackdrop = event.target === node && node.querySelector(OPEN_POPOVER) === null;
+    };
     const onClick = (event: MouseEvent) => {
-      if (event.target === node) close.current();
+      const armed = pressedOnBackdrop;
+      pressedOnBackdrop = false;
+      if (armed && event.target === node) close.current();
     };
     const onCancel = (event: Event) => {
       event.preventDefault();
@@ -185,6 +202,7 @@ export function SidePanel({
     };
 
     document.addEventListener("keydown", onKey);
+    node.addEventListener("mousedown", onPress);
     node.addEventListener("click", onClick);
     node.addEventListener("cancel", onCancel);
     node.addEventListener("close", onNativeClose);
@@ -196,6 +214,7 @@ export function SidePanel({
     return () => {
       unmounting = true;
       document.removeEventListener("keydown", onKey);
+      node.removeEventListener("mousedown", onPress);
       node.removeEventListener("click", onClick);
       node.removeEventListener("cancel", onCancel);
       node.removeEventListener("close", onNativeClose);
