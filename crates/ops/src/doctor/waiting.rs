@@ -229,7 +229,9 @@ impl RepositoryHold {
         ready_reason(&status.conditions)
             .and_then(Self::from_reason)
             .or_else(|| {
-                if status.phase != Some(RestorePhase::Pending) {
+                // No phase is no reading of the claims either.
+                let phase = status.phase.as_ref()?;
+                if !restore_unlaunched(Some(phase)) {
                     return None;
                 }
                 status
