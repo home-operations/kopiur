@@ -135,7 +135,9 @@ export function useMaintenanceRun() {
     mutationFn: (body, init) => apiPost<ActionReceipt>(paths.actions.maintenanceRun, body, init),
     describe: (body) =>
       `Run ${body.mode} maintenance on ${body.namespace}/${body.name ?? "its repository"}`,
-    invalidates: () => [["maintenance"], ["status"]],
+    // A run changes what its repository reports too: its size, its index
+    // blobs, and the maintenance block on the repository's own drawer.
+    invalidates: () => [["maintenance"], ["repositories"], ["status"]],
   });
 }
 

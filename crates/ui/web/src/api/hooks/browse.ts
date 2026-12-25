@@ -73,7 +73,11 @@ export function useStartSession() {
       apiPost<SessionInfo>(paths.snapshotSession(namespace, name), body, init),
     describe: ({ namespace, name }) => `Start a browse session on ${namespace}/${name}`,
     announce: "errors",
-    invalidates: ({ namespace, name }) => [queryKeys.snapshotSession(namespace, name)],
+    // A repository lists the sessions holding it open, as stopping one knows.
+    invalidates: ({ namespace, name }) => [
+      queryKeys.snapshotSession(namespace, name),
+      ["repositories"],
+    ],
     // The sidebar's Browse line turns red on a failed start, green once one runs.
     onSuccess: (_session, { namespace, name }) => {
       browsed.started(`${namespace}/${name}`, true);

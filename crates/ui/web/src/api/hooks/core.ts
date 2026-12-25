@@ -5,6 +5,7 @@
  */
 
 import {
+  type QueryFilters,
   type QueryKey,
   useMutation,
   type UseMutationOptions,
@@ -16,7 +17,7 @@ import {
 } from "@tanstack/react-query";
 
 import { type ApiInit, ApiProblemError, apiFetch } from "../client";
-import { countingFailures, type Poll, pollInterval } from "./polling";
+import { countingFailures, noteAction, type Poll, pollInterval } from "./polling";
 
 declare module "@tanstack/react-query" {
   interface Register {
@@ -70,13 +71,40 @@ export function useApiQuery<T>(
   return useQuery(queryOptions);
 }
 
+/** How long after an action its reads are invalidated a second time. */
+export const SECOND_INVALIDATION_MS = 2_000;
+
+/**
+ * What every action makes stale, whatever else it names: the overview's
+ * tallies, and the doctor checks the overview shows — any object changing can
+ * change either. Only a doctor *subset* (a key carrying `checks`): the full
+ * suite does a dry-run admission create and is run by hand, never because a
+ * button somewhere else was pressed (`fleet.ts`, `useDoctor`).
+ */
+const FLEET_READS: readonly QueryFilters[] = [
+  { queryKey: ["overview"] },
+  {
+    queryKey: ["doctor"],
+    predicate: (query) => {
+      const params: unknown = query.queryKey[1];
+      return (
+        typeof params === "object" &&
+        params !== null &&
+        (params as { checks?: unknown }).checks !== undefined
+      );
+    },
+  },
+];
+
 /** What a mutation needs to say about itself. */
 export interface ApiMutationOptions<TData, TVariables> {
   mutationFn: (variables: TVariables, init: ApiInit) => Promise<TData>;
   /**
    * The query keys this mutation makes stale. Invalidated on success, *and*
    * on failure — a refused action may still have changed what the user should
-   * be looking at (a breaker hold, a suspended parent).
+   * be looking at (a breaker hold, a suspended parent) — and once more
+   * `SECOND_INVALIDATION_MS` later. The overview and its doctor subset are
+   * always added (`FLEET_READS`); no mutation needs to name them.
    */
   invalidates: (variables: TVariables) => readonly QueryKey[];
   onSuccess?: ((data: TData, variables: TVariables) => void) | undefined;
@@ -103,13 +131,24 @@ export function useApiMutation<TData, TVariables>(
   options: ApiMutationOptions<TData, TVariables>,
 ): UseMutationResult<TData, ApiProblemError, TVariables> {
   const client = useQueryClient();
-  const invalidate = (variables: TVariables) =>
-    Promise.all(
-      options.invalidates(variables).map((queryKey) => client.invalidateQueries({ queryKey })),
-    );
+  const settle = (variables: TVariables) => {
+    // What was asked for is about to start: read at the busy pace for a while.
+    noteAction(client);
+    const keys = options.invalidates(variables);
+    const invalidate = () =>
+      Promise.all([
+        ...keys.map((queryKey) => client.invalidateQueries({ queryKey })),
+        ...FLEET_READS.map((filter) => client.invalidateQueries(filter)),
+      ]);
+    // The server answers reads from a watch cache, which can trail the write
+    // it just accepted: the first pass may read the world as it was. One more,
+    // a little later, catches what the first missed.
+    setTimeout(() => void invalidate(), SECOND_INVALIDATION_MS);
+    return invalidate();
+  };
   const mutationOptions: UseMutationOptions<TData, ApiProblemError, TVariables> = {
     mutationFn: (variables) => options.mutationFn(variables, {}),
-    onSettled: (_data, _error, variables) => invalidate(variables),
+    onSettled: (_data, _error, variables) => settle(variables),
     meta: {
       describe: (variables) => options.describe(variables as TVariables),
       ...(options.announce !== undefined ? { announce: options.announce } : {}),

@@ -91,10 +91,8 @@ export function useDeleteSnapshot() {
     mutationFn: ({ namespace, name }, init) =>
       apiDelete<ActionReceipt>(paths.snapshot(namespace, name), init),
     describe: ({ namespace, name }) => `Delete snapshot ${namespace}/${name}`,
-    invalidates: ({ namespace, name }) => [
-      ["snapshots"],
-      queryKeys.snapshot(namespace, name),
-      ["status"],
-    ],
+    // `["snapshots"]` covers the list and this snapshot's own reads. The
+    // policy that took it counts its snapshots and lists its recent runs.
+    invalidates: () => [["snapshots"], ["policies"], ["repositories"], ["status"]],
   });
 }
