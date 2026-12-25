@@ -38,7 +38,7 @@ describe("Snapshot drawer", () => {
         .getAttribute("href"),
     ).toMatch(/inspect=[^&]+%2Csnapshot-policy%2Fmedia%2Fnightly$/);
     expect(within(chain).getByRole("link", { name: /Repository.*nas/ })).toBeInTheDocument();
-    expect(chain).toHaveTextContent("this snapshot");
+    expect(chain).not.toHaveTextContent("this snapshot");
   });
 
   it("renders new bytes as not reported, never as a blank or a zero", async () => {
@@ -245,7 +245,10 @@ describe("Snapshot drawer", () => {
     mountApp(OPEN);
     const verdict = await screen.findByRole("status", { name: "Snapshot verdict" });
     expect(verdict).toHaveTextContent("Weird");
-    expect(verdict.querySelector(".verdict__lamp")).toHaveAttribute("data-health", "unknown");
+    expect(document.querySelector(".side-panel__status .health")).toHaveAttribute(
+      "data-health",
+      "unknown",
+    );
   });
 
   it("says Took is not available when the end precedes the start (clock skew)", async () => {

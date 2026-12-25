@@ -50,7 +50,6 @@ describe("Repository drawer — where it sits", () => {
     expect(steps.map((s) => s.getAttribute("aria-label"))).toEqual([
       "Fired by",
       "Written by",
-      "This repository",
       "Copies to",
     ]);
     // No row for "nightly" came back: it is still named, as a reference.

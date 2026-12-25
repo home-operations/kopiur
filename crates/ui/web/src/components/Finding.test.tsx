@@ -39,13 +39,18 @@ describe("Finding", () => {
 });
 
 describe("Finding — the look the design system fixes", () => {
-  it("sets the fix on the accent plate and edges the finding in its state's colour", async () => {
+  it("sets the fix on a neutral plate and marks the state on the icon and the whole border", async () => {
     const { cssRules, readStyles } = await import("../testing/css");
     const rules = cssRules(readStyles());
     const body = (selector: string) => rules.find((r) => r.selector === selector)?.body ?? "";
-    expect(body(".fix-plate")).toMatch(/background:\s*var\(--accent-soft\)/);
-    expect(body('.finding[data-health="failed"]')).toMatch(
-      /border-left-color:\s*var\(--health-failed-fg\)/,
+    // The fix is set apart, on the neutral inset — the accent is not spent on it.
+    expect(body(".fix-plate")).toMatch(/background:\s*var\(--bg-inset\)/);
+    // The state is the leading icon's colour and the box's whole border,
+    // never one edge of it.
+    expect(body('.finding[data-health="failed"] .finding__icon')).toMatch(
+      /color:\s*var\(--health-failed-fg\)/,
     );
+    expect(body('.finding[data-health="failed"]')).toMatch(/border-color:/);
+    expect(body('.finding[data-health="failed"]')).not.toMatch(/border-left/);
   });
 });

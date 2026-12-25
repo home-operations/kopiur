@@ -234,7 +234,7 @@ describe("Policy drawer", () => {
     ).toHaveTextContent("Quiescing");
   });
 
-  it("opens each recent run in the drawer, striped as a snapshot", async () => {
+  it("opens each recent run in the drawer", async () => {
     mockApi({ [PATH]: jsonResponse(detail) });
     mountApp(OPEN);
     const row = nth(
@@ -242,7 +242,7 @@ describe("Policy drawer", () => {
       0,
     );
     expect(row).toHaveAttribute("data-kind", "snapshot");
-    expect(row.querySelector("td.has-stripe .kind-chip svg")).not.toBeNull();
+    expect(row.querySelector(".has-stripe")).toBeNull();
     expect(
       within(row).getByRole("link", { name: "nightly-20260909" }).getAttribute("href"),
     ).toMatch(/inspect=[^&]+%2Csnapshot%2Fmedia%2Fnightly-20260909$/);
@@ -358,9 +358,11 @@ describe("Policy drawer", () => {
     const region = await screen.findByRole("region", { name: "Gates holding this policy" });
     expect(region).toHaveTextContent("RepositoryNotReady");
     expect(region).toHaveTextContent("Repository/media/nas is not ready.");
-    // The gate's lamp is the verdict's too.
-    const verdict = screen.getByRole("status", { name: "Policy verdict" });
-    expect(verdict.querySelector(".verdict__lamp")).toHaveAttribute("data-health", "failed");
+    // The gate's lamp is the panel's one state too.
+    expect(document.querySelector(".side-panel__status .health")).toHaveAttribute(
+      "data-health",
+      "failed",
+    );
   });
 
   it("renders the not-permitted state for a 403, with no retry", async () => {
@@ -400,13 +402,28 @@ describe("Policy drawer", () => {
 });
 
 describe("Policy drawer — head", () => {
-  it("lamps the verdict even when the policy is active", async () => {
+  it("states the policy's state once, in the title, even when it is active", async () => {
     mockApi({ [PATH]: jsonResponse(detail) });
     mountApp(OPEN);
     const verdict = await screen.findByRole("status", { name: "Policy verdict" });
-    const lamp = verdict.querySelector(".verdict__lamp");
-    expect(lamp).toHaveAttribute("data-health", "healthy");
-    expect(lamp?.querySelector("svg")).not.toBeNull();
+    const pills = (await drawer()).querySelectorAll(".side-panel__status .health");
+    expect(pills).toHaveLength(1);
+    expect(pills[0]).toHaveAttribute("data-health", "healthy");
+    expect(pills[0]).toHaveTextContent("Active");
+    expect(pills[0]?.querySelector("svg")).not.toBeNull();
+    // The sentence explains the state; it does not draw it a second time.
+    expect(verdict.querySelector(".health, .verdict__lamp")).toBeNull();
+  });
+
+  it("never calls a policy Active that has never succeeded", async () => {
+    mockApi({
+      [PATH]: jsonResponse({ ...detail, row: { ...detail.row, lastSuccessfulSnapshot: null } }),
+    });
+    mountApp(OPEN);
+    await screen.findByRole("status", { name: "Policy verdict" });
+    const pill = (await drawer()).querySelector(".side-panel__status .health");
+    expect(pill).toHaveAttribute("data-health", "degraded");
+    expect(pill).toHaveTextContent("Never succeeded");
   });
 
   it("names every repository it writes into, a fan-out included", async () => {
@@ -422,7 +439,7 @@ describe("Policy drawer — head", () => {
         .getByRole("link", { name: /shared/ })
         .getAttribute("href"),
     ).toMatch(/inspect=[^&]+%2Ccluster-repository%2Fshared$/);
-    expect(chain).toHaveTextContent("this policy");
+    expect(chain).not.toHaveTextContent("this policy");
   });
 
   it("keeps a repository key it cannot read as its text, never claiming there is none", async () => {

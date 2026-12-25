@@ -196,12 +196,12 @@ describe("Restores", () => {
 });
 
 describe("Restores — kind identity", () => {
-  it("stripes each restore and names its repository as a reference", async () => {
+  it("marks each restore and names its repository as a reference", async () => {
     mockApi({ "/api/v1/restores": jsonResponse(rows) });
     mountApp("/restores");
     const row = nth(bodyRows(await table()), 0);
     expect(row).toHaveAttribute("data-kind", "restore");
-    expect(row.querySelector("td.has-stripe .kind-chip svg")).not.toBeNull();
+    expect(row.querySelector(".has-stripe")).toBeNull();
     expect(row.querySelector('a.ref[data-kind="repository"]')?.getAttribute("href")).toMatch(
       /inspect=repository%2Fmedia%2Fnas$/,
     );

@@ -117,12 +117,16 @@ describe("RepositoryTable", () => {
 });
 
 describe("RepositoryTable — kind identity", () => {
-  it("stripes each row in its own kind, Repository and ClusterRepository apart", async () => {
+  it("marks each row with its own kind, Repository and ClusterRepository apart", async () => {
     renderWithRouter(<RepositoryTable repositories={[nas, shared]} />);
     const rows = bodyRows(await table());
     expect(nth(rows, 0)).toHaveAttribute("data-kind", "repository");
     expect(nth(rows, 1)).toHaveAttribute("data-kind", "cluster-repository");
-    expect(nth(rows, 0).querySelector("td.has-stripe .kind-chip svg")).not.toBeNull();
+    // A table of mixed kinds leads each row with its kind's glyph and word.
+    expect(nth(rows, 0).querySelector("td .kind-glyph svg")).not.toBeNull();
+    expect(nth(rows, 0).querySelector(".kind-name")).toHaveTextContent("Repository");
+    expect(nth(rows, 1).querySelector(".kind-name")).toHaveTextContent("ClusterRepository");
+    expect(nth(rows, 0).querySelector(".has-stripe")).toBeNull();
   });
 
   it("renders last observed relative to the table's now, titled with the local instant", async () => {

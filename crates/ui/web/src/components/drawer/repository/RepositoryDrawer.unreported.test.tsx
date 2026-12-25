@@ -45,7 +45,10 @@ describe("Repository drawer — nothing reported yet", () => {
     mock();
     mountApp(FRESH);
     const verdict = await screen.findByRole("status", { name: "Repository verdict" });
-    expect(verdict.querySelector(".verdict__lamp")).toHaveAttribute("data-health", "unknown");
+    expect(document.querySelector(".side-panel__status .health")).toHaveAttribute(
+      "data-health",
+      "unknown",
+    );
     expect(verdict).toHaveTextContent("has written no phase");
   });
 

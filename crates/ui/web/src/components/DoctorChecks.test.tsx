@@ -158,9 +158,13 @@ describe("DoctorChecks", () => {
     expect(secrets.querySelector(".health")).toHaveTextContent("Not permitted");
     const plate = secrets.querySelector(".doctor-checks__denied");
     expect(plate).toHaveTextContent("you may not get secrets in namespace media");
+    // The server's backticks are drawn as code, not shown as characters.
     expect(plate?.querySelector(".fix-plate")).toHaveTextContent(
-      "grant `get` on `secrets` in namespace media to run this check",
+      "grant get on secrets in namespace media to run this check",
     );
+    expect(
+      [...(plate?.querySelectorAll(".fix-plate code") ?? [])].map((code) => code.textContent),
+    ).toEqual(["get", "secrets"]);
     // What the issue reported: kube's `Status` struct in the row.
     expect(secrets).not.toHaveTextContent("Status {");
 
@@ -186,7 +190,7 @@ describe("DoctorChecks", () => {
     const plate = fail.querySelector(".doctor-checks__denied");
     expect(plate).toHaveTextContent("you may not list snapshotschedules");
     expect(plate?.querySelector(".fix-plate")).toHaveTextContent(
-      "grant `list` on `snapshotschedules` to run this check",
+      "grant list on snapshotschedules to run this check",
     );
     warn.mockRestore();
   });

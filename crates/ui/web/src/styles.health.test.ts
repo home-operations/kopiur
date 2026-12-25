@@ -112,17 +112,6 @@ const INK_ON_TEXT: ReadonlyMap<string, Exception> = new Map<string, Exception>([
     },
   ],
   [
-    ".button--danger",
-    {
-      reason:
-        "A verb, not a verdict. The colour marks what the button will do; its " +
-        "own label says what that is, and the confirmation panel says it again " +
-        "in a sentence. No object's health is being reported.",
-      // Composed as `button--${variant}` by ActionButton, so there is no
-      // literal to count; the variant union is the type-level equivalent.
-    },
-  ],
-  [
     '.controls__hint[data-invalid="true"]',
     {
       reason:
@@ -196,8 +185,8 @@ describe("the Lettered Lamp Rule", () => {
 
   it("finds the health colours in use at all, so a silent rename cannot pass this file", () => {
     // If `--health-*` were renamed, every assertion below would vacuously
-    // pass. This is the canary: the console has six lamps and uses most of
-    // them in several places.
+    // pass. This is the canary: the console spends status colour on failed
+    // and degraded (and healthy on a few icons), in several places each.
     expect(uses.length).toBeGreaterThan(15);
   });
 
@@ -286,39 +275,5 @@ describe("the failed lamp", () => {
       const occurrences = CSS.split(hex).length - 1;
       expect(`${hex} x${occurrences}`).toBe(`${hex} x1`);
     }
-  });
-});
-
-/**
- * Kind colours mark kinds; status colours mark states — never each other's.
- *
- * Rule 2 of the `kopiur-ui-design` skill (`references/rules.md`). Several kind
- * hues sit near a status hue (orange Snapshot / amber Degraded, pink Restore /
- * red Failed), which is acceptable only because each family keeps to its own
- * shapes: a `--kind-*` colour appears on a kind's stripe, chip and small-caps
- * name and nowhere else, and a `[data-kind]` rule never reaches for a status
- * colour.
- */
-describe("kind colours", () => {
-  const rules = cssRules(CSS).filter((r) => !r.selector.includes(":root"));
-  const KIND_TOKEN = /var\(--kind-[a-z-]+\)/;
-  const KIND_SURFACE = /\[data-kind|\.kind-|\.has-stripe/;
-
-  it("appear only on a kind's stripe, chip and name", () => {
-    const strays = rules
-      .filter((r) => KIND_TOKEN.test(r.body) && !KIND_SURFACE.test(r.selector))
-      .map((r) => r.selector);
-    expect(strays).toEqual([]);
-  });
-
-  it("are never mixed with a status colour in a kind rule", () => {
-    const mixed = rules
-      .filter((r) => r.selector.includes("[data-kind") && r.body.includes("--health-"))
-      .map((r) => r.selector);
-    expect(mixed).toEqual([]);
-  });
-
-  it("are actually in use, so a rename cannot make this vacuous", () => {
-    expect(rules.filter((r) => KIND_TOKEN.test(r.body)).length).toBeGreaterThanOrEqual(9);
   });
 });

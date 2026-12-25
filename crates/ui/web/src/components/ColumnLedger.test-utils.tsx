@@ -19,7 +19,7 @@ import type { ColumnSpec } from "./tableColumns";
 export type Id = "name" | "phase" | "size" | "run";
 
 export const COLUMNS: readonly ColumnSpec<Id>[] = [
-  { id: "name", label: "Snapshot", width: 260, min: 200, locked: true, stripe: true },
+  { id: "name", label: "Snapshot", width: 260, min: 200, locked: true },
   { id: "phase", label: "Phase", width: 130, min: 90 },
   { id: "size", label: "Size", width: 100, min: 70, numeric: true },
   { id: "run", label: "Run", width: 90, min: 90, locked: true, resizable: false },

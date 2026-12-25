@@ -391,7 +391,7 @@ describe("Topology", () => {
 });
 
 describe("Topology — kind identity", () => {
-  it("stripes each plate in its object's kind, and leaves non-kopiur nodes unmarked", async () => {
+  it("marks each plate with its object's kind, and leaves non-kopiur nodes unmarked", async () => {
     mockApi({ "/api/v1/graph": jsonResponse(FIXTURE_GRAPH) });
     mountApp("/topology?namespace=media");
     const region = await drawnBoard();
@@ -401,7 +401,7 @@ describe("Topology — kind identity", () => {
       "cluster-repository",
     );
     expect(plate(region, "Policy/media/nightly")).toHaveAttribute("data-kind", "snapshot-policy");
-    expect(plate(region, "Policy/media/nightly").querySelector(".kind-chip svg")).not.toBeNull();
+    expect(plate(region, "Policy/media/nightly").querySelector(".kind-glyph svg")).not.toBeNull();
     expect(plate(region, "Backend/media/blobsync")).not.toHaveAttribute("data-kind");
     expect(plate(region, "Namespace/prod")).not.toHaveAttribute("data-kind");
   });

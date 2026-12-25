@@ -123,13 +123,18 @@ describe("SnapshotTable", () => {
 });
 
 describe("SnapshotTable — kind identity and references", () => {
-  it("marks every row as a snapshot, striped, with the kind chip in the first cell", async () => {
+  it("marks every row as a snapshot, and leaves the kind to the column header", async () => {
     renderWithRouter(<SnapshotTable rows={[nightly]} now={NOW} />);
     const row = nth(bodyRows(await table()), 0);
     expect(row).toHaveAttribute("data-kind", "snapshot");
+    // A table of one kind says it once, in its header: no stripe, no glyph
+    // repeated down the rows.
     const first = row.querySelector("td");
-    expect(first).toHaveClass("has-stripe");
-    expect(first?.querySelector(".kind-chip svg")).not.toBeNull();
+    expect(first).not.toHaveClass("has-stripe");
+    expect(first?.querySelector(".kind-glyph")).toBeNull();
+    expect(
+      within(await table()).getByRole("columnheader", { name: /Snapshot/ }),
+    ).toBeInTheDocument();
   });
 
   it("names the policy and repository as references to their pages", async () => {

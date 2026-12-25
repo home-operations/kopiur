@@ -339,8 +339,7 @@ describe("Maintenance — kind identity", () => {
     mountApp("/maintenance");
     const first = await row("nas-maintenance");
     expect(first).toHaveAttribute("data-kind", "maintenance");
-    expect(first.querySelector("td")).toHaveClass("has-stripe");
-    expect(first.querySelector(".kind-chip svg")).not.toBeNull();
+    expect(first.querySelector(".has-stripe")).toBeNull();
     expect(first.querySelector('a.ref[data-kind="repository"]')?.getAttribute("href")).toMatch(
       /inspect=repository%2Fmedia%2Fnas$/,
     );

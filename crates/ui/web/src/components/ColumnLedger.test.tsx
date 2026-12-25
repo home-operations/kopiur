@@ -13,7 +13,7 @@ beforeEach(() => {
 });
 
 describe("ColumnLedger", () => {
-  it("draws the declared columns in order, the first with the kind stripe", async () => {
+  it("draws the declared columns in order, with no stripe on any cell", async () => {
     const table = await mount();
     expect(table).toHaveClass("ledger", "ledger--fixed", "test-table");
     expect(headers(table)).toEqual(["Snapshot", "Phase", "Size", "Run"]);
@@ -21,7 +21,7 @@ describe("ColumnLedger", () => {
     expect(row).toHaveAttribute("data-kind", "snapshot");
     const cells = Array.from(row.querySelectorAll("td"));
     expect(cells.map((td) => td.textContent)).toEqual(["photos-1", "Succeeded", "2 KiB", "Run"]);
-    expect(nth(cells, 0)).toHaveClass("has-stripe");
+    expect(row.querySelector(".has-stripe")).toBeNull();
     expect(nth(cells, 2)).toHaveClass("num");
   });
 

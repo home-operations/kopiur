@@ -9,8 +9,8 @@
  * see it, and it looks correct in a screenshot of an unfocused page.
  *
  * It had already happened twice by the time anyone looked in a browser: the
- * skip link (the FIRST control a keyboard user reaches) and whichever theme
- * option was currently selected.
+ * skip link (the FIRST control a keyboard user reaches) and a selected option
+ * that carried an elevation of its own.
  *
  * So this reads the stylesheet as text. Every selector that sets a non-inset
  * `box-shadow` after the global rule must also carry a `:focus-visible` rule —
@@ -29,35 +29,16 @@ const CSS = readStyles();
  * it needs a `:focus-visible` rule instead.
  */
 const NEVER_FOCUSED = new Set([
-  // Card lifts: a stat strip (`<dl>`) and an attention row (`<li>`) are
-  // never focusable themselves; the links inside them carry the ring.
-  ".stats",
-  ".attention-row",
-  // A finding (`<article>`/`<div>`) and a page state are cards, not controls.
-  ".finding",
-  ".state",
-  // Floating panels and the open drawer: containers, not controls.
+  // Floating panels: containers, not controls.
   ".identity__panel",
   ".search__results",
   // An anchored popover's panel is a container; its controls carry the ring.
   ".popover__panel",
-  // A toast is a card; its close button carries the ring.
+  // A toast floats; its close button carries the ring.
   ".toast",
   // The lifted copy of a dragged row: a picture, `aria-hidden`, never focused.
   ".column-picker__ghost",
   '.shell[data-nav-open="true"] .sidebar',
-  // The pressed theme option — covered by its own rule, asserted separately.
-  '.theme-switch__option[aria-pressed="true"]',
-  // The skip link — covered by its own rule, asserted separately.
-  ".skip-link",
-  // The side panel's resize tab is a pseudo-element of the handle; the handle
-  // draws its ring on that tab, asserted separately.
-  ".side-panel__grip::after",
-  // The overview split's grip, likewise a pseudo-element of its gutter.
-  ".split__gutter::after",
-  // A region card and an activity row: containers; the links inside carry
-  // the ring (an activity row draws it when its link is focused).
-  ".page__card",
 ]);
 
 function setsOuterBoxShadow(body: string): boolean {
@@ -105,20 +86,8 @@ describe("the focus ring", () => {
     expect(rule?.body).toContain("var(--focus-ring)");
   });
 
-  it("survives on the overview split's handle, drawn on its grip", () => {
-    const rule = all.find((r) => r.selector === ".split__gutter:focus-visible::after");
-    expect(rule?.body).toContain("var(--focus-ring)");
-  });
-
   it("survives on a whole-row link in the activity list, drawn on the row", () => {
     const rule = all.find((r) => r.selector === ".activity-row:has(.row-link:focus-visible)");
-    expect(rule?.body).toContain("var(--focus-ring)");
-  });
-
-  it("survives on the selected theme option, which carries its own elevation", () => {
-    const rule = all.find(
-      (r) => r.selector === '.theme-switch__option[aria-pressed="true"]:focus-visible',
-    );
     expect(rule?.body).toContain("var(--focus-ring)");
   });
 });
@@ -169,8 +138,8 @@ describe("light-dark()", () => {
     expect(bad).toEqual([]);
   });
 
-  it("leaves the shadow tokens as real shadow lists", () => {
-    for (const token of ["--shadow-1:", "--shadow-2:"]) {
+  it("leaves the shadow token as a real shadow list", () => {
+    for (const token of ["--shadow-float:"]) {
       const at = CSS.indexOf(token);
       expect(at).toBeGreaterThan(-1);
       const value = CSS.slice(at + token.length, CSS.indexOf(";", at)).trim();

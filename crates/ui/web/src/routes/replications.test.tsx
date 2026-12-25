@@ -271,7 +271,7 @@ function nthRepository() {
 }
 
 describe("Replications — kind identity", () => {
-  it("stripes each row in its own replication kind", async () => {
+  it("marks each row with its own replication kind", async () => {
     mockApi({ "/api/v1/replications": jsonResponse(view) });
     mountApp("/replications");
     const kinds = bodyRows(await table()).map((r) => r.getAttribute("data-kind"));

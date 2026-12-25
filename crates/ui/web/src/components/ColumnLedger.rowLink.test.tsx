@@ -33,7 +33,7 @@ beforeEach(() => {
 describe("ColumnLedger — whole-row link", () => {
   type LinkId = "name" | "phase" | "repo" | "run";
   const LINK_COLUMNS: readonly ColumnSpec<LinkId>[] = [
-    { id: "name", label: "Snapshot", width: 200, min: 120, locked: true, stripe: true },
+    { id: "name", label: "Snapshot", width: 200, min: 120, locked: true },
     { id: "phase", label: "Phase", width: 120, min: 90 },
     { id: "repo", label: "Repository", width: 160, min: 120 },
     { id: "run", label: "Run", width: 90, min: 90, locked: true, resizable: false },

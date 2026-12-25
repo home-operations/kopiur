@@ -264,7 +264,7 @@ describe("Restore drawer", () => {
 });
 
 describe("Restore drawer — head", () => {
-  it("chains the repository and the snapshot it reads, to it, to the claims it writes", async () => {
+  it("relates the repository and the snapshot it reads, and the claims it writes", async () => {
     mockApi({ [PATH]: jsonResponse(detail) });
     mountApp(OPEN);
     const chain = await within(await drawer()).findByRole("list", { name: "Where this sits" });
@@ -276,7 +276,7 @@ describe("Restore drawer — head", () => {
     expect(within(chain).getByRole("link", { name: /nas/ }).getAttribute("href")).toMatch(
       /inspect=[^&]+%2Crepository%2Fmedia%2Fnas$/,
     );
-    expect(chain).toHaveTextContent("this restore");
+    expect(chain).not.toHaveTextContent("this restore");
     expect(within(chain).getByRole("listitem", { name: "Writes into" })).toHaveTextContent("data");
   });
 
