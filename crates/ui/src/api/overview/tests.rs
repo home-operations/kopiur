@@ -361,7 +361,7 @@ fn tally_orders_worst_first_and_omits_zero_buckets() {
             },
         ]
     );
-    assert_eq!(kind_tally(ObjectKind::Restore, []).total, 0);
+    assert_eq!(kind_tally::<Health>(ObjectKind::Restore, []).total, 0);
 }
 
 #[test]

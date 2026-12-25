@@ -10,12 +10,14 @@ use serde_json::{Value, json};
 
 use super::extractor_rejection_tests::{get_from, wired_state_at};
 
-/// What the stand-in answers: one object, the items of a list, or a refusal.
+/// What the stand-in answers: one object, the items of a list, a refusal, or a
+/// failure of its own.
 #[derive(Clone)]
 enum Reply {
     Object(Value),
     Items(Vec<Value>),
     Refused,
+    Broken,
 }
 
 /// A stand-in API server. A path ending in one of `replies`' keys gets that
@@ -48,6 +50,13 @@ async fn apiserver(replies: Vec<(&str, Reply)>) -> String {
                     axum::Json(json!({
                         "apiVersion": "v1", "kind": "Status", "status": "Failure",
                         "message": "User cannot list", "reason": "Forbidden", "code": 403,
+                    })),
+                ),
+                Reply::Broken => (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    axum::Json(json!({
+                        "apiVersion": "v1", "kind": "Status", "status": "Failure",
+                        "message": "etcd timeout", "reason": "InternalError", "code": 500,
                     })),
                 ),
             }
@@ -86,14 +95,15 @@ fn policy(repositories: Value) -> Value {
     )
 }
 
+/// One kind's entry in the overview.
+fn kind<'a>(overview: &'a Value, kind: &str) -> &'a Value {
+    let kinds = overview["kinds"].as_array().unwrap();
+    kinds.iter().find(|k| k["kind"] == kind).unwrap()
+}
+
 /// One kind's tally from the overview, as `{state: count}`.
-fn tally(overview: &Value, kind: &str) -> BTreeMap<String, u64> {
-    overview["kinds"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|k| k["kind"] == kind)
-        .unwrap()["byHealth"]
+fn tally(overview: &Value, name: &str) -> BTreeMap<String, u64> {
+    kind(overview, name)["byHealth"]
         .as_array()
         .unwrap()
         .iter()
@@ -253,11 +263,18 @@ async fn a_policys_health_is_the_same_on_every_screen() {
         }
         for uri in ["/overview", "/overview?namespace=media"] {
             let overview = ok(&url, uri).await;
-            assert_eq!(
-                tally(&overview, "snapshotPolicy"),
-                [(health.to_string(), 1)].into(),
-                "{uri}"
-            );
+            // What the caller may not see is counted apart from an unknown
+            // phase, which is something to look into.
+            let counted = tally(&overview, "snapshotPolicy");
+            let policies = kind(&overview, "snapshotPolicy");
+            assert_eq!(policies["total"], 1, "{uri}");
+            if presence == "notVisible" && health == "unknown" {
+                assert!(counted.is_empty(), "{uri}: {counted:?}");
+                assert_eq!(policies["notVisible"], 1, "{uri}");
+            } else {
+                assert_eq!(counted, [(health.to_string(), 1)].into(), "{uri}");
+                assert_eq!(policies["notVisible"], 0, "{uri}");
+            }
         }
         let graph = ok(&url, "/graph?namespace=media").await;
         assert_eq!(node(&graph, "Policy/media/nightly")["health"], health);
@@ -267,5 +284,39 @@ async fn a_policys_health_is_the_same_on_every_screen() {
         assert_eq!(detail["row"]["health"], health);
         assert_eq!(detail["row"]["missingRepositories"], missing);
         assert_eq!(detail["row"]["notVisibleRepositories"], unseen);
+    }
+}
+
+/// A lookup in one referenced namespace is context: when it breaks, that
+/// repository is not visible and the page still answers. The page's own list is
+/// not context, and its failure is still an error.
+#[tokio::test]
+async fn one_broken_namespace_does_not_fail_the_page_but_its_own_list_does() {
+    let policies = Reply::Items(vec![policy(json!([
+        { "kind": "Repository", "name": "nas", "namespace": "infra" },
+    ]))]);
+    let url = apiserver(vec![
+        ("/snapshotpolicies", policies.clone()),
+        ("/namespaces/infra/repositories", Reply::Broken),
+    ])
+    .await;
+    let row = ok(&url, "/policies?namespace=media").await[0].clone();
+    assert_eq!(row["health"], "unknown");
+    assert_eq!(
+        row["notVisibleRepositories"],
+        json!(["Repository/infra/nas"])
+    );
+    ok(&url, "/overview?namespace=media").await;
+    ok(&url, "/graph?namespace=media").await;
+
+    let url = apiserver(vec![
+        ("/snapshotpolicies", policies),
+        ("/namespaces/media/repositories", Reply::Broken),
+    ])
+    .await;
+    for page in ["/policies", "/overview", "/graph"] {
+        let uri = format!("{page}?namespace=media");
+        let (status, _, body) = get_from(wired_state_at(&url), &uri).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{uri}: {body}");
     }
 }

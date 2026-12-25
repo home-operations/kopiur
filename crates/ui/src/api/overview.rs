@@ -118,23 +118,59 @@ pub fn maintenance_health(m: &Maintenance) -> Health {
     }
 }
 
+/// How one object counts in its kind's tally.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Counted {
+    /// In this state.
+    As(Health),
+    /// Its state depends on something the caller may not see. Apart from
+    /// [`Health::Unknown`], which says something about the object and is worth
+    /// looking into; this says something about the caller.
+    NotVisible,
+}
+
+impl From<Health> for Counted {
+    fn from(health: Health) -> Self {
+        Self::As(health)
+    }
+}
+
+/// **Pure.** How a policy counts. It publishes no phase, so the only thing that
+/// makes [`policy_health`] unknown is a repository the caller may not see.
+fn count_policy(p: &SnapshotPolicy, listed: &ListedRepositories) -> Counted {
+    match policy_health(p, listed) {
+        Health::Unknown => Counted::NotVisible,
+        known @ (Health::Healthy
+        | Health::Degraded
+        | Health::Failed
+        | Health::Suspended
+        | Health::Pending) => Counted::As(known),
+    }
+}
+
 /// **Pure.** One kind's tally: the total and the non-zero states, worst first.
-pub fn kind_tally(kind: ObjectKind, states: impl IntoIterator<Item = Health>) -> KindTally {
-    let states: Vec<Health> = states.into_iter().collect();
+pub fn kind_tally<C: Into<Counted>>(
+    kind: ObjectKind,
+    objects: impl IntoIterator<Item = C>,
+) -> KindTally {
+    let objects: Vec<Counted> = objects.into_iter().map(Into::into).collect();
+    let count = |wanted: &Counted| {
+        let count = objects.iter().filter(|c| *c == wanted).count();
+        u32::try_from(count).unwrap_or(u32::MAX)
+    };
     let by_health = WORST_FIRST
         .iter()
-        .filter_map(|h| {
-            let count = states.iter().filter(|s| *s == h).count();
-            (count > 0).then(|| HealthCount {
-                health: h.clone(),
-                count: u32::try_from(count).unwrap_or(u32::MAX),
-            })
+        .map(|h| HealthCount {
+            health: h.clone(),
+            count: count(&Counted::As(h.clone())),
         })
+        .filter(|h| h.count > 0)
         .collect();
     KindTally {
         kind,
-        total: u32::try_from(states.len()).unwrap_or(u32::MAX),
+        total: u32::try_from(objects.len()).unwrap_or(u32::MAX),
         by_health,
+        not_visible: count(&Counted::NotVisible),
         refused: false,
     }
 }
@@ -143,17 +179,18 @@ pub fn kind_tally(kind: ObjectKind, states: impl IntoIterator<Item = Health>) ->
 /// list is a refused tally rather than a failed overview: someone who may read
 /// repositories but not replications still sees every count they are allowed.
 /// Any other failure still fails the whole response.
-pub fn tally_or_refused<K>(
+pub fn tally_or_refused<K, C: Into<Counted>>(
     kind: ObjectKind,
     listed: Result<Vec<Arc<K>>, OpsError>,
-    health: impl Fn(&Arc<K>) -> Health,
+    count: impl Fn(&Arc<K>) -> C,
 ) -> Result<KindTally, ApiError> {
     match listed {
-        Ok(objects) => Ok(kind_tally(kind, objects.iter().map(health))),
+        Ok(objects) => Ok(kind_tally(kind, objects.iter().map(count))),
         Err(error) if error.kind() == OpsErrorKind::Forbidden => Ok(KindTally {
             kind,
             total: 0,
             by_health: Vec::new(),
+            not_visible: 0,
             refused: true,
         }),
         Err(error) => Err(error.into()),
@@ -244,7 +281,7 @@ async fn handler(
             |m| maintenance_health(m),
         )?,
         tally_or_refused(ObjectKind::SnapshotPolicy, policies, |p| {
-            policy_health(p, &listed)
+            count_policy(p, &listed)
         })?,
         tally_or_refused(
             ObjectKind::SnapshotSchedule,

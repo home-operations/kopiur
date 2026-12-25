@@ -10,6 +10,8 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use futures::StreamExt as _;
+
 use kopiur_api::common::{RepositoryKind, RepositoryRef, repo_key};
 use kopiur_api::repository::AnyRepository;
 use kopiur_api::snapshot_policy::repository_refs;
@@ -20,6 +22,9 @@ use crate::api::problem::ApiError;
 use crate::auth::identity::Identity;
 use crate::cache::Source;
 use crate::cache::authz::Visibility;
+
+/// How many referenced namespaces are listed at once for one request.
+const NAMESPACE_LIST_CONCURRENCY: usize = 4;
 
 /// What the caller's lists say about one referenced repository.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,7 +85,7 @@ impl ListedRepositories {
     ///
     /// # Errors
     ///
-    /// [`OpsError`] when an access review or a list failed, other than by refusal.
+    /// [`OpsError`] when the access review of the request's own lists failed.
     pub async fn covering(
         source: &Source,
         id: &Identity,
@@ -112,34 +117,52 @@ impl ListedRepositories {
             cluster_repositories.unwrap_or_default(),
             cluster,
         );
-        listed.widen(source, id, client, asked).await?;
+        listed.widen(source, id, client, asked).await;
         Ok(listed)
     }
 
-    /// List the namespaces in `asked` that are not covered yet. One the caller
-    /// may not list stays uncovered.
+    /// List the namespaces in `asked` that are not covered yet, a few at a time.
+    ///
+    /// These lists are context for the page, not its content. One that is
+    /// refused leaves its namespace uncovered, and so does one that breaks, with
+    /// a warning in the log: a repository there is then not visible, which is
+    /// true, and the rest of the page still answers.
     async fn widen(
         &mut self,
         source: &Source,
         id: &Identity,
         client: &kube::Client,
         asked: &BTreeSet<String>,
-    ) -> Result<(), OpsError> {
+    ) {
         let Visibility::Namespaces(seen) = &mut self.namespaced else {
-            return Ok(());
+            return;
         };
-        for ns in asked {
-            if seen.contains(ns) {
-                continue;
-            }
-            let there = source.list::<Repository>(id, client, Some(ns)).await;
-            if let Some(there) = listed_or_refused(there)? {
-                let keys = there.iter().map(|r| AnyRepository::from(&**r).key());
-                self.keys.extend(keys);
-                seen.insert(ns.clone());
-            }
+        // Owned, for the reason `SarCache::visible_namespaces` gives.
+        let uncovered: Vec<String> = asked.difference(seen).cloned().collect();
+        let listed: Vec<(String, Vec<Arc<Repository>>)> = futures::stream::iter(uncovered)
+            .map(|ns| async move {
+                match listed_or_refused(source.list::<Repository>(id, client, Some(&ns)).await) {
+                    Ok(there) => there.map(|there| (ns, there)),
+                    Err(error) => {
+                        tracing::warn!(
+                            namespace = %ns,
+                            %error,
+                            "could not list the repositories of a referenced namespace; \
+                             showing them as not visible"
+                        );
+                        None
+                    }
+                }
+            })
+            .buffer_unordered(NAMESPACE_LIST_CONCURRENCY)
+            .filter_map(std::future::ready)
+            .collect()
+            .await;
+        for (ns, there) in listed {
+            let keys = there.iter().map(|r| AnyRepository::from(&**r).key());
+            self.keys.extend(keys);
+            seen.insert(ns);
         }
-        Ok(())
     }
 
     /// **Pure.** What is known about the repository `r` names. `owner_ns` is the
@@ -148,11 +171,14 @@ impl ListedRepositories {
         if self.keys.contains(&repo_key(r, owner_ns)) {
             return RefPresence::Listed;
         }
+        let namespace = r.namespace.as_deref().unwrap_or(owner_ns);
         let covered = match (r.kind, &self.namespaced, &self.cluster) {
+            // An empty namespace is nowhere, so no list can have covered it.
+            (RepositoryKind::Repository, _, _) if namespace.is_empty() => false,
             (RepositoryKind::Repository, Visibility::All, _)
             | (RepositoryKind::ClusterRepository, _, Visibility::All) => true,
             (RepositoryKind::Repository, Visibility::Namespaces(seen), _) => {
-                seen.contains(r.namespace.as_deref().unwrap_or(owner_ns))
+                seen.contains(namespace)
             }
             (RepositoryKind::ClusterRepository, _, Visibility::Namespaces(_)) => false,
         };
@@ -184,7 +210,8 @@ impl ListedRepositories {
     }
 }
 
-/// **Pure.** The namespaces these references point into.
+/// **Pure.** The namespaces these references point into. An empty one is left
+/// out: listing it would be a cluster-wide list.
 pub fn referenced_namespaces<'a>(
     refs: impl IntoIterator<Item = (&'a RepositoryRef, &'a str)>,
 ) -> BTreeSet<String> {
@@ -193,6 +220,7 @@ pub fn referenced_namespaces<'a>(
             RepositoryKind::Repository => Some(r.namespace.as_deref().unwrap_or(owner_ns)),
             RepositoryKind::ClusterRepository => None,
         })
+        .filter(|ns| !ns.is_empty())
         .map(str::to_string)
         .collect()
 }

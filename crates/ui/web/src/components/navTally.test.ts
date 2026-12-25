@@ -14,22 +14,31 @@ const overview: OverviewView = {
         { health: "failed", count: 1 },
         { health: "healthy", count: 1 },
       ],
+      notVisible: 0,
       refused: false,
     },
     {
       kind: "clusterRepository",
       total: 1,
       byHealth: [{ health: "healthy", count: 1 }],
+      notVisible: 0,
       refused: false,
     },
-    { kind: "maintenance", total: 1, byHealth: [{ health: "healthy", count: 1 }], refused: false },
+    {
+      kind: "maintenance",
+      total: 1,
+      byHealth: [{ health: "healthy", count: 1 }],
+      notVisible: 0,
+      refused: false,
+    },
     {
       kind: "snapshotPolicy",
       total: 2,
       byHealth: [{ health: "healthy", count: 2 }],
+      notVisible: 0,
       refused: false,
     },
-    { kind: "snapshotSchedule", total: 0, byHealth: [], refused: false },
+    { kind: "snapshotSchedule", total: 0, byHealth: [], notVisible: 0, refused: false },
     {
       kind: "snapshot",
       total: 4,
@@ -38,19 +47,22 @@ const overview: OverviewView = {
         { health: "failed", count: 1 },
         { health: "unknown", count: 1 },
       ],
+      notVisible: 0,
       refused: false,
     },
-    { kind: "restore", total: 0, byHealth: [], refused: false },
+    { kind: "restore", total: 0, byHealth: [], notVisible: 0, refused: false },
     {
       kind: "repositoryReplication",
       total: 1,
       byHealth: [{ health: "pending", count: 1 }],
+      notVisible: 0,
       refused: false,
     },
     {
       kind: "snapshotReplication",
       total: 1,
       byHealth: [{ health: "healthy", count: 1 }],
+      notVisible: 0,
       refused: false,
     },
   ],
@@ -96,7 +108,7 @@ describe("navTally", () => {
     const refused: OverviewView = {
       ...overview,
       kinds: overview.kinds.map((k) =>
-        k.kind === "restore" ? { ...k, total: 0, byHealth: [], refused: true } : k,
+        k.kind === "restore" ? { ...k, total: 0, byHealth: [], notVisible: 0, refused: true } : k,
       ),
     };
     const tally = navTally(refused, "/restores");
@@ -108,7 +120,9 @@ describe("navTally", () => {
     const refused: OverviewView = {
       ...overview,
       kinds: overview.kinds.map((k) =>
-        k.kind === "repositoryReplication" ? { ...k, total: 0, byHealth: [], refused: true } : k,
+        k.kind === "repositoryReplication"
+          ? { ...k, total: 0, byHealth: [], notVisible: 0, refused: true }
+          : k,
       ),
     };
     const tally = navTally(refused, "/replications");

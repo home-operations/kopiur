@@ -321,7 +321,8 @@ from the object's phase. These are the ones to know about:
   the overview red.
 - **A policy** has failed when none of its repositories exist, because it cannot
   back up anywhere. When only some of them exist it is degraded. When it names a
-  repository you are not allowed to see, its state is unknown.
+  repository you are not allowed to see, its state is unknown, and the overview
+  counts it apart from the states because nothing says it is in trouble.
 - **A schedule** has failed when its last runs failed, or when something stops it
   firing at all: a previous run it cannot read, or more backups per firing than
   the fan-out limit allows.

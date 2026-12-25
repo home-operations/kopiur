@@ -56,8 +56,14 @@ pub struct KindTally {
     /// restores, the window plus every one that has not finished).
     pub total: u32,
     /// Non-zero states only, worst first: failed, degraded, pending, unknown,
-    /// suspended, healthy.
+    /// suspended, healthy. Together with `not_visible` they add up to `total`.
     pub by_health: Vec<HealthCount>,
+    /// Objects whose state is not known only because it depends on something
+    /// the caller may not see, such as a policy writing to a
+    /// `ClusterRepository` they may not list. Not in `by_health`: an `unknown`
+    /// there is about the object, and this is about the caller's rights.
+    #[serde(default)]
+    pub not_visible: u32,
     /// The caller may not list this kind in scope, so it was not counted:
     /// `total` is 0 because nothing was read, not because there is nothing.
     /// The other kinds are counted all the same.

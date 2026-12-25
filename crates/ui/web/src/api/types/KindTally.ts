@@ -17,9 +17,16 @@ kind: ObjectKind,
 total: number,
 /**
  * Non-zero states only, worst first: failed, degraded, pending, unknown,
- * suspended, healthy.
+ * suspended, healthy. Together with `not_visible` they add up to `total`.
  */
 byHealth: Array<HealthCount>,
+/**
+ * Objects whose state is not known only because it depends on something
+ * the caller may not see, such as a policy writing to a
+ * `ClusterRepository` they may not list. Not in `by_health`: an `unknown`
+ * there is about the object, and this is about the caller's rights.
+ */
+notVisible: number,
 /**
  * The caller may not list this kind in scope, so it was not counted:
  * `total` is 0 because nothing was read, not because there is nothing.

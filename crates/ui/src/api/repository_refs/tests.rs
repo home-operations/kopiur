@@ -123,3 +123,74 @@ fn a_refused_list_is_tolerated_and_any_other_failure_is_not() {
     assert!(listed_or_refused(failure(403)).unwrap().is_none());
     assert!(listed_or_refused(failure(500)).is_err());
 }
+
+/// An empty namespace is no namespace: it is never listed (its URL would be the
+/// cluster-wide one), and nothing is claimed about the repository.
+#[test]
+fn an_empty_namespace_is_neither_looked_up_nor_called_missing() {
+    let empty = repository(Some(""), "nas");
+    assert_eq!(
+        everywhere(&[]).presence(&empty, "media"),
+        RefPresence::NotVisible
+    );
+    assert_eq!(
+        everywhere(&[]).presence(&repository(None, "nas"), ""),
+        RefPresence::NotVisible
+    );
+    let refs = [(&empty, "media")];
+    assert!(referenced_namespaces(refs).is_empty());
+}
+
+/// Many referenced namespaces are looked up a few at a time: not one by one,
+/// which would make the page as slow as their sum, and not all at once.
+#[tokio::test]
+async fn referenced_namespaces_are_listed_with_bounded_concurrency() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let (now, peak, total) = <(Arc<AtomicUsize>, Arc<AtomicUsize>, Arc<AtomicUsize>)>::default();
+    let counters = (now, Arc::clone(&peak), Arc::clone(&total));
+    let client = kube::Client::new(
+        tower::service_fn(move |_: http::Request<kube::client::Body>| {
+            let (now, peak, total) = counters.clone();
+            async move {
+                total.fetch_add(1, SeqCst);
+                peak.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                now.fetch_sub(1, SeqCst);
+                let list = r#"{"metadata":{},"items":[]}"#;
+                Ok::<_, std::convert::Infallible>(http::Response::new(kube::client::Body::from(
+                    list.as_bytes().to_vec(),
+                )))
+            }
+        }),
+        "default",
+    );
+    let ana = Identity {
+        user: "ana".into(),
+        groups: Vec::new(),
+        dropped_groups: Vec::new(),
+        email: None,
+        extra: Default::default(),
+        source: kopiur_ui_model::identity::IdentitySource::TrustedHeaders,
+    };
+    let asked: BTreeSet<String> = (0..10).map(|i| format!("ns-{i}")).collect();
+    let listed = ListedRepositories::covering(
+        &Source::Impersonated,
+        &ana,
+        &client,
+        Some("media"),
+        Some(&[]),
+        Some(&[]),
+        &asked,
+    )
+    .await
+    .unwrap();
+    assert_eq!(total.load(SeqCst), 10);
+    let peak = peak.load(SeqCst);
+    assert!((2..=4).contains(&peak), "{peak} at once");
+    for ns in &asked {
+        assert_eq!(
+            listed.presence(&repository(Some(ns), "nas"), "media"),
+            RefPresence::Missing
+        );
+    }
+}
