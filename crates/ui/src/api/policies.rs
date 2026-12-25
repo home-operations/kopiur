@@ -55,6 +55,7 @@ pub fn view_row_of(policy: &SnapshotPolicy, listed: &ListedRepositories) -> Poli
             .map(|r| repo_ref_display(r, Some(&namespace)))
             .collect(),
         missing_repositories: listed.missing_for(policy),
+        not_visible_repositories: listed.not_visible_for(policy),
         health: policy_health(policy, listed),
         multi_repo: is_multi_repo(&policy.spec),
         suspended: policy.spec.suspend,

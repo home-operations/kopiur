@@ -33,6 +33,7 @@ const policy = (name: string, over: Partial<PolicyRow> = {}): PolicyRow => ({
   name,
   repositories: ["Repository/media/nas"],
   missingRepositories: [],
+  notVisibleRepositories: [],
   health: "healthy",
   multiRepo: false,
   suspended: false,

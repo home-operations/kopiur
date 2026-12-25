@@ -25,9 +25,15 @@ repositories: Array<string>,
  */
 missingRepositories: Array<string>,
 /**
+ * Those of `repositories` the caller may not list, so whether they exist is
+ * not known.
+ */
+notVisibleRepositories: Array<string>,
+/**
  * Coarse health, as the overview counts it and the graph draws it: failed
  * while a gate wedges it or none of its repositories exist, degraded while
- * only some of them exist. It does not judge the runs; `lastRunSucceeded`
+ * only some of them exist, unknown while the caller may not see one of
+ * them. It does not judge the runs; `lastRunSucceeded`
  * does.
  */
 health: Health,

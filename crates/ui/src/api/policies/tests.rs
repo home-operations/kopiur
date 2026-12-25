@@ -385,5 +385,6 @@ fn a_policy_row_names_its_missing_repositories_and_is_not_healthy() {
     let unseen = listed(&["Repository/media/nas"], only("media"), only("media"));
     let row = view_row_of(&multi_repo(), &unseen);
     assert!(row.missing_repositories.is_empty());
-    assert_eq!(row.health, Health::Healthy);
+    assert_eq!(row.not_visible_repositories, ["ClusterRepository/shared"]);
+    assert_eq!(row.health, Health::Unknown, "neither failed nor healthy");
 }

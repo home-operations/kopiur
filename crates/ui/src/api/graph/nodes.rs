@@ -167,9 +167,10 @@ pub(super) fn resolve_repository(
             RepositoryKind::ClusterRepository => NodeKind::ClusterRepository,
         };
         let presence = match listed.presence(r, owner_ns) {
-            RefPresence::Listed => NodePresence::Present,
             RefPresence::Missing => NodePresence::Missing,
-            RefPresence::NotVisible => NodePresence::NotVisible,
+            // `Listed` and yet not a node: it exists, in a namespace this view
+            // leaves out.
+            RefPresence::Listed | RefPresence::NotVisible => NodePresence::NotVisible,
         };
         nodes.insert(id.clone(), unlisted_node(&id, kind, presence));
     }

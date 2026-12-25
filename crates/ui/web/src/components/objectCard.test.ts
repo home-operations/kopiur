@@ -36,6 +36,7 @@ const policy: PolicyRow = {
   name: "app-data",
   repositories: ["Repository/kopiur-dev/dev-repo"],
   missingRepositories: [],
+  notVisibleRepositories: [],
   health: "healthy",
   multiRepo: false,
   suspended: false,

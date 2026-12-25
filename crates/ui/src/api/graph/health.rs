@@ -92,8 +92,9 @@ pub fn snapshot_replication_health(r: &SnapshotReplication) -> Health {
 ///
 /// A policy publishes no health. It is suspended, or failed while an
 /// error-severity gate holds it or none of its repositories exist (it cannot
-/// back up anywhere), or degraded while only some of them exist, else healthy.
-/// A repository the caller may not see is not counted against it.
+/// back up anywhere), or degraded while only some of them exist. It is unknown
+/// while it names a repository the caller may not see: that one may not exist,
+/// and calling the policy healthy would hide it. Else healthy.
 pub fn policy_health(p: &SnapshotPolicy, listed: &ListedRepositories) -> Health {
     if p.spec.suspend {
         return Health::Suspended;
@@ -106,12 +107,17 @@ pub fn policy_health(p: &SnapshotPolicy, listed: &ListedRepositories) -> Health 
         return Health::Failed;
     }
     let missing = listed.missing_for(p).len();
-    if missing == 0 {
+    if missing > 0 {
+        return if missing == repository_refs(&p.spec).count() {
+            Health::Failed
+        } else {
+            Health::Degraded
+        };
+    }
+    if listed.not_visible_for(p).is_empty() {
         Health::Healthy
-    } else if missing == repository_refs(&p.spec).count() {
-        Health::Failed
     } else {
-        Health::Degraded
+        Health::Unknown
     }
 }
 

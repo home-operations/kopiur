@@ -55,6 +55,7 @@ const orphaned: PolicyDetail = {
     name: "orphaned",
     repositories: ["Repository/media/gone"],
     missingRepositories: [],
+    notVisibleRepositories: [],
     health: "healthy",
     multiRepo: false,
     suspended: false,

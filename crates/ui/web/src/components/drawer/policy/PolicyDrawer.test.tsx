@@ -28,6 +28,7 @@ const detail: PolicyDetail = {
     name: "nightly",
     repositories: ["Repository/media/nas", "ClusterRepository/shared"],
     missingRepositories: [],
+    notVisibleRepositories: [],
     health: "healthy",
     multiRepo: true,
     suspended: false,

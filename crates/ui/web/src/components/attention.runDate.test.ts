@@ -19,6 +19,7 @@ const policy: PolicyRow = {
   name: "photos",
   repositories: ["Repository/media/nas"],
   missingRepositories: [],
+  notVisibleRepositories: [],
   health: "healthy",
   multiRepo: false,
   suspended: false,

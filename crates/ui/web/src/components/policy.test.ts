@@ -10,6 +10,7 @@ function row(overrides: Partial<PolicyRow> = {}): PolicyRow {
     name: "nightly",
     repositories: ["Repository/media/nas"],
     missingRepositories: [],
+    notVisibleRepositories: [],
     health: "healthy",
     multiRepo: false,
     suspended: false,

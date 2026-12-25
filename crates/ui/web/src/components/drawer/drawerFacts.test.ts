@@ -37,6 +37,7 @@ describe("drawerFacts", () => {
         name: "app-data",
         repositories: ["Repository/kopiur-dev/dev-repo", "ClusterRepository/shared"],
         missingRepositories: [],
+        notVisibleRepositories: [],
         health: "healthy",
         multiRepo: true,
         suspended: false,

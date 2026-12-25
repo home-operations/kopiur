@@ -61,6 +61,13 @@ fn test_config() -> UiConfig {
 /// closed and 500s every request, which would mask the 400 under test — and
 /// whose anonymous identity resolves with no headers at all.
 fn wired_state() -> AppState {
+    // Points at nothing: these requests must fail at the extractor, long before
+    // anything would dial a cluster.
+    wired_state_at("http://127.0.0.1:1/")
+}
+
+/// [`wired_state`] talking to the API server at `url`.
+pub(super) fn wired_state_at(url: &str) -> AppState {
     let provider = Arc::new(kopiur_telemetry::MetricsProvider::new("kopiur-ui-test"));
     AppState {
         cfg: Arc::new(test_config()),
@@ -70,9 +77,7 @@ fn wired_state() -> AppState {
         )),
         auth: Arc::new(crate::auth::AuthState::new(
             anonymous_auth_config(),
-            // Points at nothing: these requests must fail at the extractor,
-            // long before anything would dial a cluster.
-            kube::Config::new("http://127.0.0.1:1/".parse().expect("a literal URL")),
+            kube::Config::new(url.parse().expect("a literal URL")),
             crate::config::CacheLimits {
                 size: 1,
                 ttl: std::time::Duration::from_secs(60),
@@ -85,7 +90,14 @@ fn wired_state() -> AppState {
 
 /// `GET uri` through the identity middleware and the read API.
 async fn get(uri: &str) -> (StatusCode, Option<String>, serde_json::Value) {
-    let state = wired_state();
+    get_from(wired_state(), uri).await
+}
+
+/// `GET uri` against `state`.
+pub(super) async fn get_from(
+    state: AppState,
+    uri: &str,
+) -> (StatusCode, Option<String>, serde_json::Value) {
     let app = router()
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),

@@ -21,9 +21,14 @@ pub struct PolicyRow {
     /// into them. A repository the caller may not see is never listed here.
     #[serde(default)]
     pub missing_repositories: Vec<String>,
+    /// Those of `repositories` the caller may not list, so whether they exist is
+    /// not known.
+    #[serde(default)]
+    pub not_visible_repositories: Vec<String>,
     /// Coarse health, as the overview counts it and the graph draws it: failed
     /// while a gate wedges it or none of its repositories exist, degraded while
-    /// only some of them exist. It does not judge the runs; `lastRunSucceeded`
+    /// only some of them exist, unknown while the caller may not see one of
+    /// them. It does not judge the runs; `lastRunSucceeded`
     /// does.
     pub health: Health,
     /// True when the policy fans out to more than one repository.

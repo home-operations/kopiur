@@ -178,6 +178,7 @@ async fn load(
     let listed = ListedRepositories::covering(
         &app.source,
         id,
+        &client,
         namespace,
         repositories.as_deref(),
         cluster_repositories.as_deref(),

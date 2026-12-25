@@ -194,3 +194,7 @@ mod tests;
 /// without the middleware would 500 on identity and never reach the query.
 #[cfg(test)]
 mod extractor_rejection_tests;
+
+/// Whole handlers against a stand-in API server.
+#[cfg(test)]
+mod handler_tests;

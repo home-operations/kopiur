@@ -320,8 +320,8 @@ from the object's phase. These are the ones to know about:
   they finish. An older failure stays in the restore list but no longer turns
   the overview red.
 - **A policy** has failed when none of its repositories exist, because it cannot
-  back up anywhere. When only some of them exist it is degraded. A repository you
-  are not allowed to see does not count against the policy.
+  back up anywhere. When only some of them exist it is degraded. When it names a
+  repository you are not allowed to see, its state is unknown.
 - **A schedule** has failed when its last runs failed, or when something stops it
   firing at all: a previous run it cannot read, or more backups per firing than
   the fan-out limit allows.

@@ -223,6 +223,7 @@ async fn handler(
     let listed = ListedRepositories::covering(
         src,
         &id,
+        &client,
         ns,
         repositories.as_deref().ok(),
         cluster_repositories.as_deref().ok(),

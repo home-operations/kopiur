@@ -72,16 +72,19 @@ impl ListedRepositories {
         }
     }
 
-    /// The index over what one request listed. `None` is a list that did not
-    /// answer, which covered nothing. `asked` is where the references in hand
-    /// point, so a caller restricted to some namespaces is judged on those.
+    /// The index over what one request listed, widened to where the references
+    /// in hand point (`asked`): each of those namespaces the list did not reach
+    /// is listed too, if the caller may. So a policy gets the same answer from a
+    /// `?namespace=` view, its own page and the whole fleet. `None` is a list
+    /// that did not answer, which covered nothing.
     ///
     /// # Errors
     ///
-    /// [`OpsError`] when an access review could not be made.
+    /// [`OpsError`] when an access review or a list failed, other than by refusal.
     pub async fn covering(
         source: &Source,
         id: &Identity,
+        client: &kube::Client,
         namespace: Option<&str>,
         repositories: Option<&[Arc<Repository>]>,
         cluster_repositories: Option<&[Arc<ClusterRepository>]>,
@@ -103,12 +106,40 @@ impl ListedRepositories {
             }
             None => nowhere(),
         };
-        Ok(Self::new(
+        let mut listed = Self::new(
             repositories.unwrap_or_default(),
             namespaced,
             cluster_repositories.unwrap_or_default(),
             cluster,
-        ))
+        );
+        listed.widen(source, id, client, asked).await?;
+        Ok(listed)
+    }
+
+    /// List the namespaces in `asked` that are not covered yet. One the caller
+    /// may not list stays uncovered.
+    async fn widen(
+        &mut self,
+        source: &Source,
+        id: &Identity,
+        client: &kube::Client,
+        asked: &BTreeSet<String>,
+    ) -> Result<(), OpsError> {
+        let Visibility::Namespaces(seen) = &mut self.namespaced else {
+            return Ok(());
+        };
+        for ns in asked {
+            if seen.contains(ns) {
+                continue;
+            }
+            let there = source.list::<Repository>(id, client, Some(ns)).await;
+            if let Some(there) = listed_or_refused(there)? {
+                let keys = there.iter().map(|r| AnyRepository::from(&**r).key());
+                self.keys.extend(keys);
+                seen.insert(ns.clone());
+            }
+        }
+        Ok(())
     }
 
     /// **Pure.** What is known about the repository `r` names. `owner_ns` is the
@@ -135,12 +166,19 @@ impl ListedRepositories {
     /// **Pure.** The repositories `policy` names that do not exist, as the row
     /// displays a repository. One the caller may not see is not among them.
     pub fn missing_for(&self, policy: &SnapshotPolicy) -> Vec<String> {
+        self.named_with(policy, RefPresence::Missing)
+    }
+
+    /// **Pure.** The repositories `policy` names that the caller may not see, so
+    /// whether they exist is not known.
+    pub fn not_visible_for(&self, policy: &SnapshotPolicy) -> Vec<String> {
+        self.named_with(policy, RefPresence::NotVisible)
+    }
+
+    fn named_with(&self, policy: &SnapshotPolicy, presence: RefPresence) -> Vec<String> {
         let owner_ns = policy.metadata.namespace.as_deref().unwrap_or_default();
         repository_refs(&policy.spec)
-            .filter(|r| match self.presence(r, owner_ns) {
-                RefPresence::Missing => true,
-                RefPresence::Listed | RefPresence::NotVisible => false,
-            })
+            .filter(|r| self.presence(r, owner_ns) == presence)
             .map(|r| repo_key(r, owner_ns))
             .collect()
     }
@@ -199,6 +237,7 @@ pub async fn load_for_policies(
     Ok(ListedRepositories::covering(
         source,
         id,
+        client,
         namespace,
         repositories.as_deref(),
         cluster.as_deref(),
