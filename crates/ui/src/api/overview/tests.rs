@@ -230,6 +230,44 @@ status:
     );
 }
 
+/// Doctor, the policy's own row and the overview's attention list all report a
+/// failed last run, so the policy's health must not say `Healthy` beside them.
+#[test]
+fn a_policy_whose_last_run_failed_is_failed_until_a_run_succeeds() {
+    let policy = |last_run: &str, suspend: bool| -> SnapshotPolicy {
+        from_yaml(&format!(
+            r#"
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotPolicy
+metadata: {{ name: nightly, namespace: media }}
+spec:
+  repository: {{ kind: Repository, name: nas }}
+  sources: [{{ pvc: {{ name: data }} }}]
+  suspend: {suspend}
+status:
+  conditions:
+    - type: LastRunSucceeded
+      status: "{last_run}"
+      reason: Run
+      message: the latest completed run
+      lastTransitionTime: "2026-10-08T00:00:00Z"
+"#
+        ))
+    };
+    let nas = everywhere(&["Repository/media/nas"]);
+    for (last_run, health) in [
+        ("False", Health::Failed),
+        ("True", Health::Healthy),
+        ("Unknown", Health::Healthy),
+    ] {
+        assert_eq!(policy_health(&policy(last_run, false), &nas), health);
+    }
+    assert_eq!(
+        policy_health(&policy("False", true), &nas),
+        Health::Suspended
+    );
+}
+
 #[test]
 fn policies_schedules_and_maintenance_bucket_on_their_facts() {
     let policy: SnapshotPolicy = from_yaml(

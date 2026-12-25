@@ -9,6 +9,7 @@ use kopiur_api::snapshot_policy::repository_refs;
 use kopiur_api::{
     Maintenance, RepositoryPhase, RepositoryReplication, SnapshotPolicy, SnapshotReplication,
 };
+use kopiur_ops::run_outcome::last_run_failure;
 use kopiur_ui_model::graph::{GateHit, GateSeverityView, GraphNode, Health, NodePresence};
 
 use crate::api::repository_refs::ListedRepositories;
@@ -91,8 +92,9 @@ pub fn snapshot_replication_health(r: &SnapshotReplication) -> Health {
 /// **Pure.** A policy's state, for its graph node, its row and the overview.
 ///
 /// A policy publishes no health. It is suspended, or failed while an
-/// error-severity gate holds it or none of its repositories exist (it cannot
-/// back up anywhere), or degraded while only some of them exist. It is unknown
+/// error-severity gate holds it, its latest completed run failed (whatever its
+/// readiness mode: that decides `Ready`, and doctor fails on it either way) or
+/// none of its repositories exist (it cannot back up anywhere), or degraded while only some of them exist. It is unknown
 /// while it names a repository the caller may not see: that one may not exist,
 /// and calling the policy healthy would hide it. Else healthy.
 pub fn policy_health(p: &SnapshotPolicy, listed: &ListedRepositories) -> Health {
@@ -103,7 +105,9 @@ pub fn policy_health(p: &SnapshotPolicy, listed: &ListedRepositories) -> Health 
         .status
         .as_ref()
         .map_or(&[][..], |s| s.conditions.as_slice());
-    if has_error_gate(&gate_hits(conditions, GateScope::covers_snapshot_policy)) {
+    if has_error_gate(&gate_hits(conditions, GateScope::covers_snapshot_policy))
+        || last_run_failure(conditions).is_some()
+    {
         return Health::Failed;
     }
     let missing = listed.missing_for(p).len();

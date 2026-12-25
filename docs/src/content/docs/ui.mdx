@@ -319,7 +319,7 @@ from the object's phase. These are the ones to know about:
 - **Restores** are counted while they are not finished, and for 24 hours after
   they finish. An older failure stays in the restore list but no longer turns
   the overview red.
-- **A policy** has failed when none of its repositories exist, because it cannot
+- **A policy** has failed when its latest completed run failed, or when none of its repositories exist, because it cannot
   back up anywhere. When only some of them exist it is degraded. When it names a
   repository you are not allowed to see, its state is unknown, and the overview
   counts it apart from the states because nothing says it is in trouble.
