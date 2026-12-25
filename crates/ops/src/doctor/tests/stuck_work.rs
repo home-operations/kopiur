@@ -34,22 +34,66 @@ fn a_restore_waiting_on_its_repository_is_aged_from_when_the_wait_began() {
     );
 }
 
-fn restore_at(phase: &str, age_minutes: i64, conditions: Vec<serde_json::Value>) -> Restore {
-    serde_json::from_value(serde_json::json!({
-        "apiVersion": kopiur_api::consts::API_VERSION,
-        "kind": "Restore",
-        "metadata": {
-            "name": "r1",
-            "namespace": "media",
-            "creationTimestamp": ago(age_minutes),
-        },
-        "spec": {
-            "source": { "snapshotRef": { "name": "nightly-1" } },
-            "target": { "pvcRef": { "name": "data" } }
-        },
-        "status": { "phase": phase, "conditions": conditions },
-    }))
-    .expect("restore fixture")
+/// 90 days: how old a populator `Restore` kept in Git usually is.
+const OLD: i64 = 90 * 24 * 60;
+
+fn awaiting_claim(status: &str, since_minutes: i64) -> serde_json::Value {
+    let mut c = condition(
+        kopiur_api::consts::AWAITING_CLAIM_CONDITION,
+        status,
+        "ClaimState",
+        "claims",
+    );
+    c["lastTransitionTime"] = ago(since_minutes).into();
+    c
+}
+
+/// #915: an unclaimed populator is parked on purpose, for as long as it takes.
+/// Only a real block, or a phase this plugin cannot read, is worth reporting.
+#[test]
+fn an_unclaimed_populator_restore_is_never_overdue() {
+    let unclaimed = |phase: &str, extra: Vec<serde_json::Value>| {
+        let mut conditions = vec![awaiting_claim("True", OLD)];
+        conditions.extend(extra);
+        restore_stuck(&restore_at(phase, OLD, conditions), now(), hour())
+    };
+    assert_eq!(unclaimed("Pending", vec![]), None);
+    assert!(matches!(
+        unclaimed("Pending", vec![mover_blocked_condition()]),
+        Some(StuckKind::Blocked { .. })
+    ));
+    assert!(matches!(
+        unclaimed("Quiescing", vec![]),
+        Some(StuckKind::UnknownPhase { .. })
+    ));
+}
+
+/// #915: a claimed populator's clock starts at the claim, not at creation.
+#[test]
+fn a_claimed_populator_restore_is_aged_from_the_claim() {
+    let claimed = |since| restore_at("Restoring", OLD, vec![awaiting_claim("False", since)]);
+    assert_eq!(restore_stuck(&claimed(5), now(), hour()), None);
+    assert_eq!(
+        restore_stuck(&claimed(120), now(), hour()),
+        Some(StuckKind::Overdue)
+    );
+}
+
+/// #915: a suspended repository is a deliberate pause; what it holds is not stuck.
+#[test]
+fn work_held_by_a_suspended_repository_is_not_overdue() {
+    let held = || {
+        vec![condition(
+            "Ready",
+            "False",
+            kopiur_api::consts::REPOSITORY_SUSPENDED_REASON,
+            "held",
+        )]
+    };
+    let snapshot = snap_at("Pending", OLD, held());
+    assert_eq!(snapshot_stuck(&snapshot, now(), hour()), None);
+    let restore = restore_at("Pending", OLD, held());
+    assert_eq!(restore_stuck(&restore, now(), hour()), None);
 }
 
 fn schedule_with(conditions: Vec<serde_json::Value>) -> SnapshotSchedule {

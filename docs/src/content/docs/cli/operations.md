@@ -125,6 +125,15 @@ A newer operator can park an object with a condition reason this plugin doesn't 
 
 `--stuck-threshold`, default `1h`, governs only the **age**-based verdict, meaning an in-flight Snapshot or Restore that is not blocked but is slow. A Snapshot being deleted is measured from its `deletionTimestamp` rather than its creation, so a routine retention prune of month-old snapshots is never reported as stuck. Only a finalizer that is genuinely wedged is.
 
+Some work is waiting on purpose, or has only just started waiting, so its age alone says nothing:
+
+- **A populator Restore that no PVC has claimed yet** (`AwaitingClaim=True`) is never reported for its age. You can keep one in Git for months.
+- **A claimed populator Restore** is measured from when a PVC first claimed it.
+- **A Snapshot or Restore held by a suspended repository** (reason `RepositorySuspended`) is never reported for its age. It continues when you unsuspend the repository.
+- **A Restore waiting for a repository that is not `Ready`** is measured from when that wait began, as closely as its status records it.
+
+A block that needs you, such as `MoverPermitted=False`, is still reported on all of these.
+
 :::tip[Failed work is a separate check]
 
 `no recent failed snapshots/restores` fails on a `Failed` Snapshot or Restore whose failure is inside `--failure-lookback`, default `24h`, and only **warns** for older ones. `failedJobsHistoryLimit` keeps failed objects around by design, so without that window one bad night last month would leave doctor permanently red.

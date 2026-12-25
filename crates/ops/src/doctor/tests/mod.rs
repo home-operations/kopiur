@@ -146,6 +146,25 @@ fn snap_at(phase: &str, age_minutes: i64, conditions: Vec<serde_json::Value>) ->
     )
 }
 
+/// A Restore created `age_minutes` ago, at `phase`, with `conditions`.
+fn restore_at(phase: &str, age_minutes: i64, conditions: Vec<serde_json::Value>) -> Restore {
+    serde_json::from_value(serde_json::json!({
+        "apiVersion": kopiur_api::consts::API_VERSION,
+        "kind": "Restore",
+        "metadata": {
+            "name": "r1",
+            "namespace": "media",
+            "creationTimestamp": ago(age_minutes),
+        },
+        "spec": {
+            "source": { "snapshotRef": { "name": "nightly-1" } },
+            "target": { "pvcRef": { "name": "data" } }
+        },
+        "status": { "phase": phase, "conditions": conditions },
+    }))
+    .expect("restore fixture")
+}
+
 // --- SnapshotReplications check ------------------------------------------
 
 fn named_repo(name: &str, namespace: &str, phase: &str, ready_message: &str) -> RepoSummary {
@@ -329,4 +348,5 @@ mod recent_failures;
 mod replications;
 mod run_outcomes;
 mod stuck_work;
+mod waiting;
 mod work_kinds;

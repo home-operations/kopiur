@@ -10,8 +10,8 @@ use kopiur_api::{
 };
 
 use super::{
-    FindingKind, FindingTarget, GateHit, ObjectFinding, Outcome, UPGRADE_PLUGIN_FIX, Work,
-    describe_gate, describe_unregistered_gate, first_gate, object_label,
+    FindingKind, FindingTarget, GateHit, ObjectFinding, Outcome, UPGRADE_PLUGIN_FIX, WaitingOn,
+    Work, describe_gate, describe_unregistered_gate, first_gate, object_label,
 };
 use crate::conditions::transition_time;
 
@@ -158,6 +158,7 @@ impl StuckKind {
 /// about the object), then a registered gate (age-independent), then the age
 /// threshold, then an unregistered gate. Putting the unregistered gate LAST
 /// keeps it from downgrading an object that is also overdue from Fail to Warn.
+/// `age` is `None` for work that is never overdue ([`WaitingOn::age`]).
 pub(super) fn classify_stuck(
     phase: &PhaseView<'_>,
     conditions: &[Condition],
@@ -197,26 +198,6 @@ pub(super) fn classify_stuck(
     }
 }
 
-/// How long an in-flight object has been waiting.
-///
-/// A `deletionTimestamp`, when present, is the anchor — NOT `creationTimestamp`.
-/// A `Deleting` Snapshot is a finalizer reclaiming a kopia snapshot, and the
-/// snapshots being reclaimed are the OLD ones: measuring a routine retention
-/// prune of a 90-day-old Snapshot from its creation reports every prune wave as
-/// stuck the instant it starts. Measured from the deletion request, only a
-/// genuinely wedged finalizer trips the threshold.
-pub(super) fn stuck_age(
-    meta: &kube::core::ObjectMeta,
-    now: DateTime<Utc>,
-) -> Option<chrono::Duration> {
-    let t = meta
-        .deletion_timestamp
-        .as_ref()
-        .or(meta.creation_timestamp.as_ref())?;
-    let anchor = DateTime::from_timestamp(t.0.as_second(), 0)?;
-    Some(now - anchor)
-}
-
 pub(super) fn conditions_of(conditions: Option<&Vec<Condition>>) -> &[Condition] {
     conditions.map(Vec::as_slice).unwrap_or_default()
 }
@@ -237,7 +218,7 @@ pub(super) fn snapshot_stuck(
         &view,
         conditions_of(s.status.as_ref().map(|st| &st.conditions)),
         GateScope::covers_snapshot,
-        stuck_age(&s.metadata, now),
+        WaitingOn::of_snapshot(s).age(now),
         threshold,
     )
 }
@@ -254,40 +235,13 @@ pub(super) fn restore_stuck(
         terminal: phase.is_some_and(RestorePhase::is_terminal),
         unknown: phase.is_some_and(RestorePhase::is_unknown),
     };
-    let conditions = conditions_of(r.status.as_ref().map(|st| &st.conditions));
     classify_stuck(
         &view,
-        conditions,
+        conditions_of(r.status.as_ref().map(|st| &st.conditions)),
         GateScope::covers_restore,
-        repository_wait_age(conditions, now).or_else(|| stuck_age(&r.metadata, now)),
+        WaitingOn::of_restore(r).age(now),
         threshold,
     )
-}
-
-/// How long a `Restore` has been waiting ON ITS REPOSITORY, when that is what
-/// it is doing: held behind a repository that is not `Ready`, or waiting to
-/// run again after its mover could not reach one. `None` otherwise. Pure.
-///
-/// Measured from when its `Ready` condition last changed, not from creation.
-/// A populator `Restore` lives as long as the PVCs that name it, so by the time
-/// an outage catches one it is usually months old; measured from creation it
-/// would be reported as stuck "for longer than the threshold" the moment the
-/// outage began, with advice about an unschedulable mover pod. A restore that
-/// has been waiting on its repository for longer than the threshold is still
-/// reported.
-pub(super) fn repository_wait_age(
-    conditions: &[Condition],
-    now: DateTime<Utc>,
-) -> Option<chrono::Duration> {
-    let ready = conditions
-        .iter()
-        .find(|c| c.type_ == kopiur_api::consts::READY_CONDITION)?;
-    let waiting = ready.reason == kopiur_api::consts::REPOSITORY_NOT_READY_REASON
-        || ready.reason == kopiur_api::consts::AWAITING_REPOSITORY_RETRY_REASON;
-    if !waiting {
-        return None;
-    }
-    Some(now - transition_time(ready)?)
 }
 
 /// `classify_stuck` for a `SnapshotSchedule` — gates only. Pure.

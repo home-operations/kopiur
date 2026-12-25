@@ -35,6 +35,7 @@ mod report;
 mod repos;
 mod run_outcomes;
 mod stuck;
+mod waiting;
 mod warnings;
 mod work;
 
@@ -50,6 +51,7 @@ pub use report::*;
 pub use repos::*;
 pub use run_outcomes::*;
 pub use stuck::*;
+use waiting::*;
 use warnings::*;
 pub use work::*;
 
