@@ -2,7 +2,7 @@ import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import type { DirEntryView, DirListing, SessionInfo } from "../../api/types";
-import { bodyRows, nth, renderWithRouter } from "../../test-utils";
+import { bodyRows, nth, renderWithClient } from "../../test-utils";
 import { DirTable } from "./DirTable";
 
 const MIB = 1024 * 1024;
@@ -39,7 +39,8 @@ function listing(over: Partial<DirListing> = {}): DirListing {
 }
 
 function mount(over: Partial<DirListing> = {}, scope?: string) {
-  renderWithRouter(
+  // A query client rides along: a download re-checks the session first.
+  renderWithClient(
     <DirTable namespace="media" name="nightly-1" listing={listing(over)} scope={scope} />,
   );
   const path = over.path ?? "var";

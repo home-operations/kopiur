@@ -153,6 +153,8 @@ export function mockBrowse(routes: {
   tree?: (url: URL) => Response;
   detail?: () => Response;
   list?: (url: URL) => Response;
+  /** `…/file`, asked only to learn why a download did not start. */
+  file?: (url: URL) => Response;
   me?: Me;
 }): void {
   fetchMock.resetMocks();
@@ -175,6 +177,9 @@ export function mockBrowse(routes: {
       return Promise.resolve(
         routes.list === undefined ? jsonResponse(page([row()])) : routes.list(url),
       );
+    }
+    if (url.pathname === FILE_PATH && routes.file !== undefined) {
+      return Promise.resolve(routes.file(url));
     }
     if (url.pathname === TREE_PATH) {
       return Promise.resolve(
