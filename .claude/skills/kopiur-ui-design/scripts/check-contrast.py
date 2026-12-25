@@ -12,9 +12,8 @@ import re
 import sys
 
 TOKENS = pathlib.Path(__file__).resolve().parent.parent / "references" / "tokens.md"
-KINDS = ["repository", "cluster-repository", "maintenance", "snapshot-policy", "snapshot-schedule",
-         "snapshot", "restore", "repository-replication", "snapshot-replication"]
-STATES = ["healthy", "failed", "degraded", "pending", "unknown"]
+SURFACES = ["bg-canvas", "bg-surface", "bg-inset"]
+TINTED = ["failed", "degraded"]
 
 
 def load():
@@ -38,24 +37,22 @@ def ratio(a, b):
 
 def pairs():
     text, ui = 4.5, 3.0
-    yield "fg on canvas", "fg", "bg-canvas", text
-    yield "fg on surface", "fg", "bg-surface", text
-    yield "fg-muted on canvas", "fg-muted", "bg-canvas", text
-    yield "fg-muted on surface", "fg-muted", "bg-surface", text
-    yield "fg-muted on inset", "fg-muted", "bg-inset", text
-    yield "accent-ink on canvas", "accent-ink", "bg-canvas", text
-    yield "accent-ink on surface", "accent-ink", "bg-surface", text
+    for s in SURFACES:
+        yield f"fg on {s}", "fg", s, text
+        yield f"fg-muted on {s} (labels, quiet states, kind glyphs)", "fg-muted", s, text
+        yield f"accent on {s} (focus ring, selected tab)", "accent", s, ui
+        yield f"healthy icon on {s}", "health-healthy-fg", s, ui
+        for state in TINTED:
+            yield f"{state} fg as loud text on {s}", f"health-{state}-fg", s, text
     yield "on-accent on accent (primary button)", "fg-on-accent", "accent", text
-    yield "accent-ink on accent-soft (soft button, current nav)", "accent-ink", "accent-soft", text
-    yield "accent focus ring on surface", "accent", "bg-surface", ui
-    for s in STATES:
-        yield f"{s} pill", f"health-{s}-fg", f"health-{s}-bg", text
-    yield "failed fg as loud text on surface", "health-failed-fg", "bg-surface", text
-    yield "degraded fg on degraded bg (not-permitted callout)", "health-degraded-fg", "health-degraded-bg", text
-    for k in KINDS:
-        yield f"{k}: small-caps name on surface", f"kind-{k}", "bg-surface", text
-        yield f"{k}: glyph on chip", f"kind-{k}", f"kind-{k}-bg", ui
-        yield f"{k}: stripe on canvas", f"kind-{k}", "bg-canvas", ui
+    yield "accent-ink on accent-soft (chosen option, subject row)", "accent-ink", "accent-soft", text
+    yield "fg on accent-soft", "fg", "accent-soft", text
+    yield "fg on selection (selected text)", "fg", "selection", text
+    for state in TINTED:
+        yield f"{state} badge", f"health-{state}-fg", f"health-{state}-bg", text
+        yield f"fg on {state} bg (problem banner)", "fg", f"health-{state}-bg", text
+        yield f"fg-muted on {state} bg (problem banner's why)", "fg-muted", f"health-{state}-bg", text
+    yield "on-accent on failed fg (destructive confirm button)", "fg-on-accent", "health-failed-fg", text
 
 
 def main():
