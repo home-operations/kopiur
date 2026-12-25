@@ -36,6 +36,9 @@ describe("drawerFacts", () => {
         namespace: "kopiur-dev",
         name: "app-data",
         repositories: ["Repository/kopiur-dev/dev-repo", "ClusterRepository/shared"],
+        missingRepositories: [],
+        notVisibleRepositories: [],
+        health: "healthy",
         multiRepo: true,
         suspended: false,
       },
@@ -53,6 +56,7 @@ describe("drawerFacts", () => {
       cron: "H 2 * * *",
       timezone: "Europe/Paris",
       suspended: false,
+      gates: [],
       consecutiveFailures: 0,
     };
     const named: CardRow = {
@@ -201,6 +205,7 @@ describe("drawerFacts", () => {
       name: "nightly",
       cron: "0 2 * * *",
       suspended: false,
+      gates: [],
       consecutiveFailures: 0,
     };
     const card = (over: object): CardRow => ({

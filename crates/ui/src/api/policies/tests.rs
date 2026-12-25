@@ -1,5 +1,12 @@
 use super::*;
+use crate::api::repository_refs::tests::{everywhere, listed, only};
 use kopiur_api::testutil::from_yaml;
+use kopiur_ui_model::graph::Health;
+
+/// Every repository the fixtures name exists.
+fn all_listed() -> ListedRepositories {
+    everywhere(&["Repository/media/nas", "ClusterRepository/shared"])
+}
 
 fn multi_repo() -> SnapshotPolicy {
     from_yaml(
@@ -30,7 +37,7 @@ status:
 
 #[test]
 fn a_policy_row_names_every_repository_it_writes_into() {
-    let row = view_row_of(&multi_repo());
+    let row = view_row_of(&multi_repo(), &all_listed());
     assert_eq!(row.namespace, "media");
     assert_eq!(row.name, "nightly");
     assert_eq!(
@@ -58,7 +65,7 @@ spec:
   sources: [{ pvc: { name: data } }]
 "#,
     );
-    let row = view_row_of(&single);
+    let row = view_row_of(&single, &all_listed());
     assert!(!row.multi_repo);
     assert_eq!(row.repositories, vec!["Repository/media/nas"]);
 }
@@ -203,7 +210,7 @@ status:
         })
         .collect();
 
-    let detail = view_detail(&policy, &schedules, &snapshots);
+    let detail = view_detail(&policy, &all_listed(), &schedules, &snapshots);
     let schedule_names: Vec<&str> = detail.schedules.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(
         schedule_names,
@@ -337,7 +344,7 @@ status:
         run("with-ref", &label, Some(&long)),
         run("other-policy", "nightly", Some("nightly")),
     ];
-    let detail = view_detail(&policy, &[], &snapshots);
+    let detail = view_detail(&policy, &all_listed(), &[], &snapshots);
     let mut names: Vec<&str> = detail
         .recent_snapshots
         .iter()
@@ -358,4 +365,26 @@ status:
     };
     assert_eq!(policy_of_row("label-only"), None);
     assert_eq!(policy_of_row("with-ref"), Some(long.clone()));
+}
+
+/// A policy cannot back up into a repository that does not exist, so its row
+/// must not read as healthy. One the caller may not see is no evidence.
+#[test]
+fn a_policy_row_names_its_missing_repositories_and_is_not_healthy() {
+    let none = view_row_of(&multi_repo(), &everywhere(&[]));
+    assert_eq!(
+        none.missing_repositories,
+        ["Repository/media/nas", "ClusterRepository/shared"]
+    );
+    assert_eq!(none.health, Health::Failed);
+
+    let some = view_row_of(&multi_repo(), &everywhere(&["Repository/media/nas"]));
+    assert_eq!(some.missing_repositories, ["ClusterRepository/shared"]);
+    assert_eq!(some.health, Health::Degraded, "it still backs up to one");
+
+    let unseen = listed(&["Repository/media/nas"], only("media"), only("media"));
+    let row = view_row_of(&multi_repo(), &unseen);
+    assert!(row.missing_repositories.is_empty());
+    assert_eq!(row.not_visible_repositories, ["ClusterRepository/shared"]);
+    assert_eq!(row.health, Health::Unknown, "neither failed nor healthy");
 }

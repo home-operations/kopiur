@@ -307,6 +307,33 @@ still works.
 
 :::
 
+## What the overview counts as healthy
+
+The overview counts the objects of each kind by state. Most states come straight
+from the object's phase. These are the ones to know about:
+
+- **Snapshots** started in the last 24 hours are counted. A `Discovered`
+  snapshot, one Kopiur found in the repository instead of making it, is healthy.
+  Only a snapshot with no phase yet, or with a phase this console is too old to
+  read, is unknown.
+- **Restores** are counted while they are not finished, and for 24 hours after
+  they finish. An older failure stays in the restore list but no longer turns
+  the overview red.
+- **A policy** has failed when none of its repositories exist, because it cannot
+  back up anywhere. When only some of them exist it is degraded. When it names a
+  repository you are not allowed to see, its state is unknown, and the overview
+  counts it apart from the states because nothing says it is in trouble.
+- **A schedule** has failed when its last runs failed, or when something stops it
+  firing at all: a previous run it cannot read, or more backups per firing than
+  the fan-out limit allows.
+- **A replication** is suspended when its `spec.suspend` is `true`, whatever its
+  phase says.
+
+On the topology page, a repository marked `(missing)` does not exist: whatever
+refers to it cannot work. One marked `(not visible)` is only outside the view,
+because it is in a namespace the switcher left out or is a kind you may not list.
+It may be perfectly fine.
+
 ## Doctor in the console
 
 The Doctor page runs the same eleven checks as
@@ -332,6 +359,10 @@ controller recorded the password Secret it connected with. The note reads
 The row is **Not permitted** when a repository is not `Ready`, or when a
 `ClusterRepository` references its backend-auth Secret in a different namespace
 from its password Secret. The note then names the Secret that was not checked.
+
+`recent-warnings` quotes Kubernetes Events. The console masks anything in that
+text that looks like a credential, as it does in the event list, so some words
+can read `***`. The command line shows the text as it is.
 
 :::caution[Do not grant Secret read to make the row green]
 

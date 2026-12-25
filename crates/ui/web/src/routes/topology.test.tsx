@@ -169,6 +169,7 @@ describe("Topology", () => {
           name: "edge",
           label: "media/edge",
           health: "quiescent" as RepositoryGraph["nodes"][number]["health"],
+          presence: "present",
           missing: false,
           allowsAllNamespaces: false,
           gates: [],

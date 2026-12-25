@@ -753,6 +753,21 @@ spec:
   policy:
     waitTimeout: 1m
 ---
+# A populator that no PVC names in `dataSourceRef`: it stays Pending with
+# AwaitingClaim=True for as long as the stack is up. That is healthy, so doctor
+# and the overview must never list it as stuck, however old it gets (#915).
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Restore
+metadata:
+  name: app-data-unclaimed
+  namespace: kopiur-dev
+spec:
+  source:
+    fromPolicy:
+      name: app-data
+  target:
+    populator: {}
+---
 # Suspended: a policy, and a schedule that would fire it.
 apiVersion: kopiur.home-operations.com/v1alpha1
 kind: SnapshotPolicy

@@ -66,7 +66,8 @@ the console renders on screen, across three namespaces (`kopiur-dev`, `media`,
   admit everyone, a listed set of namespaces, and namespaces by label;
 - an hourly schedule, a schedule firing policies by label selector, a fan-out
   policy writing into a `Repository` and a `ClusterRepository`, succeeded and
-  pinned snapshots, and a completed restore;
+  pinned snapshots, a completed restore, and a populator restore waiting for a
+  PVC to claim it (healthy: it must not show up as stuck);
 - a `RepositoryReplication` to a bare S3 backend, a `SnapshotReplication`, and a
   repository seeded from another;
 - things that are meant to be wrong: a policy naming a repository that does not

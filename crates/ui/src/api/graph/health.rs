@@ -4,10 +4,18 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use kopiur_api::common::RepositoryKind;
-use kopiur_api::{Maintenance, RepositoryPhase};
-use kopiur_ui_model::graph::{GateHit, GateSeverityView, GraphNode, Health};
+use kopiur_api::gates::GateScope;
+use kopiur_api::snapshot_policy::repository_refs;
+use kopiur_api::{
+    Maintenance, RepositoryPhase, RepositoryReplication, SnapshotPolicy, SnapshotReplication,
+};
+use kopiur_ui_model::graph::{GateHit, GateSeverityView, GraphNode, Health, NodePresence};
 
-use crate::api::covering_maintenances;
+use crate::api::repository_refs::ListedRepositories;
+use crate::api::{
+    covering_maintenances, gate_hits, repository_replication_phase_view,
+    snapshot_replication_phase_view,
+};
 
 /// **Pure.** The colour of a repository node.
 ///
@@ -25,7 +33,7 @@ pub fn repository_health(
     if suspended {
         return Health::Suspended;
     }
-    if gates.iter().any(|g| g.severity == GateSeverityView::Error) {
+    if has_error_gate(gates) {
         return Health::Failed;
     }
     match phase {
@@ -65,6 +73,62 @@ pub(super) fn replication_edge_health(
     }
 }
 
+/// **Pure.** A `RepositoryReplication`'s state. The graph's edge, the overview's
+/// tally and nothing else: `spec.suspend` decides "suspended", as the lists show.
+pub fn repository_replication_health(r: &RepositoryReplication) -> Health {
+    let phase = r.status.as_ref().and_then(|s| s.phase.as_ref());
+    let phase = phase.map(repository_replication_phase_view);
+    replication_edge_health(phase.as_ref(), r.spec.suspend)
+}
+
+/// **Pure.** A `SnapshotReplication`'s state, by the same rule.
+pub fn snapshot_replication_health(r: &SnapshotReplication) -> Health {
+    let phase = r.status.as_ref().and_then(|s| s.phase.as_ref());
+    let phase = phase.map(snapshot_replication_phase_view);
+    replication_edge_health(phase.as_ref(), r.spec.suspend)
+}
+
+/// **Pure.** A policy's state, for its graph node, its row and the overview.
+///
+/// A policy publishes no health. It is suspended, or failed while an
+/// error-severity gate holds it or none of its repositories exist (it cannot
+/// back up anywhere), or degraded while only some of them exist. It is unknown
+/// while it names a repository the caller may not see: that one may not exist,
+/// and calling the policy healthy would hide it. Else healthy.
+pub fn policy_health(p: &SnapshotPolicy, listed: &ListedRepositories) -> Health {
+    if p.spec.suspend {
+        return Health::Suspended;
+    }
+    let conditions = p
+        .status
+        .as_ref()
+        .map_or(&[][..], |s| s.conditions.as_slice());
+    if has_error_gate(&gate_hits(conditions, GateScope::covers_snapshot_policy)) {
+        return Health::Failed;
+    }
+    let missing = listed.missing_for(p).len();
+    if missing > 0 {
+        return if missing == repository_refs(&p.spec).count() {
+            Health::Failed
+        } else {
+            Health::Degraded
+        };
+    }
+    if listed.not_visible_for(p).is_empty() {
+        Health::Healthy
+    } else {
+        Health::Unknown
+    }
+}
+
+/// **Pure.** Whether any of these gates means wedged work, not a choice.
+pub fn has_error_gate(gates: &[GateHit]) -> bool {
+    gates.iter().any(|g| match g.severity {
+        GateSeverityView::Error => true,
+        GateSeverityView::Warning => false,
+    })
+}
+
 /// Whether a `Maintenance` covering this repository is failing a run track.
 ///
 /// A repository whose compaction has been failing is working but wrong, which is
@@ -98,15 +162,20 @@ pub(super) fn with_maintenance(health: Health, failing: bool) -> Health {
     }
 }
 
-/// An edge into a ghost node is failed, whatever it would otherwise have been:
-/// the relationship cannot work if one end is not there.
+/// An edge into a missing node is failed, whatever it would otherwise have
+/// been: the relationship cannot work if one end is not there. Into a node this
+/// view cannot see it is unknown.
 pub(super) fn edge_health_for(
     nodes: &BTreeMap<String, GraphNode>,
     endpoint: &str,
     otherwise: Health,
 ) -> Health {
     match nodes.get(endpoint) {
-        Some(node) if node.missing => Health::Failed,
-        Some(_) | None => otherwise,
+        Some(node) => match node.presence {
+            NodePresence::Present => otherwise,
+            NodePresence::Missing => Health::Failed,
+            NodePresence::NotVisible => Health::Unknown,
+        },
+        None => otherwise,
     }
 }

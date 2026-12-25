@@ -17,39 +17,94 @@ fn a_restore_waiting_on_its_repository_is_aged_from_when_the_wait_began() {
     };
     for reason in ["RepositoryNotReady", "AwaitingRepositoryRetry"] {
         assert_eq!(
-            restore_stuck(&waiting(reason, 5), now(), hour()),
+            restore_stuck(&waiting(reason, 5), None, now(), hour()),
             None,
             "{reason}: five minutes into an outage is not stuck"
         );
         assert_eq!(
-            restore_stuck(&waiting(reason, 120), now(), hour()),
+            restore_stuck(&waiting(reason, 120), None, now(), hour()),
             Some(StuckKind::Overdue),
             "{reason}: two hours of waiting is worth reporting"
         );
     }
     // Any other Pending restore is aged from creation, as before.
     assert_eq!(
-        restore_stuck(&waiting("WaitingForSnapshot", 5), now(), hour()),
+        restore_stuck(&waiting("WaitingForSnapshot", 5), None, now(), hour()),
         Some(StuckKind::Overdue)
     );
 }
 
-fn restore_at(phase: &str, age_minutes: i64, conditions: Vec<serde_json::Value>) -> Restore {
-    serde_json::from_value(serde_json::json!({
-        "apiVersion": kopiur_api::consts::API_VERSION,
-        "kind": "Restore",
-        "metadata": {
-            "name": "r1",
-            "namespace": "media",
-            "creationTimestamp": ago(age_minutes),
-        },
-        "spec": {
-            "source": { "snapshotRef": { "name": "nightly-1" } },
-            "target": { "pvcRef": { "name": "data" } }
-        },
-        "status": { "phase": phase, "conditions": conditions },
-    }))
-    .expect("restore fixture")
+/// 90 days: how old a populator `Restore` kept in Git usually is.
+const OLD: i64 = 90 * 24 * 60;
+
+fn awaiting_claim(status: &str, since_minutes: i64) -> serde_json::Value {
+    let mut c = condition(
+        kopiur_api::consts::AWAITING_CLAIM_CONDITION,
+        status,
+        "ClaimState",
+        "claims",
+    );
+    c["lastTransitionTime"] = ago(since_minutes).into();
+    c
+}
+
+/// #915: an unclaimed populator is parked on purpose, for as long as it takes.
+/// Only a real block, or a phase this plugin cannot read, is worth reporting.
+#[test]
+fn an_unclaimed_populator_restore_is_never_overdue() {
+    let unclaimed = |phase: &str, extra: Vec<serde_json::Value>| {
+        let mut conditions = vec![awaiting_claim("True", OLD)];
+        conditions.extend(extra);
+        restore_stuck(&restore_at(phase, OLD, conditions), None, now(), hour())
+    };
+    assert_eq!(unclaimed("Pending", vec![]), None);
+    assert!(matches!(
+        unclaimed("Pending", vec![mover_blocked_condition()]),
+        Some(StuckKind::Blocked { .. })
+    ));
+    assert!(matches!(
+        unclaimed("Quiescing", vec![]),
+        Some(StuckKind::UnknownPhase { .. })
+    ));
+}
+
+/// #915: a claimed populator's clock starts at the claim, not at creation.
+#[test]
+fn a_claimed_populator_restore_is_aged_from_the_claim() {
+    let claimed = |since| restore_at("Restoring", OLD, vec![awaiting_claim("False", since)]);
+    assert_eq!(restore_stuck(&claimed(5), None, now(), hour()), None);
+    assert_eq!(
+        restore_stuck(&claimed(120), None, now(), hour()),
+        Some(StuckKind::Overdue)
+    );
+}
+
+/// #915: a suspended repository is a deliberate pause; what it holds is not
+/// stuck. When a recorded suspension is believed is `held_work`'s subject.
+#[test]
+fn work_held_by_a_suspended_repository_is_not_overdue() {
+    let held = || {
+        vec![condition(
+            "Ready",
+            "False",
+            kopiur_api::consts::REPOSITORY_SUSPENDED_REASON,
+            "held",
+        )]
+    };
+    let suspended = RepositoryNow {
+        suspended: true,
+        not_ready_since: None,
+    };
+    let snapshot = snap_at("Pending", OLD, held());
+    assert_eq!(
+        snapshot_stuck(&snapshot, Some(&suspended), now(), hour()),
+        None
+    );
+    let restore = restore_at("Pending", OLD, held());
+    assert_eq!(
+        restore_stuck(&restore, Some(&suspended), now(), hour()),
+        None
+    );
 }
 
 fn schedule_with(conditions: Vec<serde_json::Value>) -> SnapshotSchedule {
@@ -202,7 +257,7 @@ fn terminal_phases_are_never_stuck() {
     for phase in SnapshotPhase::ALL.iter().filter(|p| p.is_terminal()) {
         let s = snap_at(phase.label(), 60 * 24 * 30, vec![mover_blocked_condition()]);
         assert_eq!(
-            snapshot_stuck(&s, now(), hour()),
+            snapshot_stuck(&s, None, now(), hour()),
             None,
             "terminal SnapshotPhase::{phase:?} must never be stuck"
         );
@@ -210,7 +265,7 @@ fn terminal_phases_are_never_stuck() {
     for phase in RestorePhase::ALL.iter().filter(|p| p.is_terminal()) {
         let r = restore_at(phase.label(), 60 * 24 * 30, vec![mover_blocked_condition()]);
         assert_eq!(
-            restore_stuck(&r, now(), hour()),
+            restore_stuck(&r, None, now(), hour()),
             None,
             "terminal RestorePhase::{phase:?} must never be stuck"
         );
@@ -220,7 +275,7 @@ fn terminal_phases_are_never_stuck() {
     for phase in SnapshotPhase::ALL.iter().filter(|p| !p.is_terminal()) {
         let s = snap_at(phase.label(), 180, vec![]);
         assert_eq!(
-            snapshot_stuck(&s, now(), hour()),
+            snapshot_stuck(&s, None, now(), hour()),
             Some(StuckKind::Overdue),
             "in-flight SnapshotPhase::{phase:?} past the threshold must be Overdue"
         );
@@ -294,7 +349,7 @@ fn unrelated_false_conditions_do_not_block() {
             ),
         ],
     );
-    assert_eq!(snapshot_stuck(&s, now(), hour()), None);
+    assert_eq!(snapshot_stuck(&s, None, now(), hour()), None);
 }
 
 #[test]
@@ -367,7 +422,10 @@ fn an_unregistered_gate_never_downgrades_an_overdue_object() {
             "refused for a reason from the future",
         )],
     );
-    assert_eq!(snapshot_stuck(&s, now(), hour()), Some(StuckKind::Overdue));
+    assert_eq!(
+        snapshot_stuck(&s, None, now(), hour()),
+        Some(StuckKind::Overdue)
+    );
 }
 
 #[test]
@@ -375,17 +433,13 @@ fn a_blocked_schedule_fails_and_names_the_blocking_snapshot() {
     // #359 one kind removed: under `concurrencyPolicy: Forbid` no further
     // backups run, while every object involved looks healthy.
     let w = Work {
-        snapshots: vec![],
-        restores: vec![],
-        maintenances: vec![],
-        degraded: vec![],
-        policies: vec![],
         schedules: vec![schedule_with(vec![condition(
             kopiur_api::consts::SCHEDULE_RUNNABLE_CONDITION,
             "False",
             kopiur_api::consts::BLOCKED_ON_UNREADABLE_RUN_REASON,
             "Snapshot `nightly-7` holds this schedule's concurrency gate at phase `Quiescing`",
         )])],
+        ..Work::default()
     };
     let (what, ..) = fail_parts(&check_stuck(
         &w,
@@ -425,7 +479,7 @@ fn a_fail_severity_gate_outranks_a_warn_one_whatever_the_condition_order() {
         vec![mover_blocked_condition(), readonly],
     ] {
         let s = snap_at("Pending", 1, conditions);
-        let kind = snapshot_stuck(&s, now(), hour()).expect("blocked");
+        let kind = snapshot_stuck(&s, None, now(), hour()).expect("blocked");
         assert_eq!(kind.severity(), GateSeverity::Fail, "{kind:?}");
         assert!(
             kind.detail("1h").contains("MoverPermitted=False"),

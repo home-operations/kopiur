@@ -10,6 +10,7 @@ const row = (over: Partial<ScheduleRow>): ScheduleRow => ({
   policy: "photos",
   cron: "0 2 * * *",
   suspended: false,
+  gates: [],
   consecutiveFailures: 0,
   ...over,
 });

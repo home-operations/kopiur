@@ -5,11 +5,13 @@
 
 mod classify;
 mod kind;
+mod kube_text;
 mod missing_secret;
 mod projection;
 
 pub use classify::{KIND_NOT_FOUND_NEEDLE, classify_kube, scope_suffix};
 pub use kind::OpsErrorKind;
+pub use kube_text::short_kube_error;
 pub use missing_secret::MissingSessionSecret;
 pub use projection::ProjectionBlock;
 
@@ -49,9 +51,10 @@ pub enum OpsError {
 
     /// The API server refused the request with 403.
     #[error(
-        "forbidden: cannot {verb} {resource}{scope}: {source}. \
+        "forbidden: cannot {verb} {resource}{scope}: {}. \
          Your user lacks RBAC for this. Fix: ask an admin to grant `{verb}` on \
-         `{resource}` (kopiur.home-operations.com), or use another --context"
+         `{resource}` (kopiur.home-operations.com), or use another --context",
+        short_kube_error(source)
     )]
     Forbidden {
         /// The verb that was refused (`get`, `list`, `patch`, …).
@@ -68,10 +71,11 @@ pub enum OpsError {
     /// The resource *type* is unknown to the API server — the kopiur CRDs are
     /// not installed (or not this version).
     #[error(
-        "the API server does not know the {kind} resource type: {source}. \
+        "the API server does not know the {kind} resource type: {}. \
          The kopiur CRDs are missing or outdated. \
          Fix: install kopiur (`helm install kopiur oci://ghcr.io/home-operations/charts/kopiur`) \
-         or apply deploy/crds/"
+         or apply deploy/crds/",
+        short_kube_error(source)
     )]
     KindNotInstalled {
         /// The kopiur kind that is missing.
@@ -101,8 +105,9 @@ pub enum OpsError {
 
     /// Any other Kubernetes API failure.
     #[error(
-        "Kubernetes API request failed: cannot {verb} {resource}{scope}: {source}. \
-         Fix: check the cluster is reachable (`kubectl version`), then retry"
+        "Kubernetes API request failed: cannot {verb} {resource}{scope}: {}. \
+         Fix: check the cluster is reachable (`kubectl version`), then retry",
+        short_kube_error(source)
     )]
     Api {
         /// The verb attempted.

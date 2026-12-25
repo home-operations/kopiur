@@ -204,7 +204,7 @@ pub struct GateDescriptor {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct EventRow {
-    /// RFC3339 timestamp of the event.
+    /// RFC3339 timestamp of the event: its latest occurrence when it repeats.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time: Option<String>,
     /// `Normal` or `Warning`.

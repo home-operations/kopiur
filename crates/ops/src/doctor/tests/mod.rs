@@ -1,3 +1,4 @@
+use super::warnings::{WarningSeen, recent_warnings, warnings_note, warnings_result};
 use super::*;
 
 use std::collections::BTreeSet;
@@ -15,6 +16,7 @@ use kopiur_api::{
 use kube::core::CustomResourceExt as KubeCustomResourceExt;
 
 use crate::ctx::{OpsCtx, Scope};
+use crate::error::short_kube_error;
 
 fn report(outcomes: Vec<Outcome>) -> DoctorReport {
     DoctorReport {
@@ -31,6 +33,7 @@ fn params_for(checks: Option<BTreeSet<DoctorCheck>>) -> DoctorParams {
         failure_lookback: std::time::Duration::from_secs(86_400),
         operator_namespace: Some("kopiur-system".to_string()),
         checks,
+        event_text: str::to_string,
     }
 }
 
@@ -146,6 +149,25 @@ fn snap_at(phase: &str, age_minutes: i64, conditions: Vec<serde_json::Value>) ->
     )
 }
 
+/// A Restore created `age_minutes` ago, at `phase`, with `conditions`.
+fn restore_at(phase: &str, age_minutes: i64, conditions: Vec<serde_json::Value>) -> Restore {
+    serde_json::from_value(serde_json::json!({
+        "apiVersion": kopiur_api::consts::API_VERSION,
+        "kind": "Restore",
+        "metadata": {
+            "name": "r1",
+            "namespace": "media",
+            "creationTimestamp": ago(age_minutes),
+        },
+        "spec": {
+            "source": { "snapshotRef": { "name": "nightly-1" } },
+            "target": { "pvcRef": { "name": "data" } }
+        },
+        "status": { "phase": phase, "conditions": conditions },
+    }))
+    .expect("restore fixture")
+}
+
 // --- SnapshotReplications check ------------------------------------------
 
 fn named_repo(name: &str, namespace: &str, phase: &str, ready_message: &str) -> RepoSummary {
@@ -213,10 +235,7 @@ fn work(snapshots: Vec<Snapshot>, restores: Vec<Restore>) -> Work {
     Work {
         snapshots,
         restores,
-        schedules: Vec::new(),
-        policies: Vec::new(),
-        maintenances: Vec::new(),
-        degraded: Vec::new(),
+        ..Work::default()
     }
 }
 
@@ -321,6 +340,7 @@ fn target(
 mod check_selection;
 mod credentials;
 mod findings;
+mod held_work;
 mod list_degradation;
 mod mock_apiserver;
 mod permissions;
@@ -329,4 +349,5 @@ mod recent_failures;
 mod replications;
 mod run_outcomes;
 mod stuck_work;
+mod waiting;
 mod work_kinds;

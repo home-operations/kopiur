@@ -22,6 +22,9 @@ const policy = (name: string, over: Partial<PolicyRow> = {}): PolicyRow => ({
   namespace: "media",
   name,
   repositories: ["Repository/media/nas"],
+  missingRepositories: [],
+  notVisibleRepositories: [],
+  health: "healthy",
   multiRepo: false,
   suspended: false,
   lastSuccessfulSnapshot: "2026-10-08T02:00:00Z",
@@ -36,6 +39,7 @@ const schedule = (name: string, over: Partial<ScheduleRow> = {}): ScheduleRow =>
   policy: "photos",
   cron: "0 2 * * *",
   suspended: false,
+  gates: [],
   consecutiveFailures: 0,
   ...over,
 });

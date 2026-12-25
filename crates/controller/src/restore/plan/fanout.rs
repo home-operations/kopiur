@@ -294,7 +294,7 @@ pub fn awaiting_claim_status(
 ) -> serde_json::Value {
     let conditions = io::upsert_condition(
         &existing_conditions(restore),
-        "AwaitingClaim",
+        crate::consts::AWAITING_CLAIM_CONDITION,
         true,
         reason,
         message,
@@ -384,7 +384,7 @@ pub fn fanout_status(
     let (reason, message) = mirrored_report(&mirror, next);
     let mut conditions = io::upsert_condition(
         base,
-        "AwaitingClaim",
+        crate::consts::AWAITING_CLAIM_CONDITION,
         false,
         crate::consts::CLAIMS_OBSERVED_REASON,
         "at least one PVC references this Restore; see status.claims for each claim",

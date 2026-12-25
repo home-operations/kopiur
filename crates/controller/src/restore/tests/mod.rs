@@ -14,6 +14,7 @@ use kopiur_api::{RestoreClaimPhase, RestoreClaimStatus};
 use std::collections::BTreeMap;
 mod cache_claims;
 mod claim_decisions;
+mod claim_repository_pin;
 mod claim_retry;
 mod creds_reap;
 mod direct_retry;

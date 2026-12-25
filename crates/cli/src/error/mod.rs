@@ -122,8 +122,9 @@ pub enum CliError {
 
     /// Reading the credential Secret for `--local` was refused.
     #[error(
-        "forbidden: cannot get Secret {secret:?} in namespace {namespace}: {source}. \
-         --local needs `get` on `secrets`. Fix: ask an admin for that access, or drop --local"
+        "forbidden: cannot get Secret {secret:?} in namespace {namespace}: {}. \
+         --local needs `get` on `secrets`. Fix: ask an admin for that access, or drop --local",
+        kopiur_ops::short_kube_error(source)
     )]
     SecretsForbidden {
         /// The Secret name.

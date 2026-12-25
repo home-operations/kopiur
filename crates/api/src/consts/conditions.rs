@@ -13,6 +13,12 @@ pub const RECONCILING_CONDITION: &str = "Reconciling";
 /// (mapped from a terminal `ErrorClass::Terminal` failure).
 pub const STALLED_CONDITION: &str = "Stalled";
 
+/// Populator `Restore` condition: `True` while no PVC names it in
+/// `spec.dataSourceRef`, which is a normal state it can stay in for good;
+/// `False` once at least one does. Absent on a direct restore. Wire-visible:
+/// `kubectl kopiur doctor` reads it to tell a parked restore from a stuck one.
+pub const AWAITING_CLAIM_CONDITION: &str = "AwaitingClaim";
+
 /// `Repository`/`ClusterRepository` condition recording whether a `Maintenance`
 /// covers it (ADR §3.7). Wire-visible: GitOps health checks and the kubectl
 /// plugin's `status` read it.

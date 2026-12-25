@@ -10,6 +10,10 @@ pub(super) fn object_label(kind: &str, meta: &kube::core::ObjectMeta) -> String 
     )
 }
 
+/// How many findings an outcome's sentence names before it only counts the
+/// rest. The others stay in the check's `objects`.
+pub const SUMMARY_CAP: usize = 5;
+
 /// Join at most `cap` items, summarizing the rest.
 pub(super) fn join_capped(items: &[String], cap: usize) -> String {
     if items.len() <= cap {

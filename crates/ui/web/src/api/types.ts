@@ -44,6 +44,7 @@ export type { ManualRunView } from "./types/ManualRunView";
 export type { Me } from "./types/Me";
 export type { NamespaceSummary } from "./types/NamespaceSummary";
 export type { NodeKind } from "./types/NodeKind";
+export type { NodePresence } from "./types/NodePresence";
 export type { OriginView } from "./types/OriginView";
 export type { Page } from "./types/Page";
 export type { PolicyDetail } from "./types/PolicyDetail";

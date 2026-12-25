@@ -215,3 +215,39 @@ async fn a_job_denied_by_an_admission_policy_does_not_fail_the_restore() {
     assert!(message.contains("admission policy"), "{message}");
     assert!(message.contains("clears by itself"), "{message}");
 }
+
+/// The pin records WHICH repository the snapshot is in, resolved from the
+/// source, and the mover is told the same, so a finished Restore still says
+/// where its data came from. It used to write every part of the pin but this.
+#[tokio::test]
+async fn the_pin_records_the_repository_the_source_resolved_to() {
+    let mut restore = restore_with_status(serde_json::json!({ "phase": "Pending" }));
+    // Derived from the Snapshot, not named by the spec.
+    restore.spec.repository = None;
+    let (_, calls) = pass(restore, kopiur_testkit::invalid_body("denied", &[])).await;
+    let want = serde_json::json!({ "kind": "Repository", "name": "nas", "namespace": "media" });
+    let pin = calls
+        .iter()
+        .filter(|(m, p, _)| m == "PATCH" && p.ends_with("/restores/app/status"))
+        .find_map(|(_, _, b)| b["status"].get("resolved"))
+        .expect("the resolution is pinned");
+    assert_eq!(pin["kopiaSnapshotID"], "k123");
+    assert_eq!(pin["repository"], want, "{pin}");
+
+    let job = calls
+        .iter()
+        .find(|(m, p, _)| m == "PATCH" && p.contains("/jobs/"))
+        .map(|(_, _, b)| b.to_string())
+        .expect("the mover Job is applied");
+    let config = calls
+        .iter()
+        .filter(|(_, p, _)| p.contains("/configmaps"))
+        .map(|(_, _, b)| b.to_string())
+        .collect::<String>();
+    assert!(
+        (job + &config).contains(
+            "\\\"repository\\\":{\\\"kind\\\":\\\"Repository\\\",\\\"name\\\":\\\"nas\\\""
+        ),
+        "the work spec names it for a mover that resolves the snapshot itself: {config}"
+    );
+}

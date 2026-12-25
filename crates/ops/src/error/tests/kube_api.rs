@@ -165,3 +165,49 @@ fn generic_api_error_points_at_cluster_health() {
     );
     assert!(msg.contains("kubectl version"), "{msg}");
 }
+
+/// Every variant that wraps a kube error quotes the API server's own words
+/// once, and never the `Status { .. }` struct kube's `Display` dumps. The
+/// console shows this text as it is.
+#[test]
+fn wrapped_kube_errors_quote_the_apiserver_without_the_status_dump() {
+    use std::error::Error as _;
+
+    let api = |code: u16, reason: &str, message: &str| {
+        kube::Error::Api(
+            kube::core::Status::failure(message, reason)
+                .with_code(code)
+                .boxed(),
+        )
+    };
+    let forbidden = r#"snapshots.kopiur.home-operations.com is forbidden: User "ana" cannot list"#;
+    let missing = "the server could not find the requested resource";
+    let cases = [
+        (403, "Forbidden", forbidden),
+        (404, "NotFound", missing),
+        (500, "InternalError", "etcd timeout"),
+    ];
+    for (code, reason, message) in cases {
+        let err = classify_kube(
+            "list",
+            "Snapshot",
+            "snapshots",
+            Some("media"),
+            None,
+            api(code, reason, message),
+        );
+        let text = err.to_string();
+        assert!(
+            text.contains(&format!("{code} {reason}: {message}")),
+            "{text}"
+        );
+        for dump in ["Status {", "ApiError"] {
+            assert!(!text.contains(dump), "{text}");
+        }
+        assert!(
+            err.source()
+                .is_some_and(|s| s.to_string().contains(message)),
+            "the source chain still carries the whole kube error"
+        );
+    }
+}

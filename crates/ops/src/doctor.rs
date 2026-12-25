@@ -29,12 +29,14 @@ mod degrade;
 mod failures;
 mod format;
 mod gates;
+mod holders;
 mod installation;
 mod replications;
 mod report;
 mod repos;
 mod run_outcomes;
 mod stuck;
+mod waiting;
 mod warnings;
 mod work;
 
@@ -42,15 +44,19 @@ pub use check::*;
 pub use credentials::*;
 use degrade::*;
 use failures::*;
-use format::*;
+pub use format::SUMMARY_CAP;
+use format::{join_capped, object_label};
 use gates::*;
+pub use holders::*;
 pub use installation::*;
 pub use replications::*;
 pub use report::*;
 pub use repos::*;
 pub use run_outcomes::*;
 pub use stuck::*;
-use warnings::*;
+use waiting::*;
+use warnings::check_warnings;
+pub use warnings::event_last_seen;
 pub use work::*;
 
 use std::collections::BTreeSet;
@@ -90,6 +96,11 @@ pub struct DoctorParams {
     /// "not run", never "passed", and a caller must not read a short report as
     /// a healthy one.
     pub checks: Option<BTreeSet<DoctorCheck>>,
+    /// Applied to every Event note a check quotes. An event's note is free text
+    /// and can carry what a failing backup printed, so a server that shows it to
+    /// other people passes its redaction here. The CLI passes `str::to_string`:
+    /// its user can already read the same Events.
+    pub event_text: fn(&str) -> String,
 }
 
 /// The checks [`list_repos`] feeds. If none is asked for, the repository and
@@ -176,9 +187,16 @@ async fn run_installation_checks(ctx: &OpsCtx, params: &DoctorParams, out: &mut 
 /// anything when none of them was asked for — which also skips
 /// `check_credentials`' Secret `get` per credential reference, the O(fleet)
 /// read in this file.
-async fn run_repo_checks(ctx: &OpsCtx, params: &DoctorParams, out: &mut Vec<CheckResult>) {
+///
+/// Hands back what it listed, empty when it listed nothing, so the work checks
+/// need not read the same repositories again.
+async fn run_repo_checks(
+    ctx: &OpsCtx,
+    params: &DoctorParams,
+    out: &mut Vec<CheckResult>,
+) -> Vec<RepoSummary> {
     if !params.wants_any(&REPO_BACKED_CHECKS) {
-        return;
+        return Vec::new();
     }
     match list_repos(ctx).await {
         Ok(repos) => {
@@ -199,6 +217,7 @@ async fn run_repo_checks(ctx: &OpsCtx, params: &DoctorParams, out: &mut Vec<Chec
             if params.wants(DoctorCheck::SnapshotReplications) {
                 out.push(check_snapshot_replications(ctx, Some(&repos), Vec::new()).await);
             }
+            repos
         }
         Err(unlistable) => {
             let denials = match &unlistable {
@@ -220,6 +239,7 @@ async fn run_repo_checks(ctx: &OpsCtx, params: &DoctorParams, out: &mut Vec<Chec
             if params.wants(DoctorCheck::SnapshotReplications) {
                 out.push(check_snapshot_replications(ctx, None, denials).await);
             }
+            Vec::new()
         }
     }
 }
@@ -242,13 +262,17 @@ fn credentials_without_repos(unlistable: &Outcome) -> Outcome {
 async fn run_work_checks(
     ctx: &OpsCtx,
     params: &DoctorParams,
+    listed_repos: &[RepoSummary],
     now: DateTime<Utc>,
     out: &mut Vec<CheckResult>,
 ) {
     if !params.wants_any(&WORK_BACKED_CHECKS) {
         return;
     }
-    let work = list_work(ctx, &work_kinds_for(params)).await;
+    let mut work = list_work(ctx, &work_kinds_for(params)).await;
+    if params.wants(DoctorCheck::NoStuckWork) {
+        work.repositories = read_holding_repositories(ctx, &work, listed_repos).await;
+    }
     out.extend(work_checks(&work, params, now));
 }
 
@@ -309,16 +333,13 @@ pub fn work_checks(work: &Work, params: &DoctorParams, now: DateTime<Utc>) -> Ve
 pub async fn run_all(ctx: &OpsCtx, params: &DoctorParams, now: DateTime<Utc>) -> DoctorReport {
     let mut checks = Vec::new();
     run_installation_checks(ctx, params, &mut checks).await;
-    run_repo_checks(ctx, params, &mut checks).await;
-    run_work_checks(ctx, params, now, &mut checks).await;
+    let repos = run_repo_checks(ctx, params, &mut checks).await;
+    run_work_checks(ctx, params, &repos, now, &mut checks).await;
     // The Events list: one of the heaviest reads in a cluster, and the last
     // thing a caller after a specific failure needs.
-    push_if_wanted!(
-        checks,
-        params,
-        DoctorCheck::RecentWarnings,
-        check_warnings(ctx, now)
-    );
+    if params.wants(DoctorCheck::RecentWarnings) {
+        checks.push(check_warnings(ctx, params.event_text, now).await);
+    }
     DoctorReport { checks }
 }
 

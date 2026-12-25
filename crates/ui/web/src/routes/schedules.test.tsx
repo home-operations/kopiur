@@ -34,6 +34,7 @@ const rows: ScheduleRow[] = [
     lastFire: "2026-09-09T02:17:00Z",
     nextFire: "2026-09-10T02:17:00Z",
     lastSnapshot: "nightly-20260909",
+    gates: [],
     consecutiveFailures: 0,
   },
   {
@@ -48,6 +49,7 @@ const rows: ScheduleRow[] = [
     lastFire: null,
     nextFire: null,
     lastSnapshot: null,
+    gates: [],
     consecutiveFailures: 3,
   },
 ];

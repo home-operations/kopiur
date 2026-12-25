@@ -9,11 +9,13 @@ use kopiur_api::{
     SnapshotPolicy, SnapshotReplication,
 };
 use kopiur_ui_model::graph::{
-    EdgeKind, GateHit, GateSeverityView, Health, NodeKind, RepositoryGraph,
+    EdgeKind, GateHit, GateSeverityView, Health, NodeKind, NodePresence, RepositoryGraph,
 };
 
 use super::health::replication_edge_health;
 use super::nodes::backend_location;
+use crate::api::repository_refs::ListedRepositories;
+use crate::api::repository_refs::tests::{everywhere, listed, only};
 use kopiur_api::testutil::from_yaml;
 
 /// The fixture cluster: two namespaced repositories (one seeded from the
@@ -158,6 +160,17 @@ status:
     }
 }
 
+/// What the fixture cluster's lists found, by a caller who may see all of it.
+fn all_listed() -> ListedRepositories {
+    everywhere(&[
+        "Repository/media/nas",
+        "Repository/media/mirror",
+        "ClusterRepository/shared-list",
+        "ClusterRepository/shared-selector",
+        "ClusterRepository/shared-all",
+    ])
+}
+
 fn built() -> RepositoryGraph {
     let f = fixture();
     build(&GraphInputs {
@@ -167,6 +180,7 @@ fn built() -> RepositoryGraph {
         snapshot_replications: &f.snapshot_replications,
         repository_replications: &f.repository_replications,
         maintenances: &[],
+        listed: &all_listed(),
         now: DateTime::parse_from_rfc3339("2026-09-08T12:00:00Z")
             .unwrap()
             .with_timezone(&Utc),

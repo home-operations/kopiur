@@ -2,6 +2,8 @@ use super::*;
 use kopiur_api::testutil::from_yaml;
 use kopiur_ui_model::views::RestorePhaseView;
 
+mod older_operators;
+
 #[test]
 fn a_restore_row_shows_where_it_reads_and_writes_and_how_far_it_got() {
     let r: Restore = from_yaml(
@@ -22,7 +24,7 @@ status:
     repository: { kind: Repository, name: nas, namespace: media }
 "#,
     );
-    let row = restore_row(&r);
+    let row = restore_row(&r, None);
     assert_eq!(row.namespace, "media");
     assert_eq!(row.name, "recover-db");
     assert_eq!(row.phase, Some(RestorePhaseView::Restoring));
@@ -48,7 +50,7 @@ spec:
   target: { pvc: { name: restored } }
 "#,
     );
-    let row = restore_row(&fresh);
+    let row = restore_row(&fresh, None);
     assert_eq!(row.phase, None);
     assert_eq!(
         row.source_kind.as_deref(),
@@ -82,7 +84,7 @@ status:
     beta: {}
 "#,
     );
-    let row = restore_row(&fanout);
+    let row = restore_row(&fanout, None);
     assert_eq!(row.target_kind, "Populator");
     assert_eq!(
         row.repository.as_deref(),
@@ -143,7 +145,7 @@ status:
       lastTransitionTime: "2026-09-08T12:00:00Z"
 "#,
     );
-    let detail = view_detail(&r);
+    let detail = view_detail(&r, None);
 
     assert_eq!(detail.row.name, "recover-db", "the row rides along whole");
 
@@ -189,7 +191,7 @@ status:
   resolved: { resolution: NoSnapshot }
 "#,
     );
-    let detail = view_detail(&r);
+    let detail = view_detail(&r, None);
     let source = detail.source.expect("resolution was pinned");
     assert_eq!(source.resolution.as_deref(), Some("NoSnapshot"));
     assert!(source.snapshot.is_none(), "there was nothing to point at");
@@ -216,10 +218,13 @@ status:
 "#
         ))
     };
-    let waiting = view_detail(&restore(
-        "{ attempts: 2, nextAttemptAt: \"2026-12-01T00:01:00Z\", \
+    let waiting = view_detail(
+        &restore(
+            "{ attempts: 2, nextAttemptAt: \"2026-12-01T00:01:00Z\", \
              lastFailure: { class: RepositoryUnavailable, message: repository backend is unreachable } }",
-    ));
+        ),
+        None,
+    );
     let retry = waiting.retry.expect("a counted failure is shown");
     assert_eq!(retry.attempts, 2);
     assert_eq!(
@@ -230,7 +235,11 @@ status:
         retry.last_failure.as_deref(),
         Some("repository backend is unreachable")
     );
-    assert!(view_detail(&restore("{ attempts: 0 }")).retry.is_none());
+    assert!(
+        view_detail(&restore("{ attempts: 0 }"), None)
+            .retry
+            .is_none()
+    );
     assert!(!retry.stopped, "it is waiting, so another attempt will run");
 }
 
@@ -252,7 +261,7 @@ status:
   retry: { attempts: 1, nextAttemptAt: "2026-12-01T00:01:00Z" }
 "#,
     );
-    let retry = view_detail(&r)
+    let retry = view_detail(&r, None)
         .retry
         .expect("the failed attempt is still shown");
     assert!(retry.stopped);
@@ -286,7 +295,7 @@ status:
     op: "repository connect"
 "#,
     );
-    let detail = view_detail(&leaky);
+    let detail = view_detail(&leaky, None);
     let joined = detail.log_tail.join("\n");
     assert!(
         !joined.contains("wJalrXUtnFEMI"),
@@ -318,7 +327,7 @@ spec:
   target: { pvcRef: { name: data } }
 "#,
     );
-    let detail = view_detail(&fresh);
+    let detail = view_detail(&fresh, None);
     assert!(detail.source.is_none());
     assert!(detail.target.is_none());
     assert!(detail.conditions.is_empty());
@@ -342,7 +351,7 @@ status:
     alpha: { phase: Staging }
 "#,
     );
-    let row = restore_row(&odd);
+    let row = restore_row(&odd, None);
     assert_eq!(
         row.phase,
         Some(RestorePhaseView::Unknown {

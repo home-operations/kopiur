@@ -32,6 +32,9 @@ const policy = (name: string, over: Partial<PolicyRow> = {}): PolicyRow => ({
   namespace: "media",
   name,
   repositories: ["Repository/media/nas"],
+  missingRepositories: [],
+  notVisibleRepositories: [],
+  health: "healthy",
   multiRepo: false,
   suspended: false,
   lastSuccessfulSnapshot: NOW,
@@ -133,6 +136,7 @@ describe("attention", () => {
         name: "nightly",
         cron: "0 3 * * *",
         suspended: false,
+        gates: [],
         consecutiveFailures: 3,
       },
     ];
@@ -236,6 +240,7 @@ describe("attention: dates", () => {
       name: "nightly",
       cron: "0 2 * * *",
       suspended: false,
+      gates: [],
       consecutiveFailures: 2,
       failingSince: SINCE,
     };

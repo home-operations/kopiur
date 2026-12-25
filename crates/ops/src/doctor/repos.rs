@@ -1,6 +1,8 @@
 //! Repository readiness: the flattened [`RepoSummary`] both repository kinds
 //! reduce to, connect/Secret evidence, and the repositories-ready verdict.
 
+use std::collections::BTreeSet;
+
 use chrono::{DateTime, Utc};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
 use kopiur_api::common::{PhaseLabel, RepositoryKind, repo_key};
@@ -10,8 +12,9 @@ use kopiur_api::{ClusterRepository, Repository};
 use kube::api::{Api, ListParams};
 
 use super::{
-    FindingSeverity, FindingTarget, GateHit, ObjectFinding, Outcome, UPGRADE_PLUGIN_FIX,
-    degraded_for, describe_gate, describe_unregistered_gate, first_gate,
+    FindingSeverity, FindingTarget, GateHit, ObjectFinding, Outcome, SUMMARY_CAP,
+    UPGRADE_PLUGIN_FIX, degraded_for, describe_gate, describe_unregistered_gate, first_gate,
+    join_capped,
 };
 use crate::conditions::transition_time;
 use crate::ctx::OpsCtx;
@@ -198,7 +201,7 @@ impl RepoSummary {
         repo_key(&rref, self.namespace.as_deref().unwrap_or_default())
     }
 
-    fn target(&self) -> FindingTarget {
+    pub(super) fn target(&self) -> FindingTarget {
         FindingTarget {
             kind: self.kind.into(),
             namespace: self.namespace.clone(),
@@ -323,12 +326,28 @@ pub fn repos_ready(repos: &[RepoSummary]) -> (Outcome, Vec<ObjectFinding>) {
             None => {}
         }
     }
+    // One repository can have two findings, so count repositories, not lines.
+    let named = |severity: FindingSeverity| {
+        let distinct: BTreeSet<String> = objects
+            .iter()
+            .filter(|o| o.severity == severity)
+            .map(ObjectFinding::label)
+            .collect();
+        match distinct.len() {
+            1 => "1 repository".to_string(),
+            n => format!("{n} repositories"),
+        }
+    };
     if !fails.is_empty() {
         // The warn-level findings are still listed — a Fail elsewhere must not
         // swallow the ReadOnly/unknown-reason lines a reader needs to see.
+        let failing = named(FindingSeverity::Fail);
         fails.extend(warns);
         let outcome = Outcome::Fail {
-            what: format!("repositories not Ready or blocked: {}", fails.join("; ")),
+            what: format!(
+                "{failing} not Ready or blocked: {}",
+                join_capped(&fails, SUMMARY_CAP)
+            ),
             why: "backups and restores cannot run against an unready or blocked repository".into(),
             fix: "follow the condition message above; `kubectl describe` the repository for \
                   events"
@@ -339,6 +358,11 @@ pub fn repos_ready(repos: &[RepoSummary]) -> (Outcome, Vec<ObjectFinding>) {
     if warns.is_empty() {
         (Outcome::Pass, objects)
     } else {
-        (Outcome::Warn(warns.join("; ")), objects)
+        let what = format!(
+            "{} with a warning: {}",
+            named(FindingSeverity::Warn),
+            join_capped(&warns, SUMMARY_CAP)
+        );
+        (Outcome::Warn(what), objects)
     }
 }

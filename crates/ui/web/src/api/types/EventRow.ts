@@ -6,7 +6,7 @@
  */
 export type EventRow = {
 /**
- * RFC3339 timestamp of the event.
+ * RFC3339 timestamp of the event: its latest occurrence when it repeats.
  */
 time?: string | null,
 /**

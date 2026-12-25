@@ -9,11 +9,11 @@ use kopiur_api::expand::label_selector_string;
 use kopiur_api::repository::AnyRepository;
 use kopiur_api::snapshot_policy::repository_refs;
 use kopiur_api::{ClusterRepository, RepositoryReplication, SnapshotPolicy, SnapshotReplication};
-use kopiur_ui_model::graph::{EdgeKind, GraphEdge, GraphNode, Health, NodeKind};
+use kopiur_ui_model::graph::{EdgeKind, GraphEdge, GraphNode, Health, NodeKind, NodePresence};
 
-use crate::api::{repository_replication_phase_view, snapshot_replication_phase_view};
+use crate::api::repository_refs::ListedRepositories;
 
-use super::health::{edge_health_for, replication_edge_health};
+use super::health::{edge_health_for, repository_replication_health, snapshot_replication_health};
 use super::nodes::{backend_node, policy_id, resolve_repository};
 
 /// The `AllowedNamespace` edges out of a cluster repository.
@@ -42,6 +42,7 @@ pub(super) fn allowed_namespace_edges(
                     namespace: None,
                     label: ns.clone(),
                     health: Health::Healthy,
+                    presence: NodePresence::Present,
                     missing: false,
                     allows_all_namespaces: false,
                     backend_kind: None,
@@ -67,6 +68,7 @@ pub(super) fn allowed_namespace_edges(
                 namespace: None,
                 label: rendered.clone(),
                 health: Health::Healthy,
+                presence: NodePresence::Present,
                 missing: false,
                 allows_all_namespaces: false,
                 backend_kind: None,
@@ -88,13 +90,14 @@ pub(super) fn allowed_namespace_edges(
 /// One `PolicyMembership` edge per repository a policy names.
 pub(super) fn policy_membership_edges(
     policy: &SnapshotPolicy,
+    listed: &ListedRepositories,
     nodes: &mut BTreeMap<String, GraphNode>,
     edges: &mut Vec<GraphEdge>,
 ) {
     let from = policy_id(policy);
     let owner_ns = policy.metadata.namespace.clone().unwrap_or_default();
     for r in repository_refs(&policy.spec) {
-        let to = resolve_repository(r, &owner_ns, nodes);
+        let to = resolve_repository(r, &owner_ns, listed, nodes);
         let health = edge_health_for(nodes, &to, Health::Healthy);
         edges.push(GraphEdge {
             id: format!("PolicyMembership/{from}/{to}"),
@@ -116,11 +119,12 @@ pub(super) fn seed_edge(
     owner_ns: &str,
     to: &str,
     seeded: bool,
+    listed: &ListedRepositories,
     nodes: &mut BTreeMap<String, GraphNode>,
     edges: &mut Vec<GraphEdge>,
 ) {
     let Some(source) = source else { return };
-    let from = resolve_repository(source, owner_ns, nodes);
+    let from = resolve_repository(source, owner_ns, listed, nodes);
     let health = edge_health_for(
         nodes,
         &from,
@@ -143,18 +147,14 @@ pub(super) fn seed_edge(
 /// The repository-to-repository copy edge of one `SnapshotReplication`.
 pub(super) fn snapshot_replication_edge(
     repl: &SnapshotReplication,
+    listed: &ListedRepositories,
     nodes: &mut BTreeMap<String, GraphNode>,
     edges: &mut Vec<GraphEdge>,
 ) {
     let owner_ns = repl.metadata.namespace.clone().unwrap_or_default();
-    let from = resolve_repository(&repl.spec.source_ref, &owner_ns, nodes);
-    let to = resolve_repository(&repl.spec.destination_ref, &owner_ns, nodes);
-    let phase = repl
-        .status
-        .as_ref()
-        .and_then(|s| s.phase.as_ref())
-        .map(snapshot_replication_phase_view);
-    let health = replication_edge_health(phase.as_ref(), repl.spec.suspend);
+    let from = resolve_repository(&repl.spec.source_ref, &owner_ns, listed, nodes);
+    let to = resolve_repository(&repl.spec.destination_ref, &owner_ns, listed, nodes);
+    let health = snapshot_replication_health(repl);
     edges.push(GraphEdge {
         id: format!(
             "SnapshotReplication/{owner_ns}/{}",
@@ -171,20 +171,16 @@ pub(super) fn snapshot_replication_edge(
 /// The repository-to-backend copy edge of one `RepositoryReplication`.
 pub(super) fn repository_replication_edge(
     repl: &RepositoryReplication,
+    listed: &ListedRepositories,
     nodes: &mut BTreeMap<String, GraphNode>,
     edges: &mut Vec<GraphEdge>,
 ) {
     let owner_ns = repl.metadata.namespace.clone().unwrap_or_default();
-    let from = resolve_repository(&repl.spec.source_ref, &owner_ns, nodes);
+    let from = resolve_repository(&repl.spec.source_ref, &owner_ns, listed, nodes);
     let destination = backend_node(repl);
     let to = destination.id.clone();
     nodes.entry(to.clone()).or_insert(destination);
-    let phase = repl
-        .status
-        .as_ref()
-        .and_then(|s| s.phase.as_ref())
-        .map(repository_replication_phase_view);
-    let health = replication_edge_health(phase.as_ref(), repl.spec.suspend);
+    let health = repository_replication_health(repl);
     edges.push(GraphEdge {
         id: format!(
             "RepositoryReplication/{owner_ns}/{}",

@@ -284,7 +284,10 @@ pub(super) async fn settle_wait_pause<'a>(
 /// The namespace a missing repository referent was looked up in — `None` for a
 /// `ClusterRepository`, which is cluster-scoped and whose message must not
 /// invent one.
-fn repository_referent_namespace<'a>(rref: &'a RepositoryRef, base_ns: &'a str) -> Option<&'a str> {
+pub(super) fn repository_referent_namespace<'a>(
+    rref: &'a RepositoryRef,
+    base_ns: &'a str,
+) -> Option<&'a str> {
     match rref.kind {
         kopiur_api::common::RepositoryKind::Repository => {
             Some(rref.namespace.as_deref().unwrap_or(base_ns))

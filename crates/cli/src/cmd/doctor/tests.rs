@@ -1,6 +1,7 @@
 use super::*;
 use kopiur_ops::doctor::{
-    ConnectEvidence, CredentialRow, DoctorCheck, SecretProbe, credentials_outcome,
+    ConnectEvidence, CredentialRow, DoctorCheck, FindingKind, FindingTarget, SecretProbe,
+    credentials_outcome,
 };
 
 fn report(outcomes: Vec<Outcome>) -> DoctorReport {
@@ -29,6 +30,7 @@ fn a_not_permitted_check_renders_as_skip_with_its_fix() {
             ]),
         ]),
         &Scope::All,
+        Detail::Summary,
     );
     assert!(
         text.contains(
@@ -49,14 +51,18 @@ fn a_not_permitted_check_renders_as_skip_with_its_fix() {
 #[test]
 fn a_not_permitted_credentials_check_names_the_secret_it_could_not_check() {
     let result = credentials_outcome(&[CredentialRow {
-        repository: "ClusterRepository/ragnar".into(),
+        repository: FindingTarget {
+            kind: FindingKind::ClusterRepository,
+            namespace: None,
+            name: "ragnar".into(),
+        },
         namespace: Some("vault".into()),
         name: "s3-keys".into(),
         probe: SecretProbe::Denied,
         evidence: ConnectEvidence::None,
     }]);
     assert_eq!(
-        render_check(&result),
+        render_check(&result, Detail::Summary),
         "  skip  credential secrets present: you may not get secrets in namespace vault\n        \
              fix: grant `get` on `secrets` in namespace vault to run this check\n        \
              note: Secret vault/s3-keys was not checked\n"
@@ -67,7 +73,11 @@ fn a_not_permitted_credentials_check_names_the_secret_it_could_not_check() {
 #[test]
 fn a_noted_pass_prints_its_note() {
     let result = credentials_outcome(&[CredentialRow {
-        repository: "Repository/nas".into(),
+        repository: FindingTarget {
+            kind: FindingKind::Repository,
+            namespace: Some("media".into()),
+            name: "nas".into(),
+        },
         namespace: Some("media".into()),
         name: "nas-pw".into(),
         probe: SecretProbe::Denied,
@@ -78,6 +88,7 @@ fn a_noted_pass_prints_its_note() {
             checks: vec![result],
         },
         &Scope::All,
+        Detail::Summary,
     );
     assert!(
         text.contains(
@@ -111,6 +122,7 @@ fn a_failure_with_a_denial_lists_what_was_not_checked() {
             checks: vec![result],
         },
         &Scope::All,
+        Detail::Summary,
     );
     assert!(
         text.contains(
@@ -138,6 +150,7 @@ fn render_carries_what_why_fix_for_failures() {
             },
         ]),
         &Scope::All,
+        Detail::Summary,
     );
     assert!(text.contains("ok    CRDs installed"), "{text}");
     assert!(
@@ -194,6 +207,93 @@ fn the_summary_names_the_scope_it_read() {
     let text = render(
         &report(vec![Outcome::Pass]),
         &Scope::Namespace("media".into()),
+        Detail::Summary,
     );
     assert!(text.contains("(scope: namespace media)"), "{text}");
+}
+
+/// A capped sentence never hides an object: the default report says how many
+/// there are and how to list them, and `-o wide` prints each one.
+#[test]
+fn every_object_behind_a_capped_sentence_is_reachable() {
+    let rows: Vec<CredentialRow> = (0..7)
+        .map(|i| CredentialRow {
+            repository: FindingTarget {
+                kind: FindingKind::Repository,
+                namespace: Some("media".into()),
+                name: format!("nas-{i}"),
+            },
+            namespace: Some("media".into()),
+            name: "pw".into(),
+            probe: SecretProbe::Missing,
+            evidence: ConnectEvidence::None,
+        })
+        .collect();
+    let all = credentials_outcome(&rows);
+    let summary = render_check(&all, Detail::Summary);
+    assert!(!summary.contains("nas-6"), "{summary}");
+    assert!(
+        summary.ends_with("        objects: 7; list them all with `-o wide`\n"),
+        "{summary}"
+    );
+    let wide = render_check(&all, Detail::EveryObject);
+    assert!(
+        wide.contains(
+            "        - FAIL Repository/media/nas-6: secret media/pw not found\n          \
+             fix: create the Secret in the named namespace (or enable credentialProjection)\n"
+        ),
+        "{wide}"
+    );
+
+    let few = render_check(&credentials_outcome(&rows[..2]), Detail::Summary);
+    assert!(
+        !few.contains("-o wide"),
+        "the sentence names them all: {few}"
+    );
+}
+
+/// A warning on a kind this plugin does not know is past the sentence's cap and
+/// cannot be a finding, but `-o wide` still prints it.
+#[tokio::test]
+async fn wide_lists_warnings_on_kinds_this_plugin_does_not_know() {
+    let now: DateTime<Utc> = "2026-06-11T12:00:00Z".parse().unwrap();
+    let mut ctx = ctx_in("media", Scope::All);
+    ctx.client = kopiur_testkit::routed_client("media", move |_| {
+        let events: Vec<serde_json::Value> = (0..7)
+            .map(|i| {
+                serde_json::json!({
+                    "metadata": { "name": format!("e{i}"), "namespace": "media" },
+                    "eventTime": format!("2026-06-11T11:5{}:00.000000Z", 8 - i),
+                    "type": "Warning", "reason": "Lost", "note": "gone",
+                    "regarding": {
+                        "apiVersion": "kopiur.home-operations.com/v1alpha1",
+                        "kind": "Teleport", "namespace": "media", "name": format!("t{i}"),
+                    },
+                })
+            })
+            .collect();
+        (
+            http::StatusCode::OK,
+            serde_json::json!({ "metadata": {}, "items": events }),
+        )
+    });
+    let params = DoctorParams {
+        stuck_threshold: std::time::Duration::from_secs(3600),
+        failure_lookback: std::time::Duration::from_secs(3600),
+        operator_namespace: None,
+        checks: Some([DoctorCheck::RecentWarnings].into()),
+        event_text: str::to_string,
+    };
+    let report = run_all(&ctx, &params, now).await;
+    let summary = render(&report, &Scope::All, Detail::Summary);
+    assert!(!summary.contains("t6"), "{summary}");
+    assert!(
+        summary.contains("objects: 7; list them all with `-o wide`"),
+        "{summary}"
+    );
+    let wide = render(&report, &Scope::All, Detail::EveryObject);
+    assert!(
+        wide.contains("        - warn Teleport/media/t6: Lost: gone\n"),
+        "{wide}"
+    );
 }

@@ -17192,15 +17192,23 @@ spec:
                     type: object
                 type: object
               timing:
-                description: Start/end timestamps for the restore run.
+                description: |-
+                  Start/end timestamps of a direct restore's last run. Absent for a
+                  `target.populator` restore, which runs once per claim, and for a restore
+                  that finished under an operator that did not record it.
                 nullable: true
                 properties:
                   endTime:
-                    description: When the restore reached a terminal phase (RFC3339).
+                    description: When that same pod completed or failed the restore (RFC3339).
                     nullable: true
                     type: string
                   startTime:
-                    description: When the mover began restoring (RFC3339).
+                    description: |-
+                      When the mover began work on the restore, connecting to the repository
+                      included (RFC3339). Written by the mover pod when it ends, completed or
+                      failed. When the Job retried its pod, these are the times of the last pod
+                      that could report: one that was killed (out of memory, evicted) writes
+                      nothing, and the times of the pod before it stay.
                     nullable: true
                     type: string
                 type: object

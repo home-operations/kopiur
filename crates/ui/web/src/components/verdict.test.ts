@@ -21,6 +21,7 @@ describe("overviewVerdict", () => {
             { health: "failed", count: 1 },
             { health: "healthy", count: 2 },
           ],
+          notVisible: 0,
           refused: false,
         },
       ],
@@ -32,11 +33,18 @@ describe("overviewVerdict", () => {
     const verdict = overviewVerdict({
       ...quiet,
       tallies: [
-        { kind: "restore", total: 1, byHealth: [{ health: "unknown", count: 1 }], refused: false },
+        {
+          kind: "restore",
+          total: 1,
+          byHealth: [{ health: "unknown", count: 1 }],
+          notVisible: 0,
+          refused: false,
+        },
         {
           kind: "snapshotPolicy",
           total: 2,
           byHealth: [{ health: "degraded", count: 2 }],
+          notVisible: 0,
           refused: false,
         },
       ],
@@ -53,6 +61,7 @@ describe("overviewVerdict", () => {
           kind: "repository",
           total: 3,
           byHealth: [{ health: "failed", count: 3 }],
+          notVisible: 0,
           refused: false,
         },
       ],
@@ -184,9 +193,9 @@ describe("overviewVerdict", () => {
     const verdict = overviewVerdict({
       ...quiet,
       tallies: [
-        { kind: "repositoryReplication", total: 0, byHealth: [], refused: true },
-        { kind: "snapshotReplication", total: 0, byHealth: [], refused: true },
-        { kind: "restore", total: 0, byHealth: [], refused: true },
+        { kind: "repositoryReplication", total: 0, byHealth: [], notVisible: 0, refused: true },
+        { kind: "snapshotReplication", total: 0, byHealth: [], notVisible: 0, refused: true },
+        { kind: "restore", total: 0, byHealth: [], notVisible: 0, refused: true },
       ],
     });
     expect(verdict).toEqual({
@@ -199,8 +208,14 @@ describe("overviewVerdict", () => {
     const verdict = overviewVerdict({
       ...quiet,
       tallies: [
-        { kind: "snapshot", total: 1, byHealth: [{ health: "failed", count: 1 }], refused: false },
-        { kind: "restore", total: 0, byHealth: [], refused: true },
+        {
+          kind: "snapshot",
+          total: 1,
+          byHealth: [{ health: "failed", count: 1 }],
+          notVisible: 0,
+          refused: false,
+        },
+        { kind: "restore", total: 0, byHealth: [], notVisible: 0, refused: true },
       ],
     });
     expect(verdict).toEqual({
@@ -213,7 +228,7 @@ describe("overviewVerdict", () => {
     const verdict = overviewVerdict({
       ...quiet,
       doctor: { ...quiet.doctor, notPermitted: 1 },
-      tallies: [{ kind: "restore", total: 0, byHealth: [], refused: true }],
+      tallies: [{ kind: "restore", total: 0, byHealth: [], notVisible: 0, refused: true }],
     });
     expect(verdict.text).toBe(
       "Cannot fully check: 1 doctor check could not run with your permissions. You may not list restores here.",

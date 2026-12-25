@@ -163,6 +163,29 @@ pub(super) async fn restore_repository_ref(
     }
 }
 
+/// The repository to pin in `status.resolved.repository`: the one the source
+/// resolves to, with its namespace filled in, so the pin reads the same from
+/// anywhere. `None` when the source names no single repository, which the launch
+/// then refuses with the reason.
+pub(super) async fn pinned_repository(
+    ctx: &Context,
+    restore: &Restore,
+    namespace: &str,
+) -> Result<Option<kopiur_api::common::RepositoryRef>> {
+    match restore_repository_ref(ctx, restore, namespace).await? {
+        RepoRefLookup::Derived(rref, base_ns) => {
+            let namespace = repository_referent_namespace(&rref, &base_ns).map(str::to_string);
+            Ok(Some(kopiur_api::common::RepositoryRef {
+                namespace,
+                ..rref
+            }))
+        }
+        RepoRefLookup::SnapshotRowMissing
+        | RepoRefLookup::ReferentMissing { .. }
+        | RepoRefLookup::NotDerivable => Ok(None),
+    }
+}
+
 /// Map a resolved repository backend to the mover connect spec for a restore.
 pub(super) fn restore_connect(repo: &ResolvedRepository) -> Result<RepositoryConnect> {
     crate::snapshot::repository_connect_pub(repo)

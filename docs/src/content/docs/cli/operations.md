@@ -58,7 +58,7 @@ $ kubectl kopiur doctor -n media
   ok    webhook running
   ok    webhook admission (live dry-run probe)
   ok    repositories ready
-  FAIL  credential secrets present: Repository/media/nas: secret media/kopia-creds not found
+  FAIL  credential secrets present: 1 missing credential Secret(s): Repository/media/nas: secret media/kopia-creds not found
         why: every run against that repository fails without it
         fix: create the Secret in the named namespace (or enable credentialProjection)
   ok    snapshot replications healthy
@@ -69,6 +69,16 @@ $ kubectl kopiur doctor -n media
 
 11 check(s): 1 failed, 0 warning(s), 0 not permitted (scope: namespace media)
 ```
+
+### Checks that find many objects
+
+A `warn` or `FAIL` line gives a count and names the first few objects. When there are more than five, an `objects:` line says how many. List every object, each with what is wrong with it and its own fix when there is one, by adding `-o wide`:
+
+```console
+$ kubectl kopiur doctor -o wide
+```
+
+`-o json` and `-o yaml` carry the same list in each check's `objects`. An object of a kind this plugin does not know, from a newer operator, is in `otherObjects` instead, and `-o wide` lists it with the rest.
 
 ### A check you are not permitted to run
 
@@ -102,7 +112,7 @@ Each check carries an `outcome` and, when they apply, `denied` and `note`:
 | `outcome` | One of `pass`, `{ warn: "<sentence>" }`, `{ notPermitted: [<denial>, …] }` or `{ fail: { what, why, fix } }`.                                                                        |
 | `denied`  | Every request the API server refused you while the check ran: `{ verb, resource, namespace }`, with `namespace` absent for a cluster-wide request. Absent when nothing was refused.  |
 | `note`    | One sentence beside a `pass`, today only the credential-Secret case above. A `pass` with `denied` and a `note` was answered from the controller's record, not by reading the Secret. |
-| `objects` | The objects the check named, one entry each.                                                                                                                                         |
+| `objects` | Every object the check found something wrong with, one entry each, however many the sentence in `outcome` names.                                                                     |
 
 A `notPermitted` outcome repeats its denials in `denied`, so a script can read `denied` alone.
 
@@ -116,7 +126,7 @@ Those are reported **immediately, whatever the object's age**, and the FAIL line
 
 ```console
 $ kubectl kopiur doctor -n media
-  FAIL  no blocked or stuck work: snapshot media/nightly-1759: blocked on MoverPermitted=False (PrivilegedMoverNotPermitted): the mover for SnapshotPolicy media/nightly needs elevated privileges; run: kubectl annotate namespace media kopiur.home-operations.com/privileged-movers=true
+  FAIL  no blocked or stuck work: 1 blocked or stuck: snapshot media/nightly-1759: blocked on MoverPermitted=False (PrivilegedMoverNotPermitted): the mover for SnapshotPolicy media/nightly needs elevated privileges; run: kubectl annotate namespace media kopiur.home-operations.com/privileged-movers=true
         why: this block never self-heals; the object waits until someone acts
         fix: run the command in the condition message above (the operator's own diagnosis); the object then continues on its own
 ```
@@ -124,6 +134,17 @@ $ kubectl kopiur doctor -n media
 A newer operator can park an object with a condition reason this plugin doesn't know yet. Doctor still reports it, naming the raw reason and telling you to upgrade the plugin, and it uses the severity of the gate whose condition and status match. So an unknown reason on a blocking gate such as `MoverPermitted=False` fails, the same as the console shows it, and an unknown reason on a warning-level gate only warns.
 
 `--stuck-threshold`, default `1h`, governs only the **age**-based verdict, meaning an in-flight Snapshot or Restore that is not blocked but is slow. A Snapshot being deleted is measured from its `deletionTimestamp` rather than its creation, so a routine retention prune of month-old snapshots is never reported as stuck. Only a finalizer that is genuinely wedged is.
+
+Some work is waiting on purpose, or has only just started waiting, so its age alone says nothing:
+
+- **A populator Restore that no PVC has claimed yet** (`AwaitingClaim=True`) is not reported for its age. You can keep one in Git for months. The exception is an unclaimed Restore held by a repository that is not `Ready`: the operator does not look for claims during that wait, so an app could be waiting without it showing. Doctor treats it like any other Restore in an outage.
+- **A claimed populator Restore** is measured from when a PVC first claimed it.
+- **A Snapshot or Restore held by a suspended repository** (reason `RepositorySuspended`) is not reported for its age while it has not started and the repository is still suspended. It continues when you unsuspend the repository. From then on it is measured from its creation again, so an old one can be reported for a short time until it finishes.
+- **A Restore waiting for a repository that is not `Ready`** is measured from the start of the current wait: when the repository last stopped being `Ready`, or when a PVC claimed the Restore if that came later. If the repository keeps recovering and failing again, each new failure restarts the clock; doctor reports the repository itself while it is down.
+
+Doctor reads the repository to confirm the last two. If you may not read it, or doctor cannot work out which one it is, the work is measured by what its own status says and may be reported early. With `-n`, that includes work whose `SnapshotPolicy` is in another namespace.
+
+A block that needs you, such as `MoverPermitted=False`, is still reported on all of these.
 
 :::tip[Failed work is a separate check]
 
