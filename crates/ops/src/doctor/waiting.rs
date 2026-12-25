@@ -30,6 +30,37 @@ pub(super) enum WaitingOn {
     },
 }
 
+/// Whether a `Snapshot` in this phase has not launched its mover yet. A phase
+/// this build cannot read may have.
+fn snapshot_unlaunched(phase: Option<&SnapshotPhase>) -> bool {
+    match phase {
+        None | Some(SnapshotPhase::Pending) => true,
+        Some(
+            SnapshotPhase::Running
+            | SnapshotPhase::Succeeded
+            | SnapshotPhase::Failed
+            | SnapshotPhase::Deleting
+            | SnapshotPhase::Discovered
+            | SnapshotPhase::Unchanged
+            | SnapshotPhase::Unknown(_),
+        ) => false,
+    }
+}
+
+/// [`snapshot_unlaunched`] for a `Restore`.
+fn restore_unlaunched(phase: Option<&RestorePhase>) -> bool {
+    match phase {
+        None | Some(RestorePhase::Pending) => true,
+        Some(
+            RestorePhase::Resolving
+            | RestorePhase::Restoring
+            | RestorePhase::Completed
+            | RestorePhase::Failed
+            | RestorePhase::Unknown(_),
+        ) => false,
+    }
+}
+
 impl WaitingOn {
     /// How long the object has been waiting, or `None` when no length of wait
     /// makes it stuck. Exhaustive: a new kind of wait must pick its clock.
@@ -50,7 +81,7 @@ impl WaitingOn {
             return deleting;
         }
         let phase = s.status.as_ref().and_then(|st| st.phase.as_ref());
-        let unlaunched = matches!(phase, None | Some(SnapshotPhase::Pending));
+        let unlaunched = snapshot_unlaunched(phase);
         match RepositoryHold::of_snapshot(s) {
             Some(RepositoryHold::Suspended) if unlaunched && suspended_now(repository) => {
                 Self::SuspendedRepository
@@ -81,20 +112,22 @@ impl WaitingOn {
             return Self::since_creation(&r.metadata);
         };
         let claim = Claim::of(&status.conditions);
-        let claimed_at = match claim {
+        let claim_seen_at = match claim {
             Claim::Observed { at } => at,
             Claim::Awaited | Claim::NotApplicable => None,
         };
-        let unlaunched = matches!(status.phase, None | Some(RestorePhase::Pending));
+        let unlaunched = restore_unlaunched(status.phase.as_ref());
         let since = match RepositoryHold::of_restore(status) {
             Some(RepositoryHold::Suspended) if unlaunched && suspended_now(repository) => {
                 return Self::SuspendedRepository;
             }
-            Some(RepositoryHold::Suspended) => claimed_at,
-            Some(RepositoryHold::Unavailable) => outage_since(status, repository).max(claimed_at),
+            Some(RepositoryHold::Suspended) => claim_seen_at,
+            Some(RepositoryHold::Unavailable) => {
+                outage_since(status, repository).max(claim_seen_at)
+            }
             None => match claim {
                 Claim::Awaited => return Self::PvcClaim,
-                Claim::Observed { .. } | Claim::NotApplicable => claimed_at,
+                Claim::Observed { .. } | Claim::NotApplicable => claim_seen_at,
             },
         };
         match since {
