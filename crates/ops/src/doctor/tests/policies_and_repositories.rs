@@ -41,11 +41,6 @@ fn a_repo_gated_policy_warns_and_names_the_not_ready_repos() {
     // registry row is Warn-severity (a deliberately-parked repository is a
     // plausible configuration), so doctor surfaces it without going red.
     let w = Work {
-        snapshots: vec![],
-        restores: vec![],
-        schedules: vec![],
-        maintenances: vec![],
-        degraded: vec![],
         policies: vec![policy_with(vec![condition(
             kopiur_api::consts::REPOSITORIES_READY_CONDITION,
             "False",
@@ -53,6 +48,7 @@ fn a_repo_gated_policy_warns_and_names_the_not_ready_repos() {
             "repository(ies) not Ready: Repository/media/offsite — backups, retention, \
                  adoption and verification against them are deferred until they recover",
         )])],
+        ..Work::default()
     };
     let outcome = check_stuck(&w, std::time::Duration::from_secs(3600), now());
     let Outcome::Warn(msg) = outcome else {

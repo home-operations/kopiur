@@ -7,10 +7,10 @@ use kopiur_api::consts::{
     AWAITING_CLAIM_CONDITION, AWAITING_REPOSITORY_RETRY_REASON, READY_CONDITION,
     REPOSITORY_NOT_READY_REASON, REPOSITORY_SUSPENDED_REASON,
 };
-use kopiur_api::{Restore, RestorePhase, RestoreStatus, Snapshot};
+use kopiur_api::{Restore, RestorePhase, RestoreStatus, Snapshot, SnapshotPhase};
 use kube::core::ObjectMeta;
 
-use super::conditions_of;
+use super::{RepositoryNow, conditions_of};
 use crate::conditions::transition_time;
 
 /// What an in-flight object is waiting on.
@@ -19,8 +19,8 @@ pub(super) enum WaitingOn {
     /// A populator `Restore` that no PVC names yet (#915). It is meant to stay
     /// this way until one does, however long that takes.
     PvcClaim,
-    /// A repository someone suspended on purpose. The work resumes on its own
-    /// once the repository is unsuspended.
+    /// A repository that is suspended on purpose, right now. The work resumes
+    /// on its own once the repository is unsuspended.
     SuspendedRepository,
     /// Something that should finish: a mover, a finalizer, a source snapshot,
     /// or a repository coming back from an outage.
@@ -40,41 +40,62 @@ impl WaitingOn {
         }
     }
 
-    /// What a `Snapshot` is waiting on. Pure.
-    pub(super) fn of_snapshot(s: &Snapshot) -> Self {
+    /// What a `Snapshot` is waiting on, given its repository as it is now
+    /// (`None` when that could not be read or resolved). Pure.
+    ///
+    /// After an unsuspend a Snapshot is measured from creation again: nothing
+    /// in its status says when the hold ended.
+    pub(super) fn of_snapshot(s: &Snapshot, repository: Option<&RepositoryNow>) -> Self {
         if let Some(deleting) = Self::deletion(&s.metadata) {
             return deleting;
         }
-        let conditions = conditions_of(s.status.as_ref().map(|st| &st.conditions));
-        match ready_reason(conditions).and_then(RepositoryHold::from_reason) {
-            Some(RepositoryHold::Suspended) => Self::SuspendedRepository,
-            Some(RepositoryHold::Unavailable) | None => Self::since_creation(&s.metadata),
+        let phase = s.status.as_ref().and_then(|st| st.phase.as_ref());
+        let unlaunched = matches!(phase, None | Some(SnapshotPhase::Pending));
+        match RepositoryHold::of_snapshot(s) {
+            Some(RepositoryHold::Suspended) if unlaunched && suspended_now(repository) => {
+                Self::SuspendedRepository
+            }
+            Some(RepositoryHold::Suspended | RepositoryHold::Unavailable) | None => {
+                Self::since_creation(&s.metadata)
+            }
         }
     }
 
-    /// What a `Restore` is waiting on. Pure.
+    /// What a `Restore` is waiting on, given its repository as it is now
+    /// (`None` when that could not be read or resolved). Pure.
     ///
     /// A populator `Restore` lives as long as the PVCs that name it, so it is
     /// usually months old by the time a PVC claims it or an outage catches it.
     /// Measured from creation it would be reported as stuck at that moment,
     /// with advice about an unschedulable mover pod. So its clock starts at the
     /// claim, and an outage's at the outage ([`outage_since`]).
-    pub(super) fn of_restore(r: &Restore) -> Self {
+    ///
+    /// A hold is looked at before the claim. The operator does not look for
+    /// claiming PVCs while it holds an unclaimed populator as a whole, so
+    /// `AwaitingClaim=True` can then be out of date, and an app may be waiting.
+    pub(super) fn of_restore(r: &Restore, repository: Option<&RepositoryNow>) -> Self {
         if let Some(deleting) = Self::deletion(&r.metadata) {
             return deleting;
         }
         let Some(status) = r.status.as_ref() else {
             return Self::since_creation(&r.metadata);
         };
-        let claimed_at = match Claim::of(&status.conditions) {
-            Claim::Awaited => return Self::PvcClaim,
+        let claim = Claim::of(&status.conditions);
+        let claimed_at = match claim {
             Claim::Observed { at } => at,
-            Claim::NotApplicable => None,
+            Claim::Awaited | Claim::NotApplicable => None,
         };
+        let unlaunched = matches!(status.phase, None | Some(RestorePhase::Pending));
         let since = match RepositoryHold::of_restore(status) {
-            Some(RepositoryHold::Suspended) => return Self::SuspendedRepository,
-            Some(RepositoryHold::Unavailable) => outage_since(status).max(claimed_at),
-            None => claimed_at,
+            Some(RepositoryHold::Suspended) if unlaunched && suspended_now(repository) => {
+                return Self::SuspendedRepository;
+            }
+            Some(RepositoryHold::Suspended) => claimed_at,
+            Some(RepositoryHold::Unavailable) => outage_since(status, repository).max(claimed_at),
+            None => match claim {
+                Claim::Awaited => return Self::PvcClaim,
+                Claim::Observed { .. } | Claim::NotApplicable => claimed_at,
+            },
         };
         match since {
             Some(_) => Self::Progress { since },
@@ -132,8 +153,16 @@ impl Claim {
     }
 }
 
-/// Why a repository is holding work back.
-enum RepositoryHold {
+/// Whether the repository is suspended at this moment. One that could not be
+/// read is not taken to be: a false alarm is better than silence.
+fn suspended_now(repository: Option<&RepositoryNow>) -> bool {
+    repository.is_some_and(|r| r.suspended)
+}
+
+/// Why an object's status says its repository is holding it back. The record
+/// can outlive the hold; see [`suspended_now`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RepositoryHold {
     /// `spec.suspend: true`: a deliberate pause.
     Suspended,
     /// The repository is not `Ready`, or a mover could not reach it.
@@ -151,13 +180,19 @@ impl RepositoryHold {
         }
     }
 
+    /// The hold on a `Snapshot`, from its `Ready` reason.
+    pub(super) fn of_snapshot(s: &Snapshot) -> Option<Self> {
+        let conditions = conditions_of(s.status.as_ref().map(|st| &st.conditions));
+        ready_reason(conditions).and_then(Self::from_reason)
+    }
+
     /// The hold on a `Restore`: from its `Ready` reason, else from its claims.
     ///
     /// A populator with several claims carries only a summary in `Ready` and
     /// records the hold per claim. Those are read only while the restore is
     /// `Pending`: in any other phase a sibling's mover is running, and that one
     /// can be stuck.
-    fn of_restore(status: &RestoreStatus) -> Option<Self> {
+    pub(super) fn of_restore(status: &RestoreStatus) -> Option<Self> {
         ready_reason(&status.conditions)
             .and_then(Self::from_reason)
             .or_else(|| {
@@ -175,12 +210,15 @@ impl RepositoryHold {
 /// When the outage holding a `Restore` began: the latest of the times the
 /// operator records around one (#813).
 ///
-/// `Ready`'s transition time alone is not enough. It moves only when the
+/// The `Restore`'s own `Ready` transition time alone is not enough. It moves only when the
 /// condition's STATUS changes, so on a restore that was never `Ready` it still
-/// dates from creation. `waitPausedAt` (set when an outage interrupts an open
+/// dates from creation. The repository's, `waitPausedAt` (set when an outage interrupts an open
 /// `waitTimeout` window) and `retry.firstFailedAt` (a mover that could not
 /// reach the repository) are more precise where they exist.
-fn outage_since(status: &RestoreStatus) -> Option<DateTime<Utc>> {
+fn outage_since(
+    status: &RestoreStatus,
+    repository: Option<&RepositoryNow>,
+) -> Option<DateTime<Utc>> {
     let ready = ready(&status.conditions).and_then(transition_time);
     let paused = status.wait_paused_at.as_deref().and_then(rfc3339);
     let failed = status
@@ -188,7 +226,8 @@ fn outage_since(status: &RestoreStatus) -> Option<DateTime<Utc>> {
         .as_ref()
         .and_then(|r| r.first_failed_at.as_deref())
         .and_then(rfc3339);
-    ready.max(paused).max(failed)
+    let repository = repository.and_then(|r| r.not_ready_since);
+    ready.max(paused).max(failed).max(repository)
 }
 
 fn ready(conditions: &[Condition]) -> Option<&Condition> {

@@ -232,10 +232,7 @@ fn work(snapshots: Vec<Snapshot>, restores: Vec<Restore>) -> Work {
     Work {
         snapshots,
         restores,
-        schedules: Vec::new(),
-        policies: Vec::new(),
-        maintenances: Vec::new(),
-        degraded: Vec::new(),
+        ..Work::default()
     }
 }
 
@@ -340,6 +337,7 @@ fn target(
 mod check_selection;
 mod credentials;
 mod findings;
+mod held_work;
 mod list_degradation;
 mod mock_apiserver;
 mod permissions;

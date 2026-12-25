@@ -238,7 +238,9 @@ pub fn check_scope(check: DoctorCheck) -> DoctorScopeView {
         // `ClusterRepository` is judged on a cluster-scoped object.
         DoctorCheck::SnapshotReplications => DoctorScopeView::Mixed,
         // Both read `list_work`: Snapshot, Restore, SnapshotSchedule and
-        // SnapshotPolicy, every one of them namespaced.
+        // SnapshotPolicy, every one of them namespaced. The stuck check also
+        // looks up the repository holding a Snapshot or Restore, possibly a
+        // `ClusterRepository`, but only ever reports on the held object.
         DoctorCheck::NoStuckWork | DoctorCheck::RecentFailures => DoctorScopeView::Namespace,
         // Reads `list_work`'s SnapshotSchedule and SnapshotPolicy listings
         // plus its own `Maintenance` listing, all namespaced.

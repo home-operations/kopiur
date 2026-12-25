@@ -140,11 +140,7 @@ fn one_fixture_report_reads_the_same_on_both_surfaces() {
                 60 * 24 * 21 - 60,
             ),
         ],
-        restores: Vec::<Restore>::new(),
-        schedules: Vec::new(),
-        policies: Vec::new(),
-        maintenances: vec![],
-        degraded: Vec::new(),
+        ..Work::default()
     };
     let mut checks: Vec<CheckResult> = [
         DoctorCheck::CrdsInstalled,
@@ -288,6 +284,7 @@ fn console_user_report() -> DoctorReport {
             WorkKind::Schedules,
             Outcome::NotPermitted(vec![Denial::new("list", "snapshotschedules", None)]),
         )],
+        ..Work::default()
     };
     let mut checks = vec![
         pass(DoctorCheck::CrdsInstalled),

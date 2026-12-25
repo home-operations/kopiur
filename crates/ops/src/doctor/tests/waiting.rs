@@ -68,9 +68,9 @@ fn an_outage_is_dated_by_the_operators_record_when_ready_never_changed() {
         (retrying(5), retrying(120)),
         (newly_claimed(5), newly_claimed(120)),
     ] {
-        assert_eq!(restore_stuck(&recent, now(), hour()), None);
+        assert_eq!(restore_stuck(&recent, None, now(), hour()), None);
         assert_eq!(
-            restore_stuck(&long, now(), hour()),
+            restore_stuck(&long, None, now(), hour()),
             Some(StuckKind::Overdue)
         );
     }
@@ -80,10 +80,14 @@ fn an_outage_is_dated_by_the_operators_record_when_ready_never_changed() {
 /// each claim.
 #[test]
 fn a_suspended_repository_is_found_on_the_claims_of_a_shared_populator() {
+    let suspended = RepositoryNow {
+        suspended: true,
+        not_ready_since: None,
+    };
     let shared = |phase: &str, ready: &str, claims: &[(&str, &str)]| {
         let conditions = vec![never_ready(ready), claimed(OLD)];
         let restore = with_claims(restore_at(phase, OLD, conditions), claims);
-        restore_stuck(&restore, now(), hour())
+        restore_stuck(&restore, Some(&suspended), now(), hour())
     };
     let done = ("Populated", "RestoreSucceeded");
     let held = ("Pending", "RepositorySuspended");
@@ -112,6 +116,9 @@ fn a_wedged_deletion_is_overdue_whatever_the_object_waited_on() {
             serde_json::json!({}),
         );
         r.metadata.deletion_timestamp = deleted.metadata.deletion_timestamp;
-        assert_eq!(restore_stuck(&r, now(), hour()), Some(StuckKind::Overdue));
+        assert_eq!(
+            restore_stuck(&r, None, now(), hour()),
+            Some(StuckKind::Overdue)
+        );
     }
 }

@@ -2,10 +2,12 @@
 //! `SnapshotPolicy`, and — for the run-outcomes check — `Maintenance`) the
 //! work-scoped checks read, listed once.
 
+use std::collections::BTreeMap;
+
 use kopiur_api::{Maintenance, Restore, Snapshot, SnapshotPolicy, SnapshotSchedule};
 use kube::api::{Api, ListParams};
 
-use super::{DoctorCheck, DoctorParams, Outcome, degraded_for};
+use super::{DoctorCheck, DoctorParams, Outcome, RepositoryNow, degraded_for};
 use crate::ctx::OpsCtx;
 
 /// One kind [`list_work`] can list. Closed, so a check's [`WorkKind::read_by`]
@@ -111,9 +113,18 @@ pub struct Work {
     /// alongside the verdict of each check that reads it
     /// ([`Work::degraded_for`]) — and only those checks.
     pub degraded: Vec<(WorkKind, Outcome)>,
+    /// The repositories that hold some of this work, as they are now, by
+    /// `repo_key` ([`read_holding_repositories`](super::read_holding_repositories)).
+    /// One that is missing could not be read, and excuses nothing.
+    pub repositories: BTreeMap<String, RepositoryNow>,
 }
 
 impl Work {
+    /// The holding repository with this key, if it could be resolved and read.
+    pub(super) fn repository_now(&self, key: Option<String>) -> Option<&RepositoryNow> {
+        self.repositories.get(&key?)
+    }
+
     /// The degradations of the kinds `check` reads.
     pub fn degraded_for(&self, check: DoctorCheck) -> Vec<Outcome> {
         let reads = WorkKind::read_by(check);
@@ -163,5 +174,6 @@ pub async fn list_work(ctx: &OpsCtx, kinds: &[WorkKind]) -> Work {
         policies: listed(ctx, WorkKind::Policies, kinds, &mut degraded).await,
         maintenances: listed(ctx, WorkKind::Maintenances, kinds, &mut degraded).await,
         degraded,
+        repositories: BTreeMap::new(),
     }
 }

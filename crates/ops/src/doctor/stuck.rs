@@ -10,8 +10,9 @@ use kopiur_api::{
 };
 
 use super::{
-    FindingKind, FindingTarget, GateHit, ObjectFinding, Outcome, UPGRADE_PLUGIN_FIX, WaitingOn,
-    Work, describe_gate, describe_unregistered_gate, first_gate, object_label,
+    FindingKind, FindingTarget, GateHit, ObjectFinding, Outcome, RepositoryNow, UPGRADE_PLUGIN_FIX,
+    WaitingOn, Work, describe_gate, describe_unregistered_gate, first_gate, object_label,
+    restore_repository_key, snapshot_repository_key,
 };
 use crate::conditions::transition_time;
 
@@ -205,6 +206,7 @@ pub(super) fn conditions_of(conditions: Option<&Vec<Condition>>) -> &[Condition]
 /// `classify_stuck` for a `Snapshot`. Pure.
 pub(super) fn snapshot_stuck(
     s: &Snapshot,
+    repository: Option<&RepositoryNow>,
     now: DateTime<Utc>,
     threshold: chrono::Duration,
 ) -> Option<StuckKind> {
@@ -218,7 +220,7 @@ pub(super) fn snapshot_stuck(
         &view,
         conditions_of(s.status.as_ref().map(|st| &st.conditions)),
         GateScope::covers_snapshot,
-        WaitingOn::of_snapshot(s).age(now),
+        WaitingOn::of_snapshot(s, repository).age(now),
         threshold,
     )
 }
@@ -226,6 +228,7 @@ pub(super) fn snapshot_stuck(
 /// `classify_stuck` for a `Restore`. Pure.
 pub(super) fn restore_stuck(
     r: &Restore,
+    repository: Option<&RepositoryNow>,
     now: DateTime<Utc>,
     threshold: chrono::Duration,
 ) -> Option<StuckKind> {
@@ -239,7 +242,7 @@ pub(super) fn restore_stuck(
         &view,
         conditions_of(r.status.as_ref().map(|st| &st.conditions)),
         GateScope::covers_restore,
-        WaitingOn::of_restore(r).age(now),
+        WaitingOn::of_restore(r, repository).age(now),
         threshold,
     )
 }
@@ -337,7 +340,8 @@ pub fn stuck(
     let threshold = chrono::Duration::from_std(threshold).unwrap_or(chrono::Duration::hours(1));
     let mut entries = Vec::new();
     for s in &work.snapshots {
-        if let Some(kind) = snapshot_stuck(s, now, threshold) {
+        let repository = work.repository_now(snapshot_repository_key(work, s));
+        if let Some(kind) = snapshot_stuck(s, repository, now, threshold) {
             entries.push(StuckEntry {
                 object: object_label("snapshot", &s.metadata),
                 target: FindingTarget::of(FindingKind::Snapshot, &s.metadata),
@@ -346,7 +350,8 @@ pub fn stuck(
         }
     }
     for r in &work.restores {
-        if let Some(kind) = restore_stuck(r, now, threshold) {
+        let repository = work.repository_now(restore_repository_key(work, r));
+        if let Some(kind) = restore_stuck(r, repository, now, threshold) {
             entries.push(StuckEntry {
                 object: object_label("restore", &r.metadata),
                 target: FindingTarget::of(FindingKind::Restore, &r.metadata),
