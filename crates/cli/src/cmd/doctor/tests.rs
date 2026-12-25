@@ -238,7 +238,10 @@ fn every_object_behind_a_capped_sentence_is_reachable() {
     );
     let wide = render_check(&all, Detail::EveryObject);
     assert!(
-        wide.contains("        - FAIL Repository/media/nas-6: secret media/pw not found\n"),
+        wide.contains(
+            "        - FAIL Repository/media/nas-6: secret media/pw not found\n          \
+             fix: create the Secret in the named namespace (or enable credentialProjection)\n"
+        ),
         "{wide}"
     );
 
@@ -246,5 +249,51 @@ fn every_object_behind_a_capped_sentence_is_reachable() {
     assert!(
         !few.contains("-o wide"),
         "the sentence names them all: {few}"
+    );
+}
+
+/// A warning on a kind this plugin does not know is past the sentence's cap and
+/// cannot be a finding, but `-o wide` still prints it.
+#[tokio::test]
+async fn wide_lists_warnings_on_kinds_this_plugin_does_not_know() {
+    let now: DateTime<Utc> = "2026-06-11T12:00:00Z".parse().unwrap();
+    let mut ctx = ctx_in("media", Scope::All);
+    ctx.client = kopiur_testkit::routed_client("media", move |_| {
+        let events: Vec<serde_json::Value> = (0..7)
+            .map(|i| {
+                serde_json::json!({
+                    "metadata": { "name": format!("e{i}"), "namespace": "media" },
+                    "eventTime": format!("2026-06-11T11:5{}:00.000000Z", 8 - i),
+                    "type": "Warning", "reason": "Lost", "note": "gone",
+                    "regarding": {
+                        "apiVersion": "kopiur.home-operations.com/v1alpha1",
+                        "kind": "Teleport", "namespace": "media", "name": format!("t{i}"),
+                    },
+                })
+            })
+            .collect();
+        (
+            http::StatusCode::OK,
+            serde_json::json!({ "metadata": {}, "items": events }),
+        )
+    });
+    let params = DoctorParams {
+        stuck_threshold: std::time::Duration::from_secs(3600),
+        failure_lookback: std::time::Duration::from_secs(3600),
+        operator_namespace: None,
+        checks: Some([DoctorCheck::RecentWarnings].into()),
+        event_text: str::to_string,
+    };
+    let report = run_all(&ctx, &params, now).await;
+    let summary = render(&report, &Scope::All, Detail::Summary);
+    assert!(!summary.contains("t6"), "{summary}");
+    assert!(
+        summary.contains("objects: 7; list them all with `-o wide`"),
+        "{summary}"
+    );
+    let wide = render(&report, &Scope::All, Detail::EveryObject);
+    assert!(
+        wide.contains("        - warn Teleport/media/t6: Lost: gone\n"),
+        "{wide}"
     );
 }

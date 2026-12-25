@@ -47,24 +47,37 @@ pub enum Detail {
 /// The lines naming the objects behind a warning or failure. The sentence above
 /// them is capped, so [`Detail::Summary`] says how to list them all. Pure.
 fn render_objects(result: &CheckResult, detail: Detail) -> String {
+    let count = result.objects.len() + result.other_objects.len();
     match detail {
-        Detail::Summary if result.objects.len() > SUMMARY_CAP => format!(
-            "        objects: {}; list them all with `-o wide`\n",
-            result.objects.len()
-        ),
+        Detail::Summary if count > SUMMARY_CAP => {
+            format!("        objects: {count}; list them all with `-o wide`\n")
+        }
         Detail::Summary => String::new(),
-        Detail::EveryObject => result
-            .objects
-            .iter()
-            .map(|o| {
-                let level = match o.severity {
-                    FindingSeverity::Fail => severity_word(Severity::Fail),
-                    FindingSeverity::Warn => severity_word(Severity::Warn),
-                };
-                format!("        - {level} {}: {}\n", o.label(), o.message)
-            })
-            .collect(),
+        Detail::EveryObject => {
+            let known = result
+                .objects
+                .iter()
+                .map(|o| object_line(o.severity, &o.label(), &o.message, o.fix.as_deref()));
+            let other = result
+                .other_objects
+                .iter()
+                .map(|o| object_line(o.severity, &o.label(), &o.message, None));
+            known.chain(other).collect()
+        }
     }
+}
+
+/// One object of [`Detail::EveryObject`], with its own fix beneath it when the
+/// check knows one. Pure.
+fn object_line(severity: FindingSeverity, label: &str, message: &str, fix: Option<&str>) -> String {
+    let level = match severity {
+        FindingSeverity::Fail => severity_word(Severity::Fail),
+        FindingSeverity::Warn => severity_word(Severity::Warn),
+    };
+    let fix = fix
+        .map(|fix| format!("          fix: {fix}\n"))
+        .unwrap_or_default();
+    format!("        - {level} {label}: {message}\n{fix}")
 }
 
 /// Render one check: its line, then any continuation lines. Pure.

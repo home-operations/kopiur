@@ -194,6 +194,27 @@ fn every_recent_warning_is_a_finding_and_its_event_text_is_filtered() {
     assert_eq!(first.at, Some(now()));
     assert_eq!(result.objects[1].kind, FindingKind::RepositoryReplication);
 
+    // The unknown kind is not lost: `-o json` still carries the whole of it.
+    let json = serde_json::to_value(&result).expect("a report serializes");
+    assert_eq!(
+        json["otherObjects"],
+        serde_json::json!([{
+            "kind": "Teleport", "namespace": "media", "name": "nightly-02",
+            "severity": "Warn", "message": "SecretMissing: ***",
+            "at": (now() - chrono::Duration::minutes(2)),
+        }])
+    );
+    assert!(
+        json["note"]
+            .as_str()
+            .is_some_and(|n| n.contains("1 of these") && n.contains("Teleport")),
+        "{json}"
+    );
+
+    let known = warnings_result(&recent_warnings(&events[..1], now(), str::to_string));
+    let known = serde_json::to_value(&known).expect("a report serializes");
+    assert_eq!((known.get("otherObjects"), known.get("note")), (None, None));
+
     assert!(matches!(warnings_result(&[]).outcome, Outcome::Pass));
 }
 

@@ -72,13 +72,13 @@ $ kubectl kopiur doctor -n media
 
 ### Checks that find many objects
 
-A `warn` or `FAIL` line gives a count and names the first few objects. When there are more than five, an `objects:` line says how many. List every object, one per line with what is wrong with it, by adding `-o wide`:
+A `warn` or `FAIL` line gives a count and names the first few objects. When there are more than five, an `objects:` line says how many. List every object, each with what is wrong with it and its own fix when there is one, by adding `-o wide`:
 
 ```console
 $ kubectl kopiur doctor -o wide
 ```
 
-`-o json` and `-o yaml` carry the same list in each check's `objects`.
+`-o json` and `-o yaml` carry the same list in each check's `objects`. An object of a kind this plugin does not know, from a newer operator, is in `otherObjects` instead, and `-o wide` lists it with the rest.
 
 ### A check you are not permitted to run
 

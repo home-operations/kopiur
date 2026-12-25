@@ -1,14 +1,14 @@
 //! Recent warnings: `Warning` events on kopiur objects within the last hour.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use k8s_openapi::api::events::v1::Event;
 use kube::api::{Api, ListParams};
 
 use super::{
-    CheckResult, DoctorCheck, FindingKind, FindingSeverity, FindingTarget, ObjectFinding, Outcome,
-    SUMMARY_CAP, degraded_for,
+    CheckResult, DoctorCheck, FindingKind, FindingSeverity, FindingTarget, ObjectFinding,
+    OtherObjectFinding, Outcome, SUMMARY_CAP, degraded_for, join_capped,
 };
 use crate::ctx::OpsCtx;
 
@@ -41,12 +41,30 @@ pub(super) fn warnings_result(recent: &[WarningSeen]) -> CheckResult {
         return CheckResult::new(DoctorCheck::RecentWarnings, Outcome::Pass);
     }
     let lines: Vec<String> = recent.iter().map(WarningSeen::line).collect();
-    CheckResult::with_denials(
+    let mut result = CheckResult::with_denials(
         DoctorCheck::RecentWarnings,
         Outcome::Warn(warnings_note(&lines)),
         recent.iter().filter_map(WarningSeen::finding).collect(),
         Vec::new(),
-    )
+    );
+    result.other_objects = recent.iter().filter_map(WarningSeen::other).collect();
+    result.note = unknown_kinds_note(&result.other_objects);
+    result
+}
+
+/// Which warnings are on kinds this build does not know, and why. **Pure.**
+fn unknown_kinds_note(others: &[OtherObjectFinding]) -> Option<String> {
+    if others.is_empty() {
+        return None;
+    }
+    let kinds: BTreeSet<&str> = others.iter().map(|o| o.kind.as_str()).collect();
+    let kinds: Vec<String> = kinds.into_iter().map(str::to_string).collect();
+    Some(format!(
+        "{} of these are on kinds this version does not know ({}); upgrade it to the operator's \
+         version",
+        others.len(),
+        join_capped(&kinds, SUMMARY_CAP)
+    ))
 }
 
 /// One distinct warning on a kopiur object.
@@ -88,18 +106,36 @@ impl WarningSeen {
         )
     }
 
-    /// The finding on its object. `None` for a kind this build does not know:
-    /// such a warning is still counted, and `kubectl get events` lists it.
+    fn message(&self) -> String {
+        format!("{}: {}", self.reason, self.note)
+    }
+
+    /// The finding on its object; `None` for a kind this build does not know,
+    /// which is [`Self::other`]'s.
     fn finding(&self) -> Option<ObjectFinding> {
         let target = FindingTarget {
             kind: FindingKind::parse(&self.kind)?,
             namespace: self.namespace.clone(),
             name: self.name.clone(),
         };
-        let message = format!("{}: {}", self.reason, self.note);
-        let mut finding = target.finding(FindingSeverity::Warn, message);
+        let mut finding = target.finding(FindingSeverity::Warn, self.message());
         finding.at = Some(self.at);
         Some(finding)
+    }
+
+    /// The same for a kind this build does not know, and only for one.
+    fn other(&self) -> Option<OtherObjectFinding> {
+        if FindingKind::parse(&self.kind).is_some() {
+            return None;
+        }
+        Some(OtherObjectFinding {
+            kind: self.kind.clone(),
+            namespace: self.namespace.clone(),
+            name: self.name.clone(),
+            severity: FindingSeverity::Warn,
+            message: self.message(),
+            at: Some(self.at),
+        })
     }
 }
 

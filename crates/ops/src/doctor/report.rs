@@ -121,13 +121,39 @@ pub struct ObjectFinding {
 impl ObjectFinding {
     /// **Pure.** The object, as `Snapshot/media/nightly-1`.
     pub fn label(&self) -> String {
-        object_path(self.kind, self.namespace.as_deref(), &self.name)
+        object_path(self.kind.kind_str(), self.namespace.as_deref(), &self.name)
+    }
+}
+
+/// One object of a kind this build does not know, with what was said about it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OtherObjectFinding {
+    /// Its kind, as the cluster names it.
+    pub kind: String,
+    /// Its namespace; `None` for a cluster-scoped object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
+    /// Its name.
+    pub name: String,
+    /// Whether this object is part of why the check failed.
+    pub severity: FindingSeverity,
+    /// What is wrong with it.
+    pub message: String,
+    /// When it went wrong, when the check can date it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<DateTime<Utc>>,
+}
+
+impl OtherObjectFinding {
+    /// **Pure.** The object, as `Teleport/media/nightly-1`.
+    pub fn label(&self) -> String {
+        object_path(&self.kind, self.namespace.as_deref(), &self.name)
     }
 }
 
 /// `Kind/namespace/name`, without the namespace for a cluster-scoped object.
-fn object_path(kind: FindingKind, namespace: Option<&str>, name: &str) -> String {
-    let kind = kind.kind_str();
+fn object_path(kind: &str, namespace: Option<&str>, name: &str) -> String {
     match namespace {
         Some(ns) => format!("{kind}/{ns}/{name}"),
         None => format!("{kind}/{name}"),
@@ -156,7 +182,7 @@ impl FindingTarget {
 
     /// **Pure.** The object, as `Repository/media/nas`.
     pub(super) fn label(&self) -> String {
-        object_path(self.kind, self.namespace.as_deref(), &self.name)
+        object_path(self.kind.kind_str(), self.namespace.as_deref(), &self.name)
     }
 
     pub(super) fn finding(&self, severity: FindingSeverity, message: String) -> ObjectFinding {

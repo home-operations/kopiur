@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 
-use super::ObjectFinding;
+use super::{ObjectFinding, OtherObjectFinding};
 use crate::ctx::Scope;
 
 /// Every check doctor performs. Closed enum: adding a check forces the runner
@@ -268,6 +268,10 @@ pub struct CheckResult {
     /// object-scoped checks fill it; the outcome's text stays the report.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub objects: Vec<ObjectFinding>,
+    /// Objects of a kind this build does not know, which a newer operator can
+    /// have. They cannot be an [`ObjectFinding`], and must not go unsaid.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_objects: Vec<OtherObjectFinding>,
     /// Every request this check made that the API server refused the caller,
     /// whatever the outcome. An [`Outcome::NotPermitted`] repeats its own list
     /// here; a `Warn` or `Fail` lists what it could not read beside what it
@@ -319,6 +323,7 @@ impl CheckResult {
             check,
             outcome,
             objects,
+            other_objects: Vec::new(),
             denied,
             note: None,
         }

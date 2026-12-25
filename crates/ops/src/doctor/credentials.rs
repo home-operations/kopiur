@@ -216,6 +216,7 @@ pub fn credentials_outcome(rows: &[CredentialRow]) -> CheckResult {
         check,
         outcome: Outcome::Pass,
         objects: Vec::new(),
+        other_objects: Vec::new(),
         denied: dedup_denials(denied),
         note: Some(covered_note(&denied_rows)),
     }
