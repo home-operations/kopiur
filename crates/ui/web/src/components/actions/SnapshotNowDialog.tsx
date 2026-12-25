@@ -82,6 +82,10 @@ export function SnapshotNowDialog({
 
   const choices = repositories.map(repositoryName);
   const multi = choices.length > 1;
+  // The policy is re-read under an open form, and its repositories can change.
+  // A choice that is no longer one of them must not be sent — and must not be
+  // dropped either, which would widen "only nas" to "every repository".
+  const stale = repository.length > 0 && !choices.includes(repository);
 
   const body: SnapshotNowBody = {
     namespace,
@@ -102,7 +106,9 @@ export function SnapshotNowDialog({
       blockedReason={
         pin === ""
           ? "Say whether this snapshot may be pruned. Pinning is permanent, so choose it explicitly."
-          : undefined
+          : stale
+            ? `${repository} is no longer a repository this policy writes into. Choose again.`
+            : undefined
       }
       running={snapshotNow.isPending}
       onConfirm={() => {
@@ -127,7 +133,7 @@ export function SnapshotNowDialog({
 
       <PinChoice value={pin} onChange={setPin} idBase={fieldId} />
 
-      {multi ? (
+      {multi || stale ? (
         <PickerField
           id={`${fieldId}-repo`}
           label="Repository"

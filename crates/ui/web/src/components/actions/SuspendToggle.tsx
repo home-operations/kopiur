@@ -5,6 +5,7 @@ import { useSuspend } from "../../api/hooks";
 import { ActionPanel } from "./ActionPanel";
 import { useRefusal } from "./reason";
 import { type SuspendableKind, suspendReviewNamespace, suspendable } from "./suspendable";
+import { useAtOpen, useOpenState } from "./useAtOpen";
 
 /**
  * Suspend or resume one object.
@@ -18,6 +19,11 @@ import { type SuspendableKind, suspendReviewNamespace, suspendable } from "./sus
  * Everything kind-specific comes from `suspendable.ts`: the token the body
  * sends, the `/me` flag the control is judged against, the namespace that
  * review is asked about, and the spec path the confirmation quotes.
+ *
+ * The same goes for the question itself. What the panel offers is captured
+ * when it opens and does not follow the list being re-read under it: an open
+ * "Suspend" never becomes a "Resume". If the object reaches the asked-for
+ * state on its own meanwhile, the panel says so and the confirm is held.
  *
  * `200`, not `202` — the patch is the whole action and it is done when the
  * request returns. That is why this is the one control here whose receipt may
@@ -72,35 +78,48 @@ export function SuspendToggle({
   // confirmation must not claim the object lives in one.
   const scope =
     meta.namespaced && namespace !== undefined && namespace.length > 0 ? namespace : undefined;
-  const label = suspended ? "Resume" : "Suspend";
+
+  // What this panel offers is fixed when it opens (`useAtOpen`): the list
+  // under it is re-read every few seconds, and a question that followed the
+  // live value would turn from "Suspend" into "Resume" under the reader's
+  // cursor. `target` is the value `spec.suspend` is to be given.
+  const [isOpen, setOpen] = useOpenState(open, onOpenChange);
+  const target = useAtOpen(isOpen, !suspended) ?? !suspended;
+  const resuming = !target;
+  // Someone (or something) already did it while the question was open.
+  const done = isOpen && suspended === target;
+  const label = resuming ? "Resume" : "Suspend";
+  const already = `${name} is already ${target ? "suspended" : "running"}: it changed while this was open, so there is nothing left to do. Close this.`;
 
   return (
     <ActionPanel
       label={label}
-      icon={suspended ? PlayCircle : PauseCircle}
+      icon={resuming ? PlayCircle : PauseCircle}
       // Resuming starts backups again; suspending stops them. Only one of the
       // two is the destructive direction.
-      variant={suspended ? "default" : "danger"}
+      variant={resuming ? "default" : "danger"}
       disabledReason={reason}
       shortReason={inLedger ? refusal?.short : undefined}
-      confirmLabel={suspended ? `Resume ${name}` : `Suspend ${name}`}
+      confirmLabel={`${label} ${name}`}
+      blockedReason={done ? already : undefined}
       running={suspend.isPending}
       onConfirm={() => {
         suspend.mutate({
           kind,
           name,
-          suspend: !suspended,
+          suspend: target,
           ...(scope !== undefined ? { namespace: scope } : {}),
         });
       }}
-      open={open}
-      onOpenChange={onOpenChange}
+      open={isOpen}
+      onOpenChange={setOpen}
       align={align}
       strategy={strategy}
     >
+      {done ? <p role="status">{already}</p> : null}
       <p>
         This sets <span className="mono">{meta.path}</span> to{" "}
-        <span className="mono">{suspended ? "false" : "true"}</span> on the {meta.crd}{" "}
+        <span className="mono">{target ? "true" : "false"}</span> on the {meta.crd}{" "}
         <span className="mono">{name}</span>
         {scope !== undefined ? (
           <>
@@ -110,7 +129,7 @@ export function SuspendToggle({
         ) : null}
         .
       </p>
-      {suspended ? (
+      {resuming ? (
         <p>Work resumes at the next slot. Missed windows are not caught up.</p>
       ) : (
         <p>
