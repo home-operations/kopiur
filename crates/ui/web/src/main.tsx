@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { createQueryClient } from "./api/queryClient";
 import { routeTree } from "./routeTree.gen";
 import "./styles.css";
+import { parseSearch } from "./util/namespace";
 import { initTheme } from "./util/theme";
 
 // Before the first paint: the stored theme override, if any. The backend's
@@ -21,6 +22,8 @@ const router = createRouter({
   // Back and Forward return to where the page was scrolled, which is also how
   // closing a drawer (a step back) leaves the page as it was.
   scrollRestoration: true,
+  // `?namespace=` is a name, never JSON: an all-digit one must stay a string.
+  parseSearch,
 });
 
 declare module "@tanstack/react-router" {

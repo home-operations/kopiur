@@ -7,7 +7,7 @@
  * shareable and survives a reload.
  */
 
-import { useRouterState } from "@tanstack/react-router";
+import { defaultParseSearch, useRouterState } from "@tanstack/react-router";
 
 /**
  * Read `namespace` out of a parsed search object; empty or absent is "none".
@@ -19,10 +19,12 @@ import { useRouterState } from "@tanstack/react-router";
  * widened the page from one namespace to **every** namespace. They are read
  * back as the names they are.
  *
- * A number is only as exact as JSON left it — `007` and `1e3` are not
- * recoverable from `7` and `1000`. Where the address itself is to hand, read
- * it with `namespaceFromSearchString`, which is exact; `useCurrentNamespace`
- * does.
+ * A number is only as exact as JSON left it — `1e3` is not recoverable from
+ * `1000`. That is why the app's router does not let it get that far: its
+ * search parser (`parseSearch`, below) reads `namespace` from the address
+ * itself, so what arrives here is already the exact name, in every route's
+ * `beforeLoad` as much as in a component. The coercion stays for a router
+ * built without it.
  */
 export function namespaceFromSearch(search: unknown): string | undefined {
   if (typeof search !== "object" || search === null) {
@@ -66,6 +68,25 @@ export function namespaceFromSearchString(search: string): string | undefined {
     }
   }
   return raw;
+}
+
+/**
+ * The router's search parser: the default (each value read as JSON), except
+ * that `namespace` is the name exactly as the address wrote it.
+ *
+ * It has to be done here, and not by whoever reads the value: the router
+ * rewrites the address from the parsed search, so a namespace it parsed as a
+ * number is *written back* as that number — `?namespace=1e3` becomes
+ * `?namespace=1000` before any route has looked at it. Every router the app
+ * builds takes this (`main.tsx`, and the tests' `mountApp`).
+ */
+export function parseSearch(search: string): Record<string, unknown> {
+  const parsed: Record<string, unknown> = defaultParseSearch(search);
+  const namespace = namespaceFromSearchString(search);
+  if (namespace !== undefined) {
+    parsed.namespace = namespace;
+  }
+  return parsed;
 }
 
 /** The current `?namespace=`, or `undefined` for cluster-wide. */
