@@ -27,6 +27,7 @@
 
 import { useMe } from "../../api/hooks";
 import type { Capabilities } from "../../api/types";
+import { readState } from "../readState";
 import { useCapabilityReason } from "../useCapabilityReason";
 
 /** One refusal, at both the lengths a ledger and a page need. */
@@ -52,16 +53,16 @@ export function useRefusal(
   const full = useCapabilityReason(namespace, capability);
   // Already fetched by the line above and answered from the cache: the key is
   // the same, so this costs no extra request.
-  const me = useMe(namespace);
+  const me = readState(useMe(namespace));
   if (full === undefined) {
     return undefined;
   }
-  if (me.isError) {
+  if (me.state === "failed") {
     // A refused or failed `/me` is not "you may not" — it is "nobody can say",
     // and the word must not claim an RBAC verdict the console never received.
     return { full, short: "cannot tell" };
   }
-  if (me.data === undefined) {
+  if (me.state === "loading") {
     return { full, short: "checking" };
   }
   return { full, short: "not permitted" };

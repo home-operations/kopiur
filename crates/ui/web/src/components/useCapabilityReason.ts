@@ -19,17 +19,22 @@
 import { useMe } from "../api/hooks";
 import type { Capabilities } from "../api/types";
 import { capabilityReason } from "./capabilities";
+import { readState } from "./readState";
 
 export function useCapabilityReason(
   namespace: string | undefined,
   capability: keyof Capabilities | readonly (keyof Capabilities)[],
 ): string | undefined {
-  const me = useMe(namespace);
-  if (me.isError) {
+  const me = readState(useMe(namespace));
+  if (me.state === "failed") {
     // A refused or failed `/me` is not "you may not" — it is "nobody can say".
     // Blocking the control is still right (the write would be a guess), but
     // the reason must not claim an RBAC verdict the console never received.
-    return `Your permissions could not be read: ${me.error.problem.what} ${me.error.problem.fix}`;
+    //
+    // Only when there is no answer to go on: a refresh that fails over one the
+    // console already holds keeps it (`readState.ts`), or one dropped request
+    // would lock every control on the page, mid-form.
+    return `Your permissions could not be read: ${me.problem.what} ${me.problem.fix}`;
   }
-  return capabilityReason(me.data, capability, namespace);
+  return capabilityReason(me.state === "ready" ? me.data : undefined, capability, namespace);
 }

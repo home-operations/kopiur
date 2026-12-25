@@ -20,6 +20,8 @@ import { LampBadge } from "../../HealthBadge";
 import { healthLamp } from "../../health";
 import { LineageTrail } from "../../LineageTrail";
 import { LoadingState } from "../../LoadingState";
+import { readState } from "../../readState";
+import { StaleNotice } from "../../StaleNotice";
 import { NotReported } from "../../NotReported";
 import { RetentionPreview } from "../../RetentionPreview";
 import {
@@ -104,11 +106,12 @@ function SizeHistory({ detail }: { detail: SnapshotDetailData }) {
       </p>
     );
   }
-  if (history.isPending) {
+  const read = readState(history);
+  if (read.state === "loading") {
     return <LoadingState what="this policy's earlier runs" rows={3} />;
   }
-  if (history.isError) {
-    const { problem } = history.error;
+  if (read.state === "failed") {
+    const { problem } = read;
     if (isNotPermitted(problem)) {
       return <NotPermittedState problem={problem} what="this policy's earlier runs" />;
     }
@@ -122,8 +125,11 @@ function SizeHistory({ detail }: { detail: SnapshotDetailData }) {
   }
   return (
     <>
+      {read.stale !== null ? (
+        <StaleNotice stale={read.stale} onRetry={() => void history.refetch()} />
+      ) : null}
       <p className="page__section-note">
-        {runsText(history.data.items.length, history.data.total)} of{" "}
+        {runsText(read.data.items.length, read.data.total)} of{" "}
         <span className="mono">{policy}</span>
         {row.repository !== null && row.repository !== undefined ? (
           <>
@@ -134,7 +140,7 @@ function SizeHistory({ detail }: { detail: SnapshotDetailData }) {
         ; this snapshot&apos;s point is the one shown.
       </p>
       <SnapshotSizeChart
-        rows={history.data.items}
+        rows={read.data.items}
         maxSeries={1}
         focus={{
           namespace: row.namespace,
@@ -242,11 +248,12 @@ function PlanSection({ namespace, name }: { namespace: string; name: string }) {
   // for a fan-out policy the plan is every child of the policy, and opening
   // the drawer must not pay for it.
   const plan = useSnapshotRetention(namespace, name);
-  if (plan.isPending) {
+  const read = readState(plan);
+  if (read.state === "loading") {
     return <LoadingState what="the retention plan" rows={5} />;
   }
-  if (plan.isError) {
-    const { problem } = plan.error;
+  if (read.state === "failed") {
+    const { problem } = read;
     if (isNotPermitted(problem)) {
       return <NotPermittedState problem={problem} what="this snapshot's retention plan" />;
     }
@@ -264,7 +271,14 @@ function PlanSection({ namespace, name }: { namespace: string; name: string }) {
       <ErrorState problem={problem} what="the retention plan" onRetry={() => void plan.refetch()} />
     );
   }
-  return <RetentionPreview plan={plan.data} />;
+  return (
+    <>
+      {read.stale !== null ? (
+        <StaleNotice stale={read.stale} onRetry={() => void plan.refetch()} />
+      ) : null}
+      <RetentionPreview plan={read.data} />
+    </>
+  );
 }
 
 /** The three 422s that explain rather than fail. */

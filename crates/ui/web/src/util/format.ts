@@ -188,3 +188,16 @@ export function formatTimestamp(at: string | Date | null | undefined): string {
   }
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
 }
+
+/**
+ * The local time of day to the second: `14:34:56`. For an instant the reader
+ * knows is recent — when the data on screen was read — where the date would
+ * only be noise; `formatTimestamp` is its `title`.
+ */
+export function formatClock(at: string | Date | null | undefined): string {
+  const date = parseInstant(at);
+  if (date === null) {
+    return EMPTY_CELL;
+  }
+  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+}

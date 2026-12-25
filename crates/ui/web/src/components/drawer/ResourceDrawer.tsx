@@ -1,7 +1,6 @@
 import { SearchX } from "lucide-react";
 import { useMemo, useState } from "react";
 
-import type { ApiProblemError } from "../../api/client";
 import {
   useGraph,
   useMaintenance,
@@ -21,7 +20,9 @@ import { LampBadge } from "../HealthBadge";
 import { type InspectTarget, inspectToken, useInspect } from "../inspect";
 import { KIND_META } from "../kind";
 import { LoadingState } from "../LoadingState";
+import { type ReadLike, type StaleRead, readState } from "../readState";
 import { SidePanel } from "../SidePanel";
+import { StaleNotice } from "../StaleNotice";
 import { Tabs } from "../Tabs";
 import { topologyModel, type TopologyModel } from "../topology/model";
 import { useExiting } from "../useExiting";
@@ -99,25 +100,30 @@ type Loaded =
   | { state: "loading" }
   | { state: "missing"; graph?: TopologyModel | undefined }
   | { state: "error"; problem: Problem }
-  | { state: "ready"; data: DrawerData };
+  | { state: "ready"; data: DrawerData; stale: StaleRead | null; retry: () => void };
 
-interface Query<T> {
-  isPending: boolean;
-  isError: boolean;
-  error: ApiProblemError | null;
-  data: T | undefined;
+interface Query<T> extends ReadLike<T> {
+  refetch: () => unknown;
 }
 
-/** A read's state as the drawer's; a 404 is "gone", like a name missing from a list. */
+/**
+ * A read's state as the drawer's; a 404 is "gone", like a name missing from a
+ * list. A refresh that fails over an answer the drawer already shows keeps the
+ * drawer — and whatever is half-typed into its forms — and is reported as
+ * `stale` (`readState.ts`).
+ */
 function settle<T>(query: Query<T>, pick: (data: T) => DrawerData | undefined): Loaded {
-  if (query.isError && query.error !== null) {
-    return query.error.problem.status === 404
+  const read = readState(query);
+  if (read.state === "failed") {
+    return read.problem.status === 404
       ? { state: "missing" }
-      : { state: "error", problem: query.error.problem };
+      : { state: "error", problem: read.problem };
   }
-  if (query.isPending || query.data === undefined) return { state: "loading" };
-  const data = pick(query.data);
-  return data === undefined ? { state: "missing" } : { state: "ready", data };
+  if (read.state === "loading") return { state: "loading" };
+  const data = pick(read.data);
+  return data === undefined
+    ? { state: "missing" }
+    : { state: "ready", data, stale: read.stale, retry: () => void query.refetch() };
 }
 
 function named<T extends { name: string }>(rows: readonly T[], name: string): T | undefined {
@@ -259,6 +265,11 @@ function Drawer({ target, onClose, leaving, onExited, depth, panelsAbove }: Draw
     >
       {view !== undefined ? (
         <>
+          {loaded.state === "ready" && loaded.stale !== null ? (
+            <div className="drawer__head">
+              <StaleNotice stale={loaded.stale} onRetry={loaded.retry} />
+            </div>
+          ) : null}
           {view.head}
           {view.tabs.length > 1 ? (
             <Tabs
