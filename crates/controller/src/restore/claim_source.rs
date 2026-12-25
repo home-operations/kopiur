@@ -77,7 +77,7 @@ pub(super) async fn resolve_claim_source(
                 resolution: Some(ResolutionOutcome::Snapshot),
                 kopia_snapshot_id: Some(res.kopia_snapshot_id.clone()),
                 snapshot_ref: res.snapshot_ref,
-                repository: None,
+                repository: pinned_repository(ctx, restore, namespace).await?,
                 pinned_at: Some(chrono::Utc::now().to_rfc3339()),
                 identity: res.identity,
             });

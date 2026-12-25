@@ -27,7 +27,9 @@ sourceKind?: string | null,
  */
 targetKind: string,
 /**
- * Repository the snapshot is read from.
+ * Repository the snapshot is read from: the one the restore pinned or its
+ * spec names, else the one its source `Snapshot` is in. Absent when none of
+ * them says.
  */
 repository?: string | null,
 /**
@@ -35,11 +37,15 @@ repository?: string | null,
  */
 kopiaSnapshotId?: string | null,
 /**
- * `status.startTime` as RFC3339.
+ * RFC3339 instant the run began: `status.timing.startTime`. Older operators
+ * did not record it; then it is when the source was pinned, which the
+ * operator does just before it launches the mover. Absent when neither is
+ * known, which for a restore with an `endTime` does not mean it never ran.
  */
 startTime?: string | null,
 /**
- * `status.endTime` as RFC3339.
+ * RFC3339 instant a finished restore ended: `status.timing.endTime`, else
+ * when its terminal condition was written. Absent while it is not finished.
  */
 endTime?: string | null,
 /**

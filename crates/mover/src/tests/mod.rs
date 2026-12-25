@@ -11,7 +11,8 @@ use crate::flow::restore::partial::{
 };
 use crate::flow::restore::resolve::{parse_as_of, pick_selected};
 use crate::flow::restore::{
-    anchor_source_filter, restore_stream, restore_with_heal, root_object_of, stream_root_object,
+    anchor_source_filter, restore_stream, restore_with_heal, root_object_of, run_restore,
+    stream_root_object,
 };
 use crate::flow::verify::report_verify_terminal;
 use kopiur_kopia::{ConnectSpec, KopiaError, KopiaErrorClass, SnapshotPathKind};

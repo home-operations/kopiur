@@ -3,7 +3,7 @@
 //! [`MoverPhase`], and the pure kopia-create-result → CRD stats/timing mapping.
 
 use chrono::{DateTime, Utc};
-use kopiur_api::common::ResolvedIdentity;
+use kopiur_api::common::{RepositoryRef, ResolvedIdentity};
 use kopiur_api::restore::{ResolutionOutcome, ResolvedRestore, RestorePhase};
 use kopiur_api::snapshot::SnapshotInfo;
 use kopiur_api::{PhaseLabel, SnapshotStats, SnapshotTiming};
@@ -142,7 +142,7 @@ pub struct StatusUpdate {
     /// (`{ kopiaSnapshotID, identity }`) so the API server doesn't prune it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<SnapshotInfo>,
-    /// Timing, on success (CRD `status.timing`).
+    /// Timing, on success (CRD `status.timing`, of a `Snapshot` or a `Restore`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<SnapshotTiming>,
     /// Stats, on success (CRD `status.stats`).
@@ -352,6 +352,27 @@ impl StatusUpdate {
         }
     }
 
+    /// This completed restore, with when it ran (`status.timing`) and, when the
+    /// mover pinned the snapshot itself, the repository it is in
+    /// (`status.resolved.repository`). A resolution the controller pinned is not
+    /// in this update, and already names its repository.
+    pub fn with_restore_run(
+        mut self,
+        started_at: DateTime<Utc>,
+        repository: Option<&RepositoryRef>,
+    ) -> Self {
+        self.timing = Some(SnapshotTiming {
+            start_time: Some(started_at.to_rfc3339()),
+            end_time: Some(self.observed_at.to_rfc3339()),
+            // `Restore.status.timing` has no duration field.
+            duration_seconds: None,
+        });
+        if let Some(resolved) = self.resolved.as_mut() {
+            resolved.repository = repository.cloned();
+        }
+        self
+    }
+
     /// A terminal-failure update from a kopia error. `logTail` mirrors the
     /// failure's message + stderr tail so `kubectl get -o yaml` shows the
     /// actionable text without digging into the (possibly reaped) Job pod.
@@ -405,7 +426,7 @@ impl StatusUpdate {
     /// controller derives every claim's phase from the observed handshake and
     /// aggregates them into the Restore's own phase, so a mover-asserted claim
     /// phase could only fight it (the same reasoning that keeps `phase` off the
-    /// progress heartbeat).
+    /// progress heartbeat). `timing` is dropped too: a claim record has none.
     pub fn as_patch_body_for(&self, claim_key: Option<&str>) -> serde_json::Value {
         let Some(key) = claim_key else {
             return serde_json::json!({ "status": self });
@@ -420,6 +441,7 @@ impl StatusUpdate {
         match body.as_object_mut() {
             Some(obj) => {
                 obj.remove("phase");
+                obj.remove("timing");
             }
             None => unreachable!("a struct serializes to a JSON object, got {body}"),
         }

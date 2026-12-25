@@ -334,3 +334,69 @@ async fn restore_with_heal_with_no_matching_snapshot_reports_it_gone() {
     assert_gone(&err, KopiaOp::SnapshotRestore, HealRefusal::NoMatch);
     assert!(!touched_other(&log));
 }
+
+/// A finished restore records when it ran. Nothing ever wrote `status.timing`,
+/// so a completed Restore read as one that had not started.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_finished_restore_records_when_it_ran() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = heal_shim(&dir.path().join("argv.log"));
+    let mut op = heal_restore_op("/data", None, &[]);
+    op.source = RestoreSelection::Snapshot("other".into());
+    let before = chrono::Utc::now();
+    let update = run_restore(&s.client(), &op, &log_only_restore_reporter())
+        .await
+        .expect("the shim restores `other`");
+    let timing = update.timing.as_ref().expect("the run is timed");
+    let at = |t: &Option<String>| -> chrono::DateTime<chrono::Utc> {
+        t.as_deref().expect("set").parse().expect("RFC3339")
+    };
+    assert!(at(&timing.start_time) >= before);
+    assert!(at(&timing.end_time) >= at(&timing.start_time));
+    assert_eq!(at(&timing.end_time), update.observed_at);
+    // `Restore.status.timing` has these two fields and no others.
+    let body = update.as_patch_body();
+    let keys: Vec<&String> = body["status"]["timing"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .collect();
+    assert_eq!(keys, ["endTime", "startTime"]);
+    assert!(update.resolved.is_none(), "the controller pinned this one");
+}
+
+/// A snapshot the MOVER resolved is pinned by the mover, so the mover has to
+/// record the repository too: the controller never writes that pin.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_restore_the_mover_resolved_records_its_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = heal_shim(&dir.path().join("argv.log"));
+    let mut op: RestoreOp = serde_json::from_value(serde_json::json!({
+        "source": { "resolve": {
+            "username": "mydb", "hostname": "prod", "sourcePath": "/pvc/db",
+            "offset": 0, "onMissing": "Fail",
+        } },
+        "targetPath": "/data",
+        "repository": { "kind": "Repository", "name": "nas", "namespace": "media" },
+    }))
+    .expect("a restore op decodes");
+    let update = run_restore(&s.client(), &op, &log_only_restore_reporter())
+        .await
+        .expect("the listing holds `other`");
+    let resolved = update.resolved.expect("the mover pins what it resolved");
+    assert_eq!(resolved.kopia_snapshot_id.as_deref(), Some("other"));
+    assert_eq!(resolved.repository, op.repository.take());
+}
+
+#[cfg(unix)]
+fn log_only_restore_reporter() -> StatusReporter {
+    StatusReporter::log_only(kopiur_mover::workspec::TargetRef {
+        api_version: "kopiur.home-operations.com/v1alpha1".into(),
+        kind: "Restore".into(),
+        name: "app".into(),
+        namespace: "media".into(),
+        claim_key: None,
+    })
+}

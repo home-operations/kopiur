@@ -91,6 +91,7 @@ fn restore_flags_enable_file_deletion_regression() {
         skip_existing: flags.skip_existing,
         delete_extra: flags.delete_extra,
         paths: vec![],
+        repository: None,
     };
     assert_eq!(op.restore_options().delete_extra, Some(true));
 }
@@ -140,6 +141,7 @@ fn restore_paths_carries_the_selection_onto_the_work_spec() {
         skip_existing: None,
         delete_extra: false,
         paths: paths.clone(),
+        repository: None,
     };
     assert_eq!(restore_scope(&op), RestoreScope::Paths(&paths));
     // ...and it is dispatched on the variant an older mover REJECTS, never on

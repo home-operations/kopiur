@@ -148,6 +148,11 @@ pub struct RestoreOp {
     /// admission by `kopiur_api::validate::validate_path_selection`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<String>,
+    /// The repository CR this restore reads from, with its namespace filled in,
+    /// for `status.resolved.repository` when the mover pins the snapshot itself.
+    /// `None` from a controller older than this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<kopiur_api::common::RepositoryRef>,
 }
 
 /// How much of the snapshot a filesystem [`RestoreOp`] restores. Resolved from
@@ -237,6 +242,7 @@ impl RestoreOp {
     ///     skip_existing: Some(true),
     ///     delete_extra: true,
     ///     paths: vec![],
+    ///     repository: None,
     /// };
     /// let opts = op.restore_options();
     /// assert_eq!(opts.ignore_permission_errors, Some(false));

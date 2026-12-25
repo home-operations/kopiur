@@ -38,6 +38,7 @@ fn a_restore_mounts_a_filesystem_repository_exactly_as_the_mover_connects_to_it(
         skip_existing: None,
         delete_extra: false,
         paths,
+        repository: None,
     };
     for operation in [
         kopiur_mover::workspec::restore_operation(restore_op(vec![])),
