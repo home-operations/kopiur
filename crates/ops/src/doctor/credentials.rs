@@ -8,9 +8,9 @@ use kopiur_api::creds::mover_creds_secret_refs;
 use kube::api::{Api, ListParams};
 
 use super::{
-    CheckResult, ConnectEvidence, Denial, DoctorCheck, Outcome, RepoSummary, SecretRole,
-    connect_evidence, connect_namespace, dedup_denials, is_forbidden, join_capped, secret_evidence,
-    secret_namespace,
+    CheckResult, ConnectEvidence, Denial, DoctorCheck, FindingSeverity, FindingTarget,
+    ObjectFinding, Outcome, RepoSummary, SUMMARY_CAP, SecretRole, connect_evidence,
+    connect_namespace, dedup_denials, is_forbidden, join_capped, secret_evidence, secret_namespace,
 };
 use crate::ctx::OpsCtx;
 use crate::error::short_kube_error;
@@ -31,8 +31,8 @@ pub enum SecretProbe {
 /// One credential Secret a repository references, and what reading it found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CredentialRow {
-    /// The referencing repository, as `Repository/nas`.
-    pub repository: String,
+    /// The referencing repository.
+    pub repository: FindingTarget,
     /// The Secret's namespace; `None` when the reference resolves to none.
     pub namespace: Option<String>,
     /// The Secret's name.
@@ -59,16 +59,39 @@ impl CredentialRow {
     }
 }
 
-/// **Pure.** The line for a missing Secret, in the words this check has
-/// always used.
-pub(super) fn missing_secret_line(row: &CredentialRow) -> String {
+/// The fix for a missing Secret, on the check and on each finding.
+const CREATE_SECRET_FIX: &str =
+    "create the Secret in the named namespace (or enable credentialProjection)";
+
+/// **Pure.** What is wrong with a missing Secret, without the repository's name.
+fn missing_secret_message(row: &CredentialRow) -> String {
     match &row.namespace {
-        Some(ns) => format!("{}: secret {ns}/{} not found", row.repository, row.name),
+        Some(_) => format!("secret {} not found", row.secret()),
         None => format!(
-            "{}: secret {:?} has no namespace (set one on the ClusterRepository's reference)",
-            row.repository, row.name
+            "secret {:?} has no namespace (set one on the ClusterRepository's reference)",
+            row.name
         ),
     }
+}
+
+/// **Pure.** One finding per Secret that is missing or could not be read, on
+/// the repository that needs it. A refused read is a denial, not a finding.
+fn credential_findings(rows: &[CredentialRow]) -> Vec<ObjectFinding> {
+    rows.iter()
+        .filter_map(|row| match &row.probe {
+            SecretProbe::Missing => {
+                let message = missing_secret_message(row);
+                let mut finding = row.repository.finding(FindingSeverity::Fail, message);
+                finding.fix = Some(CREATE_SECRET_FIX.into());
+                Some(finding)
+            }
+            SecretProbe::Unreadable(error) => Some(row.repository.finding(
+                FindingSeverity::Warn,
+                format!("could not read secret {}: {error}", row.secret()),
+            )),
+            SecretProbe::Present | SecretProbe::Denied => None,
+        })
+        .collect()
 }
 
 /// **Pure.** The note on a `Pass` whose Secrets the caller could not read but
@@ -79,7 +102,11 @@ pub(super) fn covered_note(covered: &[&CredentialRow]) -> String {
             let since = match row.evidence {
                 ConnectEvidence::Connected {
                     ready_since: Some(at),
-                } => format!(" ({} Ready since {})", row.repository, at.to_rfc3339()),
+                } => format!(
+                    " ({} Ready since {})",
+                    row.repository.label(),
+                    at.to_rfc3339()
+                ),
                 ConnectEvidence::Connected { ready_since: None } | ConnectEvidence::None => {
                     String::new()
                 }
@@ -120,13 +147,26 @@ pub fn credentials_outcome(rows: &[CredentialRow]) -> CheckResult {
 
     let missing = with(|p| matches!(p, SecretProbe::Missing));
     if !missing.is_empty() {
-        let lines: Vec<String> = missing.iter().map(|row| missing_secret_line(row)).collect();
+        let lines: Vec<String> = missing
+            .iter()
+            .map(|row| {
+                format!(
+                    "{}: {}",
+                    row.repository.label(),
+                    missing_secret_message(row)
+                )
+            })
+            .collect();
         let outcome = Outcome::Fail {
-            what: format!("missing credential Secret(s): {}", lines.join("; ")),
+            what: format!(
+                "{} missing credential Secret(s): {}",
+                lines.len(),
+                join_capped(&lines, SUMMARY_CAP)
+            ),
             why: "every run against that repository fails without it".into(),
-            fix: "create the Secret in the named namespace (or enable credentialProjection)".into(),
+            fix: CREATE_SECRET_FIX.into(),
         };
-        return CheckResult::with_denials(check, outcome, Vec::new(), denied);
+        return CheckResult::with_denials(check, outcome, credential_findings(rows), denied);
     }
 
     let unreadable: Vec<String> = rows
@@ -140,9 +180,9 @@ pub fn credentials_outcome(rows: &[CredentialRow]) -> CheckResult {
         let outcome = Outcome::Warn(format!(
             "could not verify {} secret(s): {}",
             unreadable.len(),
-            unreadable.join("; ")
+            join_capped(&unreadable, SUMMARY_CAP)
         ));
-        return CheckResult::with_denials(check, outcome, Vec::new(), denied);
+        return CheckResult::with_denials(check, outcome, credential_findings(rows), denied);
     }
 
     let all_covered = denied_rows
@@ -165,7 +205,7 @@ pub fn credentials_outcome(rows: &[CredentialRow]) -> CheckResult {
             secrets => format!(
                 "{} Secrets were not checked: {}",
                 secrets.len(),
-                join_capped(secrets, 5)
+                join_capped(secrets, SUMMARY_CAP)
             ),
         });
         return result;
@@ -290,7 +330,7 @@ pub(super) async fn check_credentials(
                 None => SecretProbe::Missing,
             };
             rows.push(CredentialRow {
-                repository: repo.label(),
+                repository: repo.target(),
                 namespace: target.namespace,
                 name: target.name,
                 probe,

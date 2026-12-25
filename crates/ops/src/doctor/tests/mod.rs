@@ -32,6 +32,7 @@ fn params_for(checks: Option<BTreeSet<DoctorCheck>>) -> DoctorParams {
         failure_lookback: std::time::Duration::from_secs(86_400),
         operator_namespace: Some("kopiur-system".to_string()),
         checks,
+        event_text: str::to_string,
     }
 }
 

@@ -97,7 +97,8 @@ fn the_warnings_cap_keeps_the_newest_not_the_alphabetically_first() {
     // A repeat of A1, seen just now: its latest occurrence is what counts,
     // and it is listed once.
     events.push(warning_event("old", "A1", 0));
-    let lines = recent_warnings(&events, now());
+    let recent = recent_warnings(&events, now(), str::to_string);
+    let lines: Vec<String> = recent.iter().map(WarningSeen::line).collect();
     assert_eq!(lines.len(), 6, "deduplicated: {lines:?}");
     assert!(lines[0].starts_with("A1 "), "newest first: {lines:?}");
     assert!(
@@ -158,6 +159,42 @@ fn retained_failures_that_own_a_backup_are_never_advised_away() {
         plain.fix, None,
         "a backup-less failure needs no such warning"
     );
+}
+
+/// Every warning on a kopiur object is a finding on that object, dated by its
+/// last occurrence; the event text goes through the caller's filter, and only
+/// the event text does.
+#[test]
+fn every_recent_warning_is_a_finding_and_its_event_text_is_filtered() {
+    let mut events: Vec<Event> = (0..12)
+        .map(|i| warning_event(&format!("nightly-{i:02}"), "SecretMissing", i))
+        .collect();
+    let regarding = events[1].regarding.as_mut().unwrap();
+    regarding.kind = Some("RepositoryReplication".into());
+    // A kind only a newer operator has: counted and named, but not a finding.
+    events[2].regarding.as_mut().unwrap().kind = Some("Teleport".into());
+
+    let result = warnings_result(&recent_warnings(&events, now(), |_| "***".into()));
+    let Outcome::Warn(msg) = &result.outcome else {
+        panic!("{result:?}");
+    };
+    assert!(msg.starts_with("12 warning(s)"), "{msg}");
+    assert!(
+        msg.contains("SecretMissing media/nightly-00: ***"),
+        "the reason and the name are not event text: {msg}"
+    );
+    assert!(!msg.contains("SecretMissing on"), "{msg}");
+    assert_eq!(result.objects.len(), 11, "every known kind is a finding");
+    let first = &result.objects[0];
+    assert_eq!(first.kind, FindingKind::Snapshot);
+    assert_eq!(first.namespace.as_deref(), Some("media"));
+    assert_eq!(first.name, "nightly-00");
+    assert_eq!(first.severity, FindingSeverity::Warn);
+    assert_eq!(first.message, "SecretMissing: ***");
+    assert_eq!(first.at, Some(now()));
+    assert_eq!(result.objects[1].kind, FindingKind::RepositoryReplication);
+
+    assert!(matches!(warnings_result(&[]).outcome, Outcome::Pass));
 }
 
 #[test]

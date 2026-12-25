@@ -61,6 +61,7 @@ fn params() -> DoctorParams {
         failure_lookback: std::time::Duration::from_secs(24 * 3600),
         operator_namespace: None,
         checks: None,
+        event_text: str::to_string,
     }
 }
 
@@ -108,7 +109,11 @@ fn ui_rows(report: &DoctorReport) -> Vec<(String, String, Severity)> {
 /// and with each other, row for row.
 fn assert_parity(report: &DoctorReport) {
     let expected = report.verdicts();
-    let cli = cli_rows(&kopiur_cli::cmd::doctor::render(report, &Scope::All));
+    let cli = cli_rows(&kopiur_cli::cmd::doctor::render(
+        report,
+        &Scope::All,
+        kopiur_cli::cmd::doctor::Detail::Summary,
+    ));
     let ui = ui_rows(report);
     assert_eq!(cli.len(), expected.len(), "CLI rows: {cli:?}");
     assert_eq!(ui.len(), expected.len(), "console rows: {ui:?}");
@@ -248,7 +253,11 @@ fn blocked_snapshot() -> Snapshot {
 /// status proves about it.
 fn refused_secret(evidence: ConnectEvidence) -> CredentialRow {
     CredentialRow {
-        repository: "Repository/nas".into(),
+        repository: kopiur_ops::doctor::FindingTarget {
+            kind: kopiur_ops::doctor::FindingKind::Repository,
+            namespace: Some("media".into()),
+            name: "nas".into(),
+        },
         namespace: Some("media".into()),
         name: "nas-pw".into(),
         probe: SecretProbe::Denied,
@@ -336,7 +345,11 @@ fn the_console_users_report_reads_the_same_on_both_surfaces() {
 
     // Both renderers say the denial in `Denial`'s words, and neither prints
     // kube's `Status` struct.
-    let cli = kopiur_cli::cmd::doctor::render(&report, &Scope::All);
+    let cli = kopiur_cli::cmd::doctor::render(
+        &report,
+        &Scope::All,
+        kopiur_cli::cmd::doctor::Detail::Summary,
+    );
     let ui = serde_json::to_string(&kopiur_ui::api::doctor::view_report(&report, NOW)).unwrap();
     for denial in report.checks.iter().flat_map(|c| &c.denied) {
         assert!(ui.contains(&denial.sentence()), "{ui}");

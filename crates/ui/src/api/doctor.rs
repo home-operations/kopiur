@@ -41,6 +41,7 @@ use crate::AppState;
 use crate::api::problem::{ApiError, problem};
 use crate::api::{UiQuery, client_for, ops_ctx};
 use crate::auth::CurrentIdentity;
+use crate::auth::redact::redact_text;
 use crate::config::UiConfig;
 
 /// How long a `Snapshot`/`Restore` may sit non-terminal before doctor calls it
@@ -313,6 +314,7 @@ pub fn view_object(finding: &ObjectFinding) -> DoctorObjectView {
         FindingKind::SnapshotSchedule => ObjectKind::SnapshotSchedule,
         FindingKind::Snapshot => ObjectKind::Snapshot,
         FindingKind::Restore => ObjectKind::Restore,
+        FindingKind::RepositoryReplication => ObjectKind::RepositoryReplication,
         FindingKind::SnapshotReplication => ObjectKind::SnapshotReplication,
         FindingKind::Maintenance => ObjectKind::Maintenance,
     };
@@ -362,13 +364,12 @@ fn window(value: Option<u64>, default: Duration, field: &str) -> Result<Duration
     }
 }
 
-/// `GET /api/v1/doctor?stuckThreshold=&failureLookback=&namespace=&checks=`
-async fn handler(
-    State(app): State<AppState>,
-    CurrentIdentity(id): CurrentIdentity,
-    UiQuery(q): UiQuery<DoctorQuery>,
-) -> Result<Json<DoctorReportView>, ApiError> {
-    let params = DoctorParams {
+/// **Pure.** The run a query asks for.
+fn doctor_params(
+    operator_namespace: Option<String>,
+    q: &DoctorQuery,
+) -> Result<DoctorParams, ApiError> {
+    Ok(DoctorParams {
         stuck_threshold: window(q.stuck_threshold, DEFAULT_STUCK_THRESHOLD, "stuckThreshold")?,
         failure_lookback: window(
             q.failure_lookback,
@@ -377,9 +378,20 @@ async fn handler(
         )?,
         // An in-cluster server knows where the operator runs, which saves doctor
         // the label-driven search across every namespace the CLI has to do.
-        operator_namespace: app.cfg.operator_namespace.clone(),
+        operator_namespace,
         checks: parse_checks(q.checks.as_deref())?,
-    };
+        // The same event notes `/events` shows, masked the same way.
+        event_text: redact_text,
+    })
+}
+
+/// `GET /api/v1/doctor?stuckThreshold=&failureLookback=&namespace=&checks=`
+async fn handler(
+    State(app): State<AppState>,
+    CurrentIdentity(id): CurrentIdentity,
+    UiQuery(q): UiQuery<DoctorQuery>,
+) -> Result<Json<DoctorReportView>, ApiError> {
+    let params = doctor_params(app.cfg.operator_namespace.clone(), &q)?;
 
     let client = client_for(&app, &id)?;
     // Cluster-wide unless the caller narrowed it: doctor's question is about the

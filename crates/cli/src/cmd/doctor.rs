@@ -9,7 +9,8 @@
 
 use chrono::{DateTime, Utc};
 use kopiur_ops::doctor::{
-    CheckResult, Denial, DoctorParams, DoctorReport, Outcome, Severity, doctor_scope, run_all,
+    CheckResult, Denial, DoctorParams, DoctorReport, FindingSeverity, Outcome, SUMMARY_CAP,
+    Severity, doctor_scope, run_all,
 };
 
 use crate::cli::DoctorArgs;
@@ -34,8 +35,40 @@ fn joined(denied: &[Denial], words: fn(&Denial) -> String) -> String {
     denied.iter().map(words).collect::<Vec<_>>().join("; ")
 }
 
+/// How much of each check's findings the text report prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Detail {
+    /// The check's own capped sentence, and where to find the rest.
+    Summary,
+    /// Every object the check found, one line each (`-o wide`).
+    EveryObject,
+}
+
+/// The lines naming the objects behind a warning or failure. The sentence above
+/// them is capped, so [`Detail::Summary`] says how to list them all. Pure.
+fn render_objects(result: &CheckResult, detail: Detail) -> String {
+    match detail {
+        Detail::Summary if result.objects.len() > SUMMARY_CAP => format!(
+            "        objects: {}; list them all with `-o wide`\n",
+            result.objects.len()
+        ),
+        Detail::Summary => String::new(),
+        Detail::EveryObject => result
+            .objects
+            .iter()
+            .map(|o| {
+                let level = match o.severity {
+                    FindingSeverity::Fail => severity_word(Severity::Fail),
+                    FindingSeverity::Warn => severity_word(Severity::Warn),
+                };
+                format!("        - {level} {}: {}\n", o.label(), o.message)
+            })
+            .collect(),
+    }
+}
+
 /// Render one check: its line, then any continuation lines. Pure.
-fn render_check(result: &CheckResult) -> String {
+fn render_check(result: &CheckResult, detail: Detail) -> String {
     let word = severity_word(result.outcome.severity());
     let title = result.check.title();
     let mut out = match &result.outcome {
@@ -77,6 +110,7 @@ fn render_check(result: &CheckResult) -> String {
             None,
         ) => {}
     }
+    out.push_str(&render_objects(result, detail));
     out
 }
 
@@ -89,10 +123,10 @@ fn scope_phrase(scope: &Scope) -> String {
 }
 
 /// Render the human report. Pure.
-pub fn render(report: &DoctorReport, scope: &Scope) -> String {
+pub fn render(report: &DoctorReport, scope: &Scope, detail: Detail) -> String {
     let mut out = String::new();
     for result in &report.checks {
-        out.push_str(&render_check(result));
+        out.push_str(&render_check(result, detail));
     }
     let count = |severity: Severity| {
         report
@@ -144,12 +178,15 @@ pub async fn run(
         // every check. The subset exists for a caller that has one question and
         // pays for the answer on every page view — see `DoctorParams::checks`.
         checks: None,
+        // This user can already read the same Events with `kubectl`.
+        event_text: str::to_string,
     };
     let ctx = doctor_ctx(ctx, explicit_namespace);
     let report = run_all(&ctx, &params, now).await;
     let exit = report.exit_code();
     let text = match output {
-        OutputFormat::Table | OutputFormat::Wide => render(&report, &ctx.scope),
+        OutputFormat::Table => render(&report, &ctx.scope, Detail::Summary),
+        OutputFormat::Wide => render(&report, &ctx.scope, Detail::EveryObject),
         OutputFormat::Yaml => structured(&report, Structured::Yaml, "doctor report")?,
         OutputFormat::Json => structured(&report, Structured::Json, "doctor report")?,
         OutputFormat::Name => {

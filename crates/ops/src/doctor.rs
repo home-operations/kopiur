@@ -44,7 +44,8 @@ pub use check::*;
 pub use credentials::*;
 use degrade::*;
 use failures::*;
-use format::*;
+pub use format::SUMMARY_CAP;
+use format::{join_capped, object_label};
 use gates::*;
 pub use holders::*;
 pub use installation::*;
@@ -94,6 +95,11 @@ pub struct DoctorParams {
     /// "not run", never "passed", and a caller must not read a short report as
     /// a healthy one.
     pub checks: Option<BTreeSet<DoctorCheck>>,
+    /// Applied to every Event note a check quotes. An event's note is free text
+    /// and can carry what a failing backup printed, so a server that shows it to
+    /// other people passes its redaction here. The CLI passes `str::to_string`:
+    /// its user can already read the same Events.
+    pub event_text: fn(&str) -> String,
 }
 
 /// The checks [`list_repos`] feeds. If none is asked for, the repository and
@@ -330,12 +336,9 @@ pub async fn run_all(ctx: &OpsCtx, params: &DoctorParams, now: DateTime<Utc>) ->
     run_work_checks(ctx, params, &repos, now, &mut checks).await;
     // The Events list: one of the heaviest reads in a cluster, and the last
     // thing a caller after a specific failure needs.
-    push_if_wanted!(
-        checks,
-        params,
-        DoctorCheck::RecentWarnings,
-        check_warnings(ctx, now)
-    );
+    if params.wants(DoctorCheck::RecentWarnings) {
+        checks.push(check_warnings(ctx, params.event_text, now).await);
+    }
     DoctorReport { checks }
 }
 

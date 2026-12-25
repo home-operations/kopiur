@@ -58,7 +58,7 @@ $ kubectl kopiur doctor -n media
   ok    webhook running
   ok    webhook admission (live dry-run probe)
   ok    repositories ready
-  FAIL  credential secrets present: Repository/media/nas: secret media/kopia-creds not found
+  FAIL  credential secrets present: 1 missing credential Secret(s): Repository/media/nas: secret media/kopia-creds not found
         why: every run against that repository fails without it
         fix: create the Secret in the named namespace (or enable credentialProjection)
   ok    snapshot replications healthy
@@ -69,6 +69,16 @@ $ kubectl kopiur doctor -n media
 
 11 check(s): 1 failed, 0 warning(s), 0 not permitted (scope: namespace media)
 ```
+
+### Checks that find many objects
+
+A `warn` or `FAIL` line gives a count and names the first few objects. When there are more than five, an `objects:` line says how many. List every object, one per line with what is wrong with it, by adding `-o wide`:
+
+```console
+$ kubectl kopiur doctor -o wide
+```
+
+`-o json` and `-o yaml` carry the same list in each check's `objects`.
 
 ### A check you are not permitted to run
 
@@ -102,7 +112,7 @@ Each check carries an `outcome` and, when they apply, `denied` and `note`:
 | `outcome` | One of `pass`, `{ warn: "<sentence>" }`, `{ notPermitted: [<denial>, …] }` or `{ fail: { what, why, fix } }`.                                                                        |
 | `denied`  | Every request the API server refused you while the check ran: `{ verb, resource, namespace }`, with `namespace` absent for a cluster-wide request. Absent when nothing was refused.  |
 | `note`    | One sentence beside a `pass`, today only the credential-Secret case above. A `pass` with `denied` and a `note` was answered from the controller's record, not by reading the Secret. |
-| `objects` | The objects the check named, one entry each.                                                                                                                                         |
+| `objects` | Every object the check found something wrong with, one entry each, however many the sentence in `outcome` names.                                                                     |
 
 A `notPermitted` outcome repeats its denials in `denied`, so a script can read `denied` alone.
 
@@ -116,7 +126,7 @@ Those are reported **immediately, whatever the object's age**, and the FAIL line
 
 ```console
 $ kubectl kopiur doctor -n media
-  FAIL  no blocked or stuck work: snapshot media/nightly-1759: blocked on MoverPermitted=False (PrivilegedMoverNotPermitted): the mover for SnapshotPolicy media/nightly needs elevated privileges; run: kubectl annotate namespace media kopiur.home-operations.com/privileged-movers=true
+  FAIL  no blocked or stuck work: 1 blocked or stuck: snapshot media/nightly-1759: blocked on MoverPermitted=False (PrivilegedMoverNotPermitted): the mover for SnapshotPolicy media/nightly needs elevated privileges; run: kubectl annotate namespace media kopiur.home-operations.com/privileged-movers=true
         why: this block never self-heals; the object waits until someone acts
         fix: run the command in the condition message above (the operator's own diagnosis); the object then continues on its own
 ```

@@ -456,3 +456,14 @@ fn the_windows_default_and_are_bounded() {
     assert_eq!(huge.0.status, 400);
     assert!(huge.0.what.contains("year"), "got {}", huge.0.what);
 }
+
+/// Doctor quotes the same event notes `/events` does, so the console masks them
+/// the same way.
+#[test]
+fn the_console_masks_event_text_as_the_events_endpoint_does() {
+    let params = doctor_params(None, &DoctorQuery::default()).unwrap();
+    assert_eq!(
+        (params.event_text)("connect failed: --password hunter2"),
+        "connect failed: --password ***"
+    );
+}

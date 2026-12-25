@@ -10,9 +10,9 @@ use kopiur_api::{
 };
 
 use super::{
-    FindingKind, FindingTarget, GateHit, ObjectFinding, Outcome, RepositoryNow, UPGRADE_PLUGIN_FIX,
-    WaitingOn, Work, describe_gate, describe_unregistered_gate, first_gate, object_label,
-    restore_repository_key, snapshot_repository_key,
+    FindingKind, FindingTarget, GateHit, ObjectFinding, Outcome, RepositoryNow, SUMMARY_CAP,
+    UPGRADE_PLUGIN_FIX, WaitingOn, Work, describe_gate, describe_unregistered_gate, first_gate,
+    join_capped, object_label, restore_repository_key, snapshot_repository_key,
 };
 use crate::conditions::transition_time;
 
@@ -293,7 +293,8 @@ pub(super) struct StuckEntry {
     kind: StuckKind,
 }
 
-/// Render the classified objects into a check outcome. Pure.
+/// Render the classified objects into a check outcome: how many, then the
+/// first [`SUMMARY_CAP`] with their detail, blocked ones first. Pure.
 pub(super) fn stuck_outcome(entries: &mut [StuckEntry], threshold_label: &str) -> Outcome {
     entries.sort_by_key(|e| e.kind.rank());
     let (failing, warning): (Vec<&StuckEntry>, Vec<&StuckEntry>) = entries
@@ -311,7 +312,15 @@ pub(super) fn stuck_outcome(entries: &mut [StuckEntry], threshold_label: &str) -
         let mut what: Vec<String> = failing.iter().map(line).collect();
         what.extend(warning.iter().map(line));
         return Outcome::Fail {
-            what: what.join("; "),
+            what: format!(
+                "{}{}: {}",
+                counted_blocked(failing.len()),
+                match warning.len() {
+                    0 => String::new(),
+                    n => format!(", {n} more to look at"),
+                },
+                join_capped(&what, SUMMARY_CAP)
+            ),
             why: clauses(StuckKind::why),
             fix: clauses(StuckKind::fix),
         };
@@ -319,8 +328,17 @@ pub(super) fn stuck_outcome(entries: &mut [StuckEntry], threshold_label: &str) -
     if warning.is_empty() {
         Outcome::Pass
     } else {
-        Outcome::Warn(warning.iter().map(line).collect::<Vec<_>>().join("; "))
+        let lines: Vec<String> = warning.iter().map(line).collect();
+        Outcome::Warn(format!(
+            "{}: {}",
+            counted_blocked(lines.len()),
+            join_capped(&lines, SUMMARY_CAP)
+        ))
     }
+}
+
+fn counted_blocked(count: usize) -> String {
+    format!("{count} blocked or stuck")
 }
 
 /// Blocked or stuck work across `Snapshot`, `Restore`, `SnapshotSchedule` and

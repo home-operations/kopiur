@@ -333,6 +333,10 @@ The row is **Not permitted** when a repository is not `Ready`, or when a
 `ClusterRepository` references its backend-auth Secret in a different namespace
 from its password Secret. The note then names the Secret that was not checked.
 
+`recent-warnings` quotes Kubernetes Events. The console masks anything in that
+text that looks like a credential, as it does in the event list, so some words
+can read `***`. The command line shows the text as it is.
+
 :::caution[Do not grant Secret read to make the row green]
 
 The fix line names the grant because that is what the check needs. For a

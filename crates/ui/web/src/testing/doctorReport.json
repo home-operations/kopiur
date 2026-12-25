@@ -19,7 +19,15 @@
   "credentialsUnreadable": {
     "check": "credentials-present",
     "denied": [],
-    "objects": [],
+    "objects": [
+      {
+        "failing": false,
+        "kind": "repository",
+        "message": "could not read secret media/nas-pw: 500 InternalError: etcd timeout",
+        "name": "nas",
+        "namespace": "media"
+      }
+    ],
     "outcome": "Warn",
     "scope": "mixed",
     "title": "credential secrets present",
@@ -86,7 +94,7 @@
             "verb": "get"
           }
         ],
-        "note": "Secret media/nas-pw is not readable by you; the controller connected with it (Repository/nas Ready since 2026-11-08T15:00:00+00:00)",
+        "note": "Secret media/nas-pw is not readable by you; the controller connected with it (Repository/media/nas Ready since 2026-11-08T15:00:00+00:00)",
         "objects": [],
         "outcome": "Pass",
         "scope": "mixed",
@@ -125,7 +133,7 @@
         "outcome": "Fail",
         "scope": "namespace",
         "title": "no blocked or stuck work",
-        "what": "snapshot media/nightly-1: blocked on MoverPermitted=False (PrivilegedMoverNotPermitted): the mover needs elevated privileges; run: kubectl annotate namespace media kopiur.home-operations.com/privileged-movers=true",
+        "what": "1 blocked or stuck: snapshot media/nightly-1: blocked on MoverPermitted=False (PrivilegedMoverNotPermitted): the mover needs elevated privileges; run: kubectl annotate namespace media kopiur.home-operations.com/privileged-movers=true",
         "why": "this block never self-heals; the object waits until someone acts"
       },
       {
