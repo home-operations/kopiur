@@ -123,49 +123,101 @@ export function layoutProblem(message: string): Problem {
   };
 }
 
+/**
+ * What the layout depends on, as one string: the nodes (and the two kinds the
+ * engine pins to a column) and the drawn edges, in order — exactly what
+ * `toElkGraph` hands the engine. Two models with the same key lay out the
+ * same, so a refresh that changed only a lamp, or only the read's timestamp,
+ * needs no second layout.
+ */
+export function layoutKey(model: TopologyModel): string {
+  const nodes = model.nodes.map((node) => `${node.id}\u0001${node.node.kind}`);
+  const edges = model.edges
+    .filter((edge) => !edge.dangling)
+    .map((edge) => `${edge.id}\u0001${edge.from}\u0001${edge.to}`);
+  return `${nodes.join("\u0002")}\u0003${edges.join("\u0002")}`;
+}
+
 /** What the board needs to know about the layout it is waiting for. */
 export interface TopologyLayoutState {
+  /**
+   * The model to draw on `layout` — the one its positions belong to. Usually
+   * the model passed in; while a *changed* graph is still being laid out it
+   * is the previous one, so plates are never drawn at positions computed for
+   * a different set of nodes.
+   */
+  model: TopologyModel | null;
   layout: LaidOut | null;
   problem: Problem | null;
+  /** Nothing to draw yet: the first layout of this board is still running. */
   pending: boolean;
 }
 
-/** A finished layout, tagged with the model it was computed for. */
-interface SettledLayout {
+/** A graph to lay out, with the key it is known by. */
+interface WantedLayout {
+  key: string;
   model: TopologyModel;
+}
+
+/** A finished layout, tagged with the graph it was computed for. */
+interface SettledLayout extends WantedLayout {
   layout: LaidOut | null;
   problem: Problem | null;
 }
 
+const NOTHING: TopologyLayoutState = { model: null, layout: null, problem: null, pending: false };
+const PENDING: TopologyLayoutState = { model: null, layout: null, problem: null, pending: true };
+
 /**
- * Lay `model` out, re-running whenever it changes and terminating the worker
- * on unmount. Pass a memoized model: a new object every render would start a
- * new worker every render.
+ * Lay `model` out, and keep the board on screen while the data under it is
+ * refreshed.
  *
- * The answer is stored tagged with the model it belongs to, and "pending" is
- * derived from that tag rather than written by the effect. That is not a
- * style preference: clearing the state on the way in would be a second render
- * per model change, and an untagged answer from the previous model would be
- * drawn for one frame against the new one — plates at positions computed for
- * nodes that are no longer there.
+ * The graph is re-read every few seconds, and every read is a new model — a
+ * new timestamp at the least. Laying out on every one would drop the board to
+ * a skeleton each time, mid-read. So a layout is keyed by what it actually
+ * depends on (`layoutKey`):
+ *
+ * - **Same nodes and edges**: no new layout. The new model — fresh lamps — is
+ *   drawn on the positions already computed.
+ * - **Changed nodes or edges**: a new layout starts, and until it lands the
+ *   *previous* model stays up on its own layout, whole. The answer is stored
+ *   tagged with its model for exactly this: new plates are never drawn at
+ *   positions computed for nodes that are no longer there.
+ * - **Nothing to lay out** (`null`): the board is forgotten, so the next scope
+ *   starts from a skeleton rather than from this one's plates.
+ *
+ * The worker is terminated when the graph moves on and on unmount.
  */
-export function useTopologyLayout(model: TopologyModel | null): TopologyLayoutState {
+export function useTopologyLayout(
+  model: TopologyModel | null,
+  factory: LayoutEngineFactory = createLayoutEngine,
+): TopologyLayoutState {
+  const key = model === null ? null : layoutKey(model);
+  const [wanted, setWanted] = useState<WantedLayout | null>(null);
   const [settled, setSettled] = useState<SettledLayout | null>(null);
+  if ((wanted?.key ?? null) !== key) {
+    // Adopted during render: the effect below then runs once per graph, not
+    // once per read of the same graph.
+    setWanted(model === null || key === null ? null : { key, model });
+    if (key === null) {
+      setSettled(null);
+    }
+  }
   useEffect(() => {
-    if (model === null) {
+    if (wanted === null) {
       return;
     }
     let listening = true;
-    const running = layoutTopology(model);
+    const running = layoutTopology(wanted.model, factory);
     running.result.then(
       (layout) => {
         if (listening) {
-          setSettled({ model, layout, problem: null });
+          setSettled({ ...wanted, layout, problem: null });
         }
       },
       (error: unknown) => {
         if (listening) {
-          setSettled({ model, layout: null, problem: layoutProblem(describeCause(error)) });
+          setSettled({ ...wanted, layout: null, problem: layoutProblem(describeCause(error)) });
         }
       },
     );
@@ -173,11 +225,19 @@ export function useTopologyLayout(model: TopologyModel | null): TopologyLayoutSt
       listening = false;
       running.cancel();
     };
-  }, [model]);
-  const current = settled !== null && settled.model === model ? settled : null;
-  return {
-    layout: current?.layout ?? null,
-    problem: current?.problem ?? null,
-    pending: model !== null && current === null,
-  };
+  }, [wanted, factory]);
+
+  if (model === null || key === null) {
+    return NOTHING;
+  }
+  if (settled === null) {
+    return PENDING;
+  }
+  if (settled.key === key) {
+    return { model, layout: settled.layout, problem: settled.problem, pending: false };
+  }
+  // A changed graph, still being laid out: the last board stays up meanwhile.
+  return settled.layout !== null
+    ? { model: settled.model, layout: settled.layout, problem: null, pending: false }
+    : PENDING;
 }

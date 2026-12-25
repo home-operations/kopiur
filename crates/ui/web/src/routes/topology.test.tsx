@@ -56,7 +56,7 @@ vi.mock("../components/topology/layout", async (importOriginal) => {
 /** Every node in one column, every edge a straight line between two of them. */
 function column(model: TopologyModel | null): TopologyLayoutState {
   if (model === null) {
-    return { layout: null, problem: null, pending: false };
+    return { model: null, layout: null, problem: null, pending: false };
   }
   const nodes = new Map<string, { x: number; y: number; width: number; height: number }>();
   model.nodes.forEach((node, index) => {
@@ -81,7 +81,7 @@ function column(model: TopologyModel | null): TopologyLayoutState {
     nodes,
     edges,
   };
-  return { layout, problem: null, pending: false };
+  return { model, layout, problem: null, pending: false };
 }
 
 const board = () => screen.findByRole("region", { name: "Topology" });
@@ -317,7 +317,7 @@ describe("Topology", () => {
   });
 
   it("shows a skeleton while the layout is still running", async () => {
-    mocks.layout = () => ({ layout: null, problem: null, pending: true });
+    mocks.layout = () => ({ model: null, layout: null, problem: null, pending: true });
     mockApi({ "/api/v1/graph": jsonResponse(FIXTURE_GRAPH) });
     mountApp("/topology");
     const region = await board();
@@ -373,6 +373,7 @@ describe("Topology", () => {
   it("says why the board is not drawn when the layout itself fails", async () => {
     const { layoutProblem } = await import("../components/topology/layout");
     mocks.layout = () => ({
+      model: null,
       layout: null,
       problem: layoutProblem("no layout algorithm 'layered'"),
       pending: false,

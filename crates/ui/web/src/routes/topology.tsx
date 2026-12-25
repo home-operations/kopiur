@@ -76,7 +76,14 @@ function Topology() {
   // An empty graph is never handed to the engine: there is nothing to lay
   // out, and the empty state says so better than an empty canvas would.
   const toLayOut = model !== null && model.nodes.length > 0 ? model : null;
-  const { layout, problem: layoutFailure, pending: laying } = useTopologyLayout(toLayOut);
+  // `drawn` is the model the layout's positions belong to: this read's, or —
+  // while a changed graph is still being laid out — the last one's.
+  const {
+    model: drawn,
+    layout,
+    problem: layoutFailure,
+    pending: laying,
+  } = useTopologyLayout(toLayOut);
 
   const board = graph.data !== undefined && graph.data.nodes.length > 0;
 
@@ -105,11 +112,11 @@ function Topology() {
               // No retry: the layout is deterministic, so the same graph would
               // fail the same way. The problem's fix names what to do instead.
               <ErrorState problem={layoutFailure} what="the topology" />
-            ) : laying || layout === null || model === null ? (
+            ) : laying || layout === null || drawn === null ? (
               <LoadingState what="the topology layout" rows={6} />
             ) : (
               <div className="topo-layout">
-                <Graph model={model} layout={layout} />
+                <Graph model={drawn} layout={layout} />
               </div>
             )
           }
