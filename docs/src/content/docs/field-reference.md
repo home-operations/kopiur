@@ -3659,8 +3659,8 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `endTime` | string | — | When that run completed or failed (RFC3339). |
-| `startTime` | string | — | When the mover began work on the restore, connecting to the repository included (RFC3339). Written when the run ends, completed or failed. A run whose pod was retried records its last pod's times. |
+| `endTime` | string | — | When that same pod completed or failed the restore (RFC3339). |
+| `startTime` | string | — | When the mover began work on the restore, connecting to the repository included (RFC3339). Written by the mover pod when it ends, completed or failed. When the Job retried its pod, these are the times of the last pod that could report: one that was killed (out of memory, evicted) writes nothing, and the times of the pod before it stay. |
 
 ---
 

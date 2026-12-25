@@ -26,7 +26,7 @@ use crate::flow::snapshot::run_snapshot;
 pub(crate) async fn run_generic_flow(
     client: &KopiaClient,
     spec: &MoverWorkSpec,
-    connect: &ConnectSpec,
+    connect: Result<ConnectSpec>,
     access: RepositoryAccess,
 ) -> Result<()> {
     // A best-effort status reporter. If we cannot build a kube client
@@ -62,19 +62,26 @@ pub(crate) async fn run_generic_flow(
 /// report: the update to PATCH, and what the process exits with. The same
 /// [`MoverError`](kopiur_mover::error::MoverError) that built a failure's `status.failure` block (class, stderr
 /// tail, retry hint) is the error returned — no stringly re-wrap.
+///
+/// `connect` is an error when the backend's credential files could not be
+/// written. That is the run's failure like any other, so it is reported as one.
 pub(crate) async fn run_to_terminal(
     client: &KopiaClient,
     spec: &MoverWorkSpec,
-    connect: &ConnectSpec,
+    connect: Result<ConnectSpec>,
     access: RepositoryAccess,
     reporter: &StatusReporter,
 ) -> (StatusUpdate, Result<()>) {
     let started_at = chrono::Utc::now();
     // Connect AND throttle as one operation — see `connect_and_throttle`.
-    let ran = match connect_and_throttle(client, connect, spec.cache, &spec.throttle, access).await
-    {
-        Err(e) => Err(e.into_mover_error(KopiaOp::RepositoryConnect)),
-        Ok(()) => execute(client, spec, reporter).await,
+    let ran = match connect {
+        Err(e) => Err(e),
+        Ok(connect) => {
+            match connect_and_throttle(client, &connect, spec.cache, &spec.throttle, access).await {
+                Err(e) => Err(e.into_mover_error(KopiaOp::RepositoryConnect)),
+                Ok(()) => execute(client, spec, reporter).await,
+            }
+        }
     };
     let (update, outcome) = match ran {
         Ok(update) => (update, Ok(())),

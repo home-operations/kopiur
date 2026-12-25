@@ -274,11 +274,13 @@ pub struct RestoreTargetStatus {
 #[serde(rename_all = "camelCase")]
 pub struct RestoreTiming {
     /// When the mover began work on the restore, connecting to the repository
-    /// included (RFC3339). Written when the run ends, completed or failed. A run
-    /// whose pod was retried records its last pod's times.
+    /// included (RFC3339). Written by the mover pod when it ends, completed or
+    /// failed. When the Job retried its pod, these are the times of the last pod
+    /// that could report: one that was killed (out of memory, evicted) writes
+    /// nothing, and the times of the pod before it stay.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_time: Option<String>,
-    /// When that run completed or failed (RFC3339).
+    /// When that same pod completed or failed the restore (RFC3339).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_time: Option<String>,
 }

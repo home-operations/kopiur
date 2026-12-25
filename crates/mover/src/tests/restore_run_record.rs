@@ -58,7 +58,7 @@ async fn run(connect_ok: bool, operation: serde_json::Value) -> (StatusUpdate, b
     let access = RepositoryAccess::ReadOnly;
     let kopia = kopia(connect_ok);
     let (update, outcome) =
-        run_to_terminal(&kopia.client(), &spec, &connect, access, &reporter).await;
+        run_to_terminal(&kopia.client(), &spec, Ok(connect), access, &reporter).await;
     (update, outcome.is_ok())
 }
 
@@ -157,4 +157,28 @@ async fn a_restore_records_the_repository_it_read() {
     )
     .await;
     assert!(update.resolved.is_none());
+}
+
+/// Credentials that cannot be written stop the run before it connects. That is
+/// reported like any other failure, not left to the pod log.
+#[tokio::test]
+async fn a_restore_that_cannot_prepare_its_credentials_reports_the_failure() {
+    let spec = work_spec(restore_of(serde_json::json!({ "snapshot": "good" }), nas()));
+    let reporter = StatusReporter::log_only(spec.target_ref.clone());
+    let refused = MoverError::from(kopiur_mover::error::SpecError::WorkSpecPathMissing);
+    let words = refused.to_string();
+    let kopia = kopia(true);
+    let before = chrono::Utc::now();
+    let (update, outcome) = run_to_terminal(
+        &kopia.client(),
+        &spec,
+        Err(refused),
+        RepositoryAccess::ReadOnly,
+        &reporter,
+    )
+    .await;
+    assert_eq!(outcome.unwrap_err().to_string(), words);
+    assert_eq!(update.phase.as_deref(), Some("Failed"));
+    assert!(update.failure.as_ref().unwrap().message.contains(&words));
+    assert_timed(&update, before);
 }
