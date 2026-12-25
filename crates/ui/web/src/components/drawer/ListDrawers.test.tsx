@@ -154,7 +154,10 @@ describe("the drawer for a kind with no page of its own", () => {
       .join("\n");
     expect(foot).not.toMatch(/overflow(-y)?:\s*(auto|scroll)/);
     expect(foot).not.toMatch(/max-height/);
-    const question = rules.find((r) => r.selector === ".side-panel__foot .popover__panel");
+    const question = rules.find(
+      // Every question but one pinned to the screen, which its inline style places.
+      (r) => r.selector === '.side-panel__foot .popover__panel:not([data-strategy="fixed"])',
+    );
     expect(question?.body).toMatch(/max-height/);
     expect(question?.body).toMatch(/overflow-y:\s*auto/);
   });
@@ -166,7 +169,10 @@ describe("the drawer for a kind with no page of its own", () => {
 
   it("opens a question upward from its button", () => {
     const rules = cssRules(readStyles());
-    const question = rules.find((r) => r.selector === ".side-panel__foot .popover__panel");
+    const question = rules.find(
+      // Every question but one pinned to the screen, which its inline style places.
+      (r) => r.selector === '.side-panel__foot .popover__panel:not([data-strategy="fixed"])',
+    );
     expect(question?.body).toMatch(/bottom:\s*calc\(100%/);
   });
 });

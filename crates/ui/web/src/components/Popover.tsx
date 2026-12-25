@@ -9,6 +9,8 @@ import {
   useState,
 } from "react";
 
+import { type FixedPlace, placeFixed, shiftIntoView } from "./popoverPlace";
+
 /** What the trigger must carry so the popover can open, close and be found. */
 export interface PopoverTriggerProps {
   ref: Ref<HTMLButtonElement>;
@@ -48,8 +50,20 @@ export interface PopoverProps {
   children: ReactNode | ((close: () => void) => ReactNode);
 }
 
-/** Space between the trigger and the panel, as in the stylesheet. */
-const GAP = 6;
+const px = (value: number | undefined): string | undefined =>
+  value === undefined ? undefined : `${String(value)}px`;
+
+function samePlace(a: FixedPlace | null, b: FixedPlace): boolean {
+  return (
+    a !== null &&
+    a.side === b.side &&
+    a.top === b.top &&
+    a.bottom === b.bottom &&
+    a.left === b.left &&
+    a.right === b.right &&
+    a.maxHeight === b.maxHeight
+  );
+}
 
 const FOCUSABLE =
   'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
@@ -66,6 +80,12 @@ const FOCUSABLE =
  * box that clips — a table's scrolling card — it pins itself to the trigger
  * on screen instead (`strategy="fixed"`). Content that needs Escape for itself (cancelling a drag) can
  * keep it with `onEscape`.
+ *
+ * It stays inside the viewport (`popoverPlace.ts`). A pinned panel opens on
+ * the other side of its trigger when only that side has room, is capped to
+ * the room there and scrolls inside itself when neither does, and is slid
+ * back from a screen edge; a panel in the page's flow is slid sideways the
+ * same way.
  */
 export function Popover({
   label,
@@ -92,31 +112,68 @@ export function Popover({
     change.current = onOpenChange;
   });
 
-  // Where a fixed panel sits: measured from the trigger, again on every
-  // scroll (of anything) and resize while open.
-  const [place, setPlace] = useState<CSSProperties | null>(null);
+  // Where a fixed panel sits: measured from the trigger and its own size,
+  // again on every scroll (of anything), on resize, and when its content
+  // changes size (a list that arrives after it opened) while open.
+  const [place, setPlace] = useState<FixedPlace | null>(null);
   useLayoutEffect(() => {
     if (!open || strategy !== "fixed" || button === null) return undefined;
     const measure = () => {
-      const box = button.getBoundingClientRect();
-      setPlace({
-        position: "fixed",
-        ...(side === "top"
-          ? { bottom: `${String(window.innerHeight - box.top + GAP)}px` }
-          : { top: `${String(box.bottom + GAP)}px` }),
-        ...(align === "end"
-          ? { right: `${String(window.innerWidth - box.right)}px` }
-          : { left: `${String(box.left)}px` }),
+      const node = panel.current;
+      const box = node?.getBoundingClientRect();
+      const next = placeFixed({
+        trigger: button.getBoundingClientRect(),
+        panel: {
+          width: box?.width ?? 0,
+          // Its natural height, even while capped and scrolling.
+          height:
+            node === null || box === undefined
+              ? 0
+              : Math.max(box.height, node.scrollHeight + node.offsetHeight - node.clientHeight),
+        },
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+        side,
+        align,
       });
+      setPlace((current) => (samePlace(current, next) ? current : next));
     };
     measure();
     window.addEventListener("scroll", measure, true);
     window.addEventListener("resize", measure);
+    const resized = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    if (panel.current !== null) resized?.observe(panel.current);
     return () => {
       window.removeEventListener("scroll", measure, true);
       window.removeEventListener("resize", measure);
+      resized?.disconnect();
     };
   }, [open, strategy, button, side, align]);
+
+  // A panel in the page's flow is slid sideways when it would hang off the
+  // screen. Measured against where it would sit unshifted.
+  const [shift, setShift] = useState(0);
+  const shifted = useRef(0);
+  useLayoutEffect(() => {
+    if (!open || strategy !== "absolute") return undefined;
+    const measure = () => {
+      const box = panel.current?.getBoundingClientRect();
+      // No box: not laid out (or a test, where nothing is).
+      if (box === undefined || box.width === 0) return;
+      const next = shiftIntoView(
+        { left: box.left - shifted.current, right: box.right - shifted.current },
+        window.innerWidth,
+      );
+      if (next !== shifted.current) {
+        shifted.current = next;
+        setShift(next);
+      }
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => {
+      window.removeEventListener("resize", measure);
+    };
+  }, [open, strategy]);
 
   const close = () => {
     onOpenChange(false);
@@ -175,13 +232,9 @@ export function Popover({
           role="dialog"
           aria-label={label}
           data-align={align}
-          data-side={side}
+          data-side={strategy === "fixed" && place !== null ? place.side : side}
           data-strategy={strategy}
-          style={
-            strategy === "fixed"
-              ? (place ?? { position: "fixed", visibility: "hidden" })
-              : undefined
-          }
+          style={panelStyle(strategy, place, shift)}
           {...panelData}
         >
           {typeof children === "function" ? children(close) : children}
@@ -189,4 +242,29 @@ export function Popover({
       ) : null}
     </div>
   );
+}
+
+/** The inline style that places the panel; nothing for one sitting where the stylesheet puts it. */
+function panelStyle(
+  strategy: "absolute" | "fixed",
+  place: FixedPlace | null,
+  shift: number,
+): CSSProperties | undefined {
+  if (strategy === "absolute") {
+    return shift === 0 ? undefined : { translate: `${String(shift)}px 0` };
+  }
+  if (place === null) {
+    // Rendered once unseen, to be measured.
+    return { position: "fixed", visibility: "hidden" };
+  }
+  return {
+    position: "fixed",
+    top: px(place.top),
+    bottom: px(place.bottom),
+    left: px(place.left),
+    right: px(place.right),
+    ...(place.maxHeight !== undefined
+      ? { maxHeight: px(place.maxHeight), overflowY: "auto" as const }
+      : {}),
+  };
 }
