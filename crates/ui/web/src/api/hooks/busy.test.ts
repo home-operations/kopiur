@@ -7,6 +7,7 @@ import type {
   ReplicationsView,
   RestorePhaseView,
   RestoreRow,
+  SnapshotDetail,
   SnapshotPhaseView,
   SnapshotRow,
 } from "../types";
@@ -17,6 +18,7 @@ import {
   replicationsBusy,
   restoreBusy,
   snapshotBusy,
+  snapshotDetailBusy,
   statusBusy,
 } from "./busy";
 
@@ -111,8 +113,8 @@ describe("what counts as something running", () => {
       now: "2026-10-08T02:00:00Z",
       report: { inFlight: { snapshots, restores } },
     });
-    expect(statusBusy(report(2, 0))).toBe(true);
-    expect(statusBusy(report(0, 1))).toBe(true);
+    expect(statusBusy(report(2, 0))).toBeTruthy();
+    expect(statusBusy(report(0, 1))).toBeTruthy();
     expect(statusBusy(report(0, 0))).toBe(false);
     // A report this bundle cannot read says nothing is running, not everything.
     expect(statusBusy({ now: "", report: null })).toBe(false);
@@ -126,9 +128,33 @@ describe("what counts as something running", () => {
       snapshotWindowHours: 24,
       generatedAt: "",
     });
-    expect(overviewBusy(view("snapshot", 1))).toBe(true);
+    expect(overviewBusy(view("snapshot", 1))).toBeTruthy();
     expect(overviewBusy(view("snapshot", 0))).toBe(false);
     // A repository can sit Pending for good; that is not work in flight.
     expect(overviewBusy(view("repository", 1))).toBe(false);
+  });
+
+  it("a snapshot held by a gate is not: nothing will move until someone acts", () => {
+    const held = {
+      row: snapshot("pending"),
+      sources: [],
+      lineage: { copies: [] },
+      logTail: [],
+      conditions: [],
+      gates: [{ gate: "privileged-mover", severity: "blocking", message: "held" }],
+      browsable: false,
+    } as unknown as SnapshotDetail;
+    expect(snapshotDetailBusy(held)).toBe(false);
+    expect(snapshotDetailBusy({ ...held, gates: [] })).toBe(true);
+  });
+
+  it("the status report and the overview name the work, so a parked count can be told from a moving one", () => {
+    const report = (snapshots: number) => ({
+      now: "",
+      report: { inFlight: { snapshots, restores: 1 } },
+    });
+    expect(statusBusy(report(2))).toBe(statusBusy({ ...report(2), now: "later" }));
+    expect(statusBusy(report(2))).not.toBe(statusBusy(report(1)));
+    expect(typeof statusBusy(report(2))).toBe("string");
   });
 });

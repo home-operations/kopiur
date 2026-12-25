@@ -6,6 +6,12 @@
  *   (`busy.ts`), or an action was just taken from this console
  *   (`noteAction`): what was asked for is about to start, and the read that
  *   will show it has usually not seen it yet.
+ * - **Only while that work is moving.** An object can sit `Pending` on
+ *   something only a person can fix — a gate, a missing Secret, a held
+ *   deletion — and would otherwise hold a page at the busy pace for as long
+ *   as it is open. So the busy pace is earned by *change*: once an in-flight
+ *   answer has read the same for `POLL.settle`, it drops to the idle pace,
+ *   and picks the busy one up again the moment anything moves.
  * - **At the idle pace otherwise** (20s for lists and open objects). A read
  *   marked `steady` stays at its idle pace always.
  * - **Never in a hidden tab.** TanStack skips an interval refetch while the
@@ -36,14 +42,21 @@ export const POLL = {
   ceiling: 120_000,
   /** How long after an action everything on screen is read at the busy pace. */
   boost: 30_000,
+  /** How long work in flight may go without changing before it stops earning the busy pace. */
+  settle: 60_000,
 } as const;
 
 /** How one read is polled. */
 export interface Poll<T> {
   /** The wait between reads while nothing is running. */
   idle: number;
-  /** Whether this answer shows work in flight; absent, the read is never "busy" on its own. */
-  busy?: ((data: T) => boolean) | undefined;
+  /**
+   * Whether this answer shows work in flight; absent, the read is never
+   * "busy" on its own. A string is "yes, and this is what": a signature of
+   * the work, for an answer that differs on every read (it carries a
+   * timestamp) and so cannot be compared whole — see `settle` below.
+   */
+  busy?: ((data: T) => boolean | string) | undefined;
   /**
    * Keep to `idle` whatever is going on: never the busy pace, not even just
    * after an action. For a read that is slow because it costs something (the
@@ -112,7 +125,7 @@ export async function countingFailures<T>(
  * inside TanStack's timer: the pace is a convenience, and the page that
  * renders the same body is where a malformed one is reported.
  */
-function showsWork<T>(poll: Poll<T>, data: T | undefined): boolean {
+function showsWork<T>(poll: Poll<T>, data: T | undefined): boolean | string {
   if (data === undefined || poll.busy === undefined) {
     return false;
   }
@@ -121,6 +134,30 @@ function showsWork<T>(poll: Poll<T>, data: T | undefined): boolean {
   } catch {
     return false;
   }
+}
+
+/** The work each query last showed, and since when it has looked like that. */
+const moving = new WeakMap<Query, { mark: unknown; since: number }>();
+
+/**
+ * Whether the work this answer shows is still moving: it has changed within
+ * `POLL.settle`. What "changed" compares is the predicate's signature when it
+ * gave one, else the answer itself — TanStack hands back the very same object
+ * when a read brings nothing new, so identity is enough.
+ */
+function stillMoving<T>(query: Query, poll: Poll<T>, data: T | undefined, at: number): boolean {
+  const work = showsWork(poll, data);
+  if (work === false) {
+    moving.delete(query);
+    return false;
+  }
+  const mark: unknown = work === true ? data : work;
+  const held = moving.get(query);
+  if (held === undefined || held.mark !== mark) {
+    moving.set(query, { mark, since: at });
+    return true;
+  }
+  return at - held.since < POLL.settle;
 }
 
 /**
@@ -133,14 +170,12 @@ export function pollInterval<T>(
   now: () => number = Date.now,
 ): (query: Query<T, ApiProblemError, T>) => number {
   return (query) => {
-    const busy =
-      poll.steady !== true &&
-      (now() < actionBoostUntil(client) || showsWork(poll, query.state.data));
-    return pollDelay({
-      busy,
-      idle: poll.idle,
-      // The map is keyed by the query itself, whatever it is typed to hold.
-      failures: failures.get(query as unknown as Query) ?? 0,
-    });
+    // The maps are keyed by the query itself, whatever it is typed to hold.
+    const key = query as unknown as Query;
+    const at = now();
+    // Asked first, always: it also keeps the record of when the work last moved.
+    const working = stillMoving(key, poll, query.state.data, at);
+    const busy = poll.steady !== true && (at < actionBoostUntil(client) || working);
+    return pollDelay({ busy, idle: poll.idle, failures: failures.get(key) ?? 0 });
   };
 }
