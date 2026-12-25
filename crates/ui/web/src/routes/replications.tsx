@@ -7,6 +7,7 @@ import { QueryState } from "../components/QueryState";
 import { ReplicationTable } from "../components/ReplicationTable";
 import { replicationRows } from "../components/replication";
 import { useCurrentNamespace } from "../util/namespace";
+import { useNow } from "../util/useNow";
 
 /**
  * Replications — every copy out of a repository, of either kind, in one
@@ -25,6 +26,8 @@ export const Route = createFileRoute("/replications")({
 
 function Replications() {
   const namespace = useCurrentNamespace();
+  // The table's ages tick (`useNow`); it does not read the clock itself.
+  const now = useNow();
   const replications = useReplications(namespace);
   const scope = namespace ?? "all namespaces";
   const rows = replications.data === undefined ? [] : replicationRows(replications.data);
@@ -50,7 +53,7 @@ function Replications() {
             </EmptyState>
           }
         >
-          {() => <ReplicationTable rows={rows} />}
+          {() => <ReplicationTable rows={rows} now={now} />}
         </QueryState>
       </section>
 

@@ -10,6 +10,7 @@ import { Facts, type Fact } from "../Facts";
 import { InspectLink } from "../InspectLink";
 import { SnapshotField } from "../ResourceFields";
 import { formatTimestamp, humanBytes, relativeTime } from "../../util/format";
+import { useNow } from "../../util/useNow";
 import { browseSearch, parseSnapshotParam } from "./browse";
 
 export interface ActiveSnapshotProps {
@@ -27,6 +28,7 @@ export interface ActiveSnapshotProps {
  */
 export function ActiveSnapshot({ target, value, scope, children }: ActiveSnapshotProps) {
   const navigate = useNavigate();
+  const now = useNow();
   const detail = useSnapshot(target?.namespace ?? "", target?.name ?? "", {
     enabled: target !== null,
   });
@@ -47,7 +49,7 @@ export function ActiveSnapshot({ target, value, scope, children }: ActiveSnapsho
         term: "Taken",
         value: (
           <>
-            {formatTimestamp(at)} <span className="facts__age">({relativeTime(at)})</span>
+            {formatTimestamp(at)} <span className="facts__age">({relativeTime(at, now)})</span>
           </>
         ),
       });

@@ -16,6 +16,7 @@ import { targetFromGraphId } from "../components/drawer/graphFacts";
 import { inspectToken } from "../components/inspect";
 import { relativeTime } from "../util/format";
 import { namespaceFromSearch, useCurrentNamespace } from "../util/namespace";
+import { useNow } from "../util/useNow";
 
 /**
  * Topology — where the copies of your data are, and where a copy was
@@ -138,6 +139,7 @@ function Topology() {
 /** The one sentence over the board, with the counts it is drawn from. */
 function Verdict({ model }: { model: ReturnType<typeof topologyModel> }) {
   const verdict = topologyVerdict(model);
+  const now = useNow();
   const lamp = healthLamp(verdict.health);
   const Icon = lamp.icon;
   const facts = [
@@ -153,7 +155,7 @@ function Verdict({ model }: { model: ReturnType<typeof topologyModel> }) {
       </span>
       <span className="verdict__text">{verdict.text}</span>
       <span className="verdict__meta">
-        {facts.join(" · ")} · drawn {relativeTime(model.generatedAt)}
+        {facts.join(" · ")} · drawn {relativeTime(model.generatedAt, now)}
       </span>
     </h2>
   );

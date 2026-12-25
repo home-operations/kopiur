@@ -8,6 +8,7 @@ import { MaintenanceTable } from "../components/MaintenanceTable";
 import { RunDialog } from "../components/actions/RunDialog";
 import { QueryState } from "../components/QueryState";
 import { useCurrentNamespace } from "../util/namespace";
+import { useNow } from "../util/useNow";
 
 /**
  * Maintenance — every `Maintenance` resource, its two run tracks, and the
@@ -39,6 +40,8 @@ type OpenRow = string | null;
 
 function Maintenance() {
   const namespace = useCurrentNamespace();
+  // The table's ages tick (`useNow`); it does not read the clock itself.
+  const now = useNow();
   const maintenance = useMaintenance(namespace);
   const [open, setOpen] = useState<OpenRow>(null);
   const scope = namespace ?? "all namespaces";
@@ -76,6 +79,7 @@ function Maintenance() {
         >
           {(data) => (
             <MaintenanceTable
+              now={now}
               rows={data}
               renderAction={(row) => {
                 const id = `${row.namespace}/${row.name}`;

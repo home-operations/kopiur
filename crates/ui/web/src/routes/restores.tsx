@@ -7,6 +7,7 @@ import { QueryState } from "../components/QueryState";
 import { RestoreTable } from "../components/RestoreTable";
 import { RestoreDialog } from "../components/actions/RestoreDialog";
 import { useCurrentNamespace } from "../util/namespace";
+import { useNow } from "../util/useNow";
 
 /**
  * Restores — every `Restore` in scope, and the button that creates one.
@@ -26,6 +27,8 @@ export const Route = createFileRoute("/restores")({
 
 function Restores() {
   const namespace = useCurrentNamespace();
+  // The table's ages tick (`useNow`); it does not read the clock itself.
+  const now = useNow();
   const restores = useRestores(namespace);
   const scope = namespace ?? "all namespaces";
 
@@ -63,7 +66,7 @@ function Restores() {
             </EmptyState>
           }
         >
-          {(data) => <RestoreTable restores={data} />}
+          {(data) => <RestoreTable restores={data} now={now} />}
         </QueryState>
       </section>
     </div>

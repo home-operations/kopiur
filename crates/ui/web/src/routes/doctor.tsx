@@ -14,6 +14,7 @@ import { type HealthKey, healthLamp } from "../components/health";
 import { parseGoDuration } from "../util/duration";
 import { relativeTime } from "../util/format";
 import { useCurrentNamespace } from "../util/namespace";
+import { useNow } from "../util/useNow";
 
 /**
  * Doctor — the checks `kubectl kopiur doctor` runs, as the signed-in user.
@@ -121,7 +122,7 @@ function Doctor() {
     stuckThreshold: windowFor(stuckThreshold),
     failureLookback: windowFor(failureLookback),
   });
-  const now = new Date();
+  const now = useNow();
   // A window the URL named that the report could not use. Said out loud: the
   // control shows the value and what is wrong with it, and this says which
   // window the run actually used instead.

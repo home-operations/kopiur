@@ -27,6 +27,7 @@ import { Tabs } from "../Tabs";
 import { topologyModel, type TopologyModel } from "../topology/model";
 import { useExiting } from "../useExiting";
 import { useCurrentNamespace } from "../../util/namespace";
+import { useNow } from "../../util/useNow";
 import type { DrawerData } from "./drawerData";
 import { EdgeList, GhostFinding } from "./GraphSections";
 import { graphContext } from "./graphFacts";
@@ -242,7 +243,10 @@ function Drawer({ target, onClose, leaving, onExited, depth, panelsAbove }: Draw
   // starts it on its first tab.
   const [tab, setTab] = useState<{ token: string; id: string }>({ token, id: "" });
   const selected = tab.token === token ? tab.id : "";
-  const view = loaded.state === "ready" ? drawerView(loaded.data, new Date()) : undefined;
+  // The drawer's ages and countdowns tick; nothing inside it reads the clock
+  // for itself.
+  const now = useNow();
+  const view = loaded.state === "ready" ? drawerView(loaded.data, now) : undefined;
   return (
     <SidePanel
       kind={target.kind}

@@ -9,6 +9,7 @@ import { QueryState } from "../components/QueryState";
 import { ScheduleTable } from "../components/ScheduleTable";
 import { SuspendToggle } from "../components/actions/SuspendToggle";
 import { useCurrentNamespace } from "../util/namespace";
+import { useNow } from "../util/useNow";
 
 /**
  * Schedules — every `SnapshotSchedule`, with the one control an operator
@@ -36,6 +37,8 @@ type OpenRow = string | null;
 
 function Schedules() {
   const namespace = useCurrentNamespace();
+  // The table's ages tick (`useNow`); it does not read the clock itself.
+  const now = useNow();
   const schedules = useSchedules(namespace);
   const [open, setOpen] = useState<OpenRow>(null);
   const scope = namespace ?? "all namespaces";
@@ -63,6 +66,7 @@ function Schedules() {
         >
           {(data) => (
             <ScheduleTable
+              now={now}
               schedules={data}
               renderAction={(schedule) => (
                 <SuspendToggle
