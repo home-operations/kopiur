@@ -140,7 +140,7 @@ Some work is waiting on purpose, or has only just started waiting, so its age al
 - **A populator Restore that no PVC has claimed yet** (`AwaitingClaim=True`) is not reported for its age. You can keep one in Git for months. The exception is an unclaimed Restore held by a repository that is not `Ready`: the operator does not look for claims during that wait, so an app could be waiting without it showing. Doctor treats it like any other Restore in an outage.
 - **A claimed populator Restore** is measured from when a PVC first claimed it.
 - **A Snapshot or Restore held by a suspended repository** (reason `RepositorySuspended`) is not reported for its age while it has not started and the repository is still suspended. It continues when you unsuspend the repository. From then on it is measured from its creation again, so an old one can be reported for a short time until it finishes.
-- **A Restore waiting for a repository that is not `Ready`** is measured from when the repository stopped being `Ready`.
+- **A Restore waiting for a repository that is not `Ready`** is measured from the start of the current wait: when the repository last stopped being `Ready`, or when a PVC claimed the Restore if that came later. If the repository keeps recovering and failing again, each new failure restarts the clock; doctor reports the repository itself while it is down.
 
 Doctor reads the repository to confirm the last two. If you may not read it, or doctor cannot work out which one it is, the work is measured by what its own status says and may be reported early. With `-n`, that includes work whose `SnapshotPolicy` is in another namespace.
 
