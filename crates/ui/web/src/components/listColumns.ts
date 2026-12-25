@@ -53,15 +53,16 @@ export type PolicyColumn =
 
 export const POLICY_COLUMNS: readonly ColumnSpec<PolicyColumn>[] = [
   // Floors that add up to less than a desktop card (1150px) with the Last run
-  // column in: the two "never …" pills keep their 180, so the name, the
-  // repository reference and the State word give up the slack they had.
+  // column in. State holds the policy's pill — "Repository missing" is its
+  // longest word — so it keeps 170; the two time columns hold a relative time
+  // or a quiet "never verified", not a pill, and give that room up.
   { id: "policy", label: "Policy", width: 280, min: 200, locked: true, sort: "text" },
   { id: "writesInto", label: "Writes into", width: 240, min: 180 },
-  { id: "state", label: "State", width: 130, min: 120, sort: "state" },
+  { id: "state", label: "State", width: 180, min: 170, sort: "state" },
   // A failure message wraps under the pill, three lines of it.
   { id: "lastRun", label: "Last run", width: 190, min: 150, sort: "state" },
-  { id: "lastSnapshot", label: "Last snapshot", width: 180, min: 180, sort: "time" },
-  { id: "lastVerified", label: "Last verified", width: 180, min: 180, sort: "time" },
+  { id: "lastSnapshot", label: "Last snapshot", width: 140, min: 130, sort: "time" },
+  { id: "lastVerified", label: "Last verified", width: 140, min: 130, sort: "time" },
   { id: "snapshots", label: "Snapshots", width: 110, min: 110, numeric: true, sort: "number" },
 ];
 

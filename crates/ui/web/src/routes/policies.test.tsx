@@ -128,7 +128,7 @@ describe("Policies", () => {
       "failed",
     );
     const ref = within(row).getByRole("link", { name: /gone/ });
-    expect(ref).toHaveTextContent("does not exist");
+    expect(ref.closest("li")).toHaveTextContent("does not exist");
     expect(within(row).queryByText("Active")).toBeNull();
   });
 

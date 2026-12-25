@@ -14,8 +14,10 @@ export interface NavTally {
   /** How many are failed; the section shows a failed count when non-zero. */
   failing: number;
   /**
-   * The window the count covers when it is not every object: "24h" for
-   * Snapshots, whose count is the overview's window. Drawn beside the total.
+   * What the count covers when it is not every object, as drawn beside the
+   * total: "in 24h" for Snapshots, whose count is the overview's window, and
+   * "recent" for Restores, which are those that finished in that window plus
+   * every one that has not finished.
    */
   window?: string;
   /** "4 in the last 24h: 1 failed, 2 ok" — the bar as a sentence. */
@@ -79,12 +81,35 @@ export function navTally(overview: OverviewView | undefined, to: NavPath): NavTa
     const n = byKey.get(key) ?? 0;
     return n > 0 ? [{ key, n }] : [];
   });
-  const hours = to === "/snapshots" ? `${String(overview.snapshotWindowHours)}h` : undefined;
-  const window = hours !== undefined ? ` in the last ${hours}` : "";
+  const hours = `${String(overview.snapshotWindowHours)}h`;
+  // What the server's count covers, in words and as drawn. A restore stays in
+  // the cluster until someone deletes it, so the overview counts only the
+  // ones that finished in the window, plus every one still unfinished — and
+  // "none" there is not "no restores at all", so the zero case says it too.
+  const covers =
+    to === "/snapshots"
+      ? {
+          words: ` in the last ${hours}`,
+          none: `none in scope in the last ${hours}`,
+          drawn: `in ${hours}`,
+        }
+      : to === "/restores"
+        ? {
+            words: ` in the last ${hours} or unfinished`,
+            none: `none in the last ${hours} or unfinished`,
+            drawn: "recent",
+          }
+        : { words: "", none: "none in scope", drawn: undefined };
+  // What the caller's rights hide is not a state of the object: it is counted
+  // apart from "unknown", never as failed, and said after everything else.
+  const hidden = tallies.reduce((sum, t) => sum + t.notVisible, 0);
+  const hiddenWords =
+    hidden > 0 ? `; ${String(hidden)} cannot be checked with your permissions` : "";
   const words =
-    (parts.length === 0
-      ? `none in scope${window}`
-      : `${String(total)}${window}: ${parts.map((p) => `${String(p.n)} ${WORD[p.key]}`).join(", ")}`) +
+    (total === 0
+      ? covers.none
+      : `${String(total)}${covers.words}: ${parts.map((p) => `${String(p.n)} ${WORD[p.key]}`).join(", ")}`) +
+    hiddenWords +
     partly;
   return {
     total,
@@ -92,6 +117,6 @@ export function navTally(overview: OverviewView | undefined, to: NavPath): NavTa
     failing: byKey.get("failed") ?? 0,
     words,
     refused: false,
-    ...(hours !== undefined ? { window: hours } : {}),
+    ...(covers.drawn !== undefined ? { window: covers.drawn } : {}),
   };
 }

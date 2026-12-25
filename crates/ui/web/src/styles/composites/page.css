@@ -347,3 +347,85 @@
   font-size: var(--text-xs);
   white-space: nowrap;
 }
+
+/* The overview's verdict is read at a glance, not as a sentence: the state
+   and a short headline share one line, and what the headline counts follows
+   as a row of short facts — a figure and what it counts — that wraps between
+   facts, never inside one. */
+.verdict--overview {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.verdict__line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.verdict__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--fg-muted);
+  font-size: var(--text-md);
+}
+
+.verdict__facts > li {
+  white-space: nowrap;
+}
+
+.verdict__count {
+  color: var(--fg);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+/* What could not be read, and what the caller's rights hide: said, quietly. */
+.verdict__aside {
+  margin: 0;
+  max-width: 75ch;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+/* ---- a refresh that failed over data still on screen (`StaleNotice`) -------
+   One quiet line above the data it is about: an icon, the sentence, Retry.
+   Not a banner — nothing was lost — and not tinted: the data under it is
+   merely old. It holds its line inside a drawer too, where it is the first
+   thing in the body. */
+.refresh-notice {
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-1) 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.refresh-notice__icon {
+  flex: none;
+  display: inline-flex;
+}
+
+.refresh-notice > .page__section-note {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.refresh-notice > .button {
+  flex: none;
+}
+
+/* In the drawer it sits in a head block of its own, which already pads it. */
+.drawer__head > .refresh-notice {
+  padding: 0;
+}

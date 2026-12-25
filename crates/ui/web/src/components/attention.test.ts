@@ -124,7 +124,6 @@ describe("attention", () => {
     });
     expect(result.items.map((i) => [i.target.name, i.health, i.state])).toEqual([
       ["ledger", "degraded", "Never succeeded"],
-      ["app-data", "degraded", "Never verified"],
     ]);
   });
 

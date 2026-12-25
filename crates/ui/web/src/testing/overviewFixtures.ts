@@ -8,6 +8,8 @@ import type {
   DoctorReportView,
   MaintenanceRow,
   OverviewView,
+  PolicyRow,
+  Problem,
   RepositorySummary,
   StatusOverview,
 } from "../api/types";
@@ -189,21 +191,39 @@ export const failingMaintenance: MaintenanceRow = {
   full: { lastRunAt: "2026-09-07T03:00:00Z", consecutiveFailures: 0 },
 };
 
+/** A policy with nothing to say for itself, typed so a new wire field cannot be forgotten. */
+export const quietPolicy: PolicyRow = {
+  readinessMode: "reconciled",
+  namespace: "media",
+  name: "nightly",
+  repositories: ["Repository/media/nas"],
+  missingRepositories: [],
+  notVisibleRepositories: [],
+  health: "healthy",
+  multiRepo: false,
+  suspended: false,
+  lastSuccessfulSnapshot: NOW,
+  lastVerified: NOW,
+};
+
+/** The body of a refresh that failed: a 503 keeps the data on screen, a 403 takes it away. */
+export function refreshProblem(status: number): Problem {
+  return {
+    type: status === 403 ? "urn:kopiur:problem:forbidden" : "urn:kopiur:problem:unavailable",
+    title: status === 403 ? "Forbidden" : "Unavailable",
+    status,
+    detail: "The apiserver did not answer.",
+    what: status === 403 ? "You may not list this here." : "The apiserver did not answer.",
+    why: "It may be restarting.",
+    fix: "wait a moment and retry",
+  };
+}
+
 /** The reads the overview makes besides the three each test sets: quiet unless overridden. */
 export function calm(over: Record<string, Response | ((url: URL) => Response)> = {}) {
   return {
     "/api/v1/overview": jsonResponse(overview),
-    "/api/v1/policies": jsonResponse([
-      {
-        namespace: "media",
-        name: "nightly",
-        repositories: ["Repository/media/nas"],
-        multiRepo: false,
-        suspended: false,
-        lastSuccessfulSnapshot: NOW,
-        lastVerified: NOW,
-      },
-    ]),
+    "/api/v1/policies": jsonResponse([quietPolicy]),
     "/api/v1/schedules": jsonResponse([]),
     "/api/v1/maintenance": jsonResponse([]),
     "/api/v1/snapshots": jsonResponse({ items: [], total: 0, offset: 0, limit: 25 }),

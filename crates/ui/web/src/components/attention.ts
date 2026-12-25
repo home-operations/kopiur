@@ -3,24 +3,22 @@ import type {
   DoctorObjectView,
   Health,
   MaintenanceRow,
+  ObjectKind,
+  OverviewView,
   PolicyRow,
   ReplicationsView,
   RepositorySummary,
+  RestoreRow,
   ScheduleRow,
+  SnapshotRow,
 } from "../api/types";
 import type { StalledRowView } from "../api/statusReport";
+import { listRows } from "./attentionRows";
 import type { InspectTarget } from "./inspect";
 import { kindOfLabel } from "./kind";
-import { replicationHealth } from "./replication";
-import { repositoryPhaseLabel } from "./repository";
-import {
-  TRIGGER_RETRY_FIX,
-  lastRun,
-  lastRunFailure,
-  runFailedAt,
-  triggerFailedInForce,
-  triggerFailure,
-} from "./runOutcome";
+import { splitFix } from "./splitFix";
+
+export { splitFix };
 
 /**
  * What the overview's "Needs attention" lists: one row per object that needs
@@ -33,7 +31,12 @@ import {
  * Shown side by side they told the same story three times in three styles, so
  * each object gets one row and the most specific account of it wins — the
  * doctor's (the operator's diagnosis plus the check's fix), then the status
- * report's condition message, then what the list row alone can say.
+ * report's condition message, then what the list row alone can say
+ * (`attentionRows.ts`).
+ *
+ * The verdict above the list is never red without a line here that says why:
+ * every failed object the overview counts gets a row, and where no read on
+ * this page can name one, `unlisted` says how many of which kind are left.
  */
 
 /** One thing wrong with an object, and what to do about it when someone said. */
@@ -60,10 +63,28 @@ export interface AttentionCheck {
   fix?: string;
 }
 
+/** Failed objects the overview counts that no read on this page could name. */
+export interface AttentionUnlisted {
+  kind: ObjectKind;
+  count: number;
+}
+
+/** A stalled object of a kind this bundle cannot open: said as the report said it. */
+export interface AttentionUnplaced {
+  kind: string;
+  object: string;
+  what: string;
+  fix?: string;
+}
+
 export interface Attention {
   /** Every object that needs someone, most recent first, undated worst first — none held back. */
   items: AttentionItem[];
   checks: AttentionCheck[];
+  /** What the verdict counts as failed and no row above names, by kind. */
+  unlisted: AttentionUnlisted[];
+  /** Stalled objects with nothing to open. */
+  unplaced: AttentionUnplaced[];
 }
 
 export interface AttentionSources {
@@ -75,21 +96,24 @@ export interface AttentionSources {
   replications?: ReplicationsView | undefined;
   stalled?: readonly StalledRowView[] | undefined;
   checks?: readonly DoctorCheckView[] | undefined;
+  /** Failed snapshots; only those the overview's window counts get a row. */
+  snapshots?: readonly SnapshotRow[] | undefined;
+  /** Every restore in scope; only the failed ones the overview counts get a row. */
+  restores?: readonly RestoreRow[] | undefined;
+  /** The fleet tallies the verdict reads: what it calls failed must be explained here. */
+  overview?: OverviewView | undefined;
+  /** The clock the overview's window is measured against. */
+  now?: Date | undefined;
 }
 
-/**
- * The operator writes its remedy into the condition message after `Fix:`; the
- * row gives it the fix plate instead of leaving it mid-sentence. A message
- * without one is all "what".
- */
-export function splitFix(message: string): AttentionProblem {
-  const match = /(^|[\s.;])Fix: /.exec(message);
-  if (match === null) return { what: message };
-  const at = match.index + (match[1] ?? "").length;
-  const what = message.slice(0, at).trim();
-  const fix = message.slice(at + "Fix: ".length).trim();
-  return what.length > 0 && fix.length > 0 ? { what, fix } : { what: message };
-}
+/** One list reader's way of adding a row; later accounts of the same object merge. */
+export type AddRow = (
+  target: InspectTarget,
+  health: Health,
+  state: string,
+  problem: AttentionProblem,
+  extra?: { rank?: number; at?: string | null | undefined },
+) => void;
 
 /** Which account of an object wins: lower is more specific. */
 const Source = { Doctor: 0, Stalled: 1, List: 2 } as const;
@@ -110,9 +134,6 @@ function rankOf(health: Health): number {
       return 4;
   }
 }
-
-/** A policy that was never verified is worth knowing, after everything else. */
-const NEVER_VERIFIED_RANK = 2;
 
 /** The pill's word for an object a doctor check named. */
 function doctorState(check: string): string {
@@ -151,10 +172,6 @@ function key(target: InspectTarget): string {
   return `${target.kind}/${target.namespace ?? ""}/${target.name}`;
 }
 
-function plural(n: number, word: string): string {
-  return `${String(n)} ${word}${n === 1 ? "" : "s"}`;
-}
-
 /** `namespace/name` → a target of `kind`; a namespaced kind must have both. */
 function stalledTarget(row: StalledRowView): InspectTarget | null {
   const kind = kindOfLabel(row.kind);
@@ -171,12 +188,6 @@ function doctorTarget(object: DoctorObjectView): InspectTarget {
   return object.kind === "clusterRepository"
     ? { kind: object.kind, name: object.name }
     : { kind: object.kind, name: object.name, namespace: object.namespace ?? undefined };
-}
-
-function repositoryTarget(r: RepositorySummary): InspectTarget {
-  return r.kind === "ClusterRepository"
-    ? { kind: "clusterRepository", name: r.name }
-    : { kind: "repository", name: r.name, namespace: r.namespace ?? undefined };
 }
 
 export function attention(sources: AttentionSources): Attention {
@@ -241,143 +252,24 @@ export function attention(sources: AttentionSources): Attention {
     }
   }
 
+  const unplaced: AttentionUnplaced[] = [];
   for (const row of sources.stalled ?? []) {
     const target = stalledTarget(row);
-    if (target === null) continue;
     const problem =
       row.message !== null && row.message.length > 0
         ? splitFix(row.message)
         : { what: "Stalled; the operator did not say why." };
+    if (target === null) {
+      // The verdict counts it, so it is said — as text, with nothing to open.
+      unplaced.push({ kind: row.kind, object: row.object, ...problem });
+      continue;
+    }
     add(Source.Stalled, target, "failed", "Stalled", problem, { at: row.since });
   }
 
-  for (const r of sources.repositories ?? []) {
-    if (r.health !== "failed" && r.health !== "degraded" && r.health !== "unknown") continue;
-    const state =
-      r.health === "failed" ? "Failed" : r.health === "degraded" ? "Degraded" : "Unknown";
-    const what =
-      r.phase !== undefined && r.phase !== null
-        ? `The repository reports phase ${repositoryPhaseLabel(r.phase)}.`
-        : "The repository has not reported a status yet.";
-    add(Source.List, repositoryTarget(r), r.health, state, { what }, { at: r.failingSince });
-  }
-  // A failed last run is the operator's own verdict (`LastRunSucceeded` is
-  // False) and leads with its message; a run that has not completed — null —
-  // is nothing to fix and never makes a row.
-  for (const s of sources.schedules ?? []) {
-    if (s.suspended) continue;
-    const target: InspectTarget = {
-      kind: "snapshotSchedule",
-      namespace: s.namespace,
-      name: s.name,
-    };
-    if (lastRun(s) === "failed") {
-      add(Source.List, target, "failed", "Run failed", splitFix(lastRunFailure(s)), {
-        at: runFailedAt(s),
-      });
-    }
-    if (s.consecutiveFailures > 0) {
-      add(
-        Source.List,
-        target,
-        "failed",
-        "Failing",
-        { what: `${plural(s.consecutiveFailures, "run")} in a row failed.` },
-        { at: s.failingSince },
-      );
-    }
-  }
-  for (const m of sources.maintenance ?? []) {
-    if (lastRun(m) === "failed") {
-      add(
-        Source.List,
-        { kind: "maintenance", namespace: m.namespace, name: m.name },
-        "failed",
-        "Run failed",
-        splitFix(lastRunFailure(m)),
-        { at: runFailedAt(m) },
-      );
-    }
-    const quick = m.quick.consecutiveFailures;
-    const full = m.full.consecutiveFailures;
-    if (quick + full <= 0) continue;
-    const what =
-      quick > 0 && full > 0
-        ? `${String(quick)} quick and ${String(full)} full maintenance runs in a row failed.`
-        : quick > 0
-          ? `${plural(quick, "quick maintenance run")} in a row failed.`
-          : `${plural(full, "full maintenance run")} in a row failed.`;
-    add(
-      Source.List,
-      { kind: "maintenance", namespace: m.namespace, name: m.name },
-      "failed",
-      "Failing",
-      { what },
-      { at: m.failingSince },
-    );
-  }
-  for (const r of sources.replications?.repository ?? []) {
-    if (replicationHealth(r.phase, r.suspended) !== "failed") continue;
-    const to = r.destinationBackend ?? "its destination";
-    add(
-      Source.List,
-      { kind: "repositoryReplication", namespace: r.namespace, name: r.name },
-      "failed",
-      "Failed",
-      { what: `The last copy from ${r.source} to ${to} failed.` },
-      // Dated by when it failed, never by `lastReplicated`: that is the last
-      // copy that succeeded, which a later failure leaves unchanged, so it
-      // would make a new failure look old.
-      { at: r.failingSince },
-    );
-  }
-  for (const r of sources.replications?.snapshot ?? []) {
-    if (replicationHealth(r.phase, r.suspended) !== "failed") continue;
-    add(
-      Source.List,
-      { kind: "snapshotReplication", namespace: r.namespace, name: r.name },
-      "failed",
-      "Failed",
-      { what: `The last copy from ${r.source} to ${r.destination} failed.` },
-      { at: r.failingSince },
-    );
-  }
-  for (const p of sources.policies ?? []) {
-    if (p.suspended) continue;
-    const target: InspectTarget = { kind: "snapshotPolicy", namespace: p.namespace, name: p.name };
-    if (lastRun(p) === "failed") {
-      add(Source.List, target, "failed", "Run failed", splitFix(lastRunFailure(p)), {
-        at: runFailedAt(p),
-      });
-    }
-    // Only a failed trigger the spec still asks for: once the token is removed
-    // or changed, the recorded failure is history, not something to act on.
-    const trigger = p.trigger;
-    if (trigger !== null && trigger !== undefined && triggerFailedInForce(trigger)) {
-      add(
-        Source.List,
-        target,
-        "failed",
-        "Trigger failed",
-        { what: triggerFailure(trigger), fix: TRIGGER_RETRY_FIX },
-        { at: trigger.completedAt },
-      );
-    }
-    if (!p.lastSuccessfulSnapshot) {
-      add(Source.List, target, "degraded", "Never succeeded", {
-        what: "No snapshot of this policy has succeeded yet.",
-      });
-    } else if (!p.lastVerified) {
-      add(
-        Source.List,
-        target,
-        "degraded",
-        "Never verified",
-        { what: "None of this policy's snapshots has been verified yet." },
-        { rank: NEVER_VERIFIED_RANK },
-      );
-    }
-  }
+  listRows((...row) => {
+    add(Source.List, ...row);
+  }, sources);
 
   // Most recent first, as the activity beside it reads; what no source could
   // date follows, worst first.
@@ -387,5 +279,30 @@ export function attention(sources: AttentionSources): Attention {
   return {
     items: sorted,
     checks,
+    unlisted: unlisted(sources.overview, sorted),
+    unplaced,
   };
+}
+
+/**
+ * What the verdict counts as failed and no row names, by kind. The two
+ * repository kinds are left out: the verdict reads them from the repository
+ * list, which is the same read their rows come from.
+ */
+function unlisted(
+  overview: OverviewView | undefined,
+  items: readonly AttentionItem[],
+): AttentionUnlisted[] {
+  const out: AttentionUnlisted[] = [];
+  for (const tally of Array.isArray(overview?.kinds) ? overview.kinds : []) {
+    if (tally.refused || tally.kind === "repository" || tally.kind === "clusterRepository") {
+      continue;
+    }
+    const failed = tally.byHealth
+      .filter((h) => h.health === "failed")
+      .reduce((sum, h) => sum + h.count, 0);
+    const named = items.filter((i) => i.target.kind === tally.kind && i.health === "failed").length;
+    if (failed > named) out.push({ kind: tally.kind, count: failed - named });
+  }
+  return out;
 }

@@ -139,20 +139,19 @@ function Repositories({ policy }: { policy: PolicyRow }) {
         {policy.repositories.map((repository) => (
           <li key={repository}>
             {policy.notVisibleRepositories.includes(repository) ? (
-              <span className="ref">
+              <span className="policy-table__repo">
                 <code className="ref__name">{repository}</code>
                 <LampBadge lamp={NOT_VISIBLE_LAMP} />
               </span>
             ) : (
-              <WireRef
-                value={repository}
-                contextNamespace={policy.namespace}
-                health={
-                  policy.missingRepositories.includes(repository)
-                    ? { ...healthLamp("failed"), word: "does not exist" }
-                    : undefined
-                }
-              />
+              // The mark sits under the name, not beside it: in a narrow
+              // column a pill beside a long name squeezed it to a letter a line.
+              <span className="policy-table__repo">
+                <WireRef value={repository} contextNamespace={policy.namespace} />
+                {policy.missingRepositories.includes(repository) ? (
+                  <LampBadge lamp={{ ...healthLamp("failed"), word: "does not exist" }} />
+                ) : null}
+              </span>
             )}
           </li>
         ))}

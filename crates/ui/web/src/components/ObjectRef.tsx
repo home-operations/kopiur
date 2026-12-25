@@ -74,12 +74,9 @@ export function ObjectRef({
 export function WireRef({
   value,
   contextNamespace,
-  health,
 }: {
   value: string | null | undefined;
   contextNamespace?: string | undefined;
-  /** The target's own state, when the row that names it knows. */
-  health?: Lamp | undefined;
 }) {
   if (value === null || value === undefined || value.length === 0) {
     return <span className="absent">{EMPTY_CELL}</span>;
@@ -94,7 +91,6 @@ export function WireRef({
       name={ref.name}
       namespace={ref.namespace}
       contextNamespace={contextNamespace}
-      health={health}
     />
   );
 }

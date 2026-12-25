@@ -1,3 +1,5 @@
+import { RefreshCwOff } from "lucide-react";
+
 import { ActionButton } from "./ActionButton";
 import type { StaleRead } from "./readState";
 import { formatClock, formatTimestamp } from "../util/format";
@@ -22,6 +24,9 @@ export function StaleNotice({ stale, onRetry }: StaleNoticeProps) {
   const at = new Date(stale.at);
   return (
     <div className="page__section-head refresh-notice" role="status">
+      <span className="refresh-notice__icon" aria-hidden="true">
+        <RefreshCwOff size={14} strokeWidth={2} />
+      </span>
       <span className="page__section-note" title={`${problem.why} Fix: ${problem.fix}`}>
         Could not refresh; showing data from{" "}
         <time dateTime={at.toISOString()} title={formatTimestamp(at)}>
