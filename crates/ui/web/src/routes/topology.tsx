@@ -85,7 +85,7 @@ function Topology() {
     layout,
     problem: layoutFailure,
     pending: laying,
-  } = useTopologyLayout(toLayOut);
+  } = useTopologyLayout(toLayOut, namespace ?? "");
 
   const board = shown !== undefined && shown.nodes.length > 0;
 
@@ -155,7 +155,8 @@ function Verdict({ model }: { model: ReturnType<typeof topologyModel> }) {
         <span>{lamp.word}</span>
       </span>
       <span className="verdict__text">{verdict.text}</span>
-      <span className="verdict__meta">
+      {/* Not announced: it ticks, and the verdict around it is a live region. */}
+      <span className="verdict__meta" aria-live="off">
         {facts.join(" · ")} · drawn {relativeTime(model.generatedAt, now)}
       </span>
     </h2>
