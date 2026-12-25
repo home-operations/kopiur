@@ -2,7 +2,7 @@ import { ChevronsUpDown } from "lucide-react";
 import { useState } from "react";
 
 import { Popover } from "./Popover";
-import { type PickerOption, PickerOptions } from "./PickerOptions";
+import { type PickerOption, PickerOptions, type PickerStatus } from "./PickerOptions";
 
 interface CommonProps {
   id: string;
@@ -26,6 +26,8 @@ interface CommonProps {
   labelFor?: ((value: string) => string) | undefined;
   /** Told when the list is first opened, so a field can fetch its options lazily. */
   onOpen?: (() => void) | undefined;
+  /** For options read from the server: still loading, or could not be read. */
+  status?: PickerStatus | undefined;
   /** A line under the field, read as its description. */
   hint?: string | undefined;
   /** For the popover: `fixed` inside a box that clips. */
@@ -71,6 +73,7 @@ export function PickerField(props: PickerFieldProps) {
     freeform = false,
     labelFor,
     onOpen,
+    status,
     hint,
     strategy,
   } = props;
@@ -133,6 +136,7 @@ export function PickerField(props: PickerFieldProps) {
             multiple={props.multiple}
             search={search !== undefined ? { noun: search, onChange: onSearch } : undefined}
             freeform={freeform}
+            status={status}
             onClear={
               emptyLabel === undefined
                 ? undefined
