@@ -1,6 +1,6 @@
 /** The snapshot file browser: its session (read, start, stop) and directory listings. */
 
-import { useQuery, type UseQueryOptions } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
 
 import { apiDelete, apiFetch, apiPost, isApiProblemError, withQuery } from "../client";
 import { browsed } from "../../components/browse/browsed";
@@ -8,6 +8,7 @@ import { isSessionRequired } from "../problem";
 import type { DirListing, SessionCreateBody, SessionInfo } from "../types";
 import { type ReadOptions, useApiMutation, useApiQuery } from "./core";
 import { paths, queryKeys, staleTime, type TreeParams } from "./keys";
+import { countingFailures, POLL, pollInterval } from "./polling";
 
 /**
  * The browse session for a snapshot, or `null` when none is running.
@@ -16,22 +17,31 @@ import { paths, queryKeys, staleTime, type TreeParams } from "./keys";
  * session exists — that is a state, not an error, so it resolves to `null`
  * and the route renders "start a browse session". The check is on the
  * problem's type, never its status (addenda item 14).
+ *
+ * Polled at the idle pace, so a session that ended on its own — its deadline
+ * passed, someone stopped it elsewhere — turns back into the prompt without
+ * a reload.
  */
 export function useBrowseSession(namespace: string, name: string, options: ReadOptions = {}) {
+  const client = useQueryClient();
+  const queryKey = queryKeys.snapshotSession(namespace, name);
   const queryOptions: UseQueryOptions<SessionInfo | null> = {
-    queryKey: queryKeys.snapshotSession(namespace, name),
-    queryFn: async ({ signal }) => {
-      try {
-        return await apiFetch<SessionInfo>(paths.snapshotSession(namespace, name), { signal });
-      } catch (error: unknown) {
-        if (isApiProblemError(error) && isSessionRequired(error.problem)) {
-          return null;
+    queryKey,
+    queryFn: ({ signal }) =>
+      countingFailures(client, queryKey, async () => {
+        try {
+          return await apiFetch<SessionInfo>(paths.snapshotSession(namespace, name), { signal });
+        } catch (error: unknown) {
+          if (isApiProblemError(error) && isSessionRequired(error.problem)) {
+            return null;
+          }
+          throw error;
         }
-        throw error;
-      }
-    },
+      }),
     staleTime: staleTime.session,
     retry: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: pollInterval<SessionInfo | null>(client, { idle: POLL.idle }),
   };
   if (options.enabled !== undefined) {
     queryOptions.enabled = options.enabled;

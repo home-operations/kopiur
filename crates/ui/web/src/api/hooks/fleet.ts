@@ -15,6 +15,7 @@ import type {
   RepositoryGraph,
   StatusOverview,
 } from "../types";
+import { overviewBusy, statusBusy } from "./busy";
 import { type ReadOptions, useApiQuery } from "./core";
 import {
   type DoctorParams,
@@ -24,6 +25,7 @@ import {
   queryKeys,
   staleTime,
 } from "./keys";
+import { POLL } from "./polling";
 
 /**
  * Who am I, and what may I do *in this namespace*. Re-asked per namespace:
@@ -41,6 +43,7 @@ export function useMe(namespace: Namespace, options: ReadOptions = {}) {
 export function useNamespaces(options: ReadOptions = {}) {
   return useApiQuery<NamespaceSummary[]>(queryKeys.namespaces(), paths.namespaces, {
     staleTime: staleTime.list,
+    poll: { idle: POLL.slow },
     ...options,
   });
 }
@@ -50,7 +53,7 @@ export function useOverview(namespace: Namespace, options: ReadOptions = {}) {
   return useApiQuery<OverviewView>(
     queryKeys.overview(namespace),
     withQuery(paths.overview, { namespace }),
-    { staleTime: staleTime.list, ...options },
+    { staleTime: staleTime.list, poll: { idle: POLL.idle, busy: overviewBusy }, ...options },
   );
 }
 
@@ -58,7 +61,7 @@ export function useStatus(namespace: Namespace, options: ReadOptions = {}) {
   return useApiQuery<StatusOverview>(
     queryKeys.status(namespace),
     withQuery(paths.status, { namespace }),
-    { staleTime: staleTime.list, ...options },
+    { staleTime: staleTime.list, poll: { idle: POLL.idle, busy: statusBusy }, ...options },
   );
 }
 
@@ -66,7 +69,9 @@ export function useGraph(namespace: Namespace, options: ReadOptions = {}) {
   return useApiQuery<RepositoryGraph>(
     queryKeys.graph(namespace),
     withQuery(paths.graph, { namespace }),
-    { staleTime: staleTime.topology, ...options },
+    // The slow pace, and never the busy one: the board is about what exists
+    // and what points where, which a running snapshot does not change.
+    { staleTime: staleTime.topology, poll: { idle: POLL.slow / 2 }, ...options },
   );
 }
 
@@ -76,6 +81,12 @@ export function useGraph(namespace: Namespace, options: ReadOptions = {}) {
  * the query is `deny_unknown_fields`. The key carries the subset because it
  * changes the answer — a cached full report must never be served to a caller
  * that asked for less, or the other way round.
+ *
+ * **Only a subset polls**, and slowly. The whole suite includes a dry-run
+ * admission create, a Secret read per credential reference and a cluster-wide
+ * Events list; it runs when the doctor page is opened or its Run button is
+ * pressed, never on a timer. The overview's subset (`OVERVIEW_DOCTOR_CHECKS`)
+ * leaves those out, which is what makes it cheap enough to repeat.
  */
 export function useDoctor(params: DoctorParams, options: ReadOptions = {}) {
   const { checks, ...rest } = params;
@@ -87,6 +98,7 @@ export function useDoctor(params: DoctorParams, options: ReadOptions = {}) {
     }),
     {
       staleTime: staleTime.doctor,
+      poll: checks !== undefined ? { idle: POLL.slow } : undefined,
       ...options,
     },
   );
@@ -104,6 +116,7 @@ export function useGates(options: ReadOptions = {}) {
 export function useEvents(params: EventParams, options: ReadOptions = {}) {
   return useApiQuery<EventRow[]>(queryKeys.events(params), withQuery(paths.events, { ...params }), {
     staleTime: staleTime.detail,
+    poll: { idle: POLL.idle },
     ...options,
   });
 }

@@ -18,14 +18,23 @@ import type {
   ScheduleRow,
   SuspendBody,
 } from "../types";
+import {
+  maintenancesBusy,
+  policiesBusy,
+  policyDetailBusy,
+  replicationsBusy,
+  restoreDetailBusy,
+  restoresBusy,
+} from "./busy";
 import { type ReadOptions, useApiMutation, useApiQuery } from "./core";
 import { type Namespace, paths, queryKeys, staleTime } from "./keys";
+import { POLL } from "./polling";
 
 export function usePolicies(namespace: Namespace, options: ReadOptions = {}) {
   return useApiQuery<PolicyRow[]>(
     queryKeys.policies(namespace),
     withQuery(paths.policies, { namespace }),
-    { staleTime: staleTime.list, ...options },
+    { staleTime: staleTime.list, poll: { idle: POLL.idle, busy: policiesBusy }, ...options },
   );
 }
 
@@ -35,6 +44,7 @@ export function usePolicy(namespace: string, name: string, options: ReadOptions 
     paths.policy(namespace, name),
     {
       staleTime: staleTime.detail,
+      poll: { idle: POLL.idle, busy: policyDetailBusy },
       ...options,
     },
   );
@@ -44,7 +54,7 @@ export function useSchedules(namespace: Namespace, options: ReadOptions = {}) {
   return useApiQuery<ScheduleRow[]>(
     queryKeys.schedules(namespace),
     withQuery(paths.schedules, { namespace }),
-    { staleTime: staleTime.list, ...options },
+    { staleTime: staleTime.list, poll: { idle: POLL.idle }, ...options },
   );
 }
 
@@ -52,7 +62,7 @@ export function useRestores(namespace: Namespace, options: ReadOptions = {}) {
   return useApiQuery<RestoreRow[]>(
     queryKeys.restores(namespace),
     withQuery(paths.restores, { namespace }),
-    { staleTime: staleTime.list, ...options },
+    { staleTime: staleTime.list, poll: { idle: POLL.idle, busy: restoresBusy }, ...options },
   );
 }
 
@@ -60,7 +70,7 @@ export function useRestore(namespace: string, name: string, options: ReadOptions
   return useApiQuery<RestoreDetail>(
     queryKeys.restore(namespace, name),
     paths.restore(namespace, name),
-    { staleTime: staleTime.detail, ...options },
+    { staleTime: staleTime.detail, poll: { idle: POLL.idle, busy: restoreDetailBusy }, ...options },
   );
 }
 
@@ -68,7 +78,7 @@ export function useMaintenance(namespace: Namespace, options: ReadOptions = {}) 
   return useApiQuery<MaintenanceRow[]>(
     queryKeys.maintenance(namespace),
     withQuery(paths.maintenance, { namespace }),
-    { staleTime: staleTime.list, ...options },
+    { staleTime: staleTime.list, poll: { idle: POLL.idle, busy: maintenancesBusy }, ...options },
   );
 }
 
@@ -76,7 +86,7 @@ export function useReplications(namespace: Namespace, options: ReadOptions = {})
   return useApiQuery<ReplicationsView>(
     queryKeys.replications(namespace),
     withQuery(paths.replications, { namespace }),
-    { staleTime: staleTime.list, ...options },
+    { staleTime: staleTime.list, poll: { idle: POLL.idle, busy: replicationsBusy }, ...options },
   );
 }
 

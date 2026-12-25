@@ -16,6 +16,7 @@ import {
 } from "@tanstack/react-query";
 
 import { type ApiInit, ApiProblemError, apiFetch } from "../client";
+import { countingFailures, type Poll, pollInterval } from "./polling";
 
 declare module "@tanstack/react-query" {
   interface Register {
@@ -26,6 +27,10 @@ declare module "@tanstack/react-query" {
 /** Options a route may pass to any read hook. */
 export interface ReadOptions {
   enabled?: boolean | undefined;
+  /**
+   * Override the hook's own polling (`polling.ts`): a fixed interval, or
+   * `false` for a reader that must not poll.
+   */
   refetchInterval?: number | false | undefined;
 }
 
@@ -35,23 +40,32 @@ export interface ReadOptions {
  * pass-through, typed to fail only with `ApiProblemError`. Retries are off —
  * a problem already says what to do, and retrying a 403 three times only
  * delays the not-permitted state.
+ *
+ * A hook that names a `poll` is re-read on that pace for as long as it is
+ * mounted and the tab is visible; one that does not is read once and on
+ * window focus, as before.
  */
 export function useApiQuery<T>(
   key: QueryKey,
   path: string,
-  options: { staleTime: number } & ReadOptions,
+  options: { staleTime: number; poll?: Poll<T> | undefined } & ReadOptions,
 ): UseQueryResult<T> {
+  const client = useQueryClient();
   const queryOptions: UseQueryOptions<T> = {
     queryKey: key,
-    queryFn: ({ signal }) => apiFetch<T>(path, { signal }),
+    queryFn: ({ signal }) => countingFailures(client, key, () => apiFetch<T>(path, { signal })),
     staleTime: options.staleTime,
     retry: false,
+    // A hidden tab asks for nothing; window focus catches it up.
+    refetchIntervalInBackground: false,
   };
   if (options.enabled !== undefined) {
     queryOptions.enabled = options.enabled;
   }
   if (options.refetchInterval !== undefined) {
     queryOptions.refetchInterval = options.refetchInterval;
+  } else if (options.poll !== undefined) {
+    queryOptions.refetchInterval = pollInterval(client, options.poll);
   }
   return useQuery(queryOptions);
 }
