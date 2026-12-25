@@ -27,6 +27,11 @@ import { Field, type PinAnswer, PinChoice } from "./fields";
  * and the confirm button is blocked, with the reason, until one is chosen
  * (addenda item 23).
  *
+ * The same reasoning empties the form once a snapshot is accepted: the next
+ * "Snapshot now" is a different snapshot, and inheriting "pin it" from the
+ * last one would be a default by another name. A refused one keeps what was
+ * entered, so it can be corrected and sent again.
+ *
  * # What is deliberately not on the form
  *
  * `tags` is sent empty. The field is required on the wire and takes kopia
@@ -101,7 +106,14 @@ export function SnapshotNowDialog({
       }
       running={snapshotNow.isPending}
       onConfirm={() => {
-        snapshotNow.mutate(body);
+        snapshotNow.mutate(body, {
+          onSuccess: () => {
+            setPin("");
+            setName("");
+            setDescription("");
+            setRepository("");
+          },
+        });
       }}
       open={open}
       onOpenChange={onOpenChange}
