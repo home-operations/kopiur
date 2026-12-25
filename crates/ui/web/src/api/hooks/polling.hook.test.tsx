@@ -10,7 +10,7 @@ import {
   renderWithClient,
 } from "../../test-utils";
 import type { Problem, RestorePhaseView, RestoreRow } from "../types";
-import { useDoctor, useGates, useMe, useRestores, useSnapshotSearch } from "../hooks";
+import { useDoctor, useGates, useGraph, useMe, useRestores, useSnapshotSearch } from "../hooks";
 import { noteAction } from "./polling";
 
 const row = (phase: RestorePhaseView): RestoreRow => ({
@@ -136,6 +136,27 @@ describe("polling", () => {
     const after = reads("/api/v1/restores");
     await advance(5_100);
     expect(reads("/api/v1/restores")).toBe(after + 1);
+  });
+
+  it("does not speed a slow read up after an action: the doctor subset keeps its own pace", async () => {
+    mockApi({
+      "/api/v1/doctor": jsonResponse({ checks: [], ranAt: "2026-10-08T02:00:00Z" }),
+      "/api/v1/graph": jsonResponse({ nodes: [], edges: [], generatedAt: "" }),
+    });
+    function Probe() {
+      useDoctor({ namespace: "media", checks: ["crds-installed"] });
+      useGraph("media");
+      return null;
+    }
+    const { client } = renderWithClient(<Probe />);
+    await advance(100);
+    noteAction(client);
+    await act(() => client.invalidateQueries());
+    const doctor = reads("/api/v1/doctor");
+    const graph = reads("/api/v1/graph");
+    await advance(25_000);
+    expect(reads("/api/v1/doctor")).toBe(doctor);
+    expect(reads("/api/v1/graph")).toBe(graph);
   });
 
   it("never polls the full doctor, the gate registry, /me or a search; the doctor subset polls slowly", async () => {

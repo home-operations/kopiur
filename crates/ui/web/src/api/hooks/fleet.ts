@@ -43,7 +43,7 @@ export function useMe(namespace: Namespace, options: ReadOptions = {}) {
 export function useNamespaces(options: ReadOptions = {}) {
   return useApiQuery<NamespaceSummary[]>(queryKeys.namespaces(), paths.namespaces, {
     staleTime: staleTime.list,
-    poll: { idle: POLL.slow },
+    poll: { idle: POLL.slow, steady: true },
     ...options,
   });
 }
@@ -71,7 +71,7 @@ export function useGraph(namespace: Namespace, options: ReadOptions = {}) {
     withQuery(paths.graph, { namespace }),
     // The slow pace, and never the busy one: the board is about what exists
     // and what points where, which a running snapshot does not change.
-    { staleTime: staleTime.topology, poll: { idle: POLL.slow / 2 }, ...options },
+    { staleTime: staleTime.topology, poll: { idle: POLL.slow / 2, steady: true }, ...options },
   );
 }
 
@@ -98,7 +98,7 @@ export function useDoctor(params: DoctorParams, options: ReadOptions = {}) {
     }),
     {
       staleTime: staleTime.doctor,
-      poll: checks !== undefined ? { idle: POLL.slow } : undefined,
+      poll: checks !== undefined ? { idle: POLL.slow, steady: true } : undefined,
       ...options,
     },
   );

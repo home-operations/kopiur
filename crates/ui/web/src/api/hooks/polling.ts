@@ -6,7 +6,8 @@
  *   (`busy.ts`), or an action was just taken from this console
  *   (`noteAction`): what was asked for is about to start, and the read that
  *   will show it has usually not seen it yet.
- * - **At the idle pace otherwise** (20s for lists and open objects).
+ * - **At the idle pace otherwise** (20s for lists and open objects). A read
+ *   marked `steady` stays at its idle pace always.
  * - **Never in a hidden tab.** TanStack skips an interval refetch while the
  *   page is not visible (`refetchIntervalInBackground: false`), and
  *   `refetchOnWindowFocus` catches up when it is looked at again.
@@ -43,6 +44,13 @@ export interface Poll<T> {
   idle: number;
   /** Whether this answer shows work in flight; absent, the read is never "busy" on its own. */
   busy?: ((data: T) => boolean) | undefined;
+  /**
+   * Keep to `idle` whatever is going on: never the busy pace, not even just
+   * after an action. For a read that is slow because it costs something (the
+   * overview's doctor subset) or because what it shows does not move with a
+   * run (the topology). An action still re-reads it once, by invalidation.
+   */
+  steady?: boolean | undefined;
 }
 
 /** The wait before the next read. */
@@ -125,7 +133,9 @@ export function pollInterval<T>(
   now: () => number = Date.now,
 ): (query: Query<T, ApiProblemError, T>) => number {
   return (query) => {
-    const busy = now() < actionBoostUntil(client) || showsWork(poll, query.state.data);
+    const busy =
+      poll.steady !== true &&
+      (now() < actionBoostUntil(client) || showsWork(poll, query.state.data));
     return pollDelay({
       busy,
       idle: poll.idle,
