@@ -187,9 +187,13 @@ export function Popover({
         ? panel.current?.querySelector<HTMLElement>(initialFocus)
         : undefined) ?? panel.current?.querySelector<HTMLElement>(FOCUSABLE);
     first?.focus();
+    // Whether the last press landed in the panel: a click on its prose takes
+    // focus off its controls (see `onStrayKey`).
+    let pressedInside = false;
     const onPointer = (event: MouseEvent) => {
       const target = event.target as Node;
-      if (!panel.current?.contains(target) && button?.contains(target) !== true) {
+      pressedInside = panel.current?.contains(target) === true;
+      if (!pressedInside && button?.contains(target) !== true) {
         change.current(false);
       }
     };
@@ -205,10 +209,24 @@ export function Popover({
       button?.focus();
     };
     const node = root.current;
+    // The same key when focus is no longer in the popover at all. Clicking the
+    // popover's own text — reading the question — leaves nothing focusable
+    // under the pointer, so focus falls back to whatever holds the popover (a
+    // drawer), and Escape would then be heard there and close *that*. Taken
+    // on the document, on the way down, before anything else hears it. An
+    // inner popover open inside this one takes it instead.
+    const onStrayKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !pressedInside) return;
+      if (event.target instanceof Node && node?.contains(event.target) === true) return;
+      if (panel.current?.querySelector(".popover__panel") != null) return;
+      onKey(event);
+    };
     document.addEventListener("mousedown", onPointer);
+    document.addEventListener("keydown", onStrayKey, true);
     node?.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("mousedown", onPointer);
+      document.removeEventListener("keydown", onStrayKey, true);
       node?.removeEventListener("keydown", onKey);
     };
   }, [open, button, initialFocus]);
