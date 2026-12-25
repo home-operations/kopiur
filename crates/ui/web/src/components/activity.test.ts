@@ -119,4 +119,70 @@ describe("activity", () => {
     });
     expect(items.map((i) => i.target.name)).toEqual(["offsite-blobs"]);
   });
+
+  describe("a replication that is failing", () => {
+    const failing: ReplicationsView = {
+      repository: [
+        {
+          namespace: "kopiur-dev",
+          name: "offsite-blobs",
+          source: "Repository/kopiur-dev/dev-repo",
+          destinationBackend: "s3",
+          cron: "0 */6 * * *",
+          suspended: false,
+          phase: "failed",
+          // Succeeded two days ago; has been failing since this morning.
+          lastReplicated: "2026-10-06T09:00:00Z",
+          lastReplicatedBytes: 4096,
+          failingSince: "2026-10-08T06:00:00Z",
+        },
+      ],
+      snapshot: [
+        {
+          namespace: "kopiur-dev",
+          name: "to-cluster",
+          source: "Repository/kopiur-dev/dev-repo",
+          destination: "ClusterRepository/shared-list",
+          cron: "0 */6 * * *",
+          suspended: false,
+          phase: "failed",
+          // Never succeeded at all.
+          lastReplicated: null,
+          snapshotsCopied: 7,
+          failingSince: "2026-10-08T07:00:00Z",
+        },
+      ],
+    };
+
+    it("is dated by when it began failing, never by its last success", () => {
+      const items = activity({ replications: failing });
+      expect(items.map((i) => [i.target.name, i.lamp.key, i.at])).toEqual([
+        ["to-cluster", "failed", "2026-10-08T07:00:00Z"],
+        ["offsite-blobs", "failed", "2026-10-08T06:00:00Z"],
+      ]);
+    });
+
+    it("is listed even when it has never succeeded", () => {
+      const items = activity({ replications: failing });
+      expect(items.some((i) => i.target.name === "to-cluster")).toBe(true);
+    });
+
+    it("does not describe the failure with the last success's numbers", () => {
+      const items = activity({ replications: failing });
+      expect(items.map((i) => i.what)).toEqual(["dev-repo → shared-list", "dev-repo → s3"]);
+    });
+
+    it("is left out, not misdated, when the server did not say when it began failing", () => {
+      const undated: ReplicationsView = {
+        repository: failing.repository.map((row) => ({ ...row, failingSince: null })),
+        snapshot: [],
+      };
+      expect(activity({ replications: undated })).toEqual([]);
+    });
+
+    it("leaves a replication that is not failing dated by its last copy", () => {
+      const [item] = activity({ replications });
+      expect([item?.lamp.key, item?.at]).toEqual(["healthy", "2026-10-08T09:00:00Z"]);
+    });
+  });
 });
