@@ -8,6 +8,7 @@ import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
 import { healthLamp } from "../components/health";
 import { QueryState } from "../components/QueryState";
+import { visibleData } from "../components/readState";
 import { EdgeLegend } from "../components/topology/EdgeLegend";
 import { Graph } from "../components/topology/Graph";
 import { useTopologyLayout } from "../components/topology/layout";
@@ -70,10 +71,10 @@ function Topology() {
   const namespace = useCurrentNamespace();
   const graph = useGraph(namespace);
 
-  const model = useMemo(
-    () => (graph.data === undefined ? null : topologyModel(graph.data)),
-    [graph.data],
-  );
+  // What may be drawn from the read: nothing once it is refused, so the
+  // verdict, its counts and the legend go with the board (`visibleData`).
+  const shown = visibleData(graph);
+  const model = useMemo(() => (shown === undefined ? null : topologyModel(shown)), [shown]);
   // An empty graph is never handed to the engine: there is nothing to lay
   // out, and the empty state says so better than an empty canvas would.
   const toLayOut = model !== null && model.nodes.length > 0 ? model : null;
@@ -86,7 +87,7 @@ function Topology() {
     pending: laying,
   } = useTopologyLayout(toLayOut);
 
-  const board = graph.data !== undefined && graph.data.nodes.length > 0;
+  const board = shown !== undefined && shown.nodes.length > 0;
 
   return (
     <div className="page">

@@ -7,6 +7,7 @@ import { ActionButton } from "../components/ActionButton";
 import { DoctorChecks } from "../components/DoctorChecks";
 import { EmptyState } from "../components/EmptyState";
 import { QueryState } from "../components/QueryState";
+import { visibleData } from "../components/readState";
 import { NamespaceField } from "../components/ResourceFields";
 import { Popover } from "../components/Popover";
 import { DOCTOR_DEFAULTS, summarizeDoctor } from "../components/doctor";
@@ -123,6 +124,8 @@ function Doctor() {
     failureLookback: windowFor(failureLookback),
   });
   const now = useNow();
+  // Nothing once the read is refused: the summary goes with the report.
+  const report = visibleData(doctor);
   // A window the URL named that the report could not use. Said out loud: the
   // control shows the value and what is wrong with it, and this says which
   // window the run actually used instead.
@@ -134,13 +137,8 @@ function Doctor() {
   return (
     <div className="page">
       <div className="doctor-head">
-        {doctor.data !== undefined ? (
-          <Summary
-            checks={doctor.data.checks}
-            ranAt={doctor.data.ranAt}
-            now={now}
-            namespace={namespace}
-          />
+        {report !== undefined ? (
+          <Summary checks={report.checks} ranAt={report.ranAt} now={now} namespace={namespace} />
         ) : null}
         <RunDoctor
           key={`${namespace ?? ""}|${stuckThreshold ?? ""}|${failureLookback ?? ""}`}

@@ -20,7 +20,7 @@ import { LampBadge } from "../HealthBadge";
 import { type InspectTarget, inspectToken, useInspect } from "../inspect";
 import { KIND_META } from "../kind";
 import { LoadingState } from "../LoadingState";
-import { type ReadLike, type StaleRead, readState } from "../readState";
+import { type ReadLike, type StaleRead, readState, visibleData } from "../readState";
 import { SidePanel } from "../SidePanel";
 import { StaleNotice } from "../StaleNotice";
 import { Tabs } from "../Tabs";
@@ -151,9 +151,11 @@ function useDrawerData(target: InspectTarget): Loaded {
     target.kind === "clusterRepository" ||
     target.kind === "snapshotPolicy";
   const graphRead = useGraph(scope, { enabled: onBoard });
+  // Nothing once a read is refused (`visibleData`), here and for the rows below.
+  const graphData = visibleData(graphRead);
   const graph = useMemo(
-    () => (graphRead.data !== undefined ? topologyModel(graphRead.data) : undefined),
-    [graphRead.data],
+    () => (graphData !== undefined ? topologyModel(graphData) : undefined),
+    [graphData],
   );
   const loaded = useDrawerRead(target, graph);
   return loaded.state === "missing" ? { state: "missing", graph } : loaded;
@@ -188,15 +190,15 @@ function useDrawerRead(target: InspectTarget, graph: TopologyModel | undefined):
       return settle(repository, (detail) => ({
         kind,
         detail,
-        policies: policyRows.data,
-        replications: replicationRows.data,
+        policies: visibleData(policyRows),
+        replications: visibleData(replicationRows),
         graph,
       }));
     case "snapshotPolicy":
       return settle(policy, (detail) => ({
         kind,
         detail,
-        repositories: repositoryRows.data,
+        repositories: visibleData(repositoryRows),
         graph,
       }));
     case "snapshot":

@@ -4,6 +4,7 @@ import { ArrowLeftRight } from "lucide-react";
 import { useReplications } from "../api/hooks";
 import { EmptyState } from "../components/EmptyState";
 import { QueryState } from "../components/QueryState";
+import { visibleData } from "../components/readState";
 import { ReplicationTable } from "../components/ReplicationTable";
 import { replicationRows } from "../components/replication";
 import { useCurrentNamespace } from "../util/namespace";
@@ -30,7 +31,8 @@ function Replications() {
   const now = useNow();
   const replications = useReplications(namespace);
   const scope = namespace ?? "all namespaces";
-  const rows = replications.data === undefined ? [] : replicationRows(replications.data);
+  const view = visibleData(replications);
+  const rows = view === undefined ? [] : replicationRows(view);
 
   return (
     <div className="page">

@@ -4,6 +4,7 @@ import { Database } from "lucide-react";
 import { useRepositories } from "../api/hooks";
 import { EmptyState } from "../components/EmptyState";
 import { QueryState } from "../components/QueryState";
+import { visibleData } from "../components/readState";
 import { RepositoryTable } from "../components/RepositoryTable";
 import { StatusCards } from "../components/StatusCards";
 import { HEALTH_ORDER, type HealthKey, healthLamp } from "../components/health";
@@ -70,7 +71,8 @@ function Repositories() {
 
   const repositories = useRepositories(namespace);
   const scope = namespace ?? "all namespaces";
-  const all = repositories.data ?? [];
+  // Nothing once the read is refused: the cards go with the table.
+  const all = visibleData(repositories) ?? [];
   const rows = filterByHealth(all, health);
 
   return (
@@ -81,7 +83,7 @@ function Repositories() {
         listed here. Open a row to see what is affecting its health.
       </p>
 
-      {repositories.data !== undefined && repositories.data.length > 0 ? (
+      {all.length > 0 ? (
         <section className="page__section" aria-label="Repositories by health">
           <StatusCards repositories={all} namespace={namespace} active={health} />
         </section>
