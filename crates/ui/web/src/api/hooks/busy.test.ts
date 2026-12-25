@@ -96,6 +96,9 @@ describe("what counts as something running", () => {
       namespace: "m",
       name: "p",
       repositories: [],
+      missingRepositories: [],
+      notVisibleRepositories: [],
+      health: "healthy",
       multiRepo: false,
       suspended: false,
       readinessMode: "reconciled",
@@ -121,7 +124,13 @@ describe("what counts as something running", () => {
   it("the overview is while a snapshot or a restore is pending", () => {
     const view = (kind: "snapshot" | "repository", count: number) => ({
       kinds: [
-        { kind, total: 4, byHealth: [{ health: "pending" as const, count }], refused: false },
+        {
+          kind,
+          total: 4,
+          byHealth: [{ health: "pending" as const, count }],
+          notVisible: 0,
+          refused: false,
+        },
       ],
       snapshotWindowHours: 24,
       generatedAt: "",
