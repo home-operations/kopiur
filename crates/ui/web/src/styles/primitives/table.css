@@ -1,8 +1,11 @@
-/* ---- table: every list route's table, on a card -------------------------------
-   The kind stripe and small chip mark the first cell (`td.has-stripe`);
-   related objects are references; numbers are right-aligned tabular figures. */
+/* ---- table: every list route's table ------------------------------------------
+   One surface: no card, no stripe, rows divided by hairlines. The identity
+   cell names the object (`ObjectCell`); related objects are plain links;
+   numbers are right-aligned tabular figures. A row is one line of text tall
+   unless a name has to wrap — a name is never cut short. */
 
 .ledger {
+  --cell-x: 12px;
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
@@ -10,22 +13,19 @@
 }
 
 .ledger th {
-  padding: 9px 14px;
+  height: 32px;
+  padding: 0 var(--cell-x);
   border-bottom: 1px solid var(--line);
   text-align: left;
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   color: var(--fg-muted);
   white-space: nowrap;
 }
 
 .ledger td {
-  padding: 11px 14px;
+  padding: var(--row-pad) var(--cell-x);
   border-bottom: 1px solid var(--line);
   vertical-align: middle;
-}
-
-.ledger tbody tr:last-child td {
-  border-bottom: 0;
 }
 
 .ledger tbody tr:hover td {
@@ -43,25 +43,40 @@
   overflow-wrap: anywhere;
 }
 
+/* A state in a cell lines its icon up with the column's header: the badge's
+   own padding hangs into the cell's. */
+.ledger td > .health,
+.ledger td > .run-outcome > .health {
+  margin-inline: -6px;
+}
+
 .table__object {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: flex-start;
+  gap: var(--space-2);
   min-width: 0;
 }
 
+/* Sits on the name's first line. */
+.table__object > .kind-glyph {
+  height: calc(var(--text-sm) * var(--leading-dense));
+}
+
 /* The identity cell's name block (`ObjectCell`): the name, which wraps and is
-   never ellipsised (it is matched against `kubectl` output), the namespace,
-   and the table's extra lines. A table sets its own column floor on it. */
+   never ellipsised (it is matched against `kubectl` output), its namespace
+   beside it, and under them the kind's word and the table's extra notes. A
+   table sets its own column floor on it. */
 .table__identity {
-  display: grid;
-  gap: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
   min-width: 0;
 }
 
 /* The name is the row's primary identifier, so it keeps the table cell's
-   `--text-sm` rather than `.mono`'s 0.92em (11.96px) — barely above the 11px
-   kind label and namespace around it, the name would lose its emphasis. */
+   `--text-sm` rather than `.mono`'s 0.92em (11.96px) — barely above the 12px
+   namespace beside it, the name would lose its emphasis. */
 .table__identity .row-link {
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
@@ -72,6 +87,17 @@
   font-size: var(--text-xs);
   color: var(--fg-muted);
   overflow-wrap: anywhere;
+}
+
+/* The line under the name: the kind's word in a table of mixed kinds, then
+   whatever the table adds. */
+.table__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  flex-basis: 100%;
+  min-width: 0;
 }
 
 .table__arrow {
@@ -114,18 +140,23 @@
    the others only when pointed at or focused. */
 .ledger__sort {
   position: relative;
-  display: inline-block;
+  display: block;
+  width: fit-content;
   max-width: 100%;
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
   background: none;
   font: inherit;
-  letter-spacing: inherit;
-  text-transform: inherit;
   text-align: inherit;
   color: inherit;
   cursor: pointer;
+}
+
+/* A numeric column's header sits over its right-aligned figures. */
+.ledger .num > .ledger__sort,
+.ledger .num > .ledger__label {
+  margin-left: auto;
 }
 
 .ledger__sort:hover,
@@ -137,7 +168,6 @@
   position: absolute;
   top: 50%;
   right: 100%;
-  margin-right: 1px;
   transform: translateY(-50%);
   opacity: 0;
 }
@@ -149,11 +179,13 @@
 }
 
 /* The resize handle: a strip along the header's right edge, wide enough to
-   catch, drawn as a hairline that brightens when it is held or focused. */
+   catch. Its hairline shows only while the header row is pointed at, and
+   takes the accent when it is held or focused. */
 .ledger__resize {
   position: absolute;
   inset: 0 0 0 auto;
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   width: 10px;
   cursor: col-resize;
@@ -164,14 +196,19 @@
 .ledger__resize::after {
   content: "";
   width: 1px;
-  height: 100%;
-  background: var(--line-strong);
+  height: 14px;
+  background: transparent;
   transition: background-color var(--dur-fast) var(--ease-out);
 }
 
-.ledger__resize:hover::after,
-.ledger__resize:focus-visible::after,
-.ledger__resize[data-dragging]::after {
+.ledger thead:hover .ledger__resize::after {
+  background: var(--line-strong);
+}
+
+.ledger thead .ledger__resize:hover::after,
+.ledger thead .ledger__resize:focus-visible::after,
+.ledger thead .ledger__resize[data-dragging]::after {
   width: 2px;
+  height: 100%;
   background: var(--accent);
 }

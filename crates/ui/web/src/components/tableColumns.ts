@@ -8,8 +8,8 @@
  * place, and one removed is ignored wherever it was remembered — there is no
  * schema to migrate.
  *
- * The first column of every table is `locked`: it carries the kind stripe,
- * the chip and the link that makes the whole row open the object, so it can
+ * The first column of every table is `locked`: it carries the object's name,
+ * the link that makes the whole row open the object, so it can
  * neither be hidden nor moved off the left edge. Action columns are locked at
  * the other end for the same reason — a row's button stays where the hand
  * expects it.
@@ -40,8 +40,6 @@ export interface ColumnSpec<Id extends string = string> {
   resizable?: boolean;
   /** Off until someone turns it on. */
   defaultHidden?: boolean;
-  /** Carries the row's kind stripe (the identity column). */
-  stripe?: boolean;
   /** Extra classes on this column's cells. */
   className?: string;
   /**

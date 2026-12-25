@@ -17,7 +17,7 @@
      its track instead of scrolling inside it. */
   min-width: 0;
   border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--bg-inset);
   overflow: auto;
   max-height: 70vh;
@@ -66,7 +66,7 @@
   min-height: 64px;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--bg-surface);
   color: var(--fg);
   text-align: left;
@@ -84,12 +84,6 @@ a.topo-node {
 
 .topo-node:hover {
   background: var(--bg-hover);
-}
-
-/* A kopiur object's plate wears its kind's stripe, like a summary card. A
-   ghost's dashed outline (below) replaces it: "not a real thing" wins. */
-.topo-node.has-stripe {
-  border-left: var(--stripe) solid var(--kc);
 }
 
 .topo-node__id {

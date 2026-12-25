@@ -23,7 +23,6 @@ export const REPOSITORY_COLUMNS: readonly ColumnSpec<RepositoryColumn>[] = [
     width: 240,
     min: 240,
     locked: true,
-    stripe: true,
     sort: "text",
   },
   { id: "health", label: "Health", width: 130, min: 130, sort: "state" },
@@ -56,7 +55,7 @@ export const POLICY_COLUMNS: readonly ColumnSpec<PolicyColumn>[] = [
   // Floors that add up to less than a desktop card (1150px) with the Last run
   // column in: the two "never …" pills keep their 180, so the name, the
   // repository reference and the State word give up the slack they had.
-  { id: "policy", label: "Policy", width: 280, min: 200, locked: true, stripe: true, sort: "text" },
+  { id: "policy", label: "Policy", width: 280, min: 200, locked: true, sort: "text" },
   { id: "writesInto", label: "Writes into", width: 240, min: 180 },
   { id: "state", label: "State", width: 130, min: 120, sort: "state" },
   // A failure message wraps under the pill, three lines of it.
@@ -82,7 +81,6 @@ export const SCHEDULE_COLUMNS: readonly ColumnSpec<ScheduleColumn>[] = [
     width: 240,
     min: 220,
     locked: true,
-    stripe: true,
     sort: "text",
   },
   { id: "cron", label: "Cron", width: 200, min: 200, className: "mono schedule-table__cron" },
@@ -121,7 +119,6 @@ export const RESTORE_COLUMNS: readonly ColumnSpec<RestoreColumn>[] = [
     width: 300,
     min: 220,
     locked: true,
-    stripe: true,
     sort: "text",
   },
   { id: "phase", label: "Phase", width: 140, min: 130, sort: "state" },
@@ -159,7 +156,6 @@ export const MAINTENANCE_COLUMNS: readonly ColumnSpec<MaintenanceColumn>[] = [
     width: 240,
     min: 220,
     locked: true,
-    stripe: true,
     sort: "text",
   },
   { id: "repository", label: "Repository", width: 220, min: 210, sort: "text" },
@@ -210,7 +206,6 @@ export const REPLICATION_COLUMNS: readonly ColumnSpec<ReplicationColumn>[] = [
     width: 260,
     min: 240,
     locked: true,
-    stripe: true,
     sort: "text",
   },
   { id: "state", label: "State", width: 140, min: 130, sort: "state" },
@@ -278,28 +273,32 @@ export type SnapshotColumn =
   | "took";
 
 export const SNAPSHOT_COLUMNS: readonly ColumnSpec<SnapshotColumn>[] = [
+  // The name gets the room: a snapshot's name carries its policy, a timestamp
+  // and often a repository, and a row is one line tall only while it fits.
+  // Every other column is declared near its floor, so the slack of a wide
+  // window goes to the name rather than to the last column.
   {
     id: "snapshot",
     label: "Snapshot",
-    width: 240,
-    min: 200,
+    width: 520,
+    min: 220,
     locked: true,
-    stripe: true,
     sort: "text",
   },
-  { id: "phase", label: "Phase", width: 130, min: 130, sort: "state" },
-  { id: "origin", label: "Origin", width: 110, min: 80, sort: "text" },
-  { id: "policy", label: "Policy", width: 210, min: 200, sort: "text" },
+  { id: "phase", label: "Phase", width: 116, min: 116, sort: "state" },
+  { id: "origin", label: "Origin", width: 100, min: 96, sort: "text" },
+  // Wide enough for a 15-character name beside its glyph on one line.
+  { id: "policy", label: "Policy", width: 170, min: 164, sort: "text" },
   {
     id: "repository",
     label: "Repository",
-    width: 220,
-    min: 210,
+    width: 170,
+    min: 164,
     className: "snapshot-table__repository",
     sort: "text",
   },
-  { id: "size", label: "Size", width: 100, min: 96, numeric: true, sort: "number" },
-  { id: "files", label: "Files", width: 110, min: 80, numeric: true, sort: "number" },
-  { id: "started", label: "Started", width: 100, min: 90, numeric: true, sort: "time" },
-  { id: "took", label: "Took", width: 80, min: 70, numeric: true, sort: "number" },
+  { id: "size", label: "Size", width: 84, min: 84, numeric: true, sort: "number" },
+  { id: "files", label: "Files", width: 64, min: 60, numeric: true, sort: "number" },
+  { id: "started", label: "Started", width: 80, min: 76, numeric: true, sort: "time" },
+  { id: "took", label: "Took", width: 64, min: 60, numeric: true, sort: "number" },
 ];

@@ -4,15 +4,20 @@ import type { NavPath } from "./nav";
 
 /**
  * What a sidebar section says about its kind: how many there are in scope,
- * by health, worst first — the count and bar beside its name, and the same
- * in words for the link's description.
+ * by health, worst first — the count beside its name, and the same in words
+ * for the link's description.
  */
 export interface NavTally {
   total: number;
   /** Non-empty health buckets, worst first. */
   parts: { key: HealthKey; n: number }[];
-  /** How many are failed; the section shows a failed pill when non-zero. */
+  /** How many are failed; the section shows a failed count when non-zero. */
   failing: number;
+  /**
+   * The window the count covers when it is not every object: "24h" for
+   * Snapshots, whose count is the overview's window. Drawn beside the total.
+   */
+  window?: string;
   /** "4 in the last 24h: 1 failed, 2 ok" — the bar as a sentence. */
   words: string;
   /** The caller may list none of the section's kinds here: no count is drawn. */
@@ -74,11 +79,19 @@ export function navTally(overview: OverviewView | undefined, to: NavPath): NavTa
     const n = byKey.get(key) ?? 0;
     return n > 0 ? [{ key, n }] : [];
   });
-  const window = to === "/snapshots" ? ` in the last ${String(overview.snapshotWindowHours)}h` : "";
+  const hours = to === "/snapshots" ? `${String(overview.snapshotWindowHours)}h` : undefined;
+  const window = hours !== undefined ? ` in the last ${hours}` : "";
   const words =
     (parts.length === 0
-      ? "none in scope"
+      ? `none in scope${window}`
       : `${String(total)}${window}: ${parts.map((p) => `${String(p.n)} ${WORD[p.key]}`).join(", ")}`) +
     partly;
-  return { total, parts, failing: byKey.get("failed") ?? 0, words, refused: false };
+  return {
+    total,
+    parts,
+    failing: byKey.get("failed") ?? 0,
+    words,
+    refused: false,
+    ...(hours !== undefined ? { window: hours } : {}),
+  };
 }

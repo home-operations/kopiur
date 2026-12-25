@@ -175,6 +175,7 @@ export function ObjectSearch() {
                   name={hit.name}
                   namespace={hit.namespace}
                   contextNamespace={namespace}
+                  showKind
                   onOpen={() => {
                     setQ("");
                   }}

@@ -4,7 +4,7 @@ import { SEARCH_MIN_CHARS, usePolicies, useRepositories, useSnapshots } from "..
 import type { SnapshotRow } from "../api/types";
 import { relativeTime } from "../util/format";
 import { useCurrentNamespace } from "../util/namespace";
-import { KindChip } from "./KindMark";
+import { KindGlyph } from "./KindMark";
 import { useNamespaceOptions } from "./namespaceOptions";
 import { repositoryKey } from "./pickerChoices";
 import { PickerField } from "./PickerField";
@@ -73,7 +73,7 @@ export function PolicyField({
   const options: PickerOption[] = [...where].map(([name, namespaces]) => ({
     value: name,
     label: name,
-    icon: <KindChip kind="snapshotPolicy" size="sm" />,
+    icon: <KindGlyph kind="snapshotPolicy" />,
     meta: namespaces.join(", "),
   }));
   return (
@@ -92,7 +92,7 @@ export function PolicyField({
 
 /**
  * Repositories, any number, picked from the ones in the shell's scope —
- * namespaced and cluster-scoped together, each with its kind chip. A choice
+ * namespaced and cluster-scoped together, each with its kind glyph. A choice
  * is the repository's qualified key, which carries its kind and namespace, so
  * two repositories with one name are never confused; a typed name is sent
  * bare and located in the listing's namespace.
@@ -109,7 +109,7 @@ export function RepositoryField({
     return {
       value: repositoryKey(repo.kindPath, repo.namespace, repo.name),
       label: repo.name,
-      icon: <KindChip kind={cluster ? "clusterRepository" : "repository"} size="sm" />,
+      icon: <KindGlyph kind={cluster ? "clusterRepository" : "repository"} />,
       meta: cluster ? "cluster" : (repo.namespace ?? undefined),
     };
   });
@@ -177,7 +177,7 @@ export function SnapshotField({
   const options: PickerOption[] = [...rows].map(([key, row]) => ({
     value: key,
     label: row.name,
-    icon: <KindChip kind="snapshot" size="sm" />,
+    icon: <KindGlyph kind="snapshot" />,
     meta: [
       scope === undefined ? row.namespace : null,
       row.policy ?? null,

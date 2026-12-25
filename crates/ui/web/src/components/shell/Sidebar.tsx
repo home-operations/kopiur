@@ -2,7 +2,6 @@ import { Link } from "@tanstack/react-router";
 import { Fragment } from "react";
 
 import { useOverview } from "../../api/hooks";
-import { KIND_META } from "../kind";
 import { NAV_GROUPS } from "../nav";
 import { navTally } from "../navTally";
 import { useBrowseStatus } from "../browse/useBrowseStatus";
@@ -25,12 +24,13 @@ function BrandMark() {
  * The whole frame: brand, namespace scope, object search, the sections
  * grouped by family, and who you are. There is no header bar.
  *
- * A section that lists a kind carries the fleet's count of it in scope and a
- * bar of their health (`navTally`), from the same overview read the overview
- * page's verdict uses. The section's name stays its link's name; the count in
- * words is the link's description, so the bar is never the only account.
- * Browse, which lists no kind, has a line of its own: whether a browse
- * session is running on the snapshot it is on (`BrowseLine`).
+ * A section is its glyph, its name and — where it lists a kind — a quiet
+ * count of that kind in scope, with a failed count beside it only when
+ * something failed (`navTally`, from the same overview read the overview
+ * page's verdict uses). The section's name stays its link's name; the count
+ * in words is the link's description, so the figures are never the only
+ * account. Browse, which lists no kind, says instead whether a browse session
+ * is running on the snapshot it is on (`BrowseLine`).
  */
 export function Sidebar({ namespace }: { namespace: string | undefined }) {
   const search = namespace !== undefined ? { namespace } : {};
@@ -74,19 +74,9 @@ export function Sidebar({ namespace }: { namespace: string | undefined }) {
                     activeOptions={{ exact: item.to === "/", includeSearch: false }}
                     activeProps={{ "aria-current": "page" }}
                   >
-                    {item.kind !== undefined ? (
-                      <span
-                        className="kind-chip kind-chip--nav"
-                        data-kind={KIND_META[item.kind].slug}
-                        aria-hidden="true"
-                      >
-                        <Icon strokeWidth={2} />
-                      </span>
-                    ) : (
-                      <span className="nav-item__chip" aria-hidden="true">
-                        <Icon strokeWidth={2} />
-                      </span>
-                    )}
+                    <span className="nav-item__glyph" aria-hidden="true">
+                      <Icon strokeWidth={1.75} />
+                    </span>
                     <span className="nav-item__label">{item.label}</span>
                     {tally !== null && !tally.refused ? <NavTallyMarks tally={tally} /> : null}
                     {isBrowse ? <BrowseLine status={browse} /> : null}

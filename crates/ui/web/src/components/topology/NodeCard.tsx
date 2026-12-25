@@ -1,7 +1,7 @@
 import { LampBadge } from "../HealthBadge";
 import { inspectToken, useInspect } from "../inspect";
 import { InspectLink } from "../InspectLink";
-import { KindChip } from "../KindMark";
+import { KindGlyph } from "../KindMark";
 import { KIND_META } from "../kind";
 import { nodeTarget } from "../drawer/graphFacts";
 import type { TopologyNode } from "./model";
@@ -30,7 +30,7 @@ export function NodeCard({ node }: { node: TopologyNode }) {
   const body = (
     <>
       <span className="topo-node__id">
-        {target !== null ? <KindChip kind={target.kind} size="sm" /> : null}
+        {target !== null ? <KindGlyph kind={target.kind} /> : null}
         <span className="topo-node__text">
           <span className="topo-node__kind">{node.kindWord}</span>
           <span className="topo-node__name">{node.node.label}</span>
@@ -61,7 +61,7 @@ export function NodeCard({ node }: { node: TopologyNode }) {
   const selected = open !== null && inspectToken(open) === inspectToken(target);
   return (
     <InspectLink
-      className="topo-node has-stripe"
+      className="topo-node"
       data-kind={KIND_META[target.kind].slug}
       target={target}
       data={{ ...marks, "data-selected": selected ? "true" : undefined }}

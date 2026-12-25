@@ -16,22 +16,22 @@
     gap: var(--space-3);
     padding: var(--space-2) var(--space-4);
     border-bottom: 1px solid var(--line);
-    background: var(--bg-surface);
+    background: var(--bg-inset);
   }
 
   .mobile-bar__menu {
     display: inline-grid;
     place-items: center;
-    width: 34px;
-    height: 34px;
-    border: 1px solid var(--line);
+    width: 32px;
+    height: 32px;
+    border: 1px solid var(--line-strong);
     border-radius: var(--radius-md);
-    background: var(--bg-canvas);
+    background: transparent;
     color: var(--fg);
   }
 
   .mobile-bar__brand {
-    font-weight: var(--weight-bold);
+    font-weight: var(--weight-semibold);
   }
 
   .sidebar {
@@ -45,7 +45,7 @@
 
   .shell[data-nav-open="true"] .sidebar {
     transform: none;
-    box-shadow: var(--shadow-2);
+    box-shadow: var(--shadow-float);
   }
 
   .page-head,

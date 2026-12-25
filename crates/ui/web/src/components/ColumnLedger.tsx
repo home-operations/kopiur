@@ -1,5 +1,6 @@
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { ColumnHeader } from "./ColumnHeader";
 import { ColumnPicker } from "./ColumnPicker";
@@ -19,7 +20,7 @@ import {
 } from "./tableColumns";
 
 /**
- * Attributes a row may carry: its kind for the stripe, a state for styling, and
+ * Attributes a row may carry: its kind, a state for styling, and
  * its own classes (merged with the whole-row link class, never replaced by it).
  */
 type RowAttributes = Record<`data-${string}`, string | undefined> & {
@@ -56,6 +57,13 @@ export interface ColumnLedgerProps<Row, Id extends string> {
    * headers show the sort, and the rows are drawn as they came.
    */
   serverSorted?: boolean | undefined;
+  /**
+   * Where the table's own tools (the Columns menu) are drawn, for a page
+   * whose toolbar already holds its filters: the element they are portalled
+   * into, `null` until it has mounted. Left out, the tools take a row of
+   * their own above the table.
+   */
+  toolsSlot?: HTMLElement | null | undefined;
 }
 
 /**
@@ -85,6 +93,7 @@ export function ColumnLedger<Row, Id extends string>({
   cell,
   sortValue,
   serverSorted = false,
+  toolsSlot,
 }: ColumnLedgerProps<Row, Id>) {
   const prefs = useColumnPrefs(id);
   const sorts = sortValue !== undefined || serverSorted;
@@ -99,11 +108,14 @@ export function ColumnLedger<Row, Id extends string>({
   const widths = fitWidths(visible, prefs, useCardWidth(card));
   const floor = tableMinWidth(visible, widths);
   const classes = ["ledger", "ledger--fixed", className].filter(Boolean).join(" ");
+  const tools = <ColumnPicker table={id} label={label} columns={columns} />;
   return (
     <div className="ledger-frame">
-      <div className="ledger-tools">
-        <ColumnPicker table={id} label={label} columns={columns} />
-      </div>
+      {toolsSlot === undefined ? (
+        <div className="ledger-tools">{tools}</div>
+      ) : toolsSlot !== null ? (
+        createPortal(tools, toolsSlot)
+      ) : null}
       <div ref={setCard} className="ledger-scroll">
         <table
           className={classes}
@@ -217,10 +229,8 @@ function useCardWidth(node: HTMLDivElement | null): number | null {
 }
 
 function cellClass(spec: ColumnSpec): string | undefined {
-  const classes = [
-    spec.stripe === true ? "has-stripe" : null,
-    spec.numeric === true ? "num" : null,
-    spec.className ?? null,
-  ].filter((c): c is string => c !== null);
+  const classes = [spec.numeric === true ? "num" : null, spec.className ?? null].filter(
+    (c): c is string => c !== null,
+  );
   return classes.length > 0 ? classes.join(" ") : undefined;
 }

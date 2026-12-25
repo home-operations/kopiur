@@ -57,15 +57,8 @@ export function NamespaceSwitcher() {
             {...props}
             aria-label={`Namespace: ${scope}`}
           >
-            <span
-              className="ns-switcher__avatar"
-              data-initial={current === undefined ? "*" : current.charAt(0)}
-              aria-hidden="true"
-            />
-            <span className="ns-switcher__text">
-              <span className="ns-switcher__scope">{scope}</span>
-              <span className="ns-switcher__hint">namespace scope</span>
-            </span>
+            <span className="ns-switcher__hint">Namespace</span>
+            <span className="ns-switcher__scope">{scope}</span>
             <ChevronsUpDown size={14} strokeWidth={2} aria-hidden="true" />
           </button>
         )}

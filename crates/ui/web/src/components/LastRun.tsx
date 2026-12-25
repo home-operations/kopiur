@@ -11,6 +11,7 @@ import {
   lastRunLamp,
   readinessGated,
 } from "./runOutcome";
+import { Message } from "./Message";
 
 /**
  * A row's last-run verdict, in a table cell: the pill in the operator's word,
@@ -69,7 +70,7 @@ export function LastRunCell({
 function FailureNote({ message }: { message: string }) {
   return (
     <span className="table__note run-outcome__why" title={message}>
-      {message}
+      <Message text={message} />
     </span>
   );
 }
