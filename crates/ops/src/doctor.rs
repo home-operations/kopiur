@@ -55,7 +55,8 @@ pub use repos::*;
 pub use run_outcomes::*;
 pub use stuck::*;
 use waiting::*;
-use warnings::*;
+use warnings::check_warnings;
+pub use warnings::event_last_seen;
 pub use work::*;
 
 use std::collections::BTreeSet;

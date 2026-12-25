@@ -103,9 +103,10 @@ impl WarningSeen {
     }
 }
 
-/// When one Event last happened: the series' last observation, else the
-/// event time, else (core/v1-emitted aggregated events) `lastTimestamp`, else
-/// `creationTimestamp` — which is only the FIRST occurrence. **Pure.**
+/// When one Event last happened: the series' last observation, else the event
+/// time, else what a core/v1 writer set (`lastTimestamp`, then
+/// `firstTimestamp`), else `creationTimestamp` — which is only the FIRST
+/// occurrence. The console's event list dates its rows by this too. **Pure.**
 pub fn event_last_seen(e: &Event) -> Option<DateTime<Utc>> {
     let at = e
         .series
@@ -113,8 +114,10 @@ pub fn event_last_seen(e: &Event) -> Option<DateTime<Utc>> {
         .map(|s| s.last_observed_time.0)
         .or_else(|| e.event_time.as_ref().map(|t| t.0))
         .or_else(|| e.deprecated_last_timestamp.as_ref().map(|t| t.0))
-        .or_else(|| e.metadata.creation_timestamp.as_ref().map(|t| t.0));
-    at.and_then(|t| DateTime::from_timestamp(t.as_second(), 0))
+        .or_else(|| e.deprecated_first_timestamp.as_ref().map(|t| t.0))
+        .or_else(|| e.metadata.creation_timestamp.as_ref().map(|t| t.0))?;
+    let nanos = u32::try_from(at.subsec_nanosecond()).unwrap_or(0);
+    DateTime::from_timestamp(at.as_second(), nanos)
 }
 
 /// The Warning Events on kopiur objects seen in the last hour, deduplicated,

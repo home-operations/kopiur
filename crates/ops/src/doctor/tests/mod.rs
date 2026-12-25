@@ -1,3 +1,4 @@
+use super::warnings::{WarningSeen, recent_warnings, warnings_note, warnings_result};
 use super::*;
 
 use std::collections::BTreeSet;
