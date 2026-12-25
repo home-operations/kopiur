@@ -47,10 +47,9 @@ export function restoreView(detail: RestoreDetail, now: Date): DrawerView {
     lamp: verdict.lamp,
     head: (
       <DrawerHead
-        verdict={{ label: "Restore verdict", lamp: verdict.lamp, text: verdict.text }}
+        verdict={{ label: "Restore verdict", text: verdict.text }}
         chain={
           <Chain
-            kind="restore"
             namespace={row.namespace}
             before={[{ label: "Reads", items: readFrom }]}
             after={[

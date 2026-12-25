@@ -6,7 +6,6 @@ import { EMPTY_CELL, humanBytes, humanCount } from "../../../util/format";
 import { Facts } from "../../Facts";
 import { LampBadge } from "../../HealthBadge";
 import { InspectLink } from "../../InspectLink";
-import { KindChip } from "../../KindMark";
 import { retentionRules } from "../../policy";
 import { RelativeTime } from "../../RelativeTime";
 import { LastSuccess } from "../../PolicyTable";
@@ -225,9 +224,8 @@ function RecentSnapshots({ snapshots, now }: { snapshots: readonly SnapshotRow[]
               onClick={followRowLink}
               onAuxClick={followRowLink}
             >
-              <td className="has-stripe">
+              <td>
                 <div className="table__object">
-                  <KindChip kind="snapshot" size="sm" />
                   <InspectLink
                     className="row-link mono"
                     target={{

@@ -47,10 +47,9 @@ export function snapshotView(detail: SnapshotDetail, now: Date): DrawerView {
     lamp: verdict.lamp,
     head: (
       <DrawerHead
-        verdict={{ label: "Snapshot verdict", lamp: verdict.lamp, text: verdict.text }}
+        verdict={{ label: "Snapshot verdict", text: verdict.text }}
         chain={
           <Chain
-            kind="snapshot"
             namespace={row.namespace}
             before={[
               { label: "Copied from", items: repositoryItem(row.copiedFrom) },

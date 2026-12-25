@@ -89,11 +89,10 @@ export function repositoryView(
     lamp: verdict.lamp,
     head: (
       <DrawerHead
-        verdict={{ label: "Repository verdict", lamp: verdict.lamp, text: verdict.text }}
+        verdict={{ label: "Repository verdict", text: verdict.text }}
         meaning={nodeMeaning(kind === "clusterRepository" ? "clusterRepository" : "repository")}
         chain={
           <Chain
-            kind={kind}
             namespace={namespace}
             before={[
               {

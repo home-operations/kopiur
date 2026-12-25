@@ -115,6 +115,7 @@ function EdgeEnd({
       namespace={target.namespace}
       contextNamespace={namespace}
       health={end.lamp}
+      showKind
     />
   );
 }

@@ -21,17 +21,22 @@ import { RunsTab, TriggerFinding } from "./RunsTab";
 import { BacksUpTab, RetentionTab, SnapshotsTab, VerificationTab } from "./PolicyTabs";
 
 /**
- * The verdict's pill: suspended, then the worst gate holding it, else active.
- * "Never succeeded" and "never verified" are loud facts in the stats, not a
- * pill — the same split the overview's policy tile makes.
+ * The panel's one state: suspended, then the worst gate holding it, then
+ * "Never succeeded" for a policy that has no successful snapshot to its name,
+ * else active. A policy that has never worked must not sit under a calm
+ * "Active" while its own facts say "never" beside it — the same degraded
+ * state the overview's attention row gives it.
  */
 function policyLamp(detail: PolicyDetail): Lamp {
-  if (detail.row.suspended) return healthLamp("suspended");
+  const { row } = detail;
+  if (row.suspended) return healthLamp("suspended");
   const gates = detail.gates.map((gate) => gateSeverityLamp(gate.severity));
-  return (
-    gates.find((lamp) => lamp.key === "failed") ??
-    gates[0] ?? { ...healthLamp("healthy"), word: "Active" }
-  );
+  const gate = gates.find((lamp) => lamp.key === "failed") ?? gates[0];
+  if (gate !== undefined) return gate;
+  if (row.lastSuccessfulSnapshot === null || row.lastSuccessfulSnapshot === undefined) {
+    return { ...healthLamp("degraded"), word: "Never succeeded" };
+  }
+  return { ...healthLamp("healthy"), word: "Active" };
 }
 
 /**
@@ -80,11 +85,10 @@ export function policyView(
     lamp,
     head: (
       <DrawerHead
-        verdict={{ label: "Policy verdict", lamp, text: policyVerdict(row).text }}
+        verdict={{ label: "Policy verdict", text: policyVerdict(row).text }}
         meaning={nodeMeaning("policy")}
         chain={
           <Chain
-            kind="snapshotPolicy"
             namespace={row.namespace}
             before={[
               {

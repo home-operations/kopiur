@@ -102,7 +102,6 @@ function cardView(card: CardRow, now: Date, actions: ReactNode): DrawerView {
       <DrawerHead
         chain={
           <Chain
-            kind={card.kind}
             namespace={facts.namespace}
             before={steps(related, "before")}
             after={steps(related, "after")}

@@ -21,13 +21,8 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  justify-self: start;
-  padding: 0.1em 0.4em;
-  border-radius: var(--radius-sm);
-  background: var(--bg-inset);
   color: var(--fg-muted);
   font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
 }
 
 /* Files kopia could not read: the difference between a backup and a backup
@@ -40,7 +35,6 @@
 
 .snapshot-table__repository {
   overflow-wrap: anywhere;
-  min-width: 8rem;
 }
 
 /* ---- the detail ---------------------------------------------------------- */
@@ -56,7 +50,7 @@
   max-height: 22rem;
   overflow: auto;
   border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--bg-inset);
   color: var(--fg);
   font-family: var(--font-mono);
@@ -155,7 +149,7 @@
   padding: 0.1em 0.4em;
   border-radius: var(--radius-sm);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-ink);
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
 }
@@ -181,10 +175,6 @@
   background: var(--accent-soft);
 }
 
-.retention-table tr[data-subject="true"] td:first-child {
-  box-shadow: inset 3px 0 0 0 var(--accent);
-}
-
 /* A pruned row is quieter than a kept one but never struck through or hidden:
    it is still a snapshot that exists today. */
 .retention-table tr[data-kept="false"] .retention-table__rule {
@@ -204,7 +194,7 @@
   gap: var(--space-2);
   padding: var(--space-3);
   border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--bg-surface);
 }
 
@@ -364,8 +354,26 @@
 
 /* ---- the list's filter bar and pager ------------------------------------- */
 
+/* One compact row: each filter is its name beside its field, not above it. */
 .snapshot-filters {
-  align-items: end;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+.snapshot-filters .controls__field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.snapshot-filters .picker-field__button {
+  width: auto;
+  min-width: 6rem;
+  max-width: 16rem;
+}
+
+.snapshot-filters .controls__actions {
+  margin-left: 0;
 }
 
 /* The one pager (components/Pager.tsx — the snapshots list and the file

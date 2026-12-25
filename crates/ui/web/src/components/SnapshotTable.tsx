@@ -52,12 +52,15 @@ export interface SnapshotTableProps {
   now?: Date | undefined;
   /** Table caption / accessible name. */
   caption?: string | undefined;
+  /** Where the Columns menu is drawn instead of above the table (`ColumnLedger`). */
+  toolsSlot?: HTMLElement | null | undefined;
 }
 
 export function SnapshotTable({
   rows,
   now = new Date(),
   caption = "Snapshots",
+  toolsSlot,
 }: SnapshotTableProps) {
   return (
     <ColumnLedger
@@ -71,6 +74,7 @@ export function SnapshotTable({
       rowProps={() => ({ "data-kind": "snapshot" })}
       cell={(row, id) => snapshotCell(row, id, now)}
       serverSorted
+      toolsSlot={toolsSlot}
     />
   );
 }

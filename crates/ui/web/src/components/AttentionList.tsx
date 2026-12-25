@@ -4,17 +4,19 @@ import { Stethoscope } from "lucide-react";
 import type { Attention, AttentionItem, AttentionProblem } from "./attention";
 import { HealthBadge, LampBadge } from "./HealthBadge";
 import { InspectLink } from "./InspectLink";
-import { KindChip, KindName } from "./KindMark";
+import { KindGlyph, KindName } from "./KindMark";
+import { Message } from "./Message";
 import { doctorOutcomeLamp } from "./doctor";
 import { KIND_META } from "./kind";
 import { RowTime } from "./RowTime";
 
 /**
  * The overview's "Needs attention": every object that needs someone as one
- * row of one shape, the whole row its link — kind and name (opening the resource drawer), a pill
- * saying what is wrong, the problem in the operator's words and the fix on
- * its plate — then the failing doctor checks that are about no object in
- * particular, in the same shape.
+ * row of one shape, the whole row its link — its kind, its name (opening the
+ * resource drawer), a badge saying what is wrong and when, then under the
+ * name the problem in the operator's words and the fix on its plate — then
+ * the failing doctor checks that are about no object in particular, in the
+ * same shape.
  */
 export function AttentionList({
   attention,
@@ -35,16 +37,20 @@ export function AttentionList({
       ))}
       {checks.map((check) => (
         <li key={check.check} className="attention-row" data-health="failed">
-          <span className="attention-row__icon" aria-hidden="true">
-            <Stethoscope strokeWidth={2} />
+          <span className="row-kind">
+            <span className="kind-glyph" aria-hidden="true">
+              <Stethoscope strokeWidth={1.75} />
+            </span>
+            <span className="kind-name">Doctor check</span>
           </span>
           <span className="object-id">
-            <span className="kind-name attention-row__check-word">Doctor check</span>
             <Link className="object-name row-link" to="/doctor" search={search}>
               {check.title}
             </Link>
           </span>
-          <LampBadge lamp={doctorOutcomeLamp("Fail")} />
+          <span className="attention-row__state">
+            <LampBadge lamp={doctorOutcomeLamp("Fail")} />
+          </span>
           <Problems
             problems={[
               check.fix !== undefined ? { what: check.what, fix: check.fix } : { what: check.what },
@@ -64,14 +70,12 @@ function rowKey(item: AttentionItem): string {
 function ObjectRow({ item, now }: { item: AttentionItem; now: Date }) {
   const { target } = item;
   return (
-    <li
-      className="attention-row has-stripe"
-      data-kind={KIND_META[target.kind].slug}
-      data-health={item.health}
-    >
-      <KindChip kind={target.kind} />
-      <span className="object-id">
+    <li className="attention-row" data-kind={KIND_META[target.kind].slug} data-health={item.health}>
+      <span className="row-kind">
+        <KindGlyph kind={target.kind} />
         <KindName kind={target.kind} />
+      </span>
+      <span className="object-id">
         <InspectLink className="object-name row-link" target={target}>
           {target.name}
         </InspectLink>
@@ -79,8 +83,8 @@ function ObjectRow({ item, now }: { item: AttentionItem; now: Date }) {
       </span>
       <span className="attention-row__state">
         <HealthBadge health={item.health} label={item.state} />
-        {item.at !== undefined ? <RowTime at={item.at} now={now} target={target} /> : null}
       </span>
+      {item.at !== undefined ? <RowTime at={item.at} now={now} target={target} /> : null}
       <Problems problems={item.problems} />
     </li>
   );
@@ -91,11 +95,15 @@ function Problems({ problems }: { problems: readonly AttentionProblem[] }) {
     <div className="attention-row__body">
       {problems.map((problem) => (
         <div key={problem.what} className="attention-row__problem">
-          <p className="attention-row__what">{problem.what}</p>
+          <p className="attention-row__what">
+            <Message text={problem.what} />
+          </p>
           {problem.fix !== undefined ? (
             <p className="fix-plate">
               <span className="fix-plate__label">Fix</span>
-              <span>{problem.fix}</span>
+              <span>
+                <Message text={problem.fix} />
+              </span>
             </p>
           ) : null}
         </div>

@@ -1,5 +1,5 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { Activity, Stethoscope, Wrench } from "lucide-react";
+import { Activity, Stethoscope } from "lucide-react";
 import type { ReactNode } from "react";
 
 import {
@@ -20,7 +20,6 @@ import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
 import { ActivityList } from "../components/ActivityList";
-import { SplitPane } from "../components/SplitPane";
 import { activity } from "../components/activity";
 import { AttentionList } from "../components/AttentionList";
 import { attention } from "../components/attention";
@@ -32,9 +31,12 @@ import { useCurrentNamespace } from "../util/namespace";
 
 /**
  * Overview — the screen an operator opens first when they suspect something
- * is wrong. One sentence answers "is my data safe?"; under it, the fleet by
- * kind, then one list of what needs someone: each object once, whichever read
- * noticed it, with the fix on its plate (`components/attention.ts`).
+ * is wrong, read top to bottom. One sentence answers "is my data safe?";
+ * under it, one list of what needs someone — each object once, whichever read
+ * noticed it, with the fix on its plate (`components/attention.ts`) — and
+ * under that what has run lately, one line per run (`components/activity.ts`).
+ * A healthy fleet is the verdict, one line saying nothing needs you, and the
+ * runs.
  *
  * Three reads, each with its own loading / empty / error / not-permitted
  * state so one refused read does not blank the page:
@@ -81,7 +83,7 @@ function Overview() {
   });
 
   return (
-    <div className="page page--fill">
+    <div className="page">
       <VerdictLine
         repositories={repositories.data}
         report={report}
@@ -108,107 +110,100 @@ function Overview() {
         tallies={overview.data?.kinds}
       />
 
-      <SplitPane
-        label="Needs attention and recent activity"
-        storageKey="kopiur-ui.overview-split"
-        start={
-          <Section
-            title="Needs attention"
-            icon={Wrench}
-            note={
-              <Link to="/doctor" search={search}>
-                full doctor report
-              </Link>
-            }
-          >
-            {status.isPending || doctor.isPending ? (
-              <LoadingState what="what needs attention" rows={2} />
-            ) : (
-              <AttentionList attention={needs} namespace={namespace} now={now} />
-            )}
-            {repositories.isError ? (
-              <ErrorState
-                problem={repositories.error.problem}
-                what="repositories"
-                onRetry={() => void repositories.refetch()}
-              />
-            ) : null}
-            {policies.isError ? (
-              <ErrorState
-                problem={policies.error.problem}
-                what="policies"
-                onRetry={() => void policies.refetch()}
-              />
-            ) : null}
-            {schedules.isError ? (
-              <ErrorState
-                problem={schedules.error.problem}
-                what="schedules"
-                onRetry={() => void schedules.refetch()}
-              />
-            ) : null}
-            {maintenance.isError ? (
-              <ErrorState
-                problem={maintenance.error.problem}
-                what="maintenance"
-                onRetry={() => void maintenance.refetch()}
-              />
-            ) : null}
-            {status.isError ? (
-              <ErrorState
-                problem={status.error.problem}
-                what="the status report"
-                onRetry={() => void status.refetch()}
-              />
-            ) : null}
-            {doctor.isError ? (
-              <ErrorState
-                problem={doctor.error.problem}
-                what="the doctor report"
-                onRetry={() => void doctor.refetch()}
-              />
-            ) : null}
-            {overview.isError ? (
-              <ErrorState
-                problem={overview.error.problem}
-                what="the fleet overview"
-                onRetry={() => void overview.refetch()}
-              />
-            ) : null}
-            {nothingNeedsYou({
-              // Every read must have answered: an errored read is not pending,
-              // and "none" from a refused read is not "none failing".
-              settled:
-                repositories.isSuccess &&
-                policies.isSuccess &&
-                schedules.isSuccess &&
-                maintenance.isSuccess &&
-                overview.isSuccess &&
-                status.isSuccess &&
-                doctor.isSuccess,
-              fleetFailing: tallyPhrases(overview.data?.kinds ?? []).failed.length,
-              needs: needs.items.length + needs.checks.length,
-            }) ? (
-              <EmptyState title="Nothing needs you" icon={Stethoscope}>
-                No repository, policy, schedule or maintenance is failing, nothing is stalled, and
-                the doctor checks found nothing to fix.
-              </EmptyState>
-            ) : null}
-          </Section>
+      <Section
+        title="Needs attention"
+        count={needs.items.length + needs.checks.length}
+        note={
+          <Link to="/doctor" search={search}>
+            full doctor report
+          </Link>
         }
-        end={
-          <Section title="Recent activity" icon={Activity}>
-            <RecentActivity
-              namespace={namespace}
-              now={now}
-              maintenance={maintenance}
-              snapshots={snapshots}
-              restores={restores}
-              replications={replications}
-            />
-          </Section>
-        }
-      />
+      >
+        {status.isPending || doctor.isPending ? (
+          <LoadingState what="what needs attention" rows={2} />
+        ) : (
+          <AttentionList attention={needs} namespace={namespace} now={now} />
+        )}
+        {repositories.isError ? (
+          <ErrorState
+            problem={repositories.error.problem}
+            what="repositories"
+            onRetry={() => void repositories.refetch()}
+          />
+        ) : null}
+        {policies.isError ? (
+          <ErrorState
+            problem={policies.error.problem}
+            what="policies"
+            onRetry={() => void policies.refetch()}
+          />
+        ) : null}
+        {schedules.isError ? (
+          <ErrorState
+            problem={schedules.error.problem}
+            what="schedules"
+            onRetry={() => void schedules.refetch()}
+          />
+        ) : null}
+        {maintenance.isError ? (
+          <ErrorState
+            problem={maintenance.error.problem}
+            what="maintenance"
+            onRetry={() => void maintenance.refetch()}
+          />
+        ) : null}
+        {status.isError ? (
+          <ErrorState
+            problem={status.error.problem}
+            what="the status report"
+            onRetry={() => void status.refetch()}
+          />
+        ) : null}
+        {doctor.isError ? (
+          <ErrorState
+            problem={doctor.error.problem}
+            what="the doctor report"
+            onRetry={() => void doctor.refetch()}
+          />
+        ) : null}
+        {overview.isError ? (
+          <ErrorState
+            problem={overview.error.problem}
+            what="the fleet overview"
+            onRetry={() => void overview.refetch()}
+          />
+        ) : null}
+        {nothingNeedsYou({
+          // Every read must have answered: an errored read is not pending,
+          // and "none" from a refused read is not "none failing".
+          settled:
+            repositories.isSuccess &&
+            policies.isSuccess &&
+            schedules.isSuccess &&
+            maintenance.isSuccess &&
+            overview.isSuccess &&
+            status.isSuccess &&
+            doctor.isSuccess,
+          fleetFailing: tallyPhrases(overview.data?.kinds ?? []).failed.length,
+          needs: needs.items.length + needs.checks.length,
+        }) ? (
+          <EmptyState title="Nothing needs you" icon={Stethoscope}>
+            No repository, policy, schedule or maintenance is failing, nothing is stalled, and the
+            doctor checks found nothing to fix.
+          </EmptyState>
+        ) : null}
+      </Section>
+
+      <Section title="Recent activity">
+        <RecentActivity
+          namespace={namespace}
+          now={now}
+          maintenance={maintenance}
+          snapshots={snapshots}
+          restores={restores}
+          replications={replications}
+        />
+      </Section>
 
       {report !== null && report.notes.length > 0 ? (
         <div className="page__prose" role="note" aria-label="Not shown">
@@ -238,18 +233,23 @@ function nothingNeedsYou(state: {
 
 interface SectionProps {
   title: string;
-  icon: typeof Wrench;
+  /** How many rows are under the heading; shown beside it when there are any. */
+  count?: number | undefined;
   note?: ReactNode;
   children: ReactNode;
 }
 
-function Section({ title, icon: Icon, note, children }: SectionProps) {
+function Section({ title, count, note, children }: SectionProps) {
   return (
-    <section className="page__section page__card" aria-label={title}>
+    <section className="page__section" aria-label={title}>
       <div className="page__section-head">
         <h2>
-          <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
           <span>{title}</span>
+          {count !== undefined && count > 0 ? (
+            <span className="page__section-count" aria-hidden="true">
+              {count}
+            </span>
+          ) : null}
         </h2>
         {note !== undefined && note !== null ? (
           <span className="page__section-note">{note}</span>

@@ -1,5 +1,6 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Camera, Filter } from "lucide-react";
+import { useState } from "react";
 
 import { type SnapshotListParams, useSnapshots } from "../api/hooks";
 import { problemKind } from "../api/problem";
@@ -222,6 +223,9 @@ function Snapshots() {
   };
 
   const snapshots = useSnapshots(params);
+  // The table's Columns menu is drawn at the end of the filter row, which
+  // stays mounted while the table under it comes and goes.
+  const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null);
   const scope = namespace ?? "all namespaces";
   // Read defensively rather than trusting the body's shape. The declared
   // `Page<SnapshotRow>` is what a healthy kopiur-ui sends; a proxy, a sign-in
@@ -260,14 +264,9 @@ function Snapshots() {
 
   return (
     <div className="page">
-      <p className="page__prose">
-        A <span className="mono">Snapshot</span> is one backup run. Filters are kept in the URL, so
-        a filtered view is a link. A filter that matches too many snapshots is refused rather than
-        cut short.
-      </p>
-
-      <section className="page__section" aria-label="Filters">
+      <section className="toolbar" aria-label="Filters">
         <Filters search={asked} namespace={namespace} limit={limit} />
+        <div className="toolbar__end" ref={setToolsSlot} />
       </section>
 
       {ignored.map((filter) => (
@@ -324,7 +323,7 @@ function Snapshots() {
           </EmptyState>
         ) : (
           <>
-            <SnapshotTable rows={items} />
+            <SnapshotTable rows={items} toolsSlot={toolsSlot} />
             {pager}
           </>
         )}
@@ -413,7 +412,7 @@ function Filters({ search, namespace, limit }: FiltersProps) {
         onChange={(values) => {
           apply("policy", values);
         }}
-        emptyLabel="any policy"
+        emptyLabel="any"
       />
       <RepositoryField
         id="snapshots-repository"
@@ -422,7 +421,7 @@ function Filters({ search, namespace, limit }: FiltersProps) {
         onChange={(values) => {
           apply("repository", values);
         }}
-        emptyLabel="any repository"
+        emptyLabel="any"
       />
       <PickerField
         id="snapshots-origin"
@@ -433,7 +432,7 @@ function Filters({ search, namespace, limit }: FiltersProps) {
           apply("origin", values);
         }}
         options={ORIGIN_FILTERS}
-        emptyLabel="any origin"
+        emptyLabel="any"
       />
       <PickerField
         id="snapshots-phase"
@@ -444,7 +443,7 @@ function Filters({ search, namespace, limit }: FiltersProps) {
           apply("phase", values);
         }}
         options={PHASE_FILTERS}
-        emptyLabel="any phase"
+        emptyLabel="any"
       />
       {anyChosen ? (
         <div className="controls__actions">
