@@ -104,6 +104,24 @@ pub struct GateHit {
     pub message: String,
 }
 
+/// Whether the object a [`GraphNode`] stands for is there.
+///
+/// "Not in the caller's lists" is two different facts, and only one of them is
+/// a fault: a `?namespace=` view and a caller with restricted rights both leave
+/// out repositories that exist and work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum NodePresence {
+    /// The object was listed, or the node is synthetic and has no object.
+    Present,
+    /// Something refers to it and it does not exist: a dangling reference.
+    Missing,
+    /// Something refers to it, and it is outside what this view listed: another
+    /// namespace, or a kind the caller may not list. It may well exist.
+    NotVisible,
+}
+
 /// One vertex of the repository topology graph.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -124,8 +142,11 @@ pub struct GraphNode {
     pub label: String,
     /// Coarse health, from the object's conditions and phase.
     pub health: Health,
-    /// True when the node is referenced by an edge but the object does not
-    /// exist — a dangling reference, drawn as a ghost.
+    /// Whether the object is there, does not exist, or is not visible in this
+    /// view.
+    pub presence: NodePresence,
+    /// True when `presence` is [`NodePresence::Missing`] — a dangling reference,
+    /// drawn as a ghost. Never true for a node that is only not visible.
     pub missing: bool,
     /// For cluster repositories: true when `spec.allowedNamespaces` admits
     /// every namespace rather than an explicit set.

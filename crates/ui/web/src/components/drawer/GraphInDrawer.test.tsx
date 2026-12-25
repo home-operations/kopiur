@@ -162,6 +162,7 @@ describe("the resource drawer, with what the board knows", () => {
           name: "shared",
           label: "team=media",
           health: "healthy" as const,
+          presence: "present",
           missing: false,
           allowsAllNamespaces: false,
           gates: [],

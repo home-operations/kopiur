@@ -23,6 +23,7 @@ export const GENERATED_AT = "2026-09-08T12:00:00Z";
 const node = (over: Partial<GraphNode> & Pick<GraphNode, "id" | "kind" | "name">): GraphNode => ({
   label: over.name,
   health: "healthy",
+  presence: "present",
   missing: false,
   allowsAllNamespaces: false,
   gates: [],
@@ -96,6 +97,7 @@ export const GONE = node({
   namespace: "media",
   label: "gone (missing)",
   health: "failed",
+  presence: "missing",
   missing: true,
 });
 

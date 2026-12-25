@@ -328,6 +328,11 @@ from the object's phase. These are the ones to know about:
 - **A replication** is suspended when its `spec.suspend` is `true`, whatever its
   phase says.
 
+On the topology page, a repository marked `(missing)` does not exist: whatever
+refers to it cannot work. One marked `(not visible)` is only outside the view,
+because it is in a namespace the switcher left out or is a kind you may not list.
+It may be perfectly fine.
+
 ## Doctor in the console
 
 The Doctor page runs the same eleven checks as

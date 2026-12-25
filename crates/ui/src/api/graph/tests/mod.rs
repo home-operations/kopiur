@@ -9,13 +9,13 @@ use kopiur_api::{
     SnapshotPolicy, SnapshotReplication,
 };
 use kopiur_ui_model::graph::{
-    EdgeKind, GateHit, GateSeverityView, Health, NodeKind, RepositoryGraph,
+    EdgeKind, GateHit, GateSeverityView, Health, NodeKind, NodePresence, RepositoryGraph,
 };
 
 use super::health::replication_edge_health;
 use super::nodes::backend_location;
 use crate::api::repository_refs::ListedRepositories;
-use crate::api::repository_refs::tests::everywhere;
+use crate::api::repository_refs::tests::{everywhere, listed, only};
 use kopiur_api::testutil::from_yaml;
 
 /// The fixture cluster: two namespaced repositories (one seeded from the

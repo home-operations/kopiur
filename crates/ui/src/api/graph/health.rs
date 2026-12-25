@@ -9,7 +9,7 @@ use kopiur_api::snapshot_policy::repository_refs;
 use kopiur_api::{
     Maintenance, RepositoryPhase, RepositoryReplication, SnapshotPolicy, SnapshotReplication,
 };
-use kopiur_ui_model::graph::{GateHit, GateSeverityView, GraphNode, Health};
+use kopiur_ui_model::graph::{GateHit, GateSeverityView, GraphNode, Health, NodePresence};
 
 use crate::api::repository_refs::ListedRepositories;
 use crate::api::{
@@ -156,15 +156,20 @@ pub(super) fn with_maintenance(health: Health, failing: bool) -> Health {
     }
 }
 
-/// An edge into a ghost node is failed, whatever it would otherwise have been:
-/// the relationship cannot work if one end is not there.
+/// An edge into a missing node is failed, whatever it would otherwise have
+/// been: the relationship cannot work if one end is not there. Into a node this
+/// view cannot see it is unknown.
 pub(super) fn edge_health_for(
     nodes: &BTreeMap<String, GraphNode>,
     endpoint: &str,
     otherwise: Health,
 ) -> Health {
     match nodes.get(endpoint) {
-        Some(node) if node.missing => Health::Failed,
-        Some(_) | None => otherwise,
+        Some(node) => match node.presence {
+            NodePresence::Present => otherwise,
+            NodePresence::Missing => Health::Failed,
+            NodePresence::NotVisible => Health::Unknown,
+        },
+        None => otherwise,
     }
 }
