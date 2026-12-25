@@ -22,16 +22,16 @@ use crate::flow::restore::resolve::{
 
 /// Run a filesystem or stream restore — shared by [`Operation::Restore`] and
 /// [`Operation::PartialRestore`]; how much of the snapshot is restored is read
-/// off the op by `restore_snapshot` (`RestoreScope`). The one place a finished
-/// restore's timing is recorded, so no destination or source kind can miss it.
+/// off the op by `restore_snapshot` (`RestoreScope`). The one place the
+/// repository read is recorded, so no destination or source kind can miss it;
+/// the timing is `run_to_terminal`'s, which also sees the failures.
 pub(crate) async fn run_restore(
     client: &KopiaClient,
     op: &RestoreOp,
     reporter: &StatusReporter,
 ) -> Result<StatusUpdate> {
-    let started_at = chrono::Utc::now();
     let update = restore_to_destination(client, op, reporter).await?;
-    Ok(update.with_restore_run(started_at, op.repository.as_ref()))
+    Ok(update.with_restored_repository(op.repository.as_ref()))
 }
 
 async fn restore_to_destination(

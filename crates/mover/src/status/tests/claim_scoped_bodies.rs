@@ -36,7 +36,7 @@ fn a_claim_scoped_body_nests_under_its_key_and_drops_the_phase() {
         },
         ts(),
     )
-    .with_restore_run(ts(), None);
+    .with_restore_timing(ts());
     assert_eq!(u.phase.as_deref(), Some("Completed"), "fixture assumption");
     let body = u.as_patch_body_for(Some("data-0"));
     let claim = &body["status"]["claims"]["data-0"];

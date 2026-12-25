@@ -352,23 +352,26 @@ impl StatusUpdate {
         }
     }
 
-    /// This completed restore, with when it ran (`status.timing`) and, when the
-    /// mover pinned the snapshot itself, the repository it is in
-    /// (`status.resolved.repository`). A resolution the controller pinned is not
-    /// in this update, and already names its repository.
-    pub fn with_restore_run(
-        mut self,
-        started_at: DateTime<Utc>,
-        repository: Option<&RepositoryRef>,
-    ) -> Self {
+    /// This terminal restore update, with when the run took place
+    /// (`Restore.status.timing`), completed or failed.
+    pub fn with_restore_timing(mut self, started_at: DateTime<Utc>) -> Self {
         self.timing = Some(SnapshotTiming {
             start_time: Some(started_at.to_rfc3339()),
             end_time: Some(self.observed_at.to_rfc3339()),
             // `Restore.status.timing` has no duration field.
             duration_seconds: None,
         });
-        if let Some(resolved) = self.resolved.as_mut() {
-            resolved.repository = repository.cloned();
+        self
+    }
+
+    /// This completed restore, with the repository it read
+    /// (`status.resolved.repository`), whoever resolved the snapshot. The
+    /// controller pins one too, but before the launch, and the source can have
+    /// moved to another repository since. `None` (a controller older than the
+    /// field) leaves the pin as it is.
+    pub fn with_restored_repository(mut self, repository: Option<&RepositoryRef>) -> Self {
+        if let Some(repository) = repository {
+            self.resolved.get_or_insert_default().repository = Some(repository.clone());
         }
         self
     }
@@ -428,9 +431,6 @@ impl StatusUpdate {
     /// phase could only fight it (the same reasoning that keeps `phase` off the
     /// progress heartbeat). `timing` is dropped too: a claim record has none.
     pub fn as_patch_body_for(&self, claim_key: Option<&str>) -> serde_json::Value {
-        let Some(key) = claim_key else {
-            return serde_json::json!({ "status": self });
-        };
         // `expect`, not a silent empty-object fallback: degrading here would post a
         // patch that says nothing about a finished claim, leaving the controller to
         // re-drive it forever with no error anywhere. `StatusUpdate` is `Option`s
@@ -438,6 +438,19 @@ impl StatusUpdate {
         // `Serialize` — so `to_value` is infallible and always yields an object.
         let mut body = serde_json::to_value(self)
             .expect("StatusUpdate serializes: plain Options, no custom Serialize");
+        // A merge patch keeps what it does not mention, so a cluster-scoped
+        // repository must clear the namespace of the pin it replaces.
+        if let Some(repository) = body
+            .pointer_mut("/resolved/repository")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            repository
+                .entry("namespace")
+                .or_insert(serde_json::Value::Null);
+        }
+        let Some(key) = claim_key else {
+            return serde_json::json!({ "status": body });
+        };
         match body.as_object_mut() {
             Some(obj) => {
                 obj.remove("phase");

@@ -3544,7 +3544,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | `retry` | [object](#restore-statusretry) | — | Retry bookkeeping for a direct restore whose mover could not reach the repository (`policy.onRepositoryUnavailable: Retry`). Absent for a populator restore, which tracks it per claim under `claims.&lt;pvc&gt;.retry`. |
 | `sourceKind` | string | — | The pinned source kind (`SnapshotRef`/`FromPolicy`/`Identity`); backs the `SOURCE` printer column. |
 | `target` | [object](#restore-statustarget) | — | Resolved target details (the PVC written to / populator handshake). |
-| `timing` | [object](#restore-statustiming) | — | Start/end timestamps for the restore run. |
+| `timing` | [object](#restore-statustiming) | — | Start/end timestamps of a direct restore's last run. Absent for a `target.populator` restore, which runs once per claim, and for a restore that finished under an operator that did not record it. |
 | `waitPausedAt` | string | — | When the `policy.waitTimeout` window was PAUSED (RFC3339) because the repository was suspended (`spec.suspend: true`) or not `Ready` (its backend unreachable) while this restore — or one of its populator claims — was still waiting to launch. Set on the first such pass that finds an open window; on the first pass after the repository is available again, every still-waiting anchor (`waitStartedAt`, and each unlaunched claim's `waitStartedAt`) is moved forward by the paused interval and this field is cleared, so time spent suspended or in an outage never consumes the window. Absent when nothing is paused. |
 | `waitStartedAt` | string | — | When the `policy.waitTimeout` window OPENED (RFC3339) — the first reconcile on which the restore could actually proceed (its repository reached `Ready`, and for a `target.populator` a PVC already claims it), NOT when the Restore was created. The window does NOT open while the referenced `Repository` object or `fromPolicy` `SnapshotPolicy` doesn't exist: the restore parks in `Pending` (`ReferentAvailable=False`, reason `RestoreReferentMissing`) and stays unstamped. It DOES still open for a `snapshotRef` whose `Snapshot` row doesn't exist yet (so `onMissingSnapshot` can fire for a ref that never appears) and for a restore whose mover Job already launched. Stamped once and then honored verbatim, so the window survives controller restarts and Job pod retries; cleared when a populator re-opens resolution for a re-created claim, so that claim gets the full window again. Absent means the window has not opened yet (or no `policy.waitTimeout` is configured, in which case there is no window to anchor). |
 
@@ -3659,8 +3659,8 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `endTime` | string | — | When the restore reached a terminal phase (RFC3339). |
-| `startTime` | string | — | When the mover began restoring (RFC3339). |
+| `endTime` | string | — | When that run completed or failed (RFC3339). |
+| `startTime` | string | — | When the mover began work on the restore, connecting to the repository included (RFC3339). Written when the run ends, completed or failed. A run whose pod was retried records its last pod's times. |
 
 ---
 

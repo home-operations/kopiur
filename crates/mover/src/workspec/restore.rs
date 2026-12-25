@@ -149,7 +149,7 @@ pub struct RestoreOp {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<String>,
     /// The repository CR this restore reads from, with its namespace filled in,
-    /// for `status.resolved.repository` when the mover pins the snapshot itself.
+    /// which the mover writes to `status.resolved.repository` when it completes.
     /// `None` from a controller older than this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository: Option<kopiur_api::common::RepositoryRef>,

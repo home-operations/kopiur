@@ -1981,6 +1981,7 @@ dependencies = [
  "kopiur-ops",
  "kopiur-serve",
  "kopiur-telemetry",
+ "kopiur-testkit",
  "kopiur-ui-model",
  "kube",
  "mime_guess",

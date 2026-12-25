@@ -14,7 +14,7 @@
 //! *snapshot* module's, reused rather than re-written: two failure renderings
 //! would be two places to forget the redaction.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use axum::extract::State;
@@ -24,10 +24,10 @@ use chrono::{DateTime, Utc};
 
 use kopiur_api::common::RepositoryRef;
 use kopiur_api::consts::READY_CONDITION;
-use kopiur_api::restore::ResolutionOutcome;
+use kopiur_api::restore::{ResolutionOutcome, ResolvedRestore};
 use kopiur_api::{Restore, RestorePhase, RestoreSource, Snapshot};
-use kopiur_ops::OpsErrorKind;
 use kopiur_ops::conditions::{failing_since, transition_time};
+use kopiur_ops::{OpsError, OpsErrorKind};
 use kopiur_ui_model::views::{
     RestoreClaimView, RestoreDetail, RestoreRetryView, RestoreRow, RestoreSourceView,
     RestoreTargetView, SnapshotRefView,
@@ -42,7 +42,9 @@ use crate::api::{
     restore_claim_phase_label, restore_phase_view,
 };
 use crate::auth::CurrentIdentity;
+use crate::auth::identity::Identity;
 use crate::auth::redact::redact_text;
+use crate::cache::Source;
 
 /// This module's routes, relative to `/api/v1`.
 pub fn router() -> Router<AppState> {
@@ -70,11 +72,17 @@ pub fn restore_row(r: &Restore, source: Option<&Snapshot>) -> RestoreRow {
             .and_then(|s| s.source_kind.clone())
             .or_else(|| Some(r.spec.source.kind_str().to_string())),
         target_kind: r.spec.target.kind_str().to_string(),
-        repository: recorded_repository(r)
-            .map(|rr| repo_ref_display(rr, Some(&namespace)))
-            .or_else(|| source.and_then(|s| source_repository(r, s))),
+        repository: match recorded_repository(r) {
+            Recorded::One(repository) => Some(repository),
+            Recorded::Several => None,
+            Recorded::Nothing => source.and_then(|s| source_repository(r, s)),
+        },
         kopia_snapshot_id: resolved.and_then(|res| res.kopia_snapshot_id.clone()),
-        start_time: started_at(r),
+        // Never derived. The pin and `waitStartedAt` are both written before the
+        // slot, security and credential gates, which can hold a run for hours.
+        start_time: status
+            .and_then(|s| s.timing.as_ref())
+            .and_then(|t| t.start_time.clone()),
         end_time: ended_at(r).map(|t| t.to_rfc3339()),
         bytes_restored: progress.and_then(|p| p.bytes_restored),
         files_restored: progress.and_then(|p| p.files_restored),
@@ -83,13 +91,47 @@ pub fn restore_row(r: &Restore, source: Option<&Snapshot>) -> RestoreRow {
     }
 }
 
-/// The repository the restore itself records: the pin, else its spec.
-fn recorded_repository(r: &Restore) -> Option<&RepositoryRef> {
-    r.status
-        .as_ref()
-        .and_then(|s| s.resolved.as_ref())
-        .and_then(|res| res.repository.as_ref())
-        .or(r.spec.repository.as_ref())
+/// What a restore itself says about the repository it reads.
+enum Recorded {
+    /// It names one: the display form.
+    One(String),
+    /// Its claims read different repositories, so there is no one to show.
+    Several,
+    /// It names none.
+    Nothing,
+}
+
+/// **Pure.** The repository the restore records: the pin, else the pin all its
+/// claims share, else its spec. A populator with several claims has no pin of
+/// its own.
+fn recorded_repository(r: &Restore) -> Recorded {
+    let owner_ns = r.metadata.namespace.as_deref();
+    let display = |rr: &RepositoryRef| repo_ref_display(rr, owner_ns);
+    let status = r.status.as_ref();
+    let pin = |resolved: Option<&ResolvedRestore>| resolved?.repository.as_ref().map(display);
+
+    if let Some(repository) = pin(status.and_then(|s| s.resolved.as_ref())) {
+        return Recorded::One(repository);
+    }
+    let claims: BTreeSet<Option<String>> = status
+        .map(|s| {
+            s.claims
+                .values()
+                .map(|c| pin(c.resolved.as_ref()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if claims.iter().flatten().count() > 1 {
+        return Recorded::Several;
+    }
+    // A claim with no pin yet agrees with nothing.
+    if let (1, Some(Some(repository))) = (claims.len(), claims.first()) {
+        return Recorded::One(repository.clone());
+    }
+    match &r.spec.repository {
+        Some(repository) => Recorded::One(display(repository)),
+        None => Recorded::Nothing,
+    }
 }
 
 /// **Pure.** The `Snapshot` (namespace, name) that knows the repository of a
@@ -97,23 +139,28 @@ fn recorded_repository(r: &Restore) -> Option<&RepositoryRef> {
 /// source except its repository. `None` when the restore says, or when it names
 /// no `Snapshot`: a policy's repositories today are not evidence of what an old
 /// restore read.
+///
+/// Also `None` for a `Snapshot` in another namespace. A `?namespace=` list does
+/// not read that namespace, so looking there from the detail alone would make
+/// the two disagree about the same restore.
 fn missing_repository_source(r: &Restore) -> Option<(String, String)> {
-    if recorded_repository(r).is_some() {
-        return None;
+    match recorded_repository(r) {
+        Recorded::One(_) | Recorded::Several => return None,
+        Recorded::Nothing => {}
     }
     let pinned = r
         .status
         .as_ref()
         .and_then(|s| s.resolved.as_ref())
         .and_then(|res| res.snapshot_ref.as_ref())
-        .map(|s| (s.namespace.clone(), s.name.clone()));
+        .map(|s| (s.namespace.as_ref(), &s.name));
     let named = || match &r.spec.source {
-        RestoreSource::SnapshotRef(s) => Some((s.namespace.clone(), s.name.clone())),
+        RestoreSource::SnapshotRef(s) => Some((s.namespace.as_ref(), &s.name)),
         RestoreSource::FromPolicy(_) | RestoreSource::Identity(_) => None,
     };
     let (namespace, name) = pinned.or_else(named)?;
-    let namespace = namespace.or_else(|| r.metadata.namespace.clone())?;
-    Some((namespace, name))
+    let own = r.metadata.namespace.as_ref()?;
+    (namespace.unwrap_or(own) == own).then(|| (own.clone(), name.clone()))
 }
 
 /// The repository `snapshot` is in, if it is still the one this restore read: a
@@ -137,30 +184,6 @@ fn source_repository(r: &Restore, snapshot: &Snapshot) -> Option<String> {
         &repository,
         snapshot.metadata.namespace.as_deref(),
     ))
-}
-
-/// **Pure.** When the run began. See [`RestoreRow::start_time`].
-///
-/// The pin stands in only when the OPERATOR wrote it (it then names the
-/// `Snapshot`) and the mover ran. A mover that resolves the snapshot itself pins
-/// it at the end, and a populator's claims each pin their own.
-fn started_at(r: &Restore) -> Option<String> {
-    let status = r.status.as_ref()?;
-    if let Some(start) = status.timing.as_ref().and_then(|t| t.start_time.clone()) {
-        return Some(start);
-    }
-    let ran = match status.phase.as_ref()? {
-        RestorePhase::Restoring | RestorePhase::Completed => true,
-        RestorePhase::Pending
-        | RestorePhase::Resolving
-        | RestorePhase::Failed
-        | RestorePhase::Unknown(_) => false,
-    };
-    let resolved = status.resolved.as_ref()?;
-    if !ran || !status.claims.is_empty() || resolved.snapshot_ref.is_none() {
-        return None;
-    }
-    resolved.pinned_at.clone()
 }
 
 /// **Pure.** When a finished restore ended. `None` while it is not finished.
@@ -359,6 +382,25 @@ async fn list(
     Ok(Json(rows(&items, &snapshots)))
 }
 
+/// The `Snapshot` [`missing_repository_source`] names. Context only, as in the
+/// list: one that is gone, or that this caller may not read, is `None` and
+/// leaves the repository blank.
+async fn source_snapshot(
+    source: &Source,
+    id: &Identity,
+    client: &kube::Client,
+    restore: &Restore,
+) -> Result<Option<Arc<Snapshot>>, OpsError> {
+    let Some((ns, name)) = missing_repository_source(restore) else {
+        return Ok(None);
+    };
+    match source.get::<Snapshot>(id, client, Some(&ns), &name).await {
+        Ok(found) => Ok(found),
+        Err(e) if e.kind() == OpsErrorKind::Forbidden => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// `GET /api/v1/restores/{namespace}/{name}`
 async fn detail(
     State(app): State<AppState>,
@@ -379,20 +421,7 @@ async fn detail(
                 "restores",
             )
         })?;
-    let source = match missing_repository_source(&restore) {
-        // Context only, as in the list: a Snapshot that is gone or that this
-        // caller may not read leaves the repository blank.
-        Some((ns, name)) => match app
-            .source
-            .get::<Snapshot>(&id, &client, Some(&ns), &name)
-            .await
-        {
-            Ok(found) => found,
-            Err(e) if e.kind() == OpsErrorKind::Forbidden => None,
-            Err(e) => return Err(e.into()),
-        },
-        None => None,
-    };
+    let source = source_snapshot(&app.source, &id, &client, &restore).await?;
     Ok(Json(view_detail(&restore, source.as_deref())))
 }
 

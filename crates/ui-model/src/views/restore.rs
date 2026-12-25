@@ -22,18 +22,19 @@ pub struct RestoreRow {
     pub source_kind: Option<String>,
     /// Which `spec.target` variant this restore uses.
     pub target_kind: String,
-    /// Repository the snapshot is read from: the one the restore pinned or its
-    /// spec names, else the one its source `Snapshot` is in. Absent when none of
-    /// them says.
+    /// Repository the snapshot is read from: the one the restore pinned, the one
+    /// all of a populator's claims pinned, or the one its spec names, else the
+    /// one its source `Snapshot` in the same namespace is in. Absent when none of
+    /// them says, and when the claims read different ones.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository: Option<String>,
     /// The resolved kopia manifest ID being restored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kopia_snapshot_id: Option<String>,
-    /// RFC3339 instant the run began: `status.timing.startTime`. Older operators
-    /// did not record it; then it is when the source was pinned, which the
-    /// operator does just before it launches the mover. Absent when neither is
-    /// known, which for a restore with an `endTime` does not mean it never ran.
+    /// RFC3339 instant the last run began: `status.timing.startTime`. Absent
+    /// when it was not recorded: the restore has not finished a run, it is a
+    /// populator, or an older operator ran it. So absent does not mean it never
+    /// ran; read `phase` and `endTime` for that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_time: Option<String>,
     /// RFC3339 instant a finished restore ended: `status.timing.endTime`, else

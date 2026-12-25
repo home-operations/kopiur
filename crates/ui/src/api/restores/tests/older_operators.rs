@@ -44,14 +44,18 @@ status:
 }
 
 #[test]
-fn a_completed_restore_says_when_it_ran_and_where_it_read_from() {
+fn a_completed_restore_says_when_it_ended_and_where_it_read_from_but_no_start() {
     let r = completed("done", "2026-12-25T22:37:54Z", "k1");
     assert_eq!(
         missing_repository_source(&r),
         Some(("apps".to_string(), "app-data-manual".to_string()))
     );
     let row = restore_row(&r, Some(&source()));
-    assert_eq!(row.start_time.as_deref(), Some("2026-12-25T22:38:10Z"));
+    assert_eq!(
+        row.start_time, None,
+        "a pin is written before the slot, security and credential gates, so it \
+         can be hours older than the run"
+    );
     assert_eq!(row.end_time.as_deref(), Some("2026-12-25T22:38:15+00:00"));
     assert_eq!(row.repository.as_deref(), Some("Repository/apps/nas"));
 
@@ -94,19 +98,87 @@ fn a_restore_that_failed_before_it_ran_has_an_end_and_no_start() {
     assert_eq!(row.end_time.as_deref(), Some("2026-12-25T22:38:15+00:00"));
 }
 
-/// A pin with no `snapshotRef` was written by the mover when it finished, so it
-/// says nothing about when the run began.
+/// Running, or a populator: a start is shown when it was recorded and not
+/// otherwise, whatever the pin and the claims say.
 #[test]
-fn a_pin_the_mover_wrote_is_not_a_start_time() {
-    let mut r = completed("done", "2026-12-25T22:37:54Z", "k1");
+fn a_start_is_shown_only_when_it_was_recorded() {
+    let mut r = completed("running", "2026-12-25T22:37:54Z", "k1");
+    r.status.as_mut().unwrap().phase = Some(RestorePhase::Restoring);
+    let row = restore_row(&r, None);
+    assert_eq!((row.start_time, row.end_time), (None, None));
+
+    r.status.as_mut().unwrap().timing = Some(kopiur_api::restore::RestoreTiming {
+        start_time: Some("2026-12-25T22:38:12Z".into()),
+        end_time: None,
+    });
+    assert_eq!(
+        restore_row(&r, None).start_time.as_deref(),
+        Some("2026-12-25T22:38:12Z")
+    );
+
+    let mut populator = completed("populator", "2026-12-25T22:37:54Z", "k1");
+    let status = populator.status.as_mut().unwrap();
+    let pin = status.resolved.clone();
+    status.claims.insert(
+        "data-0".into(),
+        kopiur_api::RestoreClaimStatus {
+            resolved: pin,
+            ..Default::default()
+        },
+    );
+    assert_eq!(restore_row(&populator, None).start_time, None);
+}
+
+/// A Snapshot in another namespace is not looked up: a `?namespace=` list never
+/// reads it, and the detail must not say more than the list does.
+#[test]
+fn a_source_in_another_namespace_is_left_blank_everywhere() {
+    let mut r = completed("cross", "2026-12-25T22:37:54Z", "k1");
     r.status
         .as_mut()
         .unwrap()
         .resolved
         .as_mut()
         .unwrap()
-        .snapshot_ref = None;
-    assert_eq!(restore_row(&r, None).start_time, None);
+        .snapshot_ref
+        .as_mut()
+        .unwrap()
+        .namespace = Some("elsewhere".into());
+    assert_eq!(missing_repository_source(&r), None);
+    let mut far = source();
+    far.metadata.namespace = Some("elsewhere".into());
+    let rows = rows(&[Arc::new(r)], &[Arc::new(far)]);
+    assert_eq!(rows[0].repository, None);
+}
+
+/// A caller who may not read the source Snapshot, or a source that is gone,
+/// leaves the repository blank. Any other failure is reported.
+#[tokio::test]
+async fn an_unreadable_source_is_blank_and_a_broken_read_is_an_error() {
+    let ana = crate::auth::identity::Identity {
+        user: "ana".into(),
+        groups: Vec::new(),
+        dropped_groups: Vec::new(),
+        email: None,
+        extra: Default::default(),
+        source: kopiur_ui_model::identity::IdentitySource::TrustedHeaders,
+    };
+    let r = completed("done", "2026-12-25T22:37:54Z", "k1");
+    let read = async |code: u16| {
+        let client = kopiur_testkit::routed_client("apps", move |_| {
+            (
+                http::StatusCode::from_u16(code).unwrap(),
+                serde_json::json!({
+                    "kind": "Status", "apiVersion": "v1", "status": "Failure",
+                    "message": "no", "reason": "Reason", "code": code,
+                }),
+            )
+        });
+        source_snapshot(&Source::Impersonated, &ana, &client, &r).await
+    };
+    assert!(read(403).await.expect("a refusal is tolerated").is_none());
+    assert!(read(404).await.expect("gone is tolerated").is_none());
+    assert!(read(500).await.is_err());
 }
 
 #[test]
@@ -125,4 +197,58 @@ fn restores_are_listed_newest_first() {
         rows.iter()
             .all(|r| r.repository.as_deref() == Some("Repository/apps/nas"))
     );
+}
+
+/// A populator with several claims has no top-level pin; each claim has its
+/// own. When they all name one repository that is the restore's, and when they
+/// do not there is no single answer to show.
+#[test]
+fn a_populators_repository_is_the_one_all_its_claims_agree_on() {
+    let populator = |claims: &str, spec: &str| -> Restore {
+        from_yaml(&format!(
+            r#"
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Restore
+metadata: {{ name: fanout, namespace: apps }}
+spec:
+  source: {{ fromPolicy: {{ name: nightly }} }}
+  target: {{ populator: {{}} }}
+{spec}
+status:
+  phase: Completed
+  claims: {claims}
+"#
+        ))
+    };
+    let nas = "resolved: { repository: { kind: Repository, name: nas, namespace: apps } }";
+    // The same repository, its namespace left to the default.
+    let short = "resolved: { repository: { kind: Repository, name: nas } }";
+    let other = "resolved: { repository: { kind: ClusterRepository, name: shared } }";
+    let spec = "  repository: { kind: Repository, name: from-spec }";
+    for (claims, spec, want) in [
+        (
+            format!("{{ a: {{ {nas} }}, b: {{ {short} }} }}"),
+            "",
+            Some("Repository/apps/nas"),
+        ),
+        (format!("{{ a: {{ {nas} }}, b: {{ {other} }} }}"), "", None),
+        (
+            format!("{{ a: {{ {nas} }}, b: {{ {other} }} }}"),
+            spec,
+            None,
+        ),
+        (
+            format!("{{ a: {{ {nas} }}, b: {{ phase: Pending }} }}"),
+            "",
+            None,
+        ),
+        (
+            "{ a: { phase: Populated } }".to_string(),
+            spec,
+            Some("Repository/apps/from-spec"),
+        ),
+    ] {
+        let row = restore_row(&populator(&claims, spec), None);
+        assert_eq!(row.repository.as_deref(), want, "{claims} {spec}");
+    }
 }
