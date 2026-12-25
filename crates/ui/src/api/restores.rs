@@ -17,8 +17,12 @@
 use axum::extract::State;
 use axum::{Json, Router, routing::get};
 
+use chrono::{DateTime, Utc};
+
+use kopiur_api::consts::READY_CONDITION;
 use kopiur_api::restore::ResolutionOutcome;
 use kopiur_api::{Restore, RestorePhase};
+use kopiur_ops::conditions::{failing_since, transition_time};
 use kopiur_ui_model::views::{
     RestoreClaimView, RestoreDetail, RestoreRetryView, RestoreRow, RestoreSourceView,
     RestoreTargetView, SnapshotRefView,
@@ -71,6 +75,35 @@ pub fn restore_row(r: &Restore) -> RestoreRow {
         files_restored: progress.and_then(|p| p.files_restored),
         claims: claims_view(r),
         namespace,
+    }
+}
+
+/// **Pure.** When a finished restore ended. `None` while it is not finished.
+///
+/// `status.timing.endTime` when the run recorded one. Older operators did not,
+/// so then it is when the terminal verdict was written: `Ready` turning `True`
+/// on a completed restore, or the failure marker of a failed one.
+pub fn ended_at(r: &Restore) -> Option<DateTime<Utc>> {
+    let status = r.status.as_ref()?;
+    let recorded = status
+        .timing
+        .as_ref()
+        .and_then(|t| t.end_time.as_deref())
+        .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| t.with_timezone(&Utc));
+    match status.phase.as_ref()? {
+        RestorePhase::Completed => recorded.or_else(|| {
+            status
+                .conditions
+                .iter()
+                .find(|c| c.type_ == READY_CONDITION && c.status == "True")
+                .and_then(transition_time)
+        }),
+        RestorePhase::Failed => recorded.or_else(|| failing_since(&status.conditions)),
+        RestorePhase::Pending
+        | RestorePhase::Resolving
+        | RestorePhase::Restoring
+        | RestorePhase::Unknown(_) => None,
     }
 }
 

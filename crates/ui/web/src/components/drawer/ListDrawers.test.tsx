@@ -20,6 +20,7 @@ const schedule: ScheduleRow = {
   policy: "nightly",
   cron: "H 2 * * *",
   suspended: false,
+  gates: [],
   consecutiveFailures: 0,
 };
 

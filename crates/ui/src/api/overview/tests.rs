@@ -1,4 +1,5 @@
 use super::*;
+use crate::api::repository_refs::tests::everywhere;
 use kopiur_api::testutil::from_yaml;
 
 fn snap(name: &str, phase: &str, start: &str) -> Arc<Snapshot> {
@@ -28,7 +29,8 @@ fn snapshot_phases_bucket_into_health_and_an_unrecognised_one_is_unknown() {
     assert_eq!(snapshot_health(&snap("d", "Failed", at)), Health::Failed);
     assert_eq!(
         snapshot_health(&snap("e", "Discovered", at)),
-        Health::Unknown
+        Health::Healthy,
+        "a found backup is a known, normal state"
     );
     assert_eq!(
         snapshot_health(&snap("f", "Archiving", at)),
@@ -54,20 +56,177 @@ status: {{ phase: {phase} }}
     assert_eq!(restore_health(&restore("Restoring")), Health::Pending);
     assert_eq!(restore_health(&restore("Failed")), Health::Failed);
     assert_eq!(restore_health(&restore("Teleporting")), Health::Unknown);
+}
 
-    use kopiur_api::{RepositoryReplicationPhase as R, SnapshotReplicationPhase as S};
-    assert_eq!(
-        repository_replication_health(Some(&R::Suspended)),
-        Health::Suspended
+/// #689 on the overview: `spec.suspend` is the only thing that says suspended,
+/// as the graph and the lists show it.
+#[test]
+fn a_replication_is_suspended_by_its_spec_not_by_its_phase() {
+    let repository = |suspend: bool, phase: &str| -> RepositoryReplication {
+        from_yaml(&format!(
+            r#"
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: RepositoryReplication
+metadata: {{ name: r, namespace: media }}
+spec:
+  sourceRef: {{ kind: Repository, name: nas }}
+  destination: {{ s3: {{ bucket: dr }} }}
+  schedule: {{ cron: "0 5 * * *" }}
+  suspend: {suspend}
+status: {{ phase: {phase} }}
+"#
+        ))
+    };
+    let snapshot = |suspend: bool, phase: &str| -> SnapshotReplication {
+        from_yaml(&format!(
+            r#"
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotReplication
+metadata: {{ name: r, namespace: media }}
+spec:
+  sourceRef: {{ kind: Repository, name: nas }}
+  destinationRef: {{ kind: Repository, name: dst }}
+  schedule: {{ cron: "0 5 * * *" }}
+  suspend: {suspend}
+status: {{ phase: {phase} }}
+"#
+        ))
+    };
+    for (suspend, phase, want) in [
+        (true, "Failed", Health::Suspended),
+        (true, "Succeeded", Health::Suspended),
+        (false, "Suspended", Health::Pending),
+        (false, "Succeeded", Health::Healthy),
+        (false, "Failed", Health::Failed),
+        (false, "Mirroring", Health::Unknown),
+    ] {
+        assert_eq!(
+            repository_replication_health(&repository(suspend, phase)),
+            want,
+            "{suspend} {phase}"
+        );
+        assert_eq!(
+            snapshot_replication_health(&snapshot(suspend, phase)),
+            want,
+            "{suspend} {phase}"
+        );
+    }
+}
+
+/// A gate that stops a schedule firing means no backups run, while suspend and
+/// the failure count both look fine.
+#[test]
+fn a_gated_schedule_is_failed_and_its_row_names_the_gate() {
+    use kopiur_api::consts;
+    let gated = |suspend: bool, condition: &str, status: &str, reason: &str| -> SnapshotSchedule {
+        from_yaml(&format!(
+            r#"
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotSchedule
+metadata: {{ name: cron, namespace: media }}
+spec: {{ policyRef: {{ name: nightly }}, schedule: {{ cron: "0 2 * * *", suspend: {suspend} }} }}
+status:
+  consecutiveFailures: 0
+  conditions:
+    - {{ type: {condition}, status: "{status}", reason: {reason}, message: m, lastTransitionTime: "2026-10-08T10:00:00Z" }}
+"#
+        ))
+    };
+    for (condition, blocked, clear, reason) in [
+        (
+            consts::SCHEDULE_RUNNABLE_CONDITION,
+            "False",
+            "True",
+            consts::BLOCKED_ON_UNREADABLE_RUN_REASON,
+        ),
+        (
+            consts::SCHEDULE_FANOUT_CAPPED_CONDITION,
+            "True",
+            "False",
+            consts::FANOUT_TOO_LARGE_REASON,
+        ),
+    ] {
+        let blocked = gated(false, condition, blocked, reason);
+        assert_eq!(schedule_health(&blocked), Health::Failed, "{condition}");
+        let row = crate::api::schedules::schedule_row(&blocked);
+        assert_eq!(row.gates.len(), 1);
+        assert_eq!(row.gates[0].condition, condition);
+        assert_eq!(row.gates[0].reason, reason);
+
+        let clear = gated(false, condition, clear, "Fine");
+        assert_eq!(schedule_health(&clear), Health::Healthy, "{condition}");
+        assert!(crate::api::schedules::schedule_row(&clear).gates.is_empty());
+    }
+    let suspended = gated(
+        true,
+        consts::SCHEDULE_RUNNABLE_CONDITION,
+        "False",
+        consts::BLOCKED_ON_UNREADABLE_RUN_REASON,
     );
-    assert_eq!(repository_replication_health(None), Health::Unknown);
+    assert_eq!(schedule_health(&suspended), Health::Suspended);
+}
+
+/// A restore that failed weeks ago is history; one that is not finished is
+/// current however old it is.
+#[test]
+fn finished_restores_leave_the_overview_after_the_window() {
+    let restore = |name: &str, phase: &str, status: &str| -> Arc<Restore> {
+        Arc::new(from_yaml(&format!(
+            r#"
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Restore
+metadata: {{ name: {name}, namespace: media, creationTimestamp: "2026-09-01T00:00:00Z" }}
+spec: {{ source: {{ snapshotRef: {{ name: s }} }}, target: {{ pvcRef: {{ name: data }} }} }}
+status:
+  phase: {phase}
+{status}
+"#
+        )))
+    };
+    let condition = |kind: &str, status: &str, at: &str| {
+        format!(
+            "  conditions: [{{ type: {kind}, status: \"{status}\", reason: R, message: m, \
+             lastTransitionTime: \"{at}\" }}]"
+        )
+    };
+    let all = vec![
+        restore(
+            "failed-weeks-ago",
+            "Failed",
+            &condition("Stalled", "True", "2026-09-01T01:00:00Z"),
+        ),
+        restore(
+            "failed-today",
+            "Failed",
+            &condition("Stalled", "True", "2026-10-08T10:00:00Z"),
+        ),
+        restore(
+            "completed-today",
+            "Completed",
+            &condition("Ready", "True", "2026-10-08T10:00:00Z"),
+        ),
+        restore(
+            "recorded-weeks-ago",
+            "Completed",
+            "  timing: { endTime: \"2026-09-01T01:00:00Z\" }",
+        ),
+        restore("undated", "Failed", ""),
+        restore("still-waiting", "Pending", ""),
+        restore("newer-operator", "Teleporting", ""),
+    ];
+    let now: DateTime<Utc> = "2026-10-08T12:00:00Z".parse().unwrap();
+    let names: Vec<_> = current_restores(&all, now, 24)
+        .filter_map(|r| r.metadata.name.clone())
+        .collect();
     assert_eq!(
-        snapshot_replication_health(Some(&S::Replicating)),
-        Health::Pending
-    );
-    assert_eq!(
-        snapshot_replication_health(Some(&S::Unknown("Mirroring".into()))),
-        Health::Unknown
+        names,
+        [
+            "failed-today",
+            "completed-today",
+            "still-waiting",
+            "newer-operator"
+        ],
+        "an undated failure counts from its creation"
     );
 }
 
@@ -84,7 +243,16 @@ spec:
   suspend: true
 "#,
     );
-    assert_eq!(policy_health(&policy), Health::Suspended);
+    let nas = everywhere(&["Repository/media/nas"]);
+    assert_eq!(policy_health(&policy, &nas), Health::Suspended);
+    let mut running = policy.clone();
+    running.spec.suspend = false;
+    assert_eq!(policy_health(&running, &nas), Health::Healthy);
+    assert_eq!(
+        policy_health(&running, &everywhere(&[])),
+        Health::Failed,
+        "its repository does not exist, so it backs up nowhere"
+    );
 
     let schedule: SnapshotSchedule = from_yaml(
         r#"

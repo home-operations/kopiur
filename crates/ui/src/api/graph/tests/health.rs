@@ -131,6 +131,7 @@ status:
         snapshot_replications: &[],
         repository_replications: &[],
         maintenances: &maintenances,
+        listed: &all_listed(),
         now: Utc::now(),
     });
     let nas = graph
@@ -185,6 +186,7 @@ status:
         snapshot_replications: &[],
         repository_replications: &[],
         maintenances: &maintenances,
+        listed: &all_listed(),
         now: Utc::now(),
     });
     let nas = graph

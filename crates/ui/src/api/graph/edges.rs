@@ -11,9 +11,7 @@ use kopiur_api::snapshot_policy::repository_refs;
 use kopiur_api::{ClusterRepository, RepositoryReplication, SnapshotPolicy, SnapshotReplication};
 use kopiur_ui_model::graph::{EdgeKind, GraphEdge, GraphNode, Health, NodeKind};
 
-use crate::api::{repository_replication_phase_view, snapshot_replication_phase_view};
-
-use super::health::{edge_health_for, replication_edge_health};
+use super::health::{edge_health_for, repository_replication_health, snapshot_replication_health};
 use super::nodes::{backend_node, policy_id, resolve_repository};
 
 /// The `AllowedNamespace` edges out of a cluster repository.
@@ -149,12 +147,7 @@ pub(super) fn snapshot_replication_edge(
     let owner_ns = repl.metadata.namespace.clone().unwrap_or_default();
     let from = resolve_repository(&repl.spec.source_ref, &owner_ns, nodes);
     let to = resolve_repository(&repl.spec.destination_ref, &owner_ns, nodes);
-    let phase = repl
-        .status
-        .as_ref()
-        .and_then(|s| s.phase.as_ref())
-        .map(snapshot_replication_phase_view);
-    let health = replication_edge_health(phase.as_ref(), repl.spec.suspend);
+    let health = snapshot_replication_health(repl);
     edges.push(GraphEdge {
         id: format!(
             "SnapshotReplication/{owner_ns}/{}",
@@ -179,12 +172,7 @@ pub(super) fn repository_replication_edge(
     let destination = backend_node(repl);
     let to = destination.id.clone();
     nodes.entry(to.clone()).or_insert(destination);
-    let phase = repl
-        .status
-        .as_ref()
-        .and_then(|s| s.phase.as_ref())
-        .map(repository_replication_phase_view);
-    let health = replication_edge_health(phase.as_ref(), repl.spec.suspend);
+    let health = repository_replication_health(repl);
     edges.push(GraphEdge {
         id: format!(
             "RepositoryReplication/{owner_ns}/{}",

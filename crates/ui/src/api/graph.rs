@@ -36,6 +36,7 @@ use kopiur_ui_model::graph::{GraphEdge, GraphNode, RepositoryGraph};
 
 use crate::AppState;
 use crate::api::problem::ApiError;
+use crate::api::repository_refs::{ListedRepositories, policy_references, referenced_namespaces};
 use crate::api::{NamespaceQuery, UiQuery, client_for};
 use crate::auth::CurrentIdentity;
 
@@ -47,7 +48,10 @@ use edges::{
     allowed_namespace_edges, policy_membership_edges, repository_replication_edge, seed_edge,
     snapshot_replication_edge,
 };
-pub use health::repository_health;
+pub use health::{
+    has_error_gate, policy_health, repository_health, repository_replication_health,
+    snapshot_replication_health,
+};
 use nodes::{any_repositories, policy_node, repository_node};
 
 /// This module's routes, relative to `/api/v1`.
@@ -74,6 +78,9 @@ pub struct GraphInputs<'a> {
     pub repository_replications: &'a [Arc<RepositoryReplication>],
     /// Maintenance resources, which can degrade an otherwise healthy repository.
     pub maintenances: &'a [Arc<Maintenance>],
+    /// Which repositories were listed and how far those lists reached, so a
+    /// reference to one that is not here can be told apart from a dangling one.
+    pub listed: &'a ListedRepositories,
     /// The server's clock, stamped on the graph so the SPA can age it.
     pub now: DateTime<Utc>,
 }
@@ -92,7 +99,7 @@ pub fn build(inputs: &GraphInputs) -> RepositoryGraph {
         nodes.insert(node.id.clone(), node);
     }
     for policy in inputs.policies {
-        let node = policy_node(policy);
+        let node = policy_node(policy, inputs.listed);
         nodes.insert(node.id.clone(), node);
     }
 
@@ -157,6 +164,15 @@ async fn load(
         .source
         .list::<Maintenance>(id, &client, namespace)
         .await?;
+    let listed = ListedRepositories::covering(
+        &app.source,
+        id,
+        namespace,
+        Some(&repositories),
+        Some(&cluster_repositories),
+        &referenced_namespaces(policy_references(&policies)),
+    )
+    .await?;
 
     Ok(build(&GraphInputs {
         repositories: &repositories,
@@ -165,6 +181,7 @@ async fn load(
         snapshot_replications: &snapshot_replications,
         repository_replications: &repository_replications,
         maintenances: &maintenances,
+        listed: &listed,
         now: Utc::now(),
     }))
 }

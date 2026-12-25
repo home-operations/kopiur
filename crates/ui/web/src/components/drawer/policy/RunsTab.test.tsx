@@ -19,6 +19,8 @@ const row = (over: Partial<PolicyRow> = {}): PolicyRow => ({
   namespace: "media",
   name: "nightly",
   repositories: ["Repository/media/nas"],
+  missingRepositories: [],
+  health: "healthy",
   multiRepo: false,
   suspended: false,
   lastSuccessfulSnapshot: "2026-10-08T02:00:00Z",

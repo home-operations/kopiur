@@ -10,7 +10,8 @@ export type OverviewView = {
  */
 kinds: Array<KindTally>,
 /**
- * Snapshots are counted over this many trailing hours.
+ * Snapshots, and restores that have finished, are counted over this many
+ * trailing hours.
  */
 snapshotWindowHours: number,
 /**

@@ -6,6 +6,7 @@ use kopiur_ui_model::views::{ReadinessModeView, RunVerdictView, TriggerPhaseView
 
 use crate::api::maintenance::maintenance_row;
 use crate::api::policies::view_row_of;
+use crate::api::repository_refs::tests::everywhere;
 use crate::api::schedules::schedule_row;
 
 fn policy(spec_extra: &str, status: &str) -> SnapshotPolicy {
@@ -38,7 +39,7 @@ fn a_policy_row_carries_readiness_verdict_and_trigger() {
   conditions:
     - { type: LastRunSucceeded, status: "False", reason: RunFailed, message: "cell #data failed: nightly-trigger-1a2b3c4d", lastTransitionTime: "2026-06-11T02:05:00Z" }"#,
     );
-    let row = view_row_of(&p);
+    let row = view_row_of(&p, &everywhere(&["Repository/media/nas"]));
     assert_eq!(row.readiness_mode, ReadinessModeView::RunOutcome);
     assert_eq!(row.last_run_succeeded, Some(false));
     assert_eq!(
@@ -62,7 +63,7 @@ fn a_policy_row_carries_readiness_verdict_and_trigger() {
 
 #[test]
 fn a_policy_without_readiness_or_trigger_reads_the_defaults() {
-    let row = view_row_of(&policy("", ""));
+    let row = view_row_of(&policy("", ""), &everywhere(&["Repository/media/nas"]));
     assert_eq!(row.readiness_mode, ReadinessModeView::Reconciled);
     assert_eq!(row.last_run_succeeded, None);
     assert_eq!(row.last_run_failure, None);
@@ -75,12 +76,17 @@ fn a_new_token_the_controller_has_not_observed_is_not_in_force() {
         "  trigger: { manual: deploy-v3 }",
         "status:\n  trigger: { manual: deploy-v2, phase: Succeeded }",
     );
-    let trigger = view_row_of(&p).trigger.expect("a trigger view");
+    let trigger = view_row_of(&p, &everywhere(&["Repository/media/nas"]))
+        .trigger
+        .expect("a trigger view");
     assert_eq!(trigger.requested.as_deref(), Some("deploy-v3"));
     assert_eq!(trigger.observed.as_deref(), Some("deploy-v2"));
     assert!(!trigger.in_force);
     // Requested but never recorded: the view still shows the ask.
-    let fresh = view_row_of(&policy("  trigger: { manual: deploy-v1 }", ""));
+    let fresh = view_row_of(
+        &policy("  trigger: { manual: deploy-v1 }", ""),
+        &everywhere(&["Repository/media/nas"]),
+    );
     let trigger = fresh.trigger.expect("a requested-only trigger view");
     assert_eq!(trigger.observed, None);
     assert_eq!(trigger.phase, None);
@@ -94,7 +100,9 @@ fn an_unknown_trigger_phase_keeps_the_operators_string() {
         "status:\n  trigger: { manual: t, phase: Exploded }",
     );
     assert_eq!(
-        view_row_of(&p).trigger.and_then(|t| t.phase),
+        view_row_of(&p, &everywhere(&["Repository/media/nas"]))
+            .trigger
+            .and_then(|t| t.phase),
         Some(TriggerPhaseView::Unknown {
             raw: "Exploded".into()
         })

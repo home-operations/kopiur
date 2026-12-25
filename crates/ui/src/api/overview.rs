@@ -16,21 +16,26 @@ use chrono::{DateTime, Duration, Utc};
 
 use kopiur_api::gates::GateScope;
 use kopiur_api::{
-    ClusterRepository, Maintenance, Repository, RepositoryReplication, RepositoryReplicationPhase,
-    Restore, RestorePhase, Snapshot, SnapshotPhase, SnapshotPolicy, SnapshotReplication,
-    SnapshotReplicationPhase, SnapshotSchedule,
+    ClusterRepository, Maintenance, Repository, RepositoryReplication, Restore, RestorePhase,
+    Snapshot, SnapshotPhase, SnapshotPolicy, SnapshotReplication, SnapshotSchedule,
 };
-use kopiur_ui_model::graph::{GateSeverityView, Health};
+use kopiur_ui_model::graph::Health;
 use kopiur_ui_model::views::{HealthCount, KindTally, ObjectKind, OverviewView};
 
 use crate::AppState;
+use crate::api::graph::{
+    has_error_gate, policy_health, repository_replication_health, snapshot_replication_health,
+};
 use crate::api::problem::ApiError;
 use crate::api::repositories::{view_cluster_repository, view_repository};
+use crate::api::repository_refs::{ListedRepositories, policy_references, referenced_namespaces};
+use crate::api::restores::ended_at;
 use crate::api::{NamespaceQuery, UiQuery, client_for, gate_hits};
 use crate::auth::CurrentIdentity;
 use kopiur_ops::{OpsError, OpsErrorKind};
 
-/// Snapshots are counted over this many trailing hours.
+/// Snapshots, and restores that have finished, are counted over this many
+/// trailing hours.
 pub const SNAPSHOT_WINDOW_HOURS: u32 = 24;
 
 /// The order a tally lists its states in: worst first.
@@ -48,16 +53,20 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/overview", get(handler))
 }
 
-/// **Pure.** A snapshot's state. `Discovered` is a backup kopiur did not make,
-/// so it is not ours to call healthy.
+/// **Pure.** A snapshot's state. `Discovered` is healthy: kopiur did not make
+/// that backup, but it exists and can be restored, and the snapshot list sorts
+/// and colours it the same way. Only a phase this build cannot read, or no
+/// phase at all, is unknown.
 pub fn snapshot_health(s: &Snapshot) -> Health {
     match s.status.as_ref().and_then(|st| st.phase.as_ref()) {
-        Some(SnapshotPhase::Succeeded | SnapshotPhase::Unchanged) => Health::Healthy,
+        Some(SnapshotPhase::Succeeded | SnapshotPhase::Unchanged | SnapshotPhase::Discovered) => {
+            Health::Healthy
+        }
         Some(SnapshotPhase::Pending | SnapshotPhase::Running | SnapshotPhase::Deleting) => {
             Health::Pending
         }
         Some(SnapshotPhase::Failed) => Health::Failed,
-        Some(SnapshotPhase::Discovered | SnapshotPhase::Unknown(_)) | None => Health::Unknown,
+        Some(SnapshotPhase::Unknown(_)) | None => Health::Unknown,
     }
 }
 
@@ -73,63 +82,18 @@ pub fn restore_health(r: &Restore) -> Health {
     }
 }
 
-/// **Pure.** A `RepositoryReplication`'s state.
-pub fn repository_replication_health(phase: Option<&RepositoryReplicationPhase>) -> Health {
-    match phase {
-        Some(RepositoryReplicationPhase::Succeeded) => Health::Healthy,
-        Some(RepositoryReplicationPhase::Pending | RepositoryReplicationPhase::Replicating) => {
-            Health::Pending
-        }
-        Some(RepositoryReplicationPhase::Failed) => Health::Failed,
-        Some(RepositoryReplicationPhase::Suspended) => Health::Suspended,
-        Some(RepositoryReplicationPhase::Unknown(_)) | None => Health::Unknown,
-    }
-}
-
-/// **Pure.** A `SnapshotReplication`'s state.
-pub fn snapshot_replication_health(phase: Option<&SnapshotReplicationPhase>) -> Health {
-    match phase {
-        Some(SnapshotReplicationPhase::Succeeded) => Health::Healthy,
-        Some(SnapshotReplicationPhase::Pending | SnapshotReplicationPhase::Replicating) => {
-            Health::Pending
-        }
-        Some(SnapshotReplicationPhase::Failed) => Health::Failed,
-        Some(SnapshotReplicationPhase::Suspended) => Health::Suspended,
-        Some(SnapshotReplicationPhase::Unknown(_)) | None => Health::Unknown,
-    }
-}
-
-/// **Pure.** A policy publishes no health: suspended, or failed when an
-/// error-severity gate holds it, else healthy — the graph's policy rule.
-pub fn policy_health(p: &SnapshotPolicy) -> Health {
-    if p.spec.suspend {
-        return Health::Suspended;
-    }
-    let conditions = p
-        .status
-        .as_ref()
-        .map_or(&[][..], |s| s.conditions.as_slice());
-    if gate_hits(conditions, GateScope::covers_snapshot_policy)
-        .iter()
-        .any(|g| g.severity == GateSeverityView::Error)
-    {
-        Health::Failed
-    } else {
-        Health::Healthy
-    }
-}
-
-/// **Pure.** A schedule publishes no health: suspended, or failed while it has
-/// consecutive failed runs, else healthy.
+/// **Pure.** A schedule publishes no health: suspended, or failed while an
+/// error-severity gate stops it firing or it has consecutive failed runs, else
+/// healthy.
 pub fn schedule_health(s: &SnapshotSchedule) -> Health {
     if s.spec.schedule.suspend {
-        Health::Suspended
-    } else if s
-        .status
-        .as_ref()
-        .and_then(|st| st.consecutive_failures)
-        .is_some_and(|n| n > 0)
-    {
+        return Health::Suspended;
+    }
+    let Some(status) = s.status.as_ref() else {
+        return Health::Healthy;
+    };
+    let gates = gate_hits(&status.conditions, GateScope::covers_snapshot_schedule);
+    if has_error_gate(&gates) || status.consecutive_failures.is_some_and(|n| n > 0) {
         Health::Failed
     } else {
         Health::Healthy
@@ -210,6 +174,38 @@ pub fn within_window(
         .filter(move |s| kopiur_ops::snapshots::sort_key(s) >= since)
 }
 
+/// **Pure.** The restores that are not finished, plus those that finished within
+/// the last `hours`. A Restore stays in the cluster until someone deletes it, so
+/// without the window one that failed weeks ago would keep the overview red.
+/// One that is still running, or whose phase this build cannot read, is always
+/// current.
+pub fn current_restores(
+    restores: &[Arc<Restore>],
+    now: DateTime<Utc>,
+    hours: i64,
+) -> impl Iterator<Item = &Arc<Restore>> {
+    let since = now - Duration::hours(hours);
+    restores.iter().filter(move |r| match ended_or_created(r) {
+        Some(at) => at >= since,
+        None => true,
+    })
+}
+
+/// When a finished restore ended, else when it was created. `None` for one that
+/// has not finished, and for one nothing dates.
+fn ended_or_created(r: &Restore) -> Option<DateTime<Utc>> {
+    let phase = r.status.as_ref().and_then(|s| s.phase.as_ref())?;
+    if !phase.is_terminal() {
+        return None;
+    }
+    ended_at(r).or_else(|| {
+        r.metadata
+            .creation_timestamp
+            .as_ref()
+            .and_then(kopiur_ops::snapshots::meta_time)
+    })
+}
+
 /// `GET /api/v1/overview?namespace=`
 async fn handler(
     State(app): State<AppState>,
@@ -221,27 +217,34 @@ async fn handler(
     let src = &app.source;
     let now = Utc::now();
 
+    let repositories = src.list::<Repository>(&id, &client, ns).await;
+    let cluster_repositories = src.list::<ClusterRepository>(&id, &client, ns).await;
+    let policies = src.list::<SnapshotPolicy>(&id, &client, ns).await;
+    let listed = ListedRepositories::covering(
+        src,
+        &id,
+        ns,
+        repositories.as_deref().ok(),
+        cluster_repositories.as_deref().ok(),
+        &referenced_namespaces(policy_references(policies.as_deref().unwrap_or_default())),
+    )
+    .await?;
+
     let kinds = vec![
-        tally_or_refused(
-            ObjectKind::Repository,
-            src.list::<Repository>(&id, &client, ns).await,
-            |r| view_repository(r).health,
-        )?,
-        tally_or_refused(
-            ObjectKind::ClusterRepository,
-            src.list::<ClusterRepository>(&id, &client, ns).await,
-            |r| view_cluster_repository(r).health,
-        )?,
+        tally_or_refused(ObjectKind::Repository, repositories, |r| {
+            view_repository(r).health
+        })?,
+        tally_or_refused(ObjectKind::ClusterRepository, cluster_repositories, |r| {
+            view_cluster_repository(r).health
+        })?,
         tally_or_refused(
             ObjectKind::Maintenance,
             src.list::<Maintenance>(&id, &client, ns).await,
             |m| maintenance_health(m),
         )?,
-        tally_or_refused(
-            ObjectKind::SnapshotPolicy,
-            src.list::<SnapshotPolicy>(&id, &client, ns).await,
-            |p| policy_health(p),
-        )?,
+        tally_or_refused(ObjectKind::SnapshotPolicy, policies, |p| {
+            policy_health(p, &listed)
+        })?,
         tally_or_refused(
             ObjectKind::SnapshotSchedule,
             src.list::<SnapshotSchedule>(&id, &client, ns).await,
@@ -258,18 +261,22 @@ async fn handler(
         )?,
         tally_or_refused(
             ObjectKind::Restore,
-            src.list::<Restore>(&id, &client, ns).await,
+            src.list::<Restore>(&id, &client, ns).await.map(|all| {
+                current_restores(&all, now, i64::from(SNAPSHOT_WINDOW_HOURS))
+                    .cloned()
+                    .collect()
+            }),
             |r| restore_health(r),
         )?,
         tally_or_refused(
             ObjectKind::RepositoryReplication,
             src.list::<RepositoryReplication>(&id, &client, ns).await,
-            |r| repository_replication_health(r.status.as_ref().and_then(|st| st.phase.as_ref())),
+            |r| repository_replication_health(r),
         )?,
         tally_or_refused(
             ObjectKind::SnapshotReplication,
             src.list::<SnapshotReplication>(&id, &client, ns).await,
-            |r| snapshot_replication_health(r.status.as_ref().and_then(|st| st.phase.as_ref())),
+            |r| snapshot_replication_health(r),
         )?,
     ];
 

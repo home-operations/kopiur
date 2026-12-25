@@ -20,7 +20,9 @@ use kopiur_ui_model::views::{
 };
 
 use crate::AppState;
+use crate::api::graph::policy_health;
 use crate::api::problem::{ApiError, not_found};
+use crate::api::repository_refs::{ListedRepositories, load_for_policies};
 use crate::api::run_outcome::{
     last_run_failure, last_run_succeeded, readiness_mode_view, trigger_view,
 };
@@ -43,7 +45,7 @@ pub fn router() -> Router<AppState> {
 }
 
 /// **Pure.** One policy as a table row.
-pub fn view_row_of(policy: &SnapshotPolicy) -> PolicyRow {
+pub fn view_row_of(policy: &SnapshotPolicy, listed: &ListedRepositories) -> PolicyRow {
     let namespace = policy.metadata.namespace.clone().unwrap_or_default();
     let status = policy.status.as_ref();
     let conditions = status.map(|s| s.conditions.as_slice()).unwrap_or_default();
@@ -52,6 +54,8 @@ pub fn view_row_of(policy: &SnapshotPolicy) -> PolicyRow {
         repositories: repository_refs(&policy.spec)
             .map(|r| repo_ref_display(r, Some(&namespace)))
             .collect(),
+        missing_repositories: listed.missing_for(policy),
+        health: policy_health(policy, listed),
         multi_repo: is_multi_repo(&policy.spec),
         suspended: policy.spec.suspend,
         last_successful_snapshot: status.and_then(|s| s.last_successful_snapshot.clone()),
@@ -170,6 +174,7 @@ fn describe_source(source: &kopiur_api::snapshot_policy::Source) -> String {
 /// **Pure.** Everything the policy detail screen shows.
 pub fn view_detail(
     policy: &SnapshotPolicy,
+    listed: &ListedRepositories,
     schedules: &[Arc<SnapshotSchedule>],
     snapshots: &[Arc<Snapshot>],
 ) -> PolicyDetail {
@@ -188,7 +193,7 @@ pub fn view_detail(
     recent.sort_by(|a, b| newest_first(a, b));
 
     PolicyDetail {
-        row: view_row_of(policy),
+        row: view_row_of(policy, listed),
         identity: policy
             .status
             .as_ref()
@@ -224,7 +229,9 @@ async fn list(
         .source
         .list::<SnapshotPolicy>(&id, &client, q.namespace.as_deref())
         .await?;
-    let mut rows: Vec<PolicyRow> = policies.iter().map(|p| view_row_of(p)).collect();
+    let namespace = q.namespace.as_deref();
+    let listed = load_for_policies(&app.source, &id, &client, namespace, &policies).await?;
+    let mut rows: Vec<PolicyRow> = policies.iter().map(|p| view_row_of(p, &listed)).collect();
     rows.sort_by(|a, b| (&a.namespace, &a.name).cmp(&(&b.namespace, &b.name)));
     Ok(Json(rows))
 }
@@ -257,7 +264,15 @@ async fn detail(
         .source
         .list::<Snapshot>(&id, &client, Some(&namespace))
         .await?;
-    Ok(Json(view_detail(&policy, &schedules, &snapshots)))
+    let listed = load_for_policies(
+        &app.source,
+        &id,
+        &client,
+        Some(&namespace),
+        std::slice::from_ref(&policy),
+    )
+    .await?;
+    Ok(Json(view_detail(&policy, &listed, &schedules, &snapshots)))
 }
 
 /// Whether a policy's repository set contains `key`. Exposed for the repository

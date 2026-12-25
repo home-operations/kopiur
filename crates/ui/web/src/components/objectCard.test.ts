@@ -35,6 +35,8 @@ const policy: PolicyRow = {
   namespace: "kopiur-dev",
   name: "app-data",
   repositories: ["Repository/kopiur-dev/dev-repo"],
+  missingRepositories: [],
+  health: "healthy",
   multiRepo: false,
   suspended: false,
   lastSuccessfulSnapshot: "2026-10-08T11:56:00Z",
@@ -49,6 +51,7 @@ const schedule: ScheduleRow = {
   suspended: false,
   nextFire: "2026-10-08T12:39:00Z",
   lastFire: "2026-10-08T11:39:00Z",
+  gates: [],
   consecutiveFailures: 0,
 };
 const snapshot: SnapshotRow = {

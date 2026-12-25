@@ -21,6 +21,7 @@ const schedule: ScheduleRow = {
   suspended: false,
   lastFire: "2026-10-08T02:17:00Z",
   nextFire: "2026-10-09T02:17:00Z",
+  gates: [],
   consecutiveFailures: 0,
 };
 
@@ -30,6 +31,8 @@ const policy: PolicyDetail = {
     namespace: "kopiur-dev",
     name: "app-data",
     repositories: ["Repository/kopiur-dev/dev-repo"],
+    missingRepositories: [],
+    health: "healthy",
     multiRepo: false,
     suspended: false,
     lastSuccessfulSnapshot: "2026-10-08T02:20:00Z",

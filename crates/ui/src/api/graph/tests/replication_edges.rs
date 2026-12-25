@@ -44,6 +44,7 @@ spec:
         snapshot_replications: &[],
         repository_replications: &[],
         maintenances: &[],
+        listed: &all_listed(),
         now: Utc::now(),
     });
     let edge = graph
@@ -78,6 +79,7 @@ spec:
         snapshot_replications: &[],
         repository_replications: &[],
         maintenances: &[],
+        listed: &all_listed(),
         now: Utc::now(),
     });
     assert!(

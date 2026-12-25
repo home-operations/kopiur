@@ -307,6 +307,27 @@ still works.
 
 :::
 
+## What the overview counts as healthy
+
+The overview counts the objects of each kind by state. Most states come straight
+from the object's phase. These are the ones to know about:
+
+- **Snapshots** started in the last 24 hours are counted. A `Discovered`
+  snapshot, one Kopiur found in the repository instead of making it, is healthy.
+  Only a snapshot with no phase yet, or with a phase this console is too old to
+  read, is unknown.
+- **Restores** are counted while they are not finished, and for 24 hours after
+  they finish. An older failure stays in the restore list but no longer turns
+  the overview red.
+- **A policy** has failed when none of its repositories exist, because it cannot
+  back up anywhere. When only some of them exist it is degraded. A repository you
+  are not allowed to see does not count against the policy.
+- **A schedule** has failed when its last runs failed, or when something stops it
+  firing at all: a previous run it cannot read, or more backups per firing than
+  the fan-out limit allows.
+- **A replication** is suspended when its `spec.suspend` is `true`, whatever its
+  phase says.
+
 ## Doctor in the console
 
 The Doctor page runs the same eleven checks as

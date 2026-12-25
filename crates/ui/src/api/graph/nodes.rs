@@ -10,11 +10,12 @@ use kopiur_api::common::{RepositoryKind, RepositoryRef, repo_key};
 use kopiur_api::gates::GateScope;
 use kopiur_api::repository::AnyRepository;
 use kopiur_api::{Maintenance, RepositoryReplication, SnapshotPolicy};
-use kopiur_ui_model::graph::{GateSeverityView, GraphNode, Health, NodeKind};
+use kopiur_ui_model::graph::{GraphNode, Health, NodeKind};
 
 use crate::api::gate_hits;
+use crate::api::repository_refs::ListedRepositories;
 
-use super::health::{maintenance_failing, with_maintenance};
+use super::health::{maintenance_failing, policy_health, with_maintenance};
 use super::{GraphInputs, repository_health};
 
 /// Every repository of either kind, namespaced first. A node's id is the
@@ -91,7 +92,7 @@ fn allows_all(allowed: &AllowedNamespaces) -> bool {
 }
 
 /// The graph node for one policy.
-pub(super) fn policy_node(policy: &SnapshotPolicy) -> GraphNode {
+pub(super) fn policy_node(policy: &SnapshotPolicy, listed: &ListedRepositories) -> GraphNode {
     let name = policy.metadata.name.clone().unwrap_or_default();
     let namespace = policy.metadata.namespace.clone();
     let gates = gate_hits(
@@ -102,13 +103,7 @@ pub(super) fn policy_node(policy: &SnapshotPolicy) -> GraphNode {
             .unwrap_or_default(),
         GateScope::covers_snapshot_policy,
     );
-    let health = if policy.spec.suspend {
-        Health::Suspended
-    } else if gates.iter().any(|g| g.severity == GateSeverityView::Error) {
-        Health::Failed
-    } else {
-        Health::Healthy
-    };
+    let health = policy_health(policy, listed);
     GraphNode {
         id: policy_id(policy),
         kind: NodeKind::Policy,

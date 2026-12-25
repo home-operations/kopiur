@@ -80,6 +80,17 @@ fn a_dangling_repository_reference_becomes_a_failed_ghost() {
     assert_eq!(ghost.health, Health::Failed);
     assert_eq!(ghost.kind, NodeKind::Repository);
 
+    let policy = graph
+        .nodes
+        .iter()
+        .find(|n| n.id == "Policy/media/orphaned")
+        .unwrap();
+    assert_eq!(
+        policy.health,
+        Health::Failed,
+        "a policy that can back up nowhere is not healthy"
+    );
+
     let edge = graph
         .edges
         .iter()

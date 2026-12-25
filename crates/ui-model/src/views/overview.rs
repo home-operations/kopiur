@@ -52,7 +52,8 @@ pub struct HealthCount {
 pub struct KindTally {
     /// The kind.
     pub kind: ObjectKind,
-    /// Every object of this kind in scope (for snapshots, only the window).
+    /// Every object of this kind in scope (for snapshots, only the window; for
+    /// restores, the window plus every one that has not finished).
     pub total: u32,
     /// Non-zero states only, worst first: failed, degraded, pending, unknown,
     /// suspended, healthy.
@@ -71,7 +72,8 @@ pub struct KindTally {
 pub struct OverviewView {
     /// All nine kinds, in [`ObjectKind`] order, zero-total ones included.
     pub kinds: Vec<KindTally>,
-    /// Snapshots are counted over this many trailing hours.
+    /// Snapshots, and restores that have finished, are counted over this many
+    /// trailing hours.
     pub snapshot_window_hours: u32,
     /// RFC3339 instant the tallies were taken.
     pub generated_at: String,

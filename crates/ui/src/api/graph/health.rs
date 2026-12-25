@@ -4,10 +4,18 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use kopiur_api::common::RepositoryKind;
-use kopiur_api::{Maintenance, RepositoryPhase};
+use kopiur_api::gates::GateScope;
+use kopiur_api::snapshot_policy::repository_refs;
+use kopiur_api::{
+    Maintenance, RepositoryPhase, RepositoryReplication, SnapshotPolicy, SnapshotReplication,
+};
 use kopiur_ui_model::graph::{GateHit, GateSeverityView, GraphNode, Health};
 
-use crate::api::covering_maintenances;
+use crate::api::repository_refs::ListedRepositories;
+use crate::api::{
+    covering_maintenances, gate_hits, repository_replication_phase_view,
+    snapshot_replication_phase_view,
+};
 
 /// **Pure.** The colour of a repository node.
 ///
@@ -25,7 +33,7 @@ pub fn repository_health(
     if suspended {
         return Health::Suspended;
     }
-    if gates.iter().any(|g| g.severity == GateSeverityView::Error) {
+    if has_error_gate(gates) {
         return Health::Failed;
     }
     match phase {
@@ -63,6 +71,56 @@ pub(super) fn replication_edge_health(
         Some(P::Unknown { .. }) => Health::Unknown,
         None => Health::Unknown,
     }
+}
+
+/// **Pure.** A `RepositoryReplication`'s state. The graph's edge, the overview's
+/// tally and nothing else: `spec.suspend` decides "suspended", as the lists show.
+pub fn repository_replication_health(r: &RepositoryReplication) -> Health {
+    let phase = r.status.as_ref().and_then(|s| s.phase.as_ref());
+    let phase = phase.map(repository_replication_phase_view);
+    replication_edge_health(phase.as_ref(), r.spec.suspend)
+}
+
+/// **Pure.** A `SnapshotReplication`'s state, by the same rule.
+pub fn snapshot_replication_health(r: &SnapshotReplication) -> Health {
+    let phase = r.status.as_ref().and_then(|s| s.phase.as_ref());
+    let phase = phase.map(snapshot_replication_phase_view);
+    replication_edge_health(phase.as_ref(), r.spec.suspend)
+}
+
+/// **Pure.** A policy's state, for its graph node, its row and the overview.
+///
+/// A policy publishes no health. It is suspended, or failed while an
+/// error-severity gate holds it or none of its repositories exist (it cannot
+/// back up anywhere), or degraded while only some of them exist, else healthy.
+/// A repository the caller may not see is not counted against it.
+pub fn policy_health(p: &SnapshotPolicy, listed: &ListedRepositories) -> Health {
+    if p.spec.suspend {
+        return Health::Suspended;
+    }
+    let conditions = p
+        .status
+        .as_ref()
+        .map_or(&[][..], |s| s.conditions.as_slice());
+    if has_error_gate(&gate_hits(conditions, GateScope::covers_snapshot_policy)) {
+        return Health::Failed;
+    }
+    let missing = listed.missing_for(p).len();
+    if missing == 0 {
+        Health::Healthy
+    } else if missing == repository_refs(&p.spec).count() {
+        Health::Failed
+    } else {
+        Health::Degraded
+    }
+}
+
+/// **Pure.** Whether any of these gates means wedged work, not a choice.
+pub fn has_error_gate(gates: &[GateHit]) -> bool {
+    gates.iter().any(|g| match g.severity {
+        GateSeverityView::Error => true,
+        GateSeverityView::Warning => false,
+    })
 }
 
 /// Whether a `Maintenance` covering this repository is failing a run track.

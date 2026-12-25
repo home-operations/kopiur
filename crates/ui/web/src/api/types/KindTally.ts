@@ -11,7 +11,8 @@ export type KindTally = {
  */
 kind: ObjectKind,
 /**
- * Every object of this kind in scope (for snapshots, only the window).
+ * Every object of this kind in scope (for snapshots, only the window; for
+ * restores, the window plus every one that has not finished).
  */
 total: number,
 /**

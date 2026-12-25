@@ -60,6 +60,7 @@ use crate::config::{FIELD_MANAGER, UiConfig};
 
 mod extract;
 mod paging;
+pub mod repository_refs;
 mod views;
 
 pub use extract::{UiPath, UiQuery};

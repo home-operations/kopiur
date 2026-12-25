@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{ConditionView, ReadinessModeView, SnapshotRow, TriggerView};
-use crate::graph::GateHit;
+use crate::graph::{GateHit, Health};
 
 /// One row of the policies table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -17,6 +17,15 @@ pub struct PolicyRow {
     pub name: String,
     /// Repositories this policy writes into.
     pub repositories: Vec<String>,
+    /// Those of `repositories` that do not exist, so the policy cannot back up
+    /// into them. A repository the caller may not see is never listed here.
+    #[serde(default)]
+    pub missing_repositories: Vec<String>,
+    /// Coarse health, as the overview counts it and the graph draws it: failed
+    /// while a gate wedges it or none of its repositories exist, degraded while
+    /// only some of them exist. It does not judge the runs; `lastRunSucceeded`
+    /// does.
+    pub health: Health,
     /// True when the policy fans out to more than one repository.
     pub multi_repo: bool,
     /// `spec.suspend`.
@@ -180,4 +189,7 @@ pub struct ScheduleRow {
     /// neither holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failing_since: Option<String>,
+    /// Gates that stop this schedule firing.
+    #[serde(default)]
+    pub gates: Vec<GateHit>,
 }
