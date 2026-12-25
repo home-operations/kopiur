@@ -229,3 +229,24 @@ describe("a failed last run in the drawer", () => {
     expect(within(panel).queryByRole("article", { name: "Last run failed" })).toBeNull();
   });
 });
+
+describe("a gated schedule's drawer", () => {
+  it("reads as failed in its title and says why, in the gate's words", async () => {
+    const gate = {
+      condition: "Ready",
+      reason: "PolicyNotFound",
+      severity: "error" as const,
+      message: "SnapshotPolicy nightly does not exist.",
+    };
+    mockApi({ "/api/v1/schedules": jsonResponse([{ ...schedule, gates: [gate] }]) });
+    mountApp(`${PAGE}?inspect=snapshot-schedule/media/nightly-cron`);
+    const panel = await drawer(/nightly-cron/);
+    await within(panel).findByRole("list", { name: "Where this sits" });
+    const pill = panel.querySelector(".side-panel__status .health");
+    expect(pill).toHaveAttribute("data-health", "failed");
+    expect(pill).toHaveTextContent("Blocked");
+    expect(within(panel).getByRole("article", { name: "PolicyNotFound" })).toHaveTextContent(
+      "SnapshotPolicy nightly does not exist.",
+    );
+  });
+});

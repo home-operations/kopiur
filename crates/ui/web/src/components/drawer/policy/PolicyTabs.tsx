@@ -5,6 +5,7 @@ import type { PolicyDetail, SnapshotRow } from "../../../api/types";
 import { EMPTY_CELL, humanBytes, humanCount } from "../../../util/format";
 import { Facts } from "../../Facts";
 import { LampBadge } from "../../HealthBadge";
+import { loudLamp } from "../../health";
 import { InspectLink } from "../../InspectLink";
 import { retentionRules } from "../../policy";
 import { RelativeTime } from "../../RelativeTime";
@@ -126,7 +127,18 @@ export function RetentionTab({ detail }: { detail: PolicyDetail }) {
   );
 }
 
+/**
+ * Per-repository verification. "never verified" is loud only where the wire
+ * proves it is a fault: `PolicyDetail.verification` lists every repository
+ * whether or not verification was asked for, so an entry with no
+ * `lastVerified` proves nothing on its own. Once one repository of the
+ * fan-out has been verified, verification is plainly running for this policy
+ * — and a sibling that never has been is the one to look at.
+ */
 export function VerificationTab({ detail, now }: { detail: PolicyDetail; now: Date }) {
+  const running = detail.verification.some(
+    (entry) => entry.lastVerified !== null && entry.lastVerified !== undefined,
+  );
   return (
     <DrawerSection title="Verification" icon={ShieldCheck}>
       {detail.verification.length === 0 ? (
@@ -152,7 +164,17 @@ export function VerificationTab({ detail, now }: { detail: PolicyDetail; now: Da
                 <tr key={entry.repository}>
                   <td className="mono">{entry.repository}</td>
                   <td className="num">
-                    <LastSuccess at={entry.lastVerified} now={now} never="never verified" />
+                    <RelativeTime
+                      at={entry.lastVerified}
+                      now={now}
+                      absent={
+                        running ? (
+                          <LampBadge lamp={loudLamp("never verified")} />
+                        ) : (
+                          <span className="absent">never verified</span>
+                        )
+                      }
+                    />
                   </td>
                 </tr>
               ))}
@@ -162,6 +184,9 @@ export function VerificationTab({ detail, now }: { detail: PolicyDetail; now: Da
       )}
       <p className="page__section-note">
         Verification reads snapshots back to prove they can be restored.
+        {running
+          ? null
+          : " None is recorded for this policy; the console cannot tell whether one is configured."}
       </p>
     </DrawerSection>
   );

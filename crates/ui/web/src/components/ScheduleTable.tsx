@@ -15,6 +15,7 @@ import {
 import { ObjectRef } from "./ObjectRef";
 import { RelativeTime } from "./RelativeTime";
 import { LastRunCell } from "./LastRun";
+import { Message } from "./Message";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
 import { SCHEDULE_COLUMNS, SCHEDULE_COLUMNS_WITH_ACTION, type ScheduleColumn } from "./listColumns";
 
@@ -24,8 +25,9 @@ import { SCHEDULE_COLUMNS, SCHEDULE_COLUMNS_WITH_ACTION, type ScheduleColumn } f
  *
  * As on the policies ledger there is no health column, because a schedule
  * publishes none. Its State column is the same pill as its card
- * (`scheduleStateLamp`): Suspended, a loud "N failed runs", or Active — with
- * the last run's verdict beneath it (`LastRunCell`).
+ * (`scheduleStateLamp`): Suspended, Blocked with the gate's own message, a
+ * loud "N failed runs", or Active — with the last run's verdict beneath it
+ * (`LastRunCell`).
  *
  * Presentation only: the suspend control is built by the route, which owns
  * the hooks, so this table renders with no query client.
@@ -79,6 +81,7 @@ function stateSortValue(schedule: ScheduleRow): SortValue {
   switch (kind) {
     case "suspended":
       return healthRank("suspended");
+    case "gated":
     case "failing":
       return healthRank("failed");
     case "active":
@@ -131,6 +134,11 @@ function State({ schedule }: { schedule: ScheduleRow }) {
   return (
     <div className="run-outcome">
       <LampBadge lamp={scheduleStateLamp(state)} />
+      {state.kind === "gated" ? (
+        <span className="table__note run-outcome__why" title={state.gate.message}>
+          <Message text={state.gate.message} />
+        </span>
+      ) : null}
       <LastRunCell row={schedule} verdict="note" failureShown={state.kind === "failing"} />
     </div>
   );

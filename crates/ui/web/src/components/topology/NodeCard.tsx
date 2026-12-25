@@ -18,6 +18,9 @@ import type { TopologyNode } from "./model";
  * that points at it. The kind and the name are the label strip the rest of
  * the console uses (silkscreen caps + monospace), so a plate reads like a row.
  *
+ * A node the caller may not see is drawn like any other plate, under the
+ * neutral "Not visible to you", and is not a link.
+ *
  * Colour never carries the health on its own — the plate's lamp is an icon
  * and a word, and a `missing` node adds a dashed outline and the words
  * "referenced but not found" under a dashed icon, because a dangling
@@ -45,8 +48,11 @@ export function NodeCard({ node }: { node: TopologyNode }) {
     "data-node-id": node.id,
     "data-health": node.lamp.key,
     "data-missing": node.missing ? "true" : undefined,
+    "data-presence": node.presence,
   };
-  if (target === null) {
+  // Not visible to the caller: there is nothing they could open, so the plate
+  // is not a link — a drawer that can only answer 403 is no destination.
+  if (target === null || node.presence === "notVisible") {
     return (
       <div
         className="topo-node"

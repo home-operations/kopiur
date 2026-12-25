@@ -10,8 +10,8 @@
   min-width: 9rem;
 }
 
-/* Not suspended is a word, not a lamp: a policy carries no operator health,
-   and a green lamp here would claim one. */
+/* Running and fine is a word, not a lamp: the Last run pill beside it is the
+   row's one check mark. Every other state is the policy's pill. */
 .policy-table__active {
   color: var(--fg-muted);
 }

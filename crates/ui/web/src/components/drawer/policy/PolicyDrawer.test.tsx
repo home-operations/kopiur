@@ -459,7 +459,7 @@ describe("Policy drawer — head", () => {
     expect(writes).toHaveTextContent("Vault/media/nas");
   });
 
-  it("shows the four facts, loud when it has never been verified", async () => {
+  it("shows the four facts, never verified among them", async () => {
     mockApi({
       [PATH]: jsonResponse({ ...detail, row: { ...detail.row, lastVerified: null } }),
     });

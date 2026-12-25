@@ -76,7 +76,7 @@ describe("originLabel", () => {
   });
 
   it("is the empty cell when the operator recorded none", () => {
-    expect(originLabel(null)).toBe("-");
+    expect(originLabel(null)).toBe("—");
   });
 });
 

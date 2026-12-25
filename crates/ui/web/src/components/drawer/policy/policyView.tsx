@@ -2,10 +2,10 @@ import type { PolicyDetail, RepositorySummary } from "../../../api/types";
 import { humanCount, relativeTime } from "../../../util/format";
 import { countFact } from "../../countFact";
 import { gateSeverityLamp } from "../../gates";
-import { type Lamp, healthLamp } from "../../health";
+import { type Lamp, NOT_VISIBLE_LAMP, healthLamp } from "../../health";
 import { parseRef } from "../../kind";
 import { cardFacts } from "../../objectCard";
-import { policyVerdict } from "../../policy";
+import { policyState, policyStateLamp, policyVerdict } from "../../policy";
 import { LastRunFinding } from "../../LastRun";
 import { nodeMeaning } from "../../topology/drawer";
 import type { TopologyModel } from "../../topology/model";
@@ -21,36 +21,56 @@ import { RunsTab, TriggerFinding } from "./RunsTab";
 import { BacksUpTab, RetentionTab, SnapshotsTab, VerificationTab } from "./PolicyTabs";
 
 /**
- * The panel's one state: suspended, then the worst gate holding it, then
- * "Never succeeded" for a policy that has no successful snapshot to its name,
- * else active. A policy that has never worked must not sit under a calm
- * "Active" while its own facts say "never" beside it — the same degraded
- * state the overview's attention row gives it.
+ * The panel's one state: the same pill the table and every reference give
+ * the policy (`policyState`) — suspended, a repository that does not exist,
+ * a failed run, held, "Never succeeded", else active. A policy that has never
+ * worked must not sit under a calm "Active" while its own facts say "never"
+ * beside it.
+ *
+ * The detail knows one thing the row does not: its gates. A gate on a policy
+ * the row would otherwise call fine (a warning the server does not count as
+ * failed) still leads, as the gate's own severity.
  */
 function policyLamp(detail: PolicyDetail): Lamp {
-  const { row } = detail;
-  if (row.suspended) return healthLamp("suspended");
-  const gates = detail.gates.map((gate) => gateSeverityLamp(gate.severity));
-  const gate = gates.find((lamp) => lamp.key === "failed") ?? gates[0];
-  if (gate !== undefined) return gate;
-  if (row.lastSuccessfulSnapshot === null || row.lastSuccessfulSnapshot === undefined) {
-    return { ...healthLamp("degraded"), word: "Never succeeded" };
+  const state = policyState(detail.row);
+  switch (state.kind) {
+    case "suspended":
+    case "missing":
+    case "runFailed":
+    case "blocked":
+      return policyStateLamp(state);
+    case "notVisible":
+    case "reported":
+    case "neverSucceeded":
+    case "active": {
+      const gates = detail.gates.map((gate) => gateSeverityLamp(gate.severity));
+      return gates.find((lamp) => lamp.key === "failed") ?? gates[0] ?? policyStateLamp(state);
+    }
+    default:
+      return state satisfies never;
   }
-  return { ...healthLamp("healthy"), word: "Active" };
 }
 
 /**
  * The repositories it writes into, each with its own pill when its row is
- * loaded. A key the console cannot read stays its text, never dropped.
+ * loaded; one that does not exist says so. A key the console cannot read, or
+ * one the caller may not list, stays its text, never dropped.
  */
 function writesInto(
-  keys: readonly string[],
+  policy: PolicyDetail["row"],
   rows: readonly RepositorySummary[] | undefined,
   now: Date,
 ): ChainItem[] {
-  return keys.map((key): ChainItem => {
+  return policy.repositories.map((key): ChainItem => {
+    // Not the caller's to see: named, never a link, and never a state.
+    if (policy.notVisibleRepositories.includes(key)) {
+      return { text: key, health: NOT_VISIBLE_LAMP };
+    }
     const ref = parseRef(key);
     if (ref === null) return { text: key };
+    if (policy.missingRepositories.includes(key)) {
+      return { ref, health: { ...healthLamp("failed"), word: "does not exist" } };
+    }
     const row = rows?.find(
       (r) =>
         r.name === ref.name &&
@@ -103,9 +123,7 @@ export function policyView(
                 })),
               },
             ]}
-            after={[
-              { label: "Writes into", items: writesInto(row.repositories, repositories, now) },
-            ]}
+            after={[{ label: "Writes into", items: writesInto(row, repositories, now) }]}
           />
         }
         stats={[
@@ -115,7 +133,8 @@ export function policyView(
             value:
               row.lastSuccessfulSnapshot !== null && row.lastSuccessfulSnapshot !== undefined
                 ? relativeTime(row.lastSuccessfulSnapshot, now)
-                : { absent: "loud", text: "never succeeded" },
+                : // Quiet: the title's pill and the sentence above already say it.
+                  { absent: "quiet", text: "never" },
             abs: row.lastSuccessfulSnapshot ?? undefined,
           },
           {
@@ -123,7 +142,7 @@ export function policyView(
             value:
               row.lastVerified !== null && row.lastVerified !== undefined
                 ? relativeTime(row.lastVerified, now)
-                : { absent: "loud", text: "never verified" },
+                : { absent: "quiet", text: "never verified" },
             abs: row.lastVerified ?? undefined,
           },
           { label: "Schedules", value: humanCount(detail.schedules.length) },

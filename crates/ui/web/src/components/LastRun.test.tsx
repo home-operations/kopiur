@@ -191,9 +191,10 @@ describe("the ledgers' last run", () => {
     expect(named("ok")?.querySelector('.health[data-health="healthy"]')).toHaveTextContent(
       "Succeeded",
     );
-    expect(named("bad")?.querySelector('.health[data-health="failed"]')).toHaveTextContent(
-      "Failed",
-    );
+    // One failed pill for one fact: the State cell's, with the message beside.
+    const failed = named("bad")?.querySelectorAll('.health[data-health="failed"]') ?? [];
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toHaveTextContent("Run failed");
     expect(named("bad")).toHaveTextContent("cell nas: snapshot failed");
     expect(named("bad")).toHaveTextContent("Ready gated on backup health");
     expect(named("new")).toHaveTextContent("no completed run yet");

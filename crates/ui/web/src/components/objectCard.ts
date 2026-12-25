@@ -13,6 +13,7 @@ import { elapsedSeconds, humanBytes, humanDuration, relativeTime } from "../util
 import { admitsText } from "./admits";
 import { countFact } from "./countFact";
 import { type Lamp, healthLamp, loudLamp } from "./health";
+import { policyState, policyStateLamp, policyStateNote } from "./policy";
 import { parseRef } from "./kind";
 import { replicationHealth, replicationStateLabel } from "./replication";
 import { restorePhaseLamp } from "./restore";
@@ -83,40 +84,51 @@ export function cardFacts(card: CardRow, now: Date): CardFacts {
     }
     case "snapshotPolicy": {
       const p = card.row;
+      const state = policyState(p);
+      const writes =
+        p.repositories.length > 0
+          ? `writes into ${p.repositories.map(refName).join(", ")}`
+          : "names no repository";
+      // The reason leads where a repository is not there (or not the caller's
+      // to see): "writes into X" alone would read as if it did.
+      const why =
+        state.kind === "missing" || state.kind === "notVisible" ? policyStateNote(state) : null;
       return {
         kind: card.kind,
         name: p.name,
         namespace: p.namespace,
-        lamp: p.suspended ? healthLamp("suspended") : { ...healthLamp("healthy"), word: "Active" },
-        meta:
-          p.repositories.length > 0
-            ? `writes into ${p.repositories.map(refName).join(", ")}`
-            : "names no repository",
+        lamp: policyStateLamp(state),
+        meta: why !== null ? `${why} It ${writes}.` : writes,
         stats: [
           { label: "Live snapshots", value: countFact(p.activeSnapshotCount) },
           {
             label: "Last success",
             value: p.lastSuccessfulSnapshot
               ? relativeTime(p.lastSuccessfulSnapshot, now)
-              : { absent: "loud", text: "never succeeded" },
+              : // Quiet: the pill already reads "Never succeeded".
+                { absent: "quiet", text: "never" },
           },
           {
             label: "Last verified",
             value: p.lastVerified
               ? relativeTime(p.lastVerified, now)
-              : { absent: "loud", text: "never verified" },
+              : // Quiet: the row cannot say verification was ever asked for.
+                { absent: "quiet", text: "never verified" },
           },
         ],
       };
     }
     case "snapshotSchedule": {
       const s = card.row;
+      const state = scheduleState(s);
+      const cron = `${s.cron}${s.timezone ? ` · ${s.timezone}` : ""}`;
       return {
         kind: card.kind,
         name: s.name,
         namespace: s.namespace,
-        lamp: scheduleStateLamp(scheduleState(s)),
-        meta: `${s.cron}${s.timezone ? ` · ${s.timezone}` : ""}`,
+        lamp: scheduleStateLamp(state),
+        // A gated schedule leads with why it cannot fire, in the gate's words.
+        meta: state.kind === "gated" ? `${state.gate.message} · ${cron}` : cron,
         stats: [
           {
             label: "Next fire",

@@ -45,4 +45,20 @@ describe("ScheduleTable", () => {
       "2 failed runs",
     );
   });
+
+  it("shows a gated schedule as failed, with the gate's own message", async () => {
+    const gate = {
+      condition: "Ready",
+      reason: "PolicyNotFound",
+      severity: "warning" as const,
+      message: "SnapshotPolicy `photos` does not exist.",
+    };
+    renderWithRouter(
+      <ScheduleTable schedules={[schedule("gated", { gates: [gate] })]} now={NOW} />,
+    );
+    const row = nth(bodyRows(await screen.findByRole("table", { name: "Schedules" })), 0);
+    expect(row.querySelector('.health[data-health="failed"]')).toHaveTextContent("Blocked");
+    expect(row).toHaveTextContent("SnapshotPolicy photos does not exist.");
+    expect(row).not.toHaveTextContent("Active");
+  });
 });

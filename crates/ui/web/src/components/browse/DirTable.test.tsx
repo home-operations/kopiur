@@ -150,8 +150,8 @@ describe("DirTable", () => {
   it("renders an absent size and an absent mode as the empty cell, never as zero", async () => {
     const table = await mount();
     const cells = within(rowFor(table, "unsized")).getAllByRole("cell");
-    expect(nth(cells, 2)).toHaveTextContent("-");
-    expect(nth(cells, 4)).toHaveTextContent("-");
+    expect(nth(cells, 2)).toHaveTextContent("—");
+    expect(nth(cells, 4)).toHaveTextContent("—");
     // A directory's size is its subtree total, which kopia records in `summ`.
     expect(nth(within(rowFor(table, "log")).getAllByRole("cell"), 2)).toHaveTextContent("40.0 KiB");
   });

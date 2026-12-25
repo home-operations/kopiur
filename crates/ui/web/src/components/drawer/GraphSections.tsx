@@ -100,11 +100,12 @@ function EdgeEnd({
 }) {
   if (end === undefined) return <span className="mono">{id}</span>;
   const target = nodeTarget(end.node);
-  if (target === null) {
+  if (target === null || end.presence === "notVisible") {
     return (
       <span className="drawer__edge-end">
         <span className="drawer__edge-endkind">{end.kindWord}</span>{" "}
         <span className="mono">{end.node.label}</span>
+        {end.presence === "notVisible" ? <LampBadge lamp={end.lamp} /> : null}
       </span>
     );
   }

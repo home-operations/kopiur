@@ -38,6 +38,8 @@ describe("Repository drawer — where it sits", () => {
             cron: "0 2 * * *",
             suspended: false,
             consecutiveFailures: 0,
+            readinessMode: "reconciled",
+            gates: [],
           },
         ],
       }),
