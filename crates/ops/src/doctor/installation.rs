@@ -10,8 +10,9 @@ use kube::ResourceExt;
 use kube::api::{Api, ListParams, PostParams};
 use kube::core::CustomResourceExt as KubeCustomResourceExt;
 
-use super::{Denial, Outcome, degraded_for, is_forbidden, short_kube_error};
+use super::{Denial, Outcome, degraded_for, is_forbidden};
 use crate::ctx::OpsCtx;
+use crate::error::short_kube_error;
 
 /// The 9 CRD names doctor expects, from the same types the plugin is built
 /// against (so "installed" means "this plugin's schema vintage exists").

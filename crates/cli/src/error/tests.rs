@@ -56,6 +56,7 @@ fn local_errors_explain_the_local_contract() {
     .to_string();
     assert!(forbidden.contains("`get` on `secrets`"), "{forbidden}");
     assert!(forbidden.contains("or drop --local"), "{forbidden}");
+    assert!(!forbidden.contains("Status {"), "{forbidden}");
 }
 
 #[test]

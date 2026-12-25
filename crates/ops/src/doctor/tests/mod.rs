@@ -15,6 +15,7 @@ use kopiur_api::{
 use kube::core::CustomResourceExt as KubeCustomResourceExt;
 
 use crate::ctx::{OpsCtx, Scope};
+use crate::error::short_kube_error;
 
 fn report(outcomes: Vec<Outcome>) -> DoctorReport {
     DoctorReport {

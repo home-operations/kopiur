@@ -10,9 +10,10 @@ use kube::api::{Api, ListParams};
 use super::{
     CheckResult, ConnectEvidence, Denial, DoctorCheck, Outcome, RepoSummary, SecretRole,
     connect_evidence, connect_namespace, dedup_denials, is_forbidden, join_capped, secret_evidence,
-    secret_namespace, short_kube_error,
+    secret_namespace,
 };
 use crate::ctx::OpsCtx;
+use crate::error::short_kube_error;
 
 /// What one read of a credential Secret found.
 #[derive(Debug, Clone, PartialEq, Eq)]
