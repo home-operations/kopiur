@@ -35,6 +35,33 @@ export function doctorOutcomeLamp(outcome: DoctorOutcomeView): Lamp {
 }
 
 /** How a report reads at a glance: counts per outcome. */
+/**
+ * The order the report is read in: what failed, then what warned, then what
+ * could not run or this bundle cannot read, and the passes last — the server's
+ * own order kept within each. A report that opens on eight green rows makes
+ * the reader hunt for the two that matter.
+ */
+export function doctorOrder(checks: readonly DoctorCheckView[]): DoctorCheckView[] {
+  const rank = (check: DoctorCheckView): number => {
+    switch (doctorOutcomeLamp(check.outcome).key) {
+      case "failed":
+        return 0;
+      case "degraded":
+        return 1;
+      case "healthy":
+        return 3;
+      case "unknown":
+      case "pending":
+      case "suspended":
+        return 2;
+    }
+  };
+  return checks
+    .map((check, index) => ({ check, index }))
+    .sort((a, b) => rank(a.check) - rank(b.check) || a.index - b.index)
+    .map(({ check }) => check);
+}
+
 export interface DoctorSummary {
   pass: number;
   /**

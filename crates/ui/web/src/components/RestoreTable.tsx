@@ -4,7 +4,7 @@ import type { RestoreRow } from "../api/types";
 import { ColumnLedger } from "./ColumnLedger";
 import { ObjectCell } from "./ObjectCell";
 import { LampBadge } from "./HealthBadge";
-import { restorePhaseLamp, restoreProgress } from "./restore";
+import { restorePhaseLamp, restoreProgress, restoreStart } from "./restore";
 import { WireRef } from "./ObjectRef";
 import { RelativeTime } from "./RelativeTime";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
@@ -22,6 +22,10 @@ import { healthRank } from "./health";
  * carries bytes and files with no total to divide by, so a percentage would
  * have to be invented, and a restore showing a fabricated one is worse than a
  * restore showing bytes.
+ *
+ * Unsorted, the rows are in the server's order — newest first by creation,
+ * which every restore has. Sorting by Started is a person's choice, and one
+ * whose start was not recorded then sits last, as any row without a value.
  */
 export interface RestoreTableProps {
   restores: readonly RestoreRow[];
@@ -99,14 +103,16 @@ function restoreCell(restore: RestoreRow, id: RestoreColumn, now: Date): ReactNo
       return <WireRef value={restore.repository} contextNamespace={restore.namespace} />;
     case "restored":
       return restoreProgress(restore);
-    case "started":
-      return (
-        <RelativeTime
-          at={restore.startTime}
-          now={now}
-          absent={<span className="restore-table__absent">not started</span>}
-        />
+    case "started": {
+      // "not started" only of a restore still waiting; one that ran without
+      // its start being written says exactly that (`restoreStart`).
+      const start = restoreStart(restore);
+      return "at" in start ? (
+        <RelativeTime at={start.at} now={now} absent={null} />
+      ) : (
+        <span className="restore-table__absent">{start.absent}</span>
       );
+    }
     default:
       return id satisfies never;
   }

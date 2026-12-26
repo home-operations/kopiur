@@ -3,7 +3,7 @@ import { Database, HardDrive, ListTree } from "lucide-react";
 import type { RestoreDetail } from "../../../api/types";
 import { EMPTY_CELL } from "../../../util/format";
 import { Facts } from "../../Facts";
-import { restoreProgress } from "../../restore";
+import { restoreProgress, startAbsence } from "../../restore";
 import { RelativeTime } from "../../RelativeTime";
 import { DrawerSection } from "../DrawerSection";
 
@@ -79,7 +79,7 @@ export function TargetTab({ detail, now }: { detail: RestoreDetail; now: Date })
             { term: "Restored so far", value: restoreProgress(row) },
             {
               term: "Started",
-              value: <Instant at={row.startTime} now={now} absent="not started" />,
+              value: <Instant at={row.startTime} now={now} absent={startAbsence(row)} />,
             },
             {
               term: "Finished",

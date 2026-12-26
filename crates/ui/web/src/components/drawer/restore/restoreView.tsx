@@ -2,7 +2,7 @@ import type { RestoreDetail } from "../../../api/types";
 import { elapsedSeconds, humanBytes, humanDuration, relativeTime } from "../../../util/format";
 import { countFact } from "../../countFact";
 import { parseRef } from "../../kind";
-import { restoreVerdict } from "../../restore";
+import { restoreVerdict, startAbsence } from "../../restore";
 import { Chain, type ChainItem } from "../Chain";
 import { DrawerHead } from "../DrawerHead";
 import { conditionsTab } from "../conditionsTab";
@@ -77,7 +77,9 @@ export function restoreView(detail: RestoreDetail, now: Date): DrawerView {
             value:
               row.startTime !== null && row.startTime !== undefined
                 ? relativeTime(row.startTime, now)
-                : { absent: "na" },
+                : // Never "—" (does not apply) and never "not started" for
+                  // one that ran: which absence it is (`restoreStart`).
+                  { absent: "quiet", text: startAbsence(row) },
             abs: row.startTime ?? undefined,
           },
         ]}

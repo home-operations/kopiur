@@ -65,17 +65,25 @@ describe("Doctor", () => {
 
     // A namespaced run says which checks the namespace moved.
     const rows = bodyRows(table);
-    expect(nth(rows, 0)).toHaveTextContent(/installation-wide/);
-    expect(nth(rows, 7)).toHaveTextContent("scoped to media");
+    const rowOf = (id: string) => {
+      const row = rows.find((r) => r.querySelector(".doctor-checks__id")?.textContent === id);
+      if (row === undefined) throw new Error(`no row for ${id}`);
+      return row;
+    };
+    expect(rowOf("crds-installed")).toHaveTextContent(/installation-wide/);
+    expect(rowOf("no-stuck-work")).toHaveTextContent("scoped to media");
     // `webhook-admits`: the viewer may not create SnapshotPolicies.
-    expect(nth(rows, 3)).toHaveAttribute("data-not-permitted", "true");
-    expect(nth(rows, 3)).toHaveTextContent(
+    expect(rowOf("webhook-admits")).toHaveAttribute("data-not-permitted", "true");
+    expect(rowOf("webhook-admits")).toHaveTextContent(
       "you may not create snapshotpolicies in namespace kopiur-system",
     );
     // `credentials-present`: a pass, with the server's note.
-    expect(nth(rows, 5).querySelector(".health")).toHaveAttribute("data-health", "healthy");
-    expect(nth(rows, 5)).toHaveTextContent("the controller connected with it");
-    expect(nth(rows, 7).querySelector(".fix-plate")).toHaveTextContent(
+    expect(rowOf("credentials-present").querySelector(".health")).toHaveAttribute(
+      "data-health",
+      "healthy",
+    );
+    expect(rowOf("credentials-present")).toHaveTextContent("the controller connected with it");
+    expect(rowOf("no-stuck-work").querySelector(".fix-plate")).toHaveTextContent(
       "run the command in the condition message above",
     );
 

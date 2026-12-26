@@ -1,13 +1,17 @@
 import { ShieldOff } from "lucide-react";
 import type { ReactNode } from "react";
 
-import type { DoctorCheckView, DoctorScopeView } from "../api/types";
+import type { DoctorCheckView, DoctorObjectView, DoctorScopeView } from "../api/types";
 import { unknownVariant } from "../util/assertNever";
 import { EMPTY_CELL } from "../util/format";
 import { ColumnLedger } from "./ColumnLedger";
 import { Finding } from "./Finding";
 import { HealthBadge } from "./HealthBadge";
-import { doctorOutcomeLamp } from "./doctor";
+import { doctorOrder, doctorOutcomeLamp } from "./doctor";
+import { Message } from "./Message";
+import { ObjectRef } from "./ObjectRef";
+import { RelativeTime } from "./RelativeTime";
+import { splitFix } from "./splitFix";
 import type { SortValue } from "./tableColumns";
 import { DOCTOR_COLUMNS, type DoctorColumn } from "./listColumns";
 import { healthRank } from "./health";
@@ -21,11 +25,18 @@ import { healthRank } from "./health";
  * as data (`denied`), each entry with the server's own sentence and fix, and
  * is shown on its own plate — nothing here reads a check's words to find out
  * whether it was a permission problem (#798).
+ *
+ * Unsorted, the rows are failures, then warnings, then what could not run,
+ * then the passes (`doctorOrder`). A check about particular objects lists
+ * every one under its sentence: the sentence is capped ("… (+3 more)"), and
+ * the objects are how the reader gets from "3 stuck" to the three.
  */
 export interface DoctorChecksProps {
   checks: readonly DoctorCheckView[];
   /** The `?namespace=` the report was scoped to; undefined is the whole installation. */
   namespace: string | undefined;
+  /** The clock an object's "went wrong" age is measured against. */
+  now?: Date | undefined;
 }
 
 /**
@@ -83,19 +94,19 @@ function scopeCell(scope: DoctorScopeView, namespace: string | undefined) {
   }
 }
 
-export function DoctorChecks({ checks, namespace }: DoctorChecksProps) {
+export function DoctorChecks({ checks, namespace, now = new Date() }: DoctorChecksProps) {
   return (
     <ColumnLedger
       id="doctor"
       label="Doctor checks"
       className="doctor-checks"
       columns={DOCTOR_COLUMNS}
-      rows={checks}
+      rows={doctorOrder(checks)}
       rowKey={(check) => check.check}
       rowProps={(check) => ({
         "data-not-permitted": check.outcome === "NotPermitted" ? "true" : undefined,
       })}
-      cell={(check, id) => doctorCell(check, id, namespace)}
+      cell={(check, id) => doctorCell(check, id, namespace, now)}
       sortValue={doctorSortValue}
     />
   );
@@ -121,6 +132,7 @@ function doctorCell(
   check: DoctorCheckView,
   id: DoctorColumn,
   namespace: string | undefined,
+  now: Date,
 ): ReactNode {
   switch (id) {
     case "outcome": {
@@ -144,7 +156,7 @@ function doctorCell(
     case "scope":
       return scopeCell(check.scope, namespace);
     case "finding":
-      return <FindingCell check={check} />;
+      return <FindingCell check={check} namespace={namespace} now={now} />;
     default:
       return id satisfies never;
   }
@@ -160,17 +172,38 @@ function doctorCell(
  * its answer anyway), so the denial marks that note rather than adding a
  * "Fix" to a row with nothing to fix.
  */
-function FindingCell({ check }: { check: DoctorCheckView }) {
+function FindingCell({
+  check,
+  namespace,
+  now,
+}: {
+  check: DoctorCheckView;
+  namespace: string | undefined;
+  now: Date;
+}) {
   const passed = check.outcome === "Pass";
   const what = passed ? "" : (check.what ?? "");
   const denied = passed ? [] : check.denied;
+  const objects = passed ? [] : check.objects;
   const note = check.note ?? "";
-  if (what.length === 0 && denied.length === 0 && note.length === 0) {
+  if (what.length === 0 && denied.length === 0 && note.length === 0 && objects.length === 0) {
     return <div className="doctor-checks__finding">{EMPTY_CELL}</div>;
   }
   return (
     <div className="doctor-checks__finding">
       {what.length > 0 ? <Finding what={what} why={check.why} fix={check.fix} /> : null}
+      {objects.length > 0 ? (
+        <ul className="doctor-checks__objects" aria-label={`Objects ${check.check} found`}>
+          {objects.map((object) => (
+            <FoundObject
+              key={`${object.kind}/${object.namespace ?? ""}/${object.name}`}
+              object={object}
+              namespace={namespace}
+              now={now}
+            />
+          ))}
+        </ul>
+      ) : null}
       {denied.map((denial) => (
         <div
           className="doctor-checks__denied"
@@ -189,5 +222,54 @@ function FindingCell({ check }: { check: DoctorCheckView }) {
         </p>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * One object a check found something wrong with: a link that opens it, when
+ * it went wrong, what is wrong in the check's words and the fix when there is
+ * one. An object that is reported but is not why the check is red (a
+ * deliberate configuration, a failure older than the window) says so.
+ */
+function FoundObject({
+  object,
+  namespace,
+  now,
+}: {
+  object: DoctorObjectView;
+  namespace: string | undefined;
+  now: Date;
+}) {
+  const problem = splitFix(object.message);
+  const fix = problem.fix ?? object.fix ?? undefined;
+  return (
+    <li className="doctor-checks__object" data-failing={object.failing ? "true" : "false"}>
+      <span className="doctor-checks__object-id">
+        <ObjectRef
+          kind={object.kind}
+          name={object.name}
+          namespace={object.namespace ?? undefined}
+          contextNamespace={namespace}
+          showKind
+        />
+        {object.at !== undefined && object.at !== null ? (
+          <RelativeTime className="doctor-checks__note" at={object.at} now={now} absent={null} />
+        ) : null}
+        {object.failing ? null : (
+          <span className="doctor-checks__note">not counted as failing</span>
+        )}
+      </span>
+      <p className="doctor-checks__object-what">
+        <Message text={problem.what} />
+      </p>
+      {fix !== undefined && fix.length > 0 ? (
+        <p className="fix-plate">
+          <span className="fix-plate__label">Fix</span>
+          <span>
+            <Message text={fix} />
+          </span>
+        </p>
+      ) : null}
+    </li>
   );
 }

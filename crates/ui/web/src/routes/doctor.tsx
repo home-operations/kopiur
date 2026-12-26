@@ -176,7 +176,7 @@ function Doctor() {
             </EmptyState>
           }
         >
-          {(data) => <DoctorChecks checks={data.checks} namespace={namespace} />}
+          {(data) => <DoctorChecks checks={data.checks} namespace={namespace} now={now} />}
         </QueryState>
       </section>
 

@@ -101,6 +101,46 @@
   color: var(--fg-muted);
 }
 
+/* The objects a check found, under its sentence: hairline-divided rows, each
+   a reference and when, then what is wrong with it. No box — the finding is
+   already inside a table row. */
+.doctor-checks__objects {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+
+.doctor-checks__object {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.doctor-checks__object:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.doctor-checks__object-id {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+}
+
+.doctor-checks__object-what {
+  margin: 0;
+  max-width: 75ch;
+  color: var(--fg-muted);
+  line-height: var(--leading-prose);
+  overflow-wrap: anywhere;
+}
+
 .doctor-checks tr[data-not-permitted="true"] td {
   background: var(--bg-inset);
 }

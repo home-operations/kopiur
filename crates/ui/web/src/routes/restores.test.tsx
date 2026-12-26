@@ -206,4 +206,29 @@ describe("Restores — kind identity", () => {
       /inspect=repository%2Fmedia%2Fnas$/,
     );
   });
+
+  it("never says not started of a restore that ran: its start was not recorded", async () => {
+    mockApi({ "/api/v1/restores": jsonResponse(rows) });
+    mountApp("/restores");
+    const table = await screen.findByRole("table", { name: "Restores" });
+    const failed = nth(bodyRows(table), 1);
+    expect(failed).toHaveTextContent("Failed");
+    expect(failed).toHaveTextContent("start not recorded");
+    expect(failed).not.toHaveTextContent("not started");
+  });
+
+  it("says not started of one still waiting, and keeps the server's newest-first order", async () => {
+    const waiting: RestoreRow = { ...nth(rows, 1), name: "queued", phase: "pending" };
+    // As the server sends them: newest first by creation, whatever their names
+    // or start times would sort to.
+    mockApi({ "/api/v1/restores": jsonResponse([waiting, nth(rows, 1), nth(rows, 0)]) });
+    mountApp("/restores");
+    const body = bodyRows(await screen.findByRole("table", { name: "Restores" }));
+    expect(body.map((r) => within(r).getAllByRole("link")[0]?.textContent)).toEqual([
+      "queued",
+      "failed-one",
+      "recover-db",
+    ]);
+    expect(nth(body, 0)).toHaveTextContent("not started");
+  });
 });

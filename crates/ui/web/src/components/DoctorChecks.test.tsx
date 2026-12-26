@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { DoctorCheckView } from "../api/types";
@@ -43,6 +43,13 @@ const checks: DoctorCheckView[] = [
   },
 ];
 
+/** The row of one check, wherever the report's order put it. */
+function rowOf(rows: readonly HTMLElement[], id: string): HTMLElement {
+  const row = rows.find((r) => r.querySelector(".doctor-checks__id")?.textContent === id);
+  if (row === undefined) throw new Error(`no row for ${id}`);
+  return row;
+}
+
 describe("DoctorChecks", () => {
   it("renders one row per check with its outcome lamp, and only a failure carries what/why/fix", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -50,14 +57,19 @@ describe("DoctorChecks", () => {
     const table = screen.getByRole("table", { name: "Doctor checks" });
     const rows = bodyRows(table);
     expect(rows).toHaveLength(5);
+    const named = (id: string) => {
+      const row = rows.find((r) => r.textContent.includes(`${id}:`));
+      if (row === undefined) throw new Error(`no row for ${id}`);
+      return row;
+    };
 
-    const pass = nth(rows, 0);
+    const pass = named("crds-installed");
     expect(pass.querySelector(".health")).toHaveAttribute("data-health", "healthy");
     expect(pass.querySelector(".health")).toHaveTextContent("Pass");
     expect(pass).toHaveTextContent("CRDs installed");
     expect(pass).toHaveTextContent("crds-installed");
 
-    const fail = nth(rows, 2);
+    const fail = named("no-stuck-work");
     expect(fail.querySelector(".health")).toHaveAttribute("data-health", "failed");
     expect(fail).toHaveTextContent("snapshot media/nightly-1: blocked on MoverPermitted=False");
     expect(fail).toHaveTextContent("this block never self-heals");
@@ -65,7 +77,7 @@ describe("DoctorChecks", () => {
     expect(fix).toHaveTextContent("Fix");
     expect(fix).toHaveTextContent("run the command in the condition message above");
 
-    const unread = nth(rows, 4);
+    const unread = named("quantum-parity");
     expect(unread.querySelector(".health")).toHaveAttribute("data-health", "unknown");
     expect(unread.querySelector(".health")).toHaveTextContent("Skipped");
     warn.mockRestore();
@@ -88,7 +100,9 @@ describe("DoctorChecks", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await render(<DoctorChecks checks={checks} namespace={undefined} />);
     const rows = bodyRows(screen.getByRole("table"));
-    const cell = nth(rows, 2).querySelector(".doctor-checks__check");
+    const cell = rows
+      .find((r) => r.textContent.includes("no-stuck-work"))
+      ?.querySelector(".doctor-checks__check");
     expect(cell).not.toBeNull();
     // One element, read in one breath: the id, a separator, the title.
     expect(cell?.textContent).toBe("no-stuck-work: no blocked or stuck work");
@@ -120,17 +134,17 @@ describe("DoctorChecks", () => {
     await render(<DoctorChecks checks={checks} namespace="media" />);
     const rows = bodyRows(screen.getByRole("table"));
     // Namespace-scoped: narrowed, and only narrowed.
-    expect(nth(rows, 2)).toHaveTextContent("scoped to media");
-    expect(nth(rows, 2)).not.toHaveTextContent(/cluster-scoped/i);
+    expect(rowOf(rows, "no-stuck-work")).toHaveTextContent("scoped to media");
+    expect(rowOf(rows, "no-stuck-work")).not.toHaveTextContent(/cluster-scoped/i);
     // Mixed: narrowed for namespaced objects, and not for cluster-scoped ones.
-    expect(nth(rows, 1)).toHaveTextContent("scoped to media");
-    expect(nth(rows, 1)).toHaveTextContent(/cluster-scoped/i);
+    expect(rowOf(rows, "credentials-present")).toHaveTextContent("scoped to media");
+    expect(rowOf(rows, "credentials-present")).toHaveTextContent(/cluster-scoped/i);
     // Installation-wide: says so, and that the namespace does not apply.
-    expect(nth(rows, 0)).toHaveTextContent(/installation-wide/i);
-    expect(nth(rows, 3)).toHaveTextContent(/installation-wide/i);
+    expect(rowOf(rows, "crds-installed")).toHaveTextContent(/installation-wide/i);
+    expect(rowOf(rows, "webhook-admits")).toHaveTextContent(/installation-wide/i);
     // A scope this bundle cannot read renders the word, never a guess.
-    expect(nth(rows, 4)).toHaveTextContent(/scope not known/i);
-    expect(nth(rows, 4)).toHaveTextContent("galactic");
+    expect(rowOf(rows, "quantum-parity")).toHaveTextContent(/scope not known/i);
+    expect(rowOf(rows, "quantum-parity")).toHaveTextContent("galactic");
     warn.mockRestore();
   });
 
@@ -138,11 +152,11 @@ describe("DoctorChecks", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await render(<DoctorChecks checks={checks} namespace={undefined} />);
     const rows = bodyRows(screen.getByRole("table"));
-    expect(nth(rows, 2)).toHaveTextContent(/every namespace/i);
-    expect(nth(rows, 1)).toHaveTextContent(/every namespace/i);
-    expect(nth(rows, 1)).toHaveTextContent(/cluster-scoped/i);
-    expect(nth(rows, 0)).toHaveTextContent(/installation-wide/i);
-    expect(nth(rows, 0)).not.toHaveTextContent(/does not apply/i);
+    expect(rowOf(rows, "no-stuck-work")).toHaveTextContent(/every namespace/i);
+    expect(rowOf(rows, "credentials-present")).toHaveTextContent(/every namespace/i);
+    expect(rowOf(rows, "credentials-present")).toHaveTextContent(/cluster-scoped/i);
+    expect(rowOf(rows, "crds-installed")).toHaveTextContent(/installation-wide/i);
+    expect(rowOf(rows, "crds-installed")).not.toHaveTextContent(/does not apply/i);
     warn.mockRestore();
   });
 
@@ -151,7 +165,7 @@ describe("DoctorChecks", () => {
     await render(<DoctorChecks checks={checks} namespace={undefined} />);
     const rows = bodyRows(screen.getByRole("table"));
 
-    const secrets = nth(rows, 1);
+    const secrets = rowOf(rows, "credentials-present");
     expect(secrets).toHaveAttribute("data-not-permitted", "true");
     // Its own lamp: not a warning about the cluster.
     expect(secrets.querySelector(".health")).toHaveAttribute("data-health", "unknown");
@@ -168,22 +182,22 @@ describe("DoctorChecks", () => {
     // What the issue reported: kube's `Status` struct in the row.
     expect(secrets).not.toHaveTextContent("Status {");
 
-    const probe = nth(rows, 3);
+    const probe = rowOf(rows, "webhook-admits");
     expect(probe).toHaveAttribute("data-not-permitted", "true");
     expect(probe).toHaveTextContent(
       "you may not create snapshotpolicies in namespace kopiur-system",
     );
 
     // A pass is not marked, and has no plate.
-    expect(nth(rows, 0)).not.toHaveAttribute("data-not-permitted");
-    expect(nth(rows, 0).querySelector(".doctor-checks__denied")).toBeNull();
+    expect(rowOf(rows, "crds-installed")).not.toHaveAttribute("data-not-permitted");
+    expect(rowOf(rows, "crds-installed").querySelector(".doctor-checks__denied")).toBeNull();
     warn.mockRestore();
   });
 
   it("keeps a failure's verdict and adds what it was refused beneath it", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await render(<DoctorChecks checks={checks} namespace={undefined} />);
-    const fail = nth(bodyRows(screen.getByRole("table")), 2);
+    const fail = rowOf(bodyRows(screen.getByRole("table")), "no-stuck-work");
     expect(fail.querySelector(".health")).toHaveAttribute("data-health", "failed");
     // The row is a failure, not a not-permitted row.
     expect(fail).not.toHaveAttribute("data-not-permitted");
@@ -213,5 +227,94 @@ describe("DoctorChecks", () => {
     expect(note?.querySelector("svg")).not.toBeNull();
     expect(row.querySelector(".finding")).toBeNull();
     expect(row.querySelector(".fix-plate")).toBeNull();
+  });
+});
+
+describe("DoctorChecks — order", () => {
+  it("shows failures, then warnings, then what could not run, before the passes", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await render(
+      <DoctorChecks
+        checks={[
+          serverCheck("crds-installed"),
+          serverCheck("controller-running"),
+          credentialsUnreadable,
+          credentialsNotPermitted,
+          serverCheck("no-stuck-work"),
+        ]}
+        namespace={undefined}
+      />,
+    );
+    const outcomes = bodyRows(screen.getByRole("table")).map((row) =>
+      row.querySelector(".health")?.getAttribute("data-health"),
+    );
+    expect(outcomes).toEqual(["failed", "degraded", "unknown", "healthy", "healthy"]);
+    // The server's order is kept within an outcome.
+    const passes = bodyRows(screen.getByRole("table")).slice(3);
+    expect(nth(passes, 0)).toHaveTextContent("crds-installed");
+    expect(nth(passes, 1)).toHaveTextContent("controller-running");
+    warn.mockRestore();
+  });
+});
+
+describe("DoctorChecks — the objects a check found", () => {
+  const found: DoctorCheckView = {
+    ...serverCheck("no-stuck-work"),
+    what: "3 blocked or stuck: snapshot media/a: …; snapshot media/b: … (+1 more)",
+    objects: [
+      {
+        kind: "snapshot",
+        namespace: "media",
+        name: "a",
+        failing: true,
+        message: "blocked on MoverPermitted=False. Fix: annotate the namespace",
+        at: "2026-10-08T11:00:00Z",
+      },
+      { kind: "snapshot", namespace: "media", name: "b", failing: true, message: "stuck" },
+      {
+        kind: "clusterRepository",
+        name: "shared",
+        failing: false,
+        message: "held on purpose",
+        fix: "nothing to do",
+      },
+    ],
+  };
+
+  it("lists every one under the capped sentence, each a link with its own words", async () => {
+    await render(
+      <DoctorChecks
+        checks={[found]}
+        namespace={undefined}
+        now={new Date("2026-10-08T12:00:00Z")}
+      />,
+    );
+    const row = nth(bodyRows(screen.getByRole("table")), 0);
+    expect(row).toHaveTextContent("(+1 more)");
+    const list = within(row).getByRole("list", { name: "Objects no-stuck-work found" });
+    const items = within(list).getAllByRole("listitem");
+    expect(items).toHaveLength(3);
+    expect(within(nth(items, 0)).getByRole("link", { name: /a$/ }).getAttribute("href")).toMatch(
+      /inspect=snapshot%2Fmedia%2Fa$/,
+    );
+    expect(nth(items, 0)).toHaveTextContent("blocked on MoverPermitted=False.");
+    expect(nth(items, 0).querySelector(".fix-plate")).toHaveTextContent("annotate the namespace");
+    expect(nth(items, 0)).toHaveTextContent("1h ago");
+    expect(nth(items, 1)).toHaveTextContent("stuck");
+    // Reported, but not part of why the check is red.
+    expect(nth(items, 2)).toHaveAttribute("data-failing", "false");
+    expect(nth(items, 2)).toHaveTextContent("not counted as failing");
+    expect(
+      within(nth(items, 2))
+        .getByRole("link", { name: /shared/ })
+        .getAttribute("href"),
+    ).toMatch(/inspect=cluster-repository%2Fshared$/);
+  });
+
+  it("draws no list for a check about no object", async () => {
+    await render(
+      <DoctorChecks checks={[{ ...credentialsUnreadable, objects: [] }]} namespace={undefined} />,
+    );
+    expect(screen.queryByRole("list", { name: /^Objects / })).toBeNull();
   });
 });
