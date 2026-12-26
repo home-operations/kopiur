@@ -134,4 +134,67 @@ describe("Restore — when its answers are forgotten", () => {
     });
     expect(screen.getByLabelText("Claim name")).toHaveValue("other-claim");
   });
+
+  it("still forgets overwrite when only another field was changed after sending", async () => {
+    const post = held();
+    mock(() => post.promise);
+    renderWithClient(<RestoreDialog namespace="media" />);
+    const user = userEvent.setup();
+    await fill(user);
+    await user.click(screen.getByRole("button", { name: "Restore" }));
+    await user.clear(screen.getByLabelText("Claim name"));
+    await user.type(screen.getByLabelText("Claim name"), "other-claim");
+    await act(async () => {
+      post.release(jsonResponse(receipt));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    // The new claim name stays; the last restore's "yes" does not ride along.
+    expect(screen.getByLabelText("Claim name")).toHaveValue("other-claim");
+    expect(screen.getByRole("radio", { name: /Overwrite them/ })).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: /Leave existing files alone/ })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Create the restore" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  it("keeps overwrite when that very question was answered again after sending", async () => {
+    const post = held();
+    mock(() => post.promise);
+    renderWithClient(<RestoreDialog namespace="media" />);
+    const user = userEvent.setup();
+    await fill(user);
+    await user.click(screen.getByRole("button", { name: "Restore" }));
+    await user.click(screen.getByRole("radio", { name: /Leave existing files alone/ }));
+    await act(async () => {
+      post.release(jsonResponse(receipt));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(screen.getByRole("radio", { name: /Leave existing files alone/ })).toBeChecked();
+    expect(screen.getByLabelText("Claim name")).toHaveValue("data");
+  });
+});
+
+describe("Snapshot now — the pin answer after an edit in flight", () => {
+  it("still forgets pin when only the name was changed after sending", async () => {
+    const post = held();
+    mock(() => post.promise);
+    renderWithClient(<SnapshotNowDialog namespace="media" policy="nightly" />);
+    const user = userEvent.setup();
+    await user.click(await ready("Snapshot now"));
+    await user.click(screen.getByRole("radio", { name: /Pin it/ }));
+    await user.click(screen.getByRole("button", { name: "Take the snapshot" }));
+    await user.click(screen.getByRole("button", { name: "Snapshot now" }));
+    await user.type(screen.getByLabelText("Name (optional)"), "second");
+    await act(async () => {
+      post.release(jsonResponse(receipt));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(screen.getByLabelText("Name (optional)")).toHaveValue("second");
+    expect(screen.getByRole("radio", { name: /Pin it/ })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Take the snapshot" })).toHaveAttribute(
+      "data-reason",
+      expect.stringContaining("Pinning is permanent"),
+    );
+  });
 });

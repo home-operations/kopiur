@@ -79,17 +79,22 @@ export function SnapshotNowDialog({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [repository, setRepository] = useState("");
-  const submission = useSubmission<SnapshotNowBody>(() => {
-    setPin("");
-    setName("");
-    setDescription("");
-    setRepository("");
-  });
-  /** An edit: whatever is in flight no longer owns the form. */
+  const submission = useSubmission<SnapshotNowBody>(
+    () => {
+      setPin("");
+      setName("");
+      setDescription("");
+      setRepository("");
+    },
+    () => {
+      setPin("");
+    },
+  );
+  /** An edit: whatever is in flight no longer owns the form. `costly` for the pin answer itself. */
   const edit =
-    <T,>(set: (value: T) => void) =>
+    <T,>(set: (value: T) => void, costly = false) =>
     (value: T) => {
-      submission.touched();
+      submission.touched(costly);
       set(value);
     };
   const snapshotNow = useSnapshotNow({ onAccepted: submission.accepted });
@@ -140,7 +145,7 @@ export function SnapshotNowDialog({
         has finished.
       </p>
 
-      <PinChoice value={pin} onChange={edit(setPin)} idBase={fieldId} />
+      <PinChoice value={pin} onChange={edit(setPin, true)} idBase={fieldId} />
 
       {multi || stale ? (
         <PickerField
