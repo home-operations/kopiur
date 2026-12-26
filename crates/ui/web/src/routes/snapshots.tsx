@@ -6,6 +6,8 @@ import { type SnapshotListParams, useSnapshots } from "../api/hooks";
 import { problemKind } from "../api/problem";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
+import { readState } from "../components/readState";
+import { StaleNotice } from "../components/StaleNotice";
 import { Finding } from "../components/Finding";
 import { LoadingState } from "../components/LoadingState";
 import { Pager } from "../components/Pager";
@@ -24,6 +26,7 @@ import {
 } from "../components/snapshot";
 import { useCurrentNamespace } from "../util/namespace";
 import { pageWindow } from "../util/pagination";
+import { useNow } from "../util/useNow";
 
 /**
  * Snapshots — every `Snapshot` resource the caller may see, filtered by the
@@ -222,7 +225,19 @@ function Snapshots() {
     sort: asked.sort,
   };
 
-  const snapshots = useSnapshots(params);
+  // Paging, sorting and filtering change the request, and the rows on screen
+  // stay until the new ones arrive — a skeleton between two pages took the
+  // table, the pager and the reader's focus with it. Only within one
+  // namespace: another scope's rows are never shown under this one's name.
+  const snapshots = useSnapshots(params, {
+    keepPrevious: (previous) => keyNamespace(previous) === namespace,
+  });
+  // A refresh that fails keeps the rows under a line saying they are old; a
+  // refused one (403) takes them away (`readState.ts`).
+  const read = readState(snapshots);
+  const arriving = read.state === "ready" && snapshots.isPlaceholderData;
+  // The table's ages tick (`useNow`); it does not read the clock itself.
+  const now = useNow();
   // The table's Columns menu is drawn at the end of the filter row, which
   // stays mounted while the table under it comes and goes.
   const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null);
@@ -232,7 +247,7 @@ function Snapshots() {
   // page or a version skew can put something else on the wire, and a route that
   // indexed into it would take the whole page to the error boundary — a blank
   // screen where an empty state belongs.
-  const page = snapshots.data;
+  const page = read.state === "ready" ? read.data : undefined;
   const items = page?.items ?? [];
   const total = page?.total ?? items.length;
   const serverWindow = { offset: page?.offset ?? 0, limit: page?.limit ?? limit };
@@ -245,6 +260,7 @@ function Snapshots() {
   const pager = (
     <Pager
       label="Snapshot pages"
+      pending={arriving}
       page={pageWindow({ ...serverWindow, shown: items.length, total })}
       step={(to, children) => (
         <Link
@@ -258,8 +274,8 @@ function Snapshots() {
     />
   );
   const overCap =
-    snapshots.isError && problemKind(snapshots.error.problem) === "list-too-large"
-      ? snapshots.error.problem
+    read.state === "failed" && problemKind(read.problem) === "list-too-large"
+      ? read.problem
       : undefined;
 
   return (
@@ -277,8 +293,15 @@ function Snapshots() {
         </p>
       ))}
 
-      <section className="page__section" aria-label="Snapshots">
-        {snapshots.isPending ? (
+      <section
+        className="page__section"
+        aria-label="Snapshots"
+        aria-busy={arriving ? "true" : undefined}
+      >
+        {read.state === "ready" && read.stale !== null ? (
+          <StaleNotice stale={read.stale} onRetry={() => void snapshots.refetch()} />
+        ) : null}
+        {read.state === "loading" ? (
           <LoadingState what="snapshots" rows={8} />
         ) : overCap !== undefined ? (
           <div className="state">
@@ -296,9 +319,9 @@ function Snapshots() {
               Narrow the filter above by repository or policy to see a list.
             </p>
           </div>
-        ) : snapshots.isError ? (
+        ) : read.state === "failed" ? (
           <ErrorState
-            problem={snapshots.error.problem}
+            problem={read.problem}
             what="snapshots"
             onRetry={() => void snapshots.refetch()}
           />
@@ -323,13 +346,20 @@ function Snapshots() {
           </EmptyState>
         ) : (
           <>
-            <SnapshotTable rows={items} toolsSlot={toolsSlot} />
+            <SnapshotTable rows={items} now={now} toolsSlot={toolsSlot} />
             {pager}
           </>
         )}
       </section>
     </div>
   );
+}
+
+/** The `namespace` a snapshots query key was asked for (`queryKeys.snapshots`). */
+function keyNamespace(key: readonly unknown[]): string | undefined {
+  const params = key[1];
+  if (typeof params !== "object" || params === null || !("namespace" in params)) return undefined;
+  return typeof params.namespace === "string" ? params.namespace : undefined;
 }
 
 /** The search a link back to page one carries: every filter, and no window. */
@@ -396,6 +426,12 @@ function Filters({ search, namespace, limit }: FiltersProps) {
     void navigate({ to: "/snapshots", search: next });
   };
   const anyChosen = Object.values(current).some((list) => list.length > 0);
+  // Clearing the filters is not clearing the view: the namespace is the
+  // shell's, and the order and page size are the reader's own choices.
+  const cleared: Record<string, string | number> = {};
+  if (namespace !== undefined) cleared.namespace = namespace;
+  if (limit !== DEFAULT_LIMIT) cleared.limit = limit;
+  if (search.sort !== undefined) cleared.sort = search.sort;
 
   return (
     <form
@@ -447,11 +483,7 @@ function Filters({ search, namespace, limit }: FiltersProps) {
       />
       {anyChosen ? (
         <div className="controls__actions">
-          <Link
-            className="button button--quiet"
-            to="/snapshots"
-            search={namespace === undefined ? {} : { namespace }}
-          >
+          <Link className="button button--quiet" to="/snapshots" search={cleared}>
             Clear all
           </Link>
         </div>

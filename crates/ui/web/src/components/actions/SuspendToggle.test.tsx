@@ -190,3 +190,25 @@ describe("SuspendToggle", () => {
     expect(answer).toHaveTextContent("was already suspended; nothing was changed");
   });
 });
+
+describe("SuspendToggle — how it looks", () => {
+  it("is a neutral button, and so is its confirmation: suspending destroys nothing", async () => {
+    mockApi({ [SUSPEND]: jsonResponse(receipt) });
+    renderWithClient(
+      <SuspendToggle
+        kind="policy"
+        name="nightly"
+        namespace="media"
+        suspended={false}
+        consequence="no schedule will fire it"
+      />,
+    );
+    const user = userEvent.setup();
+    const trigger = await screen.findByRole("button", { name: "Suspend" });
+    expect(trigger).not.toHaveClass("button--danger");
+    await user.click(trigger);
+    expect(await screen.findByRole("button", { name: "Suspend nightly" })).not.toHaveClass(
+      "button--danger",
+    );
+  });
+});

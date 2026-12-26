@@ -25,7 +25,7 @@ import { AttentionList } from "../components/AttentionList";
 import { attention } from "../components/attention";
 import { OVERVIEW_DOCTOR_CHECKS, summarizeDoctor } from "../components/doctor";
 import { countByHealth } from "../components/health";
-import { type ReadState, type StaleRead, readState } from "../components/readState";
+import { type ReadState, type StaleRead, readState, visibleData } from "../components/readState";
 import { StaleNotice } from "../components/StaleNotice";
 import { VerdictLine } from "../components/VerdictLine";
 import { overviewVerdict, tallyPhrases } from "../components/verdict";
@@ -87,7 +87,7 @@ function pageRead<T>(query: UseQueryResult<T>, what: string, named = what): Page
     what,
     named,
     state,
-    data: state.state === "ready" ? state.data : undefined,
+    data: visibleData(query),
     stale: state.state === "ready" ? state.stale : null,
     retry: () => void query.refetch(),
   };

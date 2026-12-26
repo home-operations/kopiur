@@ -52,7 +52,12 @@ export function ObjectCell({
         <InspectLink className="row-link mono" target={{ kind, namespace: scope, name }}>
           {name}
         </InspectLink>
-        {scope !== undefined ? <span className="table__namespace mono">{scope}</span> : null}
+        {scope !== undefined ? (
+          <>
+            {" "}
+            <span className="table__namespace mono">{scope}</span>
+          </>
+        ) : null}
         {showKindName || notes ? (
           <span className="table__meta">
             {showKindName ? <KindName kind={kind} /> : null}

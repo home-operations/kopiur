@@ -64,14 +64,22 @@
 
 /* The identity cell's name block (`ObjectCell`): the name, which wraps and is
    never ellipsised (it is matched against `kubectl` output), its namespace
-   beside it, and under them the kind's word and the table's extra notes. A
-   table sets its own column floor on it. */
+   after it, and under them the kind's word and the table's extra notes. A
+   table sets its own column floor on it.
+
+   The name and the namespace are one run of text: the namespace follows the
+   name's last word on the same line when there is room. As two flex items a
+   name that wrapped pushed its namespace onto a line of its own, and a long
+   snapshot name became three lines where two hold it. */
 .table__identity {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 var(--space-2);
+  display: block;
   min-width: 0;
+}
+
+/* One token: it follows the name or moves whole to the next line, never
+   broken across two (a namespace is a short DNS label). */
+.table__identity > .table__namespace {
+  white-space: nowrap;
 }
 
 /* The name is the row's primary identifier, so it keeps the table cell's

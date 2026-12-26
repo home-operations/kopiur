@@ -33,6 +33,13 @@ export interface ReadOptions {
    * `false` for a reader that must not poll.
    */
   refetchInterval?: number | false | undefined;
+  /**
+   * Keep the last answer on screen while a read under a *different* key is
+   * on its way — the next page, another order — when this says the old key
+   * is still about the same thing. Returning `false` (another namespace)
+   * drops it: one scope's rows are never shown under another's name.
+   */
+  keepPrevious?: ((previousKey: QueryKey) => boolean) | undefined;
 }
 
 /**
@@ -62,6 +69,11 @@ export function useApiQuery<T>(
   };
   if (options.enabled !== undefined) {
     queryOptions.enabled = options.enabled;
+  }
+  if (options.keepPrevious !== undefined) {
+    const keep = options.keepPrevious;
+    queryOptions.placeholderData = (previous, query) =>
+      query !== undefined && keep(query.queryKey) ? previous : undefined;
   }
   if (options.refetchInterval !== undefined) {
     queryOptions.refetchInterval = options.refetchInterval;

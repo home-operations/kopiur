@@ -26,7 +26,10 @@ describe("Snapshot drawer", () => {
     expect(confirm).toHaveTextContent(/cannot be restored from afterwards/);
     // 202: requested, not performed.
     expect(confirm).toHaveTextContent(/requested/);
-    expect(within(bar).getByRole("button", { name: "Request deletion" })).toBeInTheDocument();
+    // The one button that commits a destruction is the one drawn as danger.
+    expect(within(bar).getByRole("button", { name: "Request deletion" })).toHaveClass(
+      "button--danger",
+    );
   });
 
   it("manages focus on the delete confirmation, and Escape closes only it", async () => {

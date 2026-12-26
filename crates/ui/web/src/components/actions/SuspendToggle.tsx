@@ -95,9 +95,8 @@ export function SuspendToggle({
     <ActionPanel
       label={label}
       icon={resuming ? PlayCircle : PauseCircle}
-      // Resuming starts backups again; suspending stops them. Only one of the
-      // two is the destructive direction.
-      variant={resuming ? "default" : "danger"}
+      // Neutral in both directions: suspending stops backups but destroys
+      // nothing, and the danger look is kept for what cannot be undone.
       disabledReason={reason}
       shortReason={inLedger ? refusal?.short : undefined}
       confirmLabel={`${label} ${name}`}

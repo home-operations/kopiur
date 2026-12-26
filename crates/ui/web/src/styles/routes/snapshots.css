@@ -15,6 +15,14 @@
   min-width: 9rem;
 }
 
+/* The pin rides on the namespace's line when there is room, rather than
+   taking a line of its own under a name that already wrapped. */
+.snapshot-table__object > .table__meta {
+  display: inline-flex;
+  margin-inline-start: var(--space-2);
+  vertical-align: baseline;
+}
+
 /* A pin is permanent and exempts the snapshot from pruning, so it rides in
    the object cell rather than in a column an eye could skip. */
 .snapshot-table__pin {
@@ -35,6 +43,14 @@
 
 .snapshot-table__repository {
   overflow-wrap: anywhere;
+}
+
+/* The rows on screen while another page, order or filter is on its way: still
+   readable and still the reader's place, visibly not the answer yet. */
+.page__section[aria-busy="true"] > .ledger-scroll,
+.page__section[aria-busy="true"] > .ledger {
+  opacity: 0.6;
+  transition: opacity var(--dur-base) var(--ease-out);
 }
 
 /* ---- the detail ---------------------------------------------------------- */
