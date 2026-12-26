@@ -425,7 +425,12 @@
   flex: none;
 }
 
-/* In the drawer it sits in a head block of its own, which already pads it. */
+/* In the drawer it sits in a head block of its own, which already pads it;
+   the block gives up its foot so the notice sits with the head it is about. */
 .drawer__head > .refresh-notice {
   padding: 0;
+}
+
+.drawer__head:has(> .refresh-notice) {
+  padding-bottom: 0;
 }

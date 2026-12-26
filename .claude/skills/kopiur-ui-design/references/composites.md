@@ -7,18 +7,28 @@ cards.
 
 The first screen, read top to bottom (`routes/index.tsx`):
 
-1. **Verdict** — the worst state (`.verdict__lamp`) and one semibold sentence
-   naming what is wrong, "as of …" at the end of the line
-   (`components/verdict.ts`). Never healthy while a source is loading or
-   refused, or the scope is empty.
+1. **Verdict** (`VerdictLine`, `components/verdict.ts`) — the worst state
+   (`.verdict__lamp`) and a short semibold headline on **one line** ("Needs
+   attention", "All 8 repositories healthy"), "as of …" at its end; under it
+   what the headline counts as a row of short facts, a figure and what it
+   counts ("**1** policy failed"), wrapping between facts. It is spoken as one
+   sentence. Never healthy while a source is loading or refused, or the scope
+   is empty. Objects whose state the caller's rights hide
+   (`KindTally.notVisible`) are not "unknown" and not "mostly healthy": at most
+   one quiet line under the facts. Restores are counted over the last 24h plus
+   the unfinished, and the sentence and the sidebar say so.
 2. **Needs attention · N** — every object that needs someone, exactly once,
    whichever read noticed it (`components/attention.ts`): the doctor's account
    wins, then the stalled message, then what the list row says. Most recent
    first, then the undated, worst first. One row each: kind (glyph + word) ·
    name and namespace · state badge · how long ago; under the name the problem
    in the operator's words (muted, at a reading measure) and the fix on its
-   plate. Failing doctor checks about no object follow in the same shape. A
-   healthy fleet shows one line: "Nothing needs you".
+   plate. Failing doctor checks about no object follow in the same shape.
+   **The verdict is never red without a row that says why**: a policy with a
+   missing repository, a gated schedule and every failed snapshot or restore
+   the overview counts each get a row, and failed objects no read on the page
+   can name are one line per kind ("2 more failed snapshots") linking to their
+   list. A healthy fleet shows one line: "Nothing needs you".
 3. **Recent activity** — every run, newest first (`components/activity.ts`):
    **one line per run** — kind · name and namespace · what ran ("photos → nas ·
    2.0 KiB · took 30s", the one thing a narrow row ellipsises, full text in its

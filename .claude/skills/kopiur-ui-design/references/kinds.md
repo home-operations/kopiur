@@ -36,15 +36,15 @@ reference shows the glyph, and the word only where kinds are mixed
 Only some kinds publish a health. On every other kind the state is built from a
 **fact**, worded as the fact, never as an invented verdict.
 
-| Kind                                       | State comes from                             | Words                                                                                   |
-| ------------------------------------------ | -------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Repository, ClusterRepository              | `RepositorySummary.health`                   | Healthy · Degraded · Failed · Pending · Suspended · Unknown                             |
-| Snapshot                                   | `SnapshotRow.phase`                          | Pending · Running · Succeeded · Failed · Deleting · Discovered · Unchanged · _raw word_ |
-| Restore                                    | `RestoreRow.phase`                           | Pending · Resolving · Restoring · Completed · Failed · _raw word_                       |
-| RepositoryReplication, SnapshotReplication | `phase`                                      | Pending · Replicating · Succeeded · Failed · Suspended · _raw word_                     |
-| SnapshotPolicy                             | `suspended`, gates, `lastSuccessfulSnapshot` | Suspended · the worst gate's reason (failed) · **Never succeeded** (degraded) · Active  |
-| SnapshotSchedule                           | `suspended`, `consecutiveFailures`           | Active · Suspended · "N failed runs" (failed)                                           |
-| Maintenance                                | `quick/full.consecutiveFailures`             | OK · "N failed runs" (failed)                                                           |
+| Kind                                       | State comes from                                                 | Words                                                                                                                                                                                                |
+| ------------------------------------------ | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Repository, ClusterRepository              | `RepositorySummary.health`                                       | Healthy · Degraded · Failed · Pending · Suspended · Unknown                                                                                                                                          |
+| Snapshot                                   | `SnapshotRow.phase`                                              | Pending · Running · Succeeded · Failed · Deleting · Discovered · Unchanged · _raw word_                                                                                                              |
+| Restore                                    | `RestoreRow.phase`                                               | Pending · Resolving · Restoring · Completed · Failed · _raw word_                                                                                                                                    |
+| RepositoryReplication, SnapshotReplication | `phase`                                                          | Pending · Replicating · Succeeded · Failed · Suspended · _raw word_                                                                                                                                  |
+| SnapshotPolicy                             | `PolicyRow.health`, worded by the fact behind it (`policyState`) | Suspended · **Repository missing** (failed, or degraded while some exist) · **Run failed** · **Blocked** (failed, a gate) · _Not visible to you_ (neutral) · **Never succeeded** (degraded) · Active |
+| SnapshotSchedule                           | `suspended`, `gates`, `consecutiveFailures` (`scheduleState`)    | Suspended · **Blocked** (failed, with the gate's message) · "N failed runs" (failed) · Active                                                                                                        |
+| Maintenance                                | `quick/full.consecutiveFailures`                                 | OK · "N failed runs" (failed)                                                                                                                                                                        |
 
 | Drawn as                  | States                                                                                                                                                      |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -56,8 +56,19 @@ Icons: healthy `CircleCheck` · failed `OctagonX` · degraded `TriangleAlert` ·
 pending `Clock` (in flight `CirclePlay`) · suspended `CirclePause` · unknown
 `CircleHelp`.
 
-"never run" and "never verified" are **loud absences** in a stat or a cell, not
-states. SnapshotPolicy, SnapshotSchedule and Maintenance also carry the
+One function per kind decides the state (`policyState`, `scheduleState`) and
+the table, the drawer, a card, a reference and the overview's attention row all
+read it, so no screen calls healthy what another calls failed. The reason is
+said with it: the missing repository by name, the gate's or the run's own
+message. **"Not visible to you"** (a repository the caller may not list — the
+`NOT_VISIBLE_LAMP`) is about the reader's rights, not the object: neutral,
+never failed, never healthy, never a link, and never an attention row.
+
+"never run" is a **loud absence** in a stat or a cell, not a state. "never
+verified" is **quiet**: `PolicyRow` carries no proof that verification was
+asked for, so it is loud only in the Verification tab once a sibling
+repository of the same policy has been verified. Where the pill already says
+"Never succeeded", the cells beside it say a quiet "never". SnapshotPolicy, SnapshotSchedule and Maintenance also carry the
 operator's verdict on their last completed run (`lastRunSucceeded`,
 `components/runOutcome.ts`): `true` → quiet "Succeeded"; `false` → failed badge
 plus `lastRunFailure` in the operator's words, and a finding in the drawer;

@@ -9,11 +9,15 @@ full height (`components/shell/Sidebar.tsx`). Top to bottom:
 
 1. **Brand** — the mark in the ink and "Kopiur". No coloured tile.
 2. **Namespace switcher** — one bordered button: "Namespace" (muted) and the
-   scope in mono, a chevron. Opens the picker list: a filter field, "all
-   namespaces", every namespace with its object count. Choosing sets the shared
+   scope in mono, a chevron; "all namespaces" stands alone, without the label.
+   Opens the picker list: a filter field, "all namespaces", every namespace
+   with its object count. The list scrolls when long, says when it is loading
+   or could not be read, and takes a typed name when the list is refused. Choosing sets the shared
    `?namespace=`; capabilities (`/me`) are re-fetched per namespace.
 3. **Object search** — "Find an object…" with a `/` key hint. Results are
-   references with their kind's word shown.
+   references with their kind's word shown: the exact name first, then names
+   that start with what was typed, across every kind (`rankHits`), and a last
+   line saying how many more matched.
 4. **Navigation** — Overview, Topology; **Storage**: Repositories, Maintenance,
    Replications; **Data**: Snapshots, Browse, Restores; **Protection**:
    Policies, Schedules; a hairline; Doctor. Group labels are muted sentence
@@ -23,7 +27,9 @@ full height (`components/shell/Sidebar.tsx`). Top to bottom:
    - **Count.** A section that lists a kind shows how many are in scope, muted,
      tabular. Repositories counts both repository kinds, Replications both
      replication kinds. **Snapshots says the window it really covers — "12 in
-     24h"** (`OverviewView.snapshotWindowHours`), not every snapshot ever taken.
+     24h"** (`OverviewView.snapshotWindowHours`), not every snapshot ever taken,
+     and Restores "3 recent" (that window plus every unfinished one; said in
+     full in the description, the zero case included).
    - **Failed count, only when something failed**: a small failed badge (icon +
      number) before the total. No health bar, no other colour.
    - **Browse** lists no kind: it says "live" while a browse session runs on the
@@ -39,18 +45,23 @@ full height (`components/shell/Sidebar.tsx`). Top to bottom:
    (`Me.droppedGroups`, #571); "N of 13 actions permitted" and the capability
    list (check or cross, each with visually-hidden "permitted" / "not
    permitted"); the **Theme** switch (System / Light / Dark, `aria-pressed`).
-   Loading is a skeleton; a failed `/me` reads "identity unavailable".
+   Loading is a skeleton; a failed `/me` reads "identity unavailable". It
+   closes on its button, on Escape and on a click outside.
 
 ## Content
 
 `--bg-canvas`, 24px gutters, full width. Every page starts with the **page
 title** (20px semibold) and the scope beside it in muted mono, then its content.
+The tab's title is the same pair: "Snapshots · media · Kopiur".
 A resource's details are never a page: they open in the side panel.
 
 ## Responsive
 
 Below 900px the sidebar is an off-canvas drawer (the one time it has a shadow)
-opened from a compact bar at the top. Type never scales with the viewport. Stat
+opened from a compact bar at the top. Closed, it is `visibility: hidden` — out
+of the tab order, not merely off screen. It closes on Escape, on any
+navigation (and on a link to the page it is on), on a tap outside it, and
+does not reopen on Back. Type never scales with the viewport. Stat
 strips go 4 → 2 columns and the overview's rows become blocks below 700px; wide
 tables scroll inside themselves; the side panel fills the screen below 560px.
 No page scrolls sideways.

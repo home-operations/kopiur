@@ -83,11 +83,12 @@ A relative time carries its absolute instant beneath (`.stats__abs`).
 
 **The three absences** (never a blank, never a bare `0`):
 
-| Absence      | Means                                                                  | Drawn                                                                  |
-| ------------ | ---------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `loud`       | a real problem: "never verified", "never succeeded", "never run"       | failed ink, medium, `OctagonX` icon                                    |
-| `unreported` | the CRD declares it, no controller writes it (`components/unwired.ts`) | _not reported_, muted italic, reason on `title` and for screen readers |
-| `na`         | does not apply                                                         | `—` muted                                                              |
+| Absence      | Means                                                                                                                                     | Drawn                                                                  |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `loud`       | a real problem nothing else on the view says: "never run", "never fired"                                                                  | failed ink, medium, `OctagonX` icon                                    |
+| `quiet`      | a worded absence that is not known to be a problem, or one the view's pill already says ("never", "never verified", "start not recorded") | the words, muted                                                       |
+| `unreported` | the CRD declares it, no controller writes it (`components/unwired.ts`)                                                                    | _not reported_, muted italic, reason on `title` and for screen readers |
+| `na`         | does not apply                                                                                                                            | `—` muted (`EMPTY_CELL` is the same dash: a cell never uses a hyphen)  |
 
 `Facts` (`.facts__row`) is the tab-body form: label left, value right, one
 column below 900px. An identifier is a value, never a label.
@@ -96,6 +97,16 @@ column below 900px. An identifier is a value, never a label.
 
 Relative first ("58m ago", "in 39m"), tabular figures. The absolute local
 instant is the `<time>`'s `title` in a table or list, and sits beneath in a stat.
+
+## Stale notice
+
+`StaleNotice` (`.refresh-notice`): a refresh that failed over data still on
+screen — one quiet line above the data (an icon, "Could not refresh; showing
+data from 16:14:59", the problem's _what_, Retry), `role="status"`, never
+tinted. Every read goes through `readState` / `visibleData`: a 503 keeps the
+answer under this line; a **403 or 404 removes it at once**, everywhere it was
+drawn — rows, counts, a verdict, a picker's options, search results. A section
+fed by several reads draws one line, not one per read.
 
 ## Message
 
@@ -113,9 +124,10 @@ the table hangs 12px outside the column so a row's text starts on the page's
 left edge. Numbers are right-aligned tabular figures.
 
 **Identity cell** (`ObjectCell`): the name — mono, 13px, medium, the row's link —
-with its namespace beside it in muted 12px; under them (`.table__meta`) the
-kind's word in a mixed table and whatever the table adds (a pin, an admits
-line). In a mixed table the kind's glyph leads the cell. The name **wraps** at
+with its namespace after it in muted 12px, as one run of text (the namespace
+follows the name's last word, or moves whole to the next line); under them
+(`.table__meta`) the kind's word in a mixed table and whatever the table adds
+(a pin, an admits line). In a mixed table the kind's glyph leads the cell. The name **wraps** at
 `/` and `-`; it is never ellipsised, and it can be selected and copied.
 
 **Density.** A row is 7px + one line + 7px. Give the identity column the slack
@@ -148,7 +160,9 @@ reverses, third lets go. Rows with no value sit last. The header's words become
 a quiet button with `aria-sort` on the `th`; the arrow sits in the header's
 leading padding. The order is the page's `?sort=` (shareable; a change drops
 `offset`). Snapshots is paged by the server, so the server sorts it
-(`serverSorted`). `tableSorting.test.ts` pins each table's set.
+(`serverSorted`). `tableSorting.test.ts` pins each table's set. While another page, order or
+filter is on its way the rows stay on screen (`keepPrevious`, dimmed,
+`aria-busy`) — within one namespace only — so the pager and focus stay put.
 
 ### Columns a person can change
 
