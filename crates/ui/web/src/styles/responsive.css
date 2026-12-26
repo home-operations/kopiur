@@ -40,12 +40,22 @@
     z-index: 50;
     width: min(var(--sidebar-width), 85vw);
     transform: translateX(-100%);
-    transition: transform var(--dur-base) var(--ease-out);
+    /* Parked off screen it is hidden outright: a transform alone leaves every
+       link in it in the tab order and the accessibility tree. The delay lets
+       it slide out before it goes. */
+    visibility: hidden;
+    transition:
+      transform var(--dur-base) var(--ease-out),
+      visibility 0s linear var(--dur-base);
   }
 
   .shell[data-nav-open="true"] .sidebar {
     transform: none;
+    visibility: visible;
     box-shadow: var(--shadow-float);
+    transition:
+      transform var(--dur-base) var(--ease-out),
+      visibility 0s;
   }
 
   .page-head,

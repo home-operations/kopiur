@@ -63,12 +63,13 @@ describe("NamespaceSwitcher", () => {
     await user.click(await screen.findByRole("button", { name: "Namespace: all namespaces" }));
     const panel = screen.getByRole("dialog", { name: "Choose a namespace" });
     await waitFor(() => {
-      expect(
-        within(panel)
-          .getAllByRole("button")
-          .map((b) => b.textContent),
-      ).toEqual([expect.stringMatching(/^all namespaces/)]);
+      expect(panel).toHaveTextContent("Could not load namespaces.");
     });
+    // The one choice is the scope that needs no list; the refusal is said,
+    // not drawn as an empty panel.
+    expect(Array.from(panel.querySelectorAll(".picker__option")).map((b) => b.textContent)).toEqual(
+      [expect.stringMatching(/^all namespaces/)],
+    );
   });
 
   it("closes on Escape and hands focus back to its button", async () => {

@@ -271,6 +271,14 @@
   overflow-y: auto;
 }
 
+/* The namespace list can be long: it scrolls inside the panel, under the
+   filter, and never grows past the window. */
+.ns-switcher__panel .picker__list {
+  max-height: min(24rem, 60vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 /* Object search. */
 .search {
   position: relative;

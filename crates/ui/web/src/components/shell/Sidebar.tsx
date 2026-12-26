@@ -3,6 +3,7 @@ import { Fragment } from "react";
 
 import { useOverview } from "../../api/hooks";
 import { NAV_GROUPS } from "../nav";
+import { visibleData } from "../readState";
 import { navTally } from "../navTally";
 import { useBrowseStatus } from "../browse/useBrowseStatus";
 import { BrowseLine } from "./BrowseLine";
@@ -34,7 +35,9 @@ function BrandMark() {
  */
 export function Sidebar({ namespace }: { namespace: string | undefined }) {
   const search = namespace !== undefined ? { namespace } : {};
-  const overview = useOverview(namespace);
+  // The counts go when the read is refused, not merely when it never loaded:
+  // a caller who may no longer list the fleet is not shown its last tallies.
+  const overview = visibleData(useOverview(namespace));
   const browse = useBrowseStatus();
   return (
     <aside id="sidebar" className="sidebar" aria-label="Sections">
@@ -56,7 +59,7 @@ export function Sidebar({ namespace }: { namespace: string | undefined }) {
             ) : null}
             {group.items.map((item) => {
               const Icon = item.icon;
-              const tally = navTally(overview.data, item.to);
+              const tally = navTally(overview, item.to);
               const isBrowse = item.to === "/browse";
               const words = isBrowse ? browse.words : tally?.words;
               const describedBy = words !== undefined ? `nav-tally-${item.to.slice(1)}` : undefined;

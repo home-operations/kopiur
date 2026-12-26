@@ -1,6 +1,7 @@
 import { useNamespaces } from "../api/hooks";
 import type { PickerOption, PickerStatus } from "./PickerOptions";
 import { pickerStatus } from "./pickerStatus";
+import { visibleData } from "./readState";
 
 /**
  * The namespaces the caller may see, with their object counts, as picker
@@ -8,7 +9,8 @@ import { pickerStatus } from "./pickerStatus";
  * Fetched only once `enabled`; loading or a refusal leaves it empty, and the
  * empty choice (all namespaces, or a field's default) is always valid.
  * `status` says which of the two it is, for the list to say in turn. The
- * namespaces stay listed through a refresh that fails.
+ * namespaces stay listed through a refresh that fails — unless it is refused
+ * (a 403): then they go at once, and `status` says the list could not be read.
  */
 export function useNamespaceOptions(enabled: boolean): {
   options: PickerOption[];
@@ -16,7 +18,8 @@ export function useNamespaceOptions(enabled: boolean): {
   status: PickerStatus | undefined;
 } {
   const namespaces = useNamespaces({ enabled });
-  const listed = namespaces.data ?? [];
+  const visible = visibleData(namespaces);
+  const listed = visible ?? [];
   return {
     options: listed.map((ns) => ({
       value: ns.name,
@@ -24,8 +27,7 @@ export function useNamespaceOptions(enabled: boolean): {
       initial: ns.name.charAt(0),
       meta: ns.objects,
     })),
-    total:
-      namespaces.data !== undefined ? listed.reduce((sum, ns) => sum + ns.objects, 0) : undefined,
+    total: visible !== undefined ? listed.reduce((sum, ns) => sum + ns.objects, 0) : undefined,
     status: pickerStatus(namespaces),
   };
 }

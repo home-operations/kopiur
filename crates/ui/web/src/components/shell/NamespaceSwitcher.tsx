@@ -24,15 +24,16 @@ function withNamespace(search: Record<string, unknown>, namespace: string | unde
  * A `Popover` under the button, opening onto its filter field.
  *
  * The list is `PickerOptions` over `useNamespaceOptions`, the same one every
- * namespace field in a form opens. Choosing one keeps the current page and its filters (but not its
- * page offset).
+ * namespace field in a form opens. Choosing one keeps the current page and
+ * its filters (but not its page offset). The list says when it is loading or
+ * could not be read, and a long one scrolls inside the panel.
  */
 export function NamespaceSwitcher() {
   const router = useRouter();
   const location = useRouterState({ select: (s) => s.location });
   const current = useCurrentNamespace();
   const [open, setOpen] = useState(false);
-  const { options, total } = useNamespaceOptions(open);
+  const { options, total, status } = useNamespaceOptions(open);
 
   const choose = (namespace: string | undefined) => {
     void router.navigate({
@@ -57,8 +58,12 @@ export function NamespaceSwitcher() {
             {...props}
             aria-label={`Namespace: ${scope}`}
           >
-            <span className="ns-switcher__hint">Namespace</span>
-            <span className="ns-switcher__scope">{scope}</span>
+            {/* "all namespaces" says what it is; the label would only take
+                the room its last letters need. */}
+            {current !== undefined ? <span className="ns-switcher__hint">Namespace</span> : null}
+            <span className="ns-switcher__scope" title={scope}>
+              {scope}
+            </span>
             <ChevronsUpDown size={14} strokeWidth={2} aria-hidden="true" />
           </button>
         )}
@@ -74,6 +79,10 @@ export function NamespaceSwitcher() {
               close();
             }}
             search={{ noun: "namespaces" }}
+            status={status}
+            // A caller who may not list namespaces still knows the one they
+            // work in: when the list is refused, a typed name is taken.
+            freeform={status?.state === "failed"}
             onChoose={(namespace) => {
               choose(namespace);
               close();
