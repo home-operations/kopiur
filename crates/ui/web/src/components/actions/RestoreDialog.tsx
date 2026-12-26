@@ -153,7 +153,9 @@ export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: Resto
     setRepositoryNamespace("");
   };
 
-  const submission = useSubmission<RestoreBody>(reset);
+  const submission = useSubmission<RestoreBody>(reset, () => {
+    setOverwrite("");
+  });
   const restore = useCreateRestore({ onAccepted: submission.accepted });
   /** An edit: whatever is in flight no longer owns the form. */
   const edit =
@@ -233,7 +235,11 @@ export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: Resto
         inputs={targetInputs}
         setInputs={edit(setTargetInputs)}
         overwrite={overwrite}
-        onOverwrite={edit(setOverwrite)}
+        onOverwrite={(answer) => {
+          // The costly question itself, answered again: this answer is kept.
+          submission.touched(true);
+          setOverwrite(answer);
+        }}
       />
 
       <div className="controls__field">
