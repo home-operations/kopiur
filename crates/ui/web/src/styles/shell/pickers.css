@@ -304,10 +304,19 @@
   box-shadow: var(--shadow-float);
 }
 
+/* A result is two lines in the sidebar's width: the kind (glyph and word),
+   then the name with the whole row to itself — beside the kind's word a name
+   was squeezed to a few letters a line. */
 .search__results .ref {
   display: flex;
+  flex-wrap: wrap;
+  row-gap: 0;
   padding: 4px 8px;
   border-radius: var(--radius-sm);
+}
+
+.search__results .ref__name {
+  flex: 1 0 100%;
 }
 
 .search__results a.ref:hover {

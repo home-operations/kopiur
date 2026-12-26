@@ -5,6 +5,9 @@
      whole width. */
   .shell {
     grid-template-columns: minmax(0, 1fr);
+    /* The bar keeps its own height; the page takes what is left. Left to
+       stretch, a short page shared its spare height with the bar. */
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .mobile-bar {
