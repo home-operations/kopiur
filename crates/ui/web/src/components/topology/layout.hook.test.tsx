@@ -72,9 +72,9 @@ const smaller = topologyModel({
   generatedAt: "2026-09-08T12:01:00Z",
 });
 
-function mount(engines: Engines, model: TopologyModel | null) {
-  return renderHook(({ m }) => useTopologyLayout(m, engines.factory), {
-    initialProps: { m: model },
+function mount(engines: Engines, model: TopologyModel | null, scope = "media") {
+  return renderHook(({ m, s }) => useTopologyLayout(m, s, engines.factory), {
+    initialProps: { m: model, s: scope },
   });
 }
 
@@ -106,7 +106,7 @@ describe("useTopologyLayout", () => {
     const { result, rerender } = mount(engines, first);
     await engines.answer(0);
     const layout = result.current.layout;
-    rerender({ m: refreshed });
+    rerender({ m: refreshed, s: "media" });
     expect(engines.started).toHaveLength(1);
     expect(result.current.pending).toBe(false);
     // The same positions, drawn with the new read's lamps.
@@ -119,7 +119,7 @@ describe("useTopologyLayout", () => {
     const { result, rerender } = mount(engines, first);
     await engines.answer(0);
     const layout = result.current.layout;
-    rerender({ m: smaller });
+    rerender({ m: smaller, s: "media" });
     expect(engines.started).toHaveLength(2);
     // Still the old model on the old layout: never new plates at old positions.
     expect(result.current).toMatchObject({ pending: false, model: first, layout });
@@ -132,7 +132,7 @@ describe("useTopologyLayout", () => {
   it("stops a layout the graph has moved on from, and ignores its answer", async () => {
     const engines = new Engines();
     const { result, rerender } = mount(engines, first);
-    rerender({ m: smaller });
+    rerender({ m: smaller, s: "media" });
     expect(engines.started[0]?.stopped).toBe(true);
     await engines.answer(0);
     expect(result.current.pending).toBe(true);
@@ -144,9 +144,9 @@ describe("useTopologyLayout", () => {
     const engines = new Engines();
     const { result, rerender } = mount(engines, first);
     await engines.answer(0);
-    rerender({ m: null });
+    rerender({ m: null, s: "media" });
     expect(result.current).toMatchObject({ pending: false, layout: null, model: null });
-    rerender({ m: smaller });
+    rerender({ m: smaller, s: "media" });
     expect(result.current).toMatchObject({ pending: true, layout: null, model: null });
   });
 
@@ -155,5 +155,26 @@ describe("useTopologyLayout", () => {
     const { unmount } = mount(engines, first);
     unmount();
     expect(engines.started[0]?.stopped).toBe(true);
+  });
+
+  it("never shows one scope's board under another, even when the other's graph was already cached", async () => {
+    const engines = new Engines();
+    const { result, rerender } = mount(engines, first, "media");
+    await engines.answer(0);
+    // Straight from one model to the next: the new scope's graph was cached,
+    // so there is no moment with nothing to lay out in between.
+    rerender({ m: smaller, s: "billing" });
+    expect(result.current).toMatchObject({ pending: true, layout: null, model: null });
+    await engines.answer(1);
+    expect(result.current.model).toBe(smaller);
+  });
+
+  it("lays the same graph out again for another scope rather than reusing the first one's", async () => {
+    const engines = new Engines();
+    const { result, rerender } = mount(engines, first, "media");
+    await engines.answer(0);
+    rerender({ m: first, s: "billing" });
+    expect(result.current.pending).toBe(true);
+    expect(engines.started).toHaveLength(2);
   });
 });

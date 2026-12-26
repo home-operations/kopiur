@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   calledPaths,
@@ -35,8 +35,20 @@ function click(link: HTMLElement, init: MouseEventInit = {}): boolean {
   return fireEvent.click(link, { button: 0, ...init });
 }
 
+// jsdom gives a frame no document at all. A browser gives it a blank one
+// until something loads, and a download never loads anything — which is the
+// state the control watches for, so the tests need it to be true here too.
+const BLANK = { URL: "about:blank" } as Document;
+beforeEach(() => {
+  Object.defineProperty(HTMLIFrameElement.prototype, "contentDocument", {
+    configurable: true,
+    get: () => BLANK,
+  });
+});
+
 afterEach(() => {
   for (const frame of frames()) frame.remove();
+  Reflect.deleteProperty(HTMLIFrameElement.prototype, "contentDocument");
 });
 
 describe("DownloadButton", () => {
@@ -115,6 +127,89 @@ describe("DownloadButton", () => {
     expect(asked).toBe(1);
     // The frame is done with; it does not pile up.
     expect(frames()).toHaveLength(0);
+  });
+
+  it("notices a failed download with no load event at all, as in Firefox", async () => {
+    mockBrowse({ session: { GET: () => jsonResponse(SESSION) } });
+    const link = await mount();
+    click(link);
+    await waitFor(() => {
+      expect(frames()).toHaveLength(1);
+    });
+    mockBrowse({
+      session: { GET: () => jsonResponse(SESSION) },
+      file: () => problemResponse(kopiurProblem("exec-failed", 502, "The pod did not answer.")),
+    });
+    const [frame] = frames();
+    if (frame === undefined) throw new Error("no frame");
+    // Firefox fires nothing; the frame's blank document is simply gone,
+    // replaced by an error page the console may not look into.
+    Object.defineProperty(frame, "contentDocument", { configurable: true, get: () => null });
+    const region = await notifications();
+    expect(await within(region).findByRole("alert")).toHaveTextContent("The pod did not answer.");
+    expect(frames()).toHaveLength(0);
+  });
+
+  it("says nothing about a download that is under way, however long it takes", async () => {
+    mockBrowse({ session: { GET: () => jsonResponse(SESSION) } });
+    const link = await mount();
+    click(link);
+    await waitFor(() => {
+      expect(frames()).toHaveLength(1);
+    });
+    // A file streaming to disk leaves the frame on its blank document.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 900)));
+    expect(frames()).toHaveLength(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(calledPaths().some((path) => path.startsWith(FILE_PATH))).toBe(false);
+  });
+
+  it("says the download did not start, and to press again, when the server answers by the time it is asked", async () => {
+    mockBrowse({ session: { GET: () => jsonResponse(SESSION) } });
+    const link = await mount();
+    click(link);
+    await waitFor(() => {
+      expect(frames()).toHaveLength(1);
+    });
+    // Whatever failed has passed: asked again, the server sends the file.
+    mockBrowse({
+      session: { GET: () => jsonResponse(SESSION) },
+      file: () => new Response("file bytes", { status: 200 }),
+    });
+    const [frame] = frames();
+    if (frame === undefined) throw new Error("no frame");
+    act(() => {
+      fireEvent.load(frame);
+    });
+    const region = await notifications();
+    const alert = await within(region).findByRole("alert");
+    expect(alert).toHaveTextContent("The download of app.log did not start.");
+    expect(alert).toHaveTextContent(/press Download again/);
+  });
+
+  it("reports a failure once, though both signals arrive", async () => {
+    mockBrowse({ session: { GET: () => jsonResponse(SESSION) } });
+    const link = await mount();
+    click(link);
+    await waitFor(() => {
+      expect(frames()).toHaveLength(1);
+    });
+    let asked = 0;
+    mockBrowse({
+      session: { GET: () => jsonResponse(SESSION) },
+      file: () => {
+        asked += 1;
+        return problemResponse(kopiurProblem("exec-failed", 502, "The pod did not answer."));
+      },
+    });
+    const [frame] = frames();
+    if (frame === undefined) throw new Error("no frame");
+    Object.defineProperty(frame, "contentDocument", { configurable: true, get: () => null });
+    act(() => {
+      fireEvent.load(frame);
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
+    expect(asked).toBe(1);
   });
 
   it.each([

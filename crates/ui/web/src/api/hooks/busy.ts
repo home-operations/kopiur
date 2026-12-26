@@ -8,6 +8,15 @@
  * Secret, a replication `Pending` until its cron fires, a phase this bundle
  * has never seen — is not work in flight, and treating it as such would poll
  * a healthy fleet at the fast pace for ever.
+ *
+ * A snapshot or a restore can be parked too — `Pending` behind a gate, a
+ * missing credential, a claim that does not exist — and a list row cannot
+ * tell that from one about to start. Where the answer says so (a detail's
+ * `gates`) it is not busy; everywhere else the poller's own rule covers it:
+ * work that has not changed for a while stops earning the busy pace
+ * (`polling.ts`, `POLL.settle`). The two reads whose answer differs every
+ * time (they carry a timestamp) return a signature of the work instead of
+ * `true`, so that rule has something stable to compare.
  */
 
 import { narrowStatusReport } from "../statusReport";
@@ -35,8 +44,9 @@ export function snapshotsBusy(page: Page<SnapshotRow>): boolean {
   return page.items.some(snapshotBusy);
 }
 
+/** Not while a gate holds it: nothing moves until someone acts on the gate. */
 export function snapshotDetailBusy(detail: SnapshotDetail): boolean {
-  return snapshotBusy(detail.row);
+  return snapshotBusy(detail.row) && !(detail.row.phase === "pending" && detail.gates.length > 0);
 }
 
 export function restoreBusy(row: RestoreRow): boolean {
@@ -105,17 +115,26 @@ export function repositoryDetailBusy(detail: RepositoryDetail): boolean {
   );
 }
 
-/** The CLI's report counts non-terminal snapshots and restores. */
-export function statusBusy(status: StatusOverview): boolean {
+/**
+ * The CLI's report counts non-terminal snapshots and restores. The counts are
+ * the signature: the report's `now` differs on every read, the counts only
+ * when something started or finished.
+ */
+export function statusBusy(status: StatusOverview): string | false {
   const { inFlight } = narrowStatusReport(status.report);
-  return (inFlight.snapshots ?? 0) > 0 || (inFlight.restores ?? 0) > 0;
+  const snapshots = inFlight.snapshots ?? 0;
+  const restores = inFlight.restores ?? 0;
+  return snapshots > 0 || restores > 0 ? `${String(snapshots)}/${String(restores)}` : false;
 }
 
-/** A snapshot or a restore the operator has not finished with. */
-export function overviewBusy(view: OverviewView): boolean {
-  return view.kinds.some(
-    (tally) =>
-      (tally.kind === "snapshot" || tally.kind === "restore") &&
-      tally.byHealth.some((entry) => entry.health === "pending" && entry.count > 0),
-  );
+/** Snapshots and restores the operator has not finished with, as their counts. */
+export function overviewBusy(view: OverviewView): string | false {
+  const pending = view.kinds
+    .filter((tally) => tally.kind === "snapshot" || tally.kind === "restore")
+    .map((tally) =>
+      tally.byHealth
+        .filter((entry) => entry.health === "pending")
+        .reduce((sum, entry) => sum + entry.count, 0),
+    );
+  return pending.some((count) => count > 0) ? pending.join("/") : false;
 }

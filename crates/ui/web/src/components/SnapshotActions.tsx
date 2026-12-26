@@ -5,6 +5,7 @@ import { useDeleteSnapshot } from "../api/hooks";
 import type { SnapshotRow } from "../api/types";
 import { ActionPanel } from "./actions/ActionPanel";
 import { SnapshotNowDialog } from "./actions/SnapshotNowDialog";
+import { useAtOpen } from "./actions/useAtOpen";
 import { deletionConsequence, deletionPolicyLabel } from "./snapshot";
 import { useCapabilityReason } from "./useCapabilityReason";
 
@@ -63,6 +64,15 @@ export function SnapshotActions({ row, extra }: SnapshotActionsProps) {
     : `${row.name} names no SnapshotPolicy, so there is no recipe to run again. A discovered or hand-written snapshot has no policy to snapshot under.`;
 
   const consequence = deletionConsequence(row.deletionPolicy);
+  // What deleting it does is read live, so the panel always states the truth —
+  // but the reader agreed to what it said when they opened it. If that has
+  // changed since (a deletion policy edited from Retain to Delete), the
+  // confirm is held until they close it and read it again (`useAtOpen`).
+  const agreed = useAtOpen(open === "delete", consequence.text);
+  const moved =
+    agreed !== undefined && agreed !== consequence.text
+      ? "What deleting this snapshot does changed while this was open. Close this, then open it again and read it before confirming."
+      : undefined;
 
   return (
     <div className="action-bar">
@@ -80,6 +90,7 @@ export function SnapshotActions({ row, extra }: SnapshotActionsProps) {
         disabledReason={deleteReason}
         confirmLabel="Request deletion"
         confirmVariant="danger"
+        blockedReason={moved}
         running={remove.isPending}
         onConfirm={() => {
           remove.mutate({ namespace: row.namespace, name: row.name });

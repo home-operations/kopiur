@@ -27,6 +27,22 @@ function sessionEnded(namespace: string, name: string): Problem {
   };
 }
 
+/** The download failed, and whatever stopped it had passed by the time it was asked about. */
+function didNotStart(label: string): Problem {
+  const what = `The download of ${label} did not start.`;
+  const why =
+    "The server answered with an error the first time and answers with the file now, so whatever stopped it has passed.";
+  return {
+    type: `${CLIENT_PROBLEM_PREFIX}download-not-started`,
+    title: "Download did not start",
+    status: 0,
+    detail: `${what} ${why}`,
+    what,
+    why,
+    fix: "press Download again",
+  };
+}
+
 /**
  * Download a file out of a snapshot: re-check the session, then let the
  * browser stream the file in a hidden frame (`download.ts`).
@@ -59,9 +75,11 @@ export function useDownload(namespace: string, name: string) {
         return;
       }
       downloadInFrame(href, () => {
-        // The frame loaded a document, so no file came. Ask what did.
+        // The frame got a document, so no file came. Ask what did — and when
+        // the server answers with the file by now, still say that the click
+        // came to nothing: silence would look like a button that does not work.
         void apiProbe(href).then((problem) => {
-          if (problem !== null) refuse(label, problem);
+          refuse(label, problem ?? didNotStart(label));
         });
       });
     } catch (error: unknown) {

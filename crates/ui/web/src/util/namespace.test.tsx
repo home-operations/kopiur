@@ -71,3 +71,35 @@ describe("an all-digit namespace in the address", () => {
     expect(calledPaths()).toContain(`/api/v1/me?namespace=${ns}`);
   });
 });
+
+describe("the router's own reading of the address", () => {
+  it.each(["1e3", "007", "true", "12345678901234567890"])(
+    "hands every route %s as the name it is, so none of them can read it lossily",
+    async (ns) => {
+      mockApi({ "/api/v1/policies": jsonResponse([]) });
+      const { router } = mountApp(`/policies?namespace=${ns}`);
+      await screen.findByText(`No policies in ${ns}`);
+      expect(router.state.location.search).toEqual({ namespace: ns });
+    },
+  );
+
+  it("keeps it exact through a redirect that rebuilds the address", async () => {
+    mockApi({ "/api/v1/graph": jsonResponse({ nodes: [], edges: [], generatedAt: "" }) });
+    const { router } = mountApp("/topology?namespace=1e3&node=Repository%2Fmedia%2Fnas");
+    await waitFor(() => {
+      expect(router.state.location.search).toEqual({
+        namespace: "1e3",
+        inspect: "repository/media/nas",
+      });
+    });
+    expect(calledPaths()).toContain("/api/v1/graph?namespace=1e3");
+  });
+
+  it("leaves every other search value parsed as before", async () => {
+    mockApi({ "/api/v1/policies": jsonResponse([]) });
+    const { router } = mountApp("/browse?namespace=media&offset=40&snapshot=media%2Fnightly-1");
+    await waitFor(() => {
+      expect(router.state.location.search).toMatchObject({ namespace: "media", offset: 40 });
+    });
+  });
+});

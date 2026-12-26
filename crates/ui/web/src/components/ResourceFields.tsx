@@ -10,6 +10,7 @@ import { repositoryKey } from "./pickerChoices";
 import { PickerField } from "./PickerField";
 import type { PickerOption } from "./PickerOptions";
 import { pickerStatus } from "./pickerStatus";
+import { visibleData } from "./readState";
 
 /** Fetch only after the field's list is first opened. */
 function useOpened(): [boolean, () => void] {
@@ -69,7 +70,7 @@ export function PolicyField({
   const [opened, onOpen] = useOpened();
   const policies = usePolicies(useCurrentNamespace(), { enabled: opened });
   const where = new Map<string, string[]>();
-  for (const policy of policies.data ?? []) {
+  for (const policy of visibleData(policies) ?? []) {
     where.set(policy.name, [...(where.get(policy.name) ?? []), policy.namespace]);
   }
   const options: PickerOption[] = [...where].map(([name, namespaces]) => ({
@@ -107,7 +108,7 @@ export function RepositoryField({
 }: FieldProps & { value: readonly string[]; onChange: (value: string[]) => void }) {
   const [opened, onOpen] = useOpened();
   const repositories = useRepositories(useCurrentNamespace(), { enabled: opened });
-  const options: PickerOption[] = (repositories.data ?? []).map((repo) => {
+  const options: PickerOption[] = (visibleData(repositories) ?? []).map((repo) => {
     const cluster = repo.kindPath === "cluster-repository";
     return {
       value: repositoryKey(repo.kindPath, repo.namespace, repo.name),
@@ -172,7 +173,7 @@ export function SnapshotField({
     { enabled: opened && term.length >= SEARCH_MIN_CHARS },
   );
   const rows = new Map<string, SnapshotRow>();
-  for (const row of [...(newest.data?.items ?? []), ...(named.data?.items ?? [])]) {
+  for (const row of [...(visibleData(newest)?.items ?? []), ...(visibleData(named)?.items ?? [])]) {
     rows.set(`${row.namespace}/${row.name}`, row);
   }
   const options: PickerOption[] = [...rows].map(([key, row]) => ({

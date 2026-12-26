@@ -5,7 +5,7 @@ import { type ReactNode, useEffect } from "react";
 import { useBrowseSession, useSnapshot, useSnapshotTree } from "../api/hooks";
 import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
-import { readState } from "../components/readState";
+import { readState, visibleData } from "../components/readState";
 import { StaleNotice } from "../components/StaleNotice";
 import { ActiveSnapshot, BrowseNote } from "../components/browse/ActiveSnapshot";
 import { Breadcrumbs } from "../components/browse/Breadcrumbs";
@@ -175,7 +175,7 @@ function Browser({ namespace, name, scope, search }: BrowserProps) {
   const detail = useSnapshot(namespace, name);
   // What it last said stands through a refresh that fails: a snapshot that
   // cannot be browsed does not become browsable because a poll was dropped.
-  const known = detail.data;
+  const known = visibleData(detail);
   const blocked = known !== undefined && !known.browsable;
   const blocker = blocked ? known.browseBlocker : null;
   const session = useBrowseSession(namespace, name, {
@@ -185,7 +185,7 @@ function Browser({ namespace, name, scope, search }: BrowserProps) {
   const tree = useSnapshotTree(namespace, name, treeParams, {
     // Never issue a read that cannot be served: without a session `…/tree` is
     // a guaranteed 409, and a path the server refuses is a guaranteed 400.
-    enabled: session.data != null && path !== null,
+    enabled: visibleData(session) != null && path !== null,
   });
 
   // A refresh that fails over an answer already on screen keeps the answer

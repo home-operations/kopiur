@@ -309,6 +309,17 @@ describe("Topology", () => {
     });
   });
 
+  it("does not read the ticking 'drawn … ago' out every few seconds", async () => {
+    mockApi({ "/api/v1/graph": jsonResponse(FIXTURE_GRAPH) });
+    mountApp("/topology");
+    await drawnBoard();
+    const drawn = screen.getByText(/drawn /);
+    // The verdict is a live region; the clock inside it is not part of what
+    // it announces, or a screen reader would be interrupted on every tick.
+    expect(drawn.closest("[aria-live]")).toHaveAttribute("aria-live", "off");
+    expect(screen.getByText(/drawn /).closest(".verdict")).toHaveAttribute("aria-live", "polite");
+  });
+
   it("shows a skeleton while the graph is loading", async () => {
     fetchMock.resetMocks();
     fetchMock.mockResponse(() => new Promise<Response>(() => undefined));

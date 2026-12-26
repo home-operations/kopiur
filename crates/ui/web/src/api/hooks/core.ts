@@ -96,6 +96,16 @@ const FLEET_READS: readonly QueryFilters[] = [
   },
 ];
 
+/**
+ * What a form may ask of the action it submits: to be told the moment the
+ * server accepts it, with the body that was accepted. Earlier than the
+ * mutation settling (which waits on the refetches it triggers) and tied to
+ * the submission, which a callback handed to `mutate` is not.
+ */
+export interface ActionOptions<TBody> {
+  onAccepted?: ((body: TBody) => void) | undefined;
+}
+
 /** What a mutation needs to say about itself. */
 export interface ApiMutationOptions<TData, TVariables> {
   mutationFn: (variables: TVariables, init: ApiInit) => Promise<TData>;

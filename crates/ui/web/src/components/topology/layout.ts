@@ -155,7 +155,9 @@ export interface TopologyLayoutState {
 
 /** A graph to lay out, with the key it is known by. */
 interface WantedLayout {
+  /** The scope it was read for, then what it holds (`layoutKey`). */
   key: string;
+  scope: string;
   model: TopologyModel;
 }
 
@@ -183,22 +185,27 @@ const PENDING: TopologyLayoutState = { model: null, layout: null, problem: null,
  *   *previous* model stays up on its own layout, whole. The answer is stored
  *   tagged with its model for exactly this: new plates are never drawn at
  *   positions computed for nodes that are no longer there.
- * - **Nothing to lay out** (`null`): the board is forgotten, so the next scope
- *   starts from a skeleton rather than from this one's plates.
+ * - **Nothing to lay out** (`null`): the board is forgotten.
+ * - **Another scope**: the board is not carried over. `scope` names what the
+ *   graph was read for (the namespace); a board is only ever kept up for its
+ *   own. Without it, switching to a namespace whose graph was already cached
+ *   — so there is no empty moment in between — showed the previous
+ *   namespace's plates under the new one's heading until the layout landed.
  *
  * The worker is terminated when the graph moves on and on unmount.
  */
 export function useTopologyLayout(
   model: TopologyModel | null,
+  scope: string,
   factory: LayoutEngineFactory = createLayoutEngine,
 ): TopologyLayoutState {
-  const key = model === null ? null : layoutKey(model);
+  const key = model === null ? null : `${scope}\u0004${layoutKey(model)}`;
   const [wanted, setWanted] = useState<WantedLayout | null>(null);
   const [settled, setSettled] = useState<SettledLayout | null>(null);
   if ((wanted?.key ?? null) !== key) {
     // Adopted during render: the effect below then runs once per graph, not
     // once per read of the same graph.
-    setWanted(model === null || key === null ? null : { key, model });
+    setWanted(model === null || key === null ? null : { key, scope, model });
     if (key === null) {
       setSettled(null);
     }
@@ -236,8 +243,9 @@ export function useTopologyLayout(
   if (settled.key === key) {
     return { model, layout: settled.layout, problem: settled.problem, pending: false };
   }
-  // A changed graph, still being laid out: the last board stays up meanwhile.
-  return settled.layout !== null
+  // A changed graph of the same scope, still being laid out: the last board
+  // stays up meanwhile.
+  return settled.layout !== null && settled.scope === scope
     ? { model: settled.model, layout: settled.layout, problem: null, pending: false }
     : PENDING;
 }

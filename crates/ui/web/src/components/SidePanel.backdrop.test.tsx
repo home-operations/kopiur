@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -103,5 +104,87 @@ describe("SidePanel — a click outside it", () => {
     fireEvent.mouseDown(screen.getByText("some text to select"));
     fireEvent.click(dialog);
     expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
+describe("SidePanel — Escape with a question open", () => {
+  function WithProse({ onClose }: { onClose: () => void }) {
+    const [open, setOpen] = useState(true);
+    return (
+      <SidePanel label="app-data" onClose={onClose}>
+        <Popover
+          label="Snapshot now"
+          open={open}
+          onOpenChange={setOpen}
+          trigger={(props) => (
+            <button type="button" {...props}>
+              Snapshot now
+            </button>
+          )}
+        >
+          <p>This creates a Snapshot under app-data.</p>
+          <button type="button">Take the snapshot</button>
+        </Popover>
+      </SidePanel>
+    );
+  }
+
+  it("closes only the question after a click on its plain text took focus off its controls", async () => {
+    const onClose = vi.fn();
+    render(<WithProse onClose={onClose} />);
+    const user = userEvent.setup();
+    // Reading it: a click on the sentence. Nothing focusable there, so focus
+    // falls back to the drawer itself — outside the question.
+    await user.click(screen.getByText("This creates a Snapshot under app-data."));
+    expect(screen.getByRole("dialog", { name: "Snapshot now" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Snapshot now" })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    // And the next Escape is the drawer's.
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("closes only the inner of two questions", async () => {
+    const onClose = vi.fn();
+    function Nested() {
+      const [outer, setOuter] = useState(true);
+      const [inner, setInner] = useState(true);
+      return (
+        <SidePanel label="app-data" onClose={onClose}>
+          <Popover
+            label="Outer"
+            open={outer}
+            onOpenChange={setOuter}
+            trigger={(p) => (
+              <button type="button" {...p}>
+                Outer
+              </button>
+            )}
+          >
+            <p>outer prose</p>
+            <Popover
+              label="Inner"
+              open={inner}
+              onOpenChange={setInner}
+              trigger={(p) => (
+                <button type="button" {...p}>
+                  Inner
+                </button>
+              )}
+            >
+              <p>inner prose</p>
+            </Popover>
+          </Popover>
+        </SidePanel>
+      );
+    }
+    render(<Nested />);
+    const user = userEvent.setup();
+    await user.click(screen.getByText("inner prose"));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Inner" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Outer" })).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

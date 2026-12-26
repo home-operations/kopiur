@@ -14,6 +14,11 @@ import type { Problem } from "../api/types";
  * Two failures do replace the answer, because showing it would be a lie
  * rather than merely old: a 403 (the caller may no longer see it) and a 404
  * (it is no longer there).
+ *
+ * `readState` is for a region that renders all of a read's states;
+ * `visibleData` is for everything else drawn from it. Neither `query.data`
+ * nor `query.isSuccess` should be read by a route or component: the first
+ * outlives a refusal, the second is false through a mere blip.
  */
 export type ReadState<T> =
   | { state: "loading" }
@@ -54,4 +59,21 @@ export function readState<T>(query: ReadLike<T>): ReadState<T> {
     return { state: "loading" };
   }
   return { state: "ready", data: query.data, stale: null };
+}
+
+/**
+ * The answer a read may put on screen: its data, or `undefined` while there
+ * is none **or once it may no longer be shown** (a 403 or a 404 on a
+ * refresh).
+ *
+ * This is what to read instead of `query.data`, everywhere. TanStack keeps
+ * the last answer in `data` through any failure, so a route that reads it
+ * directly — for a verdict over the table, a row of counts, a card strip, a
+ * drawer's pills, a picker's options — goes on showing a caller what the
+ * cluster has just refused to show them, right beside the "not permitted"
+ * state `QueryState` drew for the same read.
+ */
+export function visibleData<T>(query: ReadLike<T>): T | undefined {
+  const read = readState(query);
+  return read.state === "ready" ? read.data : undefined;
 }
