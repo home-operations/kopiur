@@ -5,6 +5,7 @@ import { unknownVariant } from "../util/assertNever";
 import { Finding } from "./Finding";
 import { HealthBadge } from "./HealthBadge";
 import { doctorOrder, doctorOutcomeLamp } from "./doctor";
+import { rollsUpObjects } from "./doctorRollup";
 import { Message } from "./Message";
 import { ObjectRef } from "./ObjectRef";
 import { RelativeTime } from "./RelativeTime";
@@ -221,30 +222,6 @@ function PassingCheck({
         </p>
       ) : null}
     </li>
-  );
-}
-
-/**
- * Whether a check's sentence is only its objects' sentences run together.
- *
- * The CLI prints one line per check, so a check about objects folds each
- * object's message into its `what` ("1 blocked or stuck: snapshot
- * billing/ledger-manual: <the object's message>"). The console lists the
- * objects themselves, each with that same message — so the check's sentence
- * said everything twice, and with one object it was the whole finding, twice.
- * When every listed object's message is in the sentence verbatim, the objects
- * say it once and the sentence is not drawn.
- */
-function rollsUpObjects(what: string, objects: readonly DoctorObjectView[]): boolean {
-  return (
-    objects.length > 0 &&
-    objects.every(
-      (object) =>
-        what.includes(object.message) ||
-        // An event's message leads with its reason ("MissingDependency: …");
-        // the sentence puts the object's name between the two.
-        what.includes(object.message.replace(/^[A-Za-z]+: /, "")),
-    )
   );
 }
 

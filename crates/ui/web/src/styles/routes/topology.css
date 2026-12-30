@@ -76,7 +76,7 @@
   left: 1px;
   justify-content: flex-start;
   padding-left: 4px;
-  border-radius: var(--radius-md) 0 0 var(--radius-md);
+  border-radius: var(--radius-md);
   background: linear-gradient(to right, var(--bg-inset) 40%, transparent);
 }
 
@@ -84,7 +84,7 @@
   right: 1px;
   justify-content: flex-end;
   padding-right: 4px;
-  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  border-radius: var(--radius-md);
   background: linear-gradient(to left, var(--bg-inset) 40%, transparent);
 }
 

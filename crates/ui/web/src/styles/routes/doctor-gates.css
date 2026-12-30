@@ -253,7 +253,9 @@
 .gate-list__kinds {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
+  gap: 0 var(--space-3);
+  margin: 0;
   padding: 0;
   list-style: none;
+  color: var(--fg-muted);
 }

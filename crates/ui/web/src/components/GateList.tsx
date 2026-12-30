@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 
 import type { GateDescriptor } from "../api/types";
 import { ColumnLedger } from "./ColumnLedger";
-import { HealthBadge } from "./HealthBadge";
 import { gateScopeKinds, gateSeverityLamp, sortGates } from "./gates";
 import type { SortValue } from "./tableColumns";
 import { GATE_COLUMNS, type GateColumn } from "./listColumns";
@@ -19,9 +18,11 @@ import { healthRank } from "./health";
  */
 export interface GateListProps {
   gates: readonly GateDescriptor[];
+  /** Where the Columns menu is drawn instead of above the table (`ColumnLedger`). */
+  toolsSlot?: HTMLElement | null | undefined;
 }
 
-export function GateList({ gates }: GateListProps) {
+export function GateList({ gates, toolsSlot }: GateListProps) {
   return (
     <ColumnLedger
       id="gates"
@@ -32,6 +33,7 @@ export function GateList({ gates }: GateListProps) {
       rowKey={(gate) => `${gate.condition}/${gate.reason}`}
       cell={gateCell}
       sortValue={gateSortValue}
+      toolsSlot={toolsSlot}
     />
   );
 }
@@ -55,8 +57,17 @@ function gateSortValue(gate: GateDescriptor, id: GateColumn): SortValue {
 function gateCell(gate: GateDescriptor, id: GateColumn): ReactNode {
   switch (id) {
     case "severity": {
+      // An icon and a word in the muted ink, never the tinted badge: this is
+      // how hard a gate holds *when it is raised*, not something that is
+      // wrong now. A registry of thirty gates is not thirty alarms.
       const lamp = gateSeverityLamp(gate.severity);
-      return <HealthBadge health={lamp.key} label={lamp.word} />;
+      const Icon = lamp.icon;
+      return (
+        <span className="health" data-severity={lamp.key}>
+          <Icon size={14} strokeWidth={2} aria-hidden="true" />
+          <span>{lamp.word}</span>
+        </span>
+      );
     }
     case "condition":
       return gate.condition;
@@ -72,9 +83,7 @@ function gateCell(gate: GateDescriptor, id: GateColumn): ReactNode {
       return (
         <ul className="gate-list__kinds" aria-label="Kinds">
           {gateScopeKinds(gate.scope).map((kind) => (
-            <li key={kind} className="label-strip">
-              <span className="label-strip__kind">{kind}</span>
-            </li>
+            <li key={kind}>{kind}</li>
           ))}
         </ul>
       );

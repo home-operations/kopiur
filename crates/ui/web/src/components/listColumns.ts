@@ -248,26 +248,23 @@ export const REPLICATION_COLUMNS: readonly ColumnSpec<ReplicationColumn>[] = [
 
 export type GateColumn = "severity" | "condition" | "blockedWhen" | "reason" | "appliesTo";
 
-/** Severity and condition name the gate, so they stay; the reason takes what is left. */
+/**
+ * The condition names the gate, so it leads and stays; the reason follows it,
+ * and the severity is what a phone keeps beside the name. The kinds take what
+ * is left.
+ */
 export const GATE_COLUMNS: readonly ColumnSpec<GateColumn>[] = [
-  {
-    id: "severity",
-    label: "Severity",
-    width: 130,
-    min: 130,
-    locked: true,
-    sort: "state",
-    primary: true,
-  },
   {
     id: "condition",
     label: "Condition",
-    width: 240,
-    min: 120,
+    width: 250,
+    min: 160,
     locked: true,
     className: "mono",
     sort: "text",
   },
+  { id: "reason", label: "Reason", width: 300, min: 180, className: "mono", sort: "text" },
+  { id: "severity", label: "Severity", width: 120, min: 110, sort: "state", primary: true },
   {
     id: "blockedWhen",
     label: "Blocked when",
@@ -275,7 +272,6 @@ export const GATE_COLUMNS: readonly ColumnSpec<GateColumn>[] = [
     min: 130,
     className: "mono gate-list__status",
   },
-  { id: "reason", label: "Reason", width: 300, min: 180, className: "mono", sort: "text" },
   { id: "appliesTo", label: "Applies to", width: 260, min: 150 },
 ];
 

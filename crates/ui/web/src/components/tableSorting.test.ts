@@ -74,7 +74,7 @@ const EXPECTED: [string, readonly ColumnSpec[], Record<string, string>][] = [
     REPLICATION_COLUMNS,
     { replication: "text", state: "state", lastReplicated: "time" },
   ],
-  ["gates", GATE_COLUMNS, { severity: "state", condition: "text", reason: "text" }],
+  ["gates", GATE_COLUMNS, { condition: "text", reason: "text", severity: "state" }],
   [
     "snapshots",
     SNAPSHOT_COLUMNS,

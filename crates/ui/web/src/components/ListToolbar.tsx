@@ -47,7 +47,12 @@ export function ListToolbar({
     shown !== undefined && total !== undefined ? filteredCount(shown, total) : undefined;
   return (
     <section className="toolbar" aria-label="Filters">
-      <NameFilter what={what} value={query} onChange={onQuery} delay={delay} />
+      {/* Nothing in scope is nothing to filter: over an empty, loading or
+          refused list the field would be a control with no effect. The row
+          keeps its height, so the table does not jump when it arrives. */}
+      {total === undefined || total > 0 || query !== undefined ? (
+        <NameFilter what={what} value={query} onChange={onQuery} delay={delay} />
+      ) : null}
       {children}
       {/* Always in the tree, so a change of count is announced. */}
       <span className="toolbar__count" role="status">
@@ -79,7 +84,8 @@ export function NoMatches({
       title={`No ${what} match`}
       action={<ActionButton onClick={onClear}>Clear filters</ActionButton>}
     >
-      0 of {total} in this scope. Names and namespaces are matched as typed.
+      None of the {total} in this scope {total === 1 ? "matches" : "match"}. A name filter is
+      matched as typed, against names and namespaces.
     </EmptyState>
   );
 }

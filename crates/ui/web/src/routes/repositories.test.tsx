@@ -129,7 +129,7 @@ describe("Repositories list", () => {
     mountApp("/repositories?health=failed");
     const region = await screen.findByRole("region", { name: "Repositories" });
     expect(await within(region).findByText("No repositories match")).toBeInTheDocument();
-    expect(region).toHaveTextContent("0 of 1 in this scope");
+    expect(region).toHaveTextContent("None of the 1 in this scope matches");
     await userEvent.setup().click(within(region).getByRole("button", { name: "Clear filters" }));
     expect(bodyRows(await list())).toHaveLength(1);
   });

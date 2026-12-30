@@ -48,7 +48,24 @@ describe("Gates", () => {
     expect(nth(rows, 1).querySelector(".health")).toHaveTextContent("Warning");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Gates");
     expect(screen.getByText(/never self-heals/)).toBeInTheDocument();
+    // The definition is a line under the table, not a paragraph over it.
+    expect(document.querySelector(".page__prose")).toBeNull();
+    expect(
+      table.compareDocumentPosition(screen.getByText(/never self-heals/)) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(calledPaths()).toContain("/api/v1/gates");
+  });
+
+  it("filters by condition or reason, and says how many are left", async () => {
+    mockApi({ "/api/v1/gates": jsonResponse(registry) });
+    mountApp(`/gates?q=${nth(registry, 0).reason}`);
+    const table = await screen.findByRole("table", { name: "Structural gates" });
+    expect(bodyRows(table)).toHaveLength(1);
+    expect(nth(bodyRows(table), 0)).toHaveTextContent(nth(registry, 0).condition);
+    expect(
+      within(screen.getByRole("region", { name: "Filters" })).getByRole("status"),
+    ).toHaveTextContent("1 of 2");
   });
 
   it("renders the not-permitted state for a 403", async () => {

@@ -1,10 +1,15 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { ShieldAlert } from "lucide-react";
+import { useState } from "react";
 
 import { useGates } from "../api/hooks";
 import { EmptyState } from "../components/EmptyState";
 import { GateList } from "../components/GateList";
+import { ListToolbar, NoMatches } from "../components/ListToolbar";
+import { matchesName } from "../components/nameFilter";
 import { QueryState } from "../components/QueryState";
+import { visibleData } from "../components/readState";
+import { useClearFilters, useNameQuery } from "../components/useNameQuery";
 import { useCurrentNamespace } from "../util/namespace";
 
 /**
@@ -22,18 +27,27 @@ export const Route = createFileRoute("/gates")({
 function Gates() {
   const namespace = useCurrentNamespace();
   const gates = useGates();
+  const [query, setQuery] = useNameQuery();
+  const clear = useClearFilters(["q"]);
+  const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null);
+  // Nothing once the read is refused (`readState.ts`).
+  const all = visibleData(gates) ?? [];
+  // A gate is named by its condition and its reason, so both are searched.
+  const rows = all.filter((gate) =>
+    matchesName(query, { name: gate.condition, namespace: gate.reason }),
+  );
+
   return (
     <div className="page">
-      <p className="page__prose">
-        A gate is a condition that stops the operator from going on with an object, such as a
-        missing credential Secret or a tripped mass-deletion breaker. A gate never self-heals: the
-        object waits until someone acts. Some gates block on <span className="mono">False</span>,
-        some on <span className="mono">True</span>. The{" "}
-        <Link to="/doctor" search={namespace !== undefined ? { namespace } : {}}>
-          doctor report
-        </Link>{" "}
-        names any object currently blocked by one.
-      </p>
+      <ListToolbar
+        what="gates"
+        query={query}
+        onQuery={setQuery}
+        shown={rows.length}
+        total={all.length}
+        toolsRef={setToolsSlot}
+      />
+
       <section className="page__section" aria-label="Structural gates">
         <QueryState
           query={gates}
@@ -46,9 +60,24 @@ function Gates() {
             </EmptyState>
           }
         >
-          {(data) => <GateList gates={data} />}
+          {() =>
+            rows.length === 0 ? (
+              <NoMatches what="gates" total={all.length} onClear={clear} />
+            ) : (
+              <GateList gates={rows} toolsSlot={toolsSlot} />
+            )
+          }
         </QueryState>
       </section>
+
+      <p className="page__section-note">
+        A gate is a condition that holds an object until someone acts; it never self-heals. Each
+        blocks on the status shown. The{" "}
+        <Link to="/doctor" search={namespace !== undefined ? { namespace } : {}}>
+          doctor report
+        </Link>{" "}
+        names any object a gate is holding now.
+      </p>
     </div>
   );
 }
