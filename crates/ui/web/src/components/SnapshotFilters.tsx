@@ -1,10 +1,12 @@
 import { Link, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
 
 import { NameFilter } from "./NameFilter";
 import { PickerField } from "./PickerField";
 import { PolicyField, RepositoryField } from "./ResourceFields";
 import { ORIGIN_FILTERS, PHASE_FILTERS } from "./snapshot";
 import { DEFAULT_LIMIT, listParam, repositoryEntries } from "./snapshotSearch";
+import { useNameQuery } from "./useNameQuery";
 
 /** How long typing in the name filter pauses before the server is asked. */
 const NAME_DELAY_MS = 300;
@@ -64,17 +66,13 @@ export function SnapshotFilters({ search, namespace, limit }: SnapshotFiltersPro
   if (limit !== DEFAULT_LIMIT) cleared.limit = limit;
   if (search.sort !== undefined) cleared.sort = search.sort;
 
-  // The name search: applied once typing pauses, from the first page, and
-  // replacing the history entry so Back does not undo it a letter at a time.
-  const applyName = (name: string) => {
-    if (name === (search.q ?? "")) return;
-    const next: Record<string, string | number> = { ...cleared };
-    for (const [key, list] of Object.entries(current)) {
-      if (list.length > 0) next[key] = list.join(",");
-    }
-    if (name.length > 0) next.q = name;
-    void navigate({ to: "/snapshots", search: next, replace: true, resetScroll: false });
-  };
+  // The name search: applied once typing pauses, from the first page, to the
+  // page as it is when it fires — every other filter, the namespace and an
+  // open drawer are whatever the URL says then (`useNameQuery`).
+  const [, applyName] = useNameQuery();
+  // "Clear all" also drops a name still being typed: the field is remounted,
+  // which takes its waiting change with it.
+  const [clears, setClears] = useState(0);
   const anyChosen =
     search.q !== undefined || Object.values(current).some((list) => list.length > 0);
   return (
@@ -85,7 +83,13 @@ export function SnapshotFilters({ search, namespace, limit }: SnapshotFiltersPro
         event.preventDefault();
       }}
     >
-      <NameFilter what="snapshots" value={search.q} onChange={applyName} delay={NAME_DELAY_MS} />
+      <NameFilter
+        key={clears}
+        what="snapshots"
+        value={search.q}
+        onChange={applyName}
+        delay={NAME_DELAY_MS}
+      />
       <PolicyField
         id="snapshots-policy"
         label="Policy"
@@ -128,7 +132,14 @@ export function SnapshotFilters({ search, namespace, limit }: SnapshotFiltersPro
       />
       {anyChosen ? (
         <div className="controls__actions">
-          <Link className="button button--quiet" to="/snapshots" search={cleared}>
+          <Link
+            className="button button--quiet"
+            to="/snapshots"
+            search={cleared}
+            onClick={() => {
+              setClears(clears + 1);
+            }}
+          >
             Clear all
           </Link>
         </div>

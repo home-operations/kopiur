@@ -12,11 +12,13 @@ import { nameQuery } from "./nameFilter";
  * new one.
  */
 export function useNameQuery(): [string | undefined, (next: string) => void] {
+  const router = useRouter();
   const { search, go } = useSearchWithout();
   const query = nameQuery(search.q);
   const set = (next: string) => {
     const wanted = nameQuery(next);
-    if (wanted === query) return;
+    // Against the URL as it is now, like the change itself (`go`).
+    if (wanted === nameQuery((router.state.location.search as Record<string, unknown>).q)) return;
     go(["q"], wanted === undefined ? {} : { q: wanted });
   };
   return [query, set];
@@ -39,11 +41,18 @@ function useSearchWithout() {
   const location = useRouterState({ select: (s) => s.location });
   const search = location.search as Record<string, unknown>;
   const go = (drop: readonly string[], set: Record<string, string>) => {
+    // Read when it is called, not when it was rendered: a debounced change
+    // fires after the page may have moved (another namespace, an opened
+    // drawer), and a search built from the render it was typed in would put
+    // the old page back.
+    const now = router.state.location;
     const rest = Object.fromEntries(
-      Object.entries(search).filter(([key]) => !drop.includes(key) && key !== "offset"),
+      Object.entries(now.search as Record<string, unknown>).filter(
+        ([key]) => !drop.includes(key) && key !== "offset",
+      ),
     );
     void router.navigate({
-      to: location.pathname,
+      to: now.pathname,
       search: { ...rest, ...set } as never,
       replace: true,
       resetScroll: false,

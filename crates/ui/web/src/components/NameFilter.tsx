@@ -25,30 +25,48 @@ export interface NameFilterProps {
 export function NameFilter({ value, onChange, what, delay = 0 }: NameFilterProps) {
   const applied = value ?? "";
   const [text, setText] = useState(applied);
-  // What the URL said last, to tell its change from the reader's typing.
+  // What the URL said last, and what this field last asked it to say: a
+  // change that is neither is somebody else's (Back, "Clear filters", a
+  // pasted link), and replaces what was typed. One this field asked for only
+  // catches the URL up, and must not take back what has been typed since.
   const [seen, setSeen] = useState(applied);
+  const [sent, setSent] = useState(applied);
+  const [foreign, setForeign] = useState(0);
   if (seen !== applied) {
     setSeen(applied);
-    // The URL caught up with the field, or moved on its own; while a change
-    // is still waiting to be applied the field keeps what was typed.
-    if (text.trim() !== applied) setText(applied);
+    if (applied !== sent) {
+      setSent(applied);
+      setText(applied);
+      setForeign(foreign + 1);
+    }
   }
   const timer = useRef<number | undefined>(undefined);
+  // The newest `onChange`, for a timer set under an older render: by the time
+  // it fires the page may have moved (another namespace, an opened drawer),
+  // and the change must be applied to the page as it is then.
+  const latest = useRef(onChange);
+  useEffect(() => {
+    latest.current = onChange;
+  });
+  // A change still waiting is dropped when the URL moves under it and when
+  // the field goes away (the page was left, the filters were cleared).
   useEffect(
     () => () => {
       window.clearTimeout(timer.current);
     },
-    [],
+    [foreign],
   );
   const apply = (next: string, wait: number) => {
     window.clearTimeout(timer.current);
+    const send = () => {
+      setSent(next.trim());
+      latest.current(next.trim());
+    };
     if (wait <= 0) {
-      onChange(next.trim());
+      send();
       return;
     }
-    timer.current = window.setTimeout(() => {
-      onChange(next.trim());
-    }, wait);
+    timer.current = window.setTimeout(send, wait);
   };
   const id = `${what.replaceAll(" ", "-")}-name-filter`;
   return (

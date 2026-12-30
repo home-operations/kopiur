@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -98,5 +98,72 @@ describe("Snapshots — the name search", () => {
     // The order a person chose is not a filter.
     expect(router.state.location.search).toEqual({ sort: "-size" });
     expect(screen.getByRole("searchbox", { name: "Filter snapshots by name" })).toHaveValue("");
+  });
+
+  const field = () => screen.getByRole("searchbox", { name: "Filter snapshots by name" });
+  /** Longer than the debounce, so a pending search has fired if it was going to. */
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 450)));
+
+  it("does not undo Clear all with a search that was still waiting", async () => {
+    snapshotsByName([row("photos-1"), row("ledger-1")]);
+    const { router } = mountApp("/snapshots?policy=photos");
+    await screen.findByRole("table", { name: "Snapshots" });
+    await userEvent.type(field(), "led");
+    await userEvent.click(screen.getByRole("link", { name: "Clear all" }));
+    await settle();
+    expect(router.state.location.search).toEqual({});
+    expect(field()).toHaveValue("");
+  });
+
+  it("applies a waiting search to the page as it is when it fires, not as it was when typed", async () => {
+    snapshotsByName([row("photos-1"), row("ledger-1")]);
+    const { router } = mountApp("/snapshots?namespace=media&offset=50");
+    await screen.findByRole("searchbox", { name: "Filter snapshots by name" });
+    await userEvent.type(field(), "led");
+    // Before it fires, the namespace is switched and a drawer is opened.
+    await act(() =>
+      router.navigate({
+        to: "/snapshots",
+        search: { namespace: "prod", inspect: "snapshot/prod/ledger-1" } as never,
+      }),
+    );
+    await settle();
+    expect(router.state.location.search).toEqual({
+      namespace: "prod",
+      inspect: "snapshot/prod/ledger-1",
+      q: "led",
+    });
+  });
+
+  it("drops a waiting search when the page is left", async () => {
+    snapshotsByName([row("photos-1")]);
+    mockApi({
+      "/api/v1/snapshots": jsonResponse(page([row("photos-1")])),
+      "/api/v1/policies": jsonResponse([]),
+    });
+    const { router } = mountApp("/snapshots");
+    await screen.findByRole("table", { name: "Snapshots" });
+    await userEvent.type(field(), "led");
+    await act(() => router.navigate({ to: "/policies" }));
+    await settle();
+    expect(router.state.location.pathname).toBe("/policies");
+    expect(router.state.location.search).toEqual({});
+  });
+
+  it("keeps what is being typed while an earlier search lands", async () => {
+    snapshotsByName([row("photos-1"), row("ledger-1")]);
+    const { router } = mountApp("/snapshots");
+    await screen.findByRole("table", { name: "Snapshots" });
+    await userEvent.type(field(), "le");
+    await waitFor(() => {
+      expect(router.state.location.search).toEqual({ q: "le" });
+    });
+    // More is typed as that lands: the field is the reader's, and the rest
+    // is still applied.
+    await userEvent.type(field(), "dger");
+    expect(field()).toHaveValue("ledger");
+    await waitFor(() => {
+      expect(router.state.location.search).toEqual({ q: "ledger" });
+    });
   });
 });
