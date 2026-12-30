@@ -25,6 +25,7 @@
 @import "./styles/shell/pickers.css";
 @import "./styles/shell/user-chip.css";
 @import "./styles/composites/page.css";
+@import "./styles/composites/toolbar.css";
 @import "./styles/composites/findings.css";
 @import "./styles/routes/doctor-gates.css";
 @import "./styles/routes/topology.css";

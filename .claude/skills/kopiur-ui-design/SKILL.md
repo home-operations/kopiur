@@ -55,14 +55,14 @@ page is the thing that is wrong. Think Linear, Grafana, Headlamp.
 
 `crates/ui/web/src/styles.css` only `@import`s the partials under `src/styles/`:
 
-| Partial                                                                                        | Holds                                                                                                       |
-| ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `tokens.css`                                                                                   | the `references/tokens.md` block verbatim, the theme switch                                                 |
-| `base.css`, `responsive.css`                                                                   | element defaults, the focus ring; the structural breakpoints                                                |
-| `primitives/` (`kind`, `row-link`, `atoms`, `table`, `popover`, `side-panel`)                  | kind mark, status, buttons, stat strip, reference, table, popover, side panel                               |
-| `composites/` (`overview`, `drawer`, `page`, `findings`, `facts`, `actions`, `action-dialogs`) | overview lists, drawer head + tabs, page states + toolbar + verdict, findings, facts, toasts, confirmations |
-| `shell/` (`sidebar`, `pickers`, `user-chip`)                                                   | skip link, sidebar + nav, namespace switcher + pickers + search, user chip                                  |
-| `routes/`                                                                                      | what only one route (or family of tables) styles                                                            |
+| Partial                                                                                                   | Holds                                                                                                               |
+| --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `tokens.css`                                                                                              | the `references/tokens.md` block verbatim, the theme switch                                                         |
+| `base.css`, `responsive.css`                                                                              | element defaults, the focus ring; the structural breakpoints                                                        |
+| `primitives/` (`kind`, `row-link`, `atoms`, `table`, `popover`, `side-panel`)                             | kind mark, status, buttons, stat strip, reference, table, popover, side panel                                       |
+| `composites/` (`overview`, `drawer`, `page`, `toolbar`, `findings`, `facts`, `actions`, `action-dialogs`) | overview lists, drawer head + tabs, page states + verdict, the list toolbar, findings, facts, toasts, confirmations |
+| `shell/` (`sidebar`, `pickers`, `user-chip`)                                                              | skip link, sidebar + nav, namespace switcher + pickers + search, user chip                                          |
+| `routes/`                                                                                                 | what only one route (or family of tables) styles                                                                    |
 
 **The import order is the cascade** — a later rule of equal specificity wins (the
 focus ring and the reduced-motion block depend on it). Add a rule to the partial
