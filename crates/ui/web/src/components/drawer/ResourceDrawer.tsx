@@ -1,5 +1,5 @@
 import { SearchX } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 
 import {
   useGraph,
@@ -274,7 +274,14 @@ function Drawer({ target, onClose, leaving, onExited, depth, panelsAbove }: Draw
       depth={depth}
       panelsAbove={panelsAbove}
       layout="fill"
-      footer={view?.actions}
+      footer={
+        // Keyed by the resource: a level that walks to another resource keeps
+        // its panel but must not keep its questions. Unkeyed, a delete or a
+        // restore opened on A stayed open — answers and all — over B.
+        view?.actions !== undefined && view.actions !== null ? (
+          <Fragment key={token}>{view.actions}</Fragment>
+        ) : undefined
+      }
     >
       {view !== undefined ? (
         <>
@@ -286,6 +293,9 @@ function Drawer({ target, onClose, leaving, onExited, depth, panelsAbove }: Draw
           {view.head}
           {view.tabs.length > 1 ? (
             <Tabs
+              // A new resource is a new panel: nothing opened inside the last
+              // one's tab (a history, a section) stays open over this one.
+              key={token}
               label={view.tabsLabel}
               tabs={view.tabs}
               selected={selected}

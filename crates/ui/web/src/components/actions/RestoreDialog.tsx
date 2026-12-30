@@ -4,7 +4,6 @@ import { useId, useState } from "react";
 import { useCreateRestore } from "../../api/hooks";
 import type { RestoreBody } from "../../api/types";
 import { Disclosure } from "../Disclosure";
-import { NamespaceField } from "../ResourceFields";
 import { useCapabilityReason } from "../useCapabilityReason";
 import { ActionPanel } from "./ActionPanel";
 import { RestoreAdvancedFields } from "./RestoreAdvancedFields";
@@ -13,6 +12,7 @@ import {
   type SnapshotTarget,
   advancedSet,
   blankAnswers,
+  sourceNamespace,
 } from "./restoreAnswers";
 import {
   blockedReason,
@@ -22,7 +22,10 @@ import {
   sourceProblem,
   splitPaths,
 } from "./restoreBody";
+import { DestinationNamespaceField } from "./restorePickers";
 import { RestoreSourceFields } from "./RestoreSourceFields";
+import { RestoreSummary } from "./RestoreSummary";
+import { restoreSummary } from "./restoreSummary";
 import { RestoreTargetFields } from "./RestoreTargetFields";
 import { useSubmission } from "./useSubmission";
 
@@ -61,10 +64,13 @@ import { useSubmission } from "./useSubmission";
  * A restore is created in a namespace and writes only into a claim there. A
  * page scoped to one passes it (`namespace`) and the form does not ask. With
  * none — the console on "all namespaces", or a snapshot's drawer — the form
- * asks, starting from the snapshot it was opened on and otherwise taking the
- * namespace of the snapshot or policy that is picked. `createRestores` is
- * reviewed in the namespace the restore will be created in: at the trigger
- * when that is known up front, and at the confirm for one chosen on the form.
+ * asks, starting from the snapshot it was opened on and following the
+ * snapshot or policy that is picked until the reader chooses one themselves.
+ * Either way the destination is on the form, and the sentence beside the
+ * confirm (`RestoreSummary`) states source, destination and the overwrite
+ * answer together. `createRestores` is reviewed in the destination: at the
+ * trigger when the page fixed it, and at the confirm otherwise — so the form
+ * opens from a snapshot in a namespace the reader may not restore into.
  *
  * # `sourcePath` is a source selector, and one source has none
  *
@@ -133,7 +139,20 @@ export interface RestoreDialogProps {
   onOpenChange?: ((open: boolean) => void) | undefined;
 }
 
-export function RestoreDialog({
+/**
+ * The form, remounted whenever what it is about changes: the namespace the
+ * page fixed, or the snapshot it was opened on. Its answers belong to that
+ * namespace and that snapshot — carried over, a claim name and an "overwrite"
+ * given for `media` would be one click from being sent for `billing`. A new
+ * key is a new form: closed, empty, `overwrite` unanswered.
+ */
+export function RestoreDialog(props: RestoreDialogProps) {
+  const { namespace, snapshot } = props;
+  const about = [namespace ?? "", snapshot?.namespace ?? "", snapshot?.name ?? ""].join("\u0000");
+  return <RestoreForm key={about} {...props} />;
+}
+
+function RestoreForm({
   namespace: fixedNamespace,
   snapshot,
   disabledReason,
@@ -161,15 +180,14 @@ export function RestoreDialog({
   };
 
   const namespace = (fixedNamespace ?? answers.namespace).trim();
-  // Where the restore will be created when the form opens, if that is known:
-  // the trigger is refused there. A namespace chosen on the form is reviewed
-  // too, and holds the confirm instead — the form must stay readable.
-  const startsIn = fixedNamespace ?? snapshot?.namespace;
-  const triggerReason = useCapabilityReason(startsIn, "createRestores");
-  const chosenReason = useCapabilityReason(
-    namespace.length > 0 ? namespace : startsIn,
-    "createRestores",
-  );
+  // A page that fixed the namespace can restore nowhere else, so its trigger
+  // is refused there. Otherwise the form always opens — someone who may
+  // restore only into `staging` must be able to open it from a `prod`
+  // snapshot — and the permission is reviewed for the destination that is
+  // chosen, holding the confirm.
+  const reviewed = namespace.length > 0 ? namespace : undefined;
+  const destinationReason = useCapabilityReason(reviewed, "createRestores");
+  const triggerReason = fixedNamespace !== undefined ? destinationReason : undefined;
 
   const { sourceKind, overwrite } = answers;
   const source = buildSource(sourceKind, answers.source);
@@ -186,7 +204,7 @@ export function RestoreDialog({
   const blocked =
     invalid ??
     blockedReason({ namespace, source, target, overwrite, repository }) ??
-    (namespace.length > 0 && namespace !== startsIn ? chosenReason : undefined);
+    (reviewed !== undefined ? destinationReason : undefined);
   // The fields that can hold an error are all in Advanced: it stays open
   // while one does, or the reason the confirm is held would be out of sight.
   const advancedProblem = invalid !== undefined || repository.state === "invalid";
@@ -212,7 +230,8 @@ export function RestoreDialog({
       label="Restore"
       icon={ArchiveRestore}
       presentation={presentation}
-      disabledReason={disabledReason ?? (startsIn !== undefined ? triggerReason : undefined)}
+      disabledReason={disabledReason ?? triggerReason}
+      summary={<RestoreSummary facts={restoreSummary(answers, namespace)} namespace={namespace} />}
       confirmLabel="Create the restore"
       // Only an overwrite destroys anything: that is the one red commit.
       confirmVariant={overwrite === "yes" ? "danger" : "primary"}
@@ -236,18 +255,27 @@ export function RestoreDialog({
         />
 
         {fixedNamespace === undefined ? (
-          <NamespaceField
+          <DestinationNamespaceField
             id={`${fieldId}-ns`}
             label="Namespace"
             value={answers.namespace}
             onChange={(value) => {
-              update(() => ({ namespace: value }));
+              // Chosen, it stays through later picks. Cleared, it goes back
+              // to following the source.
+              update((prev) =>
+                value.length > 0
+                  ? { namespace: value, namespaceChosen: true }
+                  : { namespace: sourceNamespace(prev), namespaceChosen: false },
+              );
             }}
             emptyLabel="Choose a namespace"
             hint="The restore is created here, and the claim it writes must be here too."
-            strategy="fixed"
           />
-        ) : null}
+        ) : (
+          <p className="action__note">
+            Restores into a claim in <span className="mono">{fixedNamespace}</span>.
+          </p>
+        )}
 
         <RestoreTargetFields
           fieldId={fieldId}

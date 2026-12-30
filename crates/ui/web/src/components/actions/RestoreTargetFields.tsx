@@ -15,7 +15,10 @@ const TARGETS: readonly { value: TargetKind; label: string }[] = [
  * files already there.
  *
  * A claim's name is typed: the console has no list of
- * `PersistentVolumeClaim`s to pick from.
+ * `PersistentVolumeClaim`s to pick from. That is also why "a new claim" is
+ * not promised to be empty: the console cannot see whether one of that name
+ * exists, and when it does the controller writes into it in place
+ * (`crates/controller/src/restore/target_pvc.rs`).
  *
  * The overwrite pair starts unanswered and stays that way until someone
  * picks — see `RestoreDialog` for why unset is not neutral. `onOverwrite` is
@@ -46,7 +49,7 @@ export function RestoreTargetFields({
         options={TARGETS}
         hint={
           targetKind === "pvc"
-            ? "The operator creates it for this restore, so nothing in it can be lost."
+            ? "The operator creates it for this restore. If a claim with this name already exists, the restore writes into it, and the answer below applies to its files."
             : undefined
         }
         strategy="fixed"

@@ -17,6 +17,13 @@ import {
 export interface RestoreAnswers {
   /** The namespace the restore is created in, when the page did not fix one. */
   namespace: string;
+  /**
+   * Whether the reader chose `namespace` themselves. Until they do it is
+   * inherited from the source that was picked, and follows the next pick: a
+   * destination nobody chose must not stay behind when the source moves to
+   * another namespace.
+   */
+  namespaceChosen: boolean;
   sourceKind: SourceKind;
   source: SourceInputs;
   targetKind: TargetKind;
@@ -48,6 +55,7 @@ export interface SnapshotTarget {
 export function blankAnswers(snapshot: SnapshotTarget | undefined): RestoreAnswers {
   return {
     namespace: snapshot?.namespace ?? "",
+    namespaceChosen: false,
     sourceKind: "snapshotRef",
     source: {
       snapshotName: snapshot?.name ?? "",
@@ -94,4 +102,18 @@ export function advancedSet(answers: RestoreAnswers): number {
     answers.targetKind === "pvc" && filled(target.storageClass),
   ];
   return set.filter(Boolean).length;
+}
+
+/** The namespace of the source that is chosen now; empty when it names none. */
+export function sourceNamespace(answers: RestoreAnswers): string {
+  switch (answers.sourceKind) {
+    case "snapshotRef":
+      return answers.source.snapshotNamespace.trim();
+    case "fromPolicy":
+      return answers.source.policyNamespace.trim();
+    case "identity":
+      return "";
+    default:
+      return answers.sourceKind satisfies never;
+  }
 }

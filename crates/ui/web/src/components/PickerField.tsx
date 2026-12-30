@@ -2,7 +2,12 @@ import { ChevronsUpDown } from "lucide-react";
 import { useState } from "react";
 
 import { Popover } from "./Popover";
-import { type PickerOption, PickerOptions, type PickerStatus } from "./PickerOptions";
+import {
+  type PickerOption,
+  PickerOptions,
+  type PickerStatus,
+  type TypedAnswer,
+} from "./PickerOptions";
 
 interface CommonProps {
   id: string;
@@ -22,6 +27,10 @@ interface CommonProps {
   onSearch?: ((text: string) => void) | undefined;
   /** With `search`: what is typed may be taken when nothing listed matches. */
   freeform?: boolean | undefined;
+  /** With `freeform`: decides what typed text chooses (`PickerOptions.resolveTyped`). */
+  resolveTyped?:
+    | ((typed: string, options: readonly PickerOption[]) => TypedAnswer | undefined)
+    | undefined;
   /** What the button says for a value no loaded option labels (options not fetched yet). */
   labelFor?: ((value: string) => string) | undefined;
   /** Told when the list is first opened, so a field can fetch its options lazily. */
@@ -71,6 +80,7 @@ export function PickerField(props: PickerFieldProps) {
     search,
     onSearch,
     freeform = false,
+    resolveTyped,
     labelFor,
     onOpen,
     status,
@@ -136,6 +146,7 @@ export function PickerField(props: PickerFieldProps) {
             multiple={props.multiple}
             search={search !== undefined ? { noun: search, onChange: onSearch } : undefined}
             freeform={freeform}
+            resolveTyped={resolveTyped}
             status={status}
             onClear={
               emptyLabel === undefined

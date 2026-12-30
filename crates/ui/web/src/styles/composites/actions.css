@@ -242,3 +242,23 @@
     display: none;
   }
 }
+
+/* The sentence a long form ends on, above its two buttons: what confirming
+   will write where. Ink, not muted — it is the thing to read before the click. */
+.action__actions > .action__summary {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+.restore-summary {
+  margin: 0;
+  max-width: 34rem;
+  color: var(--fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-prose);
+  overflow-wrap: anywhere;
+}
+
+.restore-summary strong {
+  font-weight: var(--weight-semibold);
+}

@@ -8,8 +8,10 @@ import { KindGlyph } from "../KindMark";
 import { repositoryKey } from "../pickerChoices";
 import { PickerField } from "../PickerField";
 import type { PickerOption } from "../PickerOptions";
+import { useNamespaceOptions } from "../namespaceOptions";
 import { pickerStatus } from "../pickerStatus";
 import { visibleData } from "../readState";
+import { resolveName, resolveRef } from "./restorePick";
 
 /**
  * The restore form's three pickers: one snapshot, one policy, one repository.
@@ -18,9 +20,13 @@ import { visibleData } from "../readState";
  * list is first opened, and each takes typed text as well (`freeform`): a
  * list that is refused, still loading, or simply does not hold the object
  * must not stop someone who knows its name. A choice is `namespace/name` (a
- * repository's is its qualified key), so two objects with one name in
- * different namespaces are never confused; typed text without a namespace
- * means the restore's own.
+ * repository's is its qualified key) and is shown as that, so two objects
+ * with one name in different namespaces are never confused; typed text
+ * without a namespace means the restore's own.
+ *
+ * Typed text and Enter take only what was typed, exactly (`restorePick.ts`):
+ * never the only partial match, and never one of several objects that share
+ * a name.
  */
 interface RefFieldProps {
   id: string;
@@ -29,11 +35,6 @@ interface RefFieldProps {
   onChange: (value: string) => void;
   /** What the button says while nothing is chosen. */
   placeholder: string;
-}
-
-/** The name out of `namespace/name` (or a repository key), for a value no loaded option labels. */
-function lastPart(value: string): string {
-  return value.split("/").at(-1) ?? value;
 }
 
 /** The phases whose snapshots hold files to restore. */
@@ -63,13 +64,9 @@ export function SnapshotRefField({ id, label, value, onChange, placeholder }: Re
   }
   const options: PickerOption[] = [...rows].map(([key, row]) => ({
     value: key,
-    label: row.name,
+    label: key,
     icon: <KindGlyph kind="snapshot" />,
-    meta: [
-      scope === undefined ? row.namespace : null,
-      row.policy ?? null,
-      row.endTime != null ? relativeTime(row.endTime) : null,
-    ]
+    meta: [row.policy ?? null, row.endTime != null ? relativeTime(row.endTime) : null]
       .filter((part) => part !== null && part.length > 0)
       .join(" · "),
   }));
@@ -85,7 +82,7 @@ export function SnapshotRefField({ id, label, value, onChange, placeholder }: Re
       search="snapshots"
       onSearch={setTyped}
       freeform
-      labelFor={lastPart}
+      resolveTyped={resolveRef}
       onOpen={() => {
         setOpened(true);
       }}
@@ -101,9 +98,8 @@ export function PolicyRefField({ id, label, value, onChange, placeholder }: RefF
   const policies = usePolicies(scope, { enabled: opened });
   const options: PickerOption[] = (visibleData(policies) ?? []).map((policy) => ({
     value: `${policy.namespace}/${policy.name}`,
-    label: policy.name,
+    label: `${policy.namespace}/${policy.name}`,
     icon: <KindGlyph kind="snapshotPolicy" />,
-    meta: scope === undefined ? policy.namespace : undefined,
   }));
   return (
     <PickerField
@@ -116,7 +112,7 @@ export function PolicyRefField({ id, label, value, onChange, placeholder }: RefF
       placeholder={placeholder}
       search="policies"
       freeform
-      labelFor={lastPart}
+      resolveTyped={resolveRef}
       onOpen={() => {
         setOpened(true);
       }}
@@ -140,11 +136,11 @@ export function RepositoryRefField({
   const repositories = useRepositories(useCurrentNamespace(), { enabled: opened });
   const options: PickerOption[] = (visibleData(repositories) ?? []).map((repo) => {
     const cluster = repo.kindPath === "cluster-repository";
+    const key = repositoryKey(repo.kindPath, repo.namespace, repo.name);
     return {
-      value: repositoryKey(repo.kindPath, repo.namespace, repo.name),
-      label: repo.name,
+      value: key,
+      label: key,
       icon: <KindGlyph kind={cluster ? "clusterRepository" : "repository"} />,
-      meta: cluster ? "cluster" : (repo.namespace ?? undefined),
     };
   });
   return (
@@ -158,7 +154,43 @@ export function RepositoryRefField({
       emptyLabel={emptyLabel}
       search="repositories"
       freeform
-      labelFor={lastPart}
+      resolveTyped={resolveRef}
+      onOpen={() => {
+        setOpened(true);
+      }}
+      strategy="fixed"
+    />
+  );
+}
+
+/**
+ * The namespace a restore is created in — and so the namespace of the claim
+ * it writes. The console's namespace list, taken exactly: typing `prod` and
+ * Enter is `prod`, never the `prod-eu` that happens to be the only match.
+ */
+export function DestinationNamespaceField({
+  id,
+  label,
+  value,
+  onChange,
+  emptyLabel,
+  hint,
+}: Omit<RefFieldProps, "placeholder"> & { emptyLabel: string; hint: string }) {
+  const [opened, setOpened] = useState(false);
+  const { options, status } = useNamespaceOptions(opened);
+  return (
+    <PickerField
+      id={id}
+      label={label}
+      value={value}
+      onChange={onChange}
+      options={options}
+      status={status}
+      emptyLabel={emptyLabel}
+      hint={hint}
+      search="namespaces"
+      freeform
+      resolveTyped={resolveName}
       onOpen={() => {
         setOpened(true);
       }}

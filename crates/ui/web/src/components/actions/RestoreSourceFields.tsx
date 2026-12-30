@@ -30,9 +30,12 @@ function isSourceKind(value: string): value is SourceKind {
  * is typed, because nothing lists those. Each source keeps its own answers,
  * so switching away and back loses nothing.
  *
- * A picked snapshot or policy carries its namespace. While the form has no
- * namespace to restore into, it takes that one: the claim is almost always
- * beside what was backed up, and it stays a field the reader can change.
+ * A picked snapshot or policy carries its namespace, and the field shows it
+ * (`namespace/name`). Until the reader chooses where to restore, the
+ * destination is that namespace and follows every pick — the claim is almost
+ * always beside what was backed up, and a destination left over from an
+ * earlier pick is how one namespace's data lands in another's claim. Once
+ * chosen it stays, and the form says when the two differ (`RestoreSummary`).
  *
  * The optional refinements of a source (a policy's step back, an identity's
  * path) are with the other rare fields, in `RestoreAdvancedFields`.
@@ -58,9 +61,8 @@ export function RestoreSourceFields({
     const ref = splitRef(value);
     update((prev) => ({
       source: { ...prev.source, [name]: ref.name, [namespace]: ref.namespace },
-      ...(prev.namespace.length === 0 && ref.namespace.length > 0
-        ? { namespace: ref.namespace }
-        : {}),
+      // A destination nobody chose follows the source that is picked.
+      ...(!prev.namespaceChosen && ref.namespace.length > 0 ? { namespace: ref.namespace } : {}),
     }));
   };
   return (

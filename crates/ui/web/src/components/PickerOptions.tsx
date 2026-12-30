@@ -25,6 +25,12 @@ export type PickerStatus =
   | { state: "loading" }
   | { state: "failed"; what: string; onRetry?: (() => void) | undefined };
 
+/**
+ * What typed text and Enter choose, for a picker that decides it itself
+ * (`resolveTyped`): a value to take, or a refusal said in the list.
+ */
+export type TypedAnswer = { take: string; option?: PickerOption } | { refuse: string };
+
 export interface PickerOptionsProps {
   options: readonly PickerOption[];
   /** The values chosen now; empty is nothing chosen. */
@@ -57,6 +63,15 @@ export interface PickerOptionsProps {
   freeform?: boolean | undefined;
   /** Whether the options are still loading, or could not be read. */
   status?: PickerStatus | undefined;
+  /**
+   * With `search` and `freeform`: decides what typed text chooses, in place
+   * of "the exact option, else the only match, else the text". For a field
+   * where the only *partial* match must never be taken (a restore's source
+   * or destination). `undefined` chooses nothing.
+   */
+  resolveTyped?:
+    | ((typed: string, options: readonly PickerOption[]) => TypedAnswer | undefined)
+    | undefined;
 }
 
 /**
@@ -101,8 +116,11 @@ export function PickerOptions({
   search,
   freeform = false,
   status,
+  resolveTyped,
 }: PickerOptionsProps) {
   const [filter, setFilter] = useState("");
+  // Why typed text was not taken (`resolveTyped`), until the text changes.
+  const [refusal, setRefusal] = useState<string | undefined>(undefined);
   const needle = filter.trim().toLowerCase();
   const shown =
     search === undefined
@@ -142,6 +160,17 @@ export function PickerOptions({
   const pick = (value: string, option?: PickerOption) => {
     onChoose(value, option);
     if (multiple) setFilter("");
+  };
+  /** Take what was typed: by the field's own rule when it has one. */
+  const takeTyped = () => {
+    if (resolveTyped === undefined) {
+      if (offerTyped) pick(typed);
+      return;
+    }
+    const answer = resolveTyped(typed, options);
+    if (answer === undefined) return;
+    if ("refuse" in answer) setRefusal(answer.refuse);
+    else pick(answer.take, answer.option);
   };
 
   const row = (
@@ -234,11 +263,16 @@ export function PickerOptions({
                 spellCheck={false}
                 onChange={(event) => {
                   setFilter(event.target.value);
+                  setRefusal(undefined);
                   search.onChange?.(event.target.value);
                 }}
                 onKeyDown={(event) => {
                   if (event.key !== "Enter") return;
                   event.preventDefault();
+                  if (resolveTyped !== undefined) {
+                    takeTyped();
+                    return;
+                  }
                   const taken =
                     exactMatch(options, typed) ?? (shown.length === 1 ? shown[0] : undefined);
                   if (taken !== undefined) pick(taken.value, taken);
@@ -253,6 +287,11 @@ export function PickerOptions({
           )}
           {clear}
         </div>
+      ) : null}
+      {refusal !== undefined ? (
+        <p className="picker__summary" role="alert">
+          {refusal}
+        </p>
       ) : null}
       {note}
       <ul className="picker__list">
@@ -274,18 +313,7 @@ export function PickerOptions({
               empty.meta,
             )
           : null}
-        {offerTyped
-          ? row(
-              "\u0000typed",
-              typed,
-              () => {
-                pick(typed);
-              },
-              false,
-              null,
-              "not listed",
-            )
-          : null}
+        {offerTyped ? row("\u0000typed", typed, takeTyped, false, null, "not listed") : null}
         {chosenUnlisted.map((value) =>
           row(
             `\u0000chosen-${value}`,

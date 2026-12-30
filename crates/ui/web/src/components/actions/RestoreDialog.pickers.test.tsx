@@ -74,7 +74,7 @@ describe("RestoreDialog — picking instead of typing", () => {
     mockApi({ ...SNAPSHOTS, [RESTORE]: jsonResponse(receipt) });
     renderWithClient(<RestoreDialog namespace="media" />);
     const user = await open();
-    await pickOption(user, "Snapshot", "nightly-29");
+    await pickOption(user, "Snapshot", "media/nightly-29");
     expect(screen.getByLabelText("Snapshot")).toHaveTextContent("nightly-29");
     await finish(user);
     const expected: RestoreBody = {
@@ -107,7 +107,7 @@ describe("RestoreDialog — picking instead of typing", () => {
     renderWithClient(<RestoreDialog namespace="media" />);
     const user = await open();
     await pickOption(user, "Restore from", "The latest snapshot of a policy");
-    await pickOption(user, "Policy", "nightly");
+    await pickOption(user, "Policy", "media/nightly");
     await finish(user);
     expect((sentBody(RESTORE) as RestoreBody).source).toEqual({
       fromPolicy: { name: "nightly", namespace: "media" },
@@ -118,9 +118,9 @@ describe("RestoreDialog — picking instead of typing", () => {
     mockApi({ ...SNAPSHOTS, ...REPOSITORIES, [RESTORE]: jsonResponse(receipt) });
     renderWithClient(<RestoreDialog namespace="media" />);
     const user = await open();
-    await pickOption(user, "Snapshot", "nightly-29");
+    await pickOption(user, "Snapshot", "media/nightly-29");
     await user.click(screen.getByRole("button", { name: /^Advanced/ }));
-    await pickOption(user, "Repository", "shared");
+    await pickOption(user, "Repository", "ClusterRepository/shared");
     await finish(user);
     // A ClusterRepository carries no namespace: the CRD forbids one.
     expect((sentBody(RESTORE) as RestoreBody).repository).toEqual({
@@ -154,7 +154,7 @@ describe("RestoreDialog — essentials first", () => {
     renderWithClient(<RestoreDialog namespace="media" />);
     const user = await open();
     await pickOption(user, "Restore from", "The latest snapshot of a policy");
-    await pickOption(user, "Policy", "nightly");
+    await pickOption(user, "Policy", "media/nightly");
     const advanced = screen.getByRole("button", { name: /^Advanced/ });
     await user.click(advanced);
     await user.type(screen.getByLabelText("Steps back (optional)"), "one");
@@ -223,7 +223,7 @@ describe("RestoreDialog — with no namespace chosen (all namespaces)", () => {
     mockApi({ ...SNAPSHOTS, [RESTORE]: jsonResponse(receipt) });
     renderWithClient(<RestoreDialog />);
     const user = await open();
-    await pickOption(user, "Snapshot", "ledger-7");
+    await pickOption(user, "Snapshot", "billing/ledger-7");
     expect(screen.getByLabelText("Namespace")).toHaveTextContent("billing");
     await finish(user);
     expect(sentBody(RESTORE)).toMatchObject({
