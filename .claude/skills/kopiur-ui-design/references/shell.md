@@ -62,9 +62,11 @@ opened from a compact bar at the top. Closed, it is `visibility: hidden` — out
 of the tab order, not merely off screen. It closes on Escape, on any
 navigation (and on a link to the page it is on), on a tap outside it, and
 does not reopen on Back. Type never scales with the viewport. Stat
-strips go 4 → 2 columns and the overview's rows become blocks below 700px; wide
-tables scroll inside themselves; the side panel fills the screen below 560px.
-No page scrolls sideways.
+strips go 4 → 2 columns and the overview's and Doctor's rows become blocks
+below 700px; a table folds the columns that do not fit under each row and never
+scrolls sideways (primitives, "Columns a person can change"); the topology
+board is the one thing that scrolls sideways, and says so; the side panel fills
+the screen below 560px. No page scrolls sideways.
 
 ## Skip link
 

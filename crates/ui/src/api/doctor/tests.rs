@@ -2,6 +2,8 @@ use super::*;
 use kopiur_ops::Scope;
 use kopiur_ops::doctor::CheckResult;
 
+mod objects;
+
 /// A context pointed at a closed port: nothing here makes a request, and a
 /// test that accidentally did would fail loudly rather than pass for the
 /// wrong reason.
@@ -291,67 +293,6 @@ fn the_reports_exit_code_is_the_one_the_cli_would_have_returned() {
     assert_eq!(view_report(&refused, "2026-09-08T12:00:00Z").exit_code, 0);
     assert_eq!(view.checks.len(), 2, "every check that ran is reported");
     assert_eq!(view.ran_at, "2026-09-08T12:00:00Z");
-}
-
-/// The objects a check names travel one per entry, so the console can
-/// point at each instead of re-reading the sentence.
-#[test]
-fn a_check_carries_each_object_it_names() {
-    let at = chrono::DateTime::parse_from_rfc3339("2026-09-08T11:00:00Z")
-        .unwrap()
-        .with_timezone(&Utc);
-    let row = view_check(&CheckResult::with_denials(
-        DoctorCheck::RecentFailures,
-        Outcome::Fail {
-            what: "1 failed".into(),
-            why: "it did not happen".into(),
-            fix: "look".into(),
-        },
-        vec![
-            ObjectFinding {
-                kind: FindingKind::Snapshot,
-                namespace: Some("media".into()),
-                name: "nightly-1".into(),
-                severity: FindingSeverity::Fail,
-                message: "source PVC missing".into(),
-                fix: None,
-                at: Some(at),
-            },
-            ObjectFinding {
-                kind: FindingKind::ClusterRepository,
-                namespace: None,
-                name: "shared".into(),
-                severity: FindingSeverity::Warn,
-                message: "read-only".into(),
-                fix: Some("switch it back".into()),
-                at: None,
-            },
-        ],
-        Vec::new(),
-    ));
-    assert_eq!(
-        row.objects,
-        vec![
-            DoctorObjectView {
-                kind: ObjectKind::Snapshot,
-                namespace: Some("media".into()),
-                name: "nightly-1".into(),
-                failing: true,
-                message: "source PVC missing".into(),
-                fix: None,
-                at: Some("2026-09-08T11:00:00+00:00".into()),
-            },
-            DoctorObjectView {
-                kind: ObjectKind::ClusterRepository,
-                namespace: None,
-                name: "shared".into(),
-                failing: false,
-                message: "read-only".into(),
-                fix: Some("switch it back".into()),
-                at: None,
-            },
-        ]
-    );
 }
 
 #[test]

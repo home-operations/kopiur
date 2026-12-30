@@ -165,6 +165,7 @@ describe("attention — last run", () => {
           what: "latest runs failed",
           why: null,
           fix: "the check's general fix",
+          otherObjects: [],
           denied: [],
           objects: [
             {

@@ -1,12 +1,16 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { ArrowLeftRight } from "lucide-react";
+import { useState } from "react";
 
 import { useReplications } from "../api/hooks";
 import { EmptyState } from "../components/EmptyState";
+import { ListToolbar, NoMatches } from "../components/ListToolbar";
+import { filterByName } from "../components/nameFilter";
 import { QueryState } from "../components/QueryState";
 import { visibleData } from "../components/readState";
 import { ReplicationTable } from "../components/ReplicationTable";
 import { replicationRows } from "../components/replication";
+import { useClearFilters, useNameQuery } from "../components/useNameQuery";
 import { useCurrentNamespace } from "../util/namespace";
 import { useNow } from "../util/useNow";
 
@@ -32,37 +36,48 @@ function Replications() {
   const replications = useReplications(namespace);
   const scope = namespace ?? "all namespaces";
   const view = visibleData(replications);
-  const rows = view === undefined ? [] : replicationRows(view);
+  const [query, setQuery] = useNameQuery();
+  const clear = useClearFilters(["q"]);
+  const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null);
+  const all = view === undefined ? [] : replicationRows(view);
+  const rows = filterByName(all, query);
 
   return (
     <div className="page">
-      <p className="page__prose">
-        A replication copies a repository to a second backend, or selected snapshots into another
-        repository, on a schedule. Watch <strong>Last replicated</strong>: a copy that is overdue is
-        a copy you do not have. Its bar is the age of the last copy, on one scale for every row.
-      </p>
+      <ListToolbar
+        what="replications"
+        query={query}
+        onQuery={setQuery}
+        shown={rows.length}
+        total={all.length}
+        toolsRef={setToolsSlot}
+      />
 
       <section className="page__section" aria-label="Replications">
         <QueryState
           query={replications}
           what="replications"
           rows={5}
-          isEmpty={() => rows.length === 0}
+          isEmpty={() => all.length === 0}
           empty={
             <EmptyState title={`No replications in ${scope}`} icon={ArrowLeftRight}>
-              Nothing is copying a repository elsewhere. Create a RepositoryReplication or a
-              SnapshotReplication to keep a second copy of your backups.
+              Nothing is copying a repository elsewhere. A{" "}
+              <span className="mono">RepositoryReplication</span> syncs a repository&apos;s blobs to
+              a second backend; a <span className="mono">SnapshotReplication</span> copies selected
+              snapshots into another repository. Each runs on its own cron. Create one to keep a
+              second copy of your backups.
             </EmptyState>
           }
         >
-          {() => <ReplicationTable rows={rows} now={now} />}
+          {() =>
+            rows.length === 0 ? (
+              <NoMatches what="replications" total={all.length} onClear={clear} />
+            ) : (
+              <ReplicationTable rows={rows} now={now} toolsSlot={toolsSlot} />
+            )
+          }
         </QueryState>
       </section>
-
-      <p className="page__prose">
-        &ldquo;Next run&rdquo; reads <em>not reported</em> because the operator does not publish a
-        next-run time for replications. The cron expression says when the next copy is due.
-      </p>
     </div>
   );
 }

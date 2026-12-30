@@ -114,6 +114,13 @@ pub struct DoctorCheckView {
     /// Deployments) and for one that found nothing.
     #[serde(default)]
     pub objects: Vec<DoctorObjectView>,
+    /// The same, for objects of a kind this server build does not know — a
+    /// newer operator can have one. They cannot be a [`DoctorObjectView`]
+    /// (there is no [`ObjectKind`] to give them, and nothing to open), and
+    /// they must not go unsaid: a client that lists a check's objects in
+    /// place of its sentence would otherwise drop them.
+    #[serde(default)]
+    pub other_objects: Vec<DoctorOtherObjectView>,
     /// Every request this check made that the API server refused the
     /// signed-in user, whatever the outcome. Never empty on `NotPermitted`.
     /// A `Warn` or `Fail` lists what it could not read beside what it found.
@@ -151,6 +158,29 @@ pub struct DoctorObjectView {
     /// message says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fix: Option<String>,
+    /// RFC3339 instant it went wrong, when the check can date it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
+
+/// One object a doctor check found something wrong with, of a kind this
+/// server build does not know.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DoctorOtherObjectView {
+    /// Its kind, as the cluster names it. Not an [`ObjectKind`]: this build
+    /// has never heard of it.
+    pub kind: String,
+    /// Its namespace; absent for a cluster-scoped object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
+    /// Its name.
+    pub name: String,
+    /// `true` when this object is part of why the check failed.
+    pub failing: bool,
+    /// What is wrong with it, in the check's words.
+    pub message: String,
     /// RFC3339 instant it went wrong, when the check can date it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,

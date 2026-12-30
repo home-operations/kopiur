@@ -214,6 +214,7 @@ describe("attention — failed snapshots and restores the overview counts", () =
           objects: [
             { kind: "snapshot", namespace: "media", name: "bad", failing: true, message: "why" },
           ],
+          otherObjects: [],
           denied: [],
         },
       ],

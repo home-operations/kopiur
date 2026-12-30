@@ -42,11 +42,46 @@ kind are in the sidebar, not here.
 
 ## List page
 
-Title and scope, then at most one line of context, then the **toolbar**
-(filters, Columns), then the table — high on the page, no explanatory paragraph
-above it. Filters and sort live in the URL; a filter value the server would
-refuse is kept, named and not sent. An over-cap answer is "narrow the filter",
-not an error.
+Title and scope, then the **toolbar** (name filter, filters, count, action,
+Columns — `ListToolbar`), then the table — high on the page, **no explanatory
+paragraph above it**. What a kind is belongs in its empty state; a line of
+context that must stay (the gate registry's definition, Doctor's "checks run
+as you") is one muted `page__section-note` **under** the content. Filters and
+sort live in the URL; a filter value the server would refuse is kept, named and
+not sent. An over-cap answer is "narrow the filter", not an error. Every list
+route is built this way: Repositories, Policies, Schedules, Snapshots,
+Restores, Maintenance, Replications, Gates (`routes/listFilter.test.tsx`).
+
+## Doctor
+
+`routes/doctor.tsx`, `DoctorChecks`. The verdict and the one primary button
+(Run doctor), then **problems first**: "Needs attention · N" — every check
+that did not pass, as rows (outcome · title · id and scope) with the finding
+under the title at a reading measure — then "Passing · N", one line per check.
+Rows on the page, not a table: a finding is prose, and a column of it starved
+the others. Below 700px a row is a block.
+
+A check about objects lists each one (reference, when, its message, its fix),
+including objects of a kind this build does not know (`otherObjects`: named,
+not linked). **A finding is said once, and never lost**: the check's own
+sentence is not drawn only when every finding it counts is listed under it and
+it says nothing more (`doctorRollup.ts`); then the check's _why_ follows the
+objects, and its fix is drawn only for an object with none. Any doubt draws
+the sentence.
+
+## Topology board
+
+`components/topology/`. Plates are sized to their names (`plateSize`: wider to
+320px, then taller) — a name is never ellipsised — and are not draggable. An
+edge's label sits beside its line, never on it, and only where no plate and no
+other line touches it; a label that does not fit is left out, **but the state's
+word of an edge that is not healthy is always drawn** (`edgeLabel`), giving up
+the label, then clearance from other lines, before itself. The board scrolls
+**sideways only** (the page scrolls down), and when it is wider than its frame
+it says so: a fade and a chevron on the edge with more, a line under it,
+drag-to-pan, and focus for the arrow keys (`useBoardScroll`: the pan captures
+the pointer and swallows only the click that ends it). No "drawn … ago". The
+visually-hidden edge list is the board's spoken twin.
 
 ## Resource drawer
 
@@ -192,7 +227,8 @@ leading icon, a semibold title, a muted explanation, an optional action.
 
 | State         | Says                                                                           | Action                   |
 | ------------- | ------------------------------------------------------------------------------ | ------------------------ |
-| Empty         | what would appear here and how it comes to exist                               | how to make one, or none |
+| Empty         | what the kind is, what would appear here and how it comes to exist             | how to make one, or none |
+| No match      | "No _things_ match", how many are in scope                                     | Clear filters            |
 | Loading       | skeleton rows + visually-hidden "Loading X…" — never a spinner                 | —                        |
 | Error         | "Could not load X" + the problem's what / why / fix; icon in the failed colour | Retry                    |
 | Not permitted | what RBAC refused; icon in the degraded colour                                 | **none**                 |
@@ -221,9 +257,6 @@ that starts it.
 
 ## Not yet reworked
 
-Repositories, Policies, Schedules, Restores, Maintenance, Replications, Doctor,
-Gates and Topology already use these primitives and tokens, but still carry
-their old page structure (an intro paragraph, a tools row of their own, two-line
-cells). When one is reworked, bring it to the List page pattern above. The four
-list-only drawers (schedule, maintenance, the two replications) have one
-Details tab and need nothing more.
+Every page and drawer has been brought to these patterns. The four list-only
+drawers (schedule, maintenance, the two replications) have one Details tab and
+need nothing more.

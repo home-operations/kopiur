@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  DOCTOR_COLUMNS,
   GATE_COLUMNS,
   MAINTENANCE_COLUMNS_WITH_ACTION,
   POLICY_COLUMNS,
@@ -75,8 +74,7 @@ const EXPECTED: [string, readonly ColumnSpec[], Record<string, string>][] = [
     REPLICATION_COLUMNS,
     { replication: "text", state: "state", lastReplicated: "time" },
   ],
-  ["doctor", DOCTOR_COLUMNS, { outcome: "state", check: "text", scope: "text" }],
-  ["gates", GATE_COLUMNS, { severity: "state", condition: "text", reason: "text" }],
+  ["gates", GATE_COLUMNS, { condition: "text", reason: "text", severity: "state" }],
   [
     "snapshots",
     SNAPSHOT_COLUMNS,

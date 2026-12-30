@@ -40,6 +40,11 @@ export interface ColumnSpec<Id extends string = string> {
   resizable?: boolean;
   /** Off until someone turns it on. */
   defaultHidden?: boolean;
+  /**
+   * The column that stays beside the name however narrow the card — the
+   * row's state. One per table; see {@link foldColumns}.
+   */
+  primary?: boolean;
   /** Extra classes on this column's cells. */
   className?: string;
   /**
@@ -90,6 +95,22 @@ export function timeValue(at: string | null | undefined): number | null {
 export function sortParam(sort: TableSort | null): string | undefined {
   if (sort === null) return undefined;
   return sort.descending ? `-${sort.id}` : sort.id;
+}
+
+/** Which way a sorted column runs, in words: "largest first", "A to Z". */
+export function sortDirectionWords(kind: SortKind, descending: boolean): string {
+  switch (kind) {
+    case "text":
+      return descending ? "Z to A" : "A to Z";
+    case "number":
+      return descending ? "largest first" : "smallest first";
+    case "time":
+      return descending ? "newest first" : "oldest first";
+    case "state":
+      return descending ? "healthiest first" : "worst first";
+    default:
+      return kind satisfies never;
+  }
 }
 
 /** Whether a column's first click sorts it descending. */
@@ -200,6 +221,73 @@ export function visibleColumns<C extends ColumnSpec>(specs: readonly C[], prefs:
   const shown = orderedColumns(specs, prefs).filter((s) => isVisible(s, prefs));
   const first = specs[0];
   return shown.length > 0 || first === undefined ? shown : [first];
+}
+
+/** The room a folded table holds for the name before it keeps another column. */
+export const NAME_ROOM = 280;
+
+/** How a table's visible columns are drawn in a card too narrow for all of them. */
+export interface FoldedColumns<C> {
+  /** The columns that stay columns, in display order; the first is the name. */
+  kept: C[];
+  /** The rest, in display order: labelled values on a line under the row. */
+  folded: C[];
+}
+
+/**
+ * Which columns a card `available` pixels wide can hold, and which fold under
+ * the row instead.
+ *
+ * A table that scrolls sideways hides a row's state, its times and its button
+ * behind a gesture nobody knows to make — on a phone, all of them. So a table
+ * never scrolls: the columns that fit at their floors stay columns, and every
+ * other one becomes a labelled value on a line under the row. Nothing is
+ * dropped, and nothing is off to the side.
+ *
+ * What is kept, in order of claim: the name (always), the table's one
+ * `primary` column — the row's state — (always), a column of buttons, then
+ * the other columns as they stand, left to right, until one does not fit;
+ * that one and everything after it fold. On a phone that is the name and the
+ * state; on a desktop card it is every column, and nothing folds. A person's
+ * own order, hidden columns and dragged widths all still apply.
+ *
+ * With the room unknown (not laid out yet), nothing folds.
+ */
+export function foldColumns<C extends ColumnSpec>(
+  visible: readonly C[],
+  prefs: TablePrefs,
+  available: number | null,
+): FoldedColumns<C> {
+  const [identity, ...others] = visible;
+  const floor = (c: ColumnSpec) =>
+    prefs.width?.[c.id] !== undefined ? columnWidth(c, prefs) : c.min;
+  if (
+    identity === undefined ||
+    available === null ||
+    available <= 0 ||
+    visible.reduce((sum, c) => sum + floor(c), 0) <= available
+  ) {
+    return { kept: [...visible], folded: [] };
+  }
+  // Once something has to fold, the name is given room to stay on one line
+  // before another column is: a row of four columns beside a name wrapped
+  // onto three lines is no easier to read than the scroll it replaced.
+  const need = (c: ColumnSpec) =>
+    c === identity ? Math.max(floor(c), Math.min(c.width, NAME_ROOM)) : floor(c);
+  const primary = others.find((c) => c.primary === true);
+  const buttons = others.filter((c) => c.resizable === false && c !== primary);
+  const rest = others.filter((c) => c !== primary && !buttons.includes(c));
+  const kept = new Set<C>([identity, ...(primary !== undefined ? [primary] : [])]);
+  let used = need(identity) + (primary !== undefined ? need(primary) : 0);
+  for (const column of [...buttons, ...rest]) {
+    if (used + need(column) > available) break;
+    kept.add(column);
+    used += need(column);
+  }
+  return {
+    kept: visible.filter((c) => kept.has(c)),
+    folded: visible.filter((c) => !kept.has(c)),
+  };
 }
 
 /** Hidden columns a person could turn back on. */

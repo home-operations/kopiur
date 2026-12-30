@@ -30,11 +30,11 @@ use std::time::Duration;
 use kopiur_ops::OpsCtx;
 use kopiur_ops::doctor::{
     CheckResult, Denial, DoctorCheck, DoctorParams, DoctorReport, FindingKind, FindingSeverity,
-    ObjectFinding, Outcome, Severity, doctor_scope, run_all,
+    ObjectFinding, OtherObjectFinding, Outcome, Severity, doctor_scope, run_all,
 };
 use kopiur_ui_model::views::{
-    DoctorCheckView, DoctorDenialView, DoctorObjectView, DoctorOutcomeView, DoctorReportView,
-    DoctorScopeView, ObjectKind,
+    DoctorCheckView, DoctorDenialView, DoctorObjectView, DoctorOtherObjectView, DoctorOutcomeView,
+    DoctorReportView, DoctorScopeView, ObjectKind,
 };
 
 use crate::AppState;
@@ -299,6 +299,7 @@ pub fn view_check(result: &CheckResult) -> DoctorCheckView {
         why,
         fix,
         objects: result.objects.iter().map(view_object).collect(),
+        other_objects: result.other_objects.iter().map(view_other_object).collect(),
         denied: result.denied.iter().map(view_denial).collect(),
         note: result.note.clone(),
     }
@@ -318,17 +319,38 @@ pub fn view_object(finding: &ObjectFinding) -> DoctorObjectView {
         FindingKind::SnapshotReplication => ObjectKind::SnapshotReplication,
         FindingKind::Maintenance => ObjectKind::Maintenance,
     };
-    let failing = match finding.severity {
-        FindingSeverity::Fail => true,
-        FindingSeverity::Warn => false,
-    };
     DoctorObjectView {
         kind,
         namespace: finding.namespace.clone(),
         name: finding.name.clone(),
-        failing,
+        failing: failing(finding.severity),
         message: finding.message.clone(),
         fix: finding.fix.clone(),
+        at: finding.at.map(|t| t.to_rfc3339()),
+    }
+}
+
+/// **Pure.** Whether a finding is part of why its check failed. Exhaustive.
+fn failing(severity: FindingSeverity) -> bool {
+    match severity {
+        FindingSeverity::Fail => true,
+        FindingSeverity::Warn => false,
+    }
+}
+
+/// **Pure.** A finding on a kind this build does not know, onto the wire.
+///
+/// Its message is the same text an [`ObjectFinding`]'s is — for the only check
+/// that produces one today, an Event's note, already through
+/// [`DoctorParams::event_text`] (`redact_text`) when it was collected — so it
+/// is masked exactly as the findings beside it are.
+pub fn view_other_object(finding: &OtherObjectFinding) -> DoctorOtherObjectView {
+    DoctorOtherObjectView {
+        kind: finding.kind.clone(),
+        namespace: finding.namespace.clone(),
+        name: finding.name.clone(),
+        failing: failing(finding.severity),
+        message: finding.message.clone(),
         at: finding.at.map(|t| t.to_rfc3339()),
     }
 }

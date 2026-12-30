@@ -79,13 +79,13 @@ describe("a refresh that is refused takes everything drawn from that read with i
     const list = refusedAfterFirst("/api/v1/repositories", repositories);
     mockApi({ "/api/v1/repositories": list.route });
     const { client } = mountApp("/repositories");
-    await screen.findByRole("region", { name: "Repositories by health" });
+    await screen.findByRole("navigation", { name: "Repositories by health" });
     list.refuse();
     await act(() => client.refetchQueries({ queryKey: ["repositories"] }));
     await waitFor(() => {
       expect(document.querySelector('[data-state="not-permitted"]')).not.toBeNull();
     });
-    expect(screen.queryByRole("region", { name: "Repositories by health" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Repositories by health" })).toBeNull();
   });
 
   it("doctor: the summary over the report", async () => {

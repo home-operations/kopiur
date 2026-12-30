@@ -221,7 +221,7 @@ describe("the ledgers' last run", () => {
     expect(nth(rows, 1)).toHaveTextContent("no completed run yet");
   });
 
-  it("puts a schedule's last run under its state pill, without lighting a failure twice", async () => {
+  it("puts a schedule's failed last run under its state pill, without lighting it twice", async () => {
     renderWithRouter(
       <ScheduleTable
         schedules={[
@@ -244,8 +244,11 @@ describe("the ledgers' last run", () => {
     expect(broken).toHaveTextContent("2 failed runs");
     expect(broken).toHaveTextContent("Snapshot nightly-3 failed");
     expect(broken).toHaveTextContent("Ready gated on backup health");
-    expect(named("fine")).toHaveTextContent("last run succeeded");
+    // A run that succeeded is what "Active" already means, and a schedule
+    // that has never fired says so under Last fire: neither is said again.
+    expect(named("fine")).not.toHaveTextContent("last run succeeded");
     expect(named("fine")?.querySelectorAll(".health")).toHaveLength(1);
-    expect(named("fresh")).toHaveTextContent("no completed run yet");
+    expect(named("fresh")).not.toHaveTextContent("no completed run yet");
+    expect(named("fresh")).toHaveTextContent("never fired");
   });
 });

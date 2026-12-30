@@ -9,11 +9,13 @@ import { ObjectCell } from "./ObjectCell";
 import { HealthBadge } from "./HealthBadge";
 import {
   type ReplicationRow,
+  lastRunBrief,
   lastRunSummary,
   replicationHealth,
   replicationStateLabel,
 } from "./replication";
 import { NotReported } from "./NotReported";
+import { WireRef } from "./ObjectRef";
 import { RelativeTime } from "./RelativeTime";
 import { KIND_META } from "./kind";
 import { useCapabilityReason } from "./useCapabilityReason";
@@ -29,17 +31,18 @@ import { healthLamp, healthRank } from "./health";
  * succeeded reads "never" rather than an empty cell, because that is the most
  * alarming fact the table can carry and a dash would bury it.
  *
- * "Next run" is honest about a gap in the operator rather than papering over
- * it. `RepositoryReplication.status.nextScheduledAt` is declared and written
- * by nothing (the wiring ratchet's never-written set), and
- * `SnapshotReplication` has no such field on the CRD at all — so both render
- * "not reported", each with its own reason. The cron expression beside it is
- * what actually says when the next run is due.
+ * There is no "next run": `RepositoryReplication.status.nextScheduledAt` is
+ * declared and written by nothing (the wiring ratchet's never-written set),
+ * and `SnapshotReplication` has no such field on the CRD at all. The cron
+ * expression is what says when the next run is due, and the drawer says the
+ * rest.
  */
 export interface ReplicationTableProps {
   rows: readonly ReplicationRow[];
   /** The clock lag is measured against. */
   now?: Date | undefined;
+  /** Where the Columns menu is drawn instead of above the table (`ColumnLedger`). */
+  toolsSlot?: HTMLElement | null | undefined;
 }
 
 /** A merged row as its own replication kind. */
@@ -47,7 +50,7 @@ function replicationKind(row: ReplicationRow): "repositoryReplication" | "snapsh
   return row.kind === "RepositoryReplication" ? "repositoryReplication" : "snapshotReplication";
 }
 
-export function ReplicationTable({ rows, now = new Date() }: ReplicationTableProps) {
+export function ReplicationTable({ rows, now = new Date(), toolsSlot }: ReplicationTableProps) {
   // One axis for every row's lag bar, scaled to the stalest copy.
   const lag = lagSeries(rows, now);
   return (
@@ -62,6 +65,7 @@ export function ReplicationTable({ rows, now = new Date() }: ReplicationTablePro
       rowProps={(row) => ({ "data-kind": KIND_META[replicationKind(row)].slug })}
       cell={(row, id) => replicationCell(row, id, now, lag.max)}
       sortValue={replicationSortValue}
+      toolsSlot={toolsSlot}
     />
   );
 }
@@ -110,42 +114,22 @@ function replicationCell(
       );
     case "copies":
       return (
-        <div className="replication-table__route">
-          <span className="replication-table__hops">
-            <span className="mono">{row.source}</span>
-            <span className="table__arrow" aria-hidden="true">
-              →
-            </span>
-            <span className="mono">
-              {row.destination}
-              <span className="visually-hidden"> (destination)</span>
-            </span>
+        // What is copied is the row's kind, said in its name cell: a
+        // RepositoryReplication syncs blobs, a SnapshotReplication snapshots.
+        <span className="replication-table__hops">
+          <WireRef value={row.source} contextNamespace={row.namespace} />
+          <span className="table__arrow" aria-hidden="true">
+            →
           </span>
-          <span className="table__note">
-            {row.destinationIsRepository
-              ? "snapshots copied into another repository"
-              : "blobs synced to a bare backend"}
-          </span>
-        </div>
+          <span className="visually-hidden">into</span>
+          <WireRef value={row.destination} contextNamespace={row.namespace} />
+        </span>
       );
     case "schedule":
-      // The next run rides here rather than in a column of its own: it is
-      // "not reported" on every row of both kinds, so a column would spend a
-      // full width saying nothing, and the cron beside it is what actually
-      // answers the question.
-      return (
-        <div className="replication-table__schedule">
-          <span className="mono">{row.cron}</span>
-          <span className="table__note">
-            next run{" "}
-            {row.destinationIsRepository ? (
-              <NotReported reason="SnapshotReplication reports no next-run time; see the cron." />
-            ) : (
-              <NotReported field="repositoryReplicationNextRun" />
-            )}
-          </span>
-        </div>
-      );
+      // The cron is what says when the next copy is due: neither kind
+      // publishes a next-run time, so the table does not spend a line of every
+      // row saying so.
+      return <span className="mono replication-table__cron">{row.cron}</span>;
     case "lastReplicated":
       return <Lag at={row.lastReplicated} now={now} max={lagMax} />;
     case "lastRun":
@@ -195,7 +179,8 @@ function LastRun({ row }: { row: ReplicationRow }) {
     // there is nothing this cell could truthfully summarise.
     return <NotReported field="repositoryReplicationBytes" />;
   }
-  return <span>{summary}</span>;
+  // The counts that are news; every counter is in the title and the drawer.
+  return <span title={summary}>{lastRunBrief(row) ?? summary}</span>;
 }
 
 /**

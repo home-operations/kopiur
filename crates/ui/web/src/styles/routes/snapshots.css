@@ -376,6 +376,13 @@
   gap: var(--space-2) var(--space-4);
 }
 
+/* In the toolbar the form's fields are the toolbar's own items, so they wrap
+   with it and the Columns menu ends the last row rather than taking a row of
+   its own under a wrapped form. */
+.toolbar > .snapshot-filters {
+  display: contents;
+}
+
 .snapshot-filters .controls__field {
   display: flex;
   align-items: center;

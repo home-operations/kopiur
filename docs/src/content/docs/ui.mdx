@@ -307,6 +307,50 @@ still works.
 
 :::
 
+## Using the list pages
+
+Repositories, Policies, Schedules, Snapshots, Restores, Maintenance,
+Replications and the gate registry all work the same way.
+
+- **Filter by name.** Type in the field above the table. It matches the name
+  and the namespace, ignores case, and matches the text exactly as typed, so
+  `*` is not a wildcard. The filter is part of the address, so you can share
+  the link. When it hides rows, the page says how many are left, for example
+  `3 of 8`. When nothing matches, **Clear filters** brings every row back. On
+  Snapshots the search runs on the server, a moment after you stop typing, and
+  it matches the snapshot's name only.
+- **Choose your columns.** The **Columns** button, at the end of the same row,
+  hides, shows and reorders columns. Your choices are remembered in your
+  browser. Some columns start hidden because they say the same thing on every
+  row: **Phase** and **Last observed** on Repositories, and the next-run and
+  failure-count columns on Maintenance.
+- **Narrow windows and phones.** A table never scrolls sideways. When the
+  window is too narrow for every column, the columns that fit stay as columns
+  and the rest move to a line under each row, each with its label. On a phone
+  that leaves the name and the state at the top of each row.
+- **Open a row** by clicking anywhere on it. Its details open in a panel at
+  the side.
+
+A few things the tables say in one word, with the rest in the tooltip and in
+the side panel:
+
+- On Maintenance, **managed** means the operator created this object from the
+  repository's `spec.maintenance`, so an edit made here is undone. To change
+  it, edit the repository. **user-authored** means someone wrote it by hand and
+  the operator leaves it alone.
+- On Maintenance, **no verdict yet** in the Last run column means a run has
+  started but its result is not recorded. The run time is written when a run
+  starts. The result is written when it finishes. It also stays this way while
+  runs are giving way to another owner of the repository's maintenance.
+- On Schedules, **selector** under a label such as `tier=gold` means the
+  schedule runs every policy carrying that label, not one named policy.
+- On Repositories, **Admits** says which namespaces may use a
+  `ClusterRepository`. A dash means the question does not apply: a `Repository`
+  is used from its own namespace.
+
+On Restores, the **Restore** button creates a restore. It is offered when the
+page shows all namespaces too.
+
 ## What the overview counts as healthy
 
 The overview counts the objects of each kind by state. Most states come straight
@@ -333,6 +377,10 @@ On the topology page, a repository marked `(missing)` does not exist: whatever
 refers to it cannot work. One marked `(not visible)` is only outside the view,
 because it is in a namespace the switcher left out or is a kind you may not list.
 It may be perfectly fine.
+
+The topology board shows every name in full. When the board is wider than the
+window, a note under it says so and an arrow marks the side with more to see.
+Scroll it sideways, drag it with the mouse, or click it and use the arrow keys.
 
 ## Reading one object
 
@@ -438,12 +486,19 @@ of them need access the console roles do not grant, so a console user sees them
 differently from an administrator at the command line. That is expected, and it
 says nothing about the cluster.
 
+The page lists the checks that need attention first, each with what it found
+and how to fix it. The checks that passed follow as a short list, one line each.
+When a check is about particular objects, each object is listed with its own
+message and fix, and a link that opens it. An object of a kind this version of
+the console does not know, which a newer operator can have, is listed by name
+without a link.
+
 | Check                 | What a console user sees                                                              | Why                                                                            |
 | --------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | `webhook-admits`      | **Not permitted**: `you may not create snapshotpolicies in namespace <operator ns>`   | The probe is a dry-run create of a `SnapshotPolicy`. No console role has that. |
 | `credentials-present` | A pass with a note, or **Not permitted**: `you may not get secrets in namespace <ns>` | No console role can read Secrets.                                              |
 
-A **Not permitted** row shows the request that was refused and the grant that
+A **Not permitted** check shows the request that was refused and the grant that
 would let the check run. It is counted apart from warnings in the summary, and
 it never turns the page red.
 

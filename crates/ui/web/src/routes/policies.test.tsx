@@ -65,7 +65,8 @@ describe("Policies", () => {
       nth(body, 0).querySelector('a.ref[data-kind="cluster-repository"]')?.getAttribute("href"),
     ).toMatch(/inspect=cluster-repository%2Fshared$/);
     expect(nth(body, 0)).toHaveAttribute("data-kind", "snapshot-policy");
-    expect(nth(body, 0)).toHaveTextContent("fans out");
+    // Two references are the fan-out; no sentence under them says so again.
+    expect(nth(body, 0)).not.toHaveTextContent("fans out");
     expect(nth(body, 0)).toHaveTextContent("42");
     expect(nth(body, 1)).toHaveTextContent("hourly");
   });
@@ -185,7 +186,9 @@ describe("Policies", () => {
     mountApp("/policies?namespace=prod");
     const region = await screen.findByRole("region", { name: "Policies" });
     const title = await within(region).findByText("No policies in prod");
-    expect(title.closest('[role="status"]')).toHaveTextContent("names the sources to back up");
+    expect(title.closest('[role="status"]')).toHaveTextContent(
+      "says what to back up, which repository to write it into and how long to keep it",
+    );
   });
 
   it("renders the not-permitted state for a 403 and offers no retry", async () => {

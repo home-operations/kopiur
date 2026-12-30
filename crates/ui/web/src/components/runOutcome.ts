@@ -76,6 +76,21 @@ export function runFailedAt(row: RunFailedRow): string | null | undefined {
 /** The worded absence: no run has completed, so there is no verdict to show. */
 export const NO_COMPLETED_RUN = "no completed run yet";
 
+/**
+ * A run has a time and no verdict. Both are true, and they are different
+ * instants: the mover stamps `status.<track>.lastRunAt` when a run **starts**,
+ * and the operator folds its outcome into `LastRunSucceeded` only once the
+ * run's Job has finished (`crates/controller/src/maintenance/settle.rs`). The
+ * condition is also `Unknown` while runs yield kopia's maintenance lease to
+ * another owner, and for a verdict this operator build cannot read. In every
+ * case a run happened, so "no completed run" beside its time would be wrong.
+ */
+export const NO_VERDICT_YET = "no verdict yet";
+
+/** {@link NO_VERDICT_YET}, said in full. */
+export const NO_VERDICT_YET_WHY =
+  "A run has started, and its outcome is not recorded: the run time is written when a run starts, the verdict when it finishes. It also stays unrecorded while runs yield the maintenance lease to another owner.";
+
 /** What a failed run says when the operator recorded no message with it. */
 export const NO_FAILURE_MESSAGE = "The last run failed; the operator did not say why.";
 

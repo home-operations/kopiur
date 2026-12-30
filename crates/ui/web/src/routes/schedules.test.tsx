@@ -83,7 +83,11 @@ describe("Schedules", () => {
     expect(policy).toHaveAttribute("data-kind", "snapshot-policy");
     expect(nth(body, 0)).toHaveAttribute("data-kind", "snapshot-schedule");
     expect(nth(body, 1)).toHaveTextContent("tier=gold");
-    expect(nth(body, 1)).toHaveTextContent("by selector");
+    // A word, not a sentence under every selector; the sentence is its title.
+    expect(within(nth(body, 1)).getByText("selector")).toHaveAttribute(
+      "title",
+      expect.stringContaining("membership follows the policies' labels"),
+    );
   });
 
   it("says a schedule has never fired, and lamps a failure run under its own count", async () => {
@@ -265,11 +269,19 @@ describe("Schedules", () => {
     expect(screen.getByRole("button", { name: "Suspend gold-cron" })).toBeInTheDocument();
   });
 
-  it("names the field a schedule really suspends at", async () => {
+  it("names the field a schedule really suspends at, in the confirmation and not under the table", async () => {
     mockApi({ "/api/v1/schedules": jsonResponse(rows) });
     mountApp("/schedules");
-    // The page says it in prose, and the confirmation says it again for the
+    await table();
+    // No paragraph above or below the table: the confirmation says it for the
     // row being changed — spec.schedule.suspend, not spec.suspend.
+    expect(screen.queryByText(/spec\.schedule\.suspend/)).toBeNull();
+    expect(document.querySelector(".page__prose")).toBeNull();
+    const buttons = await screen.findAllByRole("button", { name: /^Suspend/ });
+    await waitFor(() => {
+      expect(nth(buttons, 0)).not.toHaveAttribute("aria-disabled");
+    });
+    await userEvent.click(nth(buttons, 0));
     expect(await screen.findByText(/spec\.schedule\.suspend/)).toBeInTheDocument();
   });
 
@@ -278,7 +290,9 @@ describe("Schedules", () => {
     mountApp("/schedules?namespace=prod");
     const region = await screen.findByRole("region", { name: "Schedules" });
     const title = await within(region).findByText("No schedules in prod");
-    expect(title.closest('[role="status"]')).toHaveTextContent("fires a SnapshotPolicy on a cron");
+    expect(title.closest('[role="status"]')).toHaveTextContent(
+      "runs a SnapshotPolicy on a cron, in a timezone",
+    );
   });
 
   it("renders the not-permitted state for a 403 and offers no retry", async () => {

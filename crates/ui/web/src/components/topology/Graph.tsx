@@ -1,10 +1,15 @@
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useId } from "react";
 
 import { HEALTH_ORDER } from "../health";
 import { NodeCard } from "./NodeCard";
 import type { LaidOut } from "./elk";
-import { edgeLabelPoint, polylinePath } from "./geometry";
+import { edgeLabel, polylinePath } from "./geometry";
 import type { TopologyModel } from "./model";
+import { useBoardScroll } from "./useBoardScroll";
+
+/** One character of an edge's label: the mono face at `--text-xs`, rounded up. */
+const LABEL_CHAR = 7.4;
 
 /**
  * The board: plates where the layout put them, lines between them.
@@ -36,106 +41,142 @@ export function Graph({ model, layout }: GraphProps) {
   // Marker ids are document-global; scope them to this instance so two boards
   // on one page cannot steal each other's arrowheads.
   const markers = useId().replaceAll(":", "");
+  const { setBoard, overflow, panning, handlers } = useBoardScroll(layout.width);
+  const more = overflow !== "none";
+  const lines = Array.from(layout.edges.values());
 
   return (
-    <div className="topo-board">
-      <div
-        className="topo-board__canvas"
-        style={{ width: `${layout.width}px`, height: `${layout.height}px` }}
-      >
-        <svg
-          className="topo-board__edges"
-          width={layout.width}
-          height={layout.height}
-          aria-hidden="true"
-          focusable="false"
+    <div className="topo-frame">
+      <div className="topo-frame__window" data-overflow={overflow}>
+        {/* What a clipped box cannot say for itself: there is more this way. */}
+        <span className="topo-frame__more" data-side="before" aria-hidden="true">
+          <ChevronLeft size={16} strokeWidth={2} />
+        </span>
+        <span className="topo-frame__more" data-side="after" aria-hidden="true">
+          <ChevronRight size={16} strokeWidth={2} />
+        </span>
+        <div
+          ref={setBoard}
+          className="topo-board"
+          data-panning={panning ? "true" : undefined}
+          // Focusable only while there is somewhere to scroll to, so the arrow
+          // keys can move it; otherwise it is not a stop on the way to a plate.
+          {...(more
+            ? { tabIndex: 0, role: "group", "aria-label": "Topology board, scrolls sideways" }
+            : {})}
+          {...handlers}
         >
-          <defs>
-            {HEALTH_ORDER.map((key) => (
-              <marker
-                id={`${markers}-arrow-${key}`}
-                key={`arrow-${key}`}
-                viewBox="0 0 10 10"
-                refX="9"
-                refY="5"
-                markerWidth="6"
-                markerHeight="6"
-                orient="auto-start-reverse"
-                style={{ fill: `var(--health-${key}-fg)` }}
-              >
-                <path d="M0,0 L10,5 L0,10 z" />
-              </marker>
-            ))}
-            {HEALTH_ORDER.map((key) => (
-              <marker
-                id={`${markers}-square-${key}`}
-                key={`square-${key}`}
-                viewBox="0 0 10 10"
-                refX="8"
-                refY="5"
-                markerWidth="5"
-                markerHeight="5"
-                orient="auto"
-                style={{ fill: `var(--health-${key}-fg)` }}
-              >
-                <rect x="1" y="1" width="8" height="8" />
-              </marker>
-            ))}
-          </defs>
-          {model.edges.map((edge) => {
-            const path = layout.edges.get(edge.id);
-            if (path === undefined) {
-              return null;
-            }
-            const marker =
-              edge.style.marker === "none"
-                ? undefined
-                : `url(#${markers}-${edge.style.marker}-${edge.lamp.key})`;
-            const at = edgeLabelPoint(path.points, layout.nodes.values());
-            const words = [
-              edge.edge.label ?? undefined,
-              edge.lamp.key === "healthy" ? undefined : edge.lamp.word,
-            ].filter((word): word is string => word !== undefined && word.length > 0);
-            return (
-              <g key={edge.id} data-edge-id={edge.id} data-edge={edge.style.key}>
-                <path
-                  className="topo-edge"
-                  d={polylinePath(path.points)}
-                  data-health={edge.lamp.key}
-                  fill="none"
-                  strokeWidth={edge.style.width}
-                  strokeDasharray={edge.style.dash}
-                  markerEnd={marker}
-                  style={{ stroke: `var(--health-${edge.lamp.key}-fg)` }}
-                />
-                {at !== null && words.length > 0 ? (
-                  <text className="topo-edge__label" x={at.x} y={at.y - 6} textAnchor="middle">
-                    {words.join(" · ")}
-                  </text>
-                ) : null}
-              </g>
-            );
-          })}
-        </svg>
+          <div
+            className="topo-board__canvas"
+            style={{ width: `${layout.width}px`, height: `${layout.height}px` }}
+          >
+            <svg
+              className="topo-board__edges"
+              width={layout.width}
+              height={layout.height}
+              aria-hidden="true"
+              focusable="false"
+            >
+              <defs>
+                {HEALTH_ORDER.map((key) => (
+                  <marker
+                    id={`${markers}-arrow-${key}`}
+                    key={`arrow-${key}`}
+                    viewBox="0 0 10 10"
+                    refX="9"
+                    refY="5"
+                    markerWidth="6"
+                    markerHeight="6"
+                    orient="auto-start-reverse"
+                    style={{ fill: `var(--health-${key}-fg)` }}
+                  >
+                    <path d="M0,0 L10,5 L0,10 z" />
+                  </marker>
+                ))}
+                {HEALTH_ORDER.map((key) => (
+                  <marker
+                    id={`${markers}-square-${key}`}
+                    key={`square-${key}`}
+                    viewBox="0 0 10 10"
+                    refX="8"
+                    refY="5"
+                    markerWidth="5"
+                    markerHeight="5"
+                    orient="auto"
+                    style={{ fill: `var(--health-${key}-fg)` }}
+                  >
+                    <rect x="1" y="1" width="8" height="8" />
+                  </marker>
+                ))}
+              </defs>
+              {model.edges.map((edge) => {
+                const path = layout.edges.get(edge.id);
+                if (path === undefined) {
+                  return null;
+                }
+                const marker =
+                  edge.style.marker === "none"
+                    ? undefined
+                    : `url(#${markers}-${edge.style.marker}-${edge.lamp.key})`;
+                // The state's word is always drawn on an edge that is not
+                // healthy; its label gives way first (`edgeLabel`).
+                const at = edgeLabel(
+                  {
+                    label: edge.edge.label,
+                    status: edge.lamp.key === "healthy" ? undefined : edge.lamp.word,
+                  },
+                  path.points,
+                  layout.nodes.values(),
+                  lines,
+                  (text) => text.length * LABEL_CHAR,
+                );
+                return (
+                  <g key={edge.id} data-edge-id={edge.id} data-edge={edge.style.key}>
+                    <path
+                      className="topo-edge"
+                      d={polylinePath(path.points)}
+                      data-health={edge.lamp.key}
+                      fill="none"
+                      strokeWidth={edge.style.width}
+                      strokeDasharray={edge.style.dash}
+                      markerEnd={marker}
+                      style={{ stroke: `var(--health-${edge.lamp.key}-fg)` }}
+                    />
+                    {at !== null ? (
+                      <text className="topo-edge__label" x={at.x} y={at.y} textAnchor={at.anchor}>
+                        {at.text}
+                      </text>
+                    ) : null}
+                  </g>
+                );
+              })}
+            </svg>
 
-        <ul className="topo-board__nodes">
-          {model.nodes.map((node) => {
-            const box = layout.nodes.get(node.id);
-            if (box === undefined) {
-              return null;
-            }
-            return (
-              <li
-                className="topo-board__node"
-                key={node.id}
-                style={{ left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px` }}
-              >
-                <NodeCard node={node} />
-              </li>
-            );
-          })}
-        </ul>
+            <ul className="topo-board__nodes">
+              {model.nodes.map((node) => {
+                const box = layout.nodes.get(node.id);
+                if (box === undefined) {
+                  return null;
+                }
+                return (
+                  <li
+                    className="topo-board__node"
+                    key={node.id}
+                    style={{ left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px` }}
+                  >
+                    <NodeCard node={node} />
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </div>
       </div>
+      {more ? (
+        <p className="topo-frame__hint">
+          The board is wider than this window. Scroll or drag it sideways to see the rest.
+        </p>
+      ) : null}
 
       <div className="visually-hidden">
         <h3>Every relationship on this board</h3>

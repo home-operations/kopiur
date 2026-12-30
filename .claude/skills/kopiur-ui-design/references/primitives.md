@@ -124,14 +124,25 @@ the table hangs 12px outside the column so a row's text starts on the page's
 left edge. Numbers are right-aligned tabular figures.
 
 **Identity cell** (`ObjectCell`): the name — mono, 13px, medium, the row's link —
-with its namespace after it in muted 12px, as one run of text (the namespace
-follows the name's last word, or moves whole to the next line); under them
-(`.table__meta`) the kind's word in a mixed table and whatever the table adds
-(a pin, an admits line). In a mixed table the kind's glyph leads the cell. The name **wraps** at
-`/` and `-`; it is never ellipsised, and it can be selected and copied.
+with its namespace after it in muted 12px, then (`.table__meta`) the kind's word
+in a mixed table and one short note the table adds ("pinned", "managed") — all
+one run of text, so each part follows the last on the same line or moves whole
+to the next. In a mixed table the kind's glyph leads the cell. The name
+**wraps** at `/` and `-`; it is never ellipsised, and it can be selected and
+copied.
 
 **Density.** A row is 7px + one line + 7px. Give the identity column the slack
-(declare it wide, the others near their floors) so most names fit one line.
+(declare it wide, the others near their floors) so most names fit one line. A
+cell says what differs between rows: no sentence repeated under every name (a
+word, with the sentence in its `title` and in the drawer), no value that is the
+same on every row (hide the column by default instead), and a count that is
+usually `0` rides beside the fact it qualifies only when it is not.
+
+**Absent in a cell.** `—` (`EMPTY_CELL`) is not-applicable and is always the
+muted dash (`ColumnLedger` draws it); a worded absence that is not a problem
+("never", "never fired", "no completed run yet") is `.absent`; a loud one is a
+lamp (`loudLamp`); _not reported_ is `NotReported`. Times are `RelativeTime`
+("22m ago") in every table.
 
 ### Whole-row link
 
@@ -173,25 +184,54 @@ table under `kopiur-ui.columns` (only what someone changed).
   and not resizable.
 - Layout is fixed (`.ledger--fixed`, widths in a `colgroup`). The last visible
   column takes the room left over. Columns nobody resized give up their slack
-  toward their `min` as the page narrows (`fitWidths`); past the floors the
-  table scrolls inside `.ledger-scroll`. `min` is what the column holds, not
-  just its header word. A header is cut only when someone narrows it, with the
-  full word in its title.
+  toward their `min` as the page narrows (`fitWidths`). `min` is what the column
+  holds, not just its header word. A header is cut only when someone narrows it,
+  with the full word in its title. Every table's default columns fit a desktop
+  card (`listColumns.test.ts`).
+- **A table never scrolls sideways.** Past the floors the columns that still
+  fit stay columns and the rest **fold** into a line of labelled values under
+  each row (`foldColumns`, `.ledger--folded`): the name always stays, then the
+  table's one `primary` column (the row's state), then a column of buttons, then
+  the others left to right. On a phone that is the name and the state; the
+  folded line wraps like text, a button column has no caption, and a `—` is
+  left out. The name is held at up to 280px before another column is kept.
+  Folded, each row is a `<tbody>` of two rows that carries the row link; the
+  folded cell names only the name's header (`headers`), and a sort on a column
+  that folded is said above the table with a Clear button.
 - **Resize** is a focusable `role="separator"` on the header's right edge: its
   hairline shows while the header row is pointed at and takes the accent when
   held or focused. Drag, or arrow keys ±16px; Home or a double click resets.
-- **The Columns menu** (`ColumnPicker`) is a quiet button: by default on a row
-  of its own above the table (`.ledger-tools`), or — when the page has a
-  toolbar — portalled into its end (`toolsSlot`, see Toolbar). Checkbox to hide,
+- **The Columns menu** (`ColumnPicker`) is a quiet button, portalled into the
+  end of the page's toolbar (`toolsSlot`, see Toolbar); only a table with no
+  page toolbar keeps it on a row of its own (`.ledger-tools`). Checkbox to hide,
   grip or arrows to reorder, Reset. Each change is announced.
 
 ### Toolbar
 
-`.toolbar`: one row above a table — the page's filters at the start,
-`.toolbar__end` for the table's Columns menu. Filters are `PickerField`s with
-their label **beside** the field ("Policy [any]"), applied to the URL as they
-change. The row stays mounted while the table under it loads, so an open list
-stays open.
+`.toolbar` (`ListToolbar`): one row above a table, in this order — the **name
+filter**, the page's other filters, how many rows are left, then (pushed to the
+end) the page's one action and the table's Columns menu. The row stays mounted
+while the table under it loads, so an open list stays open.
+
+- **Name filter** (`NameFilter`, `nameFilter.ts`): a search field whose value
+  is the page's `?q=`, matched literally and case-insensitively against name
+  and namespace (and `namespace/name`). A list read whole is filtered in the
+  browser as it is typed; Snapshots is paged, so its `q` goes to the server
+  once typing pauses, from the first page — applied to the URL as it is when
+  it fires, never as it was when typed, and dropped by Clear all or on leaving
+  the page. A change replaces the history entry.
+  The field has its own clear button and Escape empties it. Over a list with
+  nothing in scope it is not drawn.
+- **Count** (`.toolbar__count`, `role="status"`): "3 of 8" when the filters hid
+  rows, nothing when they did not.
+- **No match** (`NoMatches`): "No policies match", how many are in scope, and
+  **Clear filters** — never an empty table.
+- Other filters are `PickerField`s with their label **beside** the field
+  ("Policy [any]"), applied to the URL as they change. Repositories' health
+  chips (`StatusCards`) are a filter on the same row: a health with no
+  repositories draws no chip, except the one the list is filtered to.
+- The page's action (Restores' create) is an `ActionPanel` whose trigger sits
+  before Columns and whose inline form opens as a full row under the toolbar.
 
 ## Popover
 

@@ -164,12 +164,12 @@ describe("Snapshots — the table's clock", () => {
     mountApp("/snapshots?namespace=media");
     const started = () =>
       within(nth(bodyRows(screen.getByRole("table", { name: "Snapshots" })), 0)).getByText(
-        /^\d+s$/,
+        /^\d+s ago$/,
         { selector: "time" },
       );
     await list();
     expect(started()).toHaveTextContent("30s");
     await act(() => vi.advanceTimersByTimeAsync(12_000));
-    expect(started().textContent).toMatch(/^4[0-5]s$/);
+    expect(started().textContent).toMatch(/^4[0-5]s ago$/);
   });
 });

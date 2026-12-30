@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -309,15 +309,76 @@ describe("Topology", () => {
     });
   });
 
-  it("does not read the ticking 'drawn … ago' out every few seconds", async () => {
+  it("says nothing about when it was drawn: the board is the live graph, not a snapshot of one", async () => {
     mockApi({ "/api/v1/graph": jsonResponse(FIXTURE_GRAPH) });
     mountApp("/topology");
     await drawnBoard();
-    const drawn = screen.getByText(/drawn /);
-    // The verdict is a live region; the clock inside it is not part of what
-    // it announces, or a screen reader would be interrupted on every tick.
-    expect(drawn.closest("[aria-live]")).toHaveAttribute("aria-live", "off");
-    expect(screen.getByText(/drawn /).closest(".verdict")).toHaveAttribute("aria-live", "polite");
+    // "drawn now" ticked beside the counts on every poll and told nobody
+    // anything; the counts stay.
+    expect(screen.queryByText(/drawn /)).toBeNull();
+    expect(document.querySelector(".verdict__meta")).toHaveTextContent(/repositories ·/);
+  });
+
+  it("keeps the spoken list of every relationship under the board", async () => {
+    mockApi({ "/api/v1/graph": jsonResponse(FIXTURE_GRAPH) });
+    mountApp("/topology");
+    await drawnBoard();
+    const heading = screen.getByRole("heading", { name: "Every relationship on this board" });
+    const list = heading.parentElement?.querySelector("ul");
+    expect(list?.querySelectorAll("li")).toHaveLength(FIXTURE_GRAPH.edges.length);
+    // The picture is not read; the list is.
+    expect(document.querySelector(".topo-board__edges")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("says a failed edge's state in words on the board, never by its colour alone", async () => {
+    mockApi({ "/api/v1/graph": jsonResponse(FIXTURE_GRAPH) });
+    mountApp("/topology");
+    const region = await drawnBoard();
+    const unhealthy = Array.from(region.querySelectorAll<SVGGElement>("[data-edge-id]")).filter(
+      (g) => g.querySelector(".topo-edge")?.getAttribute("data-health") !== "healthy",
+    );
+    expect(unhealthy.length).toBeGreaterThan(0);
+    for (const edge of unhealthy) {
+      // The column layout leaves no clear run for a label; the word is there.
+      expect(edge.querySelector(".topo-edge__label")?.textContent ?? "").not.toBe("");
+    }
+  });
+
+  it("draws every plate's name in full and never ellipsises it", async () => {
+    mockApi({ "/api/v1/graph": jsonResponse(FIXTURE_GRAPH) });
+    mountApp("/topology");
+    await drawnBoard();
+    for (const node of FIXTURE_GRAPH.nodes) {
+      const plate = document.querySelector(`[data-node-id="${CSS.escape(node.id)}"]`);
+      expect(plate?.querySelector(".topo-node__name")?.textContent).toBe(node.label);
+    }
+  });
+
+  it("is an ordinary region while it fits, and a scrollable, focusable one with a hint when it does not", async () => {
+    mockApi({ "/api/v1/graph": jsonResponse(FIXTURE_GRAPH) });
+    mountApp("/topology");
+    await drawnBoard();
+    const board = document.querySelector<HTMLElement>(".topo-board");
+    if (board === null) throw new Error("no board");
+    // Nothing is laid out under test, so nothing overflows: no hint, no stop.
+    expect(board).not.toHaveAttribute("tabindex");
+    expect(screen.queryByText(/wider than this window/)).toBeNull();
+
+    // A board 600px wide over a canvas of 1400.
+    vi.spyOn(board, "clientWidth", "get").mockReturnValue(600);
+    vi.spyOn(board, "scrollWidth", "get").mockReturnValue(1400);
+    fireEvent.scroll(board);
+    expect(await screen.findByText(/wider than this window/)).toBeInTheDocument();
+    expect(board).toHaveAttribute("tabindex", "0");
+    expect(board).toHaveAccessibleName("Topology board, scrolls sideways");
+    expect(board.closest(".topo-frame__window")).toHaveAttribute("data-overflow", "after");
+
+    // Scrolled to the far end, the mark moves to the other edge.
+    board.scrollLeft = 800;
+    fireEvent.scroll(board);
+    await waitFor(() => {
+      expect(board.closest(".topo-frame__window")).toHaveAttribute("data-overflow", "before");
+    });
   });
 
   it("shows a skeleton while the graph is loading", async () => {

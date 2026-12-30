@@ -37,7 +37,7 @@ const registry: GateDescriptor[] = [
 ];
 
 describe("GateList", () => {
-  it("renders the registry errors first, one row per gate, with severity as a lettered lamp", async () => {
+  it("renders the registry errors first, one row per gate, with severity as an icon and a word", async () => {
     await render(<GateList gates={registry} />);
     const table = screen.getByRole("table", { name: "Structural gates" });
     const rows = bodyRows(table);
@@ -52,20 +52,26 @@ describe("GateList", () => {
 
     const mover = nth(rows, 1);
     const lamp = mover.querySelector(".health");
-    expect(lamp).toHaveAttribute("data-health", "failed");
+    // A severity is how hard a gate holds when raised, not something wrong
+    // now: it is never the tinted badge, or the registry reads as 30 alarms.
+    expect(lamp).not.toHaveAttribute("data-health");
+    expect(lamp).toHaveAttribute("data-severity", "failed");
     expect(lamp).toHaveTextContent("Error");
     expect(lamp?.querySelector("svg")).not.toBeNull();
     // Polarity travels with the gate: this one blocks on False.
     expect(mover).toHaveTextContent("False");
     expect(mover).toHaveTextContent("PrivilegedMoverNotPermitted");
-    // Both kinds it applies to, as separate label strips.
-    expect(within(mover).getByText("Snapshot")).toHaveClass("label-strip__kind");
-    expect(within(mover).getByText("Restore")).toHaveClass("label-strip__kind");
+    // Both kinds it applies to, each its own item.
+    expect(
+      within(within(mover).getByRole("list", { name: "Kinds" }))
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual(["Snapshot", "Restore"]);
 
     const held = nth(rows, 0);
     expect(held).toHaveTextContent("True");
     const writable = nth(rows, 2);
-    expect(writable.querySelector(".health")).toHaveAttribute("data-health", "degraded");
+    expect(writable.querySelector(".health")).toHaveAttribute("data-severity", "degraded");
     expect(writable.querySelector(".health")).toHaveTextContent("Warning");
   });
 
@@ -85,7 +91,7 @@ describe("GateList", () => {
       />,
     );
     const lamp = screen.getByRole("table").querySelector(".health");
-    expect(lamp).toHaveAttribute("data-health", "unknown");
+    expect(lamp).toHaveAttribute("data-severity", "unknown");
     expect(lamp).toHaveTextContent("critical");
     warn.mockRestore();
   });

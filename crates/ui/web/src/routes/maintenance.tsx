@@ -4,9 +4,13 @@ import { useState } from "react";
 
 import { useMaintenance } from "../api/hooks";
 import { EmptyState } from "../components/EmptyState";
+import { ListToolbar, NoMatches } from "../components/ListToolbar";
+import { filterByName } from "../components/nameFilter";
 import { MaintenanceTable } from "../components/MaintenanceTable";
 import { RunDialog } from "../components/actions/RunDialog";
 import { QueryState } from "../components/QueryState";
+import { visibleData } from "../components/readState";
+import { useClearFilters, useNameQuery } from "../components/useNameQuery";
 import { useCurrentNamespace } from "../util/namespace";
 import { useNow } from "../util/useNow";
 
@@ -44,16 +48,25 @@ function Maintenance() {
   const now = useNow();
   const maintenance = useMaintenance(namespace);
   const [open, setOpen] = useState<OpenRow>(null);
+  const [query, setQuery] = useNameQuery();
+  const clear = useClearFilters(["q"]);
+  const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null);
   const scope = namespace ?? "all namespaces";
+  // Nothing once the read is refused (`readState.ts`).
+  const all = visibleData(maintenance) ?? [];
+  const rows = filterByName(all, query);
   const search = namespace !== undefined ? { namespace } : {};
 
   return (
     <div className="page">
-      <p className="page__prose">
-        Maintenance keeps a kopia repository from growing without bound. <strong>Quick</strong>{" "}
-        compacts indexes and is cheap; <strong>full</strong> also reclaims unused space and is slow.
-        A repository&apos;s <span className="mono">spec.maintenance</span> creates one by default.
-      </p>
+      <ListToolbar
+        what="maintenance"
+        query={query}
+        onQuery={setQuery}
+        shown={rows.length}
+        total={all.length}
+        toolsRef={setToolsSlot}
+      />
 
       <section className="page__section" aria-label="Maintenance">
         <QueryState
@@ -71,41 +84,47 @@ function Maintenance() {
                 </Link>
               }
             >
-              A repository with no Maintenance grows without bound. Each repository gets one by
-              default, so an empty page usually means there are no repositories here, or one has
-              disabled spec.maintenance.
+              Maintenance keeps a kopia repository from growing without bound: quick runs compact
+              indexes and are cheap, full runs also reclaim unused space and are slow. Each
+              repository gets one by default, so an empty page usually means there are no
+              repositories here, or one has disabled <span className="mono">spec.maintenance</span>.
             </EmptyState>
           }
         >
-          {(data) => (
-            <MaintenanceTable
-              now={now}
-              rows={data}
-              renderAction={(row) => {
-                const id = `${row.namespace}/${row.name}`;
-                return (
-                  <RunDialog
-                    target={{
-                      kind: "maintenance",
-                      namespace: row.namespace,
-                      name: row.name,
-                      repository: row.repository,
-                    }}
-                    labelSuffix={row.repository}
-                    shortLabel="Run"
-                    inLedger
-                    align="end"
-                    strategy="fixed"
-                    open={open === id}
-                    onOpenChange={(next) => {
-                      // A close from one row must not undo another row opening.
-                      setOpen((current) => (next ? id : current === id ? null : current));
-                    }}
-                  />
-                );
-              }}
-            />
-          )}
+          {() =>
+            rows.length === 0 ? (
+              <NoMatches what="maintenance" total={all.length} onClear={clear} />
+            ) : (
+              <MaintenanceTable
+                now={now}
+                rows={rows}
+                toolsSlot={toolsSlot}
+                renderAction={(row) => {
+                  const id = `${row.namespace}/${row.name}`;
+                  return (
+                    <RunDialog
+                      target={{
+                        kind: "maintenance",
+                        namespace: row.namespace,
+                        name: row.name,
+                        repository: row.repository,
+                      }}
+                      labelSuffix={row.repository}
+                      shortLabel="Run"
+                      inLedger
+                      align="end"
+                      strategy="fixed"
+                      open={open === id}
+                      onOpenChange={(next) => {
+                        // A close from one row must not undo another row opening.
+                        setOpen((current) => (next ? id : current === id ? null : current));
+                      }}
+                    />
+                  );
+                }}
+              />
+            )
+          }
         </QueryState>
       </section>
     </div>

@@ -15,6 +15,7 @@ import {
 import { ObjectRef } from "./ObjectRef";
 import { RelativeTime } from "./RelativeTime";
 import { LastRunCell } from "./LastRun";
+import { lastRun, readinessGated } from "./runOutcome";
 import { Message } from "./Message";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
 import { SCHEDULE_COLUMNS, SCHEDULE_COLUMNS_WITH_ACTION, type ScheduleColumn } from "./listColumns";
@@ -37,9 +38,16 @@ export interface ScheduleTableProps {
   /** The suspend/resume control for one row, built by the route. */
   renderAction?: ((schedule: ScheduleRow) => ReactNode) | undefined;
   now?: Date | undefined;
+  /** Where the Columns menu is drawn instead of above the table (`ColumnLedger`). */
+  toolsSlot?: HTMLElement | null | undefined;
 }
 
-export function ScheduleTable({ schedules, renderAction, now = new Date() }: ScheduleTableProps) {
+export function ScheduleTable({
+  schedules,
+  renderAction,
+  now = new Date(),
+  toolsSlot,
+}: ScheduleTableProps) {
   return (
     <ColumnLedger
       id="schedules"
@@ -52,6 +60,7 @@ export function ScheduleTable({ schedules, renderAction, now = new Date() }: Sch
       rowProps={() => ({ "data-kind": "snapshot-schedule" })}
       cell={(schedule, id) => scheduleCell(schedule, id, now, renderAction)}
       sortValue={scheduleSortValue}
+      toolsSlot={toolsSlot}
     />
   );
 }
@@ -125,8 +134,9 @@ function scheduleCell(
 }
 
 /**
- * The state pill, and under it what the newest completed run did: the failure
- * in the operator's words, and whether `Ready` waits on it. A failure streak
+ * The state pill, and under it — only when there is something to say — what
+ * the newest completed run did: the failure in the operator's words, and
+ * whether `Ready` waits on it. A failure streak
  * is already the pill ("N failed runs"), so the verdict is not lit twice.
  */
 function State({ schedule }: { schedule: ScheduleRow }) {
@@ -139,7 +149,12 @@ function State({ schedule }: { schedule: ScheduleRow }) {
           <Message text={state.gate.message} />
         </span>
       ) : null}
-      <LastRunCell row={schedule} verdict="note" failureShown={state.kind === "failing"} />
+      {/* Only what the row does not already say: a schedule that fired and
+          succeeded is "Active", and one that never fired says so under Last
+          fire. A failure's message and a readiness gate are the news. */}
+      {lastRun(schedule) === "failed" || readinessGated(schedule.readinessMode) ? (
+        <LastRunCell row={schedule} verdict="note" failureShown={state.kind === "failing"} />
+      ) : null}
     </div>
   );
 }
@@ -163,8 +178,11 @@ function Fires({ schedule }: { schedule: ScheduleRow }) {
     return (
       <div className="schedule-table__fires">
         <span className="mono">{fires}</span>
-        <span className="table__note">
-          by selector — membership follows the policies&apos; labels
+        <span
+          className="table__note"
+          title="Every policy carrying these labels is fired; membership follows the policies' labels."
+        >
+          selector
         </span>
       </div>
     );
@@ -190,11 +208,5 @@ function Fires({ schedule }: { schedule: ScheduleRow }) {
  * for.
  */
 function Fire({ at, now, never }: { at: string | null | undefined; now: Date; never: string }) {
-  return (
-    <RelativeTime
-      at={at}
-      now={now}
-      absent={<span className="schedule-table__absent">{never}</span>}
-    />
-  );
+  return <RelativeTime at={at} now={now} absent={<span className="absent">{never}</span>} />;
 }

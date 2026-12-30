@@ -97,15 +97,17 @@
   overflow-wrap: anywhere;
 }
 
-/* The line under the name: the kind's word in a table of mixed kinds, then
-   whatever the table adds. */
+/* What follows the name and its namespace: the kind's word in a table of
+   mixed kinds, then whatever the table adds (a pin, "managed"). Part of the
+   same run of text, so a row stays one line while there is room and the notes
+   move whole to the next line when there is not. */
 .table__meta {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0 var(--space-2);
-  flex-basis: 100%;
   min-width: 0;
+  vertical-align: baseline;
 }
 
 .table__arrow {
@@ -219,4 +221,71 @@
   width: 2px;
   height: 100%;
   background: var(--accent);
+}
+
+/* ---- the folded table: a card too narrow for every column ------------------
+   The columns that fit stay columns; the rest are a line of labelled values
+   under each row, wrapping like text (`foldColumns`). Nothing is cut and
+   nothing is off to the side: the table never scrolls sideways. Each row is
+   a group of two table rows — its cells, then its folded values — so the
+   hairline, the hover and the row link belong to the group. */
+
+.ledger-scroll > .ledger.ledger--folded {
+  min-width: 0;
+}
+
+.ledger--folded .ledger__group > tr:not(:last-child) > td {
+  border-bottom: 0;
+  padding-bottom: 2px;
+}
+
+.ledger--folded .ledger__fold > td {
+  padding-top: 0;
+}
+
+.ledger__group.row--link {
+  cursor: pointer;
+}
+
+.ledger__group:hover > tr > td {
+  background: var(--bg-hover);
+}
+
+/* A sort on a column that folded: said above the table, with its way out. */
+.ledger-sort {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin: 0 0 var(--space-1);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
+.ledger__rest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--space-4);
+  margin: 0;
+}
+
+.ledger__pair {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ledger__pair > dt {
+  flex: none;
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+
+.ledger__pair > dd {
+  min-width: 0;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
 }

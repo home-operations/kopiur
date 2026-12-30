@@ -27,7 +27,8 @@ plural ("Policies").
 
 **Where the word shows.** A table of one kind says it once, in its column
 header, and its rows carry no mark. A table of mixed kinds (repositories,
-replications) and the overview's lists lead each row with glyph + word. A
+replications) leads each row with the glyph and puts the word after the name
+and namespace; the overview's lists lead each row with glyph + word. A
 reference shows the glyph, and the word only where kinds are mixed
 (`ObjectRef showKind`); otherwise the word is kept for assistive technology.
 
