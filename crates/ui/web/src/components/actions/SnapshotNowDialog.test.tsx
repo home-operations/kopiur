@@ -35,6 +35,16 @@ async function open() {
 }
 
 describe("SnapshotNowDialog", () => {
+  it("points at nothing that is not on the screen", async () => {
+    mockApi({ [SNAPSHOT_NOW]: jsonResponse(receipt) });
+    renderWithClient(<SnapshotNowDialog namespace="media" policy="nightly" />);
+    await open();
+    const panel = screen.getByRole("dialog", { name: "Snapshot now" });
+    // There is no list in this panel: what was created is named by the answer.
+    expect(panel).not.toHaveTextContent("list below");
+    expect(panel).toHaveTextContent("one per repository and source");
+  });
+
   it("sends the policy, an empty tag list and pin: false when pruning is chosen", async () => {
     mockApi({ [SNAPSHOT_NOW]: jsonResponse(receipt) });
     renderWithClient(<SnapshotNowDialog namespace="media" policy="nightly" />);

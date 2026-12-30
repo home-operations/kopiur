@@ -54,6 +54,22 @@ afterEach(() => {
 });
 
 describe("Toaster", () => {
+  it("says an action that is complete on return is done, not requested", async () => {
+    const region = await mount();
+    act(() => {
+      toasts.push({
+        kind: "receipt",
+        label: "Suspend policy media/nightly",
+        done: "Policy media/nightly suspended",
+        receipt: receipt({ note: "media/nightly is now suspended." }),
+      });
+    });
+    const toast = within(region).getByRole("status");
+    expect(toast).toHaveTextContent("Policy media/nightly suspended.");
+    expect(toast).not.toHaveTextContent("requested");
+    expect(toast).toHaveTextContent("is now suspended");
+  });
+
   it("says an accepted action was requested, and leaves on its own", async () => {
     const region = await mount();
     act(() => {

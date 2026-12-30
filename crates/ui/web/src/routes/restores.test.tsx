@@ -14,6 +14,7 @@ import {
   nth,
   problemResponse,
   sentBody,
+  typeOption,
 } from "../test-utils";
 
 const RESTORE = "/api/v1/actions/restore";
@@ -118,7 +119,7 @@ describe("Restores", () => {
       expect(trigger).not.toHaveAttribute("aria-disabled");
     });
     await user.click(trigger);
-    await user.type(screen.getByLabelText("Snapshot name"), "nightly-1");
+    await typeOption(user, "Snapshot", "nightly-1");
     await user.type(screen.getByLabelText("Claim name"), "data");
     await user.click(screen.getByRole("radio", { name: /Overwrite them/ }));
     await user.click(screen.getByRole("button", { name: "Create the restore" }));

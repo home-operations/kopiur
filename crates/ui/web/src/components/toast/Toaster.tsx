@@ -170,7 +170,9 @@ function ToastItem({ toast }: { toast: Toast }) {
 function ToastBody({ toast, now }: { toast: Toast; now: Date }) {
   switch (toast.kind) {
     case "receipt":
-      return <ReceiptBody label={toast.label} receipt={toast.receipt} now={now} />;
+      return (
+        <ReceiptBody label={toast.label} done={toast.done} receipt={toast.receipt} now={now} />
+      );
     case "problem":
       return <ProblemBody problem={toast.problem} source={toast.label} />;
     default:
@@ -190,20 +192,26 @@ function ToastBody({ toast, now }: { toast: Toast; now: Date }) {
  * stamped an annotation a reconciler will honor. The wording says
  * *requested*, and `requestedAt` says when, because that instant is also the
  * token the operator echoes back on the run it produced.
+ *
+ * **Unless it is.** A suspend or resume is one patch, finished when the
+ * request returns; "requested" would send the reader to look for something
+ * still to happen. Such an action brings its own sentence (`done`).
  */
 function ReceiptBody({
   label,
+  done,
   receipt,
   now,
 }: {
   label: string;
+  done: string | undefined;
   receipt: ActionReceipt;
   now: Date;
 }) {
   const note = receipt.note;
   return (
     <>
-      <p className="toast__what">{label} requested.</p>
+      <p className="toast__what">{done !== undefined ? `${done}.` : `${label} requested.`}</p>
       {note !== null && note !== undefined && note.length > 0 ? (
         <p className="toast__note">{note}</p>
       ) : null}

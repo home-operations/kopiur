@@ -139,7 +139,7 @@ describe("Schedules", () => {
     expect(sentBody(SUSPEND)).toEqual(expected);
     // The answer is a toast naming the row, and nothing is added to the page.
     const answer = await within(await notifications()).findByRole("status");
-    expect(answer).toHaveTextContent("Suspend schedule prod/gold-cron requested");
+    expect(answer).toHaveTextContent("Schedule prod/gold-cron suspended");
     expect(answer).toHaveTextContent("is now suspended");
     expect(document.querySelector("main")?.textContent).not.toContain("requested");
   });
@@ -158,7 +158,7 @@ describe("Schedules", () => {
     await user.click(trigger);
     await user.click(await screen.findByRole("button", { name: /^Resume / }));
     expect(await within(await notifications()).findByRole("status")).toHaveTextContent(
-      /^Resume schedule media\/.* requested/,
+      /^Schedule media\/.* resumed/,
     );
   });
 

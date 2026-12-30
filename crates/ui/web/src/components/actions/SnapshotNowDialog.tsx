@@ -139,10 +139,9 @@ export function SnapshotNowDialog({
       onOpenChange={onOpenChange}
     >
       <p>
-        This creates a <span className="mono">Snapshot</span> under{" "}
+        Creates a <span className="mono">Snapshot</span> under{" "}
         <span className="mono">{policy}</span> in <span className="mono">{namespace}</span>, one per
-        repository and source, like a scheduled run. The list below shows what was created, not what
-        has finished.
+        repository and source, like a scheduled run.
       </p>
 
       <PinChoice value={pin} onChange={edit(setPin, true)} idBase={fieldId} />

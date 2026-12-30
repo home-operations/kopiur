@@ -151,12 +151,11 @@ export function RunDialog({
       strategy={strategy}
     >
       <p>
-        This stamps a run request on{" "}
+        Requests a run of{" "}
         <span className="mono">
           {target.namespace}/{target.name}
         </span>
-        . The operator runs it in a mover Job on its next pass; watch the object&apos;s status for
-        the outcome.
+        . The operator starts it on its next pass; the object&apos;s status shows the outcome.
       </p>
 
       {target.kind === "maintenance" ? (
@@ -176,10 +175,7 @@ export function RunDialog({
           />
         </>
       ) : (
-        <p>
-          A replication run copies the source to the destination. Nothing is deleted, and a run
-          already in flight is not restarted.
-        </p>
+        <p>Nothing is deleted, and a run already in flight is not restarted.</p>
       )}
     </ActionPanel>
   );

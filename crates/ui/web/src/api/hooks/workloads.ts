@@ -109,6 +109,13 @@ function suspendNoun(kind: string): string {
   return kind.replaceAll("-", " ");
 }
 
+/** "Schedule media/nightly", "Cluster repository shared": the object a suspend names. */
+function suspendTarget(body: SuspendBody): string {
+  const noun = suspendNoun(body.kind);
+  const where = body.namespace !== null && body.namespace !== undefined ? `${body.namespace}/` : "";
+  return `${noun.charAt(0).toUpperCase()}${noun.slice(1)} ${where}${body.name}`;
+}
+
 /** `POST /actions/suspend` → 200. Explicit `suspend: true|false`, never a toggle. */
 export function useSuspend() {
   return useApiMutation<ActionReceipt, SuspendBody>({
@@ -119,6 +126,9 @@ export function useSuspend() {
       `${body.suspend ? "Suspend" : "Resume"} ${suspendNoun(body.kind)} ${
         body.namespace !== null && body.namespace !== undefined ? `${body.namespace}/` : ""
       }${body.name}`,
+    // 200, not 202: the patch is the whole action, so the answer says it is
+    // done. True of a no-op too — the note then says nothing was changed.
+    done: (body) => `${suspendTarget(body)} ${body.suspend ? "suspended" : "resumed"}`,
     invalidates: () => [
       ["policies"],
       ["schedules"],

@@ -137,6 +137,12 @@ export interface ApiMutationOptions<TData, TVariables> {
    * client's cache (`queryClient.ts`), so every mutation names itself.
    */
   describe: (variables: TVariables) => string;
+  /**
+   * Only for an action that is complete when the request returns (a `200`
+   * patch, not a `202` request): the toast's sentence, in place of
+   * "… requested". Without it the answer is worded as requested.
+   */
+  done?: ((variables: TVariables) => string) | undefined;
   /** `errors`: only a refusal toasts; the success shows where it was asked. */
   announce?: "receipt" | "errors" | undefined;
 }
@@ -173,6 +179,9 @@ export function useApiMutation<TData, TVariables>(
     onSettled: (_data, _error, variables) => settle(variables),
     meta: {
       describe: (variables) => options.describe(variables as TVariables),
+      ...(options.done !== undefined
+        ? { done: (variables: unknown) => options.done?.(variables as TVariables) ?? "" }
+        : {}),
       ...(options.announce !== undefined ? { announce: options.announce } : {}),
     },
   };

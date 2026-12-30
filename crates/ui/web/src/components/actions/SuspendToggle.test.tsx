@@ -55,6 +55,10 @@ describe("SuspendToggle", () => {
       suspend: true,
     };
     expect(sentBody(SUSPEND)).toEqual(expected);
+    // 200: the patch is the whole action, so the answer says it is done.
+    const answer = await screen.findByRole("status");
+    expect(answer).toHaveTextContent("Policy media/nightly suspended");
+    expect(answer).not.toHaveTextContent("requested");
   });
 
   it("asks for false when resuming — never a toggle of what the page last read", async () => {

@@ -108,7 +108,7 @@ describe("the drawer for a kind with no page of its own", () => {
     };
     expect(sentBody("/api/v1/actions/suspend")).toEqual(expected);
     expect(await within(await notifications()).findByRole("status")).toHaveTextContent(
-      "Suspend schedule media/nightly-cron requested",
+      "Schedule media/nightly-cron suspended",
     );
   });
 

@@ -11,6 +11,11 @@ declare module "@tanstack/react-query" {
       /** The action, worded for its toast: "Suspend schedule media/nightly". */
       describe?: (variables: unknown) => string;
       /**
+       * For an action that is complete when the request returns: what the
+       * toast says instead of "… requested" ("Schedule media/nightly suspended").
+       */
+      done?: (variables: unknown) => string;
+      /**
        * Which answers toast. `receipt` (the default): both. `errors`: only a
        * refusal — for a mutation whose success already shows where it was
        * asked, such as a browse session starting.
@@ -56,6 +61,7 @@ export function createQueryClient(): QueryClient {
         toasts.push({
           kind: "receipt",
           label: meta?.describe?.(variables) ?? "The action",
+          done: meta?.done?.(variables),
           receipt: data,
         });
       },

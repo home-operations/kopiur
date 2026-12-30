@@ -121,9 +121,8 @@ export function PinChoice({
           onChange("pin");
         }}
       >
-        Pin it: <strong>permanently</strong> exempt from GFS pruning. Retention never removes it; it
-        stays in the repository until someone unpins or deletes it (
-        <span className="mono">spec.pin: true</span>).
+        Pin it: <strong>permanently</strong> exempt from GFS pruning. It stays in the repository
+        until someone unpins or deletes it (<span className="mono">spec.pin: true</span>).
       </Radio>
     </fieldset>
   );
