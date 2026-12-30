@@ -17,8 +17,8 @@ function cardWidth(width: number) {
   vi.stubGlobal(
     "ResizeObserver",
     class {
-      observe() {}
-      disconnect() {}
+      observe = vi.fn();
+      disconnect = vi.fn();
     },
   );
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
