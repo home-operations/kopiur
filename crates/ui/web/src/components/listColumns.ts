@@ -136,7 +136,7 @@ export const RESTORE_COLUMNS: readonly ColumnSpec<RestoreColumn>[] = [
     sort: "text",
   },
   { id: "phase", label: "Phase", width: 140, min: 130, sort: "state", primary: true },
-  { id: "route", label: "Reads → writes", width: 220, min: 140 },
+  { id: "route", label: "Reads → writes", width: 220, min: 180 },
   { id: "repository", label: "Repository", width: 240, min: 220, sort: "text" },
   { id: "restored", label: "Restored", width: 140, min: 100, numeric: true, sort: "number" },
   { id: "started", label: "Started", width: 120, min: 110, numeric: true, sort: "time" },
