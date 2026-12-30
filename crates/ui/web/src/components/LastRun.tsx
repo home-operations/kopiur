@@ -53,11 +53,11 @@ export function LastRunCell({
     <div className="run-outcome">
       {lamp === null ? (
         started ? (
-          <span className="run-outcome__none" title={NO_VERDICT_YET_WHY}>
+          <span className="absent" title={NO_VERDICT_YET_WHY}>
             {NO_VERDICT_YET}
           </span>
         ) : (
-          <span className="run-outcome__none">{NO_COMPLETED_RUN}</span>
+          <span className="absent">{NO_COMPLETED_RUN}</span>
         )
       ) : failed ? (
         failureShown ? null : (
@@ -68,7 +68,7 @@ export function LastRunCell({
       ) : verdict === "pill" ? (
         <LampBadge lamp={lamp} />
       ) : (
-        <span className="run-outcome__none">last run succeeded</span>
+        <span className="absent">last run succeeded</span>
       )}
       {failed ? <FailureNote message={lastRunFailure(row)} /> : null}
       {readinessGated(row.readinessMode) ? (

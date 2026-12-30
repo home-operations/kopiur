@@ -133,11 +133,15 @@ export function ColumnLedger<Row, Id extends string>({
     ? { className: ROW_LINK_ROW, onClick: followRowLink, onAuxClick: followRowLink }
     : {};
   const cells = (row: Row) =>
-    kept.map((spec) => (
-      <td key={spec.id} className={cellClass(spec)}>
-        {cell(row, spec.id)}
-      </td>
-    ));
+    kept.map((spec) => {
+      const value = cell(row, spec.id);
+      return (
+        <td key={spec.id} className={cellClass(spec)}>
+          {/* "Does not apply" is drawn one way in every table: the muted dash. */}
+          {value === EMPTY_CELL ? <span className="absent">{EMPTY_CELL}</span> : value}
+        </td>
+      );
+    });
   return (
     <div className="ledger-frame">
       {toolsSlot === undefined ? (

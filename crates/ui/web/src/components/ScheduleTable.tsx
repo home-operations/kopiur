@@ -208,11 +208,5 @@ function Fires({ schedule }: { schedule: ScheduleRow }) {
  * for.
  */
 function Fire({ at, now, never }: { at: string | null | undefined; now: Date; never: string }) {
-  return (
-    <RelativeTime
-      at={at}
-      now={now}
-      absent={<span className="schedule-table__absent">{never}</span>}
-    />
-  );
+  return <RelativeTime at={at} now={now} absent={<span className="absent">{never}</span>} />;
 }

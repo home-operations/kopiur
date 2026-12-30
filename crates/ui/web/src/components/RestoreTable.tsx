@@ -113,7 +113,7 @@ function restoreCell(restore: RestoreRow, id: RestoreColumn, now: Date): ReactNo
       return "at" in start ? (
         <RelativeTime at={start.at} now={now} absent={null} />
       ) : (
-        <span className="restore-table__absent">{start.absent}</span>
+        <span className="absent">{start.absent}</span>
       );
     }
     default:

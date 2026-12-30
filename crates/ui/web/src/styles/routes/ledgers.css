@@ -67,12 +67,6 @@
   white-space: nowrap;
 }
 
-/* An absence that is merely an absence (no next slot computed) stays quiet:
-   it is usually just a suspended schedule. */
-.schedule-table__absent {
-  color: var(--fg-muted);
-}
-
 .schedule-table__action {
   min-width: 0;
 }
@@ -103,6 +97,8 @@
   min-width: 0;
 }
 
+/* The restore drawer's worded absence (`drawer/restore/RestoreTabs`); the
+   table itself uses `.absent`, like every other table. */
 .restore-table__absent {
   font-size: var(--text-xs);
   color: var(--fg-muted);
@@ -185,11 +181,6 @@
   justify-items: start;
   gap: var(--space-1);
   min-width: 0;
-}
-
-/* No run has completed: an absence that is nobody's fault, so it stays quiet. */
-.run-outcome__none {
-  color: var(--fg-muted);
 }
 
 /* The failure message is the operator's own and can run long; the cell keeps

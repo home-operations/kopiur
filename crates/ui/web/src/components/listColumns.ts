@@ -313,6 +313,6 @@ export const SNAPSHOT_COLUMNS: readonly ColumnSpec<SnapshotColumn>[] = [
   },
   { id: "size", label: "Size", width: 84, min: 84, numeric: true, sort: "number" },
   { id: "files", label: "Files", width: 64, min: 60, numeric: true, sort: "number" },
-  { id: "started", label: "Started", width: 80, min: 76, numeric: true, sort: "time" },
+  { id: "started", label: "Started", width: 92, min: 88, numeric: true, sort: "time" },
   { id: "took", label: "Took", width: 64, min: 60, numeric: true, sort: "number" },
 ];
