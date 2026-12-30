@@ -3,14 +3,13 @@ import { LampBadge } from "./HealthBadge";
 import { healthLamp } from "./health";
 import { splitFix } from "./attention";
 import {
-  NO_COMPLETED_RUN,
-  NO_VERDICT_YET,
   NO_VERDICT_YET_WHY,
   READY_GATED,
   type RunOutcomeRow,
   lastRun,
   lastRunFailure,
   lastRunLamp,
+  noVerdictWord,
   readinessGated,
 } from "./runOutcome";
 import { Message } from "./Message";
@@ -52,13 +51,9 @@ export function LastRunCell({
   return (
     <div className="run-outcome">
       {lamp === null ? (
-        started ? (
-          <span className="absent" title={NO_VERDICT_YET_WHY}>
-            {NO_VERDICT_YET}
-          </span>
-        ) : (
-          <span className="absent">{NO_COMPLETED_RUN}</span>
-        )
+        <span className="absent" title={started ? NO_VERDICT_YET_WHY : undefined}>
+          {noVerdictWord(started)}
+        </span>
       ) : failed ? (
         failureShown ? null : (
           // Under a "Last run" heading the word is the verdict; beside another

@@ -3,6 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { TriggerView } from "../api/types";
 import {
   NO_COMPLETED_RUN,
+  NO_VERDICT_YET,
+  maintenanceRunStarted,
+  trackStarted,
   NO_FAILURE_MESSAGE,
   lastRun,
   lastRunFailure,
@@ -41,6 +44,9 @@ describe("lastRun", () => {
     expect(lastRunLamp("failed")).toMatchObject({ key: "failed", word: "Failed" });
     expect(lastRunLamp("none")).toBeNull();
     expect(lastRunWord("none")).toBe(NO_COMPLETED_RUN);
+    // A run that has a time is a run: only its verdict is missing.
+    expect(lastRunWord("none", true)).toBe(NO_VERDICT_YET);
+    expect(lastRunWord("succeeded", true)).toBe("Succeeded");
     expect(lastRunWord("failed")).toBe("Failed");
   });
 
@@ -87,6 +93,20 @@ describe("trackOutcomeWord", () => {
     expect(trackOutcomeWord({ unknown: { raw: "Skipped" } })).toBe("Skipped");
     expect(trackOutcomeWord(null)).toBe(NO_COMPLETED_RUN);
     expect(trackOutcomeWord(undefined)).toBe(NO_COMPLETED_RUN);
+    expect(trackOutcomeWord(undefined, true)).toBe(NO_VERDICT_YET);
+    expect(trackOutcomeWord("failed", true)).toBe("Failed");
+  });
+
+  it("knows a maintenance has run from either track's run time", () => {
+    const track = { consecutiveFailures: 0 };
+    expect(maintenanceRunStarted({ quick: track, full: track })).toBe(false);
+    expect(
+      maintenanceRunStarted({
+        quick: track,
+        full: { ...track, lastRunAt: "2026-09-10T09:00:00Z" },
+      }),
+    ).toBe(true);
+    expect(trackStarted({ ...track, lastRunAt: null })).toBe(false);
   });
 });
 

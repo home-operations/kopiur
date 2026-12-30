@@ -246,4 +246,26 @@ describe("drawerFacts", () => {
     };
     expect(fact(fresh, "Quick last outcome")).toBe("no completed run yet");
   });
+
+  it("never says no run has completed of a maintenance that has a run time", () => {
+    // The run time is written when a run starts and the verdict when it
+    // finishes: between the two the drawer says what the table says.
+    const started: CardRow = {
+      kind: "maintenance",
+      row: {
+        readinessMode: "reconciled",
+        namespace: "media",
+        name: "nas-maintenance",
+        repository: "Repository/media/nas",
+        managedByRepository: true,
+        lastRunSucceeded: null,
+        quick: { consecutiveFailures: 0, lastRunAt: "2026-09-10T09:00:00Z" },
+        full: { consecutiveFailures: 0 },
+      },
+    };
+    expect(fact(started, "Last run")).toBe("no verdict yet");
+    expect(fact(started, "Quick last outcome")).toBe("no verdict yet");
+    // The other track has not run at all, and says so.
+    expect(fact(started, "Full last outcome")).toBe("no completed run yet");
+  });
 });

@@ -10,7 +10,7 @@ import { NotReported } from "./NotReported";
 import { WireRef } from "./ObjectRef";
 import { RelativeTime } from "./RelativeTime";
 import { LastRunCell } from "./LastRun";
-import { lastRun, lastRunSortKey } from "./runOutcome";
+import { lastRun, lastRunSortKey, maintenanceRunStarted } from "./runOutcome";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
 import {
   MAINTENANCE_COLUMNS,
@@ -43,7 +43,7 @@ import {
  *
  * # A run time with no verdict is a run, not "no run"
  *
- * See `runStarted`: `lastRunAt` is stamped when a run starts, the verdict when
+ * See `maintenanceRunStarted` (`runOutcome.ts`): `lastRunAt` is stamped when a run starts, the verdict when
  * its Job finishes.
  *
  * Presentation only: the run control is built by the route, which owns the
@@ -137,7 +137,7 @@ function maintenanceCell(
     case "repository":
       return <WireRef value={row.repository} contextNamespace={row.namespace} />;
     case "lastRun":
-      return <LastRunCell row={row} started={runStarted(row)} />;
+      return <LastRunCell row={row} started={maintenanceRunStarted(row)} />;
     case "quickLast":
       return <LastRun track={row.quick} now={now} />;
     case "quickNext":
@@ -163,17 +163,6 @@ function maintenanceCell(
     default:
       return id satisfies never;
   }
-}
-
-/**
- * Whether either track has a run time. The mover stamps `lastRunAt` when a
- * run starts and the operator records its verdict only once the Job has
- * finished, so a row can have a run "3s ago" and no verdict — which is a run
- * under way (or one that yielded the lease), not "no run".
- */
-function runStarted(row: MaintenanceRow): boolean {
-  const ran = (track: RunStatusView) => track.lastRunAt !== null && track.lastRunAt !== undefined;
-  return ran(row.quick) || ran(row.full);
 }
 
 /**

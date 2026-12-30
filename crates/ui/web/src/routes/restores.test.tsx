@@ -132,6 +132,36 @@ describe("Restores", () => {
     expect(sentBody(RESTORE)).toEqual(expected);
   });
 
+  it("creates a restore from all namespaces, in the namespace the form is given", async () => {
+    mockApi({
+      "/api/v1/restores": jsonResponse(rows),
+      [RESTORE]: jsonResponse({
+        kind: "Restore",
+        created: [{ namespace: "billing", name: "recover-db" }],
+        requestedAt: null,
+        note: null,
+      } satisfies ActionReceipt),
+    });
+    mountApp("/restores");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Restore" }));
+    // No scope to inherit: the form asks where, and creates there.
+    await typeOption(user, "Namespace", "billing");
+    await typeOption(user, "Snapshot", "nightly-1");
+    await user.type(screen.getByLabelText("Claim name"), "data");
+    await user.click(screen.getByRole("radio", { name: /Leave/ }));
+    const create = screen.getByRole("button", { name: "Create the restore" });
+    await waitFor(() => {
+      expect(create).not.toHaveAttribute("aria-disabled");
+    });
+    await user.click(create);
+    expect(sentBody(RESTORE)).toMatchObject({
+      namespace: "billing",
+      target: { pvcRef: { name: "data" } },
+      overwrite: false,
+    });
+  });
+
   it("offers the create control under all namespaces too, beside the filter", async () => {
     mockApi({ "/api/v1/restores": jsonResponse(rows) });
     mountApp("/restores");
