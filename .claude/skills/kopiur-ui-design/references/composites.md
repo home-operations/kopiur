@@ -42,11 +42,41 @@ kind are in the sidebar, not here.
 
 ## List page
 
-Title and scope, then at most one line of context, then the **toolbar**
-(filters, Columns), then the table — high on the page, no explanatory paragraph
-above it. Filters and sort live in the URL; a filter value the server would
-refuse is kept, named and not sent. An over-cap answer is "narrow the filter",
-not an error.
+Title and scope, then the **toolbar** (name filter, filters, count, action,
+Columns — `ListToolbar`), then the table — high on the page, **no explanatory
+paragraph above it**. What a kind is belongs in its empty state; a line of
+context that must stay (the gate registry's definition, Doctor's "checks run
+as you") is one muted `page__section-note` **under** the content. Filters and
+sort live in the URL; a filter value the server would refuse is kept, named and
+not sent. An over-cap answer is "narrow the filter", not an error. Every list
+route is built this way: Repositories, Policies, Schedules, Snapshots,
+Restores, Maintenance, Replications, Gates (`routes/listFilter.test.tsx`).
+
+## Doctor
+
+`routes/doctor.tsx`, `DoctorChecks`. The verdict and the one primary button
+(Run doctor), then **problems first**: "Needs attention · N" — every check
+that did not pass, as rows (outcome · title · id and scope) with the finding
+under the title at a reading measure — then "Passing · N", one line per check.
+Rows on the page, not a table: a finding is prose, and a column of it starved
+the others. Below 700px a row is a block.
+
+A check about objects lists each one (reference, when, its message, its fix).
+**A finding is said once**: where the check's own sentence only repeats its
+objects' messages (`doctorRollup.ts`) it is not drawn, the check's _why_
+follows the objects, and its fix is drawn only for an object with none.
+
+## Topology board
+
+`components/topology/`. Plates are sized to their names (`plateSize`: wider to
+320px, then taller) — a name is never ellipsised. An edge's label sits beside
+its line, never on it, and only where no plate and no other line touches it
+(`edgeLabelPlace`); otherwise it is not drawn and the drawer and the spoken
+list carry it. The board scrolls **sideways only** (the page scrolls down), and
+when it is wider than its frame it says so: a fade and a chevron on the edge
+with more, a line under it, drag-to-pan, and focus for the arrow keys
+(`useBoardScroll`). No "drawn … ago". The visually-hidden edge list is the
+board's spoken twin.
 
 ## Resource drawer
 
@@ -102,7 +132,8 @@ leading icon, a semibold title, a muted explanation, an optional action.
 
 | State         | Says                                                                           | Action                   |
 | ------------- | ------------------------------------------------------------------------------ | ------------------------ |
-| Empty         | what would appear here and how it comes to exist                               | how to make one, or none |
+| Empty         | what the kind is, what would appear here and how it comes to exist             | how to make one, or none |
+| No match      | "No _things_ match", how many are in scope                                     | Clear filters            |
 | Loading       | skeleton rows + visually-hidden "Loading X…" — never a spinner                 | —                        |
 | Error         | "Could not load X" + the problem's what / why / fix; icon in the failed colour | Retry                    |
 | Not permitted | what RBAC refused; icon in the degraded colour                                 | **none**                 |
@@ -118,8 +149,6 @@ never plotted at zero.
 
 ## Not yet reworked
 
-Repositories, Policies, Schedules, Restores, Maintenance, Replications, Doctor,
-Gates, Browse, Topology and the non-policy drawers already use these primitives
-and tokens, but still carry their old page structure (an intro paragraph, a
-tools row of their own, two-line cells). When one is reworked, bring it to the
-List page and Resource drawer patterns above.
+Browse and the non-policy drawers already use these primitives and tokens, but
+may still carry their old structure. When one is reworked, bring it to the
+patterns above.

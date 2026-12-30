@@ -79,7 +79,8 @@ read `styles.css` with its imports inlined in order (`src/testing/css.ts`).
 | many objects of one kind                 | `ColumnLedger` + `ObjectCell`                                                     |
 | objects of mixed kinds that need someone | attention row (overview)                                                          |
 | what has run lately                      | activity row, one line per run                                                    |
-| filters and a table's own tools          | `.toolbar`: filters at the start, Columns at the end                              |
+| filters and a table's own tools          | `ListToolbar`: name filter, filters, "3 of 8", the action, Columns — one row      |
+| a table on a narrow screen               | nothing to do: `ColumnLedger` folds what does not fit; mark one column `primary`  |
 | a choice in a form or a filter           | `PickerField` / `ResourceFields`, never a text box or `<select>`                  |
 | a handful of facts about one object      | stat strip (label over value) or `Facts` rows                                     |
 | what an object relates to                | `Chain`: labelled rows of references                                              |
