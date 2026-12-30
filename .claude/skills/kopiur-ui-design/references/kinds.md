@@ -66,7 +66,7 @@ never failed, never healthy, never a link, and never an attention row.
 
 "never run" is a **loud absence** in a stat or a cell, not a state. "never
 verified" is **quiet**: `PolicyRow` carries no proof that verification was
-asked for, so it is loud only in the Verification tab once a sibling
+asked for, so it is loud only in the Overview tab's Verification section once a sibling
 repository of the same policy has been verified. Where the pill already says
 "Never succeeded", the cells beside it say a quiet "never". SnapshotPolicy, SnapshotSchedule and Maintenance also carry the
 operator's verdict on their last completed run (`lastRunSucceeded`,
