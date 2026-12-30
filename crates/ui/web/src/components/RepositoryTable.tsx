@@ -117,8 +117,27 @@ function repositoryCell(repository: RepositorySummary, id: RepositoryColumn, now
       ) : (
         EMPTY_CELL
       );
-    case "health":
-      return <HealthBadge health={repository.health} />;
+    case "health": {
+      // A phase this console cannot read lamps as Unknown, and the Phase
+      // column that would say what the operator called it is off by default:
+      // the operator's own word rides beside the lamp, so "unknown" is never
+      // all the row says.
+      const unread =
+        typeof repository.phase === "object" && repository.phase !== null
+          ? repository.phase.unknown.raw
+          : undefined;
+      return (
+        <>
+          <HealthBadge health={repository.health} />
+          {unread !== undefined ? (
+            <>
+              {" "}
+              <span className="table__note">{unread}</span>
+            </>
+          ) : null}
+        </>
+      );
+    }
     case "phase":
       return repositoryPhaseLabel(repository.phase);
     case "access":

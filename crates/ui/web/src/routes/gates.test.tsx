@@ -68,6 +68,18 @@ describe("Gates", () => {
     ).toHaveTextContent("1 of 2");
   });
 
+  it("names what it searches: conditions and reasons, not names and namespaces", async () => {
+    mockApi({ "/api/v1/gates": jsonResponse(registry) });
+    mountApp("/gates?q=zzz");
+    expect(await screen.findByText("No gates match")).toBeInTheDocument();
+    expect(
+      screen.getByRole("searchbox", { name: "Filter gates by condition or reason" }),
+    ).toHaveAttribute("placeholder", "Filter by condition or reason");
+    const region = screen.getByRole("region", { name: "Structural gates" });
+    expect(region).toHaveTextContent("against conditions and reasons");
+    expect(region).not.toHaveTextContent(/namespace/);
+  });
+
   it("renders the not-permitted state for a 403", async () => {
     // /gates is a static registry that cannot 403 today (addenda item 23);
     // the state is still wired so a future extractor on the route degrades

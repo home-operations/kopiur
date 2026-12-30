@@ -41,6 +41,7 @@ function Gates() {
     <div className="page">
       <ListToolbar
         what="gates"
+        by="condition or reason"
         query={query}
         onQuery={setQuery}
         shown={rows.length}
@@ -62,7 +63,12 @@ function Gates() {
         >
           {() =>
             rows.length === 0 ? (
-              <NoMatches what="gates" total={all.length} onClear={clear} />
+              <NoMatches
+                what="gates"
+                total={all.length}
+                onClear={clear}
+                matched="conditions and reasons"
+              />
             ) : (
               <GateList gates={rows} toolsSlot={toolsSlot} />
             )

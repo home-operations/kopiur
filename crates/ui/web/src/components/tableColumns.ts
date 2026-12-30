@@ -97,6 +97,22 @@ export function sortParam(sort: TableSort | null): string | undefined {
   return sort.descending ? `-${sort.id}` : sort.id;
 }
 
+/** Which way a sorted column runs, in words: "largest first", "A to Z". */
+export function sortDirectionWords(kind: SortKind, descending: boolean): string {
+  switch (kind) {
+    case "text":
+      return descending ? "Z to A" : "A to Z";
+    case "number":
+      return descending ? "largest first" : "smallest first";
+    case "time":
+      return descending ? "newest first" : "oldest first";
+    case "state":
+      return descending ? "healthiest first" : "worst first";
+    default:
+      return kind satisfies never;
+  }
+}
+
 /** Whether a column's first click sorts it descending. */
 export function startsDescending(kind: SortKind): boolean {
   switch (kind) {

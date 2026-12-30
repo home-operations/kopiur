@@ -1,5 +1,5 @@
 import { useRouter, useRouterState } from "@tanstack/react-router";
-import { type ReactNode, useLayoutEffect, useState } from "react";
+import { type ReactNode, useId, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { EMPTY_CELL } from "../util/format";
@@ -16,6 +16,7 @@ import {
   fitWidths,
   nextSort,
   parseSort,
+  sortDirectionWords,
   sortParam,
   sortRows,
   tableMinWidth,
@@ -123,6 +124,11 @@ export function ColumnLedger<Row, Id extends string>({
     .filter(Boolean)
     .join(" ");
   const tools = <ColumnPicker table={id} label={label} columns={columns} />;
+  // The name's header, which a row's folded values are announced under.
+  const nameHeader = `${useId()}-name`;
+  // A sort on a column that folded has no header left to show its arrow or
+  // to click it off, so it is said — and cleared — above the table.
+  const foldedSort = folded.find((spec) => spec.id === sort?.id && spec.sort !== undefined);
   const rowAttributes = (row: Row) => {
     const props = rowProps?.(row);
     return { ...props, className: props?.className };
@@ -149,6 +155,23 @@ export function ColumnLedger<Row, Id extends string>({
       ) : toolsSlot !== null ? (
         createPortal(tools, toolsSlot)
       ) : null}
+      {foldedSort?.sort !== undefined && sort !== null ? (
+        <p className="ledger-sort">
+          <span>
+            Sorted by {foldedSort.label}, {sortDirectionWords(foldedSort.sort, sort.descending)}
+          </span>
+          <button
+            type="button"
+            className="button button--quiet"
+            aria-label="Clear the sort"
+            onClick={() => {
+              setSort(null);
+            }}
+          >
+            Clear
+          </button>
+        </p>
+      ) : null}
       <div ref={setCard} className="ledger-scroll">
         <table
           className={classes}
@@ -174,6 +197,7 @@ export function ColumnLedger<Row, Id extends string>({
               {kept.map((spec, i) => (
                 <ColumnHeader
                   key={spec.id}
+                  id={i === 0 ? nameHeader : undefined}
                   table={id}
                   spec={spec}
                   width={widths[i] ?? spec.width}
@@ -195,7 +219,13 @@ export function ColumnLedger<Row, Id extends string>({
                 className={["ledger__group", linked.className].filter(Boolean).join(" ")}
               >
                 <tr {...rowAttributes(row)}>{cells(row)}</tr>
-                <FoldedRow span={kept.length} columns={folded} row={row} cell={cell} />
+                <FoldedRow
+                  span={kept.length}
+                  headers={nameHeader}
+                  columns={folded}
+                  row={row}
+                  cell={cell}
+                />
               </tbody>
             ))
           ) : (
@@ -234,11 +264,14 @@ function needWidth(spec: ColumnSpec, prefs: { width?: Readonly<Record<string, nu
  */
 function FoldedRow<Row, Id extends string>({
   span,
+  headers,
   columns,
   row,
   cell,
 }: {
   span: number;
+  /** The name column's header: the one header these values belong under. */
+  headers: string;
   columns: readonly ColumnSpec<Id>[];
   row: Row;
   cell: (row: Row, id: Id) => ReactNode;
@@ -251,7 +284,10 @@ function FoldedRow<Row, Id extends string>({
   if (pairs.length === 0) return null;
   return (
     <tr className="ledger__fold">
-      <td colSpan={span}>
+      {/* It spans every column so it has the row's width, but it is not a
+          value of each of them: each pair carries its own label, and the
+          cell is announced under the name alone. */}
+      <td colSpan={span} headers={headers}>
         <dl className="ledger__rest">
           {pairs.map(({ spec, value }) => (
             <div key={spec.id} className="ledger__pair">

@@ -181,6 +181,26 @@ describe("RepositoryTable", () => {
     expect(row.querySelector(".health")).toHaveTextContent("Unknown");
   });
 
+  it("shows a phase it cannot read as the raw word beside the health, though Phase is hidden", async () => {
+    // Health says Unknown and the column that would say why is off by
+    // default: the operator's own word must still be on the row.
+    renderWithRouter(
+      <RepositoryTable
+        repositories={[
+          { ...nas, phase: { unknown: { raw: "Reconciling" } }, health: "unknown" },
+          { ...nas, name: "fine" },
+        ]}
+      />,
+    );
+    expect(await headers()).not.toContain("Phase");
+    const [odd, fine] = bodyRows(await table());
+    const health = nth(Array.from(odd?.querySelectorAll("td") ?? []), 1);
+    expect(health.querySelector(".health")).toHaveTextContent("Unknown");
+    expect(health).toHaveTextContent("Reconciling");
+    // A phase the console can read is what Health already says.
+    expect(fine).not.toHaveTextContent("Ready");
+  });
+
   it("keeps a count of zero as zero — an absent count is the one that is unknown", async () => {
     renderWithRouter(
       <RepositoryTable repositories={[{ ...nas, snapshotCount: 0, totalSizeBytes: 0 }]} />,

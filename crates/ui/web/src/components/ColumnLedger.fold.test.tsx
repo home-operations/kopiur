@@ -118,6 +118,36 @@ describe("ColumnLedger in a card too narrow for its columns", () => {
     ).toEqual(["photos-2", "photos-1"]);
   });
 
+  it("says a sort on a folded column above the table, and lets it be cleared", async () => {
+    cardWidth(300);
+    const sized: readonly ColumnSpec<Id>[] = WITH_STATE.map((c) =>
+      c.id === "size" ? { ...c, sort: "number" as const } : c,
+    );
+    const table = await mount(sized, { path: "/?sort=-size" });
+    // Size has no header here to carry the arrow, so the order is said in words.
+    expect(headers(table)).toEqual(["Snapshot", "Phase"]);
+    const note = screen.getByText(/^Sorted by/);
+    expect(note).toHaveTextContent("Sorted by Size, largest first");
+    await userEvent.click(screen.getByRole("button", { name: "Clear the sort" }));
+    expect(screen.queryByText(/^Sorted by/)).toBeNull();
+    expect(table.router.state.location.search).toEqual({});
+  });
+
+  it("says nothing extra about a sort on a column that still has its header", async () => {
+    cardWidth(300);
+    await mount(WITH_STATE, { path: "/?sort=phase" });
+    expect(screen.queryByText(/^Sorted by/)).toBeNull();
+  });
+
+  it("announces the folded values under the row's name only, not under every header", async () => {
+    cardWidth(300);
+    const table = await mount(WITH_STATE);
+    const name = within(table).getByRole("columnheader", { name: /Snapshot/ });
+    const fold = table.querySelector(".ledger__fold > td");
+    expect(name.id).not.toBe("");
+    expect(fold).toHaveAttribute("headers", name.id);
+  });
+
   it("leaves a column a person hid out of the fold too", async () => {
     cardWidth(300);
     setHidden("test", "size", true);

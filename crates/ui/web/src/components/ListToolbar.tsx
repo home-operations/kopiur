@@ -21,6 +21,8 @@ export interface ListToolbarProps {
   onQuery: (next: string) => void;
   /** Typing pause before a change is applied — for a list the server filters. */
   delay?: number | undefined;
+  /** What the filter is matched against, when that is not a name (`NameFilter`). */
+  by?: string | undefined;
   /** Rows on screen and rows in scope; said as "3 of 8" when they differ. */
   shown?: number | undefined;
   total?: number | undefined;
@@ -37,6 +39,7 @@ export function ListToolbar({
   query,
   onQuery,
   delay,
+  by,
   shown,
   total,
   children,
@@ -51,7 +54,7 @@ export function ListToolbar({
           refused list the field would be a control with no effect. The row
           keeps its height, so the table does not jump when it arrives. */}
       {total === undefined || total > 0 || query !== undefined ? (
-        <NameFilter what={what} value={query} onChange={onQuery} delay={delay} />
+        <NameFilter what={what} value={query} onChange={onQuery} delay={delay} by={by} />
       ) : null}
       {children}
       {/* Always in the tree, so a change of count is announced. */}
@@ -72,20 +75,23 @@ export function NoMatches({
   what,
   total,
   onClear,
+  matched = "names and namespaces",
 }: {
   /** What the page lists, plural: "repositories". */
   what: string;
   /** Rows in scope before filtering. */
   total: number;
   onClear: () => void;
+  /** What the page's filter is matched against, plural. */
+  matched?: string | undefined;
 }) {
   return (
     <EmptyState
       title={`No ${what} match`}
       action={<ActionButton onClick={onClear}>Clear filters</ActionButton>}
     >
-      None of the {total} in this scope {total === 1 ? "matches" : "match"}. A name filter is
-      matched as typed, against names and namespaces.
+      None of the {total} in this scope {total === 1 ? "matches" : "match"}. The filter is matched
+      as typed, against {matched}.
     </EmptyState>
   );
 }

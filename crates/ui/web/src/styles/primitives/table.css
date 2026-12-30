@@ -251,6 +251,17 @@
   background: var(--bg-hover);
 }
 
+/* A sort on a column that folded: said above the table, with its way out. */
+.ledger-sort {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin: 0 0 var(--space-1);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
 .ledger__rest {
   display: flex;
   flex-wrap: wrap;

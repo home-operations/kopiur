@@ -20,9 +20,11 @@ export interface NameFilterProps {
   what: string;
   /** How long typing must pause before a change is applied, in ms. */
   delay?: number | undefined;
+  /** What the filter is matched against, when that is not a name: "condition or reason". */
+  by?: string | undefined;
 }
 
-export function NameFilter({ value, onChange, what, delay = 0 }: NameFilterProps) {
+export function NameFilter({ value, onChange, what, delay = 0, by = "name" }: NameFilterProps) {
   const applied = value ?? "";
   const [text, setText] = useState(applied);
   // What the URL said last, and what this field last asked it to say: a
@@ -73,13 +75,13 @@ export function NameFilter({ value, onChange, what, delay = 0 }: NameFilterProps
     <div className="search__field name-filter">
       <Search size={14} strokeWidth={2} aria-hidden="true" />
       <label className="visually-hidden" htmlFor={id}>
-        Filter {what} by name
+        Filter {what} by {by}
       </label>
       <input
         id={id}
         type="search"
         value={text}
-        placeholder="Filter by name"
+        placeholder={`Filter by ${by}`}
         autoComplete="off"
         spellCheck={false}
         onChange={(event) => {
