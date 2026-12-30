@@ -4,7 +4,7 @@ import {
   createRootRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -75,6 +75,21 @@ describe("Policy drawer — recent snapshots, whole-row link", () => {
     await waitFor(() => {
       expect(String(inspect())).toMatch(/snapshot\/media\/nightly-2$/);
     });
+  });
+});
+
+describe("Policy drawer — recent snapshots, repository column", () => {
+  it("names the repository per row only for a policy that fans out", async () => {
+    const single = await mountTab();
+    expect(nth(single.rows, 0)).not.toHaveTextContent("Repository/media/nas");
+    expect(screen.queryByRole("columnheader", { name: "Repository" })).toBeNull();
+    cleanup();
+    const fanOut = await mountTab({
+      ...detail,
+      row: { ...detail.row, multiRepo: true },
+    });
+    expect(nth(fanOut.rows, 0)).toHaveTextContent("Repository/media/nas");
+    expect(screen.getByRole("columnheader", { name: "Repository" })).toBeInTheDocument();
   });
 });
 

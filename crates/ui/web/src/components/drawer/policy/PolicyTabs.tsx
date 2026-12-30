@@ -132,6 +132,14 @@ function Verification({ detail, now }: { detail: PolicyDetail; now: Date }) {
         <p className="page__section-note">
           Nothing to verify against: this policy names no repository.
         </p>
+      ) : !running ? (
+        // No repository has ever been verified, and the wire cannot say
+        // whether verification is configured: one sentence, not a row of
+        // "never verified" per repository under a strip that already says it.
+        <p className="page__section-note">
+          No verification is recorded for this policy; the console cannot tell whether one is
+          configured.
+        </p>
       ) : (
         // A ledger rather than `Facts`: the term here is a repository key,
         // and a `Facts` term is set in label caps — identifiers stay in
@@ -154,13 +162,7 @@ function Verification({ detail, now }: { detail: PolicyDetail; now: Date }) {
                     <RelativeTime
                       at={entry.lastVerified}
                       now={now}
-                      absent={
-                        running ? (
-                          <LampBadge lamp={loudLamp("never verified")} />
-                        ) : (
-                          <span className="absent">never verified</span>
-                        )
-                      }
+                      absent={<LampBadge lamp={loudLamp("never verified")} />}
                     />
                   </td>
                 </tr>
@@ -168,12 +170,6 @@ function Verification({ detail, now }: { detail: PolicyDetail; now: Date }) {
             </tbody>
           </table>
         </div>
-      )}
-      {running || detail.verification.length === 0 ? null : (
-        <p className="page__section-note">
-          No verification is recorded for this policy; the console cannot tell whether one is
-          configured.
-        </p>
       )}
     </DrawerSection>
   );
@@ -185,7 +181,12 @@ export function SnapshotsTab({ detail, now }: { detail: PolicyDetail; now: Date 
   return (
     <>
       <DrawerSection title="Recent snapshots" icon={Camera}>
-        <RecentSnapshots snapshots={detail.recentSnapshots} now={now} />
+        <RecentSnapshots
+          snapshots={detail.recentSnapshots}
+          // One repository is named above the tabs; a fan-out says which per row.
+          showRepository={row.multiRepo}
+          now={now}
+        />
         <p className="page__section-note">
           <Link to="/snapshots" search={{ namespace: row.namespace, policy: row.name }}>
             All snapshots of {row.name}
@@ -205,7 +206,15 @@ export function SnapshotsTab({ detail, now }: { detail: PolicyDetail; now: Date 
  * screens — the phase is printed as the operator's own word, loud only when
  * it says `Failed`.
  */
-function RecentSnapshots({ snapshots, now }: { snapshots: readonly SnapshotRow[]; now: Date }) {
+function RecentSnapshots({
+  snapshots,
+  showRepository,
+  now,
+}: {
+  snapshots: readonly SnapshotRow[];
+  showRepository: boolean;
+  now: Date;
+}) {
   if (snapshots.length === 0) {
     return <p className="page__section-note">This policy has produced no snapshots.</p>;
   }
@@ -216,7 +225,7 @@ function RecentSnapshots({ snapshots, now }: { snapshots: readonly SnapshotRow[]
           <tr>
             <th scope="col">Snapshot</th>
             <th scope="col">Phase</th>
-            <th scope="col">Repository</th>
+            {showRepository ? <th scope="col">Repository</th> : null}
             <th scope="col" className="num">
               Size
             </th>
@@ -251,7 +260,9 @@ function RecentSnapshots({ snapshots, now }: { snapshots: readonly SnapshotRow[]
               <td>
                 <SnapshotPhase phase={snapshot.phase} pinned={snapshot.pinned} />
               </td>
-              <td className="mono">{snapshot.repository ?? EMPTY_CELL}</td>
+              {showRepository ? (
+                <td className="mono">{snapshot.repository ?? EMPTY_CELL}</td>
+              ) : null}
               <td className="num">{humanBytes(snapshot.sizeBytes)}</td>
               <td className="num">
                 <RelativeTime at={snapshot.startTime} now={now} absent={EMPTY_CELL} />

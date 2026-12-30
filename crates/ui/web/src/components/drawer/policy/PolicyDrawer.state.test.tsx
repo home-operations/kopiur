@@ -123,7 +123,11 @@ describe("Policy drawer — the state every screen agrees on", () => {
     await userEvent.click(within(panel).getByRole("tab", { name: "Overview" }));
     const tab = within(panel).getByRole("tabpanel");
     expect(tab.querySelector('.health[data-health="failed"]')).toBeNull();
-    expect(within(tab).getAllByText("never verified")).toHaveLength(2);
+    // Said once, in the strip above: no table of identical "never verified" rows.
+    const region = within(tab).getByRole("region", { name: "Verification" });
+    expect(within(region).queryByRole("table")).toBeNull();
+    expect(region).toHaveTextContent("No verification is recorded for this policy");
+    expect(within(tab).queryByText("never verified")).toBeNull();
   });
 
   it("is loud about a repository never verified while a sibling has been", async () => {

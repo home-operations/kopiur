@@ -60,21 +60,44 @@
   max-width: 46rem;
 }
 
-/* Running: what it is and when it ends at the start of the line, Stop at its
-   end. Wraps to two lines on a phone. */
-.browse-session__line {
+/* Running: one line — what it is and when it ends, Stop, and the way to its
+   details — that wraps on a phone. The line and the disclosure lend their
+   children to this row (`display: contents`), so the details' toggle sits on
+   the line and what it opens takes a row of its own under it. */
+.browse-session[data-running="true"] {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2) var(--space-4);
-  width: 100%;
+  max-width: none;
+}
+
+.browse-session[data-running="true"] > .browse-session__line,
+.browse-session[data-running="true"] > .disclosure {
+  display: contents;
+}
+
+.browse-session[data-running="true"] .button__reason,
+.browse-session[data-running="true"] .disclosure__body {
+  flex-basis: 100%;
+}
+
+.browse-session[data-running="true"] .disclosure__body {
+  max-width: 46rem;
+}
+
+/* On the line the toggle is a quiet link to more, not a section's heading. */
+.browse-session[data-running="true"] .disclosure__toggle {
+  color: var(--fg-muted);
+  font-weight: var(--weight-regular);
 }
 
 .browse-session__state {
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
-  flex: 1 1 18rem;
+  flex: 0 1 auto;
+  min-width: 0;
   margin: 0;
   color: var(--fg-muted);
   font-size: var(--text-sm);
