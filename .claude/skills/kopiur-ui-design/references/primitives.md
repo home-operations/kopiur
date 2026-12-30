@@ -195,7 +195,9 @@ table under `kopiur-ui.columns` (only what someone changed).
   the others left to right. On a phone that is the name and the state; the
   folded line wraps like text, a button column has no caption, and a `—` is
   left out. The name is held at up to 280px before another column is kept.
-  Folded, each row is a `<tbody>` of two rows that carries the row link.
+  Folded, each row is a `<tbody>` of two rows that carries the row link; the
+  folded cell names only the name's header (`headers`), and a sort on a column
+  that folded is said above the table with a Clear button.
 - **Resize** is a focusable `role="separator"` on the header's right edge: its
   hairline shows while the header row is pointed at and takes the accent when
   held or focused. Drag, or arrow keys ±16px; Home or a double click resets.
@@ -215,7 +217,9 @@ while the table under it loads, so an open list stays open.
   is the page's `?q=`, matched literally and case-insensitively against name
   and namespace (and `namespace/name`). A list read whole is filtered in the
   browser as it is typed; Snapshots is paged, so its `q` goes to the server
-  once typing pauses, from the first page. A change replaces the history entry.
+  once typing pauses, from the first page — applied to the URL as it is when
+  it fires, never as it was when typed, and dropped by Clear all or on leaving
+  the page. A change replaces the history entry.
   The field has its own clear button and Escape empties it. Over a list with
   nothing in scope it is not drawn.
 - **Count** (`.toolbar__count`, `role="status"`): "3 of 8" when the filters hid
