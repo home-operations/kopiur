@@ -7,18 +7,17 @@ import { parseRef } from "../../kind";
 import { cardFacts } from "../../objectCard";
 import { policyState, policyStateLamp, policyVerdict } from "../../policy";
 import { LastRunFinding } from "../../LastRun";
-import { nodeMeaning } from "../../topology/drawer";
 import type { TopologyModel } from "../../topology/model";
 import { Chain, type ChainItem } from "../Chain";
 import { DrawerHead } from "../DrawerHead";
-import { conditionsTab } from "../conditionsTab";
+import { detailsTab } from "../detailsTab";
 import { GateFindings } from "../DrawerSection";
 import { GraphFindings, GraphRelationships } from "../GraphSections";
 import { graphContext } from "../graphFacts";
 import type { DrawerView } from "../views";
 import { PolicyActions } from "./PolicyActions";
-import { RunsTab, TriggerFinding } from "./RunsTab";
-import { BacksUpTab, RetentionTab, SnapshotsTab, VerificationTab } from "./PolicyTabs";
+import { TriggerFinding } from "./RunsTab";
+import { OverviewTab, RetentionTab, SnapshotsTab } from "./PolicyTabs";
 
 /**
  * The panel's one state: the same pill the table and every reference give
@@ -85,8 +84,8 @@ function writesInto(
 /**
  * One policy: what it writes and whether it has ever worked (the verdict),
  * the schedules that fire it and the repositories it writes into (the chain),
- * then the recipe, how its runs went (the last run, readiness, the manual
- * trigger), its retention, its verification and its snapshots a tab away.
+ * then four tabs: the recipe and its verification, its snapshots and how its
+ * runs went, its retention, and its relationships and conditions.
  */
 export function policyView(
   detail: PolicyDetail,
@@ -106,7 +105,6 @@ export function policyView(
     head: (
       <DrawerHead
         verdict={{ label: "Policy verdict", text: policyVerdict(row).text }}
-        meaning={nodeMeaning("policy")}
         chain={
           <Chain
             namespace={row.namespace}
@@ -164,13 +162,10 @@ export function policyView(
     ),
     tabsLabel: "About this policy",
     tabs: [
-      { id: "backs-up", label: "Backs up", render: () => <BacksUpTab detail={detail} now={now} /> },
-      { id: "runs", label: "Runs", render: () => <RunsTab row={row} now={now} /> },
-      { id: "retention", label: "Retention", render: () => <RetentionTab detail={detail} /> },
       {
-        id: "verification",
-        label: "Verification",
-        render: () => <VerificationTab detail={detail} now={now} />,
+        id: "overview",
+        label: "Overview",
+        render: () => <OverviewTab detail={detail} now={now} />,
       },
       {
         id: "snapshots",
@@ -178,16 +173,14 @@ export function policyView(
         count: detail.recentSnapshots.length,
         render: () => <SnapshotsTab detail={detail} now={now} />,
       },
-      ...(graph !== null
-        ? [
-            {
-              id: "relationships",
-              label: "Relationships",
-              render: () => <GraphRelationships context={graph} />,
-            },
-          ]
-        : []),
-      conditionsTab(detail.conditions, now, "policy"),
+      { id: "retention", label: "Retention", render: () => <RetentionTab detail={detail} /> },
+      // Always the last tab; what the graph adds appears inside it when it arrives.
+      detailsTab(
+        detail.conditions,
+        now,
+        "policy",
+        graph !== null ? <GraphRelationships context={graph} /> : null,
+      ),
     ],
     actions: <PolicyActions row={row} />,
   };

@@ -126,7 +126,7 @@ describe("Policy drawer", () => {
       within(panel)
         .getAllByRole("tab")
         .map((t) => t.textContent),
-    ).toEqual(["Backs up", "Runs", "Retention", "Verification", "Snapshots 1", "Conditions"]);
+    ).toEqual(["Overview", "Snapshots 1", "Retention", "Details"]);
     const tab = within(panel).getByRole("tabpanel");
     expect(within(tab).getByRole("region", { name: "What it backs up" })).toBeInTheDocument();
     expect(within(tab).getByRole("region", { name: "Where it writes" })).toBeInTheDocument();
@@ -135,7 +135,7 @@ describe("Policy drawer", () => {
   it("shows the resolved identity and the sources the last run used", async () => {
     mockApi({ [PATH]: jsonResponse(detail) });
     mountApp(OPEN);
-    const region = within(await openTab("Backs up")).getByRole("region", {
+    const region = within(await openTab("Overview")).getByRole("region", {
       name: "What it backs up",
     });
     expect(region).toHaveTextContent("kopiur@media:/data");
@@ -163,7 +163,7 @@ describe("Policy drawer", () => {
   it("names a repository that has never been verified", async () => {
     mockApi({ [PATH]: jsonResponse(detail) });
     mountApp(OPEN);
-    const region = within(await openTab("Verification")).getByRole("region", {
+    const region = within(await openTab("Overview")).getByRole("region", {
       name: "Verification",
     });
     expect(within(region).getByText("never verified")).toBeInTheDocument();

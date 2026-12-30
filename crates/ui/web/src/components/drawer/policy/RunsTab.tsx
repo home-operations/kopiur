@@ -24,7 +24,7 @@ import { DrawerSection, Instant } from "../DrawerSection";
  * How the policy's runs went: the operator's verdict on the newest completed
  * one, what `Ready` waits on, and the GitOps manual trigger.
  */
-export function RunsTab({ row, now }: { row: PolicyRow; now: Date }) {
+export function RunsSections({ row, now }: { row: PolicyRow; now: Date }) {
   const outcome = lastRun(row);
   const lamp = lastRunLamp(outcome);
   const facts: Fact[] = [
@@ -39,11 +39,6 @@ export function RunsTab({ row, now }: { row: PolicyRow; now: Date }) {
     <>
       <DrawerSection title="Last run" icon={History}>
         <Facts label="Last run" facts={facts} />
-        <p className="page__section-note">
-          The <span className="mono">LastRunSucceeded</span> condition: true when the latest run of
-          every source and repository succeeded. <span className="mono">spec.readiness.mode</span>{" "}
-          decides whether <span className="mono">Ready</span> waits on it.
-        </p>
       </DrawerSection>
       <DrawerSection title="Manual trigger" icon={Hand}>
         <Trigger trigger={row.trigger} namespace={row.namespace} now={now} />
@@ -138,7 +133,7 @@ function Trigger({
 /**
  * A failed trigger the spec still asks for, at the top of the drawer: it will
  * not run again until the token changes, so the fix is on the plate. A failed
- * run for a token no longer asked for is history and stays in the Runs tab.
+ * run for a token no longer asked for is history and stays in the Snapshots tab.
  */
 export function TriggerFinding({ trigger }: { trigger: TriggerView | null | undefined }) {
   if (trigger === null || trigger === undefined || !triggerFailedInForce(trigger)) return null;

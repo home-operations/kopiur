@@ -242,13 +242,20 @@ function Drawer({ target, onClose, leaving, onExited, depth, panelsAbove }: Draw
   const meta = KIND_META[target.kind];
   const token = inspectToken(target);
   // The open tab belongs to the resource on screen: walking to another one
-  // starts it on its first tab.
-  const [tab, setTab] = useState<{ token: string; id: string }>({ token, id: "" });
-  const selected = tab.token === token ? tab.id : "";
+  // starts it afresh. Until the reader picks one it is the view's own opening
+  // tab (a failed run's log), settled the first time the resource shows — so
+  // a state that changes later never moves the reader off the tab they are on.
+  const [tab, setTab] = useState<{ token: string; id: string | null }>({ token, id: null });
+  const chosen = tab.token === token ? tab.id : null;
   // The drawer's ages and countdowns tick; nothing inside it reads the clock
   // for itself.
   const now = useNow();
   const view = loaded.state === "ready" ? drawerView(loaded.data, now) : undefined;
+  if (view !== undefined && chosen === null) {
+    // Adopted during render, so the drawer never paints its first tab first.
+    setTab({ token, id: view.initialTab ?? view.tabs[0]?.id ?? "" });
+  }
+  const selected = chosen ?? view?.initialTab ?? "";
   return (
     <SidePanel
       kind={target.kind}

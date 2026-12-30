@@ -120,7 +120,7 @@ describe("Policy drawer — the state every screen agrees on", () => {
   it("keeps never verified quiet where the wire cannot prove verification is configured", async () => {
     const { panel } = await open(withRow({}));
     expect(panel.querySelector("dl.stats .absent--loud")).toBeNull();
-    await userEvent.click(within(panel).getByRole("tab", { name: /^Verification/ }));
+    await userEvent.click(within(panel).getByRole("tab", { name: "Overview" }));
     const tab = within(panel).getByRole("tabpanel");
     expect(tab.querySelector('.health[data-health="failed"]')).toBeNull();
     expect(within(tab).getAllByText("never verified")).toHaveLength(2);
@@ -138,7 +138,7 @@ describe("Policy drawer — the state every screen agrees on", () => {
         },
       ),
     );
-    await userEvent.click(within(panel).getByRole("tab", { name: /^Verification/ }));
+    await userEvent.click(within(panel).getByRole("tab", { name: "Overview" }));
     const loud = within(within(panel).getByRole("tabpanel")).getByText("never verified");
     expect(loud.closest(".health")).toHaveAttribute("data-health", "failed");
   });

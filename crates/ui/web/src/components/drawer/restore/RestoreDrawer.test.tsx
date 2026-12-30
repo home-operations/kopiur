@@ -77,7 +77,7 @@ describe("Restore drawer", () => {
       within(panel)
         .getAllByRole("tab")
         .map((t) => t.textContent),
-    ).toEqual(["Source", "Target", "Log", "Conditions"]);
+    ).toEqual(["Overview", "Log", "Details"]);
     // A restore has nothing to act on: no action bar at all.
     expect(panel.querySelector(".side-panel__foot")).toBeNull();
   });
@@ -85,7 +85,7 @@ describe("Restore drawer", () => {
   it("shows what the source was pinned to, not what the spec asks for now", async () => {
     mockApi({ [PATH]: jsonResponse(detail) });
     mountApp(OPEN);
-    const region = within(await openTab("Source")).getByRole("region", { name: "What it reads" });
+    const region = within(await openTab("Overview")).getByRole("region", { name: "What it reads" });
     expect(region).toHaveTextContent("media/nightly-1");
     expect(region).toHaveTextContent("k123");
     expect(region).toHaveTextContent("kopiur@media:/data");
@@ -96,7 +96,7 @@ describe("Restore drawer", () => {
     mockApi({ [PATH]: jsonResponse(detail) });
     mountApp(OPEN);
     expect(
-      within(await openTab("Source")).getByRole("region", { name: "What it reads" }),
+      within(await openTab("Overview")).getByRole("region", { name: "What it reads" }),
     ).toHaveTextContent("the whole snapshot");
   });
 
@@ -106,7 +106,7 @@ describe("Restore drawer", () => {
     });
     mountApp(OPEN);
     expect(
-      within(await openTab("Source")).getByRole("region", { name: "What it reads" }),
+      within(await openTab("Overview")).getByRole("region", { name: "What it reads" }),
     ).toHaveTextContent("docs/report.odt, music/album");
   });
 
@@ -119,7 +119,7 @@ describe("Restore drawer", () => {
     });
     mountApp(OPEN);
     expect(
-      within(await openTab("Source")).getByRole("region", { name: "What it reads" }),
+      within(await openTab("Overview")).getByRole("region", { name: "What it reads" }),
     ).toHaveTextContent("not a failure");
   });
 
@@ -136,7 +136,9 @@ describe("Restore drawer", () => {
       }),
     });
     mountApp(OPEN);
-    const region = within(await openTab("Target")).getByRole("region", { name: "Where it writes" });
+    const region = within(await openTab("Overview")).getByRole("region", {
+      name: "Where it writes",
+    });
     expect(region).toHaveTextContent("Failed attempts");
     expect(region).toHaveTextContent("Next attempt");
     expect(region).toHaveTextContent("repository backend is unreachable");
@@ -150,7 +152,9 @@ describe("Restore drawer", () => {
       }),
     });
     mountApp(OPEN);
-    const region = within(await openTab("Target")).getByRole("region", { name: "Where it writes" });
+    const region = within(await openTab("Overview")).getByRole("region", {
+      name: "Where it writes",
+    });
     expect(region).toHaveTextContent("no further attempt will run");
     expect(region).not.toHaveTextContent("Next attempt");
     expect(region).not.toHaveTextContent("due now");
@@ -159,14 +163,18 @@ describe("Restore drawer", () => {
   it("shows no retry facts for a restore that is not retrying", async () => {
     mockApi({ [PATH]: jsonResponse(detail) });
     mountApp(OPEN);
-    const region = within(await openTab("Target")).getByRole("region", { name: "Where it writes" });
+    const region = within(await openTab("Overview")).getByRole("region", {
+      name: "Where it writes",
+    });
     expect(region).not.toHaveTextContent("Failed attempts");
   });
 
   it("reports bytes and files and never a percentage", async () => {
     mockApi({ [PATH]: jsonResponse(detail) });
     mountApp(OPEN);
-    const region = within(await openTab("Target")).getByRole("region", { name: "Where it writes" });
+    const region = within(await openTab("Overview")).getByRole("region", {
+      name: "Where it writes",
+    });
     expect(region).toHaveTextContent("4.0 KiB");
     expect(region).toHaveTextContent("12 files");
     expect(region).not.toHaveTextContent("%");
@@ -175,7 +183,7 @@ describe("Restore drawer", () => {
   it("lists one row per target claim, with the operator's own message", async () => {
     mockApi({ [PATH]: jsonResponse(detail) });
     mountApp(OPEN);
-    const claims = within(await openTab("Target")).getByRole("table", { name: "Claims" });
+    const claims = within(await openTab("Overview")).getByRole("table", { name: "Claims" });
     expect(claims).toHaveTextContent("config");
     expect(claims).toHaveTextContent("the claim is not bound");
   });
@@ -223,7 +231,7 @@ describe("Restore drawer", () => {
     mockApi({ [PATH]: jsonResponse({ ...detail, conditions: [] }) });
     mountApp(OPEN);
     expect(
-      within(await openTab("Conditions")).getByText(/the operator has not reconciled this restore/),
+      within(await openTab("Details")).getByText(/the operator has not reconciled this restore/),
     ).toBeInTheDocument();
   });
 

@@ -7,22 +7,12 @@
   flex: none;
   padding: var(--space-4) var(--space-5);
 }
-/* The sentence that explains the state the panel's title carries, and under
-   it, quieter, what the kind is. */
-.drawer__lede {
-  display: grid;
-  gap: var(--space-1);
-  max-width: 70ch;
-}
+/* The sentence that explains the state the panel's title carries. */
 .drawer__verdict {
+  max-width: 70ch;
   margin: 0;
   font-size: var(--text-md);
   line-height: var(--leading-prose);
-}
-.drawer__meaning {
-  margin: 0;
-  color: var(--fg-muted);
-  font-size: var(--text-xs);
 }
 .drawer__findings {
   display: grid;
@@ -253,4 +243,49 @@
   margin: 0;
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
+}
+
+/* ---- disclosure: a section that starts closed ------------------------------ */
+/* A quiet button naming what is behind it; the content mounts under it once
+   opened. Used for a form's rarely-needed fields and for a read the drawer
+   should not pay for unasked. */
+.disclosure {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.disclosure__toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--space-2);
+  min-height: 28px;
+  padding: 0 var(--space-2) 0 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+.disclosure__toggle:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+.disclosure__chevron {
+  color: var(--fg-muted);
+  transition: transform var(--dur-base) var(--ease-out);
+}
+.disclosure[data-open="true"] .disclosure__chevron {
+  transform: rotate(90deg);
+}
+.disclosure__summary {
+  color: var(--fg-muted);
+  font-weight: var(--weight-regular);
+}
+.disclosure__body {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
 }

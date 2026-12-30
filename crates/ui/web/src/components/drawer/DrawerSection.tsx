@@ -36,7 +36,7 @@ export function Instant({ at, now }: { at: string | null | undefined; now: Date 
 
 /**
  * The gates holding a resource, each as what / why it matters, with the
- * registry one link away. A gate never self-heals, so this rides at the top of
+ * registry one link away. A gate does not clear on its own, so this rides at the top of
  * the drawer, not in a tab.
  */
 export function GateFindings({
@@ -72,11 +72,11 @@ export function GateFindings({
         })}
       </ul>
       <p className="page__section-note">
-        A gate never self-heals — it holds until a human acts. The{" "}
+        A gate holds until someone acts; it does not clear on its own. See the{" "}
         <Link to="/gates" search={namespace !== undefined ? { namespace } : {}}>
           gate registry
-        </Link>{" "}
-        explains every gate the operator can raise.
+        </Link>
+        .
       </p>
     </section>
   );

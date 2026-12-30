@@ -5,11 +5,11 @@ import { parseRef } from "../../kind";
 import { restoreVerdict, startAbsence } from "../../restore";
 import { Chain, type ChainItem } from "../Chain";
 import { DrawerHead } from "../DrawerHead";
-import { conditionsTab } from "../conditionsTab";
+import { detailsTab } from "../detailsTab";
 import { FailureFinding, type RetryFix } from "../FailureFinding";
 import { LogTail } from "../LogTail";
 import type { DrawerView } from "../views";
-import { SourceTab, TargetTab } from "./RestoreTabs";
+import { OverviewTab } from "./RestoreTabs";
 
 /** A failed restore's next step, by the operator's retry classification. */
 const RESTORE_RETRY: RetryFix = {
@@ -93,14 +93,19 @@ export function restoreView(detail: RestoreDetail, now: Date): DrawerView {
     ),
     tabsLabel: "About this restore",
     tabs: [
-      { id: "source", label: "Source", render: () => <SourceTab detail={detail} now={now} /> },
-      { id: "target", label: "Target", render: () => <TargetTab detail={detail} now={now} /> },
+      {
+        id: "overview",
+        label: "Overview",
+        render: () => <OverviewTab detail={detail} now={now} />,
+      },
       {
         id: "log",
         label: "Log",
         render: () => <LogTail lines={detail.logTail} emptyNote={RESTORE_NO_LOG} />,
       },
-      conditionsTab(detail.conditions, now, "restore"),
+      detailsTab(detail.conditions, now, "restore"),
     ],
+    // A failed restore is opened to find out why: its log comes first.
+    initialTab: verdict.lamp.key === "failed" ? "log" : undefined,
   };
 }

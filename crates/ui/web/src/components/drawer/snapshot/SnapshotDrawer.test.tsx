@@ -25,7 +25,7 @@ describe("Snapshot drawer", () => {
       within(await drawer())
         .getAllByRole("tab")
         .map((t) => t.textContent),
-    ).toEqual(["Run", "Storage", "Retention", "Lineage", "Log", "Conditions"]);
+    ).toEqual(["Overview", "Retention", "Log", "Details"]);
   });
 
   it("chains the repository and the policy it was made through", async () => {
@@ -44,7 +44,7 @@ describe("Snapshot drawer", () => {
   it("renders new bytes as not reported, never as a blank or a zero", async () => {
     mockApi({ [PATH]: jsonResponse(detail()) });
     mountApp(OPEN);
-    const run = within(await openTab("Run")).getByRole("region", { name: "This run" });
+    const run = within(await openTab("Overview")).getByRole("region", { name: "This run" });
     expect(run).toHaveTextContent("New bytes");
     expect(run).toHaveTextContent("not reported");
     expect(run).not.toHaveTextContent("New bytes0 B");
@@ -53,14 +53,14 @@ describe("Snapshot drawer", () => {
   it("never renders an absent deletion policy as a default", async () => {
     mockApi({ [PATH]: jsonResponse(detail({ row: row({ deletionPolicy: null }) })) });
     mountApp(OPEN);
-    const storage = within(await openTab("Storage")).getByRole("region", {
+    const storage = within(await openTab("Overview")).getByRole("region", {
       name: "In the repository",
     });
     expect(storage).toHaveTextContent("not set (the operator decides)");
     expect(storage).not.toHaveTextContent("Deletion policyDelete");
   });
 
-  it("charts this snapshot's size among its policy's runs into the same repository, on the Storage tab only", async () => {
+  it("charts this snapshot's size among its policy's runs into the same repository, only once its section is opened", async () => {
     mockApi({
       [PATH]: jsonResponse(detail({ row: row({ repository: "Repository/media/nas" }) })),
       "/api/v1/snapshots": jsonResponse({
@@ -76,16 +76,19 @@ describe("Snapshot drawer", () => {
     });
     mountApp(OPEN);
     await drawer();
-    // Not read until the tab is opened: a policy's history is a list call.
-    expect(calledPaths().filter((p) => p.startsWith("/api/v1/snapshots?"))).toHaveLength(0);
-    const storage = await openTab("Storage");
+    const storage = await openTab("Overview");
     const section = within(storage).getByRole("region", { name: "Size over time" });
+    // Not read until the section is opened: a policy's history is a list call.
+    expect(calledPaths().filter((p) => p.startsWith("/api/v1/snapshots?"))).toHaveLength(0);
+    await userEvent.click(within(section).getByRole("button", { name: "Size over time" }));
     const figure = await within(section).findByRole("figure");
     // Its own point is the one the readout shows, not the newest run's.
     expect(within(figure).getByRole("status")).toHaveTextContent("nightly-29");
     expect(within(figure).getByRole("status")).toHaveTextContent("(this snapshot)");
     const asked = calledPaths().find((p) => p.startsWith("/api/v1/snapshots?")) ?? "";
-    expect(section).toHaveTextContent("The 3 runs of nightly");
+    expect(section).toHaveTextContent("All 3 snapshots of nightly");
+    // What is shown is the chart's to say, never a blanket claim above it.
+    expect(section).not.toHaveTextContent("point is the one shown");
     expect(asked).toContain("namespace=media");
     expect(asked).toContain("policy=nightly");
     expect(asked).toContain(`repository=${encodeURIComponent("Repository/media/nas")}`);
@@ -94,10 +97,10 @@ describe("Snapshot drawer", () => {
   it("says there is no history to chart for a snapshot no policy governs", async () => {
     mockApi({ [PATH]: jsonResponse(detail({ row: row({ policy: null }) })) });
     mountApp(OPEN);
-    const storage = await openTab("Storage");
-    expect(within(storage).getByRole("region", { name: "Size over time" })).toHaveTextContent(
-      "no runs to trend against",
-    );
+    const storage = await openTab("Overview");
+    const section = within(storage).getByRole("region", { name: "Size over time" });
+    await userEvent.click(within(section).getByRole("button", { name: "Size over time" }));
+    expect(section).toHaveTextContent("no runs to trend against");
     expect(calledPaths().filter((p) => p.startsWith("/api/v1/snapshots?"))).toHaveLength(0);
   });
 
@@ -141,7 +144,7 @@ describe("Snapshot drawer", () => {
       ),
     });
     mountApp(OPEN);
-    const storage = await openTab("Storage");
+    const storage = await openTab("Overview");
     expect(within(storage).getByText(/wrote no snapshot to browse/)).toBeInTheDocument();
     expect(within(await foot()).queryByRole("link", { name: /Browse files/ })).toBeNull();
   });
@@ -196,7 +199,7 @@ describe("Snapshot drawer", () => {
     mockApi({ [PATH]: jsonResponse(detail()) });
     mountApp(OPEN);
     expect(
-      within(await openTab("Conditions")).getByText(
+      within(await openTab("Details")).getByText(
         /No conditions yet: the operator has not reconciled/,
       ),
     ).toBeInTheDocument();

@@ -15,7 +15,17 @@ import { LastObserved } from "../../RepositoryTable";
 import { DrawerSection, Instant } from "../DrawerSection";
 import { StopSession } from "./StopSession";
 
-export function StorageTab({ detail, now }: { detail: RepositoryDetail; now: Date }) {
+/** What it stores and how it is reached, then what a scan and the probe last found. */
+export function OverviewTab({ detail, now }: { detail: RepositoryDetail; now: Date }) {
+  return (
+    <>
+      <StorageSections detail={detail} now={now} />
+      <CatalogSections detail={detail} now={now} />
+    </>
+  );
+}
+
+function StorageSections({ detail, now }: { detail: RepositoryDetail; now: Date }) {
   const { summary } = detail;
   return (
     <>
@@ -106,15 +116,12 @@ function discoveredWithCoverage(catalog: CatalogView): string {
   return note === null || base === EMPTY_CELL ? base : `${base} (${note})`;
 }
 
-export function CatalogTab({ detail, now }: { detail: RepositoryDetail; now: Date }) {
+function CatalogSections({ detail, now }: { detail: RepositoryDetail; now: Date }) {
   return (
     <>
       <DrawerSection title="Catalog" icon={FolderSearch}>
         {detail.catalog === null || detail.catalog === undefined ? (
-          <p className="page__section-note">
-            No catalog scan has been recorded. A scan lists backups already in the repository, such
-            as ones from another cluster.
-          </p>
+          <p className="page__section-note">No catalog scan has been recorded.</p>
         ) : (
           <Facts
             label="Catalog"
@@ -129,10 +136,7 @@ export function CatalogTab({ detail, now }: { detail: RepositoryDetail; now: Dat
 
       <DrawerSection title="Health probe" icon={HeartPulse}>
         {detail.health === null || detail.health === undefined ? (
-          <p className="page__section-note">
-            No probe result has been recorded. The probe flags an unreachable backend before a
-            backup fails on it.
-          </p>
+          <p className="page__section-note">No probe result has been recorded.</p>
         ) : (
           <Facts
             label="Health probe"
@@ -154,14 +158,13 @@ export function CatalogTab({ detail, now }: { detail: RepositoryDetail; now: Dat
   );
 }
 
-export function SessionsTab({ detail, now }: { detail: RepositoryDetail; now: Date }) {
+/** Who is browsing it: the first section of the Details tab. */
+export function SessionsSection({ detail, now }: { detail: RepositoryDetail; now: Date }) {
   const { summary } = detail;
   return (
     <DrawerSection title="Browse sessions" icon={TerminalSquare}>
       {detail.sessions.length === 0 ? (
-        <p className="page__section-note">
-          No browse session is running. Start one from a snapshot to list and download its files.
-        </p>
+        <p className="page__section-note">No browse session is running.</p>
       ) : (
         <ul className="ref-list ref-list--stacked" aria-label="Browse sessions">
           {detail.sessions.map((session) => (

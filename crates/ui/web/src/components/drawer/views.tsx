@@ -28,6 +28,12 @@ export interface DrawerView {
   /** Names the tab list: "About this policy". */
   tabsLabel: string;
   tabs: readonly TabSpec[];
+  /**
+   * The tab a drawer opens on when it is not the first: a failed run opens on
+   * its log. Read once, when the resource first shows; the reader's own choice
+   * is kept after that.
+   */
+  initialTab?: string | undefined;
   actions?: ReactNode;
 }
 

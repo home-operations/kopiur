@@ -12,16 +12,15 @@ import { countFact } from "../../countFact";
 import { cardFacts } from "../../objectCard";
 import { repositoryVerdict } from "../../repository";
 import { RepositoryActions } from "../../RepositoryActions";
-import { nodeMeaning } from "../../topology/drawer";
 import type { TopologyModel } from "../../topology/model";
 import { Chain, type ChainItem } from "../Chain";
 import { DrawerHead } from "../DrawerHead";
-import { conditionsTab } from "../conditionsTab";
+import { detailsTab } from "../detailsTab";
 import { DrawerSection, GateFindings } from "../DrawerSection";
 import { GraphFindings, GraphRelationships } from "../GraphSections";
 import { graphContext } from "../graphFacts";
 import type { DrawerView } from "../views";
-import { CatalogTab, MaintenanceCoverage, SessionsTab, StorageTab } from "./RepositoryTabs";
+import { MaintenanceCoverage, OverviewTab, SessionsSection } from "./RepositoryTabs";
 
 /** What the repository drawer reads besides the detail: rows that give its chain live pills. */
 export interface RepositoryExtras {
@@ -64,9 +63,9 @@ function replicationItem(
 
 /**
  * One repository: what it is doing (the verdict), what feeds it and what it
- * feeds (the chain), its headline numbers and anything holding it — then,
- * a tab away each, what is in it, whether it can be reached, how it is
- * maintained, who is browsing it, and the raw conditions.
+ * feeds (the chain), its headline numbers and anything holding it — then
+ * three tabs: what is in it and how it is reached, how it is maintained, and
+ * who is browsing it, its relationships and its conditions.
  */
 export function repositoryView(
   kind: "repository" | "clusterRepository",
@@ -90,7 +89,6 @@ export function repositoryView(
     head: (
       <DrawerHead
         verdict={{ label: "Repository verdict", text: verdict.text }}
-        meaning={nodeMeaning(kind === "clusterRepository" ? "clusterRepository" : "repository")}
         chain={
           <Chain
             namespace={namespace}
@@ -153,8 +151,11 @@ export function repositoryView(
     ),
     tabsLabel: "About this repository",
     tabs: [
-      { id: "storage", label: "Storage", render: () => <StorageTab detail={detail} now={now} /> },
-      { id: "catalog", label: "Catalog", render: () => <CatalogTab detail={detail} now={now} /> },
+      {
+        id: "overview",
+        label: "Overview",
+        render: () => <OverviewTab detail={detail} now={now} />,
+      },
       {
         id: "maintenance",
         label: "Maintenance",
@@ -164,22 +165,16 @@ export function repositoryView(
           </DrawerSection>
         ),
       },
-      {
-        id: "sessions",
-        label: "Sessions",
-        count: detail.sessions.length,
-        render: () => <SessionsTab detail={detail} now={now} />,
-      },
-      ...(graph !== null
-        ? [
-            {
-              id: "relationships",
-              label: "Relationships",
-              render: () => <GraphRelationships context={graph} />,
-            },
-          ]
-        : []),
-      conditionsTab(detail.conditions, now, "repository"),
+      // Always the last tab; what the graph adds appears inside it when it arrives.
+      detailsTab(
+        detail.conditions,
+        now,
+        "repository",
+        <>
+          <SessionsSection detail={detail} now={now} />
+          {graph !== null ? <GraphRelationships context={graph} /> : null}
+        </>,
+      ),
     ],
     actions: (
       <div className="drawer-actions">

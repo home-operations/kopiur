@@ -55,7 +55,7 @@ describe("Repository drawer — nothing reported yet", () => {
   it("says no catalog scan has run rather than showing zeroes, nor any probe", async () => {
     mock();
     mountApp(FRESH);
-    const tab = await openTab("Catalog");
+    const tab = await openTab("Overview");
     const catalog = within(tab).getByRole("region", { name: "Catalog" });
     expect(catalog).toHaveTextContent("No catalog scan has been recorded");
     expect(catalog).not.toHaveTextContent("0");
@@ -68,7 +68,7 @@ describe("Repository drawer — nothing reported yet", () => {
     mock({ ...bare, catalog: { discoveredBackupCount: 1000, coverage: "partial" } });
     mountApp(FRESH);
     expect(
-      within(await openTab("Catalog")).getByRole("region", { name: "Catalog" }),
+      within(await openTab("Overview")).getByRole("region", { name: "Catalog" }),
     ).toHaveTextContent("1,000 (newest window only; deleted snapshots are not expired)");
   });
 
@@ -86,7 +86,7 @@ describe("Repository drawer — nothing reported yet", () => {
     mock();
     mountApp(FRESH);
     expect(
-      within(await openTab("Storage")).getByRole("region", { name: "Access" }),
+      within(await openTab("Overview")).getByRole("region", { name: "Access" }),
     ).toHaveTextContent("No repository server is running");
   });
 
@@ -94,7 +94,7 @@ describe("Repository drawer — nothing reported yet", () => {
     mock();
     mountApp(FRESH);
     expect(
-      within(await openTab("Conditions")).getByRole("region", { name: "Conditions" }),
+      within(await openTab("Details")).getByRole("region", { name: "Conditions" }),
     ).toHaveTextContent("the operator has not reconciled this repository");
   });
 
