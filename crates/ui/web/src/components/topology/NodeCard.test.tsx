@@ -28,6 +28,11 @@ describe("NodeCard", () => {
     );
   });
 
+  it("is not draggable: a drag on a plate pans the board, it does not carry the link off", async () => {
+    renderWithRouter(card("present"));
+    expect(await screen.findByRole("link")).toHaveAttribute("draggable", "false");
+  });
+
   it("draws one the caller may not see neutrally, with nothing to open", async () => {
     renderWithRouter(card("notVisible"));
     const plate = await screen.findByRole("group", { name: /nas/ });

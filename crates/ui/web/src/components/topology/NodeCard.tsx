@@ -68,6 +68,9 @@ export function NodeCard({ node }: { node: TopologyNode }) {
   return (
     <InspectLink
       className="topo-node"
+      // A drag on a plate pans the board; the browser's own link drag would
+      // carry the address off instead.
+      draggable={false}
       data-kind={KIND_META[target.kind].slug}
       target={target}
       data={{ ...marks, "data-selected": selected ? "true" : undefined }}
