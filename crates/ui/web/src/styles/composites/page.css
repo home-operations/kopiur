@@ -434,3 +434,79 @@
 .drawer__head:has(> .refresh-notice) {
   padding-bottom: 0;
 }
+
+/* ---- a list's toolbar ------------------------------------------------------
+   The name filter, the page's other filters, how many rows are left, then —
+   pushed to the end — the page's action and the table's Columns menu. */
+
+.name-filter {
+  flex: 0 1 15rem;
+  min-width: 9rem;
+  height: var(--control-h);
+}
+
+.name-filter input {
+  height: 100%;
+}
+
+/* The browser's own clear cross would sit beside ours. */
+.name-filter input::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+.name-filter__clear {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-right: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.name-filter__clear:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+/* "3 of 8". Empty when the filters left every row, and then takes no room. */
+.toolbar__count {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.toolbar__count:empty {
+  display: none;
+}
+
+/* The page's action (an `ActionPanel`): its trigger is an item of the toolbar,
+   beside the Columns menu, and its inline form opens as a full row under the
+   toolbar — an open form must not push the filters about. */
+.toolbar > .action {
+  display: contents;
+}
+
+.toolbar > .action > .button {
+  margin-left: auto;
+}
+
+.toolbar > .action ~ .toolbar__end {
+  margin-left: 0;
+}
+
+.toolbar > .action > .action__confirm {
+  flex: 1 0 100%;
+  order: 2;
+}
+
+/* In a toolbar the health chips are one more filter, on the same row. */
+.toolbar > .health-strip {
+  min-width: 0;
+}
