@@ -9,7 +9,7 @@ import type {
 import { unknownVariant } from "../util/assertNever";
 import { Finding } from "./Finding";
 import { HealthBadge } from "./HealthBadge";
-import { doctorOrder, doctorOutcomeLamp } from "./doctor";
+import { doctorOrder, doctorOutcomeLamp, otherObjects } from "./doctor";
 import { rollsUpObjects } from "./doctorRollup";
 import { Message } from "./Message";
 import { ObjectRef } from "./ObjectRef";
@@ -260,7 +260,7 @@ function FindingCell({
     ? []
     : [
         ...check.objects.map((object): Found => ({ known: true, object })),
-        ...check.otherObjects.map((object): Found => ({ known: false, object })),
+        ...otherObjects(check).map((object): Found => ({ known: false, object })),
       ];
   const note = check.note ?? "";
   if (what.length === 0 && denied.length === 0 && note.length === 0 && objects.length === 0) {

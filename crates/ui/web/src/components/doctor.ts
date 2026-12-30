@@ -1,6 +1,6 @@
 import { CircleCheck, CircleHelp, OctagonX, ShieldOff, TriangleAlert } from "lucide-react";
 
-import type { DoctorCheckView, DoctorOutcomeView } from "../api/types";
+import type { DoctorCheckView, DoctorOtherObjectView, DoctorOutcomeView } from "../api/types";
 import { unknownVariant } from "../util/assertNever";
 import type { Lamp } from "./health";
 
@@ -41,6 +41,17 @@ export function doctorOutcomeLamp(outcome: DoctorOutcomeView): Lamp {
  * own order kept within each. A report that opens on eight green rows makes
  * the reader hunt for the two that matter.
  */
+/**
+ * A check's findings on kinds the server does not know. Read defensively: the
+ * field is newer than the report, and a backend that predates it (a rolling
+ * upgrade puts this bundle in front of one for a moment) sends none — which
+ * must read as "none", not take the page to its error boundary.
+ */
+export function otherObjects(check: DoctorCheckView): readonly DoctorOtherObjectView[] {
+  const sent: unknown = check.otherObjects;
+  return Array.isArray(sent) ? (sent as DoctorOtherObjectView[]) : [];
+}
+
 export function doctorOrder(checks: readonly DoctorCheckView[]): DoctorCheckView[] {
   const rank = (check: DoctorCheckView): number => {
     switch (doctorOutcomeLamp(check.outcome).key) {

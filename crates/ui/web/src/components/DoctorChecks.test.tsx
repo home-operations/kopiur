@@ -472,6 +472,17 @@ describe("DoctorChecks — the objects a check found", () => {
     errors.mockRestore();
   });
 
+  it("reads a report from a server that predates otherObjects without failing", async () => {
+    // The console and its backend ship together, but a rolling upgrade can
+    // put this bundle in front of an older one for a moment.
+    const older = { ...serverCheck("no-stuck-work") } as Partial<DoctorCheckView>;
+    delete older.otherObjects;
+    await render(<DoctorChecks checks={[older as DoctorCheckView]} namespace={undefined} />);
+    expect(
+      within(nth(checkRows(), 0)).getByRole("list", { name: "Objects no-stuck-work found" }),
+    ).toBeInTheDocument();
+  });
+
   it("draws no list for a check about no object", async () => {
     await render(
       <DoctorChecks checks={[{ ...credentialsUnreadable, objects: [] }]} namespace={undefined} />,

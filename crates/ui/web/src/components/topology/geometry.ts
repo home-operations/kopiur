@@ -99,9 +99,11 @@ export function edgeLabel(
   const status = words.status ?? "";
   const full = [words.label ?? "", status].filter((word) => word.length > 0).join(" · ");
   if (full.length === 0) return null;
+  // Read more than once below, so no single-pass iterable is left half-read.
+  plates = [...plates];
   const obstacles = [...plates].map(plateRect);
   const all = [...lines];
-  const whole = place(points, obstacles, measure(full), all, "clear");
+  const whole = edgeLabelPlace(points, plates, measure(full), all);
   if (whole !== null) return { ...whole, text: full };
   if (status.length === 0) return null;
   const word =
