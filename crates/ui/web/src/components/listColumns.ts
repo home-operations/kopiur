@@ -246,34 +246,6 @@ export const REPLICATION_COLUMNS: readonly ColumnSpec<ReplicationColumn>[] = [
   { id: "run", label: "Run", width: 130, min: 120, locked: true, resizable: false },
 ];
 
-export type DoctorColumn = "outcome" | "check" | "scope" | "finding";
-
-/**
- * The outcome and the check name the row, so neither can be hidden or moved;
- * the finding is the prose column and takes the room that is left.
- */
-export const DOCTOR_COLUMNS: readonly ColumnSpec<DoctorColumn>[] = [
-  {
-    id: "outcome",
-    label: "Outcome",
-    width: 130,
-    min: 130,
-    locked: true,
-    sort: "state",
-    primary: true,
-  },
-  { id: "check", label: "Check", width: 240, min: 140, locked: true, sort: "text" },
-  {
-    id: "scope",
-    label: "Scope",
-    width: 200,
-    min: 160,
-    className: "doctor-checks__scope",
-    sort: "text",
-  },
-  { id: "finding", label: "Finding", width: 400, min: 260 },
-];
-
 export type GateColumn = "severity" | "condition" | "blockedWhen" | "reason" | "appliesTo";
 
 /** Severity and condition name the gate, so they stay; the reason takes what is left. */

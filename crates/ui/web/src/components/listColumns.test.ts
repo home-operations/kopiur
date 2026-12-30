@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  DOCTOR_COLUMNS,
   GATE_COLUMNS,
   MAINTENANCE_COLUMNS_WITH_ACTION,
   POLICY_COLUMNS,
@@ -72,7 +71,6 @@ describe("list column floors", () => {
       maintenance: MAINTENANCE_COLUMNS_WITH_ACTION,
       replications: REPLICATION_COLUMNS,
       snapshots: SNAPSHOT_COLUMNS,
-      doctor: DOCTOR_COLUMNS,
       gates: GATE_COLUMNS,
     })) {
       expect(

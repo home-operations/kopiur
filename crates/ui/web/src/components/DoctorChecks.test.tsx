@@ -3,7 +3,7 @@ import { screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { DoctorCheckView } from "../api/types";
-import { bodyRows, nth, renderWithRouter } from "../test-utils";
+import { nth, renderWithRouter } from "../test-utils";
 import {
   credentialsNotPermitted,
   credentialsUnreadable,
@@ -11,10 +11,15 @@ import {
 } from "../testing/doctorFixture";
 import { DoctorChecks } from "./DoctorChecks";
 
-/** The table sorts through the address bar, so it renders inside a router. */
+/** The report's references are links, so it renders inside a router. */
 async function render(element: ReactElement) {
   renderWithRouter(element);
-  await screen.findByRole("table");
+  await screen.findAllByRole("listitem");
+}
+
+/** One row per check, in the order the report draws them. */
+function checkRows(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>(".doctor-check"));
 }
 
 /**
@@ -54,11 +59,10 @@ describe("DoctorChecks", () => {
   it("renders one row per check with its outcome lamp, and only a failure carries what/why/fix", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await render(<DoctorChecks checks={checks} namespace={undefined} />);
-    const table = screen.getByRole("table", { name: "Doctor checks" });
-    const rows = bodyRows(table);
+    const rows = checkRows();
     expect(rows).toHaveLength(5);
     const named = (id: string) => {
-      const row = rows.find((r) => r.textContent.includes(`${id}:`));
+      const row = rows.find((r) => r.dataset.check === id);
       if (row === undefined) throw new Error(`no row for ${id}`);
       return row;
     };
@@ -71,11 +75,20 @@ describe("DoctorChecks", () => {
 
     const fail = named("no-stuck-work");
     expect(fail.querySelector(".health")).toHaveAttribute("data-health", "failed");
-    expect(fail).toHaveTextContent("snapshot media/nightly-1: blocked on MoverPermitted=False");
+    // The check's sentence is its one object's message again ("1 blocked or
+    // stuck: snapshot media/nightly-1: blocked on …"): it is said once, by
+    // the object, and so is the fix they share.
+    expect(fail.textContent.split("blocked on MoverPermitted=False")).toHaveLength(2);
+    expect(fail).not.toHaveTextContent("1 blocked or stuck");
+    expect(within(fail).getByRole("link", { name: /nightly-1$/ })).toBeInTheDocument();
     expect(fail).toHaveTextContent("this block never self-heals");
-    const fix = fail.querySelector(".fix-plate");
-    expect(fix).toHaveTextContent("Fix");
-    expect(fix).toHaveTextContent("run the command in the condition message above");
+    const fixes = Array.from(fail.querySelectorAll(".doctor-checks__objects .fix-plate"));
+    expect(fixes).toHaveLength(1);
+    expect(nth(fixes, 0)).toHaveTextContent("Fix");
+    expect(nth(fixes, 0)).toHaveTextContent("run the command in the condition message above");
+    expect(fail.textContent.split("run the command in the condition message above")).toHaveLength(
+      2,
+    );
 
     const unread = named("quantum-parity");
     expect(unread.querySelector(".health")).toHaveAttribute("data-health", "unknown");
@@ -85,7 +98,7 @@ describe("DoctorChecks", () => {
 
   it("renders a warning as its one sentence, with no fix plate to invent", async () => {
     await render(<DoctorChecks checks={[credentialsUnreadable]} namespace={undefined} />);
-    const row = nth(bodyRows(screen.getByRole("table")), 0);
+    const row = nth(checkRows(), 0);
     expect(row.querySelector(".health")).toHaveAttribute("data-health", "degraded");
     expect(row).toHaveTextContent(
       "could not verify 1 secret(s): media/nas-pw: 500 InternalError: etcd timeout",
@@ -96,17 +109,18 @@ describe("DoctorChecks", () => {
     expect(row.querySelector(".doctor-checks__denied")).toBeNull();
   });
 
-  it("names each check as `id: title` on one line (#695)", async () => {
+  it("names each check by its title, with its id beside it as the token to copy (#695)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await render(<DoctorChecks checks={checks} namespace={undefined} />);
-    const rows = bodyRows(screen.getByRole("table"));
-    const cell = rows
-      .find((r) => r.textContent.includes("no-stuck-work"))
-      ?.querySelector(".doctor-checks__check");
-    expect(cell).not.toBeNull();
-    // One element, read in one breath: the id, a separator, the title.
-    expect(cell?.textContent).toBe("no-stuck-work: no blocked or stuck work");
-    expect(cell?.firstElementChild).toHaveClass("doctor-checks__id");
+    const rows = checkRows();
+    const row = rowOf(rows, "no-stuck-work");
+    // The title is what the row is called; the id is the muted mono token
+    // `?checks=` and the CLI take — never a second, unexplained finding.
+    expect(row.querySelector(".doctor-checks__check")?.textContent).toBe(
+      "no blocked or stuck work",
+    );
+    expect(row.querySelector(".doctor-checks__id")).toHaveClass("mono");
+    expect(row.querySelector(".doctor-checks__finding .doctor-checks__id")).toBeNull();
     warn.mockRestore();
   });
 
@@ -118,8 +132,9 @@ describe("DoctorChecks", () => {
       { ...serverCheck("recent-warnings"), what: "131 failed object(s) retained as history" },
     ];
     await render(<DoctorChecks checks={chatty} namespace={undefined} />);
-    const row = nth(bodyRows(screen.getByRole("table")), 0);
-    expect(row).toHaveTextContent("recent-warnings: recent warning events");
+    const row = nth(checkRows(), 0);
+    expect(row).toHaveTextContent("recent warning events");
+    expect(row).toHaveClass("doctor-check--pass");
     expect(row).not.toHaveTextContent("retained as history");
     expect(row.querySelector(".finding")).toBeNull();
   });
@@ -132,7 +147,7 @@ describe("DoctorChecks", () => {
     // "scoped to media" over them was an overstatement.
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await render(<DoctorChecks checks={checks} namespace="media" />);
-    const rows = bodyRows(screen.getByRole("table"));
+    const rows = checkRows();
     // Namespace-scoped: narrowed, and only narrowed.
     expect(rowOf(rows, "no-stuck-work")).toHaveTextContent("scoped to media");
     expect(rowOf(rows, "no-stuck-work")).not.toHaveTextContent(/cluster-scoped/i);
@@ -151,7 +166,7 @@ describe("DoctorChecks", () => {
   it("does not claim a namespace narrowed anything when the run had none", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await render(<DoctorChecks checks={checks} namespace={undefined} />);
-    const rows = bodyRows(screen.getByRole("table"));
+    const rows = checkRows();
     expect(rowOf(rows, "no-stuck-work")).toHaveTextContent(/every namespace/i);
     expect(rowOf(rows, "credentials-present")).toHaveTextContent(/every namespace/i);
     expect(rowOf(rows, "credentials-present")).toHaveTextContent(/cluster-scoped/i);
@@ -163,7 +178,7 @@ describe("DoctorChecks", () => {
   it("shows a check the viewer may not run with the server's sentence and fix (#798)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await render(<DoctorChecks checks={checks} namespace={undefined} />);
-    const rows = bodyRows(screen.getByRole("table"));
+    const rows = checkRows();
 
     const secrets = rowOf(rows, "credentials-present");
     expect(secrets).toHaveAttribute("data-not-permitted", "true");
@@ -197,7 +212,7 @@ describe("DoctorChecks", () => {
   it("keeps a failure's verdict and adds what it was refused beneath it", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await render(<DoctorChecks checks={checks} namespace={undefined} />);
-    const fail = rowOf(bodyRows(screen.getByRole("table")), "no-stuck-work");
+    const fail = rowOf(checkRows(), "no-stuck-work");
     expect(fail.querySelector(".health")).toHaveAttribute("data-health", "failed");
     // The row is a failure, not a not-permitted row.
     expect(fail).not.toHaveAttribute("data-not-permitted");
@@ -216,7 +231,7 @@ describe("DoctorChecks", () => {
     // Secret this viewer read.
     const noted = serverCheck("credentials-present");
     await render(<DoctorChecks checks={[noted]} namespace={undefined} />);
-    const row = nth(bodyRows(screen.getByRole("table")), 0);
+    const row = nth(checkRows(), 0);
     expect(row.querySelector(".health")).toHaveAttribute("data-health", "healthy");
     expect(row).not.toHaveAttribute("data-not-permitted");
     const note = row.querySelector(".doctor-checks__denied");
@@ -245,12 +260,12 @@ describe("DoctorChecks — order", () => {
         namespace={undefined}
       />,
     );
-    const outcomes = bodyRows(screen.getByRole("table")).map((row) =>
+    const outcomes = checkRows().map((row) =>
       row.querySelector(".health")?.getAttribute("data-health"),
     );
     expect(outcomes).toEqual(["failed", "degraded", "unknown", "healthy", "healthy"]);
     // The server's order is kept within an outcome.
-    const passes = bodyRows(screen.getByRole("table")).slice(3);
+    const passes = checkRows().slice(3);
     expect(nth(passes, 0)).toHaveTextContent("crds-installed");
     expect(nth(passes, 1)).toHaveTextContent("controller-running");
     warn.mockRestore();
@@ -289,7 +304,7 @@ describe("DoctorChecks — the objects a check found", () => {
         now={new Date("2026-10-08T12:00:00Z")}
       />,
     );
-    const row = nth(bodyRows(screen.getByRole("table")), 0);
+    const row = nth(checkRows(), 0);
     expect(row).toHaveTextContent("(+1 more)");
     const list = within(row).getByRole("list", { name: "Objects no-stuck-work found" });
     const items = within(list).getAllByRole("listitem");
@@ -309,6 +324,47 @@ describe("DoctorChecks — the objects a check found", () => {
         .getByRole("link", { name: /shared/ })
         .getAttribute("href"),
     ).toMatch(/inspect=cluster-repository%2Fshared$/);
+  });
+
+  it("says a roll-up of its objects once, through the objects, however many there are", async () => {
+    const rolled: DoctorCheckView = {
+      ...serverCheck("no-stuck-work"),
+      check: "recent-warnings",
+      what: "2 warning(s) in the last hour: MissingDependency media/a: missing dependency: Repository media/gone. | Held media/b: held by a gate",
+      why: "warnings are how the operator says something needs a look",
+      fix: "read each object's message",
+      denied: [],
+      objects: [
+        {
+          kind: "snapshotPolicy",
+          namespace: "media",
+          name: "a",
+          failing: false,
+          // An event's message leads with its reason; the sentence puts the
+          // object's name between the two.
+          message: "MissingDependency: missing dependency: Repository media/gone.",
+        },
+        {
+          kind: "snapshot",
+          namespace: "media",
+          name: "b",
+          failing: false,
+          message: "held by a gate",
+          fix: "release the gate",
+        },
+      ],
+    };
+    await render(<DoctorChecks checks={[rolled]} namespace={undefined} />);
+    const row = nth(checkRows(), 0);
+    expect(row).not.toHaveTextContent("2 warning(s) in the last hour");
+    expect(row.querySelector(".finding")).toBeNull();
+    expect(row.textContent.split("missing dependency: Repository media/gone.")).toHaveLength(2);
+    // Why it matters is the check's own and is kept; its fix is drawn because
+    // one object has none of its own to follow.
+    expect(row).toHaveTextContent("warnings are how the operator says");
+    expect(row.querySelector(".doctor-checks__finding > .fix-plate")).toHaveTextContent(
+      "read each object's message",
+    );
   });
 
   it("draws no list for a check about no object", async () => {

@@ -178,15 +178,13 @@ function Doctor() {
         </QueryState>
       </section>
 
-      <p className="page__prose">
-        Checks run as you: a check you may not run is marked Not permitted and names the grant it
-        needs. The Scope column shows what each check read; installation checks such as{" "}
-        <span className="mono">crds-installed</span> ignore the namespace. A blocked object names
-        its gate; the{" "}
+      <p className="page__section-note">
+        Checks run with your own permissions: one you may not run says which grant it needs. A
+        blocked object names its gate; the{" "}
         <Link to="/gates" search={namespace !== undefined ? { namespace } : {}}>
           gate registry
         </Link>{" "}
-        explains every gate the operator can raise.
+        explains each one.
       </p>
     </div>
   );
