@@ -4,7 +4,7 @@ import { useId } from "react";
 import { HEALTH_ORDER } from "../health";
 import { NodeCard } from "./NodeCard";
 import type { LaidOut } from "./elk";
-import { edgeLabelPlace, polylinePath } from "./geometry";
+import { edgeLabel, polylinePath } from "./geometry";
 import type { TopologyModel } from "./model";
 import { useBoardScroll } from "./useBoardScroll";
 
@@ -118,21 +118,18 @@ export function Graph({ model, layout }: GraphProps) {
                   edge.style.marker === "none"
                     ? undefined
                     : `url(#${markers}-${edge.style.marker}-${edge.lamp.key})`;
-                const words = [
-                  edge.edge.label ?? undefined,
-                  edge.lamp.key === "healthy" ? undefined : edge.lamp.word,
-                ]
-                  .filter((word): word is string => word !== undefined && word.length > 0)
-                  .join(" · ");
-                const at =
-                  words.length > 0
-                    ? edgeLabelPlace(
-                        path.points,
-                        layout.nodes.values(),
-                        words.length * LABEL_CHAR,
-                        lines,
-                      )
-                    : null;
+                // The state's word is always drawn on an edge that is not
+                // healthy; its label gives way first (`edgeLabel`).
+                const at = edgeLabel(
+                  {
+                    label: edge.edge.label,
+                    status: edge.lamp.key === "healthy" ? undefined : edge.lamp.word,
+                  },
+                  path.points,
+                  layout.nodes.values(),
+                  lines,
+                  (text) => text.length * LABEL_CHAR,
+                );
                 return (
                   <g key={edge.id} data-edge-id={edge.id} data-edge={edge.style.key}>
                     <path
@@ -147,7 +144,7 @@ export function Graph({ model, layout }: GraphProps) {
                     />
                     {at !== null ? (
                       <text className="topo-edge__label" x={at.x} y={at.y} textAnchor={at.anchor}>
-                        {words}
+                        {at.text}
                       </text>
                     ) : null}
                   </g>

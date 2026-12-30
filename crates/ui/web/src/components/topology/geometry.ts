@@ -29,7 +29,7 @@ const LABEL_CLEARANCE = 3;
 export interface LabelPlace {
   x: number;
   y: number;
-  anchor: "middle" | "start";
+  anchor: "middle" | "start" | "end";
 }
 
 interface Rect {
@@ -66,8 +66,67 @@ export function edgeLabelPlace(
   width: number,
   lines: Iterable<{ points: readonly ElkPoint[] }>,
 ): LabelPlace | null {
+  return place(points, [...plates].map(plateRect), width, [...lines], "clear");
+}
+
+/** What an edge has to say on the board: its label (a cron, a selector) and, when it is not healthy, its state's word. */
+export interface EdgeWords {
+  label?: string | null | undefined;
+  status?: string | undefined;
+}
+
+/**
+ * The words an edge is drawn with, and where.
+ *
+ * A healthy edge's label is a nicety: where it cannot be read it is left out
+ * ({@link edgeLabelPlace}). **An edge's state is not.** A failed edge with no
+ * word beside it says "failed" by its colour alone, which is the one thing
+ * this console never does — so the state's word is always drawn, giving up
+ * the rest in order: the label and the word where both are clear; the word
+ * alone where it is clear; the word on either side of any segment, off every
+ * plate, though another line may run under it (it is knocked out of the
+ * line); and at the last, the word at the middle of the longest segment.
+ *
+ * `measure` is how wide a text is drawn.
+ */
+export function edgeLabel(
+  words: EdgeWords,
+  points: readonly ElkPoint[],
+  plates: Iterable<NodeBox>,
+  lines: Iterable<{ points: readonly ElkPoint[] }>,
+  measure: (text: string) => number,
+): (LabelPlace & { text: string }) | null {
+  const status = words.status ?? "";
+  const full = [words.label ?? "", status].filter((word) => word.length > 0).join(" · ");
+  if (full.length === 0) return null;
   const obstacles = [...plates].map(plateRect);
-  const segments = [...lines].flatMap((line) => segmentRects(line.points));
+  const all = [...lines];
+  const whole = place(points, obstacles, measure(full), all, "clear");
+  if (whole !== null) return { ...whole, text: full };
+  if (status.length === 0) return null;
+  const word =
+    place(points, obstacles, measure(status), all, "clear") ??
+    place(points, obstacles, measure(status), all, "offPlates") ??
+    place(points, obstacles, measure(status), all, "anywhere");
+  return word === null ? null : { ...word, text: status };
+}
+
+/**
+ * How much a label may touch: nothing (`clear`); other lines but no plate,
+ * on either side of a segment of any length (`offPlates`); or anything
+ * (`anywhere`) — the longest segment, whatever is there.
+ */
+type Leniency = "clear" | "offPlates" | "anywhere";
+
+function place(
+  points: readonly ElkPoint[],
+  plates: readonly Rect[],
+  width: number,
+  lines: readonly { points: readonly ElkPoint[] }[],
+  leniency: Leniency,
+): LabelPlace | null {
+  const segments = leniency === "clear" ? lines.flatMap((line) => segmentRects(line.points)) : [];
+  const obstacles = leniency === "anywhere" ? [] : [...plates, ...segments];
   let best: { place: LabelPlace; length: number } | null = null;
   for (let i = 0; i + 1 < points.length; i += 1) {
     const from = points[i];
@@ -80,35 +139,59 @@ export function edgeLabelPlace(
     // A sloped line (an edge the engine did not route) is labelled as a
     // horizontal one is: above its middle.
     const upright = from.x === to.x && from.y !== to.y;
-    if (!upright && length < width) {
+    if (leniency === "clear" && !upright && length < width) {
       continue;
     }
-    const box: Rect = upright
-      ? {
-          left: mid.x + LABEL_GAP,
-          top: mid.y - LABEL_HEIGHT / 2,
-          right: mid.x + LABEL_GAP + width,
-          bottom: mid.y + LABEL_HEIGHT / 2,
-        }
-      : {
-          left: mid.x - width / 2,
-          top: mid.y - LABEL_GAP - LABEL_HEIGHT,
-          right: mid.x + width / 2,
-          bottom: mid.y - LABEL_GAP,
-        };
-    if ([...obstacles, ...segments].some((other) => overlaps(box, other))) {
+    if (best !== null && length <= best.length) {
       continue;
     }
-    if (best === null || length > best.length) {
-      best = {
-        length,
-        place: upright
-          ? { x: box.left, y: mid.y + LABEL_HEIGHT / 2 - LABEL_CLEARANCE, anchor: "start" }
-          : { x: mid.x, y: mid.y - LABEL_GAP, anchor: "middle" },
-      };
+    // The side a label prefers — above a run, right of a rise — then, when
+    // it may, the other.
+    const sides: Side[] = leniency === "offPlates" ? ["near", "far"] : ["near"];
+    for (const side of sides) {
+      const candidate = labelAt(mid, width, upright, side);
+      if (obstacles.some((other) => overlaps(candidate.box, other))) continue;
+      best = { length, place: candidate.place };
+      break;
     }
   }
   return best?.place ?? null;
+}
+
+type Side = "near" | "far";
+
+/** A label's box and origin beside the middle of a segment, on one side of it. */
+function labelAt(
+  mid: ElkPoint,
+  width: number,
+  upright: boolean,
+  side: Side,
+): { box: Rect; place: LabelPlace } {
+  if (upright) {
+    const left = side === "near" ? mid.x + LABEL_GAP : mid.x - LABEL_GAP - width;
+    return {
+      box: {
+        left,
+        top: mid.y - LABEL_HEIGHT / 2,
+        right: left + width,
+        bottom: mid.y + LABEL_HEIGHT / 2,
+      },
+      place: {
+        x: side === "near" ? left : left + width,
+        y: mid.y + LABEL_HEIGHT / 2 - LABEL_CLEARANCE,
+        anchor: side === "near" ? "start" : "end",
+      },
+    };
+  }
+  const top = side === "near" ? mid.y - LABEL_GAP - LABEL_HEIGHT : mid.y + LABEL_GAP;
+  return {
+    box: { left: mid.x - width / 2, top, right: mid.x + width / 2, bottom: top + LABEL_HEIGHT },
+    place: {
+      x: mid.x,
+      y: side === "near" ? mid.y - LABEL_GAP : top + LABEL_HEIGHT - LABEL_CLEARANCE,
+      anchor: "middle",
+    },
+  };
 }
 
 function plateRect(plate: NodeBox): Rect {

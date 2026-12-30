@@ -330,6 +330,20 @@ describe("Topology", () => {
     expect(document.querySelector(".topo-board__edges")).toHaveAttribute("aria-hidden", "true");
   });
 
+  it("says a failed edge's state in words on the board, never by its colour alone", async () => {
+    mockApi({ "/api/v1/graph": jsonResponse(FIXTURE_GRAPH) });
+    mountApp("/topology");
+    const region = await drawnBoard();
+    const unhealthy = Array.from(region.querySelectorAll<SVGGElement>("[data-edge-id]")).filter(
+      (g) => g.querySelector(".topo-edge")?.getAttribute("data-health") !== "healthy",
+    );
+    expect(unhealthy.length).toBeGreaterThan(0);
+    for (const edge of unhealthy) {
+      // The column layout leaves no clear run for a label; the word is there.
+      expect(edge.querySelector(".topo-edge__label")?.textContent ?? "").not.toBe("");
+    }
+  });
+
   it("draws every plate's name in full and never ellipsises it", async () => {
     mockApi({ "/api/v1/graph": jsonResponse(FIXTURE_GRAPH) });
     mountApp("/topology");
