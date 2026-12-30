@@ -223,45 +223,32 @@
   background: var(--accent);
 }
 
-/* ---- the stacked table: a card too narrow for columns (a phone) -----------
-   The name and the row's state stay side by side; every other column is a
-   labelled value under the name, wrapping like a line of text. Nothing is cut
-   and nothing is off to the side: the table never scrolls sideways here. */
+/* ---- the folded table: a card too narrow for every column ------------------
+   The columns that fit stay columns; the rest are a line of labelled values
+   under each row, wrapping like text (`foldColumns`). Nothing is cut and
+   nothing is off to the side: the table never scrolls sideways. Each row is
+   a group of two table rows — its cells, then its folded values — so the
+   hairline, the hover and the row link belong to the group. */
 
-.ledger-scroll > .ledger.ledger--stacked {
-  min-width: 0;
-  table-layout: auto;
-}
-
-/* The state's header sits over the state, at the row's far end. */
-.ledger--stacked th + th {
-  width: 1%;
-  text-align: right;
-}
-
-.ledger--stacked th + th > .ledger__sort {
-  margin-left: auto;
-}
-
-.ledger--stacked td {
-  padding-block: 10px;
-}
-
-.ledger__lead {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
-.ledger__lead-name {
-  flex: 1;
+.ledger-scroll > .ledger.ledger--folded {
   min-width: 0;
 }
 
-.ledger__lead-state {
-  flex: none;
-  max-width: 55%;
+.ledger--folded .ledger__group > tr:not(:last-child) > td {
+  border-bottom: 0;
+  padding-bottom: 2px;
+}
+
+.ledger--folded .ledger__fold > td {
+  padding-top: 0;
+}
+
+.ledger__group.row--link {
+  cursor: pointer;
+}
+
+.ledger__group:hover > tr > td {
+  background: var(--bg-hover);
 }
 
 .ledger__rest {
@@ -269,7 +256,7 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: 2px var(--space-4);
-  margin: 6px 0 0;
+  margin: 0;
 }
 
 .ledger__pair {

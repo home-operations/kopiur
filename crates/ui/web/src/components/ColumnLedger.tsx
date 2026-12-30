@@ -8,11 +8,11 @@ import { ColumnPicker } from "./ColumnPicker";
 import { useColumnPrefs } from "./columnPrefs";
 import { ROW_LINK_ROW, followRowLink } from "./rowLink";
 import {
-  COMPACT_BELOW,
   type ColumnSpec,
   type SortValue,
   type TableSort,
-  compactColumns,
+  columnWidth,
+  foldColumns,
   fitWidths,
   nextSort,
   parseSort,
@@ -73,17 +73,17 @@ export interface ColumnLedgerProps<Row, Id extends string> {
  * A list table whose columns a person can resize, hide and reorder — the
  * layout remembered per table, per browser (`columnPrefs.ts`).
  *
- * The table is laid out fixed: the `colgroup` says how wide each column is,
- * the last one takes what is left, and when the columns add up to more than
- * the card the table scrolls inside it rather than squeezing them. Dragging a
+ * The table is laid out fixed: the `colgroup` says how wide each column is
+ * and the last one takes what is left. Dragging a
  * column's edge changes that column and nothing else; the ones after it move
  * along, and the last gives or takes the difference. Text
  * in a cell still wraps (names break at `/` and `-`); nothing is cut off.
  *
- * On a card too narrow for columns (a phone, `COMPACT_BELOW`) the table is
- * drawn stacked instead of scrolled: the name and the row's state stay
- * columns, and every other column is a labelled value under the name
- * (`compactColumns`). It is still a table, with the same row link.
+ * It never scrolls sideways. In a card too narrow for every column at its
+ * floor, the columns that fit stay columns and the rest fold into a line of
+ * labelled values under each row (`foldColumns`) — on a phone, the name and
+ * the row's state stay and everything else folds. It is still one table, with
+ * the same row link, sorting and Columns menu.
  *
  * A column that declares a `sort` has its header as a button: the order is
  * the page's `?sort=` (one table per page), so it can be shared and Back
@@ -114,34 +114,30 @@ export function ColumnLedger<Row, Id extends string>({
   const visible = visibleColumns(columns, prefs);
   const [card, setCard] = useState<HTMLDivElement | null>(null);
   const cardWidth = useCardWidth(card);
-  const widths = fitWidths(visible, prefs, cardWidth);
-  const floor = tableMinWidth(visible, widths);
-  const classes = ["ledger", "ledger--fixed", className].filter(Boolean).join(" ");
+  // The columns the card can hold; the rest fold under each row.
+  const { kept, folded } = foldColumns(visible, prefs, cardWidth);
+  const folds = folded.length > 0;
+  const widths = fitWidths(kept, prefs, cardWidth);
+  const floor = tableMinWidth(kept, widths);
+  const classes = ["ledger", "ledger--fixed", folds ? "ledger--folded" : null, className]
+    .filter(Boolean)
+    .join(" ");
   const tools = <ColumnPicker table={id} label={label} columns={columns} />;
-  const stacked = cardWidth !== null && cardWidth < COMPACT_BELOW ? compactColumns(visible) : null;
-  const header = (spec: ColumnSpec<Id>, i: number, fixed: boolean) => (
-    <ColumnHeader
-      key={spec.id}
-      table={id}
-      spec={spec}
-      width={widths[i] ?? spec.width}
-      last={fixed || i === visible.length - 1}
-      sort={sorts ? (sort?.id === spec.id ? sort : null) : undefined}
-      onSort={() => {
-        setSort(nextSort(sort, spec));
-      }}
-    />
-  );
   const rowAttributes = (row: Row) => {
     const props = rowProps?.(row);
-    const className =
-      [props?.className, rowLinks ? ROW_LINK_ROW : null].filter(Boolean).join(" ") || undefined;
-    return {
-      ...props,
-      className,
-      ...(rowLinks ? { onClick: followRowLink, onAuxClick: followRowLink } : {}),
-    };
+    return { ...props, className: props?.className };
   };
+  // A row opens its object from anywhere in it; folded, "the row" is the pair
+  // of table rows, so the group carries the link.
+  const linked = rowLinks
+    ? { className: ROW_LINK_ROW, onClick: followRowLink, onAuxClick: followRowLink }
+    : {};
+  const cells = (row: Row) =>
+    kept.map((spec) => (
+      <td key={spec.id} className={cellClass(spec)}>
+        {cell(row, spec.id)}
+      </td>
+    ));
   return (
     <div className="ledger-frame">
       {toolsSlot === undefined ? (
@@ -150,88 +146,121 @@ export function ColumnLedger<Row, Id extends string>({
         createPortal(tools, toolsSlot)
       ) : null}
       <div ref={setCard} className="ledger-scroll">
-        {stacked !== null ? (
-          <table className={`${classes} ledger--stacked`} aria-label={label}>
-            <thead>
-              <tr>
-                {header(stacked.identity, 0, true)}
-                {stacked.primary !== undefined ? header(stacked.primary, 1, true) : null}
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((row) => (
-                <tr key={rowKey(row)} {...rowAttributes(row)}>
-                  <td colSpan={stacked.primary !== undefined ? 2 : 1}>
-                    <div className="ledger__lead">
-                      <div className="ledger__lead-name">{cell(row, stacked.identity.id)}</div>
-                      {stacked.primary !== undefined ? (
-                        <div className="ledger__lead-state">{cell(row, stacked.primary.id)}</div>
-                      ) : null}
-                    </div>
-                    {stacked.rest.length > 0 ? (
-                      <dl className="ledger__rest">
-                        {stacked.rest.map((spec) => {
-                          const value = cell(row, spec.id);
-                          // "Does not apply" is a dash in a column; as a line
-                          // of text it is a label with nothing after it.
-                          if (value === null || value === EMPTY_CELL) return null;
-                          return (
-                            <div key={spec.id} className="ledger__pair">
-                              {/* A column of buttons needs no caption beside its button. */}
-                              <dt
-                                className={spec.resizable === false ? "visually-hidden" : undefined}
-                              >
-                                {spec.label}
-                              </dt>
-                              <dd className={spec.className}>{value}</dd>
-                            </div>
-                          );
-                        })}
-                      </dl>
-                    ) : null}
-                  </td>
-                </tr>
+        <table
+          className={classes}
+          aria-label={label}
+          // Folded, the table is exactly as wide as its card and never scrolls.
+          style={{ width: "100%", minWidth: folds ? undefined : `${String(floor)}px` }}
+        >
+          <colgroup>
+            {kept.map((spec, i) => {
+              // One column has no width of its own and takes the room the
+              // others leave, so the table always meets the card's edge and a
+              // drag never pulls on a column it was not made on: the last
+              // one — or, folded, the name, with the others at their floors.
+              const flexible = folds ? i === 0 : i === kept.length - 1;
+              const width = folds ? needWidth(spec, prefs) : (widths[i] ?? spec.width);
+              return (
+                <col key={spec.id} style={flexible ? undefined : { width: `${String(width)}px` }} />
+              );
+            })}
+          </colgroup>
+          <thead>
+            <tr>
+              {kept.map((spec, i) => (
+                <ColumnHeader
+                  key={spec.id}
+                  table={id}
+                  spec={spec}
+                  width={widths[i] ?? spec.width}
+                  // Nothing is dragged in a card with no room to give.
+                  last={folds || i === kept.length - 1}
+                  sort={sorts ? (sort?.id === spec.id ? sort : null) : undefined}
+                  onSort={() => {
+                    setSort(nextSort(sort, spec));
+                  }}
+                />
               ))}
-            </tbody>
-          </table>
-        ) : (
-          <table
-            className={classes}
-            aria-label={label}
-            style={{ width: "100%", minWidth: `${String(floor)}px` }}
-          >
-            <colgroup>
-              {visible.map((spec, i) => {
-                // The last column has no width of its own: it takes the room
-                // the others leave, so the table always meets the card's edge
-                // and a drag never pulls on a column it was not made on.
-                const last = i === visible.length - 1;
+            </tr>
+          </thead>
+          {folds ? (
+            shown.map((row) => (
+              <tbody
+                key={rowKey(row)}
+                {...linked}
+                className={["ledger__group", linked.className].filter(Boolean).join(" ")}
+              >
+                <tr {...rowAttributes(row)}>{cells(row)}</tr>
+                <FoldedRow span={kept.length} columns={folded} row={row} cell={cell} />
+              </tbody>
+            ))
+          ) : (
+            <tbody>
+              {shown.map((row) => {
+                const props = rowAttributes(row);
                 return (
-                  <col
-                    key={spec.id}
-                    style={last ? undefined : { width: `${String(widths[i] ?? spec.width)}px` }}
-                  />
+                  <tr
+                    key={rowKey(row)}
+                    {...props}
+                    {...linked}
+                    className={
+                      [props.className, linked.className].filter(Boolean).join(" ") || undefined
+                    }
+                  >
+                    {cells(row)}
+                  </tr>
                 );
               })}
-            </colgroup>
-            <thead>
-              <tr>{visible.map((spec, i) => header(spec, i, false))}</tr>
-            </thead>
-            <tbody>
-              {shown.map((row) => (
-                <tr key={rowKey(row)} {...rowAttributes(row)}>
-                  {visible.map((spec) => (
-                    <td key={spec.id} className={cellClass(spec)}>
-                      {cell(row, spec.id)}
-                    </td>
-                  ))}
-                </tr>
-              ))}
             </tbody>
-          </table>
-        )}
+          )}
+        </table>
       </div>
     </div>
+  );
+}
+
+/** The width a column is held at when the table is folded: someone's own, or its floor. */
+function needWidth(spec: ColumnSpec, prefs: { width?: Readonly<Record<string, number>> }): number {
+  return prefs.width?.[spec.id] !== undefined ? columnWidth(spec, prefs) : spec.min;
+}
+
+/**
+ * The columns that did not fit, as a line of labelled values under their row
+ * — still a row of the table, spanning it.
+ */
+function FoldedRow<Row, Id extends string>({
+  span,
+  columns,
+  row,
+  cell,
+}: {
+  span: number;
+  columns: readonly ColumnSpec<Id>[];
+  row: Row;
+  cell: (row: Row, id: Id) => ReactNode;
+}) {
+  const pairs = columns
+    .map((spec) => ({ spec, value: cell(row, spec.id) }))
+    // "Does not apply" is a dash in a column; as a line of text it is a
+    // label with nothing after it.
+    .filter(({ value }) => value !== null && value !== EMPTY_CELL);
+  if (pairs.length === 0) return null;
+  return (
+    <tr className="ledger__fold">
+      <td colSpan={span}>
+        <dl className="ledger__rest">
+          {pairs.map(({ spec, value }) => (
+            <div key={spec.id} className="ledger__pair">
+              {/* A column of buttons needs no caption beside its button. */}
+              <dt className={spec.resizable === false ? "visually-hidden" : undefined}>
+                {spec.label}
+              </dt>
+              <dd className={spec.className}>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </td>
+    </tr>
   );
 }
 
