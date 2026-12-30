@@ -30,9 +30,27 @@
   padding: var(--space-4);
 }
 
+/* A question's fields are wide enough to read their own placeholder and a
+   picked name, and their control fills them. */
 .action__confirm .controls__field,
 .action__popover .controls__field {
-  max-width: 12rem;
+  max-width: 20rem;
+}
+
+.action__popover .controls__input,
+.action__popover .picker-field__button {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+
+/* A long value is cut inside its field, never allowed to widen it. */
+.action__popover .picker-field {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.action__popover .picker-field__value {
+  min-width: 0;
 }
 
 .action__prose {
