@@ -29,7 +29,11 @@ describe("detailsTab", () => {
       "policy",
     );
     render(<>{tab.render()}</>);
-    expect(screen.getByRole("table", { name: "Conditions" })).toHaveTextContent("Reconciled");
+    const table = screen.getByRole("table", { name: "Conditions" });
+    expect(table).toHaveTextContent("Reconciled");
+    // Its identifiers are kept whole (`.conditions-table`): `RepositoriesReady`
+    // is never broken mid-word to fit a column.
+    expect(table).toHaveClass("conditions-table");
   });
 
   it("puts what the kind adds above the conditions, in the same tab", () => {

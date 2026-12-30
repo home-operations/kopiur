@@ -1,4 +1,12 @@
-import { Database, FolderSearch, HeartPulse, Server, Sprout, TerminalSquare } from "lucide-react";
+import {
+  Database,
+  FolderSearch,
+  HeartPulse,
+  KeyRound,
+  Server,
+  Sprout,
+  TerminalSquare,
+} from "lucide-react";
 
 import type {
   CatalogView,
@@ -155,6 +163,26 @@ function CatalogSections({ detail, now }: { detail: RepositoryDetail; now: Date 
         )}
       </DrawerSection>
     </>
+  );
+}
+
+/**
+ * How many browse sessions hold the repository open, said in the drawer's
+ * head: each is a pod with the repository's credentials mounted, so it is
+ * something to notice on opening the drawer, not to find behind a tab. The
+ * sessions themselves, and the button that stops each, are under Details.
+ */
+export function SessionsNote({ count }: { count: number }) {
+  if (count === 0) return null;
+  return (
+    <p className="drawer__note" role="note" aria-label="Browse sessions">
+      <KeyRound size={14} strokeWidth={2} aria-hidden="true" />
+      <span>
+        {count === 1 ? "1 browse session is" : `${String(count)} browse sessions are`} running with
+        this repository&apos;s credentials mounted. Stop {count === 1 ? "it" : "them"} under
+        Details.
+      </span>
+    </p>
   );
 }
 

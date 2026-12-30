@@ -88,7 +88,11 @@ A resource's details, in the side panel, over whatever page you are on.
    popover; answers are toasts.
 
 Something read only on demand — a snapshot's size history, which is a list
-call — sits in a closed `Disclosure` and is fetched when opened.
+call — sits in a closed `Disclosure` and is fetched when opened. Something to
+notice that is not a fault — browse sessions holding a repository's credentials
+— is one quiet line in the head (`.drawer__note`), not a count on a tab. A
+condition's type and reason are identifiers and are never broken mid-word; the
+table scrolls instead.
 
 Loud findings for "nothing copies X anywhere" and references to things that do
 not exist ride in the head for the kinds on the topology board. Opened on a
@@ -142,6 +146,11 @@ uses the same plate; the page-level problem banner is the one tinted container.
 `components/actions/RestoreDialog.tsx`, the pattern for any form with more than
 a handful of questions:
 
+- **It ends on one sentence saying exactly what confirming does**, kept with
+  the committing row (`ActionPanel.summary`, `RestoreSummary`): the source as
+  `namespace/name`, the destination as `namespace/claim`, and the costly answer.
+  Always there; a part not yet known is "not chosen yet", never omitted. When
+  source and destination namespaces differ it says so in its own sentence.
 - **Essentials first**, in the order they are decided: what, where, and the
   costly choice. Everything rare goes in one closed **Advanced** `Disclosure`
   that says how many of its answers are set ("2 set") — a hidden answer still
@@ -149,15 +158,24 @@ a handful of questions:
 - **Pick, do not type.** An object the console can list (a snapshot, a policy,
   a repository, a namespace) is a searchable `PickerField` with `freeform`, so a
   name can still be typed when the list is refused or does not hold it. What the
-  console cannot list (a `PersistentVolumeClaim`) is a text field.
-- **Opened on an object, it starts on that object** and does not offer the other
-  kinds of source. A picked object carries its namespace into a form that has
-  none yet.
-- **A namespace the page did not fix is asked for**, and the capability is
-  reviewed in the namespace chosen: the trigger is refused where the form
-  starts, the confirm is held for one chosen on it.
+  console cannot list (a `PersistentVolumeClaim`) is a text field — and the form
+  then promises nothing about it (a "new" claim may already exist).
+- **A reference is shown in full** (`namespace/name`), and **typed text + Enter
+  takes only an exact name** (`resolveTyped`, `restorePick.ts`): never the only
+  partial match, and a name listed in several namespaces is refused with the
+  candidates. A filter may stay forgiving; a source or a destination may not.
+- **The destination is always on the form.** A page that fixed the namespace
+  names it. Otherwise it is asked for: until the reader chooses it, it is
+  inherited from the picked source and follows every pick; chosen, it stays.
+- **Answers belong to what the form is about.** The form is keyed by its
+  namespace and the object it was opened on, and a drawer's foot and tabs are
+  keyed by the resource (`ResourceDrawer`): a question opened on A is never left
+  open, answers and all, over B.
+- **Permission is reviewed for the destination.** The trigger is refused only
+  where the page fixed the namespace; otherwise the form opens and the confirm
+  is held, with the reason, for the namespace chosen.
 - From a drawer's foot the form floats and scrolls inside itself; its committing
-  row stays pinned at the bottom.
+  row, summary included, stays pinned at the bottom.
 - An accepted form forgets every answer; a refused one keeps them
   (`useSubmission.ts`). The costly answer is never carried into the next one.
 

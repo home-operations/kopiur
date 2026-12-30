@@ -142,6 +142,28 @@ describe("Policy drawer", () => {
     expect(region).toHaveTextContent("/config");
   });
 
+  it("says where the listed paths come from", async () => {
+    mockApi({ [PATH]: jsonResponse(detail) });
+    mountApp(OPEN);
+    const region = within(await openTab("Overview")).getByRole("region", {
+      name: "What it backs up",
+    });
+    expect(region).toHaveTextContent(
+      "Paths from the last run when there is one, otherwise the sources as written.",
+    );
+  });
+
+  it("says only that no identity is recorded, never that the policy is unreconciled", async () => {
+    // A fan-out policy is Ready and Reconciled and still carries no single identity.
+    mockApi({ [PATH]: jsonResponse({ ...detail, identity: null }) });
+    mountApp(OPEN);
+    const region = within(await openTab("Overview")).getByRole("region", {
+      name: "What it backs up",
+    });
+    expect(region).toHaveTextContent("Kopia identitynone recorded on this policy");
+    expect(region).not.toHaveTextContent("reconciled");
+  });
+
   it("lists the GFS rules the policy sets and no rule it leaves unset", async () => {
     mockApi({ [PATH]: jsonResponse(detail) });
     mountApp(OPEN);

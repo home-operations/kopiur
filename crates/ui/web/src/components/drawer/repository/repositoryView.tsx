@@ -20,7 +20,7 @@ import { DrawerSection, GateFindings } from "../DrawerSection";
 import { GraphFindings, GraphRelationships } from "../GraphSections";
 import { graphContext } from "../graphFacts";
 import type { DrawerView } from "../views";
-import { MaintenanceCoverage, OverviewTab, SessionsSection } from "./RepositoryTabs";
+import { MaintenanceCoverage, OverviewTab, SessionsNote, SessionsSection } from "./RepositoryTabs";
 
 /** What the repository drawer reads besides the detail: rows that give its chain live pills. */
 export interface RepositoryExtras {
@@ -139,6 +139,7 @@ export function repositoryView(
         statsLabel={`Repository ${summary.name} at a glance`}
         findings={
           <>
+            <SessionsNote count={detail.sessions.length} />
             <GateFindings
               gates={detail.gates}
               title="Gates holding this repository"

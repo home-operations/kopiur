@@ -31,7 +31,7 @@ export function ConditionsTable({
   }
   return (
     <div className="ledger-scroll">
-      <table className="ledger" aria-label={label}>
+      <table className="ledger conditions-table" aria-label={label}>
         <thead>
           <tr>
             <th scope="col">Type</th>

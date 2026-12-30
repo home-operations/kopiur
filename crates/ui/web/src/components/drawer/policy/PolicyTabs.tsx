@@ -29,7 +29,10 @@ export function OverviewTab({ detail, now }: { detail: PolicyDetail; now: Date }
                 detail.identity !== null && detail.identity !== undefined ? (
                   <span className="mono">{detail.identity}</span>
                 ) : (
-                  "not resolved yet — the policy has not been reconciled"
+                  // All the wire says is that none is there. A fan-out policy
+                  // is reconciled and still has no single identity, so this
+                  // does not guess at why.
+                  "none recorded on this policy"
                 ),
             },
             {
@@ -49,6 +52,9 @@ export function OverviewTab({ detail, now }: { detail: PolicyDetail; now: Date }
             },
           ]}
         />
+        <p className="page__section-note">
+          Paths from the last run when there is one, otherwise the sources as written.
+        </p>
       </DrawerSection>
 
       <DrawerSection title="Where it writes" icon={Database}>

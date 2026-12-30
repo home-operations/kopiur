@@ -205,6 +205,28 @@ describe("Repository drawer", () => {
     expect(alerts.map((a) => a.textContent).join(" ")).toContain("Suspending was refused.");
   });
 
+  it("says in the head how many browse sessions hold the repository open", async () => {
+    mockApi({ "/api/v1/repositories/repository/nas": jsonResponse(detail) });
+    mountApp(NAS);
+    const panel = await drawer();
+    const note = await within(panel).findByRole("note", { name: "Browse sessions" });
+    expect(note).toHaveTextContent(
+      "1 browse session is running with this repository's credentials mounted",
+    );
+    // In the head, not behind a tab: it is the thing to notice.
+    expect(note.closest(".drawer__head")).not.toBeNull();
+  });
+
+  it("says nothing about sessions in the head when none is running", async () => {
+    mockApi({
+      "/api/v1/repositories/repository/nas": jsonResponse({ ...detail, sessions: [] }),
+    });
+    mountApp(NAS);
+    const panel = await drawer();
+    await within(panel).findByRole("status", { name: "Repository verdict" });
+    expect(within(panel).queryByRole("note", { name: "Browse sessions" })).toBeNull();
+  });
+
   it("stops a browse session, judged in the namespace the session Job runs in", async () => {
     mockApi({
       "/api/v1/repositories/repository/nas": jsonResponse(detail),

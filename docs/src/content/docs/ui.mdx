@@ -349,6 +349,9 @@ to. The rest is in a few tabs, the same for every kind where they apply:
 | Log         | On a snapshot or a restore: the last lines its Job wrote.                               |
 | Details     | Browse sessions (repositories), relationships, where a snapshot was copied, and the raw conditions. |
 
+A repository with a browse session running says so at the top of its panel,
+because each session is a pod holding that repository's credentials.
+
 A snapshot or a restore that failed opens on **Log**, because that is what you
 came for. Otherwise the panel opens on **Overview**, and it stays on the tab you
 chose while it refreshes.
@@ -366,14 +369,32 @@ The form asks four things:
 
 1. **What to restore from.** A snapshot, the latest snapshot of a policy, or a
    kopia identity (`user@host`, for snapshots Kopiur did not take). Snapshots and
-   policies are picked from a list. If you may not list them, type the name.
+   policies are picked from a list and shown as `namespace/name`. If you may not
+   list them, type the name.
 2. **Which namespace.** A restore is created in a namespace and can only write
    into a claim in that same namespace. A page already narrowed to one namespace
-   does not ask. Otherwise the form takes the namespace of the snapshot or
-   policy you pick, and you can change it.
+   restores there and says so. Otherwise the form starts on the namespace of the
+   snapshot or policy you pick and follows it if you pick another. Once you
+   choose a namespace yourself, it stays.
 3. **Where to write.** An existing `PersistentVolumeClaim`, whose name you type,
-   or a new claim the operator creates, which needs a name and a size.
+   or a new claim the operator creates, which needs a name and a size. If a
+   claim with the new name already exists, the restore writes into that one.
 4. **What happens to files already there.** Leave them alone, or overwrite them.
+
+**Read the last sentence before you confirm.** Just above the button the form
+always says what it is about to do, in full: for example "Restores snapshot
+`media/nightly-1` into `media/data`. Existing files are left alone." When the
+snapshot is in one namespace and the claim in another, it adds a sentence
+saying so. That is allowed, and it is also what a mistake looks like.
+
+Typing a name and pressing Enter takes exactly that name. It never takes a
+longer name that merely starts the same way (`db-1` is not `db-10`). If the
+same name exists in several namespaces, the form does not guess: it lists them
+and asks you to pick one.
+
+If you switch the console to another namespace, or open another snapshot, the
+form starts again empty. Answers given for one place are never carried to
+another.
 
 :::caution[The console never answers the overwrite question for you]
 
@@ -393,8 +414,10 @@ of those you have set. It opens by itself if one of them is wrong.
 
 After you press **Create the restore**, a notice names the `Restore` that was
 created. Click it to watch the restore run. Creating a restore needs the
-`kopiur-ui-editor` role in the namespace you restore into; without it the button
-is still there, disabled, and says so.
+`kopiur-ui-editor` role in the namespace you restore **into**, not the one the
+snapshot is in. From a snapshot the form always opens; if you may not restore
+into the namespace it shows, **Create the restore** is disabled and says so, and
+choosing a namespace you may restore into enables it.
 
 A snapshot that failed, or is still running, has nothing to restore from. Its
 **Restore** button is disabled and says that.

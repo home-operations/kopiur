@@ -131,3 +131,15 @@
   border-top: 1px solid var(--line);
   background: var(--bg-surface);
 }
+
+/* What is about to be restored, and where, is never cut to fit: a long
+   `namespace/name` wraps inside its field. */
+.restore-form .picker-field__button {
+  height: auto;
+  padding-block: var(--space-1);
+}
+
+.restore-form .picker-field__value {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

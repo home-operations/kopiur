@@ -14,6 +14,28 @@
   font-size: var(--text-md);
   line-height: var(--leading-prose);
 }
+/* One quiet line in the head for something to notice that is not a fault:
+   browse sessions holding a repository open. */
+.drawer__note {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.drawer__note > svg {
+  flex: none;
+  align-self: center;
+  color: var(--fg-muted);
+}
+/* A condition's type, status and reason are identifiers: kept whole, never
+   broken mid-word to fit (`RepositoriesRe / ady`). The message wraps, and the
+   table scrolls sideways in a narrow panel. */
+.conditions-table td.mono {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+}
 .drawer__findings {
   display: grid;
   gap: var(--space-3);
