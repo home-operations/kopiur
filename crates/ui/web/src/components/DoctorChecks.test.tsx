@@ -367,6 +367,111 @@ describe("DoctorChecks — the objects a check found", () => {
     );
   });
 
+  it("lists a finding on a kind this build does not know, by name and without a link", async () => {
+    const check: DoctorCheckView = {
+      ...serverCheck("no-stuck-work"),
+      check: "recent-warnings",
+      outcome: "Warn",
+      what: "2 warning(s): Held media/a: held by a gate | Odd media/t: beamed up. Fix: beam down",
+      why: null,
+      fix: null,
+      denied: [],
+      objects: [
+        {
+          kind: "snapshot",
+          namespace: "media",
+          name: "a",
+          failing: false,
+          message: "Held: held by a gate",
+        },
+      ],
+      otherObjects: [
+        {
+          kind: "Teleport",
+          namespace: "media",
+          name: "t",
+          failing: false,
+          message: "Odd: beamed up. Fix: beam down",
+          at: "2026-10-08T11:00:00Z",
+        },
+      ],
+    };
+    await render(
+      <DoctorChecks
+        checks={[check]}
+        namespace={undefined}
+        now={new Date("2026-10-08T12:00:00Z")}
+      />,
+    );
+    const row = nth(checkRows(), 0);
+    const items = within(
+      within(row).getByRole("list", { name: "Objects recent-warnings found" }),
+    ).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    const unknown = nth(items, 1);
+    // Named as the cluster names it; there is no drawer to open for it.
+    expect(unknown).toHaveTextContent("Teleport");
+    expect(unknown).toHaveTextContent("media/t");
+    expect(within(unknown).queryByRole("link")).toBeNull();
+    expect(unknown).toHaveTextContent("1h ago");
+    expect(unknown).toHaveTextContent("Odd: beamed up.");
+    expect(unknown.querySelector(".fix-plate")).toHaveTextContent("beam down");
+    // Both findings are under it, so the sentence that repeats them is not drawn.
+    expect(row).not.toHaveTextContent("2 warning(s)");
+  });
+
+  it("keeps the check's sentence while it counts a finding that is not listed under it", async () => {
+    // A server that did not send the unknown-kind finding: the sentence is
+    // then the only place it is said, and it must stay.
+    const check: DoctorCheckView = {
+      ...serverCheck("no-stuck-work"),
+      check: "recent-warnings",
+      outcome: "Warn",
+      what: "2 warning(s): Held media/a: held by a gate | Odd media/t: beamed up",
+      why: null,
+      fix: null,
+      denied: [],
+      objects: [
+        {
+          kind: "snapshot",
+          namespace: "media",
+          name: "a",
+          failing: false,
+          message: "Held: held by a gate",
+        },
+      ],
+      otherObjects: [],
+    };
+    await render(<DoctorChecks checks={[check]} namespace={undefined} />);
+    expect(nth(checkRows(), 0)).toHaveTextContent("Odd media/t: beamed up");
+  });
+
+  it("lists the same object twice without a duplicate React key", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const twice = { kind: "snapshot" as const, namespace: "media", name: "a", failing: false };
+    await render(
+      <DoctorChecks
+        checks={[
+          {
+            ...serverCheck("no-stuck-work"),
+            outcome: "Warn",
+            what: "2 warning(s) and a good deal more to say about them than either says",
+            denied: [],
+            objects: [
+              { ...twice, message: "first warning" },
+              { ...twice, message: "second warning" },
+            ],
+            otherObjects: [],
+          },
+        ]}
+        namespace={undefined}
+      />,
+    );
+    expect(screen.getByText("second warning")).toBeInTheDocument();
+    expect(errors.mock.calls.filter(([m]) => String(m).includes("same key"))).toEqual([]);
+    errors.mockRestore();
+  });
+
   it("draws no list for a check about no object", async () => {
     await render(
       <DoctorChecks checks={[{ ...credentialsUnreadable, objects: [] }]} namespace={undefined} />,

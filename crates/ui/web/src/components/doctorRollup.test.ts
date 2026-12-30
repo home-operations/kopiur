@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { DoctorObjectView } from "../api/types";
+import type { DoctorObjectView, DoctorOtherObjectView } from "../api/types";
 import { rollsUpObjects } from "./doctorRollup";
 
 const object = (name: string, message: string): DoctorObjectView => ({
@@ -8,6 +8,14 @@ const object = (name: string, message: string): DoctorObjectView => ({
   namespace: "media",
   name,
   failing: true,
+  message,
+});
+
+const other = (kind: string, name: string, message: string): DoctorOtherObjectView => ({
+  kind,
+  namespace: "media",
+  name,
+  failing: false,
   message,
 });
 
@@ -29,12 +37,41 @@ describe("rollsUpObjects", () => {
     ).toBe(true);
   });
 
+  it("counts a finding on a kind this build does not know as listed", () => {
+    expect(
+      rollsUpObjects("2 warning(s): Held media/a: held by a gate | Odd media/t: beamed up", [
+        object("a", "Held: held by a gate"),
+        other("Teleport", "t", "Odd: beamed up"),
+      ]),
+    ).toBe(true);
+  });
+
+  it("is false while the sentence counts more than are listed under it", () => {
+    // The sentence says two; one is listed. Whatever the other is, hiding
+    // the sentence would hide it.
+    expect(
+      rollsUpObjects("2 warning(s): Held media/a: held by a gate | Odd media/t: beamed up", [
+        object("a", "Held: held by a gate"),
+      ]),
+    ).toBe(false);
+  });
+
   it("is false for a capped sentence: an object it left out is not said twice", () => {
     expect(
       rollsUpObjects("3 blocked or stuck: snapshot media/a: stuck (+2 more)", [
         object("a", "stuck"),
         object("b", "blocked on something else entirely"),
       ]),
+    ).toBe(false);
+  });
+
+  it("is false while the sentence says more than its objects do", () => {
+    // Every message is in it, and so is an explanation nothing below repeats.
+    expect(
+      rollsUpObjects(
+        "1 failed object(s) retained as history: snapshot media/a: source PVC does not exist. They are kept on purpose so a past failure can still be diagnosed: each SnapshotSchedule keeps its newest failedJobsHistoryLimit failed Snapshots per repository and deletes older ones as newer failures arrive.",
+        [object("a", "source PVC does not exist")],
+      ),
     ).toBe(false);
   });
 

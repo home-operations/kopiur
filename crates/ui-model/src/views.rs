@@ -30,8 +30,8 @@ mod snapshot;
 pub use actions::ActionReceipt;
 pub use browse::{DirEntryView, DirListing, EntryKind, SessionInfo};
 pub use diagnostics::{
-    DoctorCheckView, DoctorDenialView, DoctorObjectView, DoctorOutcomeView, DoctorReportView,
-    DoctorScopeView, EventRow, GateDescriptor,
+    DoctorCheckView, DoctorDenialView, DoctorObjectView, DoctorOtherObjectView, DoctorOutcomeView,
+    DoctorReportView, DoctorScopeView, EventRow, GateDescriptor,
 };
 pub use maintenance::{MaintenanceRow, ManualRunView, RunStatusView};
 pub use overview::{

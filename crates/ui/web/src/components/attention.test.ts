@@ -60,6 +60,7 @@ const check = (over: Partial<DoctorCheckView>): DoctorCheckView => ({
   why: "the backup did not happen",
   fix: "check the logs",
   objects: [],
+  otherObjects: [],
   denied: [],
   ...over,
 });

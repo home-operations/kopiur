@@ -1,6 +1,11 @@
 import { ShieldOff } from "lucide-react";
 
-import type { DoctorCheckView, DoctorObjectView, DoctorScopeView } from "../api/types";
+import type {
+  DoctorCheckView,
+  DoctorObjectView,
+  DoctorOtherObjectView,
+  DoctorScopeView,
+} from "../api/types";
 import { unknownVariant } from "../util/assertNever";
 import { Finding } from "./Finding";
 import { HealthBadge } from "./HealthBadge";
@@ -247,17 +252,27 @@ function FindingCell({
   const passed = check.outcome === "Pass";
   const what = passed ? "" : (check.what ?? "");
   const denied = passed ? [] : check.denied;
-  const objects = passed ? [] : check.objects;
+  // Everything the check found, in one list: the objects the console can
+  // open, then those of a kind this build does not know, which it can only
+  // name. A finding left out of this list would be said nowhere once the
+  // check's sentence is hidden.
+  const objects: readonly Found[] = passed
+    ? []
+    : [
+        ...check.objects.map((object): Found => ({ known: true, object })),
+        ...check.otherObjects.map((object): Found => ({ known: false, object })),
+      ];
   const note = check.note ?? "";
   if (what.length === 0 && denied.length === 0 && note.length === 0 && objects.length === 0) {
     return null;
   }
-  const rolledUp = rollsUpObjects(what, objects);
+  const rolledUp = rollsUpObjects(
+    what,
+    objects.map((found) => found.object),
+  );
   // The check's own fix points back at its objects' ("run the command in the
   // message above"): it is drawn only for an object that has none of its own.
-  const everyObjectHasFix = objects.every(
-    (object) => (splitFix(object.message).fix ?? object.fix ?? "").length > 0,
-  );
+  const everyObjectHasFix = objects.every((object) => (foundFix(object) ?? "").length > 0);
   const why = check.why ?? "";
   return (
     <div className="doctor-checks__finding">
@@ -266,10 +281,12 @@ function FindingCell({
       ) : null}
       {objects.length > 0 ? (
         <ul className="doctor-checks__objects" aria-label={`Objects ${check.check} found`}>
-          {objects.map((object) => (
+          {objects.map((found, index) => (
             <FoundObject
-              key={`${object.kind}/${object.namespace ?? ""}/${object.name}`}
-              object={object}
+              // One object can be found twice (two warnings on it), so its
+              // name alone is not a key; the list is the server's, in order.
+              key={`${String(index)}/${found.object.kind}/${found.object.namespace ?? ""}/${found.object.name}`}
+              found={found}
               namespace={namespace}
               now={now}
             />
@@ -311,32 +328,62 @@ function FindingCell({
 }
 
 /**
+ * A finding on an object: one whose kind the server knows (it can be opened,
+ * and may carry a fix of its own), or one of a kind it has never heard of.
+ */
+type Found =
+  | { known: true; object: DoctorObjectView }
+  | { known: false; object: DoctorOtherObjectView };
+
+/** The fix a finding carries: its message's own "Fix:", else the check's for that object. */
+function foundFix(found: Found): string | undefined {
+  return (
+    splitFix(found.object.message).fix ??
+    (found.known ? (found.object.fix ?? undefined) : undefined)
+  );
+}
+
+/**
  * One object a check found something wrong with: a link that opens it, when
  * it went wrong, what is wrong in the check's words and the fix when there is
  * one. An object that is reported but is not why the check is red (a
  * deliberate configuration, a failure older than the window) says so.
  */
 function FoundObject({
-  object,
+  found,
   namespace,
   now,
 }: {
-  object: DoctorObjectView;
+  found: Found;
   namespace: string | undefined;
   now: Date;
 }) {
+  const { object } = found;
   const problem = splitFix(object.message);
-  const fix = problem.fix ?? object.fix ?? undefined;
+  const fix = foundFix(found);
   return (
     <li className="doctor-checks__object" data-failing={object.failing ? "true" : "false"}>
       <span className="doctor-checks__object-id">
-        <ObjectRef
-          kind={object.kind}
-          name={object.name}
-          namespace={object.namespace ?? undefined}
-          contextNamespace={namespace}
-          showKind
-        />
+        {found.known ? (
+          <ObjectRef
+            kind={found.object.kind}
+            name={object.name}
+            namespace={object.namespace ?? undefined}
+            contextNamespace={namespace}
+            showKind
+          />
+        ) : (
+          // A kind a newer operator has and this console does not: named as
+          // the cluster names it, and not a link — there is no drawer for it.
+          <span className="doctor-checks__unknown">
+            <span className="kind-name">{object.kind}</span>{" "}
+            <code className="ref__name">
+              {object.namespace !== null && object.namespace !== undefined
+                ? `${object.namespace}/${object.name}`
+                : object.name}
+            </code>
+          </span>
+        )}
         {object.at !== undefined && object.at !== null ? (
           <RelativeTime className="doctor-checks__note" at={object.at} now={now} absent={null} />
         ) : null}

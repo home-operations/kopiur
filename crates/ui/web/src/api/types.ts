@@ -22,6 +22,7 @@ export type { DirListing } from "./types/DirListing";
 export type { DoctorCheckView } from "./types/DoctorCheckView";
 export type { DoctorDenialView } from "./types/DoctorDenialView";
 export type { DoctorObjectView } from "./types/DoctorObjectView";
+export type { DoctorOtherObjectView } from "./types/DoctorOtherObjectView";
 export type { DoctorOutcomeView } from "./types/DoctorOutcomeView";
 export type { DoctorReportView } from "./types/DoctorReportView";
 export type { DoctorScopeView } from "./types/DoctorScopeView";

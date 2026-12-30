@@ -1,4 +1,4 @@
-import type { DoctorObjectView } from "../api/types";
+import type { DoctorObjectView, DoctorOtherObjectView } from "../api/types";
 
 /**
  * Whether a check's sentence is only its objects' sentences run together.
@@ -21,19 +21,43 @@ import type { DoctorObjectView } from "../api/types";
  * twice. It lives in its own file so that ratchet keeps guarding the
  * components, and so this is the only place such a comparison can be.
  *
- * A sentence that is capped ("… (+3 more)") or says something of its own (a
- * count by namespace, why the objects are kept) does not contain every
- * message, so it is drawn, and so are the objects.
+ * # It is hidden only when nothing would be lost
+ *
+ * Hiding the sentence is safe only if everything it says is under it. So,
+ * all of these must hold, and any doubt draws the sentence:
+ *
+ * - every listed finding's message is in it — one it capped away ("… (+3
+ *   more)") is not, so a capped sentence is drawn;
+ * - findings on kinds this build does not know are listed too
+ *   (`otherObjects`); they used to be left off the wire, and a sentence that
+ *   named one was the only place it was said;
+ * - a count the sentence opens with ("4 warning(s) …") is the number listed —
+ *   more than that, and something it counts is not below it;
+ * - with the messages taken out, what is left is a lead-in and the objects'
+ *   names, not prose of its own (why the objects are kept, a count by
+ *   namespace).
  */
-export function rollsUpObjects(what: string, objects: readonly DoctorObjectView[]): boolean {
-  return (
-    objects.length > 0 &&
-    objects.every(
-      (object) =>
-        what.includes(object.message) ||
-        // An event's message leads with its reason ("MissingDependency: …");
-        // the sentence puts the object's name between the two.
-        what.includes(object.message.replace(/^[A-Za-z]+: /, "")),
-    )
-  );
+export function rollsUpObjects(
+  what: string,
+  objects: readonly Pick<DoctorObjectView | DoctorOtherObjectView, "message">[],
+): boolean {
+  if (objects.length === 0) return false;
+  const counted = /^\s*(\d+)\b/.exec(what)?.[1];
+  if (counted !== undefined && Number(counted) !== objects.length) return false;
+  let rest = what;
+  for (const { message } of objects) {
+    // An event's message leads with its reason ("MissingDependency: …");
+    // the sentence puts the object's name between the two.
+    const said = [message, message.replace(/^[A-Za-z]+: /, "")].find(
+      (text) => text.length > 0 && rest.includes(text),
+    );
+    if (said === undefined) return false;
+    rest = rest.replace(said, "");
+  }
+  return rest.length <= LEAD_IN + PER_OBJECT * objects.length;
 }
+
+/** The longest a sentence's own opening runs ("4 warning(s) on kopiur objects in the last hour:"). */
+const LEAD_IN = 64;
+/** What a sentence spends naming one object and its reason, between two messages. */
+const PER_OBJECT = 96;
