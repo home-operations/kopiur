@@ -150,7 +150,13 @@ a handful of questions:
   the committing row (`ActionPanel.summary`, `RestoreSummary`): the source as
   `namespace/name`, the destination as `namespace/claim`, and the costly answer.
   Always there; a part not yet known is "not chosen yet", never omitted. When
-  source and destination namespaces differ it says so in its own sentence.
+  source and destination namespaces differ it says so in its own sentence. The
+  sentence and the request body are built from **one draft** (`restoreDraft.ts`)
+  so they cannot diverge, and every option that changes what is read or written
+  is in it.
+- **The costly answer is for one destination.** When the destination changes in
+  any way — namespace, kind of target, claim name — the answer is forgotten and
+  asked again (`applyEdit`).
 - **Essentials first**, in the order they are decided: what, where, and the
   costly choice. Everything rare goes in one closed **Advanced** `Disclosure`
   that says how many of its answers are set ("2 set") — a hidden answer still

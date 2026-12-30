@@ -212,6 +212,8 @@ describe("RestoreDialog — with no namespace chosen (all namespaces)", () => {
     const confirm = screen.getByRole("button", { name: "Create the restore" });
     expect(confirm).toHaveAttribute("data-reason", expect.stringContaining("Choose the namespace"));
     await typeOption(user, "Namespace", "media");
+    // The destination moved, so the overwrite answer is asked for it again.
+    await user.click(screen.getByRole("radio", { name: /Leave existing files alone/ }));
     await waitFor(() => {
       expect(confirm).not.toHaveAttribute("aria-disabled");
     });

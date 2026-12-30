@@ -11,21 +11,15 @@ import {
   type RestoreAnswers,
   type SnapshotTarget,
   advancedSet,
+  applyEdit,
   blankAnswers,
   sourceNamespace,
 } from "./restoreAnswers";
-import {
-  blockedReason,
-  buildSource,
-  buildTarget,
-  repositoryFromKey,
-  sourceProblem,
-  splitPaths,
-} from "./restoreBody";
+import { blockedReason, sourceProblem } from "./restoreBody";
+import { draftBody, restoreDraft, restoreSentences } from "./restoreDraft";
 import { DestinationNamespaceField } from "./restorePickers";
 import { RestoreSourceFields } from "./RestoreSourceFields";
 import { RestoreSummary } from "./RestoreSummary";
-import { restoreSummary } from "./restoreSummary";
 import { RestoreTargetFields } from "./RestoreTargetFields";
 import { useSubmission } from "./useSubmission";
 
@@ -176,7 +170,9 @@ function RestoreForm({
   /** An edit: whatever is in flight no longer owns the form. */
   const update = (change: (prev: RestoreAnswers) => Partial<RestoreAnswers>) => {
     submission.touched();
-    setAnswers((prev) => ({ ...prev, ...change(prev) }));
+    // An edit that moves the destination forgets the overwrite answer, and
+    // an unchosen destination follows the source (`applyEdit`).
+    setAnswers((prev) => applyEdit(prev, change, fixedNamespace));
   };
 
   const namespace = (fixedNamespace ?? answers.namespace).trim();
@@ -190,14 +186,11 @@ function RestoreForm({
   const triggerReason = fixedNamespace !== undefined ? destinationReason : undefined;
 
   const { sourceKind, overwrite } = answers;
-  const source = buildSource(sourceKind, answers.source);
-  const target = buildTarget(answers.targetKind, answers.target);
-  const repository = repositoryFromKey(answers.repository);
-  // `sourcePath` is meaningless for a snapshotRef and the handler refuses it,
-  // so it is never carried into the body from a stale input.
-  const selector = sourceKind === "snapshotRef" ? "" : answers.sourcePath.trim();
-  const paths = splitPaths(answers.pathLines);
-  const restoreName = answers.restoreName.trim();
+  // The draft is the restore these answers add up to. The body that is sent
+  // and the sentence beside the confirm are both read from it.
+  const draft = restoreDraft(answers, namespace);
+  const { source, target, repository } = draft;
+  const body = draftBody(draft);
 
   // An answer that cannot be sent is named before one that is missing.
   const invalid = sourceProblem(sourceKind, answers.source);
@@ -208,21 +201,6 @@ function RestoreForm({
   // The fields that can hold an error are all in Advanced: it stays open
   // while one does, or the reason the confirm is held would be out of sight.
   const advancedProblem = invalid !== undefined || repository.state === "invalid";
-
-  const body: RestoreBody | undefined =
-    source === undefined || target === undefined || overwrite === "" || namespace.length === 0
-      ? undefined
-      : {
-          namespace,
-          source,
-          target,
-          overwrite: overwrite === "yes",
-          ...(restoreName.length > 0 ? { name: restoreName } : {}),
-          ...(selector.length > 0 ? { sourcePath: selector } : {}),
-          ...(paths.length > 0 ? { paths } : {}),
-          ...(repository.state === "ok" ? { repository: repository.ref } : {}),
-          ...(answers.projectCredentials ? { credentialProjection: true } : {}),
-        };
   const set = advancedSet(answers);
 
   return (
@@ -231,7 +209,7 @@ function RestoreForm({
       icon={ArchiveRestore}
       presentation={presentation}
       disabledReason={disabledReason ?? triggerReason}
-      summary={<RestoreSummary facts={restoreSummary(answers, namespace)} namespace={namespace} />}
+      summary={<RestoreSummary sentences={restoreSentences(draft)} />}
       confirmLabel="Create the restore"
       // Only an overwrite destroys anything: that is the one red commit.
       confirmVariant={overwrite === "yes" ? "danger" : "primary"}

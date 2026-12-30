@@ -60,9 +60,8 @@ export function RestoreSourceFields({
   const picked = (name: keyof SourceInputs, namespace: keyof SourceInputs) => (value: string) => {
     const ref = splitRef(value);
     update((prev) => ({
+      // A destination nobody chose follows this pick (`applyEdit`).
       source: { ...prev.source, [name]: ref.name, [namespace]: ref.namespace },
-      // A destination nobody chose follows the source that is picked.
-      ...(!prev.namespaceChosen && ref.namespace.length > 0 ? { namespace: ref.namespace } : {}),
     }));
   };
   return (

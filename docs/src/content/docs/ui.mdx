@@ -392,6 +392,14 @@ longer name that merely starts the same way (`db-1` is not `db-10`). If the
 same name exists in several namespaces, the form does not guess: it lists them
 and asks you to pick one.
 
+The sentence is built from the request itself, so it also names a policy's step
+back or instant, a kopia manifest ID, a source path, an explicit repository and
+a path selection whenever you set one.
+
+Your answer about existing files is for one destination. If the namespace, the
+claim's name or the kind of claim changes afterwards, the form forgets the
+answer and asks again.
+
 If you switch the console to another namespace, or open another snapshot, the
 form starts again empty. Answers given for one place are never carried to
 another.

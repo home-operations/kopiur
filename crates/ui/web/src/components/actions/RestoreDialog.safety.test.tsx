@@ -258,7 +258,10 @@ describe("RestoreDialog — what it promises and whom it lets in", () => {
       "If a claim with this name already exists, the restore writes into it",
     );
     await user.type(screen.getByLabelText("New claim name"), "fresh");
-    expect(summary()).toHaveTextContent("into media/fresh, a claim the operator creates if");
+    await user.type(screen.getByLabelText("Size"), "1Gi");
+    expect(summary()).toHaveTextContent(
+      "into media/fresh, a claim of 1Gi the operator creates if none of that name exists.",
+    );
   });
 
   it("opens from a snapshot whose namespace refuses restores, and judges the destination", async () => {
@@ -281,6 +284,9 @@ describe("RestoreDialog — what it promises and whom it lets in", () => {
       );
     });
     await typeOption(user, "Namespace", "staging");
+    // A new destination: what happens to its files is asked again.
+    expect(confirm()).toHaveAttribute("data-reason", expect.stringContaining("no neutral answer"));
+    await user.click(screen.getByRole("radio", { name: /Leave existing files alone/ }));
     await waitFor(() => {
       expect(confirm()).not.toHaveAttribute("aria-disabled");
     });

@@ -117,3 +117,46 @@ export function sourceNamespace(answers: RestoreAnswers): string {
       return answers.sourceKind satisfies never;
   }
 }
+
+/** Where the files go: namespace, kind of target and claim name — nothing else. */
+function destination(answers: RestoreAnswers, fixedNamespace: string | undefined): string {
+  const claim =
+    answers.targetKind === "pvc" ? answers.target.newClaimName : answers.target.claimName;
+  return [(fixedNamespace ?? answers.namespace).trim(), answers.targetKind, claim.trim()].join(
+    "\u0000",
+  );
+}
+
+/**
+ * One edit applied to the form, with the two things an edit must take with it.
+ *
+ * **A destination nobody chose follows the source.** Until the reader picks a
+ * namespace themselves it is the active source's: it moves when another
+ * snapshot or policy is picked, and is re-derived when the kind of source is
+ * switched — back to unanswered for a source that has no namespace.
+ *
+ * **The overwrite answer is given for one destination.** "Overwrite" said of
+ * `media/data` is not an answer about `billing/data`, so whenever the
+ * destination changes in any way — the namespace (chosen or inherited), the
+ * kind of target, the claim's name — the answer is forgotten and must be
+ * given again. It is cleared by the first keystroke that changes a claim's
+ * name and then stays unanswered, so typing on is never fought.
+ */
+export function applyEdit(
+  prev: RestoreAnswers,
+  change: (prev: RestoreAnswers) => Partial<RestoreAnswers>,
+  fixedNamespace?: string,
+): RestoreAnswers {
+  const next: RestoreAnswers = { ...prev, ...change(prev) };
+  if (!next.namespaceChosen) {
+    const inherited = sourceNamespace(next);
+    if (inherited.length > 0 || next.sourceKind !== prev.sourceKind) next.namespace = inherited;
+  }
+  if (
+    next.overwrite !== "" &&
+    destination(next, fixedNamespace) !== destination(prev, fixedNamespace)
+  ) {
+    next.overwrite = "";
+  }
+  return next;
+}
