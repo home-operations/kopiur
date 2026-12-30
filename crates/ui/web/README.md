@@ -83,6 +83,18 @@ that cluster. The backend refuses every `system:` principal, so
 `system:masters` is not an option. Tear the cluster down with
 `mise run //crates/e2e:down`.
 
+### The browser smoke test
+
+`mise run ui-smoke` opens every page and one row of every list in Chromium,
+at desktop and phone width, against the console at `KOPIUR_SMOKE_URL` (default:
+the dev server). It fails on a console error, a failed request, a page that
+scrolls sideways or a skeleton that never ends, then walks the flows that have
+broken before: the restore form asking about overwriting, a failed refresh
+keeping its data, the phone menu, the name filter. It blocks every request that
+is not a `GET`, so it changes nothing. Run it against the dev stack before
+opening a pull request that touches the SPA: jsdom has no layout, so `ui-check`
+cannot see any of this.
+
 ## The API types are generated, and that is the rule
 
 Everything under `src/api/types/` is written by
