@@ -62,7 +62,7 @@ import { useDragHandle } from "./useDragHandle";
 export interface SidePanelProps {
   /** The title, which also names the dialog. */
   label: ReactNode;
-  /** The resource kind: chip, kind name and stripe. */
+  /** The resource kind: its glyph and kind name. */
   kind?: ObjectKind | undefined;
   /** The kind word for something that is not a resource (a backend, a namespace). */
   kindWord?: string | undefined;
@@ -274,7 +274,7 @@ export function SidePanel({
   return (
     <dialog
       ref={dialog}
-      className={kind !== undefined ? "side-panel has-stripe" : "side-panel"}
+      className="side-panel"
       data-kind={kind !== undefined ? KIND_META[kind].slug : undefined}
       aria-labelledby={titleId}
       data-leaving={leaving ? "" : undefined}

@@ -1,11 +1,5 @@
 /* ---- policy ledger and detail --------------------------------------------- */
 
-.policy-table__repos {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
 /* One repository a policy names, with what is wrong with it under its name. */
 .policy-table__repo {
   display: grid;

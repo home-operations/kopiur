@@ -150,18 +150,6 @@ export function startAbsence(row: RestoreRow): string {
   return "absent" in start ? start.absent : "";
 }
 
-/**
- * Where a restore reads and writes, in one clause.
- *
- * `sourceKind` is the *pinned* discriminant when the run has resolved one and
- * the spec's otherwise, so it survives a spec edit; both are the server's own
- * strings and neither is re-spelled here.
- */
-export function restoreRoute(row: RestoreRow): string {
-  const from = row.sourceKind ?? "an unrecorded source";
-  return `${from} → ${row.targetKind}`;
-}
-
 /** One sentence for the detail screen's verdict line. */
 export function restoreVerdict(row: RestoreRow): { lamp: Lamp; text: string } {
   const lamp = restorePhaseLamp(row.phase);

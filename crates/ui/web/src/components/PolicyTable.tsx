@@ -173,25 +173,9 @@ function Repositories({ policy }: { policy: PolicyRow }) {
  * quiet for a different reason: `PolicyRow` carries `lastVerified` and nothing
  * that says verification was ever asked for, so the console cannot tell an
  * unverified policy from one that is not meant to be — and a red cell on
- * every row of the table trained the eye to skip it. The Verification tab is
- * loud where the wire can prove it (`VerificationTab`).
+ * every row of the table trained the eye to skip it. The drawer's
+ * Verification section is loud where the wire can prove it.
  */
 function Instant({ at, now, never }: { at: string | null | undefined; now: Date; never: string }) {
   return <RelativeTime at={at} now={now} absent={<span className="absent">{never}</span>} />;
-}
-
-/**
- * The same cell, for the detail screen — so the list and the detail cannot
- * word the same absence differently.
- */
-export function LastSuccess({
-  at,
-  now = new Date(),
-  never = "never",
-}: {
-  at: string | null | undefined;
-  now?: Date;
-  never?: string;
-}) {
-  return <Instant at={at} now={now} never={never} />;
 }

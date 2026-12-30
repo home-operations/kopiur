@@ -34,13 +34,6 @@ export function doctorOutcomeLamp(outcome: DoctorOutcomeView): Lamp {
   }
 }
 
-/** How a report reads at a glance: counts per outcome. */
-/**
- * The order the report is read in: what failed, then what warned, then what
- * could not run or this bundle cannot read, and the passes last — the server's
- * own order kept within each. A report that opens on eight green rows makes
- * the reader hunt for the two that matter.
- */
 /**
  * A check's findings on kinds the server does not know. Read defensively: the
  * field is newer than the report, and a backend that predates it (a rolling
@@ -52,6 +45,12 @@ export function otherObjects(check: DoctorCheckView): readonly DoctorOtherObject
   return Array.isArray(sent) ? (sent as DoctorOtherObjectView[]) : [];
 }
 
+/**
+ * The order the report is read in: what failed, then what warned, then what
+ * could not run or this bundle cannot read, and the passes last — the server's
+ * own order kept within each. A report that opens on eight green rows makes
+ * the reader hunt for the two that matter.
+ */
 export function doctorOrder(checks: readonly DoctorCheckView[]): DoctorCheckView[] {
   const rank = (check: DoctorCheckView): number => {
     switch (doctorOutcomeLamp(check.outcome).key) {
