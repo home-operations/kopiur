@@ -97,15 +97,17 @@
   overflow-wrap: anywhere;
 }
 
-/* The line under the name: the kind's word in a table of mixed kinds, then
-   whatever the table adds. */
+/* What follows the name and its namespace: the kind's word in a table of
+   mixed kinds, then whatever the table adds (a pin, "managed"). Part of the
+   same run of text, so a row stays one line while there is room and the notes
+   move whole to the next line when there is not. */
 .table__meta {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0 var(--space-2);
-  flex-basis: 100%;
   min-width: 0;
+  vertical-align: baseline;
 }
 
 .table__arrow {
@@ -219,4 +221,73 @@
   width: 2px;
   height: 100%;
   background: var(--accent);
+}
+
+/* ---- the stacked table: a card too narrow for columns (a phone) -----------
+   The name and the row's state stay side by side; every other column is a
+   labelled value under the name, wrapping like a line of text. Nothing is cut
+   and nothing is off to the side: the table never scrolls sideways here. */
+
+.ledger-scroll > .ledger.ledger--stacked {
+  min-width: 0;
+  table-layout: auto;
+}
+
+/* The state's header sits over the state, at the row's far end. */
+.ledger--stacked th + th {
+  width: 1%;
+  text-align: right;
+}
+
+.ledger--stacked th + th > .ledger__sort {
+  margin-left: auto;
+}
+
+.ledger--stacked td {
+  padding-block: 10px;
+}
+
+.ledger__lead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.ledger__lead-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.ledger__lead-state {
+  flex: none;
+  max-width: 55%;
+}
+
+.ledger__rest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--space-4);
+  margin: 6px 0 0;
+}
+
+.ledger__pair {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ledger__pair > dt {
+  flex: none;
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+
+.ledger__pair > dd {
+  min-width: 0;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
 }

@@ -1,15 +1,18 @@
 import { useRouter, useRouterState } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { EMPTY_CELL } from "../util/format";
 import { ColumnHeader } from "./ColumnHeader";
 import { ColumnPicker } from "./ColumnPicker";
 import { useColumnPrefs } from "./columnPrefs";
 import { ROW_LINK_ROW, followRowLink } from "./rowLink";
 import {
+  COMPACT_BELOW,
   type ColumnSpec,
   type SortValue,
   type TableSort,
+  compactColumns,
   fitWidths,
   nextSort,
   parseSort,
@@ -77,6 +80,11 @@ export interface ColumnLedgerProps<Row, Id extends string> {
  * along, and the last gives or takes the difference. Text
  * in a cell still wraps (names break at `/` and `-`); nothing is cut off.
  *
+ * On a card too narrow for columns (a phone, `COMPACT_BELOW`) the table is
+ * drawn stacked instead of scrolled: the name and the row's state stay
+ * columns, and every other column is a labelled value under the name
+ * (`compactColumns`). It is still a table, with the same row link.
+ *
  * A column that declares a `sort` has its header as a button: the order is
  * the page's `?sort=` (one table per page), so it can be shared and Back
  * undoes it. Changing it drops `offset` — a new order starts at its top.
@@ -105,10 +113,35 @@ export function ColumnLedger<Row, Id extends string>({
       : sortRows(rows, sort, (row, column) => sortValue(row, column as Id));
   const visible = visibleColumns(columns, prefs);
   const [card, setCard] = useState<HTMLDivElement | null>(null);
-  const widths = fitWidths(visible, prefs, useCardWidth(card));
+  const cardWidth = useCardWidth(card);
+  const widths = fitWidths(visible, prefs, cardWidth);
   const floor = tableMinWidth(visible, widths);
   const classes = ["ledger", "ledger--fixed", className].filter(Boolean).join(" ");
   const tools = <ColumnPicker table={id} label={label} columns={columns} />;
+  const stacked = cardWidth !== null && cardWidth < COMPACT_BELOW ? compactColumns(visible) : null;
+  const header = (spec: ColumnSpec<Id>, i: number, fixed: boolean) => (
+    <ColumnHeader
+      key={spec.id}
+      table={id}
+      spec={spec}
+      width={widths[i] ?? spec.width}
+      last={fixed || i === visible.length - 1}
+      sort={sorts ? (sort?.id === spec.id ? sort : null) : undefined}
+      onSort={() => {
+        setSort(nextSort(sort, spec));
+      }}
+    />
+  );
+  const rowAttributes = (row: Row) => {
+    const props = rowProps?.(row);
+    const className =
+      [props?.className, rowLinks ? ROW_LINK_ROW : null].filter(Boolean).join(" ") || undefined;
+    return {
+      ...props,
+      className,
+      ...(rowLinks ? { onClick: followRowLink, onAuxClick: followRowLink } : {}),
+    };
+  };
   return (
     <div className="ledger-frame">
       {toolsSlot === undefined ? (
@@ -117,65 +150,86 @@ export function ColumnLedger<Row, Id extends string>({
         createPortal(tools, toolsSlot)
       ) : null}
       <div ref={setCard} className="ledger-scroll">
-        <table
-          className={classes}
-          aria-label={label}
-          style={{ width: "100%", minWidth: `${String(floor)}px` }}
-        >
-          <colgroup>
-            {visible.map((spec, i) => {
-              // The last column has no width of its own: it takes the room
-              // the others leave, so the table always meets the card's edge
-              // and a drag never pulls on a column it was not made on.
-              const last = i === visible.length - 1;
-              return (
-                <col
-                  key={spec.id}
-                  style={last ? undefined : { width: `${String(widths[i] ?? spec.width)}px` }}
-                />
-              );
-            })}
-          </colgroup>
-          <thead>
-            <tr>
-              {visible.map((spec, i) => (
-                <ColumnHeader
-                  key={spec.id}
-                  table={id}
-                  spec={spec}
-                  width={widths[i] ?? spec.width}
-                  last={i === visible.length - 1}
-                  sort={sorts ? (sort?.id === spec.id ? sort : null) : undefined}
-                  onSort={() => {
-                    setSort(nextSort(sort, spec));
-                  }}
-                />
+        {stacked !== null ? (
+          <table className={`${classes} ledger--stacked`} aria-label={label}>
+            <thead>
+              <tr>
+                {header(stacked.identity, 0, true)}
+                {stacked.primary !== undefined ? header(stacked.primary, 1, true) : null}
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((row) => (
+                <tr key={rowKey(row)} {...rowAttributes(row)}>
+                  <td colSpan={stacked.primary !== undefined ? 2 : 1}>
+                    <div className="ledger__lead">
+                      <div className="ledger__lead-name">{cell(row, stacked.identity.id)}</div>
+                      {stacked.primary !== undefined ? (
+                        <div className="ledger__lead-state">{cell(row, stacked.primary.id)}</div>
+                      ) : null}
+                    </div>
+                    {stacked.rest.length > 0 ? (
+                      <dl className="ledger__rest">
+                        {stacked.rest.map((spec) => {
+                          const value = cell(row, spec.id);
+                          // "Does not apply" is a dash in a column; as a line
+                          // of text it is a label with nothing after it.
+                          if (value === null || value === EMPTY_CELL) return null;
+                          return (
+                            <div key={spec.id} className="ledger__pair">
+                              {/* A column of buttons needs no caption beside its button. */}
+                              <dt
+                                className={spec.resizable === false ? "visually-hidden" : undefined}
+                              >
+                                {spec.label}
+                              </dt>
+                              <dd className={spec.className}>{value}</dd>
+                            </div>
+                          );
+                        })}
+                      </dl>
+                    ) : null}
+                  </td>
+                </tr>
               ))}
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((row) => {
-              const props = rowProps?.(row);
-              const className =
-                [props?.className, rowLinks ? ROW_LINK_ROW : null].filter(Boolean).join(" ") ||
-                undefined;
-              return (
-                <tr
-                  key={rowKey(row)}
-                  {...props}
-                  className={className}
-                  {...(rowLinks ? { onClick: followRowLink, onAuxClick: followRowLink } : {})}
-                >
+            </tbody>
+          </table>
+        ) : (
+          <table
+            className={classes}
+            aria-label={label}
+            style={{ width: "100%", minWidth: `${String(floor)}px` }}
+          >
+            <colgroup>
+              {visible.map((spec, i) => {
+                // The last column has no width of its own: it takes the room
+                // the others leave, so the table always meets the card's edge
+                // and a drag never pulls on a column it was not made on.
+                const last = i === visible.length - 1;
+                return (
+                  <col
+                    key={spec.id}
+                    style={last ? undefined : { width: `${String(widths[i] ?? spec.width)}px` }}
+                  />
+                );
+              })}
+            </colgroup>
+            <thead>
+              <tr>{visible.map((spec, i) => header(spec, i, false))}</tr>
+            </thead>
+            <tbody>
+              {shown.map((row) => (
+                <tr key={rowKey(row)} {...rowAttributes(row)}>
                   {visible.map((spec) => (
                     <td key={spec.id} className={cellClass(spec)}>
                       {cell(row, spec.id)}
                     </td>
                   ))}
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
     </div>
   );
@@ -214,12 +268,16 @@ function useTableSort(
  */
 function useCardWidth(node: HTMLDivElement | null): number | null {
   const [width, setWidth] = useState<number | null>(null);
-  useEffect(() => {
+  // Measured before the first paint: a phone must not see the wide table
+  // flash by before it is stacked.
+  useLayoutEffect(() => {
     if (node === null || typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(() => {
+    const measure = () => {
       const next = node.clientWidth;
       setWidth(next > 0 ? next : null);
-    });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => {
       observer.disconnect();

@@ -40,6 +40,11 @@ export interface ColumnSpec<Id extends string = string> {
   resizable?: boolean;
   /** Off until someone turns it on. */
   defaultHidden?: boolean;
+  /**
+   * The column that stays beside the name on a narrow screen — the row's
+   * state. One per table; see {@link compactColumns}.
+   */
+  primary?: boolean;
   /** Extra classes on this column's cells. */
   className?: string;
   /**
@@ -200,6 +205,38 @@ export function visibleColumns<C extends ColumnSpec>(specs: readonly C[], prefs:
   const shown = orderedColumns(specs, prefs).filter((s) => isVisible(s, prefs));
   const first = specs[0];
   return shown.length > 0 || first === undefined ? shown : [first];
+}
+
+/**
+ * A card narrower than this (a phone) cannot hold a table's columns side by
+ * side, and scrolling a table sideways to find a row's state is the wrong
+ * answer: below it the table is drawn stacked ({@link compactColumns}).
+ */
+export const COMPACT_BELOW = 600;
+
+/** How a table's visible columns are drawn on a narrow screen. */
+export interface CompactColumns<C> {
+  /** The name: the row's first line, and its link. */
+  identity: C;
+  /** The row's state, kept beside the name; none when it is hidden. */
+  primary: C | undefined;
+  /** Every other column, in order: labelled values under the name. */
+  rest: C[];
+}
+
+/**
+ * The narrow layout: the identity column and the table's one `primary` column
+ * stay columns, and every other visible column becomes a labelled value under
+ * the name — nothing is dropped, and nothing is off to the side. A person's
+ * own order and hidden columns still decide what `rest` holds.
+ */
+export function compactColumns<C extends ColumnSpec>(
+  visible: readonly C[],
+): CompactColumns<C> | null {
+  const [identity, ...others] = visible;
+  if (identity === undefined) return null;
+  const primary = others.find((c) => c.primary === true);
+  return { identity, primary, rest: others.filter((c) => c !== primary) };
 }
 
 /** Hidden columns a person could turn back on. */

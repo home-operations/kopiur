@@ -6,8 +6,9 @@ import { KindGlyph, KindName } from "./KindMark";
 
 /**
  * A ledger's identity cell: the object's name as the row's link with its
- * namespace beside it, and on a line under them whatever the table adds (a
- * repository's admits line, a snapshot's pin, who authored a maintenance).
+ * namespace beside it, and after them whatever the table adds (a snapshot's
+ * pin, who authored a maintenance) — one run of text, so a row is one line
+ * while it fits and the notes move whole to the next line when it does not.
  *
  * One home for it, so every table names objects the same way: the name is
  * monospace (it is copied into `kubectl`) and **wraps** at `/` and `-`, never
@@ -17,7 +18,7 @@ import { KindGlyph, KindName } from "./KindMark";
  *
  * A table of one kind says the kind once, in its column header, so its rows
  * carry no mark. A table of mixed kinds (`showKindName`) leads each row with
- * the kind's glyph and puts its word under the name.
+ * the kind's glyph and puts its word after the name and namespace.
  *
  * The link is the row's `row-link`, which the table's row click follows
  * (`rowLink.ts`); a table using this cell still opts in with `rowLinks`.
@@ -59,10 +60,13 @@ export function ObjectCell({
           </>
         ) : null}
         {showKindName || notes ? (
-          <span className="table__meta">
-            {showKindName ? <KindName kind={kind} /> : null}
-            {children}
-          </span>
+          <>
+            {" "}
+            <span className="table__meta">
+              {showKindName ? <KindName kind={kind} /> : null}
+              {children}
+            </span>
+          </>
         ) : null}
       </div>
     </div>
