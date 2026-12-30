@@ -1,7 +1,6 @@
 import { useState } from "react";
 
 import type { SnapshotRow } from "../api/types";
-import { NotReported } from "../components/NotReported";
 import { formatTimestamp, humanBytes } from "../util/format";
 import {
   CHART,
@@ -58,8 +57,14 @@ import {
  * **There is no "new bytes" series**, though the brief asks for one:
  * `Snapshot.status.stats.bytesNew` is declared on the CRD and written by no
  * controller (`components/unwired.ts`), so the series would be empty in every
- * cluster. A chart with an invisible second line would be worse than saying
- * so, which is what the footnote does.
+ * cluster. The chart does not draw it and does not explain the field to the
+ * reader either: that is a note for whoever wires the field, kept here.
+ *
+ * **What it says about a focused snapshot is only what it shows.** A drawer
+ * hands the chart its own snapshot (`focus`). The readout calls a point "this
+ * snapshot" only when it is that snapshot's; when the snapshot has no point
+ * on the line — it recorded no size, or is older than the runs that were
+ * read — the chart says so in words and that the latest run is shown.
  */
 export interface SnapshotSizeChartProps {
   rows: readonly SnapshotRow[];
@@ -126,14 +131,13 @@ export function SnapshotSizeChart({ rows, maxSeries = 4, focus }: SnapshotSizeCh
           each source a policy backs up is charted on its own.
         </p>
       ) : null}
-      <p className="page__section-note">
-        New bytes after deduplication is not charted:{" "}
-        <span className="mono">Snapshot.status.stats.bytesNew</span> is{" "}
-        <NotReported field="snapshotBytesNew" />, so the series would be empty in every cluster.
-      </p>
     </div>
   );
 }
+
+/** Said when the snapshot a chart is about has no point on the line it draws. */
+const NO_FOCUS_POINT =
+  "This snapshot has no point here: it recorded no size, or is older than the runs read.";
 
 /** What the chart draws once the focus is applied. */
 type FocusedSeries =
@@ -202,7 +206,7 @@ function PolicyChart({ series, focus }: PolicyChartProps) {
   // of nothing — the dataviz form heuristic calls for a stat tile instead.
   // The table stays either way, because the number is the point.
   if (points.length < 2) {
-    return <PolicyTile series={series} />;
+    return <PolicyTile series={series} focus={focus} />;
   }
   const area = plotArea(points);
   const latestIndex = points.length - 1;
@@ -211,6 +215,7 @@ function PolicyChart({ series, focus }: PolicyChartProps) {
       ? -1
       : points.findIndex((p) => p.name === focus.name && p.namespace === focus.namespace);
   const restIndex = focusIndex === -1 ? latestIndex : focusIndex;
+  const focusMissing = focus !== undefined && focusIndex === -1;
   const shownIndex = hovered ?? restIndex;
   const shown = points[shownIndex];
   const first = points[0];
@@ -294,6 +299,9 @@ function PolicyChart({ series, focus }: PolicyChartProps) {
         </svg>
       </div>
 
+      {focusMissing ? (
+        <p className="page__section-note">{NO_FOCUS_POINT} The latest run is shown.</p>
+      ) : null}
       <SourcesNote series={series} />
       <details className="chart__data">
         <summary>{tableSummary(series)}</summary>
@@ -310,11 +318,12 @@ function PolicyChart({ series, focus }: PolicyChartProps) {
  * one are the two things that stop it being mistaken for a trend. The table
  * is still here, unfolded — with a single row there is nothing to disclose.
  */
-function PolicyTile({ series }: PolicyChartProps) {
+function PolicyTile({ series, focus }: PolicyChartProps) {
   const point = series.points[0];
   if (point === undefined) {
     return null;
   }
+  const own = point.name === focus?.name && point.namespace === focus.namespace;
   return (
     <figure className="chart" aria-label={`Logical snapshot size for ${seriesName(series)}`}>
       <figcaption className="chart__caption">
@@ -324,12 +333,14 @@ function PolicyTile({ series }: PolicyChartProps) {
         <span className="chart__figure-value">{humanBytes(point.bytes)}</span>{" "}
         <span className="mono chart__readout-meta">
           {point.name} · {formatTimestamp(point.at)}
+          {own ? " (this snapshot)" : ""}
         </span>
       </p>
       <p className="page__section-note">
         Only one run recorded a size for this source; a second successful run makes this a chart.
         {series.excluded > 0 ? ` ${excludedText(series.excluded)}` : ""}
       </p>
+      {focus !== undefined && !own ? <p className="page__section-note">{NO_FOCUS_POINT}</p> : null}
       <SourcesNote series={series} />
       <SizeTable series={series} />
     </figure>

@@ -31,6 +31,10 @@ import { namespaceFromSearch } from "../util/namespace";
  * repository open, with that repository's credentials mounted, execed into as
  * the signed-in user. The panel says so where the session is started.
  *
+ * **The files start high on the page.** There is no introduction above the
+ * snapshot's head, and a running session is one line under it
+ * ([`SessionBar`]), so the listing is what the screen is given to.
+ *
  * **The snapshot is part of the address** (`?snapshot=namespace/name`), and
  * the head of the page says which one it is and picks another. A snapshot's
  * drawer opens this page with its own already chosen. The last one browsed is
@@ -113,10 +117,6 @@ function BrowseRoute() {
 
   return (
     <div className="page">
-      <p className="page__prose">
-        The files inside a snapshot, read from the repository through a browse session. Sizes and
-        times are as they were when the snapshot was taken.
-      </p>
       {target === null ? (
         <ActiveSnapshot target={null} value="" scope={scope}>
           {asked.length > 0 ? (

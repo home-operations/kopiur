@@ -74,7 +74,7 @@ export function snapshotView(detail: SnapshotDetail, now: Date): DrawerView {
           />
         }
         stats={[
-          { label: "Size", value: humanBytes(row.sizeBytes) },
+          { label: "Size", value: humanBytes(detail.stats?.sizeBytes ?? row.sizeBytes) },
           {
             label: "Files",
             value: countFact(row.filesTotal),

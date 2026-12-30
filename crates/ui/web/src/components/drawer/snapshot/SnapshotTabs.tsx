@@ -10,13 +10,11 @@ import {
   formatTimestamp,
   humanBytes,
   humanCount,
-  humanDuration,
   relativeTime,
 } from "../../../util/format";
 import { ErrorState, NotPermittedState } from "../../ErrorState";
 import { type Fact, Facts } from "../../Facts";
 import { Finding } from "../../Finding";
-import { LampBadge } from "../../HealthBadge";
 import { healthLamp } from "../../health";
 import { LineageTrail } from "../../LineageTrail";
 import { LoadingState } from "../../LoadingState";
@@ -24,12 +22,7 @@ import { readState } from "../../readState";
 import { StaleNotice } from "../../StaleNotice";
 import { NotReported } from "../../NotReported";
 import { RetentionPreview } from "../../RetentionPreview";
-import {
-  deletionPolicyLabel,
-  durationSeconds,
-  originLabel,
-  snapshotPhaseLamp,
-} from "../../snapshot";
+import { deletionPolicyLabel, originLabel, snapshotPhaseLamp } from "../../snapshot";
 import { Disclosure } from "../../Disclosure";
 import { DrawerSection } from "../DrawerSection";
 
@@ -296,12 +289,13 @@ function isExplanation(problem: Problem): boolean {
   );
 }
 
-/** What the run did. */
+/**
+ * What the run did. The phase, the size and how long it took are not
+ * repeated here: the panel's title and the strip above the tabs carry them.
+ */
 function runFacts(detail: SnapshotDetailData, now: Date): Fact[] {
   const { row, stats } = detail;
-  const duration = detail.durationSeconds ?? durationSeconds(row);
   return [
-    { term: "Phase", value: <LampBadge lamp={snapshotPhaseLamp(row.phase)} /> },
     { term: "Origin", value: originLabel(row.origin) },
     {
       term: "Started",
@@ -311,8 +305,6 @@ function runFacts(detail: SnapshotDetailData, now: Date): Fact[] {
       term: "Finished",
       value: instant(row.endTime, now),
     },
-    { term: "Took", value: humanDuration(duration) },
-    { term: "Size", value: humanBytes(stats?.sizeBytes ?? row.sizeBytes) },
     {
       term: "New bytes",
       value:
@@ -341,12 +333,14 @@ function runFacts(detail: SnapshotDetailData, now: Date): Fact[] {
   ];
 }
 
-/** Where the snapshot lives and what happens to it. */
+/**
+ * Where the snapshot lives and what happens to it. Its policy is the
+ * reference above the tabs ("Taken under"), not a second row here.
+ */
 function storageFacts(detail: SnapshotDetailData): Fact[] {
   const { row } = detail;
   return [
     { term: "Repository", value: mono(row.repository) },
-    { term: "Policy", value: mono(row.policy) },
     { term: "kopia manifest", value: mono(row.kopiaSnapshotId) },
     { term: "kopia identity", value: mono(row.identity) },
     {
