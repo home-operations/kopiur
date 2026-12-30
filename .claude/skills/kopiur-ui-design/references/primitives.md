@@ -51,7 +51,7 @@ object naming another, as a **plain link** that opens the target in the drawer.
 Glyph, mono name in the ink (underlined on hover), the namespace as a muted
 prefix only when it differs from the surrounding one, and the target's own state
 when it is known — never guessed. `showKind` makes the word visible where kinds
-are mixed (search results, the Relationships tab). A string that is not a kopiur
+are mixed (search results, the Relationships section). A string that is not a kopiur
 kind stays plain mono text. Long names wrap.
 
 ## Button
@@ -232,7 +232,8 @@ a chevron) opening `PickerOptions` — the list the namespace switcher shows.
 the query client's `MutationCache`. No component renders an action's answer
 itself.
 
-- **Accepted** (`role="status"`): a check, "{action} requested.", the receipt's
+- **Accepted** (`role="status"`): a check, "{action} requested." (or the
+  action's own `done` sentence when it is complete on return), the receipt's
   note, created objects as references. Decays in 6s (10s with a note) along a
   thin line at its foot.
 - **Refused** (`role="alert"`): failed border and icon, the problem's what / why
@@ -271,3 +272,17 @@ select, Home/End jump. Only the selected panel is mounted. 36px, 13px medium in
 hairline. The list scrolls sideways; an edge with tabs beyond it fades
 (`data-overflow`), and the selected tab is scrolled into view. A count sits
 beside a name as a plain muted figure.
+
+## Disclosure
+
+`components/Disclosure.tsx`: a section that starts closed — a quiet button with
+a chevron naming what is behind it (`aria-expanded`), and the content under it
+once opened. The content is **mounted only while open**, so whatever it reads is
+read when asked for. An optional muted `summary` beside the label says what the
+closed section holds ("2 set"). The owner may hold it open (`open`), which is
+how a form keeps a field with an error in sight.
+
+For what is rarely needed (a form's Advanced fields) or costs a read (a chart's
+history) or only matters when debugging (a browse session's Job and pod).
+**Never** for something the reader must see to act safely: a consequence for
+data, or a question that must be answered, stays in the open.

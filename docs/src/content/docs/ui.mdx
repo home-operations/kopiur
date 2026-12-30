@@ -334,6 +334,71 @@ refers to it cannot work. One marked `(not visible)` is only outside the view,
 because it is in a namespace the switcher left out or is a kind you may not list.
 It may be perfectly fine.
 
+## Reading one object
+
+Clicking any object opens a panel over the page you are on. Its top says what
+state the object is in and why, its few headline numbers, and what it relates
+to. The rest is in a few tabs, the same for every kind where they apply:
+
+| Tab         | What is in it                                                                           |
+| ----------- | --------------------------------------------------------------------------------------- |
+| Overview    | What the object is set up to do: a policy's sources and repositories, a repository's storage and catalog, a restore's source and target. |
+| Snapshots   | On a policy: its recent snapshots, how its last run went, and its manual trigger.       |
+| Retention   | On a policy, its rules. On a snapshot, whether today's rules keep it, and the full plan. |
+| Maintenance | On a repository: its maintenance runs.                                                  |
+| Log         | On a snapshot or a restore: the last lines its Job wrote.                               |
+| Details     | Browse sessions (repositories), relationships, where a snapshot was copied, and the raw conditions. |
+
+A snapshot or a restore that failed opens on **Log**, because that is what you
+came for. Otherwise the panel opens on **Overview**, and it stays on the tab you
+chose while it refreshes.
+
+## Restoring from the console
+
+There are two ways in, and they open the same form:
+
+- **From a snapshot.** Open the snapshot and press **Restore** at the bottom of
+  its panel. The form already names that snapshot and its namespace.
+- **From the Restores page.** Press **Restore** above the list and choose what
+  to restore from.
+
+The form asks four things:
+
+1. **What to restore from.** A snapshot, the latest snapshot of a policy, or a
+   kopia identity (`user@host`, for snapshots Kopiur did not take). Snapshots and
+   policies are picked from a list. If you may not list them, type the name.
+2. **Which namespace.** A restore is created in a namespace and can only write
+   into a claim in that same namespace. A page already narrowed to one namespace
+   does not ask. Otherwise the form takes the namespace of the snapshot or
+   policy you pick, and you can change it.
+3. **Where to write.** An existing `PersistentVolumeClaim`, whose name you type,
+   or a new claim the operator creates, which needs a name and a size.
+4. **What happens to files already there.** Leave them alone, or overwrite them.
+
+:::caution[The console never answers the overwrite question for you]
+
+Neither answer is selected when the form opens, and **Create the restore** stays
+disabled until you pick one. If you choose to overwrite, files from the snapshot
+replace the ones in the claim and what was there is gone. Left unset in a
+hand-written `Restore`, kopia overwrites — which is why the form will not send
+one without an answer.
+
+:::
+
+Everything else is under **Advanced**, which starts closed: restoring only some
+paths, naming the repository when it cannot be worked out from the source,
+copying the repository's credentials into the namespace, the restore's name, and
+stepping a policy's snapshot back in time. While it is closed it says how many
+of those you have set. It opens by itself if one of them is wrong.
+
+After you press **Create the restore**, a notice names the `Restore` that was
+created. Click it to watch the restore run. Creating a restore needs the
+`kopiur-ui-editor` role in the namespace you restore into; without it the button
+is still there, disabled, and says so.
+
+A snapshot that failed, or is still running, has nothing to restore from. Its
+**Restore** button is disabled and says that.
+
 ## Doctor in the console
 
 The Doctor page runs the same eleven checks as
@@ -467,8 +532,10 @@ flag exists to make deliberate. The
 
 ## How a browse session works, and what it costs
 
-1. You open a snapshot's file browser and press **start session**. That is a
-   `POST`, because it writes to your cluster.
+1. You open a snapshot's file browser (**Browse files** in the snapshot's panel,
+   or the Browse page) and press **Start a browse session**. That is a `POST`,
+   because it writes to your cluster. The page says first that the pod mounts
+   the repository's credentials.
 2. The console creates a `Job` named `kopiur-browse-<repo>-<hash>` in the
    snapshot's namespace, running the same mover image the operator uses, which
    connects to the repository **read-only** and idles.
@@ -478,8 +545,13 @@ flag exists to make deliberate. The
    another person browsing the same repository, attaches to the same pod rather
    than starting a second one.
 5. It expires after `ui.session.ttl` (default `15m`) idle, and the cluster
-   garbage-collects the finished Job shortly after. **Stop session** ends it
+   garbage-collects the finished Job shortly after. **Stop the session** ends it
    immediately.
+
+While a session runs, the page says so in one line above the files: that it is
+running with the repository's credentials mounted, when it expires, and the
+button to stop it. **Session details** on that line shows which Job and pod it
+is.
 
 The costs, so nothing is a surprise: one pod and one repository connection per
 repository being browsed, for as long as someone is browsing plus the TTL; a

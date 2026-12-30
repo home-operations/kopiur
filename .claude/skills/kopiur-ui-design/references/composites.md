@@ -54,21 +54,55 @@ A resource's details, in the side panel, over whatever page you are on.
 `components/drawer/`; `views.tsx` picks the view per kind, exhaustively.
 
 1. **Panel head** — kind, name, and the state, **once**.
-2. **Drawer head** (`DrawerHead`) — one sentence explaining that state (and,
-   muted under it, what the kind is); the **stat strip** of three or four
-   headline facts; **relations** (`Chain`): labelled rows — "Fired by", "Writes
-   into" — of plain references with each target's own state. The resource itself
-   is not a step; there is no "this policy →". Then any **findings**: a failed
-   last run, a gate holding it, a dangling reference.
-3. **Tabs** — everything else; the panel is the scroller. A region in a tab is a
-   small semibold heading over `Facts` rows or a plain table. A kind with one
-   tab draws no tab list.
+2. **Drawer head** (`DrawerHead`) — one sentence explaining that state; the
+   **stat strip** of three or four headline facts; **relations** (`Chain`):
+   labelled rows — "Fired by", "Writes into" — of plain references with each
+   target's own state. The resource itself is not a step; there is no "this
+   policy →". Then any **findings**: a failed last run, a gate holding it, a
+   dangling reference. It never defines the kind ("a SnapshotPolicy is…"): the
+   reader runs these objects every day.
+3. **Tabs** — everything else; the panel is the scroller. **At most four**, the
+   same names across kinds, in this order where they apply:
+
+   | Tab         | Holds                                                                                                                                                                                                           |
+   | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | Overview    | what it is set up to do — a policy's sources, repositories and verification; a repository's storage, access, catalog and probe; a snapshot's run, where it lives and its sources; a restore's source and target |
+   | Snapshots   | policy only: its recent snapshots (with the link to all of _that policy's_), its last run, its manual trigger                                                                                                   |
+   | Retention   | a policy's rules; a snapshot's verdict and plan                                                                                                                                                                 |
+   | Maintenance | repository only                                                                                                                                                                                                 |
+   | Log         | snapshot and restore: the mover's log tail                                                                                                                                                                      |
+   | Details     | always last (`detailsTab`): what the kind adds — browse sessions, relationships, lineage — then conditions                                                                                                      |
+
+   A region in a tab is a small semibold heading over `Facts` rows or a plain
+   table. A kind with one tab draws no tab list. Three rules:
+   - **The tab list never changes under the reader.** A section that depends on
+     a late or refused read (the topology graph's relationships) appears
+     _inside_ Details; it is never a tab of its own.
+   - **A failed snapshot or restore opens on Log** (`DrawerView.initialTab`).
+     The opening tab is settled once, when the resource first shows; after that
+     the reader's choice stands, whatever the state does.
+   - **A tab does not repeat the head.** A fact in the stat strip or the
+     relations is not a row again below it.
+
 4. **Foot** — the actions, neutral buttons; a question opens upward in a
    popover; answers are toasts.
 
-For the kinds on the topology board the drawer also carries a **Relationships**
-tab and loud findings for "nothing copies X anywhere" and references to things
-that do not exist. Opened on a ghost, it explains the ghost and what refers to it.
+Something read only on demand — a snapshot's size history, which is a list
+call — sits in a closed `Disclosure` and is fetched when opened.
+
+Loud findings for "nothing copies X anywhere" and references to things that do
+not exist ride in the head for the kinds on the topology board. Opened on a
+ghost, the drawer explains the ghost and what refers to it.
+
+### What a panel says
+
+Short, and only what the reader cannot see for themselves. No definitions of a
+kind or a feature, no notes about how the console or a CRD field works
+(`bytesNew`, a kopia flag), no pointer to something that is not on screen. An
+absence is said once per view: when the strip says "never verified", the tab
+does not list it again per row. **Every sentence that states a consequence for
+data stays** — what a pin does, what a deletion policy destroys, that a gate
+holds until someone acts.
 
 ## Finding (what / why / fix)
 
@@ -85,15 +119,47 @@ uses the same plate; the page-level problem banner is the one tinted container.
 1. **Trigger** — a neutral button in the drawer's foot or a table cell.
 2. **Confirm** — a popover anchored to the trigger (`ActionPanel`), never a
    modal: prose saying exactly what will be created or changed and where, any
-   choices, then the committing button and a quiet Cancel. Upward from a
-   drawer's foot; `strategy="fixed"` from a table cell; a long form (creating a
-   restore) opens inline. One question open at a time.
+   choices, then the committing button and a quiet Cancel, with the reason the
+   confirm is held on a line under the two. Upward from a drawer's foot;
+   `strategy="fixed"` from a table cell; a long form opens inline on a page. One
+   question open at a time. **At most one primary button per view**: the
+   committing button is primary, or red when — and only when — it destroys
+   something (deleting a snapshot, a restore that overwrites).
 3. **Choice** — for a field whose wrong value costs data (`pin`, `overwrite`): a
-   fieldset of bordered radio rows, each the consequence in prose naming the
-   wire field. **None starts selected**; confirm is blocked with the reason
-   until one is. The chosen row takes the accent border; the destructive answer
-   is outlined in the failed colour.
-4. **Toast** — the answer. Actions that answer 202 say **requested**, never done.
+   fieldset of bordered radio rows, each the consequence in plain words. **None
+   starts selected**; confirm is blocked with the reason until one is. The
+   chosen row takes the accent border; the destructive answer is outlined in
+   the failed colour. A choice that costs nothing (which kind of source, an
+   existing or a new claim) is a `PickerField`, not radio rows.
+4. **Toast** — the answer. An action that answers 202 says **requested**, never
+   done. One that is complete when the request returns (suspend, resume: a 200
+   patch) says so — "Schedule media/nightly suspended" — through the mutation's
+   `done` sentence; "requested" there would send the reader looking for
+   something still to happen.
+
+### A long form (creating a restore)
+
+`components/actions/RestoreDialog.tsx`, the pattern for any form with more than
+a handful of questions:
+
+- **Essentials first**, in the order they are decided: what, where, and the
+  costly choice. Everything rare goes in one closed **Advanced** `Disclosure`
+  that says how many of its answers are set ("2 set") — a hidden answer still
+  shapes the action — and is **held open while a field inside it has an error**.
+- **Pick, do not type.** An object the console can list (a snapshot, a policy,
+  a repository, a namespace) is a searchable `PickerField` with `freeform`, so a
+  name can still be typed when the list is refused or does not hold it. What the
+  console cannot list (a `PersistentVolumeClaim`) is a text field.
+- **Opened on an object, it starts on that object** and does not offer the other
+  kinds of source. A picked object carries its namespace into a form that has
+  none yet.
+- **A namespace the page did not fix is asked for**, and the capability is
+  reviewed in the namespace chosen: the trigger is refused where the form
+  starts, the confirm is held for one chosen on it.
+- From a drawer's foot the form floats and scrolls inside itself; its committing
+  row stays pinned at the bottom.
+- An accepted form forgets every answer; a refused one keeps them
+  (`useSubmission.ts`). The costly answer is never carried into the next one.
 
 ## Page states
 
@@ -114,12 +180,26 @@ excluded), the SVG, then a `<details>` with the same numbers as a table — its
 spoken twin. The line is the accent at 2.2px (a single data series, not a
 status), three recessive gridlines, zero-based y. The readout sits in the
 caption row, never floating. A value never recorded is excluded and counted,
-never plotted at zero.
+never plotted at zero. A chart about one object (a drawer's snapshot) calls a
+point "this snapshot" only when it is that snapshot's; when the object has no
+point on the line, it says so in words. The text around a chart says what was
+read, never which point is shown.
+
+## Browse
+
+`routes/browse.tsx`, `components/browse/`. No introduction and no card: the
+snapshot's head (picker, Details, its four facts in a row), then the session,
+then the files, set off by a hairline. **A running session is one line**
+(`SessionBar`): that it runs with the repository's credentials mounted, when it
+expires, a neutral Stop, and a `Disclosure` for its Job and pod. With no session
+the page states the cost on the one tinted plate, above the one primary button
+that starts it.
 
 ## Not yet reworked
 
 Repositories, Policies, Schedules, Restores, Maintenance, Replications, Doctor,
-Gates, Browse, Topology and the non-policy drawers already use these primitives
-and tokens, but still carry their old page structure (an intro paragraph, a
-tools row of their own, two-line cells). When one is reworked, bring it to the
-List page and Resource drawer patterns above.
+Gates and Topology already use these primitives and tokens, but still carry
+their old page structure (an intro paragraph, a tools row of their own, two-line
+cells). When one is reworked, bring it to the List page pattern above. The four
+list-only drawers (schedule, maintenance, the two replications) have one
+Details tab and need nothing more.
