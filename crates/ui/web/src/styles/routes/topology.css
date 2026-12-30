@@ -19,8 +19,86 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--bg-inset);
-  overflow: auto;
-  max-height: 70vh;
+  /* Sideways only: the board is as tall as its graph and the page scrolls,
+     so there is never a second vertical scroller inside the first. */
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* Always drawn, not an overlay that shows only mid-scroll: the bar is one
+     of the ways the board says it is wider than its frame. */
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.topo-board:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* The frame around the board: where "there is more this way" is drawn, over
+   the scroller rather than inside it, so it stays put as the board moves. */
+.topo-frame {
+  min-width: 0;
+}
+
+.topo-frame__window {
+  position: relative;
+}
+
+.topo-frame__window[data-overflow="before"] .topo-board,
+.topo-frame__window[data-overflow="after"] .topo-board,
+.topo-frame__window[data-overflow="both"] .topo-board {
+  cursor: grab;
+}
+
+.topo-frame .topo-board[data-panning="true"] {
+  cursor: grabbing;
+  user-select: none;
+}
+
+/* An edge with plates beyond it: the board's ground fading in over them, and
+   a chevron. Never a shadow — nothing here floats. */
+.topo-frame__more {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  z-index: 1;
+  display: none;
+  /* At the top, not the middle: the board is often taller than the window,
+     and a mark half a board down is a mark nobody sees. */
+  align-items: flex-start;
+  padding-top: var(--space-3);
+  width: 36px;
+  color: var(--fg-muted);
+  pointer-events: none;
+}
+
+.topo-frame__more[data-side="before"] {
+  left: 1px;
+  justify-content: flex-start;
+  padding-left: 4px;
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
+  background: linear-gradient(to right, var(--bg-inset) 40%, transparent);
+}
+
+.topo-frame__more[data-side="after"] {
+  right: 1px;
+  justify-content: flex-end;
+  padding-right: 4px;
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: linear-gradient(to left, var(--bg-inset) 40%, transparent);
+}
+
+.topo-frame__window[data-overflow="before"] .topo-frame__more[data-side="before"],
+.topo-frame__window[data-overflow="both"] .topo-frame__more[data-side="before"],
+.topo-frame__window[data-overflow="after"] .topo-frame__more[data-side="after"],
+.topo-frame__window[data-overflow="both"] .topo-frame__more[data-side="after"] {
+  display: flex;
+}
+
+.topo-frame__hint {
+  margin: var(--space-2) 0 0;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
 }
 
 .topo-board__canvas {
@@ -63,7 +141,7 @@
   display: grid;
   gap: 2px;
   width: 100%;
-  min-height: 64px;
+  min-height: 76px;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-md);
@@ -126,12 +204,12 @@ a.topo-node {
   color: var(--fg-muted);
 }
 
+/* Never cut short: the plate is sized to hold the whole name (`plateSize`),
+   and a name longer than the widest plate wraps. */
 .topo-node__name {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 /* The plate's lamp is the only one on the console allowed to wrap: the

@@ -1,19 +1,26 @@
 import { describe, expect, it } from "vitest";
 
 import { BLOBSYNC_BACKEND, FIXTURE_GRAPH, NAS, NIGHTLY, SHARED } from "./fixture";
-import { NODE_HEIGHT, NODE_WIDTH, fromElkLayout, toElkGraph } from "./elk";
+import {
+  NODE_HEIGHT,
+  NODE_MAX_WIDTH,
+  NODE_WIDTH,
+  fromElkLayout,
+  plateSize,
+  toElkGraph,
+} from "./elk";
 import { topologyModel } from "./model";
 
 describe("toElkGraph", () => {
   const graph = toElkGraph(topologyModel(FIXTURE_GRAPH));
 
-  it("hands every node to the engine at one fixed plate size, and every edge by id", () => {
+  it("hands every node to the engine at a plate that holds its whole name, and every edge by id", () => {
     expect(graph.children?.map((c) => c.id).sort()).toEqual(
       FIXTURE_GRAPH.nodes.map((n) => n.id).sort(),
     );
     for (const child of graph.children ?? []) {
-      expect(child.width).toBe(NODE_WIDTH);
-      expect(child.height).toBe(NODE_HEIGHT);
+      const label = FIXTURE_GRAPH.nodes.find((n) => n.id === child.id)?.label ?? "";
+      expect({ width: child.width, height: child.height }).toEqual(plateSize(label));
     }
     expect(graph.edges?.map((e) => e.id).sort()).toEqual(
       FIXTURE_GRAPH.edges.map((e) => e.id).sort(),
@@ -21,6 +28,19 @@ describe("toElkGraph", () => {
     const repl = graph.edges?.find((e) => e.id === "SnapshotReplication/media/offsite");
     expect(repl?.sources).toEqual([NAS.id]);
     expect(repl?.targets).toEqual([SHARED.id]);
+  });
+
+  it("sizes a plate to its name: wider for a long one, taller once it has to wrap", () => {
+    // A name is never cut short (it is copied into kubectl), so the plate
+    // grows with it instead: sideways to a limit, then downward.
+    expect(plateSize("nas")).toEqual({ width: NODE_WIDTH, height: NODE_HEIGHT });
+    const long = plateSize("kopiur-dev/app-data-weekly");
+    expect(long.width).toBeGreaterThan(NODE_WIDTH);
+    expect(long.width).toBeLessThanOrEqual(NODE_MAX_WIDTH);
+    expect(long.height).toBe(NODE_HEIGHT);
+    const wrapped = plateSize("production-west/a-very-long-policy-name-that-keeps-going-and-going");
+    expect(wrapped.width).toBe(NODE_MAX_WIDTH);
+    expect(wrapped.height).toBeGreaterThan(NODE_HEIGHT);
   });
 
   it("lays out left to right: policies pinned to the first column, bare backends to the last", () => {

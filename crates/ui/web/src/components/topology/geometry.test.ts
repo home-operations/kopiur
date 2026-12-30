@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { NodeBox } from "./elk";
-import { edgeLabelPoint, polylinePath } from "./geometry";
+import { edgeLabelPlace, polylinePath } from "./geometry";
 
 describe("polylinePath", () => {
   it("moves to the first point and lines to every bend", () => {
@@ -23,39 +23,46 @@ describe("polylinePath", () => {
 /** A plate well away from every route below, so it obstructs nothing by accident. */
 const FAR: NodeBox = { x: 4000, y: 4000, width: 232, height: 64 };
 
-describe("edgeLabelPoint", () => {
-  it("is the midpoint of the longest segment, not of the whole run", () => {
-    // Two short ends and one long middle: the long one carries the label.
+/** A label 60px wide, on a board with only this edge on it. */
+const place = (
+  points: { x: number; y: number }[],
+  plates: NodeBox[] = [FAR],
+  others: { x: number; y: number }[][] = [],
+) =>
+  edgeLabelPlace(
+    points,
+    plates,
+    60,
+    [points, ...others].map((p) => ({ points: p })),
+  );
+
+describe("edgeLabelPlace", () => {
+  it("sits above the longest horizontal run, centred on it, clear of the line", () => {
     expect(
-      edgeLabelPoint(
-        [
-          { x: 0, y: 10 },
-          { x: 20, y: 10 },
-          { x: 20, y: 400 },
-          { x: 40, y: 400 },
-        ],
-        [FAR],
-      ),
-    ).toEqual({ x: 20, y: 205 });
+      place([
+        { x: 0, y: 10 },
+        { x: 20, y: 10 },
+        { x: 20, y: 30 },
+        { x: 400, y: 30 },
+      ]),
+    ).toEqual({ x: 210, y: 24, anchor: "middle" });
   });
 
-  it("is the midpoint of a straight line with no bends", () => {
-    expect(
-      edgeLabelPoint(
-        [
-          { x: 0, y: 0 },
-          { x: 400, y: 40 },
-        ],
-        [FAR],
-      ),
-    ).toEqual({ x: 200, y: 20 });
+  it("sits beside a vertical run, never across it", () => {
+    // Two short ends and one long vertical middle. Centred on that line the
+    // label was struck through by it; it starts to the line's right instead.
+    const at = place([
+      { x: 0, y: 10 },
+      { x: 20, y: 10 },
+      { x: 20, y: 400 },
+      { x: 40, y: 400 },
+    ]);
+    expect(at).toEqual({ x: 26, y: 209, anchor: "start" });
   });
 
   it("moves off a segment that runs behind a plate onto one that is clear", () => {
     const plate: NodeBox = { x: 100, y: 0, width: 232, height: 64 };
-    // The long first segment passes straight through the plate; the shorter
-    // second one is clear of it.
-    const at = edgeLabelPoint(
+    const at = place(
       [
         { x: 0, y: 32 },
         { x: 600, y: 32 },
@@ -63,13 +70,43 @@ describe("edgeLabelPoint", () => {
       ],
       [plate],
     );
-    expect(at).toEqual({ x: 600, y: 316 });
+    expect(at).toEqual({ x: 606, y: 320, anchor: "start" });
+  });
+
+  it("moves off a run another edge's line would cross the words on", () => {
+    // Another edge climbs straight through where the long run's label would
+    // sit; the shorter run after the bend is clear.
+    const at = place(
+      [
+        { x: 0, y: 100 },
+        { x: 400, y: 100 },
+        { x: 400, y: 300 },
+        { x: 700, y: 300 },
+      ],
+      [FAR],
+      [
+        [
+          { x: 200, y: 0 },
+          { x: 200, y: 200 },
+        ],
+      ],
+    );
+    expect(at).toEqual({ x: 550, y: 294, anchor: "middle" });
+  });
+
+  it("does not sit on a horizontal run shorter than the words", () => {
+    expect(
+      place([
+        { x: 0, y: 10 },
+        { x: 40, y: 10 },
+      ]),
+    ).toBeNull();
   });
 
   it("draws nothing rather than a label the reader cannot trust", () => {
     const plate: NodeBox = { x: 0, y: 0, width: 232, height: 64 };
     expect(
-      edgeLabelPoint(
+      place(
         [
           { x: 0, y: 32 },
           { x: 200, y: 32 },
@@ -80,7 +117,7 @@ describe("edgeLabelPoint", () => {
   });
 
   it("has nowhere to sit when the edge has fewer than two points", () => {
-    expect(edgeLabelPoint([], [FAR])).toBeNull();
-    expect(edgeLabelPoint([{ x: 1, y: 2 }], [FAR])).toBeNull();
+    expect(place([])).toBeNull();
+    expect(place([{ x: 1, y: 2 }])).toBeNull();
   });
 });

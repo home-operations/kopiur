@@ -70,10 +70,6 @@
     --rail-width: 100%;
   }
 
-  .topo-board {
-    max-height: 60vh;
-  }
-
   /* One column: the sample above the words rather than a 56px column
      squeezing the meaning into two characters. */
   .edge-legend {
