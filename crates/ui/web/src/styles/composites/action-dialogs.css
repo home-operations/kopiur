@@ -81,3 +81,53 @@
   color: var(--health-failed-fg);
   font-weight: var(--weight-medium);
 }
+
+/* ---- the restore form ----------------------------------------------------- */
+/* One column of questions: what to restore, where, what happens to the files
+   there, then the closed Advanced section. */
+.restore-form {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/* Names here are long (a snapshot's carries its timestamp), so a field takes
+   the form's width rather than a filter's. */
+.action__confirm .restore-form .controls__field,
+.action__popover .restore-form .controls__field {
+  max-width: none;
+}
+
+.restore-form .controls__input,
+.restore-form .picker-field__button {
+  width: 100%;
+}
+
+.restore-form textarea.controls__input {
+  padding: var(--space-2);
+  resize: vertical;
+}
+
+/* Two short answers that belong together: a new claim's name and size. */
+.restore-form__pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.restore-form__stack {
+  display: grid;
+  gap: var(--space-1);
+}
+
+/* From a drawer's foot the form floats and scrolls inside itself: its
+   committing row stays in reach at the bottom, over a hairline, however far
+   the questions above it run. */
+.action__popover:has(.restore-form) > .action__actions {
+  position: sticky;
+  bottom: calc(-1 * var(--space-4));
+  margin: 0 calc(-1 * var(--space-4)) calc(-1 * var(--space-4));
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-top: 1px solid var(--line);
+  background: var(--bg-surface);
+}

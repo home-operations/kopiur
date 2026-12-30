@@ -1,0 +1,97 @@
+/**
+ * Everything the restore form holds, as one value: what `RestoreDialog` keeps
+ * in state, what its field groups read and patch, and what "back to how it
+ * opens" means. Pure, so the count on the closed Advanced section and the
+ * blank form are testable without rendering either.
+ */
+
+import {
+  type OverwriteChoice,
+  type SourceInputs,
+  type SourceKind,
+  type TargetInputs,
+  type TargetKind,
+  splitPaths,
+} from "./restoreBody";
+
+export interface RestoreAnswers {
+  /** The namespace the restore is created in, when the page did not fix one. */
+  namespace: string;
+  sourceKind: SourceKind;
+  source: SourceInputs;
+  targetKind: TargetKind;
+  target: TargetInputs;
+  /** Asked, never defaulted: `""` until someone picks. */
+  overwrite: OverwriteChoice;
+  // ---- Advanced -----------------------------------------------------------
+  /** `spec.selection.paths`, one per line. */
+  pathLines: string;
+  /** Which of the repository's kopia sources to read; not for a `snapshotRef`. */
+  sourcePath: string;
+  /** The repository picker's value (`repositoryFromKey`); empty infers it. */
+  repository: string;
+  projectCredentials: boolean;
+  restoreName: string;
+}
+
+/** The snapshot a form was opened on. */
+export interface SnapshotTarget {
+  namespace: string;
+  name: string;
+}
+
+/**
+ * The form as it opens: empty, but for the snapshot it was opened on — and
+ * that snapshot's namespace as where to restore, which is where its claim
+ * almost always is. `overwrite` is unanswered.
+ */
+export function blankAnswers(snapshot: SnapshotTarget | undefined): RestoreAnswers {
+  return {
+    namespace: snapshot?.namespace ?? "",
+    sourceKind: "snapshotRef",
+    source: {
+      snapshotName: snapshot?.name ?? "",
+      snapshotNamespace: snapshot?.namespace ?? "",
+      policyName: "",
+      policyNamespace: "",
+      asOf: "",
+      offset: "",
+      username: "",
+      hostname: "",
+      identityPath: "",
+      snapshotId: "",
+    },
+    targetKind: "pvcRef",
+    target: { claimName: "", newClaimName: "", storageClass: "", size: "" },
+    overwrite: "",
+    pathLines: "",
+    sourcePath: "",
+    repository: "",
+    projectCredentials: false,
+    restoreName: "",
+  };
+}
+
+/**
+ * How many of the Advanced section's answers are set, counting only the ones
+ * the chosen source and target would send. Shown on the section while it is
+ * closed: a path selection or an explicit repository still shapes the
+ * restore, and must not be invisible because its field is folded away.
+ */
+export function advancedSet(answers: RestoreAnswers): number {
+  const filled = (text: string) => text.trim().length > 0;
+  const { source, target } = answers;
+  const set = [
+    splitPaths(answers.pathLines).length > 0,
+    filled(answers.repository),
+    answers.projectCredentials,
+    filled(answers.restoreName),
+    answers.sourceKind !== "snapshotRef" && filled(answers.sourcePath),
+    answers.sourceKind === "fromPolicy" && filled(source.asOf),
+    answers.sourceKind === "fromPolicy" && filled(source.offset),
+    answers.sourceKind === "identity" && filled(source.identityPath),
+    answers.sourceKind === "identity" && filled(source.snapshotId),
+    answers.targetKind === "pvc" && filled(target.storageClass),
+  ];
+  return set.filter(Boolean).length;
+}

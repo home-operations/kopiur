@@ -1,105 +1,84 @@
-import type { Dispatch, SetStateAction } from "react";
-
+import { PickerField } from "../PickerField";
 import { Field, Radio } from "./fields";
-import type { OverwriteChoice, TargetInputs, TargetKind } from "./restoreBody";
+import type { TargetInputs, TargetKind } from "./restoreBody";
+import type { RestoreFieldsProps } from "./RestoreSourceFields";
+
+/** Where a restore can land. Not the costly choice: that is `overwrite`, below it. */
+const TARGETS: readonly { value: TargetKind; label: string }[] = [
+  { value: "pvcRef", label: "An existing claim" },
+  { value: "pvc", label: "A new claim" },
+];
 
 /**
  * The restore form's Target question and the overwrite lever beside it: an
  * existing claim or a new one the operator creates, then what happens to the
- * files already there. The overwrite pair starts unanswered and stays that way
- * until someone picks — see `RestoreDialog` for why unset is not neutral.
+ * files already there.
+ *
+ * A claim's name is typed: the console has no list of
+ * `PersistentVolumeClaim`s to pick from.
+ *
+ * The overwrite pair starts unanswered and stays that way until someone
+ * picks — see `RestoreDialog` for why unset is not neutral. `onOverwrite` is
+ * separate from `update` because answering it is the one edit that keeps the
+ * answer through an acceptance in flight (`useSubmission`).
  */
 export function RestoreTargetFields({
   fieldId,
-  namespace,
-  kind,
-  onKind,
-  inputs,
-  setInputs,
-  overwrite,
+  answers,
+  update,
   onOverwrite,
-}: {
-  fieldId: string;
-  /** The restore's namespace, which is also the target claim's. */
-  namespace: string;
-  kind: TargetKind;
-  onKind: (kind: TargetKind) => void;
-  inputs: TargetInputs;
-  setInputs: Dispatch<SetStateAction<TargetInputs>>;
-  overwrite: OverwriteChoice;
-  onOverwrite: (choice: OverwriteChoice) => void;
+}: RestoreFieldsProps & {
+  onOverwrite: (choice: "yes" | "no") => void;
 }) {
-  const field = (key: keyof TargetInputs) => (value: string) => {
-    setInputs((prev) => ({ ...prev, [key]: value }));
+  const { target, targetKind, overwrite } = answers;
+  const typed = (key: keyof TargetInputs) => (value: string) => {
+    update((prev) => ({ target: { ...prev.target, [key]: value } }));
   };
   return (
     <>
-      <fieldset className="action__choice">
-        <legend>Target</legend>
-        <Radio
-          id={`${fieldId}-tgt-ref`}
-          group={`${fieldId}-tgt`}
-          checked={kind === "pvcRef"}
-          onPick={() => {
-            onKind("pvcRef");
-          }}
-        >
-          An existing <span className="mono">PersistentVolumeClaim</span> in{" "}
-          <span className="mono">{namespace}</span>. The overwrite setting below decides what
-          happens to its current files.
-        </Radio>
-        <Radio
-          id={`${fieldId}-tgt-new`}
-          group={`${fieldId}-tgt`}
-          checked={kind === "pvc"}
-          onPick={() => {
-            onKind("pvc");
-          }}
-        >
-          A new claim the operator creates for this restore, so nothing can be lost.
-        </Radio>
-      </fieldset>
+      <PickerField
+        id={`${fieldId}-tgt`}
+        label="Restore into"
+        value={targetKind}
+        onChange={(value) => {
+          if (value === "pvcRef" || value === "pvc") update(() => ({ targetKind: value }));
+        }}
+        options={TARGETS}
+        hint={
+          targetKind === "pvc"
+            ? "The operator creates it for this restore, so nothing in it can be lost."
+            : undefined
+        }
+        strategy="fixed"
+      />
 
-      {kind === "pvcRef" ? (
+      {targetKind === "pvcRef" ? (
         <Field
           id={`${fieldId}-claim`}
           label="Claim name"
-          value={inputs.claimName}
-          set={field("claimName")}
+          value={target.claimName}
+          set={typed("claimName")}
         />
       ) : (
-        <>
+        <div className="restore-form__pair">
           <Field
             id={`${fieldId}-newclaim`}
             label="New claim name"
-            value={inputs.newClaimName}
-            set={field("newClaimName")}
+            value={target.newClaimName}
+            set={typed("newClaimName")}
           />
           <Field
             id={`${fieldId}-size`}
             label="Size"
-            value={inputs.size}
-            set={field("size")}
+            value={target.size}
+            set={typed("size")}
             placeholder="10Gi"
           />
-          <Field
-            id={`${fieldId}-sc`}
-            label="Storage class (optional)"
-            value={inputs.storageClass}
-            set={field("storageClass")}
-            placeholder="the cluster default"
-          />
-        </>
+        </div>
       )}
 
       <fieldset className="action__choice">
-        <legend>Overwrite existing files</legend>
-        <p className="action__note">
-          This is <span className="mono">overwrite</span>, which becomes{" "}
-          <span className="mono">spec.options.overwriteFiles</span> and then kopia&apos;s{" "}
-          <span className="mono">--[no-]overwrite-files</span>. Unset means kopia&apos;s default,
-          which overwrites, so this dialog always sends a choice.
-        </p>
+        <legend>Files already at the target</legend>
         <Radio
           id={`${fieldId}-ow-no`}
           group={`${fieldId}-ow`}

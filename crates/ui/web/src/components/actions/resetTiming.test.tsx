@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { useStatus } from "../../api/hooks";
 import type { ActionReceipt } from "../../api/types";
-import { ME, fetchMock, jsonResponse, renderWithClient } from "../../test-utils";
+import { ME, fetchMock, jsonResponse, renderWithClient, typeOption } from "../../test-utils";
 import { RestoreDialog } from "./RestoreDialog";
 import { SnapshotNowDialog } from "./SnapshotNowDialog";
 
@@ -97,7 +97,7 @@ describe("Snapshot now — when its answers are forgotten", () => {
 describe("Restore — when its answers are forgotten", () => {
   async function fill(user: ReturnType<typeof userEvent.setup>) {
     await user.click(await ready("Restore"));
-    await user.type(screen.getByLabelText("Snapshot name"), "nightly-1");
+    await typeOption(user, "Snapshot", "nightly-1");
     await user.type(screen.getByLabelText("Claim name"), "data");
     await user.click(screen.getByRole("radio", { name: /Overwrite them/ }));
     await user.click(screen.getByRole("button", { name: "Create the restore" }));

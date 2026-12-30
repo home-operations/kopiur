@@ -7,9 +7,11 @@ import {
   calledPaths,
   jsonResponse,
   mockApi,
+  pickOption,
   problemResponse,
   renderWithClient,
   sentBody,
+  typeOption,
 } from "../../test-utils";
 import { RestoreDialog } from "./RestoreDialog";
 
@@ -43,8 +45,9 @@ async function open() {
 }
 
 async function fromPolicy(user: ReturnType<typeof userEvent.setup>, steps: string) {
-  await user.click(screen.getByRole("radio", { name: /SnapshotPolicy produced/ }));
-  await user.type(screen.getByLabelText("Policy name"), "nightly");
+  await pickOption(user, "Restore from", "The latest snapshot of a policy");
+  await typeOption(user, "Policy", "nightly");
+  await user.click(screen.getByRole("button", { name: /^Advanced/ }));
   await user.type(screen.getByLabelText("Steps back (optional)"), steps);
   await user.type(screen.getByLabelText("Claim name"), "data");
   await user.click(screen.getByRole("radio", { name: /Leave existing files alone/ }));
@@ -92,7 +95,7 @@ describe("RestoreDialog — after it is sent", () => {
     mockApi({ [RESTORE]: jsonResponse(receipt) });
     renderWithClient(<RestoreDialog namespace="media" />);
     const user = await open();
-    await user.type(screen.getByLabelText("Snapshot name"), "nightly-1");
+    await typeOption(user, "Snapshot", "nightly-1");
     await user.type(screen.getByLabelText("Claim name"), "data");
     await user.click(screen.getByRole("radio", { name: /Overwrite them/ }));
     await user.click(screen.getByRole("button", { name: "Create the restore" }));
@@ -124,14 +127,14 @@ describe("RestoreDialog — after it is sent", () => {
     await waitFor(() => {
       expect(screen.getByRole("radio", { name: /Overwrite them/ })).not.toBeChecked();
     });
-    expect(screen.getByLabelText("Snapshot name")).toHaveValue("nightly-1");
+    expect(screen.getByLabelText("Snapshot")).toHaveTextContent("nightly-1");
   });
 
   it("keeps every answer when the restore is refused, so it can be corrected and sent again", async () => {
     mockApi({ [RESTORE]: problemResponse(refused) });
     renderWithClient(<RestoreDialog namespace="media" />);
     const user = await open();
-    await user.type(screen.getByLabelText("Snapshot name"), "nightly-1");
+    await typeOption(user, "Snapshot", "nightly-1");
     await user.type(screen.getByLabelText("Claim name"), "data");
     await user.click(screen.getByRole("radio", { name: /Overwrite them/ }));
     await user.click(screen.getByRole("button", { name: "Create the restore" }));
@@ -139,6 +142,6 @@ describe("RestoreDialog — after it is sent", () => {
     await user.click(await screen.findByRole("button", { name: "Restore" }));
     expect(screen.getByRole("radio", { name: /Overwrite them/ })).toBeChecked();
     expect(screen.getByLabelText("Claim name")).toHaveValue("data");
-    expect(screen.getByLabelText("Snapshot name")).toHaveValue("nightly-1");
+    expect(screen.getByLabelText("Snapshot")).toHaveTextContent("nightly-1");
   });
 });
