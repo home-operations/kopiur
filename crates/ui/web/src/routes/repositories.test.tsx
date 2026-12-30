@@ -124,13 +124,28 @@ describe("Repositories list", () => {
     expect(screen.getByText(/not one of the six/)).toHaveTextContent("archived");
   });
 
-  it("says the lamp is empty rather than showing a blank table", async () => {
+  it("says nothing matches rather than showing a blank table, and offers the way back", async () => {
     mockApi({ "/api/v1/repositories": jsonResponse([nas]) });
     mountApp("/repositories?health=failed");
     const region = await screen.findByRole("region", { name: "Repositories" });
-    expect(await within(region).findByText(/No failed repositories/)).toBeInTheDocument();
-    // The lit lamp above clears it; the empty state carries no button of its own.
-    expect(within(region).queryByRole("link")).toBeNull();
+    expect(await within(region).findByText("No repositories match")).toBeInTheDocument();
+    expect(region).toHaveTextContent("0 of 1 in this scope");
+    await userEvent.setup().click(within(region).getByRole("button", { name: "Clear filters" }));
+    expect(bodyRows(await list())).toHaveLength(1);
+  });
+
+  it("draws no chip for a health nothing is in, and no paragraph above the table", async () => {
+    mockApi({ "/api/v1/repositories": jsonResponse([nas, { ...nas, name: "nas-2" }]) });
+    mountApp("/repositories");
+    await list();
+    const strip = screen.getByRole("navigation", { name: "Repositories by health" });
+    expect(within(strip).getAllByRole("link")).toHaveLength(1);
+    expect(within(strip).getByRole("link", { name: "2 healthy repositories" })).toBeInTheDocument();
+    expect(document.querySelector(".page__prose")).toBeNull();
+    // The chips and the table's Columns menu share the one toolbar row.
+    const toolbar = screen.getByRole("region", { name: "Filters" });
+    expect(toolbar).toContainElement(strip);
+    expect(within(toolbar).getByRole("button", { name: /^Columns/ })).toBeInTheDocument();
   });
 
   it("teaches what a repository is when the scope holds none", async () => {

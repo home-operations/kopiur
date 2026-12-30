@@ -30,9 +30,11 @@ import { healthRank } from "./health";
 export interface RestoreTableProps {
   restores: readonly RestoreRow[];
   now?: Date | undefined;
+  /** Where the Columns menu is drawn instead of above the table (`ColumnLedger`). */
+  toolsSlot?: HTMLElement | null | undefined;
 }
 
-export function RestoreTable({ restores, now = new Date() }: RestoreTableProps) {
+export function RestoreTable({ restores, now = new Date(), toolsSlot }: RestoreTableProps) {
   return (
     <ColumnLedger
       id="restores"
@@ -45,6 +47,7 @@ export function RestoreTable({ restores, now = new Date() }: RestoreTableProps) 
       rowProps={() => ({ "data-kind": "restore" })}
       cell={(restore, id) => restoreCell(restore, id, now)}
       sortValue={restoreSortValue}
+      toolsSlot={toolsSlot}
     />
   );
 }

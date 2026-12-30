@@ -101,7 +101,10 @@ describe("Replications", () => {
     expect(nth(rows, 0)).toHaveTextContent("S3");
     expect(nth(rows, 0)).toHaveTextContent("0 5 * * *");
     expect(nth(rows, 1)).toHaveTextContent("SnapshotReplication");
-    expect(nth(rows, 1)).toHaveTextContent("ClusterRepository/shared");
+    // Source and destination are references, opening in the drawer.
+    expect(
+      nth(rows, 1).querySelector('a.ref[data-kind="cluster-repository"]')?.getAttribute("href"),
+    ).toMatch(/inspect=cluster-repository%2Fshared$/);
   });
 
   it("opens a row in the resource drawer, as its own kind", async () => {
@@ -155,15 +158,17 @@ describe("Replications", () => {
     expect(nth(rows, 1).querySelector(".health")).toHaveAttribute("data-health", "failed");
   });
 
-  it("renders the next run as 'not reported' — nothing writes it, on either kind", async () => {
+  it("does not say 'next run not reported' on every row, or under the table", async () => {
     mockApi({ "/api/v1/replications": jsonResponse(view) });
     mountApp("/replications");
     const rows = bodyRows(await table());
-    expect(within(nth(rows, 0)).getAllByText("not reported").length).toBeGreaterThan(0);
-    expect(within(nth(rows, 1)).getByText("not reported")).toBeInTheDocument();
-    // The blob sync has a second one: both of its last-run counters are
-    // never-written too, so it has no last-run summary to give either.
-    expect(within(nth(rows, 0)).getAllByText("not reported")).toHaveLength(2);
+    // Neither kind publishes a next run; the cron is what says when.
+    expect(document.body).not.toHaveTextContent(/next run/i);
+    expect(document.querySelector(".page__prose")).toBeNull();
+    // The blob sync's last-run counters are never written, and that one
+    // absence is still said, where its value would be.
+    expect(within(nth(rows, 0)).getAllByText("not reported")).toHaveLength(1);
+    expect(within(nth(rows, 1)).queryByText("not reported")).toBeNull();
     // The snapshot copy's counters ARE written, so it reports them.
     expect(nth(rows, 1)).toHaveTextContent("7 copied");
   });

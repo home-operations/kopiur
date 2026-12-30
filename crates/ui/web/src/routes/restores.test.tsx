@@ -131,12 +131,14 @@ describe("Restores", () => {
     expect(sentBody(RESTORE)).toEqual(expected);
   });
 
-  it("offers no create control cluster-wide, and says which scope to pick", async () => {
+  it("offers the create control under all namespaces too, beside the filter", async () => {
     mockApi({ "/api/v1/restores": jsonResponse(rows) });
     mountApp("/restores");
-    const region = await screen.findByRole("region", { name: "Actions" });
-    expect(region).toHaveTextContent("Scope this page to a namespace");
-    expect(within(region).queryByRole("button", { name: "Restore" })).toBeNull();
+    await table();
+    const toolbar = screen.getByRole("region", { name: "Filters" });
+    expect(within(toolbar).getByRole("button", { name: "Restore" })).toBeInTheDocument();
+    // No "scope this page to a namespace first": the dialog asks for one.
+    expect(document.body).not.toHaveTextContent("Scope this page to a namespace");
   });
 
   it("keeps the create control visible and explained without createRestores", async () => {

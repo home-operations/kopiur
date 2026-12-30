@@ -1,10 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { ScrollText } from "lucide-react";
+import { useState } from "react";
 
 import { usePolicies } from "../api/hooks";
 import { EmptyState } from "../components/EmptyState";
+import { ListToolbar, NoMatches } from "../components/ListToolbar";
+import { filterByName } from "../components/nameFilter";
 import { PolicyTable } from "../components/PolicyTable";
 import { QueryState } from "../components/QueryState";
+import { visibleData } from "../components/readState";
+import { useClearFilters, useNameQuery } from "../components/useNameQuery";
 import { useCurrentNamespace } from "../util/namespace";
 import { useNow } from "../util/useNow";
 
@@ -32,15 +37,24 @@ function Policies() {
   // The table's ages tick (`useNow`); it does not read the clock itself.
   const now = useNow();
   const policies = usePolicies(namespace);
+  const [query, setQuery] = useNameQuery();
+  const clear = useClearFilters(["q"]);
+  const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null);
   const scope = namespace ?? "all namespaces";
+  // Nothing once the read is refused (`readState.ts`).
+  const all = visibleData(policies) ?? [];
+  const rows = filterByName(all, query);
 
   return (
     <div className="page">
-      <p className="page__prose">
-        A <span className="mono">SnapshotPolicy</span> says what to back up, where, and how long to
-        keep it. A <span className="mono">SnapshotSchedule</span> runs it on a cron, or use
-        &ldquo;snapshot now&rdquo; on the policy&apos;s page.
-      </p>
+      <ListToolbar
+        what="policies"
+        query={query}
+        onQuery={setQuery}
+        shown={rows.length}
+        total={all.length}
+        toolsRef={setToolsSlot}
+      />
 
       <section className="page__section" aria-label="Policies">
         <QueryState
@@ -50,12 +64,20 @@ function Policies() {
           isEmpty={(data) => data.length === 0}
           empty={
             <EmptyState title={`No policies in ${scope}`} icon={ScrollText}>
-              A SnapshotPolicy names the sources to back up and the repository to write them into.
-              Create one and it appears here.
+              A <span className="mono">SnapshotPolicy</span> says what to back up, which repository
+              to write it into and how long to keep it. A{" "}
+              <span className="mono">SnapshotSchedule</span> runs it on a cron, or start a snapshot
+              from the policy itself. Create one and it appears here.
             </EmptyState>
           }
         >
-          {(data) => <PolicyTable policies={data} now={now} />}
+          {() =>
+            rows.length === 0 ? (
+              <NoMatches what="policies" total={all.length} onClear={clear} />
+            ) : (
+              <PolicyTable policies={rows} now={now} toolsSlot={toolsSlot} />
+            )
+          }
         </QueryState>
       </section>
     </div>

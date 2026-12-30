@@ -12,6 +12,7 @@ import {
   meWith,
   mockApi,
   mountApp,
+  nth,
   notifications,
   pickOption,
   problemResponse,
@@ -129,11 +130,38 @@ describe("Maintenance", () => {
     expect(dialog).toHaveAttribute("data-kind", "maintenance");
   });
 
-  it("says whether editing this object will stick or be reconciled away", async () => {
+  it("says in a word whether editing this object will stick, with the consequence on hover", async () => {
     mockApi({ "/api/v1/maintenance": jsonResponse(rows) });
     mountApp("/maintenance");
-    expect(await row("nas-maintenance")).toHaveTextContent("reconciled away");
-    expect(await row("shared-maintenance")).toHaveTextContent("never rewrites it");
+    const managed = within(await row("nas-maintenance")).getByText("managed");
+    expect(managed).toHaveAttribute("title", expect.stringContaining("reconciled away"));
+    const authored = within(await row("shared-maintenance")).getByText("user-authored");
+    expect(authored).toHaveAttribute("title", expect.stringContaining("never rewrites it"));
+    // One word, not a sentence under every name.
+    expect(await row("nas-maintenance")).not.toHaveTextContent("reconciled away");
+  });
+
+  it("never says no run has completed beside a run time: the verdict is what is missing", async () => {
+    // The mover stamps lastRunAt when a run starts; the operator records the
+    // verdict when its Job finishes. Between the two there is a time and no
+    // verdict — and both are true.
+    const started = { ...nth(rows, 0), name: "running", lastRunSucceeded: null };
+    const idle = {
+      ...nth(rows, 1),
+      name: "idle",
+      manualRun: null,
+      lastRunSucceeded: null,
+    };
+    mockApi({ "/api/v1/maintenance": jsonResponse([started, idle]) });
+    mountApp("/maintenance");
+    const running = await row("running");
+    expect(running).not.toHaveTextContent("no completed run yet");
+    expect(within(running).getByText("no verdict yet")).toHaveAttribute(
+      "title",
+      expect.stringContaining("written when a run starts"),
+    );
+    // With no run time on either track, "no completed run yet" is the truth.
+    expect(await row("idle")).toHaveTextContent("no completed run yet");
   });
 
   it("renders both tracks, a track that has never run, and a failure count", async () => {
@@ -141,8 +169,11 @@ describe("Maintenance", () => {
     mountApp("/maintenance");
     const first = await row("nas-maintenance");
     expect(await headers()).toEqual(
-      expect.arrayContaining(["Quick last run", "Full last run", "Full failures", "Reclaimed"]),
+      expect.arrayContaining(["Quick last run", "Full last run", "Reclaimed"]),
     );
+    // A failure count is `0` on every healthy row: its columns are off until
+    // asked for, and the count rides beside the last run when there is one.
+    expect(await headers()).not.toContain("Full failures");
     expect(within(first).getByText("never run")).toBeInTheDocument();
     expect(first).toHaveTextContent("4.0 KiB");
   });
@@ -161,13 +192,23 @@ describe("Maintenance", () => {
     // red "2" beside a plain "0" differed by hue and nothing else, and with
     // the icon aria-hidden a screen reader heard only the digit. Here the
     // lamp's word IS spoken, because the operator did publish the failures.
-    const failures = within(first).getByText("2").closest(".health");
+    const failures = within(first).getByText("2 failed").closest(".health");
     expect(failures).toHaveAttribute("data-health", "failed");
     expect(failures?.querySelector("svg")).not.toBeNull();
-    expect(failures).toHaveTextContent("2 (Failed)");
+    expect(failures).toHaveTextContent("2 failed (Failed)");
 
+    // A track with no failures says nothing: no lamp, and no bare 0.
+    expect(within(first).getAllByText(/failed/)).toHaveLength(1);
+
+    // The counts are still columns for whoever wants them.
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^Columns/ }));
+    await user.click(screen.getByRole("checkbox", { name: "Quick failures" }));
+    await user.click(screen.getByRole("checkbox", { name: "Full failures" }));
+    const again = await row("nas-maintenance");
+    expect(within(again).getByText("2").closest(".health")).toHaveTextContent("2 (Failed)");
     // A measured zero stays quiet: an amber board hides the row that matters.
-    expect(within(first).getByText("0").closest(".health")).toBeNull();
+    expect(within(again).getByText("0").closest(".health")).toBeNull();
   });
 
   it("leaves no health colour on this screen carried by hue alone", async () => {
@@ -201,6 +242,10 @@ describe("Maintenance", () => {
     expect(second).toHaveTextContent("full");
     expect(second).toHaveTextContent("Running");
     expect(second).toHaveTextContent("asked for");
+    expect(within(second).getByText("full").parentElement).toHaveAttribute(
+      "title",
+      "When the manual run was asked for",
+    );
   });
 
   it("asks for a run on the Maintenance resource, with the mode chosen", async () => {
@@ -295,7 +340,7 @@ describe("Maintenance", () => {
     mockApi({ "/api/v1/maintenance": jsonResponse([]) });
     mountApp("/maintenance?namespace=prod");
     const empty = await screen.findByText("No maintenance in prod");
-    expect(empty.closest('[role="status"]')).toHaveTextContent("grows without bound");
+    expect(empty.closest('[role="status"]')).toHaveTextContent("growing without bound");
   });
 
   it("renders the not-permitted state for a 403 and offers no retry", async () => {

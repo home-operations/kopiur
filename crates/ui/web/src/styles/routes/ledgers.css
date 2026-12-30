@@ -109,6 +109,17 @@
   overflow-wrap: anywhere;
 }
 
+/* ---- maintenance ledger --------------------------------------------------- */
+
+/* When a track last ran and, only when some have, how many runs in a row
+   failed — beside the time, wrapping under it in a narrowed column. */
+.maintenance-table__last {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--space-2);
+}
+
 /* ---- maintenance regions -------------------------------------------------- */
 
 /* The resource's own coordinate, beside the repository the region is titled

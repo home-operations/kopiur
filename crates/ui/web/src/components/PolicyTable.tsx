@@ -33,9 +33,11 @@ export interface PolicyTableProps {
   policies: readonly PolicyRow[];
   /** The clock ages are measured against. */
   now?: Date | undefined;
+  /** Where the Columns menu is drawn instead of above the table (`ColumnLedger`). */
+  toolsSlot?: HTMLElement | null | undefined;
 }
 
-export function PolicyTable({ policies, now = new Date() }: PolicyTableProps) {
+export function PolicyTable({ policies, now = new Date(), toolsSlot }: PolicyTableProps) {
   return (
     <ColumnLedger
       id="policies"
@@ -48,6 +50,7 @@ export function PolicyTable({ policies, now = new Date() }: PolicyTableProps) {
       rowProps={() => ({ "data-kind": "snapshot-policy" })}
       cell={(policy, id) => policyCell(policy, id, now)}
       sortValue={policySortValue}
+      toolsSlot={toolsSlot}
     />
   );
 }
@@ -125,7 +128,8 @@ function State({ policy }: { policy: PolicyRow }) {
 }
 
 /**
- * The repositories a policy writes into, and whether that is a fan-out. One
+ * The repositories a policy writes into — more than one is a fan-out, and the
+ * list itself says so. One
  * that does not exist says so beside its name; one the caller may not see is
  * named without a link — there is nothing they could open — and says that.
  */
@@ -134,32 +138,27 @@ function Repositories({ policy }: { policy: PolicyRow }) {
     return <span className="table__never">names no repository</span>;
   }
   return (
-    <div className="policy-table__repos">
-      <ul className="ref-list" aria-label={`Repositories for ${policy.name}`}>
-        {policy.repositories.map((repository) => (
-          <li key={repository}>
-            {policy.notVisibleRepositories.includes(repository) ? (
-              <span className="policy-table__repo">
-                <code className="ref__name">{repository}</code>
-                <LampBadge lamp={NOT_VISIBLE_LAMP} />
-              </span>
-            ) : (
-              // The mark sits under the name, not beside it: in a narrow
-              // column a pill beside a long name squeezed it to a letter a line.
-              <span className="policy-table__repo">
-                <WireRef value={repository} contextNamespace={policy.namespace} />
-                {policy.missingRepositories.includes(repository) ? (
-                  <LampBadge lamp={{ ...healthLamp("failed"), word: "does not exist" }} />
-                ) : null}
-              </span>
-            )}
-          </li>
-        ))}
-      </ul>
-      {policy.multiRepo ? (
-        <span className="table__note">fans out — one Snapshot per repository, per run</span>
-      ) : null}
-    </div>
+    <ul className="ref-list" aria-label={`Repositories for ${policy.name}`}>
+      {policy.repositories.map((repository) => (
+        <li key={repository}>
+          {policy.notVisibleRepositories.includes(repository) ? (
+            <span className="policy-table__repo">
+              <code className="ref__name">{repository}</code>
+              <LampBadge lamp={NOT_VISIBLE_LAMP} />
+            </span>
+          ) : (
+            // The mark sits under the name, not beside it: in a narrow
+            // column a pill beside a long name squeezed it to a letter a line.
+            <span className="policy-table__repo">
+              <WireRef value={repository} contextNamespace={policy.namespace} />
+              {policy.missingRepositories.includes(repository) ? (
+                <LampBadge lamp={{ ...healthLamp("failed"), word: "does not exist" }} />
+              ) : null}
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }
 
