@@ -501,9 +501,16 @@
   margin-left: 0;
 }
 
+/* The form keeps its own reading width (it is capped at 34rem), so a basis
+   of 100% would not wrap it — a flex line breaks on the capped size, and the
+   form sat beside the filters. Its right margin takes the rest of the row
+   instead, which puts it on a line of its own at the start. */
 .toolbar > .action > .action__confirm {
-  flex: 1 0 100%;
+  flex: 0 0 auto;
   order: 2;
+  width: 34rem;
+  max-width: 100%;
+  margin-right: max(0px, calc(100% - 34rem));
 }
 
 /* In a toolbar the health chips are one more filter, on the same row. */
