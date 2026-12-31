@@ -1,8 +1,8 @@
-import { MutationCache, QueryClient } from "@tanstack/react-query";
+import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 
 import { toasts } from "../components/toast/toasts";
 import { isApiProblemError } from "./client";
-import { problemForNetworkFailure } from "./problem";
+import { problemForNetworkFailure, replacesData } from "./problem";
 import type { ActionReceipt } from "./types";
 
 declare module "@tanstack/react-query" {
@@ -47,6 +47,16 @@ function isReceipt(data: unknown): data is ActionReceipt {
  *
  * Retries are off for reads and writes alike: a problem already says what
  * to do, and retrying a 403 only delays the not-permitted state.
+ *
+ * A read refused with a 403, or answered 404, **forgets** the answer it held.
+ * Hiding it is not enough (`components/readState.ts` does that for the render
+ * the refusal arrives on): TanStack keeps the last answer through every
+ * failure, so the next one — a 503, a dropped connection — would be "a
+ * refresh that failed over cached data" and put the refused rows back on
+ * screen. Dropped here, in the one place every read passes through, they stay
+ * gone for every consumer until a read succeeds. Any other failure keeps its
+ * data, which is what keeps a table, and a drawer's half-filled form, through
+ * a blip.
  */
 export function createQueryClient(): QueryClient {
   return new QueryClient({
@@ -54,6 +64,19 @@ export function createQueryClient(): QueryClient {
       queries: { retry: false, refetchOnWindowFocus: true },
       mutations: { retry: false },
     },
+    queryCache: new QueryCache({
+      onError: (error, query) => {
+        if (
+          isApiProblemError(error) &&
+          replacesData(error.problem) &&
+          query.state.data !== undefined
+        ) {
+          // The error state was dispatched just before this; only the data
+          // goes. Nothing is invalidated, so nothing is asked again.
+          query.setState({ data: undefined, dataUpdatedAt: 0 });
+        }
+      },
+    }),
     mutationCache: new MutationCache({
       onSuccess: (data, variables, _context, mutation) => {
         const meta = mutation.meta;

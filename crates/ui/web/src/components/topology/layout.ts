@@ -25,7 +25,7 @@ import { useEffect, useState } from "react";
 
 import { CLIENT_PROBLEM_PREFIX, describeCause } from "../../api/problem";
 import type { Problem } from "../../api/types";
-import { type LaidOut, fromElkLayout, toElkGraph } from "./elk";
+import { type LaidOut, fromElkLayout, plateSize, toElkGraph } from "./elk";
 import type { TopologyModel } from "./model";
 
 /** The engine's surface this module uses; the rest of `ELK` is never called. */
@@ -124,14 +124,18 @@ export function layoutProblem(message: string): Problem {
 }
 
 /**
- * What the layout depends on, as one string: the nodes (and the two kinds the
- * engine pins to a column) and the drawn edges, in order — exactly what
- * `toElkGraph` hands the engine. Two models with the same key lay out the
+ * What the layout depends on, as one string: the nodes (the two kinds the
+ * engine pins to a column, and the size each plate draws at, which follows
+ * its label) and the drawn edges, in order — exactly what `toElkGraph` hands
+ * the engine. Two models with the same key lay out the
  * same, so a refresh that changed only a lamp, or only the read's timestamp,
  * needs no second layout.
  */
 export function layoutKey(model: TopologyModel): string {
-  const nodes = model.nodes.map((node) => `${node.id}\u0001${node.node.kind}`);
+  const nodes = model.nodes.map((node) => {
+    const { width, height } = plateSize(node.node.label);
+    return `${node.id}\u0001${node.node.kind}\u0001${String(width)}x${String(height)}`;
+  });
   const edges = model.edges
     .filter((edge) => !edge.dangling)
     .map((edge) => `${edge.id}\u0001${edge.from}\u0001${edge.to}`);

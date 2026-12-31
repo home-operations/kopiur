@@ -1,3 +1,4 @@
+import { replacesData } from "../api/problem";
 import type { Problem } from "../api/types";
 
 /**
@@ -13,7 +14,9 @@ import type { Problem } from "../api/types";
  *
  * Two failures do replace the answer, because showing it would be a lie
  * rather than merely old: a 403 (the caller may no longer see it) and a 404
- * (it is no longer there).
+ * (it is no longer there). The query client also drops the cached answer
+ * when one arrives (`api/queryClient.ts`), so a later failure of another
+ * kind cannot bring it back; the check here covers the render in between.
  *
  * `readState` is for a region that renders all of a read's states;
  * `visibleData` is for everything else drawn from it. Neither `query.data`
@@ -40,10 +43,7 @@ export interface ReadLike<T> {
   dataUpdatedAt: number;
 }
 
-/** Whether this failure means the cached answer must not be shown any more. */
-export function replacesData(problem: Problem): boolean {
-  return problem.status === 403 || problem.status === 404;
-}
+export { replacesData };
 
 export function readState<T>(query: ReadLike<T>): ReadState<T> {
   if (query.isError && query.error !== null) {

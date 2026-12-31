@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import type { ElkNode } from "elkjs/lib/elk-api";
 import { describe, expect, it } from "vitest";
 
-import { NODE_HEIGHT, NODE_WIDTH } from "./elk";
+import { NODE_HEIGHT, NODE_WIDTH, plateSize } from "./elk";
 import { FIXTURE_GRAPH, NAS } from "./fixture";
 import { type LayoutEngine, layoutKey, useTopologyLayout } from "./layout";
 import { type TopologyModel, topologyModel } from "./model";
@@ -81,6 +81,21 @@ function mount(engines: Engines, model: TopologyModel | null, scope = "media") {
 describe("layoutKey", () => {
   it("is the same for the same nodes and edges, whatever their health or the read's timestamp", () => {
     expect(layoutKey(refreshed)).toBe(layoutKey(first));
+  });
+
+  it("changes when a label changes the size of its plate", () => {
+    const relabelled = (label: string) =>
+      topologyModel({
+        ...FIXTURE_GRAPH,
+        nodes: FIXTURE_GRAPH.nodes.map((node) => (node.id === NAS.id ? { ...node, label } : node)),
+      });
+    const long = "a-namespace-with-a-long-name/a-repository-with-a-longer-name";
+    expect(plateSize(long)).not.toEqual(plateSize(NAS.label));
+    expect(layoutKey(relabelled(long))).not.toBe(layoutKey(first));
+    // A label that draws at the same size needs no second layout.
+    const same = `${NAS.label.slice(0, -1)}x`;
+    expect(plateSize(same)).toEqual(plateSize(NAS.label));
+    expect(layoutKey(relabelled(same))).toBe(layoutKey(first));
   });
 
   it("changes when a node or an edge comes or goes", () => {
