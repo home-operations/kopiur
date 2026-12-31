@@ -325,9 +325,9 @@ url = "https://github.com/prometheus/prometheus/releases/download/v3.17.0/promet
 url_api = "https://api.github.com/repos/prometheus/prometheus/releases/assets/864532680"
 
 [[tools.rust]]
-version = "1.100.1"
+version = "1.101.0"
 backend = "core:rust"
-specifiers = ["1.100.1"]
+specifiers = ["1.101.0"]
 
 [tools.rust.options]
 components = "clippy,llvm-tools,rustfmt"
