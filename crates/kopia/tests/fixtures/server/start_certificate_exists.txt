@@ -1,0 +1,5 @@
+
+Server will allow connections from users whose accounts are stored in the repository.
+User accounts can be added using 'kopia server user add'.
+
+TLS cert file already exists: "/tmp/kopia-server-test/cert.pem"

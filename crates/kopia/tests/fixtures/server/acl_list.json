@@ -1,0 +1,38 @@
+[
+  {
+    "id": "00000000000000000000000000000000",
+    "user": "*@*",
+    "target": { "type": "content" },
+    "access": "APPEND"
+  },
+  {
+    "id": "00000000000000000000000000000001",
+    "user": "*@*",
+    "target": { "policyType": "global", "type": "policy" },
+    "access": "READ"
+  },
+  {
+    "id": "00000000000000000000000000000002",
+    "user": "*@*",
+    "target": { "hostname": "OWN_HOST", "policyType": "host", "type": "policy" },
+    "access": "READ"
+  },
+  {
+    "id": "00000000000000000000000000000003",
+    "user": "*@*",
+    "target": { "hostname": "OWN_HOST", "type": "policy", "username": "OWN_USER" },
+    "access": "FULL"
+  },
+  {
+    "id": "00000000000000000000000000000004",
+    "user": "*@*",
+    "target": { "hostname": "OWN_HOST", "type": "snapshot", "username": "OWN_USER" },
+    "access": "FULL"
+  },
+  {
+    "id": "00000000000000000000000000000005",
+    "user": "*@*",
+    "target": { "type": "user", "username": "OWN_USER@OWN_HOST" },
+    "access": "FULL"
+  }
+]

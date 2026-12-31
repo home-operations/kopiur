@@ -1,0 +1,3 @@
+Setting policy for (global)
+ - setting "number of latest backups to keep" to 5.
+can't save policy for (global): error writing policy manifest: unable to delete previous manifest: access denied

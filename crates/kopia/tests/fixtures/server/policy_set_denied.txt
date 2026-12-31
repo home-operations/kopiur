@@ -1,0 +1,3 @@
+Setting policy for app@ns:/data
+ - setting "number of latest backups to keep" to 5.
+can't save policy for app@ns:/data: error writing policy manifest: access denied
