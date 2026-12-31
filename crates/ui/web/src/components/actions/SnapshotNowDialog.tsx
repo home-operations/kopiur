@@ -8,6 +8,7 @@ import { repositoryName } from "../policy";
 import { PickerField } from "../PickerField";
 import { ActionPanel } from "./ActionPanel";
 import { Field, type PinAnswer, PinChoice } from "./fields";
+import { useSubmission } from "./useSubmission";
 
 /**
  * Take a snapshot now, under an existing `SnapshotPolicy`.
@@ -26,6 +27,13 @@ import { Field, type PinAnswer, PinChoice } from "./fields";
  * checkbox that starts ticked is worse. So it is an unanswered pair of radios
  * and the confirm button is blocked, with the reason, until one is chosen
  * (addenda item 23).
+ *
+ * The same reasoning empties the form once a snapshot is accepted: the next
+ * "Snapshot now" is a different snapshot, and inheriting "pin it" from the
+ * last one would be a default by another name. A refused one keeps what was
+ * entered, so it can be corrected and sent again. The form empties at the
+ * moment of acceptance, and only for the submission that was accepted
+ * (`useSubmission`).
  *
  * # What is deliberately not on the form
  *
@@ -67,16 +75,37 @@ export function SnapshotNowDialog({
   onOpenChange,
 }: SnapshotNowDialogProps) {
   const fieldId = useId();
-  const snapshotNow = useSnapshotNow();
-  const reason = useCapabilityReason(namespace, "createSnapshots");
-
   const [pin, setPin] = useState<PinAnswer>("");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [repository, setRepository] = useState("");
+  const submission = useSubmission<SnapshotNowBody>(
+    () => {
+      setPin("");
+      setName("");
+      setDescription("");
+      setRepository("");
+    },
+    () => {
+      setPin("");
+    },
+  );
+  /** An edit: whatever is in flight no longer owns the form. `costly` for the pin answer itself. */
+  const edit =
+    <T,>(set: (value: T) => void, costly = false) =>
+    (value: T) => {
+      submission.touched(costly);
+      set(value);
+    };
+  const snapshotNow = useSnapshotNow({ onAccepted: submission.accepted });
+  const reason = useCapabilityReason(namespace, "createSnapshots");
 
   const choices = repositories.map(repositoryName);
   const multi = choices.length > 1;
+  // The policy is re-read under an open form, and its repositories can change.
+  // A choice that is no longer one of them must not be sent — and must not be
+  // dropped either, which would widen "only nas" to "every repository".
+  const stale = repository.length > 0 && !choices.includes(repository);
 
   const body: SnapshotNowBody = {
     namespace,
@@ -97,30 +126,32 @@ export function SnapshotNowDialog({
       blockedReason={
         pin === ""
           ? "Say whether this snapshot may be pruned. Pinning is permanent, so choose it explicitly."
-          : undefined
+          : stale
+            ? `${repository} is no longer a repository this policy writes into. Choose again.`
+            : undefined
       }
       running={snapshotNow.isPending}
       onConfirm={() => {
+        submission.send(body);
         snapshotNow.mutate(body);
       }}
       open={open}
       onOpenChange={onOpenChange}
     >
       <p>
-        This creates a <span className="mono">Snapshot</span> under{" "}
+        Creates a <span className="mono">Snapshot</span> under{" "}
         <span className="mono">{policy}</span> in <span className="mono">{namespace}</span>, one per
-        repository and source, like a scheduled run. The list below shows what was created, not what
-        has finished.
+        repository and source, like a scheduled run.
       </p>
 
-      <PinChoice value={pin} onChange={setPin} idBase={fieldId} />
+      <PinChoice value={pin} onChange={edit(setPin, true)} idBase={fieldId} />
 
-      {multi ? (
+      {multi || stale ? (
         <PickerField
           id={`${fieldId}-repo`}
           label="Repository"
           value={repository}
-          onChange={setRepository}
+          onChange={edit(setRepository)}
           options={choices.map((choice) => ({ value: choice, label: choice }))}
           emptyLabel={`Every repository the policy names (${String(choices.length)})`}
           strategy="fixed"
@@ -131,14 +162,14 @@ export function SnapshotNowDialog({
         id={`${fieldId}-name`}
         label="Name (optional)"
         value={name}
-        set={setName}
+        set={edit(setName)}
         placeholder="the server generates one"
       />
       <Field
         id={`${fieldId}-why`}
         label="Description (optional)"
         value={description}
-        set={setDescription}
+        set={edit(setDescription)}
         placeholder="why you took it"
       />
     </ActionPanel>

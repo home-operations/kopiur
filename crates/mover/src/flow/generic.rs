@@ -7,7 +7,7 @@ use std::time::Duration;
 use kopiur_kopia::{ConnectSpec, KopiaClient};
 use tracing::{error, info};
 
-use kopiur_mover::error::{KopiaOp, MoverError, RestoreError, Result};
+use kopiur_mover::error::{KopiaOp, RestoreError, Result};
 use kopiur_mover::status::{StatusReporter, StatusUpdate};
 use kopiur_mover::workspec::{MoverWorkSpec, Operation, RepositoryAccess};
 
@@ -26,7 +26,7 @@ use crate::flow::snapshot::run_snapshot;
 pub(crate) async fn run_generic_flow(
     client: &KopiaClient,
     spec: &MoverWorkSpec,
-    connect: &ConnectSpec,
+    connect: Result<ConnectSpec>,
     access: RepositoryAccess,
 ) -> Result<()> {
     // A best-effort status reporter. If we cannot build a kube client
@@ -42,20 +42,76 @@ pub(crate) async fn run_generic_flow(
     } else {
         StatusReporter::try_new(spec).await
     };
+    let (update, outcome) = run_to_terminal(client, spec, connect, access, &reporter).await;
+    reporter.report(&update).await;
+    match &outcome {
+        Ok(()) => info!(
+            phase = update.phase.as_deref().unwrap_or("done"),
+            "operation succeeded"
+        ),
+        Err(err) => error!(
+            class = %err.kopia_class(),
+            retry = err.retry_recommended(),
+            "kopia operation failed terminally"
+        ),
+    }
+    outcome
+}
+
+/// Connect, throttle and run the operation, up to but not including the terminal
+/// report: the update to PATCH, and what the process exits with. The same
+/// [`MoverError`](kopiur_mover::error::MoverError) that built a failure's `status.failure` block (class, stderr
+/// tail, retry hint) is the error returned — no stringly re-wrap.
+///
+/// `connect` is an error when the backend's credential files could not be
+/// written. That is the run's failure like any other, so it is reported as one.
+pub(crate) async fn run_to_terminal(
+    client: &KopiaClient,
+    spec: &MoverWorkSpec,
+    connect: Result<ConnectSpec>,
+    access: RepositoryAccess,
+    reporter: &StatusReporter,
+) -> (StatusUpdate, Result<()>) {
+    let started_at = chrono::Utc::now();
     // Connect AND throttle as one operation — see `connect_and_throttle`.
-    match connect_and_throttle(client, connect, spec.cache, &spec.throttle, access).await {
-        Err(e) => terminal_failure(&reporter, e.into_mover_error(KopiaOp::RepositoryConnect)).await,
-        Ok(()) => match execute(client, spec, &reporter).await {
-            Ok(update) => {
-                reporter.report(&update).await;
-                info!(
-                    phase = update.phase.as_deref().unwrap_or("done"),
-                    "operation succeeded"
-                );
-                Ok(())
+    let ran = match connect {
+        Err(e) => Err(e),
+        Ok(connect) => {
+            match connect_and_throttle(client, &connect, spec.cache, &spec.throttle, access).await {
+                Err(e) => Err(e.into_mover_error(KopiaOp::RepositoryConnect)),
+                Ok(()) => execute(client, spec, reporter).await,
             }
-            Err(e) => terminal_failure(&reporter, e).await,
-        },
+        }
+    };
+    let (update, outcome) = match ran {
+        Ok(update) => (update, Ok(())),
+        Err(err) => (
+            StatusUpdate::failed_mover(&err, chrono::Utc::now()),
+            Err(err),
+        ),
+    };
+    if records_restore_timing(&spec.operation) {
+        (update.with_restore_timing(started_at), outcome)
+    } else {
+        (update, outcome)
+    }
+}
+
+/// Whether this run's CR is a `Restore`, whose `status.timing` the mover's own
+/// clock fills. A `Snapshot`'s comes from its kopia manifest. Exhaustive.
+fn records_restore_timing(op: &Operation) -> bool {
+    match op {
+        Operation::Restore(_) | Operation::PartialRestore(_) => true,
+        Operation::Snapshot(_)
+        | Operation::SnapshotDelete(_)
+        | Operation::SnapshotDeleteBatch(_)
+        | Operation::SnapshotPin(_)
+        | Operation::BootstrapRepository(_)
+        | Operation::Maintenance(_)
+        | Operation::Verify(_)
+        | Operation::Replicate(_)
+        | Operation::BrowseSession(_)
+        | Operation::SnapshotReplicate(_) => false,
     }
 }
 
@@ -162,19 +218,4 @@ pub(crate) async fn run_operation(
             )
         }
     }
-}
-
-/// Report a terminal failure (PATCH the structured failure block) and return
-/// the typed error so `main` exits non-zero. Takes ownership: the same
-/// [`MoverError`] that built the `status.failure` block (class, stderr tail,
-/// retry hint) is what the process exits with — no stringly re-wrap.
-async fn terminal_failure(reporter: &StatusReporter, err: MoverError) -> Result<()> {
-    let update = StatusUpdate::failed_mover(&err, chrono::Utc::now());
-    reporter.report(&update).await;
-    error!(
-        class = %err.kopia_class(),
-        retry = err.retry_recommended(),
-        "kopia operation failed terminally"
-    );
-    Err(err)
 }

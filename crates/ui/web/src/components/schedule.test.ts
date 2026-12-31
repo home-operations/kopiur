@@ -10,6 +10,7 @@ const row = (over: Partial<ScheduleRow>): ScheduleRow => ({
   policy: "photos",
   cron: "0 2 * * *",
   suspended: false,
+  gates: [],
   consecutiveFailures: 0,
   ...over,
 });
@@ -76,5 +77,38 @@ describe("scheduleSummary", () => {
     expect(scheduleSummary(row({ timezone: "Europe/Oslo" }))).toBe(
       "Firing on 0 2 * * * (Europe/Oslo).",
     );
+  });
+});
+
+describe("a gated schedule", () => {
+  const gate = {
+    condition: "Ready",
+    reason: "PolicyNotFound",
+    severity: "error" as const,
+    message: "SnapshotPolicy `photos` does not exist.",
+  };
+
+  it("reads as failed with the gate's message", () => {
+    const state = scheduleState(row({ gates: [gate] }));
+    expect(state).toMatchObject({ kind: "gated", gate });
+    expect(scheduleStateLamp(state)).toMatchObject({ key: "failed", word: "Blocked" });
+    expect(scheduleSummary(row({ gates: [gate] }))).toBe(
+      "Blocked — SnapshotPolicy `photos` does not exist.",
+    );
+  });
+
+  it("is failed even when the gate is only a warning: it still stops the schedule firing", () => {
+    const state = scheduleState(row({ gates: [{ ...gate, severity: "warning" }] }));
+    expect(scheduleStateLamp(state)).toMatchObject({ key: "failed" });
+  });
+
+  it("leads with the error gate when there are several", () => {
+    const warning = { ...gate, severity: "warning" as const, reason: "Other", message: "other" };
+    expect(scheduleState(row({ gates: [warning, gate] }))).toMatchObject({ gate });
+  });
+
+  it("stays suspended while suspended, and outranks a failure run", () => {
+    expect(scheduleState(row({ suspended: true, gates: [gate] })).kind).toBe("suspended");
+    expect(scheduleState(row({ consecutiveFailures: 2, gates: [gate] })).kind).toBe("gated");
   });
 });

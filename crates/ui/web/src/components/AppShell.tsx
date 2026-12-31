@@ -1,4 +1,4 @@
-import { useRouterState } from "@tanstack/react-router";
+import { useRouter, useRouterState } from "@tanstack/react-router";
 import { Menu } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
@@ -24,28 +24,49 @@ export function AppShell({ children }: AppShellProps) {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const namespace = useCurrentNamespace();
   const section = sectionFor(pathname);
-  const href = useRouterState({ select: (state) => state.location.href });
-  // The drawer is open on the page it was opened on; navigating closes it.
-  const [openOn, setOpenOn] = useState<string | null>(null);
-  const navOpen = openOn === href;
-  const setNavOpen = (open: boolean) => {
-    setOpenOn(open ? href : null);
-  };
+  const router = useRouter();
+  const [navOpen, setNavOpen] = useState(false);
   const menu = useRef<HTMLButtonElement>(null);
-  // Escape closes an open drawer and puts focus back on the button that
-  // opened it, so a keyboard user is never left inside a hidden panel.
+  // Any navigation closes the drawer, and it stays closed. It used to be
+  // "open on the address it was opened on", which closed it on the way out
+  // and opened it again on Back, over the page the reader came back to see.
+  useEffect(
+    () =>
+      router.subscribe("onBeforeNavigate", () => {
+        setNavOpen(false);
+      }),
+    [router],
+  );
+  // While open: Escape closes it and puts focus back on the button that
+  // opened it, so a keyboard user is never left inside a hidden panel; a tap
+  // anywhere outside it closes it; and so does a link inside it — choosing
+  // the section already on screen navigates nowhere, and must still close it.
   useEffect(() => {
     if (!navOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      setOpenOn(null);
+      setNavOpen(false);
       menu.current?.focus();
     };
+    const onClick = (event: MouseEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target === null || menu.current?.contains(target) === true) return;
+      const inside = target.closest("#sidebar") !== null;
+      if (!inside || target.closest("#sidebar a[href]") !== null) setNavOpen(false);
+    };
     document.addEventListener("keydown", onKey);
+    document.addEventListener("click", onClick);
     return () => {
       document.removeEventListener("keydown", onKey);
+      document.removeEventListener("click", onClick);
     };
   }, [navOpen]);
+  // The tab says where it is: "Snapshots · media · Kopiur". One place for
+  // every route, the same section and scope the page's `h1` shows.
+  const scope = namespace ?? "all namespaces";
+  useEffect(() => {
+    document.title = `${section.label} · ${scope} · Kopiur`;
+  }, [section.label, scope]);
   return (
     <div className="shell" data-nav-open={navOpen ? "true" : undefined}>
       <SkipLink />
@@ -71,7 +92,7 @@ export function AppShell({ children }: AppShellProps) {
         <div className="page-head">
           <h1 className="page-title">
             <span>{section.label}</span>
-            <span className="page-title__scope">{namespace ?? "all namespaces"}</span>
+            <span className="page-title__scope">{scope}</span>
           </h1>
         </div>
         <div className="content">{children}</div>

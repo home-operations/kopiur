@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { problemBanner } from "../api/problem";
 import type { DoctorReportView } from "../api/types";
 import {
-  bodyRows,
   calledPaths,
   fetchMock,
   forbiddenProblem,
@@ -40,13 +39,28 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** The report, once its checks are on screen. */
+const report_ = () => screen.findByRole("region", { name: "Passing checks" });
+
+/** One row per check, problems first. */
+const checkRows = () => Array.from(document.querySelectorAll<HTMLElement>(".doctor-check"));
+
 describe("Doctor", () => {
   it("renders one row per check, a summary counted from the rows, and passes the windows through in seconds", async () => {
     mockApi({ "/api/v1/doctor": jsonResponse(report) });
     mountApp("/doctor?namespace=media&stuckThreshold=2h&failureLookback=24h");
 
-    const table = await screen.findByRole("table", { name: "Doctor checks" });
-    expect(bodyRows(table)).toHaveLength(11);
+    await report_();
+    expect(checkRows()).toHaveLength(11);
+    // Problems first, then the passes as a compact list of their own.
+    const attention = screen.getByRole("region", { name: "Checks that need attention" });
+    const passing = screen.getByRole("region", { name: "Passing checks" });
+    expect(attention.querySelectorAll(".doctor-check")).toHaveLength(4);
+    expect(passing.querySelectorAll(".doctor-check--pass")).toHaveLength(7);
+    expect(
+      attention.compareDocumentPosition(passing) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(passing.querySelector(".finding")).toBeNull();
     const summary = screen.getByRole("status", { name: "Doctor verdict" });
     // Three checks the viewer may not run are counted as that, not as cluster
     // warnings; `credentials-present` passes on the controller's connect.
@@ -64,18 +78,26 @@ describe("Doctor", () => {
     expect(within(options).getByRole("textbox", { name: "Failure lookback" })).toHaveValue("24h");
 
     // A namespaced run says which checks the namespace moved.
-    const rows = bodyRows(table);
-    expect(nth(rows, 0)).toHaveTextContent(/installation-wide/);
-    expect(nth(rows, 7)).toHaveTextContent("scoped to media");
+    const rows = checkRows();
+    const rowOf = (id: string) => {
+      const row = rows.find((r) => r.querySelector(".doctor-checks__id")?.textContent === id);
+      if (row === undefined) throw new Error(`no row for ${id}`);
+      return row;
+    };
+    expect(rowOf("crds-installed")).toHaveTextContent(/installation-wide/);
+    expect(rowOf("no-stuck-work")).toHaveTextContent("scoped to media");
     // `webhook-admits`: the viewer may not create SnapshotPolicies.
-    expect(nth(rows, 3)).toHaveAttribute("data-not-permitted", "true");
-    expect(nth(rows, 3)).toHaveTextContent(
+    expect(rowOf("webhook-admits")).toHaveAttribute("data-not-permitted", "true");
+    expect(rowOf("webhook-admits")).toHaveTextContent(
       "you may not create snapshotpolicies in namespace kopiur-system",
     );
     // `credentials-present`: a pass, with the server's note.
-    expect(nth(rows, 5).querySelector(".health")).toHaveAttribute("data-health", "healthy");
-    expect(nth(rows, 5)).toHaveTextContent("the controller connected with it");
-    expect(nth(rows, 7).querySelector(".fix-plate")).toHaveTextContent(
+    expect(rowOf("credentials-present").querySelector(".health")).toHaveAttribute(
+      "data-health",
+      "healthy",
+    );
+    expect(rowOf("credentials-present")).toHaveTextContent("the controller connected with it");
+    expect(rowOf("no-stuck-work").querySelector(".fix-plate")).toHaveTextContent(
       "run the command in the condition message above",
     );
 
@@ -94,7 +116,7 @@ describe("Doctor", () => {
   it("has one Run doctor button, under the verdict, and no settings form on the page", async () => {
     mockApi({ "/api/v1/doctor": jsonResponse(report) });
     mountApp("/doctor");
-    await screen.findByRole("table", { name: "Doctor checks" });
+    await report_();
     expect(screen.queryByRole("form", { name: "Doctor controls" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Run again/ })).toBeNull();
     const run = screen.getAllByRole("button", { name: "Run doctor" });
@@ -108,7 +130,7 @@ describe("Doctor", () => {
   it("runs again with the same settings when nothing was changed", async () => {
     mockApi({ "/api/v1/doctor": jsonResponse(report) });
     mountApp("/doctor?stuckThreshold=2h");
-    await screen.findByRole("table", { name: "Doctor checks" });
+    await report_();
     const asked = () => calledPaths().filter((p) => p.startsWith("/api/v1/doctor")).length;
     const before = asked();
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -124,7 +146,7 @@ describe("Doctor", () => {
   it("re-runs with new windows from the options and refuses a duration the server would refuse", async () => {
     mockApi({ "/api/v1/doctor": jsonResponse(report) });
     mountApp("/doctor");
-    await screen.findByRole("table", { name: "Doctor checks" });
+    await report_();
     expect(calledPaths()).toContain("/api/v1/doctor");
 
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -160,7 +182,7 @@ describe("Doctor", () => {
     // window longer than the year `window()` caps at.
     mockApi({ "/api/v1/doctor": jsonResponse(report) });
     mountApp("/doctor?stuckThreshold=0&failureLookback=99999h");
-    await screen.findByRole("table", { name: "Doctor checks" });
+    await report_();
     expect(calledPaths().filter((p) => p.includes("stuckThreshold"))).toHaveLength(0);
     expect(calledPaths().filter((p) => p.includes("failureLookback"))).toHaveLength(0);
     const options = await openOptions(userEvent.setup({ advanceTimers: vi.advanceTimersByTime }));
@@ -178,7 +200,7 @@ describe("Doctor", () => {
     // bookmarked link reported on a window its reader never chose.
     mockApi({ "/api/v1/doctor": jsonResponse(report) });
     mountApp("/doctor?stuckThreshold=1d");
-    await screen.findByRole("table", { name: "Doctor checks" });
+    await report_();
     const options = await openOptions(userEvent.setup({ advanceTimers: vi.advanceTimersByTime }));
     const stuck = within(options).getByRole("textbox", { name: "Stuck threshold" });
     expect(stuck).toHaveValue("1d");

@@ -66,20 +66,20 @@ describe("Repository drawer", () => {
       within(tabs)
         .getAllByRole("tab")
         .map((t) => t.textContent),
-    ).toEqual(["Storage", "Catalog", "Maintenance", "Sessions 1", "Conditions"]);
-    expect(within(panel).getByRole("tabpanel", { name: "Storage" })).toBeInTheDocument();
+    ).toEqual(["Overview", "Maintenance", "Details"]);
+    expect(within(panel).getByRole("tabpanel", { name: "Overview" })).toBeInTheDocument();
   });
 
   it("shows the catalog, probe, seed and conditions the server reported", async () => {
     mockApi({ "/api/v1/repositories/repository/nas": jsonResponse(detail) });
     mountApp(NAS);
     expect(
-      within(await openTab("Storage")).getByRole("region", { name: "Seed" }),
+      within(await openTab("Overview")).getByRole("region", { name: "Seed" }),
     ).toHaveTextContent("ClusterRepository/shared");
-    const catalog = await openTab("Catalog");
+    const catalog = await openTab("Overview");
     expect(within(catalog).getByRole("region", { name: "Catalog" })).toHaveTextContent("12");
     expect(within(catalog).getByRole("region", { name: "Health probe" })).toHaveTextContent("4");
-    const conditions = await openTab("Conditions");
+    const conditions = await openTab("Details");
     expect(within(conditions).getByRole("table", { name: "Conditions" })).toHaveTextContent(
       "ProbeFailing",
     );
@@ -88,7 +88,7 @@ describe("Repository drawer", () => {
   it("renders the never-written fields as 'not reported' rather than blank or zero", async () => {
     mockApi({ "/api/v1/repositories/repository/nas": jsonResponse(detail) });
     mountApp(NAS);
-    const storage = within(await openTab("Storage")).getByRole("region", { name: "Storage" });
+    const storage = within(await openTab("Overview")).getByRole("region", { name: "Storage" });
     expect(within(storage).getByText("not reported")).toBeInTheDocument();
     // Both maintenance tracks' next run, likewise.
     const maintenance = within(await openTab("Maintenance")).getByRole("region", {
@@ -205,6 +205,28 @@ describe("Repository drawer", () => {
     expect(alerts.map((a) => a.textContent).join(" ")).toContain("Suspending was refused.");
   });
 
+  it("says in the head how many browse sessions hold the repository open", async () => {
+    mockApi({ "/api/v1/repositories/repository/nas": jsonResponse(detail) });
+    mountApp(NAS);
+    const panel = await drawer();
+    const note = await within(panel).findByRole("note", { name: "Browse sessions" });
+    expect(note).toHaveTextContent(
+      "1 browse session is running with this repository's credentials mounted",
+    );
+    // In the head, not behind a tab: it is the thing to notice.
+    expect(note.closest(".drawer__head")).not.toBeNull();
+  });
+
+  it("says nothing about sessions in the head when none is running", async () => {
+    mockApi({
+      "/api/v1/repositories/repository/nas": jsonResponse({ ...detail, sessions: [] }),
+    });
+    mountApp(NAS);
+    const panel = await drawer();
+    await within(panel).findByRole("status", { name: "Repository verdict" });
+    expect(within(panel).queryByRole("note", { name: "Browse sessions" })).toBeNull();
+  });
+
   it("stops a browse session, judged in the namespace the session Job runs in", async () => {
     mockApi({
       "/api/v1/repositories/repository/nas": jsonResponse(detail),
@@ -212,7 +234,7 @@ describe("Repository drawer", () => {
     });
     mountApp(NAS);
     const user = userEvent.setup();
-    const sessions = await openTab("Sessions");
+    const sessions = await openTab("Details");
     await user.click(await within(sessions).findByRole("button", { name: /Stop session/ }));
     // 204 with no body; the client must not try to parse one (addenda item 18).
     expect(calledPaths()).toContain(
@@ -248,11 +270,11 @@ describe("Repository drawer", () => {
       "/api/v1/repositories/cluster-repository/shared": jsonResponse(clusterDetail),
     });
     const { router } = mountApp(NAS);
-    await openTab("Conditions");
+    await openTab("Details");
     await router.navigate({ to: "/doctor", search: { inspect: "cluster-repository/shared" } });
     const panel = await drawer();
     await within(panel).findByRole("status", { name: "Repository verdict" });
-    expect(within(panel).getByRole("tab", { name: "Storage" })).toHaveAttribute(
+    expect(within(panel).getByRole("tab", { name: "Overview" })).toHaveAttribute(
       "aria-selected",
       "true",
     );

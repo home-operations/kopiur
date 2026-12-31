@@ -32,6 +32,12 @@ export interface VerdictInputs {
    * from their own list above, and counting them twice would double them.
    */
   tallies?: readonly KindTally[] | undefined;
+  /**
+   * `OverviewView.snapshotWindowHours`: the trailing hours the restore tally
+   * covers (it also counts every unfinished one), so the sentence can say
+   * which restores it means. Absent while the overview has not loaded.
+   */
+  windowHours?: number | undefined;
 }
 
 /** What a tally line calls one of a kind, and many; `null` for a kind counted elsewhere. */
@@ -56,11 +62,23 @@ function tallyNoun(kind: ObjectKind): readonly [string, string] | null {
   }
 }
 
-/** Failed, then degraded, then unknown counts across the non-repository tallies, as phrases. */
-export function tallyPhrases(tallies: readonly KindTally[]): {
+/**
+ * Failed, then degraded, then unknown counts across the non-repository
+ * tallies, as phrases. `notVisible` is in none of them: it is about the
+ * caller's rights, not the objects, so it never makes the fleet "unknown" or
+ * "mostly healthy" — {@link notVisibleNote} says it, quietly.
+ */
+export function tallyPhrases(
+  tallies: readonly KindTally[],
+  windowHours?: number,
+): {
   failed: string[];
   worrying: string[];
 } {
+  // A failed restore is counted only while it is recent: say so, or "1 restore
+  // failed" beside a restores page listing three old failures reads as a bug.
+  const recent = (kind: ObjectKind) =>
+    kind === "restore" && windowHours !== undefined ? ` in the last ${String(windowHours)}h` : "";
   const failed: string[] = [];
   const worrying: string[] = [];
   for (const tally of tallies) {
@@ -70,7 +88,7 @@ export function tallyPhrases(tallies: readonly KindTally[]): {
       tally.byHealth.filter((h) => h.health === health).reduce((sum, h) => sum + h.count, 0);
     const name = (n: number) => `${n} ${n === 1 ? noun[0] : noun[1]}`;
     const bad = count("failed");
-    if (bad > 0) failed.push(`${name(bad)} failed`);
+    if (bad > 0) failed.push(`${name(bad)} failed${recent(tally.kind)}`);
     const degraded = count("degraded");
     if (degraded > 0) worrying.push(`${name(degraded)} degraded`);
     const unknown = count("unknown");
@@ -90,6 +108,21 @@ export function refusedNouns(tallies: readonly KindTally[]): string[] {
   return nouns;
 }
 
+/**
+ * The one quiet sentence about objects whose state depends on something the
+ * caller may not see, or `undefined` when there are none.
+ */
+export function notVisibleNote(tallies: readonly KindTally[]): string | undefined {
+  const parts: string[] = [];
+  for (const tally of tallies) {
+    if (tally.refused || tally.notVisible <= 0) continue;
+    const noun = tallyNoun(tally.kind) ?? ["repository", "repositories"];
+    parts.push(`${String(tally.notVisible)} ${tally.notVisible === 1 ? noun[0] : noun[1]}`);
+  }
+  if (parts.length === 0) return undefined;
+  return `${joinList(parts)} cannot be checked with your permissions.`;
+}
+
 function orList(parts: readonly string[]): string {
   if (parts.length <= 1) return parts.join("");
   return `${parts.slice(0, -1).join(", ")} or ${parts[parts.length - 1] ?? ""}`;
@@ -97,7 +130,16 @@ function orList(parts: readonly string[]): string {
 
 export interface Verdict {
   health: HealthKey;
+  /** The whole verdict as one sentence, for a reader that takes it in one go. */
   text: string;
+  /** The short answer: "Needs attention", "All 3 repositories healthy". */
+  headline: string;
+  /** What the headline counts, one short fact each: "1 policy failed". */
+  facts: string[];
+  /** Whole sentences about what could not be read or run. */
+  asides: string[];
+  /** A quiet sentence about what the caller's rights hide; never part of the verdict. */
+  note?: string;
 }
 
 function plural(count: number, one: string, many = `${one}s`): string {
@@ -121,8 +163,27 @@ export function overviewVerdict({
   doctor,
   unavailable,
   tallies = [],
+  windowHours,
 }: VerdictInputs): Verdict {
-  const fleet = tallyPhrases(tallies);
+  const fleet = tallyPhrases(tallies, windowHours);
+  const note = notVisibleNote(tallies);
+  const done = (
+    health: HealthKey,
+    headline: string,
+    facts: readonly string[],
+    asides: readonly string[],
+    join: ": " | ", " = ": ",
+  ): Verdict => {
+    const sentence = facts.length > 0 ? `${headline}${join}${facts.join(", ")}.` : `${headline}.`;
+    return {
+      health,
+      text: [sentence, ...asides].join(" "),
+      headline,
+      facts: [...facts],
+      asides: [...asides],
+      ...(note !== undefined ? { note } : {}),
+    };
+  };
   const lit: string[] = [];
   if (repositories.failed > 0) {
     lit.push(`${plural(repositories.failed, "repository", "repositories")} failed`);
@@ -156,7 +217,7 @@ export function overviewVerdict({
   lit.push(...fleet.worrying);
 
   const missing =
-    unavailable.length > 0 ? ` ${capitalize(joinList(unavailable))} did not load.` : "";
+    unavailable.length > 0 ? [`${capitalize(joinList(unavailable))} did not load.`] : [];
   // Named, never counted: these checks say nothing about the cluster, and
   // the overview keeps warning detail off the screen — so a count with no
   // words beside it would leave the operator no way to learn what it meant.
@@ -165,45 +226,49 @@ export function overviewVerdict({
   // the verdict cannot be green over it, and names it like a blocked check.
   const refused = refusedNouns(tallies);
   const refusedSentence = `You may not list ${orList(refused)} here.`;
-  const refusedTail = refused.length > 0 ? ` ${refusedSentence}` : "";
-  const blocked = (doctor.notPermitted > 0 ? ` ${blockedSentence}` : "") + refusedTail;
+  const blocked = [
+    ...(doctor.notPermitted > 0 ? [blockedSentence] : []),
+    ...(refused.length > 0 ? [refusedSentence] : []),
+  ];
 
   const failed =
     repositories.failed > 0 || stalled > 0 || doctor.fail > 0 || fleet.failed.length > 0;
   if (failed) {
-    return { health: "failed", text: `Needs attention: ${lit.join(", ")}.${missing}${blocked}` };
+    return done("failed", "Needs attention", lit, [...missing, ...blocked]);
   }
   if (unavailable.length > 0) {
-    return {
-      health: "unknown",
-      text: `Cannot tell: ${joinList(unavailable)} did not load.${blocked}`,
-    };
+    return done("unknown", "Cannot tell", [`${joinList(unavailable)} did not load`], blocked);
   }
   if (lit.length > 0) {
-    return { health: "degraded", text: `Mostly healthy: ${lit.join(", ")}.${blocked}` };
+    return done("degraded", "Mostly healthy", lit, blocked);
   }
   if (doctor.notPermitted > 0) {
-    return { health: "unknown", text: `Cannot fully check: ${blockedSentence}${refusedTail}` };
+    return done(
+      "unknown",
+      "Cannot fully check",
+      [blockedSentence.slice(0, -1)],
+      refused.length > 0 ? [refusedSentence] : [],
+    );
   }
   if (refused.length > 0) {
-    return {
-      health: "unknown",
-      text: `Cannot fully check: you may not list ${orList(refused)} here.`,
-    };
+    return done("unknown", "Cannot fully check", [`you may not list ${orList(refused)} here`], []);
   }
 
   const total = Object.values(repositories).reduce((sum, count) => sum + count, 0);
   // "no failing checks", not "doctor passes": the caller may have asked
   // `/doctor` for a subset, and this sentence must be true of whatever ran.
-  const tail = "nothing stalled, no failing checks.";
+  const tail = ["nothing stalled", "no failing checks"];
   if (total === 0) {
-    return { health: "unknown", text: `No repositories in scope, ${tail}` };
+    return done("unknown", "No repositories in scope", tail, [], ", ");
   }
   if (repositories.healthy === total) {
-    return {
-      health: "healthy",
-      text: `All ${plural(total, "repository", "repositories")} healthy, ${tail}`,
-    };
+    return done(
+      "healthy",
+      `All ${plural(total, "repository", "repositories")} healthy`,
+      tail,
+      [],
+      ", ",
+    );
   }
   const rest: string[] = [];
   if (repositories.pending > 0) {
@@ -212,8 +277,11 @@ export function overviewVerdict({
   if (repositories.suspended > 0) {
     rest.push(`${repositories.suspended} suspended`);
   }
-  return {
-    health: "healthy",
-    text: `${repositories.healthy} of ${plural(total, "repository", "repositories")} healthy (${rest.join(", ")}), ${tail}`,
-  };
+  return done(
+    "healthy",
+    `${repositories.healthy} of ${plural(total, "repository", "repositories")} healthy (${rest.join(", ")})`,
+    tail,
+    [],
+    ", ",
+  );
 }

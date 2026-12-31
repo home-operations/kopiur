@@ -35,6 +35,9 @@ const policy: PolicyRow = {
   namespace: "kopiur-dev",
   name: "app-data",
   repositories: ["Repository/kopiur-dev/dev-repo"],
+  missingRepositories: [],
+  notVisibleRepositories: [],
+  health: "healthy",
   multiRepo: false,
   suspended: false,
   lastSuccessfulSnapshot: "2026-10-08T11:56:00Z",
@@ -49,6 +52,7 @@ const schedule: ScheduleRow = {
   suspended: false,
   nextFire: "2026-10-08T12:39:00Z",
   lastFire: "2026-10-08T11:39:00Z",
+  gates: [],
   consecutiveFailures: 0,
 };
 const snapshot: SnapshotRow = {
@@ -139,11 +143,46 @@ describe("cardFacts — each kind carries the three facts that say whether it is
     expect(f.meta).toContain("admits all namespaces");
   });
 
-  it("policy: a policy never verified says so loudly", () => {
+  it("policy: never verified is worded quietly — the row cannot prove it was asked for", () => {
     const f = cardFacts({ kind: "snapshotPolicy", row: policy }, NOW);
     expect(labels(f.stats)).toEqual(["Live snapshots", "Last success", "Last verified"]);
-    expect(f.stats[2].value).toEqual({ absent: "loud", text: "never verified" });
+    expect(f.stats[2].value).toEqual({ absent: "quiet", text: "never verified" });
     expect(f.lamp.word).toBe("Active");
+  });
+
+  it("policy: a missing repository is failed and named", () => {
+    const f = cardFacts(
+      {
+        kind: "snapshotPolicy",
+        row: { ...policy, health: "failed", missingRepositories: policy.repositories },
+      },
+      NOW,
+    );
+    expect(f.lamp).toMatchObject({ key: "failed", word: "Repository missing" });
+    expect(f.meta).toContain("Repository/kopiur-dev/dev-repo does not exist");
+  });
+
+  it("policy: a repository the caller may not see is neutral", () => {
+    const f = cardFacts(
+      {
+        kind: "snapshotPolicy",
+        row: { ...policy, health: "unknown", notVisibleRepositories: policy.repositories },
+      },
+      NOW,
+    );
+    expect(f.lamp).toMatchObject({ key: "unknown", word: "Not visible to you" });
+  });
+
+  it("schedule: a gated schedule is failed, with the gate's message", () => {
+    const gate = {
+      condition: "Ready",
+      reason: "PolicyNotFound",
+      severity: "error" as const,
+      message: "SnapshotPolicy app-data does not exist.",
+    };
+    const f = cardFacts({ kind: "snapshotSchedule", row: { ...schedule, gates: [gate] } }, NOW);
+    expect(f.lamp).toMatchObject({ key: "failed", word: "Blocked" });
+    expect(f.meta).toContain("SnapshotPolicy app-data does not exist.");
   });
 
   it("policy: an absent live-snapshot count is the typed absence, never a hand-typed dash", () => {

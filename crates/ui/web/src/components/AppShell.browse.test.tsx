@@ -57,18 +57,18 @@ describe("AppShell", () => {
     async function line() {
       const nav = await screen.findByRole("navigation", { name: "Primary" });
       const link = within(nav).getByRole("link", { name: "Browse" });
-      return { link, bar: link.querySelector(".status-bar--nav > span") };
+      return { link, mark: () => link.querySelector("[data-browse]") };
     }
 
-    it("is grey while nothing is browsed", async () => {
+    it("shows nothing while nothing is browsed", async () => {
       mockShell();
       mountAt("/");
-      const { link, bar } = await line();
-      expect(bar).toHaveAttribute("data-browse", "idle");
+      const { link, mark } = await line();
+      expect(mark()).toBeNull();
       expect(link).toHaveAccessibleDescription("No session running");
     });
 
-    it("is green while a session runs on the snapshot Browse is on", async () => {
+    it("says live while a session runs on the snapshot Browse is on", async () => {
       browsed.browse("media/nightly-1");
       mockSession(() =>
         json({
@@ -82,28 +82,28 @@ describe("AppShell", () => {
         }),
       );
       mountAt("/");
-      const { link } = await line();
+      const { link, mark } = await line();
       await waitFor(() => {
-        expect(link.querySelector(".status-bar--nav > span")).toHaveAttribute(
-          "data-browse",
-          "active",
-        );
+        expect(mark()).toHaveAttribute("data-browse", "active");
       });
+      expect(mark()).toHaveTextContent("live");
+      expect(mark()).toHaveAttribute("aria-hidden", "true");
       expect(link).toHaveAccessibleDescription("A browse session is running on media/nightly-1");
     });
 
-    it("is red when the last start on it failed", async () => {
+    it("shows the failed icon and word when the last start on it failed", async () => {
       browsed.browse("media/nightly-1");
       browsed.started("media/nightly-1", false);
       mockSession(none);
       mountAt("/");
-      const { link } = await line();
+      const { link, mark } = await line();
       await waitFor(() => {
-        expect(link.querySelector(".status-bar--nav > span")).toHaveAttribute(
-          "data-browse",
-          "failed",
-        );
+        expect(mark()).toHaveAttribute("data-browse", "failed");
       });
+      // Never colour alone: the failed state is its icon and its word.
+      const failed = mark()?.querySelector(".health[data-health='failed']");
+      expect(failed?.querySelector("svg")).not.toBeNull();
+      expect(failed).toHaveTextContent("failed");
       expect(link).toHaveAccessibleDescription("The last browse session on media/nightly-1 failed");
     });
   });

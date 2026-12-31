@@ -22,6 +22,7 @@ import type {
   MaintenanceRow,
   PolicyRow,
   ReadinessModeView,
+  RunStatusView,
   RunVerdictView,
   ScheduleRow,
   TriggerPhaseView,
@@ -76,6 +77,21 @@ export function runFailedAt(row: RunFailedRow): string | null | undefined {
 /** The worded absence: no run has completed, so there is no verdict to show. */
 export const NO_COMPLETED_RUN = "no completed run yet";
 
+/**
+ * A run has a time and no verdict. Both are true, and they are different
+ * instants: the mover stamps `status.<track>.lastRunAt` when a run **starts**,
+ * and the operator folds its outcome into `LastRunSucceeded` only once the
+ * run's Job has finished (`crates/controller/src/maintenance/settle.rs`). The
+ * condition is also `Unknown` while runs yield kopia's maintenance lease to
+ * another owner, and for a verdict this operator build cannot read. In every
+ * case a run happened, so "no completed run" beside its time would be wrong.
+ */
+export const NO_VERDICT_YET = "no verdict yet";
+
+/** {@link NO_VERDICT_YET}, said in full. */
+export const NO_VERDICT_YET_WHY =
+  "A run has started, and its outcome is not recorded: the run time is written when a run starts, the verdict when it finishes. It also stays unrecorded while runs yield the maintenance lease to another owner.";
+
 /** What a failed run says when the operator recorded no message with it. */
 export const NO_FAILURE_MESSAGE = "The last run failed; the operator did not say why.";
 
@@ -93,9 +109,34 @@ export function lastRunLamp(verdict: LastRun): Lamp | null {
   }
 }
 
-/** The verdict as a word, for a facts list. */
-export function lastRunWord(verdict: LastRun): string {
-  return lastRunLamp(verdict)?.word ?? NO_COMPLETED_RUN;
+/**
+ * The words for a run with no verdict: "no completed run yet", or — when the
+ * row shows a run time (`started`) — that the verdict is what is missing
+ * ({@link NO_VERDICT_YET}). The one place this is decided, for the table's
+ * cell and the drawer's fact alike.
+ */
+export function noVerdictWord(started: boolean): string {
+  return started ? NO_VERDICT_YET : NO_COMPLETED_RUN;
+}
+
+/** The verdict as a word, for a facts list. `started`: the row has a run time. */
+export function lastRunWord(verdict: LastRun, started = false): string {
+  return lastRunLamp(verdict)?.word ?? noVerdictWord(started);
+}
+
+/** Whether a maintenance track has a run time: a run of it has at least started. */
+export function trackStarted(track: Pick<RunStatusView, "lastRunAt">): boolean {
+  return track.lastRunAt !== null && track.lastRunAt !== undefined && track.lastRunAt.length > 0;
+}
+
+/**
+ * Whether either track of a `Maintenance` has a run time. The mover stamps
+ * `lastRunAt` when a run starts and the operator records its verdict only once
+ * the Job has finished, so a row can have a run "3s ago" and no verdict —
+ * which is a run under way (or one that yielded the lease), not "no run".
+ */
+export function maintenanceRunStarted(row: Pick<MaintenanceRow, "quick" | "full">): boolean {
+  return trackStarted(row.quick) || trackStarted(row.full);
 }
 
 /** The operator's message for a failed run, or the sentence for its absence. */
@@ -139,9 +180,15 @@ export function readinessText(mode: ReadinessModeView): string {
   }
 }
 
-/** One maintenance track's `lastOutcome` as a word; absent until a run completes. */
-export function trackOutcomeWord(outcome: RunVerdictView | null | undefined): string {
-  if (outcome === null || outcome === undefined) return NO_COMPLETED_RUN;
+/**
+ * One maintenance track's `lastOutcome` as a word; absent until a run
+ * completes. `started`: the track has a run time ({@link trackStarted}).
+ */
+export function trackOutcomeWord(
+  outcome: RunVerdictView | null | undefined,
+  started = false,
+): string {
+  if (outcome === null || outcome === undefined) return noVerdictWord(started);
   if (typeof outcome === "string") {
     switch (outcome) {
       case "succeeded":

@@ -66,7 +66,32 @@ status: { phase: Quiescing }
 "#,
     );
     let normal = nightly_run("nightly-1", "2026-09-08T02:00:00Z", "Succeeded");
-    let all = vec![odd.clone(), normal.clone()];
+    // Not reconciled yet, with and without a status: the overview counts both as
+    // unknown, so the filter its number links to has to find them.
+    let bare = |name: &str, status: &str| {
+        snapshot(&format!(
+            r#"
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Snapshot
+metadata: {{ name: {name}, namespace: media }}
+spec: {{}}
+{status}
+"#
+        ))
+    };
+    let all = vec![
+        odd.clone(),
+        normal.clone(),
+        bare("no-status", ""),
+        bare("no-phase", "status: {}"),
+    ];
+    assert_eq!(
+        all.iter()
+            .filter(|s| crate::api::overview::snapshot_health(s)
+                == kopiur_ui_model::graph::Health::Unknown)
+            .count(),
+        3
+    );
 
     let unrecognized = filter_rows(
         &all,
@@ -75,8 +100,9 @@ status: { phase: Quiescing }
             ..Default::default()
         },
     );
-    assert_eq!(unrecognized.len(), 1);
-    assert_eq!(unrecognized[0].metadata.name.as_deref(), Some("odd"));
+    let mut found = names(&unrecognized);
+    found.sort_unstable();
+    assert_eq!(found, ["no-phase", "no-status", "odd"]);
 
     let succeeded = filter_rows(
         &all,

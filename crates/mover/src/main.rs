@@ -25,7 +25,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::Parser as _;
-use kopiur_kopia::KopiaClient;
+use kopiur_kopia::{ConnectSpec, KopiaClient};
 use tracing::{error, info};
 
 use kopiur_mover::cli::{MoverCli, MoverCommand};
@@ -109,6 +109,85 @@ fn session_ready(marker: &std::path::Path) -> bool {
     marker.exists()
 }
 
+/// Run the work spec's operation. `connect` is an error when the backend's
+/// credentials could not be written: the generic flow reports that on its CR, and
+/// the operations that own their connect lifecycle end the run with it, their
+/// controllers reading the failed Job.
+async fn dispatch(
+    cli: &MoverCli,
+    client: &KopiaClient,
+    spec: &MoverWorkSpec,
+    connect: Result<ConnectSpec>,
+) -> Result<()> {
+    // Bootstrap owns its own connect/create lifecycle (and reports via a
+    // result ConfigMap, not the CR status); every other operation connects
+    // first, then runs with periodic progress PATCHes.
+    match &spec.operation {
+        Operation::BootstrapRepository(op) => {
+            run_bootstrap_flow(
+                client,
+                spec,
+                op,
+                &connect?,
+                cli.result_configmap(),
+                cli.kopia_binary(),
+            )
+            .await
+        }
+        // Maintenance, like bootstrap, owns its own connect lifecycle: the
+        // lease decision needs `kopia maintenance info`, which requires repo
+        // access the controller does not have for object stores (ADR §3.7/§5.4).
+        Operation::Maintenance(op) => run_maintenance_flow(client, spec, op, &connect?).await,
+        // Verify, like maintenance, owns its own connect lifecycle and PATCHes
+        // the SnapshotPolicy `.status` directly (ADR-0005 §4).
+        Operation::Verify(op) => run_verify_flow(client, spec, op, &connect?).await,
+        // Replicate connects to the source, then `repository sync-to` the
+        // destination; PATCHes the RepositoryReplication `.status` (ADR-0005 §13(d)).
+        Operation::Replicate(op) => run_replicate_flow(client, spec, op, &connect?).await,
+        // SnapshotReplicate owns a DUAL connect lifecycle (source read-only
+        // + destination read-write under separate kopia configs) and builds
+        // its own clients, so the generic `client` is not used; PATCHes the
+        // SnapshotReplication `.status`.
+        Operation::SnapshotReplicate(op) => {
+            run_snapshot_replicate_flow(spec, op, &connect?, cli.kopia_binary()).await
+        }
+        // BrowseSession owns its own (read-only) connect lifecycle and has
+        // no status to PATCH — its targetRef names nothing the controller
+        // owns; the CLI surfaces failures from the pod logs.
+        Operation::BrowseSession(op) => run_browse_session_flow(client, spec, op, &connect?).await,
+        // Everything else shares ONE lifecycle: connect, apply the
+        // repository throttle, then run with periodic progress PATCHes.
+        //
+        // Listed variant by variant, NOT `_ =>`. The catch-all that used to
+        // stand here is exactly how #374 shipped: every flow above owns its
+        // own connect, and because the throttle lived only in this arm, a
+        // `moverDefaults.throttle` the controller faithfully put on the wire
+        // was silently inert for six of them. A new operation must now
+        // decide its throttle story to compile.
+        //
+        // `SnapshotDeleteBatch` and `SnapshotPin` reach here with a
+        // `Default` (empty) throttle from their controllers, so
+        // `apply_repository_throttle` is a no-op for them today — that is a
+        // controller-side gap, deliberately out of scope for this change.
+        //
+        // The connect MODE is not decided here: it is
+        // `Operation::repository_access`, exhaustive over every variant and
+        // the same value the controller mounts a filesystem repository by.
+        // A restore (full or partial) reads through a read-only mount, and
+        // a read-write connect over it fails once kopia auto-compacts the
+        // manifest set on load (see `RepositoryAccess`).
+        Operation::Snapshot(_)
+        | Operation::Restore(_)
+        | Operation::PartialRestore(_)
+        | Operation::SnapshotDelete(_)
+        | Operation::SnapshotDeleteBatch(_)
+        | Operation::SnapshotPin(_) => {
+            let access = spec.operation.repository_access();
+            run_generic_flow(client, spec, connect, access).await
+        }
+    }
+}
+
 async fn run(cli: &MoverCli) -> Result<()> {
     // Tracing subscriber (fmt + OTLP traces/logs when configured). The mover is a
     // short-lived Job, so OTLP push is the right model for its metrics — we flush
@@ -138,81 +217,11 @@ async fn run(cli: &MoverCli) -> Result<()> {
     // credentials (SFTP key/known_hosts, GCS service-account JSON, rclone.conf)
     // from the environment into files the kopia subprocess can read. Every flow
     // below connects with this prepared spec.
-    let result = match prepare_connect_spec(&spec) {
-        Err(e) => {
-            error!(error = %e, "could not write backend credentials");
-            Err(e)
-        }
-        // Bootstrap owns its own connect/create lifecycle (and reports via a
-        // result ConfigMap, not the CR status); every other operation connects
-        // first, then runs with periodic progress PATCHes.
-        Ok(connect) => match &spec.operation {
-            Operation::BootstrapRepository(op) => {
-                run_bootstrap_flow(
-                    &client,
-                    &spec,
-                    op,
-                    &connect,
-                    cli.result_configmap(),
-                    cli.kopia_binary(),
-                )
-                .await
-            }
-            // Maintenance, like bootstrap, owns its own connect lifecycle: the
-            // lease decision needs `kopia maintenance info`, which requires repo
-            // access the controller does not have for object stores (ADR §3.7/§5.4).
-            Operation::Maintenance(op) => run_maintenance_flow(&client, &spec, op, &connect).await,
-            // Verify, like maintenance, owns its own connect lifecycle and PATCHes
-            // the SnapshotPolicy `.status` directly (ADR-0005 §4).
-            Operation::Verify(op) => run_verify_flow(&client, &spec, op, &connect).await,
-            // Replicate connects to the source, then `repository sync-to` the
-            // destination; PATCHes the RepositoryReplication `.status` (ADR-0005 §13(d)).
-            Operation::Replicate(op) => run_replicate_flow(&client, &spec, op, &connect).await,
-            // SnapshotReplicate owns a DUAL connect lifecycle (source read-only
-            // + destination read-write under separate kopia configs) and builds
-            // its own clients, so the generic `client` is not used; PATCHes the
-            // SnapshotReplication `.status`.
-            Operation::SnapshotReplicate(op) => {
-                run_snapshot_replicate_flow(&spec, op, &connect, cli.kopia_binary()).await
-            }
-            // BrowseSession owns its own (read-only) connect lifecycle and has
-            // no status to PATCH — its targetRef names nothing the controller
-            // owns; the CLI surfaces failures from the pod logs.
-            Operation::BrowseSession(op) => {
-                run_browse_session_flow(&client, &spec, op, &connect).await
-            }
-            // Everything else shares ONE lifecycle: connect, apply the
-            // repository throttle, then run with periodic progress PATCHes.
-            //
-            // Listed variant by variant, NOT `_ =>`. The catch-all that used to
-            // stand here is exactly how #374 shipped: every flow above owns its
-            // own connect, and because the throttle lived only in this arm, a
-            // `moverDefaults.throttle` the controller faithfully put on the wire
-            // was silently inert for six of them. A new operation must now
-            // decide its throttle story to compile.
-            //
-            // `SnapshotDeleteBatch` and `SnapshotPin` reach here with a
-            // `Default` (empty) throttle from their controllers, so
-            // `apply_repository_throttle` is a no-op for them today — that is a
-            // controller-side gap, deliberately out of scope for this change.
-            //
-            // The connect MODE is not decided here: it is
-            // `Operation::repository_access`, exhaustive over every variant and
-            // the same value the controller mounts a filesystem repository by.
-            // A restore (full or partial) reads through a read-only mount, and
-            // a read-write connect over it fails once kopia auto-compacts the
-            // manifest set on load (see `RepositoryAccess`).
-            Operation::Snapshot(_)
-            | Operation::Restore(_)
-            | Operation::PartialRestore(_)
-            | Operation::SnapshotDelete(_)
-            | Operation::SnapshotDeleteBatch(_)
-            | Operation::SnapshotPin(_) => {
-                let access = spec.operation.repository_access();
-                run_generic_flow(&client, &spec, &connect, access).await
-            }
-        },
-    };
+    let connect = prepare_connect_spec(&spec);
+    if let Err(e) = &connect {
+        error!(error = %e, "could not write backend credentials");
+    }
+    let result = dispatch(cli, &client, &spec, connect).await;
 
     // Push the operation outcome metric, then flush OTLP before the Job exits.
     let outcome = if result.is_ok() {

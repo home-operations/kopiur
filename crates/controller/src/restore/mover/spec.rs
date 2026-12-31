@@ -178,6 +178,7 @@ fn restore_work_spec(
             skip_existing: flags.skip_existing,
             delete_extra: flags.delete_extra,
             paths: restore_paths(&restore.spec.selection),
+            repository: Some(repo.repository_ref()),
         }),
         identity,
         repository: restore_connect(repo)?,

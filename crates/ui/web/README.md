@@ -66,7 +66,8 @@ the console renders on screen, across three namespaces (`kopiur-dev`, `media`,
   admit everyone, a listed set of namespaces, and namespaces by label;
 - an hourly schedule, a schedule firing policies by label selector, a fan-out
   policy writing into a `Repository` and a `ClusterRepository`, succeeded and
-  pinned snapshots, and a completed restore;
+  pinned snapshots, a completed restore, and a populator restore waiting for a
+  PVC to claim it (healthy: it must not show up as stuck);
 - a `RepositoryReplication` to a bare S3 backend, a `SnapshotReplication`, and a
   repository seeded from another;
 - things that are meant to be wrong: a policy naming a repository that does not
@@ -81,6 +82,18 @@ It also impersonates `kopiur-dev`, a user the seed binds to `cluster-admin` insi
 that cluster. The backend refuses every `system:` principal, so
 `system:masters` is not an option. Tear the cluster down with
 `mise run //crates/e2e:down`.
+
+### The browser smoke test
+
+`mise run ui-smoke` opens every page and one row of every list in Chromium,
+at desktop and phone width, against the console at `KOPIUR_SMOKE_URL` (default:
+the dev server). It fails on a console error, a failed request, a page that
+scrolls sideways or a skeleton that never ends, then walks the flows that have
+broken before: the restore form asking about overwriting, a failed refresh
+keeping its data, the phone menu, the name filter. It blocks every request that
+is not a `GET`, so it changes nothing. Run it against the dev stack before
+opening a pull request that touches the SPA: jsdom has no layout, so `ui-check`
+cannot see any of this.
 
 ## The API types are generated, and that is the rule
 

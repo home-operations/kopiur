@@ -2,17 +2,17 @@ import type { SnapshotDetail } from "../../../api/types";
 import { humanBytes, humanDuration, relativeTime } from "../../../util/format";
 import { countFact } from "../../countFact";
 import { parseRef } from "../../kind";
-import { durationSeconds, snapshotVerdict } from "../../snapshot";
+import { durationSeconds, snapshotPhaseLamp, snapshotVerdict } from "../../snapshot";
 import { SnapshotActions } from "../../SnapshotActions";
 import { Chain, type ChainItem } from "../Chain";
 import { DrawerHead } from "../DrawerHead";
-import { conditionsTab } from "../conditionsTab";
+import { detailsTab } from "../detailsTab";
 import { GateFindings } from "../DrawerSection";
 import { FailureFinding, type RetryFix } from "../FailureFinding";
 import { LogTail } from "../LogTail";
 import type { DrawerView } from "../views";
 import { BrowseFiles } from "./BrowseFiles";
-import { LineageTab, RetentionTab, RunTab, StorageTab } from "./SnapshotTabs";
+import { LineageSection, OverviewTab, RetentionTab } from "./SnapshotTabs";
 
 /** A failed snapshot's next step, by the operator's retry classification. */
 const SNAPSHOT_RETRY: RetryFix = {
@@ -34,9 +34,9 @@ function repositoryItem(key: string | null | undefined): ChainItem[] {
 /**
  * One snapshot: its phase in a sentence, the repository and policy it was
  * made through, its size and timing, and anything holding or failing it —
- * then what the run did, where it lives, whether retention keeps it, where it
- * was copied, the log and the conditions a tab away each. Its actions, and
- * the way into its files, are in the foot.
+ * then four tabs: what the run did and where it lives, whether retention keeps
+ * it, the log, and its lineage and conditions. Its actions, and the way into
+ * its files, are in the foot.
  */
 export function snapshotView(detail: SnapshotDetail, now: Date): DrawerView {
   const { row } = detail;
@@ -47,10 +47,9 @@ export function snapshotView(detail: SnapshotDetail, now: Date): DrawerView {
     lamp: verdict.lamp,
     head: (
       <DrawerHead
-        verdict={{ label: "Snapshot verdict", lamp: verdict.lamp, text: verdict.text }}
+        verdict={{ label: "Snapshot verdict", text: verdict.text }}
         chain={
           <Chain
-            kind="snapshot"
             namespace={row.namespace}
             before={[
               { label: "Copied from", items: repositoryItem(row.copiedFrom) },
@@ -75,7 +74,7 @@ export function snapshotView(detail: SnapshotDetail, now: Date): DrawerView {
           />
         }
         stats={[
-          { label: "Size", value: humanBytes(row.sizeBytes) },
+          { label: "Size", value: humanBytes(detail.stats?.sizeBytes ?? row.sizeBytes) },
           {
             label: "Files",
             value: countFact(row.filesTotal),
@@ -113,17 +112,21 @@ export function snapshotView(detail: SnapshotDetail, now: Date): DrawerView {
     ),
     tabsLabel: "About this snapshot",
     tabs: [
-      { id: "run", label: "Run", render: () => <RunTab detail={detail} now={now} /> },
-      { id: "storage", label: "Storage", render: () => <StorageTab detail={detail} /> },
+      {
+        id: "overview",
+        label: "Overview",
+        render: () => <OverviewTab detail={detail} now={now} />,
+      },
       { id: "retention", label: "Retention", render: () => <RetentionTab detail={detail} /> },
-      { id: "lineage", label: "Lineage", render: () => <LineageTab detail={detail} /> },
       {
         id: "log",
         label: "Log",
         render: () => <LogTail lines={detail.logTail} emptyNote={SNAPSHOT_NO_LOG} />,
       },
-      conditionsTab(detail.conditions, now, "snapshot"),
+      detailsTab(detail.conditions, now, "snapshot", <LineageSection detail={detail} />),
     ],
+    // A failed run is opened to find out why: its log comes first.
+    initialTab: snapshotPhaseLamp(row.phase).key === "failed" ? "log" : undefined,
     actions: (
       <div className="drawer-actions">
         <SnapshotActions

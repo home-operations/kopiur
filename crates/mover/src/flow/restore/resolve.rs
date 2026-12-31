@@ -123,6 +123,7 @@ async fn pin_and_restore(
             resolution: Some(ResolutionOutcome::Snapshot),
             kopia_snapshot_id: Some(entry.id.clone()),
             identity: Some(identity.clone()),
+            repository: op.repository.clone(),
             pinned_at: Some(chrono::Utc::now().to_rfc3339()),
             ..Default::default()
         })

@@ -10,8 +10,9 @@ use kopiur_api::{
 };
 
 use super::{
-    FindingKind, FindingTarget, GateHit, ObjectFinding, Outcome, UPGRADE_PLUGIN_FIX, Work,
-    describe_gate, describe_unregistered_gate, first_gate, object_label,
+    FindingKind, FindingTarget, GateHit, ObjectFinding, Outcome, RepositoryNow, SUMMARY_CAP,
+    UPGRADE_PLUGIN_FIX, WaitingOn, Work, describe_gate, describe_unregistered_gate, first_gate,
+    join_capped, object_label, restore_repository_key, snapshot_repository_key,
 };
 use crate::conditions::transition_time;
 
@@ -158,6 +159,7 @@ impl StuckKind {
 /// about the object), then a registered gate (age-independent), then the age
 /// threshold, then an unregistered gate. Putting the unregistered gate LAST
 /// keeps it from downgrading an object that is also overdue from Fail to Warn.
+/// `age` is `None` for work that is never overdue ([`WaitingOn::age`]).
 pub(super) fn classify_stuck(
     phase: &PhaseView<'_>,
     conditions: &[Condition],
@@ -197,26 +199,6 @@ pub(super) fn classify_stuck(
     }
 }
 
-/// How long an in-flight object has been waiting.
-///
-/// A `deletionTimestamp`, when present, is the anchor — NOT `creationTimestamp`.
-/// A `Deleting` Snapshot is a finalizer reclaiming a kopia snapshot, and the
-/// snapshots being reclaimed are the OLD ones: measuring a routine retention
-/// prune of a 90-day-old Snapshot from its creation reports every prune wave as
-/// stuck the instant it starts. Measured from the deletion request, only a
-/// genuinely wedged finalizer trips the threshold.
-pub(super) fn stuck_age(
-    meta: &kube::core::ObjectMeta,
-    now: DateTime<Utc>,
-) -> Option<chrono::Duration> {
-    let t = meta
-        .deletion_timestamp
-        .as_ref()
-        .or(meta.creation_timestamp.as_ref())?;
-    let anchor = DateTime::from_timestamp(t.0.as_second(), 0)?;
-    Some(now - anchor)
-}
-
 pub(super) fn conditions_of(conditions: Option<&Vec<Condition>>) -> &[Condition] {
     conditions.map(Vec::as_slice).unwrap_or_default()
 }
@@ -224,6 +206,7 @@ pub(super) fn conditions_of(conditions: Option<&Vec<Condition>>) -> &[Condition]
 /// `classify_stuck` for a `Snapshot`. Pure.
 pub(super) fn snapshot_stuck(
     s: &Snapshot,
+    repository: Option<&RepositoryNow>,
     now: DateTime<Utc>,
     threshold: chrono::Duration,
 ) -> Option<StuckKind> {
@@ -237,7 +220,7 @@ pub(super) fn snapshot_stuck(
         &view,
         conditions_of(s.status.as_ref().map(|st| &st.conditions)),
         GateScope::covers_snapshot,
-        stuck_age(&s.metadata, now),
+        WaitingOn::of_snapshot(s, repository).age(now),
         threshold,
     )
 }
@@ -245,6 +228,7 @@ pub(super) fn snapshot_stuck(
 /// `classify_stuck` for a `Restore`. Pure.
 pub(super) fn restore_stuck(
     r: &Restore,
+    repository: Option<&RepositoryNow>,
     now: DateTime<Utc>,
     threshold: chrono::Duration,
 ) -> Option<StuckKind> {
@@ -254,40 +238,13 @@ pub(super) fn restore_stuck(
         terminal: phase.is_some_and(RestorePhase::is_terminal),
         unknown: phase.is_some_and(RestorePhase::is_unknown),
     };
-    let conditions = conditions_of(r.status.as_ref().map(|st| &st.conditions));
     classify_stuck(
         &view,
-        conditions,
+        conditions_of(r.status.as_ref().map(|st| &st.conditions)),
         GateScope::covers_restore,
-        repository_wait_age(conditions, now).or_else(|| stuck_age(&r.metadata, now)),
+        WaitingOn::of_restore(r, repository).age(now),
         threshold,
     )
-}
-
-/// How long a `Restore` has been waiting ON ITS REPOSITORY, when that is what
-/// it is doing: held behind a repository that is not `Ready`, or waiting to
-/// run again after its mover could not reach one. `None` otherwise. Pure.
-///
-/// Measured from when its `Ready` condition last changed, not from creation.
-/// A populator `Restore` lives as long as the PVCs that name it, so by the time
-/// an outage catches one it is usually months old; measured from creation it
-/// would be reported as stuck "for longer than the threshold" the moment the
-/// outage began, with advice about an unschedulable mover pod. A restore that
-/// has been waiting on its repository for longer than the threshold is still
-/// reported.
-pub(super) fn repository_wait_age(
-    conditions: &[Condition],
-    now: DateTime<Utc>,
-) -> Option<chrono::Duration> {
-    let ready = conditions
-        .iter()
-        .find(|c| c.type_ == kopiur_api::consts::READY_CONDITION)?;
-    let waiting = ready.reason == kopiur_api::consts::REPOSITORY_NOT_READY_REASON
-        || ready.reason == kopiur_api::consts::AWAITING_REPOSITORY_RETRY_REASON;
-    if !waiting {
-        return None;
-    }
-    Some(now - transition_time(ready)?)
 }
 
 /// `classify_stuck` for a `SnapshotSchedule` — gates only. Pure.
@@ -336,7 +293,8 @@ pub(super) struct StuckEntry {
     kind: StuckKind,
 }
 
-/// Render the classified objects into a check outcome. Pure.
+/// Render the classified objects into a check outcome: how many, then the
+/// first [`SUMMARY_CAP`] with their detail, blocked ones first. Pure.
 pub(super) fn stuck_outcome(entries: &mut [StuckEntry], threshold_label: &str) -> Outcome {
     entries.sort_by_key(|e| e.kind.rank());
     let (failing, warning): (Vec<&StuckEntry>, Vec<&StuckEntry>) = entries
@@ -354,7 +312,15 @@ pub(super) fn stuck_outcome(entries: &mut [StuckEntry], threshold_label: &str) -
         let mut what: Vec<String> = failing.iter().map(line).collect();
         what.extend(warning.iter().map(line));
         return Outcome::Fail {
-            what: what.join("; "),
+            what: format!(
+                "{}{}: {}",
+                counted_blocked(failing.len()),
+                match warning.len() {
+                    0 => String::new(),
+                    n => format!(", {n} more to look at"),
+                },
+                join_capped(&what, SUMMARY_CAP)
+            ),
             why: clauses(StuckKind::why),
             fix: clauses(StuckKind::fix),
         };
@@ -362,14 +328,28 @@ pub(super) fn stuck_outcome(entries: &mut [StuckEntry], threshold_label: &str) -
     if warning.is_empty() {
         Outcome::Pass
     } else {
-        Outcome::Warn(warning.iter().map(line).collect::<Vec<_>>().join("; "))
+        let lines: Vec<String> = warning.iter().map(line).collect();
+        Outcome::Warn(format!(
+            "{}: {}",
+            counted_blocked(lines.len()),
+            join_capped(&lines, SUMMARY_CAP)
+        ))
     }
+}
+
+fn counted_blocked(count: usize) -> String {
+    format!("{count} blocked or stuck")
 }
 
 /// Blocked or stuck work across `Snapshot`, `Restore`, `SnapshotSchedule` and
 /// `SnapshotPolicy`.
 pub fn check_stuck(work: &Work, threshold: std::time::Duration, now: DateTime<Utc>) -> Outcome {
     stuck(work, threshold, now).0
+}
+
+/// The `--stuck-threshold` as the classifiers take it.
+pub(super) fn age_threshold(threshold: std::time::Duration) -> chrono::Duration {
+    chrono::Duration::from_std(threshold).unwrap_or(chrono::Duration::hours(1))
 }
 
 /// [`check_stuck`], with one [`ObjectFinding`] per blocked or stuck object.
@@ -380,10 +360,11 @@ pub fn stuck(
     now: DateTime<Utc>,
 ) -> (Outcome, Vec<ObjectFinding>) {
     let threshold_label = format!("{}s", threshold.as_secs());
-    let threshold = chrono::Duration::from_std(threshold).unwrap_or(chrono::Duration::hours(1));
+    let threshold = age_threshold(threshold);
     let mut entries = Vec::new();
     for s in &work.snapshots {
-        if let Some(kind) = snapshot_stuck(s, now, threshold) {
+        let repository = work.repository_now(snapshot_repository_key(work, s));
+        if let Some(kind) = snapshot_stuck(s, repository, now, threshold) {
             entries.push(StuckEntry {
                 object: object_label("snapshot", &s.metadata),
                 target: FindingTarget::of(FindingKind::Snapshot, &s.metadata),
@@ -392,7 +373,8 @@ pub fn stuck(
         }
     }
     for r in &work.restores {
-        if let Some(kind) = restore_stuck(r, now, threshold) {
+        let repository = work.repository_now(restore_repository_key(work, r));
+        if let Some(kind) = restore_stuck(r, repository, now, threshold) {
             entries.push(StuckEntry {
                 object: object_label("restore", &r.metadata),
                 target: FindingTarget::of(FindingKind::Restore, &r.metadata),

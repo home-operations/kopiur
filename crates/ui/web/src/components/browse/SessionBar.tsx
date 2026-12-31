@@ -3,8 +3,11 @@ import { KeyRound, PlayCircle, Square } from "lucide-react";
 import { useEndSession, useStartSession } from "../../api/hooks";
 import type { SessionInfo } from "../../api/types";
 import { ActionButton } from "../ActionButton";
+import { Disclosure } from "../Disclosure";
 import { Facts } from "../Facts";
 import { useCapabilityReason } from "../useCapabilityReason";
+import { formatTimestamp } from "../../util/format";
+import { useNow } from "../../util/useNow";
 import { sessionExpiry } from "./browse";
 
 /**
@@ -26,6 +29,12 @@ import { sessionExpiry } from "./browse";
  * exec into anything, which is why starting takes two grants
  * (`createSessionJobs` *and* `execSessions`) and why a reader without them
  * sees the control disabled and explained rather than missing.
+ *
+ * **Running, it is one line.** That it runs with the credentials mounted,
+ * when it expires, and Stop — so the files it exists for start at the top of
+ * the page. Which Job and pod it is are a click away (`Session details`):
+ * they matter to someone debugging the session, not to someone reading files.
+ * Stop is a plain button: it ends the pod and destroys nothing.
  *
  * Stopping is one click and idempotent: `DELETE …/session` answers `204` with
  * an empty body (addenda item 18), so there is no receipt — the panel simply
@@ -54,6 +63,8 @@ export function SessionBar({ namespace, name, session, lapsed = false, now }: Se
   // nothing.
   const startReason = useCapabilityReason(namespace, ["createSessionJobs", "execSessions"]);
   const stopReason = useCapabilityReason(namespace, "deleteSessionJobs");
+  // The deadline counts down: its last two minutes are shown in seconds.
+  const ticking = useNow(1_000);
 
   if (session === null) {
     return (
@@ -62,11 +73,12 @@ export function SessionBar({ namespace, name, session, lapsed = false, now }: Se
           {lapsed ? "The browse session has ended" : "No browse session is running"}
         </h2>
         <CredentialWarning namespace={namespace} />
-        <p className="browse-session__prose">
-          {lapsed
-            ? "Sessions end at their deadline. Start a new one to keep browsing; the snapshot has not changed."
-            : "Reading a snapshot's files needs a session pod, which only starts when you ask for it."}
-        </p>
+        {lapsed ? (
+          <p className="browse-session__prose">
+            Sessions end at their deadline. Start a new one to keep browsing; the snapshot has not
+            changed.
+          </p>
+        ) : null}
         <div className="action-bar">
           <ActionButton
             variant="primary"
@@ -83,46 +95,38 @@ export function SessionBar({ namespace, name, session, lapsed = false, now }: Se
     );
   }
 
-  const expiry = sessionExpiry(session, now);
+  const expiry = sessionExpiry(session, now ?? ticking);
+  const expires =
+    expiry === null ? (
+      // An absent deadline is not "never" and not "expired"; both would be
+      // claims the server did not make.
+      <span className="browse-session__no-expiry">no deadline published for this session</span>
+    ) : (
+      <>
+        expires{" "}
+        <time
+          dateTime={expiry.at}
+          data-expired={expiry.expired ? "true" : undefined}
+          className={expiry.expired ? "browse-session__lapsed" : undefined}
+        >
+          {expiry.label}
+        </time>
+        {expiry.expired ? (
+          <span className="browse-session__lapsed"> — it may already be gone</span>
+        ) : null}
+      </>
+    );
   return (
     <section className="browse-session" data-running="true" aria-label="Browse session">
-      <h2 className="browse-session__title">A browse session is running</h2>
-      <p className="browse-session__prose">
-        A pod in <span className="mono">{session.namespace}</span> is holding this repository open
-        with its credentials mounted, and is being read as you. Stop it when you are done.
-      </p>
-      <Facts
-        label="Browse session"
-        facts={[
-          { term: "Namespace", value: <span className="mono">{session.namespace}</span> },
-          { term: "Job", value: <span className="mono">{session.job}</span> },
-          ...(session.pod !== null && session.pod !== undefined && session.pod.length > 0
-            ? [{ term: "Pod", value: <span className="mono">{session.pod}</span> }]
-            : []),
-          {
-            term: "Expires",
-            value:
-              expiry === null ? (
-                // An absent deadline is not "never" and not "expired"; both
-                // would be claims the server did not make.
-                <span className="browse-session__no-expiry">
-                  no deadline published for this session
-                </span>
-              ) : (
-                <time
-                  dateTime={expiry.at}
-                  data-expired={expiry.expired ? "true" : undefined}
-                  className={expiry.expired ? "browse-session__lapsed" : undefined}
-                >
-                  {expiry.expired ? `${expiry.label} — it may already be gone` : expiry.label}
-                </time>
-              ),
-          },
-        ]}
-      />
-      <div className="action-bar">
+      <div className="browse-session__line">
+        <p className="browse-session__state">
+          <KeyRound size={14} strokeWidth={2} aria-hidden="true" />
+          <span>
+            <strong>A browse session is running</strong> with the repository&rsquo;s credentials
+            mounted · {expires}
+          </span>
+        </p>
         <ActionButton
-          variant="danger"
           disabledReason={stop.isPending ? "The request is in flight." : stopReason}
           onClick={() => {
             stop.mutate({ namespace, name });
@@ -132,6 +136,30 @@ export function SessionBar({ namespace, name, session, lapsed = false, now }: Se
           {stop.isPending ? "Stopping the session…" : "Stop the session"}
         </ActionButton>
       </div>
+      <Disclosure label="Session details">
+        <p className="browse-session__prose">
+          A pod in <span className="mono">{session.namespace}</span> is holding this repository open
+          with its credentials mounted, and is being read as you. Stop it when you are done.
+        </p>
+        <Facts
+          label="Browse session"
+          facts={[
+            { term: "Namespace", value: <span className="mono">{session.namespace}</span> },
+            { term: "Job", value: <span className="mono">{session.job}</span> },
+            ...(session.pod !== null && session.pod !== undefined && session.pod.length > 0
+              ? [{ term: "Pod", value: <span className="mono">{session.pod}</span> }]
+              : []),
+            ...(expiry !== null
+              ? [
+                  {
+                    term: "Expires at",
+                    value: <span className="mono">{formatTimestamp(expiry.at)}</span>,
+                  },
+                ]
+              : []),
+          ]}
+        />
+      </Disclosure>
     </section>
   );
 }

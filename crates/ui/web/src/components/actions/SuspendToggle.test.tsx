@@ -55,6 +55,10 @@ describe("SuspendToggle", () => {
       suspend: true,
     };
     expect(sentBody(SUSPEND)).toEqual(expected);
+    // 200: the patch is the whole action, so the answer says it is done.
+    const answer = await screen.findByRole("status");
+    expect(answer).toHaveTextContent("Policy media/nightly suspended");
+    expect(answer).not.toHaveTextContent("requested");
   });
 
   it("asks for false when resuming — never a toggle of what the page last read", async () => {
@@ -188,5 +192,27 @@ describe("SuspendToggle", () => {
     await confirm("Suspend", "Suspend nightly");
     const answer = await screen.findByRole("status");
     expect(answer).toHaveTextContent("was already suspended; nothing was changed");
+  });
+});
+
+describe("SuspendToggle — how it looks", () => {
+  it("is a neutral button, and so is its confirmation: suspending destroys nothing", async () => {
+    mockApi({ [SUSPEND]: jsonResponse(receipt) });
+    renderWithClient(
+      <SuspendToggle
+        kind="policy"
+        name="nightly"
+        namespace="media"
+        suspended={false}
+        consequence="no schedule will fire it"
+      />,
+    );
+    const user = userEvent.setup();
+    const trigger = await screen.findByRole("button", { name: "Suspend" });
+    expect(trigger).not.toHaveClass("button--danger");
+    await user.click(trigger);
+    expect(await screen.findByRole("button", { name: "Suspend nightly" })).not.toHaveClass(
+      "button--danger",
+    );
   });
 });

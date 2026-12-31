@@ -13,9 +13,38 @@ import type { ElkExtendedEdge, ElkNode, ElkPoint } from "elkjs/lib/elk-api";
 
 import type { TopologyModel } from "./model";
 
-/** Every plate is one size: the layout is about relationships, not about who has the longest name. */
-export const NODE_WIDTH = 232;
-export const NODE_HEIGHT = 64;
+/**
+ * The narrowest and shortest a plate is: the kind, the name and the lamp. The
+ * height is what the plate really draws at — reserve less and the engine
+ * routes a line, and the board places a label, under the plate's last line.
+ */
+export const NODE_WIDTH = 184;
+export const NODE_HEIGHT = 76;
+/** Past this a name wraps onto another line instead of widening the plate. */
+export const NODE_MAX_WIDTH = 320;
+
+/** What a plate spends on everything but its name: padding, border, the glyph and its gap. */
+const PLATE_CHROME = 54;
+/** One character of the name: the mono face at `--text-sm`. */
+const NAME_CHAR = 7.85;
+/** One more line of name. */
+const NAME_LINE = 18;
+
+/**
+ * The room a plate needs for its name.
+ *
+ * A name is never cut short — it is what gets copied into `kubectl`, and
+ * `kopiur-dev/app-data-we…` matches nothing — so the plate is sized to hold
+ * all of it: as wide as the name up to {@link NODE_MAX_WIDTH}, then a line
+ * taller for each line it wraps onto. The layout reserves exactly this, so a
+ * plate that grew does not land on its neighbour.
+ */
+export function plateSize(label: string): { width: number; height: number } {
+  const text = label.length * NAME_CHAR;
+  const width = Math.min(NODE_MAX_WIDTH, Math.max(NODE_WIDTH, Math.ceil(text) + PLATE_CHROME));
+  const lines = Math.max(1, Math.ceil(text / (width - PLATE_CHROME)));
+  return { width, height: NODE_HEIGHT + (lines - 1) * NAME_LINE };
+}
 
 /** Where a laid-out node sits, in canvas pixels. */
 export interface NodeBox {
@@ -46,11 +75,14 @@ export interface LaidOut {
  */
 export function toElkGraph(model: TopologyModel): ElkNode {
   const children: ElkNode[] = model.nodes.map((node) => {
-    const child: ElkNode = { id: node.id, width: NODE_WIDTH, height: NODE_HEIGHT };
+    const child: ElkNode = { id: node.id, ...plateSize(node.node.label) };
+    // Plates differ in width, so each column is ragged on one side: keep the
+    // left edges in line, where the eye starts reading a name.
+    child.layoutOptions = { "elk.alignment": "LEFT" };
     if (node.node.kind === "policy") {
-      child.layoutOptions = { "elk.layered.layering.layerConstraint": "FIRST" };
+      child.layoutOptions["elk.layered.layering.layerConstraint"] = "FIRST";
     } else if (node.node.kind === "backend") {
-      child.layoutOptions = { "elk.layered.layering.layerConstraint": "LAST" };
+      child.layoutOptions["elk.layered.layering.layerConstraint"] = "LAST";
     }
     return child;
   });
@@ -64,14 +96,19 @@ export function toElkGraph(model: TopologyModel): ElkNode {
       "elk.direction": "RIGHT",
       "elk.edgeRouting": "ORTHOGONAL",
       "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
-      "elk.layered.spacing.nodeNodeBetweenLayers": "96",
+      // Room for a cron expression over the run between two columns.
+      "elk.layered.spacing.nodeNodeBetweenLayers": "88",
       "elk.layered.spacing.edgeNodeBetweenLayers": "32",
       "elk.layered.spacing.edgeEdgeBetweenLayers": "16",
-      "elk.spacing.nodeNode": "32",
+      "elk.spacing.nodeNode": "24",
       "elk.spacing.edgeNode": "24",
       "elk.spacing.edgeEdge": "16",
-      "elk.spacing.componentComponent": "48",
-      "elk.padding": "[top=24,left=24,bottom=24,right=24]",
+      "elk.spacing.componentComponent": "32",
+      // Unconnected groups stack rather than run on to the right: the board
+      // is read in a window that is wider than tall only by a little, once
+      // the sidebar has had its share.
+      "elk.aspectRatio": "1.2",
+      "elk.padding": "[top=20,left=20,bottom=20,right=20]",
     },
     children,
     edges,

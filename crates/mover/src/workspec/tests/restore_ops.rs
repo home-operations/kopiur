@@ -31,6 +31,7 @@ fn restore_roundtrip() {
             skip_existing: Some(true),
             delete_extra: true,
             paths: vec![],
+            repository: None,
         }),
         identity: sample_identity(),
         repository: RepositoryConnect::S3 {
@@ -131,6 +132,7 @@ fn restore_resolve_source_roundtrips_and_wire_shape() {
             skip_existing: None,
             delete_extra: false,
             paths: vec![],
+            repository: None,
         }),
         identity: sample_identity(),
         repository: RepositoryConnect::S3 {
@@ -183,6 +185,7 @@ fn restore_op_maps_options_and_defaults_absent() {
         skip_existing: None,
         delete_extra: true,
         paths: vec![],
+        repository: None,
     };
     let opts = op.restore_options();
     assert_eq!(opts.ignore_permission_errors, Some(false));

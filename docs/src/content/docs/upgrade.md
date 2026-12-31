@@ -6,6 +6,16 @@ sidebar:
 
 This page covers upgrading the operator across releases. Most upgrades are a routine `helm upgrade`, or a Flux or Argo reconcile: bump the chart version, roll the Deployments, done. The one exception so far is **0.5.x → 0.6.0**, which moves the CustomResourceDefinitions (CRDs) between two Helm mechanisms and needs one deliberate step to avoid data loss. Read that section before you cross it.
 
+## After 0.11.7: doctor no longer calls deliberately waiting work stuck, and words its findings differently (only if you script on doctor)
+
+`kubectl kopiur doctor` could exit `1` on work that was waiting on purpose. Now a populator `Restore` that no PVC has claimed yet, and work held by a repository you suspended, are not reported for their age. Work that is really blocked is still reported. See [Blocked is not the same as old](/cli/operations/#blocked-is-not-the-same-as-old).
+
+A finding is now a count and the first few objects instead of one long line. If you parse that text, read `objects` from `-o json` instead, or use `-o wide` to list every object with its fix.
+
+## After 0.11.7: a restore records when it ran and which repository it read (no action needed)
+
+`status.timing` and `status.resolved.repository` on a `Restore` were never filled in. They are now, for failed runs too. A restore that finished before the upgrade keeps its gaps, and the console says "start not recorded" for it. `kopiur_restore_duration_seconds` is published only for a restore that completed, and now includes the time spent connecting to the repository.
+
 ## After 0.11.6: a repository runs at most 4 verifications at once (read if many policies verify one repository)
 
 Each repository now caps how many verification Jobs, quick and deep together, run against it at once across all its policies: [`spec.concurrency.maxConcurrentVerifyJobs`](/repositories/#concurrency--cap-the-mover-jobs-one-repository-runs-at-once), **default `4`**. Before, there was no limit. A repository with more than 4 verifications due at the same time now **queues** the extras instead of starting them all: they wait with `VerificationQueued=True` on the policy and run, oldest due first, as slots free. Every verify lists the whole repository, so this bounds the load that stalled 61 concurrent verifies on one NFS repository (issue #892).

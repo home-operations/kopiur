@@ -134,8 +134,8 @@ describe("humanCount", () => {
 });
 
 describe("EMPTY_CELL", () => {
-  it("is the CLI's single placeholder", () => {
-    expect(EMPTY_CELL).toBe("-");
+  it("is the one placeholder, the dash the stat strip uses", () => {
+    expect(EMPTY_CELL).toBe("—");
   });
 });
 

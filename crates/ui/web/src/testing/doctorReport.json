@@ -12,6 +12,7 @@
     ],
     "note": "Secret media/nas-pw was not checked",
     "objects": [],
+    "otherObjects": [],
     "outcome": "NotPermitted",
     "scope": "mixed",
     "title": "credential secrets present"
@@ -19,7 +20,16 @@
   "credentialsUnreadable": {
     "check": "credentials-present",
     "denied": [],
-    "objects": [],
+    "objects": [
+      {
+        "failing": false,
+        "kind": "repository",
+        "message": "could not read secret media/nas-pw: 500 InternalError: etcd timeout",
+        "name": "nas",
+        "namespace": "media"
+      }
+    ],
+    "otherObjects": [],
     "outcome": "Warn",
     "scope": "mixed",
     "title": "credential secrets present",
@@ -31,6 +41,7 @@
         "check": "crds-installed",
         "denied": [],
         "objects": [],
+        "otherObjects": [],
         "outcome": "Pass",
         "scope": "installation",
         "title": "CRDs installed"
@@ -39,6 +50,7 @@
         "check": "controller-running",
         "denied": [],
         "objects": [],
+        "otherObjects": [],
         "outcome": "Pass",
         "scope": "installation",
         "title": "controller running"
@@ -47,6 +59,7 @@
         "check": "webhook-running",
         "denied": [],
         "objects": [],
+        "otherObjects": [],
         "outcome": "Pass",
         "scope": "installation",
         "title": "webhook running"
@@ -63,6 +76,7 @@
           }
         ],
         "objects": [],
+        "otherObjects": [],
         "outcome": "NotPermitted",
         "scope": "installation",
         "title": "webhook admission (live dry-run probe)"
@@ -71,6 +85,7 @@
         "check": "repositories-ready",
         "denied": [],
         "objects": [],
+        "otherObjects": [],
         "outcome": "Pass",
         "scope": "mixed",
         "title": "repositories ready"
@@ -86,8 +101,9 @@
             "verb": "get"
           }
         ],
-        "note": "Secret media/nas-pw is not readable by you; the controller connected with it (Repository/nas Ready since 2026-11-08T15:00:00+00:00)",
+        "note": "Secret media/nas-pw is not readable by you; the controller connected with it (Repository/media/nas Ready since 2026-11-08T15:00:00+00:00)",
         "objects": [],
+        "otherObjects": [],
         "outcome": "Pass",
         "scope": "mixed",
         "title": "credential secrets present"
@@ -96,6 +112,7 @@
         "check": "snapshot-replications",
         "denied": [],
         "objects": [],
+        "otherObjects": [],
         "outcome": "Pass",
         "scope": "mixed",
         "title": "snapshot replications healthy"
@@ -122,10 +139,11 @@
             "namespace": "media"
           }
         ],
+        "otherObjects": [],
         "outcome": "Fail",
         "scope": "namespace",
         "title": "no blocked or stuck work",
-        "what": "snapshot media/nightly-1: blocked on MoverPermitted=False (PrivilegedMoverNotPermitted): the mover needs elevated privileges; run: kubectl annotate namespace media kopiur.home-operations.com/privileged-movers=true",
+        "what": "1 blocked or stuck: snapshot media/nightly-1: blocked on MoverPermitted=False (PrivilegedMoverNotPermitted): the mover needs elevated privileges; run: kubectl annotate namespace media kopiur.home-operations.com/privileged-movers=true",
         "why": "this block never self-heals; the object waits until someone acts"
       },
       {
@@ -139,6 +157,7 @@
           }
         ],
         "objects": [],
+        "otherObjects": [],
         "outcome": "NotPermitted",
         "scope": "namespace",
         "title": "no recent failed snapshots/restores"
@@ -154,6 +173,7 @@
           }
         ],
         "objects": [],
+        "otherObjects": [],
         "outcome": "NotPermitted",
         "scope": "namespace",
         "title": "latest runs succeeded"
@@ -162,6 +182,7 @@
         "check": "recent-warnings",
         "denied": [],
         "objects": [],
+        "otherObjects": [],
         "outcome": "Pass",
         "scope": "namespace",
         "title": "recent warning events"

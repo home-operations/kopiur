@@ -169,3 +169,95 @@ fn first_gate_ranks_by_severity_then_registration() {
     assert_eq!(pick(warns), (2, WAITING_FOR_SEED_SOURCE_REASON.to_string()));
     assert_eq!(pick(vec![unreg_warn]), (3, "FutureSeedState".to_string()));
 }
+
+// --- capped summaries, every object still a finding -------------------------
+
+/// An unbounded join made one sentence out of a whole fleet. Each check says
+/// how many, names the first few, and carries the rest in `objects`.
+#[test]
+fn many_stuck_objects_are_counted_capped_and_all_findings() {
+    let snapshots: Vec<Snapshot> = (0..12)
+        .map(|i| {
+            let mut s = snap_at("Pending", 1, vec![mover_blocked_condition()]);
+            s.metadata.name = Some(format!("nightly-{i:02}"));
+            s
+        })
+        .collect();
+    let (outcome, objects) = stuck(
+        &work(snapshots, vec![]),
+        std::time::Duration::from_secs(3600),
+        now(),
+    );
+    let (what, ..) = fail_parts(&outcome);
+    assert!(what.starts_with("12 blocked or stuck: "), "{what}");
+    assert!(what.contains("snapshot media/nightly-04"), "{what}");
+    assert!(!what.contains("nightly-05"), "{what}");
+    assert!(what.ends_with("(+7 more)"), "{what}");
+    assert_eq!(objects.len(), 12);
+    assert!(objects.iter().any(|o| o.name == "nightly-11"));
+}
+
+#[test]
+fn many_unready_repositories_are_counted_capped_and_all_findings() {
+    let repos: Vec<RepoSummary> = (0..12)
+        .map(|i| named_repo(&format!("nas-{i:02}"), "media", "Failed", "bucket gone"))
+        .collect();
+    let (outcome, objects) = repos_ready(&repos);
+    let (what, ..) = fail_parts(&outcome);
+    assert!(
+        what.starts_with("12 repositories not Ready or blocked: "),
+        "{what}"
+    );
+    assert!(what.contains("nas-04"), "{what}");
+    assert!(!what.contains("nas-05"), "{what}");
+    assert!(what.ends_with("(+7 more)"), "{what}");
+    assert_eq!(objects.len(), 12);
+}
+
+#[test]
+fn credential_problems_are_findings_on_the_repositories_that_need_the_secret() {
+    let row = |i: usize, probe: SecretProbe| CredentialRow {
+        repository: FindingTarget {
+            kind: FindingKind::Repository,
+            namespace: Some("media".into()),
+            name: format!("nas-{i:02}"),
+        },
+        namespace: Some("media".into()),
+        name: format!("pw-{i:02}"),
+        probe,
+        evidence: ConnectEvidence::None,
+    };
+    let mut rows: Vec<CredentialRow> = (0..12).map(|i| row(i, SecretProbe::Missing)).collect();
+    rows.push(row(12, SecretProbe::Unreadable("500 InternalError".into())));
+    let result = credentials_outcome(&rows);
+    let (what, ..) = fail_parts(&result.outcome);
+    assert!(
+        what.starts_with("12 missing credential Secret(s): Repository/media/nas-00: "),
+        "{what}"
+    );
+    assert!(what.ends_with("(+7 more)"), "{what}");
+    assert_eq!(result.objects.len(), 13);
+    let last = result.objects.iter().find(|o| o.name == "nas-11").unwrap();
+    assert_eq!(last.kind, FindingKind::Repository);
+    assert_eq!(last.severity, FindingSeverity::Fail);
+    assert_eq!(last.message, "secret media/pw-11 not found");
+    assert!(last.fix.is_some());
+    let unreadable = result.objects.iter().find(|o| o.name == "nas-12").unwrap();
+    assert_eq!(unreadable.severity, FindingSeverity::Warn);
+    assert_eq!(
+        unreadable.message,
+        "could not read secret media/pw-12: 500 InternalError"
+    );
+
+    // Unreadable alone: a capped warning, one finding each.
+    let rows: Vec<CredentialRow> = (0..12)
+        .map(|i| row(i, SecretProbe::Unreadable("500 InternalError".into())))
+        .collect();
+    let result = credentials_outcome(&rows);
+    let Outcome::Warn(msg) = &result.outcome else {
+        panic!("{result:?}");
+    };
+    assert!(msg.starts_with("could not verify 12 secret(s): "), "{msg}");
+    assert!(msg.ends_with("(+7 more)"), "{msg}");
+    assert_eq!(result.objects.len(), 12);
+}

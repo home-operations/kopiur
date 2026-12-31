@@ -62,15 +62,15 @@ describe("Overview", () => {
       "/repositories?health=failed&namespace=media",
     );
 
-    // Below the verdict, two cards side by side with a handle between them:
-    // what needs you first, then what has run.
-    const split = screen.getByRole("group", { name: "Needs attention and recent activity" });
-    const [first, second] = within(split).getAllByRole("region");
-    expect(first).toHaveAccessibleName("Needs attention");
-    expect(second).toHaveAccessibleName("Recent activity");
-    expect(
-      within(split).getByRole("separator", { name: "Resize the two columns" }),
-    ).toBeInTheDocument();
+    // Below the verdict, read top to bottom: what needs you first, then
+    // what has run.
+    const regions = within(screen.getByRole("main")).getAllByRole("region");
+    expect(regions.map((region) => region.getAttribute("aria-label"))).toEqual([
+      "Needs attention",
+      "Recent activity",
+    ]);
+    // One column, top to bottom: nothing to resize between them.
+    expect(within(screen.getByRole("main")).queryByRole("separator")).toBeNull();
 
     // What needs you: one row per object, worst first, whichever read
     // noticed it — the blocked snapshot is stalled AND named by the doctor,

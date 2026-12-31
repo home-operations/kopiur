@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 
 import { isNotPermitted, problemBanner, problemKind } from "../api/problem";
 import type { Problem } from "../api/types";
+import { Message } from "./Message";
 
 /**
  * A problem, rendered as what / why / fix with the fix set apart.
@@ -69,11 +70,17 @@ export function ProblemBody({
   const kind = problemKind(problem);
   return (
     <div className="problem__body">
-      <div className="problem__what">{problem.what}</div>
-      <div className="problem__why">{problem.why}</div>
+      <div className="problem__what">
+        <Message text={problem.what} />
+      </div>
+      <div className="problem__why">
+        <Message text={problem.why} />
+      </div>
       <div className="fix-plate">
         <span className="fix-plate__label">Fix</span>
-        <span>{problem.fix}</span>
+        <span>
+          <Message text={problem.fix} />
+        </span>
       </div>
       <div className="problem__meta">
         {source !== undefined ? <span className="problem__source">{source} · </span> : null}

@@ -1,5 +1,7 @@
-/* ---- caps labels: the small uppercase label every kind of key shares ------
-   One declaration of the trio; each label keeps its own weight and colour. */
+/* ---- labels: small, muted, sentence case ----------------------------------
+   The key beside or above a value. One size for all of them; never capitals,
+   never letter-spaced (styles.rules.test.ts, "no capitals"). Each label keeps
+   its own weight and colour. */
 
 .label-strip__kind,
 .stats dt,
@@ -12,11 +14,9 @@
 .facts__row dt,
 .action__choice > legend {
   font-size: var(--text-xs);
-  letter-spacing: var(--tracking-caps);
-  text-transform: uppercase;
 }
 
-/* ---- label strip: KIND (silkscreen caps) + name (mono) ------------------ */
+/* ---- label strip: a word, then the name it labels (mono) ------------------ */
 
 .label-strip {
   display: inline-flex;
@@ -26,7 +26,6 @@
 }
 
 .label-strip__kind {
-  font-weight: var(--weight-medium);
   color: var(--fg-muted);
   white-space: nowrap;
 }
@@ -40,23 +39,24 @@
   white-space: nowrap;
 }
 
-/* ---- status pill: a tinted pill, an icon and a word ----------------------
-   The one way a state is drawn (HealthBadge / LampBadge). Round, where a kind
-   chip is square. Never colour alone: rule 1 of the kopiur-ui-design skill,
-   pinned by styles.health.test.ts. */
+/* ---- status: an icon and a word, always together --------------------------
+   The one way a state is drawn (HealthBadge / LampBadge). Healthy, pending,
+   unknown and suspended are quiet: icon and word in the muted ink, no field.
+   Only failed and degraded get a tinted badge, so a page of healthy rows is
+   calm and the one problem on it is the one coloured thing. Never colour
+   alone: rule 1 of the kopiur-ui-design skill, pinned by
+   styles.health.test.ts. */
 
 .health {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 9px 2px 6px;
-  border-radius: var(--radius-pill);
+  gap: 5px;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
   font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
   line-height: 1.4;
   white-space: nowrap;
-  color: var(--health-unknown-fg);
-  background: var(--health-unknown-bg);
+  color: var(--fg-muted);
 }
 
 .health svg {
@@ -65,96 +65,102 @@
   height: 13px;
 }
 
-.health[data-health="healthy"] {
-  color: var(--health-healthy-fg);
-  background: var(--health-healthy-bg);
-}
-
 .health[data-health="degraded"] {
   color: var(--health-degraded-fg);
   background: var(--health-degraded-bg);
+  font-weight: var(--weight-medium);
 }
 
 .health[data-health="failed"] {
   color: var(--health-failed-fg);
   background: var(--health-failed-bg);
+  font-weight: var(--weight-medium);
 }
 
-.health[data-health="pending"] {
-  color: var(--health-pending-fg);
-  background: var(--health-pending-bg);
-}
-
-.health[data-health="suspended"] {
-  color: var(--health-suspended-fg);
-  background: var(--health-suspended-bg);
-}
-
-/* ---- buttons: solid primary, soft everything else -------------------------- */
+/* ---- buttons: bordered neutral; one primary per view ----------------------- */
 
 .button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  min-height: 34px;
-  padding: 0 14px;
-  border: 1px solid transparent;
+  gap: 6px;
+  min-height: var(--control-h);
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius-md);
-  background: var(--accent-soft);
-  color: var(--accent-ink);
+  background: var(--bg-surface);
+  color: var(--fg);
   font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
   /* A label can name its object — one unbreakable token — so a button that
      cannot fit wraps rather than pushing the page sideways. */
   line-height: var(--leading-dense);
   max-width: 100%;
   overflow-wrap: anywhere;
-  transition: background-color var(--dur-fast) var(--ease-out);
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
 }
 
 .button svg {
   flex: none;
   width: 14px;
   height: 14px;
+  color: var(--fg-muted);
 }
 
 .button:hover:not([disabled]):not([aria-disabled="true"]) {
-  background: color-mix(in srgb, var(--accent-soft) 70%, var(--accent));
+  background: var(--bg-inset);
+  border-color: var(--fg-muted);
 }
 
 .button--primary {
+  border-color: var(--accent);
   background: var(--accent);
   color: var(--fg-on-accent);
 }
 
+.button--primary svg {
+  color: inherit;
+}
+
 .button--primary:hover:not([disabled]):not([aria-disabled="true"]) {
-  background: color-mix(in srgb, var(--accent) 88%, var(--fg));
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 86%, var(--fg));
 }
 
 .button--quiet {
+  border-color: transparent;
   background: transparent;
+  color: var(--fg-muted);
 }
 
 .button--quiet:hover:not([disabled]):not([aria-disabled="true"]) {
+  border-color: transparent;
   background: var(--bg-hover);
+  color: var(--fg);
 }
 
-.button--danger {
-  color: var(--health-failed-fg);
-  background: var(--health-failed-bg);
+/* A destructive action's trigger is a neutral button like any other; what it
+   destroys is said in the confirmation it opens, and only the button that
+   commits it there is red. */
+.action__actions .button--danger {
+  border-color: var(--health-failed-fg);
+  background: var(--health-failed-fg);
+  color: var(--fg-on-accent);
 }
 
-.button--danger:hover:not([disabled]):not([aria-disabled="true"]) {
-  background: color-mix(in srgb, var(--health-failed-bg) 80%, var(--health-failed-fg));
+.action__actions .button--danger:hover:not([disabled]):not([aria-disabled="true"]) {
+  border-color: var(--health-failed-fg);
+  background: color-mix(in srgb, var(--health-failed-fg) 86%, var(--fg));
 }
 
-/* Refused or blocked: still focusable (aria-disabled), drawn as an outline,
-   and the reason sits beside it in words — never behind a hover. */
+/* Refused or blocked: still focusable (aria-disabled), drawn as a dashed
+   outline, and the reason sits beside it in words — never behind a hover. */
 .button[disabled],
 .button[aria-disabled="true"],
-.button--primary[aria-disabled="true"],
-.button--danger[aria-disabled="true"] {
+.action__actions .button--danger[aria-disabled="true"] {
   color: var(--fg-muted);
   border: 1px dashed var(--line-strong);
   background: transparent;
@@ -176,37 +182,32 @@
   height: 12px;
 }
 
-/* ---- stat strip: named values, label above value --------------------------- */
+/* ---- stat strip: a few named values, label above value ---------------------
+   No box and no dividers: the labels line up on one row and the values on the
+   next, which is all the structure four facts need. */
 
 .stats {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-5);
   margin: 0;
-  overflow: hidden;
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-1);
 }
 
 .stats__item {
   display: grid;
   align-content: start;
-  gap: 5px;
-  padding: 12px 16px;
-  border-right: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
+  gap: 2px;
+  min-width: 0;
 }
 
 .stats dt {
   color: var(--fg-muted);
-  font-weight: var(--weight-semibold);
 }
 
 .stats dd {
   margin: 0;
-  font-size: var(--text-lg);
-  font-weight: var(--weight-semibold);
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -214,29 +215,12 @@
 .stats__abs {
   display: block;
   color: var(--fg-muted);
-  font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-weight: var(--weight-regular);
 }
 
 .stats--card {
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-2);
-  padding-top: 10px;
-  border: 0;
-  border-top: 1px solid var(--line);
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-.stats--card .stats__item {
-  padding: 0;
-  border: 0;
-}
-
-.stats--card dd {
-  font-size: var(--text-md);
 }
 
 /* The three absences: loud (a real problem), unreported, not applicable. */
@@ -250,58 +234,59 @@
   align-items: center;
   gap: 4px;
   color: var(--health-failed-fg);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
 }
 
-/* ---- object reference: a mini card naming another object ------------------- */
+/* ---- object reference: one object naming another, as a plain link ----------
+   The target's glyph, then its name in mono; its kind's word shows where
+   kinds are mixed, and its own state follows when it is known. */
 
 .ref {
-  display: inline-grid;
-  grid-template-columns: auto auto auto;
-  align-items: center;
-  gap: var(--space-2);
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 5px;
   max-width: 100%;
-  padding: 6px 10px 6px 6px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--bg-surface);
-  color: inherit;
+  color: var(--fg);
   text-decoration: none;
-  vertical-align: middle;
+  vertical-align: top;
 }
 
-a.ref:hover {
-  background: var(--bg-hover);
+/* The glyph and the kind's word sit on the name's first line. */
+.ref > .kind-glyph {
+  height: calc(var(--text-sm) * var(--leading-dense));
 }
 
-.ref__id {
-  display: grid;
-  min-width: 0;
-  line-height: 1.2;
+.ref > .kind-name {
+  line-height: calc(var(--text-sm) * var(--leading-dense));
 }
 
 .ref__name {
+  min-width: 0;
   font-family: var(--font-mono);
   font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
   overflow-wrap: anywhere;
+}
+
+a.ref:hover .ref__name {
+  text-decoration: underline;
 }
 
 .ref__ns {
   color: var(--fg-muted);
-  font-weight: var(--weight-regular);
 }
 
 .ref .health {
-  font-size: var(--text-xs);
+  padding-block: 0;
 }
 
-/* ---- object identity: kind word, name, namespace, stacked ------------------- */
+/* ---- object identity: kind, name and namespace on one line ----------------- */
 
 .object-id {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
   min-width: 0;
-  line-height: 1.25;
 }
 
 .object-name {
@@ -321,35 +306,4 @@ a.object-name:hover {
   color: var(--fg-muted);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-}
-
-/* ---- status bar: health buckets as segments, beside their words ---------- */
-
-.status-bar {
-  display: flex;
-  gap: 3px;
-  height: 6px;
-}
-
-.status-bar > span {
-  border-radius: 3px;
-  background: var(--health-unknown-fg);
-}
-
-.status-bar > span[data-health="failed"],
-.status-bar > span[data-browse="failed"] {
-  background: var(--health-failed-fg);
-}
-
-.status-bar > span[data-health="degraded"] {
-  background: var(--health-degraded-fg);
-}
-
-.status-bar > span[data-health="pending"] {
-  background: var(--health-pending-fg);
-}
-
-.status-bar > span[data-health="healthy"],
-.status-bar > span[data-browse="active"] {
-  background: var(--health-healthy-fg);
 }

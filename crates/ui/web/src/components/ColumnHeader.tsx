@@ -10,6 +10,7 @@ import {
   type TableSort,
   clampWidth,
   nextSort,
+  sortDirectionWords,
 } from "./tableColumns";
 import { useDragHandle } from "./useDragHandle";
 
@@ -31,6 +32,7 @@ import { useDragHandle } from "./useDragHandle";
  * drag never sorts.
  */
 export function ColumnHeader({
+  id,
   table,
   spec,
   width,
@@ -38,6 +40,8 @@ export function ColumnHeader({
   sort,
   onSort,
 }: {
+  /** The header cell's id, for a cell that names it in `headers`. */
+  id?: string | undefined;
   table: string;
   spec: ColumnSpec;
   /** What the table draws it at. */
@@ -110,6 +114,7 @@ export function ColumnHeader({
   return (
     <th
       ref={header}
+      id={id}
       scope="col"
       className={spec.numeric === true ? "num" : undefined}
       aria-sort={
@@ -162,21 +167,7 @@ function SortIcon({ sort }: { sort: TableSort | null }) {
 /** What the next click does, in the column's own terms. */
 function sortHint(kind: SortKind, next: TableSort | null): string {
   if (next === null) return "Clear the sort";
-  return `Sort ${directionWords(kind, next.descending)}`;
+  return `Sort ${sortDirectionWords(kind, next.descending)}`;
 }
 
 /** Which way a column runs, read the way its values are. */
-function directionWords(kind: SortKind, descending: boolean): string {
-  switch (kind) {
-    case "text":
-      return descending ? "Z to A" : "A to Z";
-    case "number":
-      return descending ? "largest first" : "smallest first";
-    case "time":
-      return descending ? "newest first" : "oldest first";
-    case "state":
-      return descending ? "healthiest first" : "worst first";
-    default:
-      return kind satisfies never;
-  }
-}

@@ -2,7 +2,12 @@ import { ChevronsUpDown } from "lucide-react";
 import { useState } from "react";
 
 import { Popover } from "./Popover";
-import { type PickerOption, PickerOptions } from "./PickerOptions";
+import {
+  type PickerOption,
+  PickerOptions,
+  type PickerStatus,
+  type TypedAnswer,
+} from "./PickerOptions";
 
 interface CommonProps {
   id: string;
@@ -22,10 +27,16 @@ interface CommonProps {
   onSearch?: ((text: string) => void) | undefined;
   /** With `search`: what is typed may be taken when nothing listed matches. */
   freeform?: boolean | undefined;
+  /** With `freeform`: decides what typed text chooses (`PickerOptions.resolveTyped`). */
+  resolveTyped?:
+    | ((typed: string, options: readonly PickerOption[]) => TypedAnswer | undefined)
+    | undefined;
   /** What the button says for a value no loaded option labels (options not fetched yet). */
   labelFor?: ((value: string) => string) | undefined;
   /** Told when the list is first opened, so a field can fetch its options lazily. */
   onOpen?: (() => void) | undefined;
+  /** For options read from the server: still loading, or could not be read. */
+  status?: PickerStatus | undefined;
   /** A line under the field, read as its description. */
   hint?: string | undefined;
   /** For the popover: `fixed` inside a box that clips. */
@@ -69,8 +80,10 @@ export function PickerField(props: PickerFieldProps) {
     search,
     onSearch,
     freeform = false,
+    resolveTyped,
     labelFor,
     onOpen,
+    status,
     hint,
     strategy,
   } = props;
@@ -133,6 +146,8 @@ export function PickerField(props: PickerFieldProps) {
             multiple={props.multiple}
             search={search !== undefined ? { noun: search, onChange: onSearch } : undefined}
             freeform={freeform}
+            resolveTyped={resolveTyped}
+            status={status}
             onClear={
               emptyLabel === undefined
                 ? undefined

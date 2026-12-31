@@ -3,7 +3,7 @@
 //! [`MoverPhase`], and the pure kopia-create-result → CRD stats/timing mapping.
 
 use chrono::{DateTime, Utc};
-use kopiur_api::common::ResolvedIdentity;
+use kopiur_api::common::{RepositoryRef, ResolvedIdentity};
 use kopiur_api::restore::{ResolutionOutcome, ResolvedRestore, RestorePhase};
 use kopiur_api::snapshot::SnapshotInfo;
 use kopiur_api::{PhaseLabel, SnapshotStats, SnapshotTiming};
@@ -142,7 +142,7 @@ pub struct StatusUpdate {
     /// (`{ kopiaSnapshotID, identity }`) so the API server doesn't prune it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<SnapshotInfo>,
-    /// Timing, on success (CRD `status.timing`).
+    /// Timing, on success (CRD `status.timing`, of a `Snapshot` or a `Restore`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<SnapshotTiming>,
     /// Stats, on success (CRD `status.stats`).
@@ -352,6 +352,30 @@ impl StatusUpdate {
         }
     }
 
+    /// This terminal restore update, with when the run took place
+    /// (`Restore.status.timing`), completed or failed.
+    pub fn with_restore_timing(mut self, started_at: DateTime<Utc>) -> Self {
+        self.timing = Some(SnapshotTiming {
+            start_time: Some(started_at.to_rfc3339()),
+            end_time: Some(self.observed_at.to_rfc3339()),
+            // `Restore.status.timing` has no duration field.
+            duration_seconds: None,
+        });
+        self
+    }
+
+    /// This completed restore, with the repository it read
+    /// (`status.resolved.repository`), whoever resolved the snapshot. The
+    /// controller pins one too, but before the launch, and the source can have
+    /// moved to another repository since. `None` (a controller older than the
+    /// field) leaves the pin as it is.
+    pub fn with_restored_repository(mut self, repository: Option<&RepositoryRef>) -> Self {
+        if let Some(repository) = repository {
+            self.resolved.get_or_insert_default().repository = Some(repository.clone());
+        }
+        self
+    }
+
     /// A terminal-failure update from a kopia error. `logTail` mirrors the
     /// failure's message + stderr tail so `kubectl get -o yaml` shows the
     /// actionable text without digging into the (possibly reaped) Job pod.
@@ -405,11 +429,8 @@ impl StatusUpdate {
     /// controller derives every claim's phase from the observed handshake and
     /// aggregates them into the Restore's own phase, so a mover-asserted claim
     /// phase could only fight it (the same reasoning that keeps `phase` off the
-    /// progress heartbeat).
+    /// progress heartbeat). `timing` is dropped too: a claim record has none.
     pub fn as_patch_body_for(&self, claim_key: Option<&str>) -> serde_json::Value {
-        let Some(key) = claim_key else {
-            return serde_json::json!({ "status": self });
-        };
         // `expect`, not a silent empty-object fallback: degrading here would post a
         // patch that says nothing about a finished claim, leaving the controller to
         // re-drive it forever with no error anywhere. `StatusUpdate` is `Option`s
@@ -417,9 +438,23 @@ impl StatusUpdate {
         // `Serialize` — so `to_value` is infallible and always yields an object.
         let mut body = serde_json::to_value(self)
             .expect("StatusUpdate serializes: plain Options, no custom Serialize");
+        // A merge patch keeps what it does not mention, so a cluster-scoped
+        // repository must clear the namespace of the pin it replaces.
+        if let Some(repository) = body
+            .pointer_mut("/resolved/repository")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            repository
+                .entry("namespace")
+                .or_insert(serde_json::Value::Null);
+        }
+        let Some(key) = claim_key else {
+            return serde_json::json!({ "status": body });
+        };
         match body.as_object_mut() {
             Some(obj) => {
                 obj.remove("phase");
+                obj.remove("timing");
             }
             None => unreachable!("a struct serializes to a JSON object, got {body}"),
         }

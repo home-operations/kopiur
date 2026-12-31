@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  GATE_COLUMNS,
   MAINTENANCE_COLUMNS_WITH_ACTION,
   POLICY_COLUMNS,
+  REPLICATION_COLUMNS,
+  REPOSITORY_COLUMNS,
+  RESTORE_COLUMNS,
   SCHEDULE_COLUMNS_WITH_ACTION,
+  SNAPSHOT_COLUMNS,
 } from "./listColumns";
-import { fitWidths, tableMinWidth } from "./tableColumns";
+import { type ColumnSpec, fitWidths, tableMinWidth } from "./tableColumns";
 
 /**
  * A ledger card at a 1440px viewport: the 240px sidebar and the page's
@@ -36,17 +41,42 @@ describe("list column floors", () => {
     }
   });
 
-  it("the maintenance ledger is the documented scroller: its two run tracks overflow a desktop card", () => {
-    // Two tracks of last-run and failure columns, each header unwrapped, add up
-    // to more than a desktop card; the skill's rule is that such a ledger
-    // scrolls inside its card rather than starving a column. Pinned so a floor
-    // change is a conscious one: if this starts fitting, drop the note in
-    // listColumns.ts and the primitives reference.
-    const visible = MAINTENANCE_COLUMNS_WITH_ACTION.filter((c) => c.defaultHidden !== true);
-    const widths = fitWidths(visible, {}, DESKTOP_CARD);
-    expect(tableMinWidth(visible, widths)).toBeGreaterThan(DESKTOP_CARD);
-    // The identity column is first and locked, so a scrolled table always
-    // keeps the row's name in view first.
-    expect(visible[0]).toMatchObject({ id: "maintenance", locked: true });
+  it("every list ledger's default columns fit a desktop card unscrolled", () => {
+    // Maintenance used to be the documented scroller: its two failure-count
+    // columns are now off by default (the count rides in the last-run cell
+    // when there is one), so its Run button is no longer off the card's edge.
+    for (const [name, columns] of Object.entries({
+      repositories: REPOSITORY_COLUMNS,
+      policies: POLICY_COLUMNS,
+      schedules: SCHEDULE_COLUMNS_WITH_ACTION,
+      restores: RESTORE_COLUMNS,
+      maintenance: MAINTENANCE_COLUMNS_WITH_ACTION,
+      replications: REPLICATION_COLUMNS,
+      snapshots: SNAPSHOT_COLUMNS,
+    })) {
+      const visible = columns.filter((c: ColumnSpec) => c.defaultHidden !== true);
+      const widths = fitWidths(visible, {}, DESKTOP_CARD);
+      expect(tableMinWidth(visible, widths), name).toBeLessThanOrEqual(DESKTOP_CARD);
+      // The identity column is first and locked: the row's name leads.
+      expect(visible[0], name).toMatchObject({ locked: true });
+    }
+  });
+
+  it("every list ledger marks exactly one column as the state kept beside the name on a phone", () => {
+    for (const [name, columns] of Object.entries({
+      repositories: REPOSITORY_COLUMNS,
+      policies: POLICY_COLUMNS,
+      schedules: SCHEDULE_COLUMNS_WITH_ACTION,
+      restores: RESTORE_COLUMNS,
+      maintenance: MAINTENANCE_COLUMNS_WITH_ACTION,
+      replications: REPLICATION_COLUMNS,
+      snapshots: SNAPSHOT_COLUMNS,
+      gates: GATE_COLUMNS,
+    })) {
+      expect(
+        columns.filter((c: ColumnSpec) => c.primary === true),
+        name,
+      ).toHaveLength(1);
+    }
   });
 });

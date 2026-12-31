@@ -14,15 +14,16 @@ import {
 import type { ObjectKind } from "../api/types";
 
 /**
- * One kind's identity: the token slug its colour is keyed on, the CRD kind as
- * written, the plural a navigation label uses, and its glyph.
+ * One kind's identity: its slug (the `data-kind` hook and the `?inspect=`
+ * segment), the CRD kind as written, the plural a navigation label uses, and
+ * its glyph. A kind has no colour.
  *
  * The `kopiur-ui-design` skill (`references/kinds.md`) is the source; a kind
  * the server adds to `ObjectKind` fails to compile here until it is given one.
  */
 export interface KindMeta {
   kind: ObjectKind;
-  /** `--kind-<slug>` and `[data-kind="<slug>"]` in styles.css. */
+  /** `data-kind="<slug>"` on rows and links: a hook for tests, never for CSS. */
   slug: string;
   /** The CRD kind, exactly — the word an operator types into `kubectl get`. */
   label: string;

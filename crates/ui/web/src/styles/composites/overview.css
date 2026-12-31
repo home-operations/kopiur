@@ -1,140 +1,153 @@
-/* ---- overview: what needs you --------------------------------------------- */
+/* ---- overview: the verdict, what needs you, what ran ------------------------
+   One surface. Both lists are rows divided by hairlines and share one shape:
+   the kind (glyph and word), the object, its state, when. The columns are
+   the list's (`subgrid`), so every row's state and time line up. The whole
+   row opens the object: its name's link is stretched over it (`.row-link`,
+   as in the tables) and the keyboard ring is drawn on the row. */
 
-/* One list, one row shape: the object (chip, kind, name, namespace) and the
-   pill on the first line, the problem and its fix plate under the name. A
-   doctor check about no object takes the same row with an icon tile. */
-/* Nothing is held back and nothing scrolls on its own: the list runs the
-   length of the page. */
-.attention {
+.attention,
+.activity {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-2);
-  margin: 0;
+  column-gap: var(--space-4);
+  margin: 0 calc(-1 * var(--space-3));
   padding: 0;
+  border-top: 1px solid var(--line);
   list-style: none;
-}
-
-.attention-row {
-  display: grid;
-  min-width: 0;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas:
-    "chip id state"
-    ". body body";
-  align-items: center;
-  gap: var(--space-2) 10px;
-  padding: 12px 16px;
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-1);
   font-size: var(--text-sm);
 }
 
-/* The whole row opens the object: its name's link is stretched over it
-   (`.row-link`, as in the tables), and the keyboard ring is drawn on the row
-   rather than on the name alone. */
+/* kind · object (and the problem under it) · state · when */
+.attention {
+  grid-template-columns: max-content minmax(0, 1fr) max-content max-content;
+}
+
+/* kind · object · what ran · state · when */
+.activity {
+  grid-template-columns:
+    max-content minmax(0, max-content) minmax(0, 1fr)
+    max-content max-content;
+}
+
+.attention-row,
+.activity-row {
+  position: relative;
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  padding: 6px var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.attention-row {
+  row-gap: var(--space-1);
+  padding-block: 10px;
+}
+
 .attention-row:has(.row-link) {
   position: relative;
   cursor: pointer;
-  transition: background-color 120ms ease;
+  transition: background-color var(--dur-fast) var(--ease-out);
 }
 
-.attention-row:has(.row-link):hover {
+.activity-row {
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.attention-row:has(.row-link):hover,
+.activity-row:hover {
   background: var(--bg-hover);
 }
 
 /* A titled time sits above the cover too, so hovering it shows its instant. */
-.attention-row:has(.row-link) :is(a, button, time[title]):not(.row-link) {
+.attention-row:has(.row-link) :is(a, button, time[title]):not(.row-link),
+.activity-row :is(a, button, time[title]):not(.row-link) {
   position: relative;
   z-index: 1;
 }
 
-.attention-row .row-link:focus-visible {
+.attention-row .row-link:focus-visible,
+.activity-row .row-link:focus-visible {
   box-shadow: none;
 }
 
 .attention-row:has(.row-link:focus-visible) {
   box-shadow: var(--focus-ring);
+  border-radius: var(--radius-sm);
 }
 
-.attention-row.has-stripe {
-  border-left: var(--stripe) solid var(--kc);
+.activity-row:has(.row-link:focus-visible) {
+  box-shadow: var(--focus-ring);
+  border-radius: var(--radius-sm);
 }
 
-.attention-row > .kind-chip,
-.attention-row__icon {
-  grid-area: chip;
-}
-
-.attention-row > .object-id {
-  grid-area: id;
-}
-
-.attention-row__state {
-  grid-area: state;
+/* The kind: its glyph and its word, the first column of both lists. */
+.row-kind {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-2);
+}
+
+/* The glyph hangs on the word's baseline rather than setting the row's. */
+.row-kind > .kind-glyph {
+  align-self: center;
+}
+
+.attention-row__state,
+.activity-row__state {
+  justify-self: start;
 }
 
 /* RowTime's link reads as the plain time it wraps: the row is the link. */
 a.row-time {
+  justify-self: end;
   color: inherit;
   text-decoration: none;
 }
 
 .attention-row__at {
   color: var(--fg-muted);
-  font-family: var(--font-mono);
   font-size: var(--text-xs);
   white-space: nowrap;
 }
 
-.attention-row__icon {
-  display: inline-grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-md);
-  background: var(--bg-canvas);
-  color: var(--fg-muted);
-}
-
-.attention-row__icon svg {
-  width: 16px;
-  height: 16px;
-}
-
-.attention-row__check-word {
-  color: var(--fg-muted);
-}
-
+/* What is wrong and what to do, under the object's name, at a reading
+   measure rather than the row's whole width. */
 .attention-row__body {
-  grid-area: body;
+  grid-column: 2 / -1;
   display: grid;
   gap: var(--space-2);
   min-width: 0;
+  max-width: 88ch;
 }
 
 .attention-row__problem {
   display: grid;
   gap: 6px;
+  justify-items: start;
 }
 
 .attention-row__what {
   margin: 0;
-  color: var(--fg);
+  color: var(--fg-muted);
   line-height: var(--leading-prose);
   overflow-wrap: anywhere;
 }
 
-.attention-row .fix-plate {
-  padding: 6px 10px;
+.activity-row__what {
+  margin: 0;
+  overflow: hidden;
+  color: var(--fg-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.page__section > * + * {
-  margin-top: var(--space-3);
+/* A section's heading with how many rows are under it. */
+.page__section-count {
+  color: var(--fg-muted);
+  font-weight: var(--weight-regular);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Lists drawn as rows, chips or crumbs rather than bullets: one reset. It sits
@@ -143,8 +156,7 @@ a.row-time {
 .activity,
 .column-picker__list,
 .drawer__edges ul,
-.chain,
-.chain__items,
+.relations__items,
 .picker__list,
 .search__results,
 .cap-list,
@@ -162,174 +174,44 @@ a.row-time {
   padding: 0;
 }
 
-/* ---- split: two cards side by side, an 8px handle between ------------------
-   The share sits in --split-start / --split-end (fr), set by SplitPane. Each
-   side keeps 440px; narrower than both and the gutter, the sides stack, start
-   first, and the handle goes. A container query, so the sidebar counts. */
-
-.split {
-  container: split / inline-size;
-}
-
-.split__grid {
-  display: grid;
-  height: 100%;
-  grid-template-columns:
-    minmax(440px, var(--split-start, 1fr))
-    8px
-    minmax(440px, var(--split-end, 1fr));
-  align-items: stretch;
-}
-
-.split__side {
-  min-width: 0;
-}
-
-.split__gutter {
-  position: relative;
-  cursor: col-resize;
-  touch-action: none;
-}
-
-/* The grip: three dots stacked in a tab the gutter's width, kept in view
-   while a tall card scrolls past. */
-.split__gutter::after {
-  content: "";
-  position: sticky;
-  top: calc(50vh - 18px);
-  display: block;
-  width: 8px;
-  height: 36px;
-  margin-top: var(--space-6);
-  border-radius: 4px;
-  background-color: var(--bg-inset);
-  background-image:
-    radial-gradient(circle, var(--fg-muted) 1.5px, transparent 2px),
-    radial-gradient(circle, var(--fg-muted) 1.5px, transparent 2px),
-    radial-gradient(circle, var(--fg-muted) 1.5px, transparent 2px);
-  background-position:
-    center calc(50% - 8px),
-    center 50%,
-    center calc(50% + 8px);
-  background-repeat: no-repeat;
-  background-size: 6px 6px;
-  transition: background-color var(--dur-fast) var(--ease-out);
-}
-
-.split__gutter:hover::after,
-.split__gutter:active::after {
-  background-color: var(--accent-soft);
-}
-
-/* The gutter is invisible; its ring is drawn on the grip. */
-.split__gutter:focus-visible {
-  outline: none;
-  box-shadow: none;
-}
-
-.split__gutter:focus-visible::after {
-  background-color: var(--accent-soft);
-  box-shadow: var(--focus-ring);
-}
-
-@container split (max-width: 887px) {
-  .split__grid {
-    grid-template-columns: minmax(0, 1fr);
-    row-gap: var(--space-4);
-  }
-
-  .split__gutter {
-    display: none;
-  }
-}
-
-/* A region of the overview as a card. */
-.page__card {
-  height: 100%;
-  padding: var(--space-4) var(--space-4) var(--space-5);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-1);
-}
-
-/* ---- recent activity: one compact row per run, newest first ---------------- */
-
-.activity {
-  display: grid;
-  gap: var(--space-2);
-}
-
-.activity-row {
-  position: relative;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas:
-    "chip id state"
-    ". what what";
-  align-items: center;
-  gap: 4px 10px;
-  padding: 8px 12px;
-  border: 1px solid var(--line);
-  border-left: var(--stripe) solid var(--kc);
-  border-radius: var(--radius-md);
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
-
-.activity-row:hover {
-  background: var(--bg-hover);
-}
-
-.activity-row > .kind-chip {
-  grid-area: chip;
-}
-
-.activity-row > .object-id {
-  grid-area: id;
-}
-
-.activity-row :is(a, button, time[title]):not(.row-link) {
-  position: relative;
-  z-index: 1;
-}
-
-.activity-row .row-link:focus-visible {
-  box-shadow: none;
-}
-
-.activity-row:has(.row-link:focus-visible) {
-  box-shadow: var(--focus-ring);
-}
-
-.activity-row__state {
-  grid-area: state;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.activity-row__what {
-  grid-area: what;
-  margin: 0;
-  color: var(--fg-muted);
-  overflow-wrap: anywhere;
-}
-
-/* ---- grids step down: facts 4 → 2 ----------------------------------------- */
+/* ---- grids step down ------------------------------------------------------ */
 
 @media (max-width: 700px) {
   .stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-}
 
-@media (max-width: 560px) {
-  .attention-row {
-    grid-template-areas:
-      "chip id id"
-      ". state state"
-      ". body body";
+  /* No room for columns: each row is its own block — kind and when on the
+     first line, then the object, its state, and the rest. */
+  .attention,
+  .activity {
+    display: block;
+  }
+
+  .attention-row,
+  .activity-row {
+    grid-template-columns: minmax(0, 1fr) max-content;
+    row-gap: 2px;
+  }
+
+  .attention-row > *,
+  .activity-row > * {
+    grid-column: 1 / -1;
+  }
+
+  .attention-row > .row-kind,
+  .activity-row > .row-kind {
+    grid-column: 1;
+  }
+
+  .attention-row > .row-time,
+  .activity-row > .row-time {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .activity-row__what {
+    white-space: normal;
   }
 }
 

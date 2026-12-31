@@ -8,30 +8,36 @@ use super::*;
 ///
 /// Mirrors how the policy reconciler re-seeds
 /// `kopiur_snapshot_verified_timestamp_seconds` from `status.lastVerified`: the
-/// CR is the durable record, the gauge is just a projection of it. Silent on
-/// anything missing or malformed — an absent series is honest, a wrong one is not.
+/// CR is the durable record, the gauge is just a projection of it.
 pub(super) fn reseed_restore_duration(restore: &Restore, ctx: &Context) {
     if restore.namespace().is_none() {
         return;
     }
-    let Some(timing) = restore.status.as_ref().and_then(|s| s.timing.as_ref()) else {
-        return;
-    };
-    let (Some(start), Some(end)) = (timing.start_time.as_deref(), timing.end_time.as_deref())
-    else {
-        return;
-    };
-    let (Some(start), Some(end)) = (
-        crate::snapshot_policy::rfc3339_unix_secs(start),
-        crate::snapshot_policy::rfc3339_unix_secs(end),
-    ) else {
-        return;
-    };
-    // A negative duration means clock skew between the mover pod and whatever
-    // wrote startTime; publishing it would be worse than publishing nothing.
-    if let Some(secs) = end.checked_sub(start).filter(|s| *s >= 0) {
+    if let Some(secs) = recorded_restore_secs(restore) {
         ctx.metrics.set_restore_duration(restore, secs);
     }
+}
+
+/// How long a COMPLETED restore took, from `status.timing`. Pure. A failed run is
+/// timed too, but restored nothing, so it has no duration to publish. `None` on
+/// anything missing or malformed — an absent series is honest, a wrong one is
+/// not.
+pub(super) fn recorded_restore_secs(restore: &Restore) -> Option<i64> {
+    let status = restore.status.as_ref()?;
+    match status.phase.as_ref()? {
+        RestorePhase::Completed => {}
+        RestorePhase::Pending
+        | RestorePhase::Resolving
+        | RestorePhase::Restoring
+        | RestorePhase::Failed
+        | RestorePhase::Unknown(_) => return None,
+    }
+    let timing = status.timing.as_ref()?;
+    let start = crate::snapshot_policy::rfc3339_unix_secs(timing.start_time.as_deref()?)?;
+    let end = crate::snapshot_policy::rfc3339_unix_secs(timing.end_time.as_deref()?)?;
+    // A negative duration means the clock moved; publishing it would be worse
+    // than publishing nothing.
+    end.checked_sub(start).filter(|s| *s >= 0)
 }
 
 pub(super) async fn reconcile_inner(restore: &Restore, ctx: &Context) -> Result<Action> {

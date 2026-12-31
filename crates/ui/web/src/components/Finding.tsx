@@ -1,13 +1,15 @@
 import type { ReactNode } from "react";
 
 import type { Lamp } from "./health";
+import { Message } from "./Message";
 
 /**
  * A finding: what was found, why it matters, and the fix on its own plate.
  *
  * The same three lines a `Problem` carries, for things that are not request
  * errors — a doctor check that failed, a gate that parked an object. The
- * text is the server's own; nothing here paraphrases. The fix plate is the
+ * text is the server's own; nothing here paraphrases (its backticked
+ * identifiers are drawn as code, `Message`). The fix plate is the
  * problem banner's plate (same label, same surface), so the operator's eye
  * learns one place to look for the next step.
  *
@@ -45,14 +47,20 @@ export function Finding({ title, what, why, fix, lamp, meta }: FindingProps) {
       ) : null}
       <div className="finding__body">
         {title !== undefined ? <h3 className="finding__title">{title}</h3> : null}
-        <p className="finding__what">{what}</p>
+        <p className="finding__what">
+          <Message text={what} />
+        </p>
         {why !== undefined && why !== null && why.length > 0 ? (
-          <p className="finding__why">{why}</p>
+          <p className="finding__why">
+            <Message text={why} />
+          </p>
         ) : null}
         {fix !== undefined && fix !== null && fix.length > 0 ? (
           <p className="fix-plate">
             <span className="fix-plate__label">Fix</span>
-            <span>{fix}</span>
+            <span>
+              <Message text={fix} />
+            </span>
           </p>
         ) : null}
         {meta !== undefined && meta !== null ? <div className="finding__meta">{meta}</div> : null}

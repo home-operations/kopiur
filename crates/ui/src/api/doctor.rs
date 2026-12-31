@@ -30,17 +30,18 @@ use std::time::Duration;
 use kopiur_ops::OpsCtx;
 use kopiur_ops::doctor::{
     CheckResult, Denial, DoctorCheck, DoctorParams, DoctorReport, FindingKind, FindingSeverity,
-    ObjectFinding, Outcome, Severity, doctor_scope, run_all,
+    ObjectFinding, OtherObjectFinding, Outcome, Severity, doctor_scope, run_all,
 };
 use kopiur_ui_model::views::{
-    DoctorCheckView, DoctorDenialView, DoctorObjectView, DoctorOutcomeView, DoctorReportView,
-    DoctorScopeView, ObjectKind,
+    DoctorCheckView, DoctorDenialView, DoctorObjectView, DoctorOtherObjectView, DoctorOutcomeView,
+    DoctorReportView, DoctorScopeView, ObjectKind,
 };
 
 use crate::AppState;
 use crate::api::problem::{ApiError, problem};
 use crate::api::{UiQuery, client_for, ops_ctx};
 use crate::auth::CurrentIdentity;
+use crate::auth::redact::redact_text;
 use crate::config::UiConfig;
 
 /// How long a `Snapshot`/`Restore` may sit non-terminal before doctor calls it
@@ -238,7 +239,9 @@ pub fn check_scope(check: DoctorCheck) -> DoctorScopeView {
         // `ClusterRepository` is judged on a cluster-scoped object.
         DoctorCheck::SnapshotReplications => DoctorScopeView::Mixed,
         // Both read `list_work`: Snapshot, Restore, SnapshotSchedule and
-        // SnapshotPolicy, every one of them namespaced.
+        // SnapshotPolicy, every one of them namespaced. The stuck check also
+        // looks up the repository holding a Snapshot or Restore, possibly a
+        // `ClusterRepository`, but only ever reports on the held object.
         DoctorCheck::NoStuckWork | DoctorCheck::RecentFailures => DoctorScopeView::Namespace,
         // Reads `list_work`'s SnapshotSchedule and SnapshotPolicy listings
         // plus its own `Maintenance` listing, all namespaced.
@@ -296,6 +299,7 @@ pub fn view_check(result: &CheckResult) -> DoctorCheckView {
         why,
         fix,
         objects: result.objects.iter().map(view_object).collect(),
+        other_objects: result.other_objects.iter().map(view_other_object).collect(),
         denied: result.denied.iter().map(view_denial).collect(),
         note: result.note.clone(),
     }
@@ -311,20 +315,42 @@ pub fn view_object(finding: &ObjectFinding) -> DoctorObjectView {
         FindingKind::SnapshotSchedule => ObjectKind::SnapshotSchedule,
         FindingKind::Snapshot => ObjectKind::Snapshot,
         FindingKind::Restore => ObjectKind::Restore,
+        FindingKind::RepositoryReplication => ObjectKind::RepositoryReplication,
         FindingKind::SnapshotReplication => ObjectKind::SnapshotReplication,
         FindingKind::Maintenance => ObjectKind::Maintenance,
-    };
-    let failing = match finding.severity {
-        FindingSeverity::Fail => true,
-        FindingSeverity::Warn => false,
     };
     DoctorObjectView {
         kind,
         namespace: finding.namespace.clone(),
         name: finding.name.clone(),
-        failing,
+        failing: failing(finding.severity),
         message: finding.message.clone(),
         fix: finding.fix.clone(),
+        at: finding.at.map(|t| t.to_rfc3339()),
+    }
+}
+
+/// **Pure.** Whether a finding is part of why its check failed. Exhaustive.
+fn failing(severity: FindingSeverity) -> bool {
+    match severity {
+        FindingSeverity::Fail => true,
+        FindingSeverity::Warn => false,
+    }
+}
+
+/// **Pure.** A finding on a kind this build does not know, onto the wire.
+///
+/// Its message is the same text an [`ObjectFinding`]'s is — for the only check
+/// that produces one today, an Event's note, already through
+/// [`DoctorParams::event_text`] (`redact_text`) when it was collected — so it
+/// is masked exactly as the findings beside it are.
+pub fn view_other_object(finding: &OtherObjectFinding) -> DoctorOtherObjectView {
+    DoctorOtherObjectView {
+        kind: finding.kind.clone(),
+        namespace: finding.namespace.clone(),
+        name: finding.name.clone(),
+        failing: failing(finding.severity),
+        message: finding.message.clone(),
         at: finding.at.map(|t| t.to_rfc3339()),
     }
 }
@@ -360,13 +386,12 @@ fn window(value: Option<u64>, default: Duration, field: &str) -> Result<Duration
     }
 }
 
-/// `GET /api/v1/doctor?stuckThreshold=&failureLookback=&namespace=&checks=`
-async fn handler(
-    State(app): State<AppState>,
-    CurrentIdentity(id): CurrentIdentity,
-    UiQuery(q): UiQuery<DoctorQuery>,
-) -> Result<Json<DoctorReportView>, ApiError> {
-    let params = DoctorParams {
+/// **Pure.** The run a query asks for.
+fn doctor_params(
+    operator_namespace: Option<String>,
+    q: &DoctorQuery,
+) -> Result<DoctorParams, ApiError> {
+    Ok(DoctorParams {
         stuck_threshold: window(q.stuck_threshold, DEFAULT_STUCK_THRESHOLD, "stuckThreshold")?,
         failure_lookback: window(
             q.failure_lookback,
@@ -375,9 +400,20 @@ async fn handler(
         )?,
         // An in-cluster server knows where the operator runs, which saves doctor
         // the label-driven search across every namespace the CLI has to do.
-        operator_namespace: app.cfg.operator_namespace.clone(),
+        operator_namespace,
         checks: parse_checks(q.checks.as_deref())?,
-    };
+        // The same event notes `/events` shows, masked the same way.
+        event_text: redact_text,
+    })
+}
+
+/// `GET /api/v1/doctor?stuckThreshold=&failureLookback=&namespace=&checks=`
+async fn handler(
+    State(app): State<AppState>,
+    CurrentIdentity(id): CurrentIdentity,
+    UiQuery(q): UiQuery<DoctorQuery>,
+) -> Result<Json<DoctorReportView>, ApiError> {
+    let params = doctor_params(app.cfg.operator_namespace.clone(), &q)?;
 
     let client = client_for(&app, &id)?;
     // Cluster-wide unless the caller narrowed it: doctor's question is about the

@@ -20,6 +20,8 @@ export interface InspectLinkProps {
   onClick?: (() => void) | undefined;
   /** `-1` for a second link to an object a row already links once. */
   tabIndex?: number | undefined;
+  /** `false` where a drag on the link means something else (a topology plate pans its board). */
+  draggable?: boolean | undefined;
   children: ReactNode;
 }
 
@@ -48,6 +50,7 @@ export function InspectLink({
   data,
   onClick,
   tabIndex,
+  draggable,
   children,
 }: InspectLinkProps) {
   const router = useRouter();
@@ -73,6 +76,7 @@ export function InspectLink({
       className={className}
       aria-label={ariaLabel}
       tabIndex={tabIndex}
+      draggable={draggable}
       data-kind={dataKind}
       {...data}
       onClick={(event) => {

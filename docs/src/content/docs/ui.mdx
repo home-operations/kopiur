@@ -307,6 +307,178 @@ still works.
 
 :::
 
+## Using the list pages
+
+Repositories, Policies, Schedules, Snapshots, Restores, Maintenance,
+Replications and the gate registry all work the same way.
+
+- **Filter by name.** Type in the field above the table. It matches the name
+  and the namespace, ignores case, and matches the text exactly as typed, so
+  `*` is not a wildcard. The filter is part of the address, so you can share
+  the link. When it hides rows, the page says how many are left, for example
+  `3 of 8`. When nothing matches, **Clear filters** brings every row back. On
+  Snapshots the search runs on the server, a moment after you stop typing, and
+  it matches the snapshot's name only.
+- **Choose your columns.** The **Columns** button, at the end of the same row,
+  hides, shows and reorders columns. Your choices are remembered in your
+  browser. Some columns start hidden because they say the same thing on every
+  row: **Phase** and **Last observed** on Repositories, and the next-run and
+  failure-count columns on Maintenance.
+- **Narrow windows and phones.** A table never scrolls sideways. When the
+  window is too narrow for every column, the columns that fit stay as columns
+  and the rest move to a line under each row, each with its label. On a phone
+  that leaves the name and the state at the top of each row.
+- **Open a row** by clicking anywhere on it. Its details open in a panel at
+  the side.
+
+A few things the tables say in one word, with the rest in the tooltip and in
+the side panel:
+
+- On Maintenance, **managed** means the operator created this object from the
+  repository's `spec.maintenance`, so an edit made here is undone. To change
+  it, edit the repository. **user-authored** means someone wrote it by hand and
+  the operator leaves it alone.
+- On Maintenance, **no verdict yet** in the Last run column means a run has
+  started but its result is not recorded. The run time is written when a run
+  starts. The result is written when it finishes. It also stays this way while
+  runs are giving way to another owner of the repository's maintenance.
+- On Schedules, **selector** under a label such as `tier=gold` means the
+  schedule runs every policy carrying that label, not one named policy.
+- On Repositories, **Admits** says which namespaces may use a
+  `ClusterRepository`. A dash means the question does not apply: a `Repository`
+  is used from its own namespace.
+
+On Restores, the **Restore** button above the list creates a restore. It is
+offered when the page shows all namespaces too: the form then asks which
+namespace to restore into. See [Restoring from the console](#restoring-from-the-console).
+
+## What the overview counts as healthy
+
+The overview counts the objects of each kind by state. Most states come straight
+from the object's phase. These are the ones to know about:
+
+- **Snapshots** started in the last 24 hours are counted. A `Discovered`
+  snapshot, one Kopiur found in the repository instead of making it, is healthy.
+  Only a snapshot with no phase yet, or with a phase this console is too old to
+  read, is unknown.
+- **Restores** are counted while they are not finished, and for 24 hours after
+  they finish. An older failure stays in the restore list but no longer turns
+  the overview red.
+- **A policy** has failed when its latest completed run failed, or when none of its repositories exist, because it cannot
+  back up anywhere. When only some of them exist it is degraded. When it names a
+  repository you are not allowed to see, its state is unknown, and the overview
+  counts it apart from the states because nothing says it is in trouble.
+- **A schedule** has failed when its last runs failed, or when something stops it
+  firing at all: a previous run it cannot read, or more backups per firing than
+  the fan-out limit allows.
+- **A replication** is suspended when its `spec.suspend` is `true`, whatever its
+  phase says.
+
+On the topology page, a repository marked `(missing)` does not exist: whatever
+refers to it cannot work. One marked `(not visible)` is only outside the view,
+because it is in a namespace the switcher left out or is a kind you may not list.
+It may be perfectly fine.
+
+The topology board shows every name in full. When the board is wider than the
+window, a note under it says so and an arrow marks the side with more to see.
+Scroll it sideways, drag it with the mouse, or click it and use the arrow keys.
+
+## Reading one object
+
+Clicking any object opens a panel over the page you are on. Its top says what
+state the object is in and why, its few headline numbers, and what it relates
+to. The rest is in a few tabs, the same for every kind where they apply:
+
+| Tab         | What is in it                                                                           |
+| ----------- | --------------------------------------------------------------------------------------- |
+| Overview    | What the object is set up to do: a policy's sources and repositories, a repository's storage and catalog, a restore's source and target. |
+| Snapshots   | On a policy: its recent snapshots, how its last run went, and its manual trigger.       |
+| Retention   | On a policy, its rules. On a snapshot, whether today's rules keep it, and the full plan. |
+| Maintenance | On a repository: its maintenance runs.                                                  |
+| Log         | On a snapshot or a restore: the last lines its Job wrote.                               |
+| Details     | Browse sessions (repositories), relationships, where a snapshot was copied, and the raw conditions. |
+
+A repository with a browse session running says so at the top of its panel,
+because each session is a pod holding that repository's credentials.
+
+A snapshot or a restore that failed opens on **Log**, because that is what you
+came for. Otherwise the panel opens on **Overview**, and it stays on the tab you
+chose while it refreshes.
+
+## Restoring from the console
+
+There are two ways in, and they open the same form:
+
+- **From a snapshot.** Open the snapshot and press **Restore** at the bottom of
+  its panel. The form already names that snapshot and its namespace.
+- **From the Restores page.** Press **Restore** above the list and choose what
+  to restore from.
+
+The form asks four things:
+
+1. **What to restore from.** A snapshot, the latest snapshot of a policy, or a
+   kopia identity (`user@host`, for snapshots Kopiur did not take). Snapshots and
+   policies are picked from a list and shown as `namespace/name`. If you may not
+   list them, type the name.
+2. **Which namespace.** A restore is created in a namespace and can only write
+   into a claim in that same namespace. A page already narrowed to one namespace
+   restores there and says so. Otherwise the form starts on the namespace of the
+   snapshot or policy you pick and follows it if you pick another. Once you
+   choose a namespace yourself, it stays.
+3. **Where to write.** An existing `PersistentVolumeClaim`, whose name you type,
+   or a new claim the operator creates, which needs a name and a size. If a
+   claim with the new name already exists, the restore writes into that one.
+4. **What happens to files already there.** Leave them alone, or overwrite them.
+
+**Read the last sentence before you confirm.** Just above the button the form
+always says what it is about to do, in full: for example "Restores snapshot
+`media/nightly-1` into `media/data`. Existing files are left alone." When the
+snapshot is in one namespace and the claim in another, it adds a sentence
+saying so. That is allowed, and it is also what a mistake looks like.
+
+Typing a name and pressing Enter takes exactly that name. It never takes a
+longer name that merely starts the same way (`db-1` is not `db-10`). If the
+same name exists in several namespaces, the form does not guess: it lists them
+and asks you to pick one.
+
+The sentence is built from the request itself, so it also names a policy's step
+back or instant, a kopia manifest ID, a source path, an explicit repository and
+a path selection whenever you set one.
+
+Your answer about existing files is for one destination. If the namespace, the
+claim's name or the kind of claim changes afterwards, the form forgets the
+answer and asks again.
+
+If you switch the console to another namespace, or open another snapshot, the
+form starts again empty. Answers given for one place are never carried to
+another.
+
+:::caution[The console never answers the overwrite question for you]
+
+Neither answer is selected when the form opens, and **Create the restore** stays
+disabled until you pick one. If you choose to overwrite, files from the snapshot
+replace the ones in the claim and what was there is gone. Left unset in a
+hand-written `Restore`, kopia overwrites — which is why the form will not send
+one without an answer.
+
+:::
+
+Everything else is under **Advanced**, which starts closed: restoring only some
+paths, naming the repository when it cannot be worked out from the source,
+copying the repository's credentials into the namespace, the restore's name, and
+stepping a policy's snapshot back in time. While it is closed it says how many
+of those you have set. It opens by itself if one of them is wrong.
+
+After you press **Create the restore**, a notice names the `Restore` that was
+created. Click it to watch the restore run. Creating a restore needs the
+`kopiur-ui-editor` role in the namespace you restore **into**, not the one the
+snapshot is in. From a snapshot the form always opens; if you may not restore
+into the namespace it shows, **Create the restore** is disabled and says so, and
+choosing a namespace you may restore into enables it.
+
+A snapshot that failed, or is still running, has nothing to restore from. Its
+**Restore** button is disabled and says that.
+
 ## Doctor in the console
 
 The Doctor page runs the same eleven checks as
@@ -315,12 +487,19 @@ of them need access the console roles do not grant, so a console user sees them
 differently from an administrator at the command line. That is expected, and it
 says nothing about the cluster.
 
+The page lists the checks that need attention first, each with what it found
+and how to fix it. The checks that passed follow as a short list, one line each.
+When a check is about particular objects, each object is listed with its own
+message and fix, and a link that opens it. An object of a kind this version of
+the console does not know, which a newer operator can have, is listed by name
+without a link.
+
 | Check                 | What a console user sees                                                              | Why                                                                            |
 | --------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | `webhook-admits`      | **Not permitted**: `you may not create snapshotpolicies in namespace <operator ns>`   | The probe is a dry-run create of a `SnapshotPolicy`. No console role has that. |
 | `credentials-present` | A pass with a note, or **Not permitted**: `you may not get secrets in namespace <ns>` | No console role can read Secrets.                                              |
 
-A **Not permitted** row shows the request that was refused and the grant that
+A **Not permitted** check shows the request that was refused and the grant that
 would let the check run. It is counted apart from warnings in the summary, and
 it never turns the page red.
 
@@ -332,6 +511,10 @@ controller recorded the password Secret it connected with. The note reads
 The row is **Not permitted** when a repository is not `Ready`, or when a
 `ClusterRepository` references its backend-auth Secret in a different namespace
 from its password Secret. The note then names the Secret that was not checked.
+
+`recent-warnings` quotes Kubernetes Events. The console masks anything in that
+text that looks like a credential, as it does in the event list, so some words
+can read `***`. The command line shows the text as it is.
 
 :::caution[Do not grant Secret read to make the row green]
 
@@ -436,8 +619,10 @@ flag exists to make deliberate. The
 
 ## How a browse session works, and what it costs
 
-1. You open a snapshot's file browser and press **start session**. That is a
-   `POST`, because it writes to your cluster.
+1. You open a snapshot's file browser (**Browse files** in the snapshot's panel,
+   or the Browse page) and press **Start a browse session**. That is a `POST`,
+   because it writes to your cluster. The page says first that the pod mounts
+   the repository's credentials.
 2. The console creates a `Job` named `kopiur-browse-<repo>-<hash>` in the
    snapshot's namespace, running the same mover image the operator uses, which
    connects to the repository **read-only** and idles.
@@ -447,8 +632,13 @@ flag exists to make deliberate. The
    another person browsing the same repository, attaches to the same pod rather
    than starting a second one.
 5. It expires after `ui.session.ttl` (default `15m`) idle, and the cluster
-   garbage-collects the finished Job shortly after. **Stop session** ends it
+   garbage-collects the finished Job shortly after. **Stop the session** ends it
    immediately.
+
+While a session runs, the page says so in one line above the files: that it is
+running with the repository's credentials mounted, when it expires, and the
+button to stop it. **Session details** on that line shows which Job and pod it
+is.
 
 The costs, so nothing is a surprise: one pod and one repository connection per
 repository being browsed, for as long as someone is browsing plus the TTL; a

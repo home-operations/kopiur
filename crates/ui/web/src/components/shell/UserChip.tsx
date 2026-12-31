@@ -1,5 +1,5 @@
 import { Check, ChevronsUpDown, CircleHelp, X } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useMe } from "../../api/hooks";
 import { problemBanner } from "../../api/problem";
@@ -13,7 +13,9 @@ import { ThemeSwitch } from "./ThemeSwitch";
  *
  * A `<details>`, so the panel's text is in the document even while closed:
  * the capability list is part of the page's account of permissions, not a
- * tooltip. A failed `/me` reads "identity unavailable", never "not permitted".
+ * tooltip. It closes as a menu does: on its button, on Escape, and on a click
+ * anywhere else. A failed `/me` reads "identity unavailable", never "not
+ * permitted".
  */
 export function UserChip({ namespace }: { namespace: string | undefined }) {
   const me = useMe(namespace);
@@ -110,8 +112,39 @@ export function UserChip({ namespace }: { namespace: string | undefined }) {
     );
   }
 
+  // A `<details>` closes only on its own summary. As a menu it must also
+  // close on Escape (focus back on its button) and on a click outside it.
+  const menu = useRef<HTMLDetailsElement>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = () => {
+      if (menu.current !== null) menu.current.open = false;
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      close();
+      menu.current?.querySelector("summary")?.focus();
+    };
+    const onClick = (event: MouseEvent) => {
+      if (event.target instanceof Node && menu.current?.contains(event.target) !== true) close();
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("click", onClick);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("click", onClick);
+    };
+  }, [open]);
+
   return (
-    <details className="identity user-chip">
+    <details
+      ref={menu}
+      className="identity user-chip"
+      onToggle={(event) => {
+        setOpen(event.currentTarget.open);
+      }}
+    >
       {summary}
       <div className="identity__panel">
         {details}

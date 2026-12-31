@@ -101,7 +101,9 @@ describe("AppShell", () => {
     });
     expect(repositories.querySelector(".nav-item__count")).toHaveTextContent("3");
     expect(repositories.querySelector(".health[data-health='failed']")).toHaveTextContent("1");
-    expect(repositories.querySelector(".status-bar")).toHaveAttribute("aria-hidden", "true");
+    // The figures are decoration over the description, and there is no bar.
+    expect(repositories.querySelector(".nav-item__tally")).toHaveAttribute("aria-hidden", "true");
+    expect(repositories.querySelector(".status-bar")).toBeNull();
     // A failing section links straight to what is failing, keeping the scope.
     expect(repositories).toHaveAttribute("href", "/repositories?health=failed&namespace=media");
 
@@ -142,9 +144,10 @@ describe("AppShell", () => {
         .getAllByRole("link")
         .map((link) => link.textContent),
     ).toEqual(["Snapshots", "Browse", "Restores"]);
-    // A kind section carries its kind's chip, so the nav already teaches the colours.
+    // Every section leads with one monochrome glyph; no kind has a colour.
     const repositories = within(nav).getByRole("link", { name: "Repositories" });
-    expect(repositories.querySelector('[data-kind="repository"]')).not.toBeNull();
+    expect(repositories.querySelector(".nav-item__glyph svg")).not.toBeNull();
+    expect(repositories.querySelector("[data-kind]")).toBeNull();
   });
 
   it("has no header bar: the sidebar holds the namespace switcher, search and user", async () => {

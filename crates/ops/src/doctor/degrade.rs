@@ -2,31 +2,12 @@
 //! [`Outcome`], and folding those degradations into a check's verdict.
 
 use super::{Denial, Outcome, dedup_denials};
+use crate::error::short_kube_error;
 
 /// The fix line for every "this plugin is older than the server" verdict, so
 /// the three skew paths (an undecodable list, an unknown phase, an unregistered
 /// gate reason) tell the user the same thing.
 pub(super) const UPGRADE_PLUGIN_FIX: &str = "upgrade the plugin to the operator's version (`kubectl krew upgrade kopiur`) and re-run doctor";
-
-/// **Pure.** A kube error in a few words: `403 Forbidden`, or
-/// `500 InternalError: etcd timeout`.
-///
-/// Never `{e}` on an API error: that prints the whole `Status` struct, which
-/// is what put a `Status { status: Some(Failure), … }` dump in the console's
-/// doctor report (issue #798).
-pub(super) fn short_kube_error(e: &kube::Error) -> String {
-    match e {
-        kube::Error::Api(status) => {
-            let head = format!("{} {}", status.code, status.reason);
-            if status.message.is_empty() {
-                head.trim().to_string()
-            } else {
-                format!("{}: {}", head.trim(), status.message)
-            }
-        }
-        other => other.to_string(),
-    }
-}
 
 /// **Pure.** Whether the API server refused the request (a 403).
 pub(super) fn is_forbidden(e: &kube::Error) -> bool {

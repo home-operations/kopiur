@@ -51,6 +51,8 @@ anyhow = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+# The hermetic mock apiserver client the unit tests of single reads use.
+kopiur-testkit = { workspace = true }
 kopiur-api = { workspace = true, features = ["testutil"] }
 # The shared browse fake (`kopiur_ops::browse::testutil`).
 kopiur-ops = { workspace = true, features = ["testutil"] }

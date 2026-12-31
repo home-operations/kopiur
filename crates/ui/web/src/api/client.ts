@@ -105,6 +105,45 @@ export function apiDelete<T = undefined>(path: string, init: ApiInit = {}): Prom
   return request<T>("DELETE", path, init);
 }
 
+/**
+ * Why a download did not start — asked only after one has failed.
+ *
+ * A file download is a navigation (`paths.snapshotFile`), and a navigation
+ * tells the page nothing about how it went. So when one is seen not to have
+ * produced a file, this asks for the same address and reads only the head of
+ * the answer: a failure's problem body is small and is read; a success's body
+ * is the file, and is **never read** — the request is aborted the moment its
+ * status is known, so nothing is buffered in the tab.
+ *
+ * Resolves to the problem, or `null` when the server now answers with the
+ * file (whatever stopped it has passed).
+ */
+export async function apiProbe(path: string): Promise<Problem | null> {
+  const controller = new AbortController();
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method: "GET",
+      headers: { Accept: ACCEPT },
+      credentials: "same-origin",
+      signal: controller.signal,
+    });
+  } catch (cause: unknown) {
+    return problemForNetworkFailure({ method: "GET", path, cause });
+  }
+  if (response.ok) {
+    controller.abort();
+    return null;
+  }
+  let text = "";
+  try {
+    text = await response.text();
+  } catch {
+    // The status alone still makes a problem.
+  }
+  return problemFor(response, text, "GET", path);
+}
+
 type Method = "GET" | "POST" | "DELETE";
 
 interface RequestOptions extends ApiInit {

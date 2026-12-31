@@ -1,18 +1,74 @@
 /* ---- resource drawer: what the side panel says about a resource ------------ */
-/* The head: the resource's main information, above the tabs. */
+/* The head: the resource's main information, above the tabs — one sentence,
+   its headline facts, what it relates to, and anything that needs fixing. */
 .drawer__head {
   display: grid;
   gap: var(--space-4);
   flex: none;
-  padding: var(--space-4) var(--space-5) var(--space-4);
+  padding: var(--space-4) var(--space-5);
 }
-.drawer__head .verdict {
-  padding: 0;
-  border-bottom: 0;
+/* The sentence that explains the state the panel's title carries. */
+.drawer__verdict {
+  max-width: 70ch;
+  margin: 0;
+  font-size: var(--text-md);
+  line-height: var(--leading-prose);
+}
+/* One quiet line in the head for something to notice that is not a fault:
+   browse sessions holding a repository open. */
+.drawer__note {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.drawer__note > svg {
+  flex: none;
+  align-self: center;
+  color: var(--fg-muted);
+}
+/* A condition's type, status and reason are identifiers: kept whole, never
+   broken mid-word to fit (`RepositoriesRe / ady`). The message wraps, and the
+   table scrolls sideways in a narrow panel. */
+.conditions-table td.mono {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 .drawer__findings {
   display: grid;
   gap: var(--space-3);
+}
+/* ---- relations: what a resource relates to, as labelled rows --------------- */
+.relations {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-2) var(--space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+.relations__step {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+}
+.relations__label {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+.relations__items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  min-width: 0;
+}
+.relations__text {
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
 /* The tabs take the rest of the height; their panel is the scroller. On a
    short window they keep a usable minimum and the whole body scrolls. */
@@ -45,7 +101,7 @@
 /* A named region of a tab: a small heading, then its facts or table. */
 .drawer__region {
   display: grid;
-  gap: var(--space-3);
+  gap: var(--space-2);
   min-width: 0;
 }
 .drawer__region-title {
@@ -53,22 +109,15 @@
   align-items: center;
   gap: var(--space-2);
   margin: 0;
-  color: var(--fg-muted);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-/* What the kind is, under the verdict. */
-.drawer__meaning {
-  margin: 0;
-  color: var(--fg-muted);
   font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+.drawer__region-title svg {
+  color: var(--fg-muted);
 }
 
 /* The graph's relationships: one line per link — its kind, the other end, the
-   link's own pill, its label. */
+   link's own state, its label. */
 .drawer__edges {
   display: grid;
   gap: var(--space-2);
@@ -76,7 +125,7 @@
 .drawer__edges-title {
   margin: 0;
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 .drawer__edges ul {
   display: grid;
@@ -85,8 +134,8 @@
 .drawer__edges li {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
 }
 .drawer__edge-kind {
   min-width: 11rem;
@@ -96,53 +145,9 @@
 .drawer__edge-endkind {
   color: var(--fg-muted);
   font-size: var(--text-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
 }
 .drawer__edge-note {
   color: var(--fg-muted);
-  font-size: var(--text-sm);
-  overflow-wrap: anywhere;
-}
-
-/* ---- chain: where a resource sits, read left to right -------------------- */
-.chain {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
-}
-.chain__step {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-width: 0;
-}
-.chain__group {
-  display: grid;
-  gap: var(--space-1);
-  min-width: 0;
-}
-.chain__label {
-  color: var(--fg-muted);
-  font-size: var(--text-xs);
-}
-.chain__items {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-.chain__arrow {
-  color: var(--fg-muted);
-}
-.chain__here {
-  padding: var(--space-1) var(--space-3);
-  border: 1px dashed var(--line-strong);
-  border-radius: var(--radius-md);
-  color: var(--fg-muted);
-  font-size: var(--text-sm);
-}
-.chain__text {
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
@@ -168,7 +173,7 @@
 .tabs__list {
   position: relative; /* the tabs' offsetParent, for revealing the selected one */
   display: flex;
-  gap: var(--space-4);
+  gap: var(--space-5);
   padding: 0 var(--space-5);
   overflow-x: auto;
   overflow-y: hidden;
@@ -195,15 +200,15 @@
 }
 .tabs__tab {
   flex: none;
-  min-height: 40px;
+  min-height: 36px;
   padding: 0;
   border: 0;
-  border-bottom: 2.5px solid transparent;
+  border-bottom: 2px solid transparent;
   background: none;
   color: var(--fg-muted);
   font: inherit;
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: var(--weight-medium);
   cursor: pointer;
 }
 .tabs__tab:hover {
@@ -219,10 +224,11 @@
   box-shadow: none;
 }
 .tabs__count {
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--bg-inset);
+  margin-left: 2px;
+  color: var(--fg-muted);
   font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  font-variant-numeric: tabular-nums;
 }
 .tabs__panel {
   flex: 1;
@@ -245,7 +251,7 @@
 .drawer__facts {
   display: grid;
   grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr);
-  gap: var(--space-2) var(--space-4);
+  gap: 6px var(--space-5);
   margin: 0;
 }
 .drawer__fact {
@@ -259,4 +265,49 @@
   margin: 0;
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
+}
+
+/* ---- disclosure: a section that starts closed ------------------------------ */
+/* A quiet button naming what is behind it; the content mounts under it once
+   opened. Used for a form's rarely-needed fields and for a read the drawer
+   should not pay for unasked. */
+.disclosure {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.disclosure__toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--space-2);
+  min-height: 28px;
+  padding: 0 var(--space-2) 0 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+.disclosure__toggle:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+.disclosure__chevron {
+  color: var(--fg-muted);
+  transition: transform var(--dur-base) var(--ease-out);
+}
+.disclosure[data-open="true"] .disclosure__chevron {
+  transform: rotate(90deg);
+}
+.disclosure__summary {
+  color: var(--fg-muted);
+  font-weight: var(--weight-regular);
+}
+.disclosure__body {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
 }

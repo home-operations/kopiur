@@ -7,6 +7,7 @@ import { ActionButton } from "../components/ActionButton";
 import { DoctorChecks } from "../components/DoctorChecks";
 import { EmptyState } from "../components/EmptyState";
 import { QueryState } from "../components/QueryState";
+import { visibleData } from "../components/readState";
 import { NamespaceField } from "../components/ResourceFields";
 import { Popover } from "../components/Popover";
 import { DOCTOR_DEFAULTS, summarizeDoctor } from "../components/doctor";
@@ -14,6 +15,7 @@ import { type HealthKey, healthLamp } from "../components/health";
 import { parseGoDuration } from "../util/duration";
 import { relativeTime } from "../util/format";
 import { useCurrentNamespace } from "../util/namespace";
+import { useNow } from "../util/useNow";
 
 /**
  * Doctor — the checks `kubectl kopiur doctor` runs, as the signed-in user.
@@ -121,7 +123,9 @@ function Doctor() {
     stuckThreshold: windowFor(stuckThreshold),
     failureLookback: windowFor(failureLookback),
   });
-  const now = new Date();
+  const now = useNow();
+  // Nothing once the read is refused: the summary goes with the report.
+  const report = visibleData(doctor);
   // A window the URL named that the report could not use. Said out loud: the
   // control shows the value and what is wrong with it, and this says which
   // window the run actually used instead.
@@ -133,13 +137,8 @@ function Doctor() {
   return (
     <div className="page">
       <div className="doctor-head">
-        {doctor.data !== undefined ? (
-          <Summary
-            checks={doctor.data.checks}
-            ranAt={doctor.data.ranAt}
-            now={now}
-            namespace={namespace}
-          />
+        {report !== undefined ? (
+          <Summary checks={report.checks} ranAt={report.ranAt} now={now} namespace={namespace} />
         ) : null}
         <RunDoctor
           key={`${namespace ?? ""}|${stuckThreshold ?? ""}|${failureLookback ?? ""}`}
@@ -175,19 +174,17 @@ function Doctor() {
             </EmptyState>
           }
         >
-          {(data) => <DoctorChecks checks={data.checks} namespace={namespace} />}
+          {(data) => <DoctorChecks checks={data.checks} namespace={namespace} now={now} />}
         </QueryState>
       </section>
 
-      <p className="page__prose">
-        Checks run as you: a check you may not run is marked Not permitted and names the grant it
-        needs. The Scope column shows what each check read; installation checks such as{" "}
-        <span className="mono">crds-installed</span> ignore the namespace. A blocked object names
-        its gate; the{" "}
+      <p className="page__section-note">
+        Checks run with your own permissions: one you may not run says which grant it needs. A
+        blocked object names its gate; the{" "}
         <Link to="/gates" search={namespace !== undefined ? { namespace } : {}}>
           gate registry
         </Link>{" "}
-        explains every gate the operator can raise.
+        explains each one.
       </p>
     </div>
   );

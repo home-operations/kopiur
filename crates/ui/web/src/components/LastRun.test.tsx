@@ -22,6 +22,9 @@ const policy = (name: string, over: Partial<PolicyRow> = {}): PolicyRow => ({
   namespace: "media",
   name,
   repositories: ["Repository/media/nas"],
+  missingRepositories: [],
+  notVisibleRepositories: [],
+  health: "healthy",
   multiRepo: false,
   suspended: false,
   lastSuccessfulSnapshot: "2026-10-08T02:00:00Z",
@@ -36,6 +39,7 @@ const schedule = (name: string, over: Partial<ScheduleRow> = {}): ScheduleRow =>
   policy: "photos",
   cron: "0 2 * * *",
   suspended: false,
+  gates: [],
   consecutiveFailures: 0,
   ...over,
 });
@@ -187,9 +191,10 @@ describe("the ledgers' last run", () => {
     expect(named("ok")?.querySelector('.health[data-health="healthy"]')).toHaveTextContent(
       "Succeeded",
     );
-    expect(named("bad")?.querySelector('.health[data-health="failed"]')).toHaveTextContent(
-      "Failed",
-    );
+    // One failed pill for one fact: the State cell's, with the message beside.
+    const failed = named("bad")?.querySelectorAll('.health[data-health="failed"]') ?? [];
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toHaveTextContent("Run failed");
     expect(named("bad")).toHaveTextContent("cell nas: snapshot failed");
     expect(named("bad")).toHaveTextContent("Ready gated on backup health");
     expect(named("new")).toHaveTextContent("no completed run yet");
@@ -216,7 +221,7 @@ describe("the ledgers' last run", () => {
     expect(nth(rows, 1)).toHaveTextContent("no completed run yet");
   });
 
-  it("puts a schedule's last run under its state pill, without lighting a failure twice", async () => {
+  it("puts a schedule's failed last run under its state pill, without lighting it twice", async () => {
     renderWithRouter(
       <ScheduleTable
         schedules={[
@@ -239,8 +244,11 @@ describe("the ledgers' last run", () => {
     expect(broken).toHaveTextContent("2 failed runs");
     expect(broken).toHaveTextContent("Snapshot nightly-3 failed");
     expect(broken).toHaveTextContent("Ready gated on backup health");
-    expect(named("fine")).toHaveTextContent("last run succeeded");
+    // A run that succeeded is what "Active" already means, and a schedule
+    // that has never fired says so under Last fire: neither is said again.
+    expect(named("fine")).not.toHaveTextContent("last run succeeded");
     expect(named("fine")?.querySelectorAll(".health")).toHaveLength(1);
-    expect(named("fresh")).toHaveTextContent("no completed run yet");
+    expect(named("fresh")).not.toHaveTextContent("no completed run yet");
+    expect(named("fresh")).toHaveTextContent("never fired");
   });
 });

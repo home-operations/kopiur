@@ -33,21 +33,20 @@
 .action__choice > legend {
   padding: 0;
   color: var(--fg-muted);
-  font-weight: var(--weight-medium);
 }
 
 /* Each answer is a bordered row, so the consequence beside a radio reads as
-   one choice; the chosen row takes the accent edge. */
+   one choice; the chosen row takes the accent border. */
 .action__choice > label {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius-md);
-  background: var(--bg-surface);
   color: var(--fg);
+  font-size: var(--text-sm);
   line-height: var(--leading-prose);
   cursor: pointer;
 }
@@ -62,11 +61,11 @@
   accent-color: var(--accent);
 }
 
-/* The destructive question is the one that decides whether existing data
-   survives, so it is set off by the failed lamp's own rule rather than by a
-   second box. */
+/* The destructive answer is the one that decides whether existing data
+   survives, so its row is outlined in the failed colour; its own words say
+   what it destroys. */
 .action__choice > label[data-danger="true"] {
-  border-left: 2px solid var(--health-failed-fg);
+  border-color: var(--health-failed-fg);
 }
 
 .action__note {
@@ -81,4 +80,66 @@
 .action__prose p[data-destructive="true"] {
   color: var(--health-failed-fg);
   font-weight: var(--weight-medium);
+}
+
+/* ---- the restore form ----------------------------------------------------- */
+/* One column of questions: what to restore, where, what happens to the files
+   there, then the closed Advanced section. */
+.restore-form {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/* Names here are long (a snapshot's carries its timestamp), so a field takes
+   the form's width rather than a filter's. */
+.action__confirm .restore-form .controls__field,
+.action__popover .restore-form .controls__field {
+  max-width: none;
+}
+
+.restore-form .controls__input,
+.restore-form .picker-field__button {
+  width: 100%;
+}
+
+.restore-form textarea.controls__input {
+  padding: var(--space-2);
+  resize: vertical;
+}
+
+/* Two short answers that belong together: a new claim's name and size. */
+.restore-form__pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.restore-form__stack {
+  display: grid;
+  gap: var(--space-1);
+}
+
+/* From a drawer's foot the form floats and scrolls inside itself: its
+   committing row stays in reach at the bottom, over a hairline, however far
+   the questions above it run. */
+.action__popover:has(.restore-form) > .action__actions {
+  position: sticky;
+  bottom: calc(-1 * var(--space-4));
+  margin: 0 calc(-1 * var(--space-4)) calc(-1 * var(--space-4));
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-top: 1px solid var(--line);
+  background: var(--bg-surface);
+}
+
+/* What is about to be restored, and where, is never cut to fit: a long
+   `namespace/name` wraps inside its field. */
+.restore-form .picker-field__button {
+  height: auto;
+  padding-block: var(--space-1);
+}
+
+.restore-form .picker-field__value {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

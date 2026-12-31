@@ -35,13 +35,18 @@ fn a_claim_scoped_body_nests_under_its_key_and_drops_the_phase() {
             source_path: Some("/pvc/data-0".into()),
         },
         ts(),
-    );
+    )
+    .with_restore_timing(ts());
     assert_eq!(u.phase.as_deref(), Some("Completed"), "fixture assumption");
     let body = u.as_patch_body_for(Some("data-0"));
     let claim = &body["status"]["claims"]["data-0"];
     assert!(
         claim.get("phase").is_none(),
         "the controller owns claim phase: {body}"
+    );
+    assert!(
+        claim.get("timing").is_none(),
+        "a claim record has no timing: {body}"
     );
     // `observedAt` must be present under the claim: the CRD's
     // `additionalProperties` PRUNES unknown keys, so a field the mover

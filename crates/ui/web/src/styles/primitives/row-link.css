@@ -15,9 +15,17 @@ tr.row--link:hover > td {
   background: var(--bg-hover);
 }
 
-/* The row is the link, so its name needs no underline to say so. */
+/* The row is the link, so its name carries no underline until it is pointed
+   at: a column of underlined names is noise. */
 .row-link {
+  color: var(--fg);
+  font-weight: var(--weight-medium);
   text-decoration: none;
+}
+
+.row-link:hover {
+  text-decoration: underline;
+  text-decoration-color: currentcolor;
 }
 
 /* The overview's rows are positioned grid blocks, not table rows, so their

@@ -33,6 +33,7 @@ import { createQueryClient } from "./api/queryClient";
 import { Toaster } from "./components/toast/Toaster";
 import type { Me, Problem } from "./api/types";
 import { routeTree } from "./routeTree.gen";
+import { parseSearch } from "./util/namespace";
 
 export const fetchMock = createFetchMock(vi);
 fetchMock.enableMocks();
@@ -52,6 +53,8 @@ export function mountApp(path: string) {
   const router = createRouter({
     routeTree,
     history: createMemoryHistory({ initialEntries: [path] }),
+    // As `main.tsx` builds it.
+    parseSearch,
   });
   const client = createQueryClient();
   render(

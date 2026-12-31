@@ -15,6 +15,22 @@ export interface PickerOption {
   meta?: ReactNode;
 }
 
+/**
+ * Where the list's options stand, for a list that is read from the server.
+ * Absent is "this is all of them". Without it an empty list cannot tell
+ * "still loading" from "the read failed" from "there are none" — three
+ * different things to do next, all drawn as the same blank panel.
+ */
+export type PickerStatus =
+  | { state: "loading" }
+  | { state: "failed"; what: string; onRetry?: (() => void) | undefined };
+
+/**
+ * What typed text and Enter choose, for a picker that decides it itself
+ * (`resolveTyped`): a value to take, or a refusal said in the list.
+ */
+export type TypedAnswer = { take: string; option?: PickerOption } | { refuse: string };
+
 export interface PickerOptionsProps {
   options: readonly PickerOption[];
   /** The values chosen now; empty is nothing chosen. */
@@ -45,6 +61,31 @@ export interface PickerOptionsProps {
   search?: { noun: string; onChange?: ((text: string) => void) | undefined } | undefined;
   /** With `search`: offer what was typed when nothing listed has that value. */
   freeform?: boolean | undefined;
+  /** Whether the options are still loading, or could not be read. */
+  status?: PickerStatus | undefined;
+  /**
+   * With `search` and `freeform`: decides what typed text chooses, in place
+   * of "the exact option, else the only match, else the text". For a field
+   * where the only *partial* match must never be taken (a restore's source
+   * or destination). `undefined` chooses nothing.
+   */
+  resolveTyped?:
+    | ((typed: string, options: readonly PickerOption[]) => TypedAnswer | undefined)
+    | undefined;
+}
+
+/**
+ * The option that *is* what was typed: its value or label exactly, or — when
+ * only one option is spelled that way — whatever its case. `media` must be
+ * choosable by typing `media` even though `media-archive` matches too.
+ */
+function exactMatch(options: readonly PickerOption[], typed: string): PickerOption | undefined {
+  if (typed.length === 0) return undefined;
+  const exact = options.find((option) => option.value === typed || option.label === typed);
+  if (exact !== undefined) return exact;
+  const folded = typed.toLowerCase();
+  const loose = options.filter((option) => option.label.toLowerCase() === folded);
+  return loose.length === 1 ? loose[0] : undefined;
 }
 
 const OPTION = ".picker__option";
@@ -56,8 +97,12 @@ const OPTION = ".picker__option";
  * choice looks and behaves one way across the console.
  *
  * Arrow keys move between the choices (down from the filter enters the list);
- * Enter in the filter takes the one match, or the typed text where allowed,
- * and never submits a surrounding form.
+ * Enter in the filter takes the option that is exactly what was typed, else
+ * the only match, else the typed text where allowed — and never submits a
+ * surrounding form.
+ *
+ * A list with nothing to show says why: still loading, could not be read
+ * (with a Retry), nothing matches what was typed, or nothing to choose from.
  */
 export function PickerOptions({
   options,
@@ -70,8 +115,12 @@ export function PickerOptions({
   onEmpty,
   search,
   freeform = false,
+  status,
+  resolveTyped,
 }: PickerOptionsProps) {
   const [filter, setFilter] = useState("");
+  // Why typed text was not taken (`resolveTyped`), until the text changes.
+  const [refusal, setRefusal] = useState<string | undefined>(undefined);
   const needle = filter.trim().toLowerCase();
   const shown =
     search === undefined
@@ -111,6 +160,17 @@ export function PickerOptions({
   const pick = (value: string, option?: PickerOption) => {
     onChoose(value, option);
     if (multiple) setFilter("");
+  };
+  /** Take what was typed: by the field's own rule when it has one. */
+  const takeTyped = () => {
+    if (resolveTyped === undefined) {
+      if (offerTyped) pick(typed);
+      return;
+    }
+    const answer = resolveTyped(typed, options);
+    if (answer === undefined) return;
+    if ("refuse" in answer) setRefusal(answer.refuse);
+    else pick(answer.take, answer.option);
   };
 
   const row = (
@@ -160,6 +220,33 @@ export function PickerOptions({
       </button>
     ) : null;
 
+  // Why there is nothing listed, when there is not. A failure is said even
+  // over options that are showing: they may not be all of them.
+  const noun = search?.noun ?? "choices";
+  const note =
+    status?.state === "failed" ? (
+      <p className="picker__summary" role="alert">
+        Could not load {noun}. {status.what}{" "}
+        {status.onRetry !== undefined ? (
+          <button type="button" className="picker__clear" onClick={status.onRetry}>
+            Retry
+          </button>
+        ) : null}
+      </p>
+    ) : shown.length > 0 ? null : status?.state === "loading" ? (
+      <p className="picker__summary" role="status">
+        Loading {noun}…
+      </p>
+    ) : typed.length > 0 ? (
+      <p className="picker__summary" role="status">
+        No {noun} match “{typed}”.
+      </p>
+    ) : empty === undefined && chosenUnlisted.length === 0 ? (
+      <p className="picker__summary" role="status">
+        No {noun} to choose from.
+      </p>
+    ) : null;
+
   return (
     <div ref={root} className="picker">
       {search !== undefined || clear !== null ? (
@@ -176,13 +263,19 @@ export function PickerOptions({
                 spellCheck={false}
                 onChange={(event) => {
                   setFilter(event.target.value);
+                  setRefusal(undefined);
                   search.onChange?.(event.target.value);
                 }}
                 onKeyDown={(event) => {
                   if (event.key !== "Enter") return;
                   event.preventDefault();
-                  const only = shown.length === 1 ? shown[0] : undefined;
-                  if (only !== undefined) pick(only.value, only);
+                  if (resolveTyped !== undefined) {
+                    takeTyped();
+                    return;
+                  }
+                  const taken =
+                    exactMatch(options, typed) ?? (shown.length === 1 ? shown[0] : undefined);
+                  if (taken !== undefined) pick(taken.value, taken);
                   else if (offerTyped) pick(typed);
                 }}
               />
@@ -195,6 +288,12 @@ export function PickerOptions({
           {clear}
         </div>
       ) : null}
+      {refusal !== undefined ? (
+        <p className="picker__summary" role="alert">
+          {refusal}
+        </p>
+      ) : null}
+      {note}
       <ul className="picker__list">
         {empty !== undefined
           ? row(
@@ -214,18 +313,7 @@ export function PickerOptions({
               empty.meta,
             )
           : null}
-        {offerTyped
-          ? row(
-              "\u0000typed",
-              typed,
-              () => {
-                pick(typed);
-              },
-              false,
-              null,
-              "not listed",
-            )
-          : null}
+        {offerTyped ? row("\u0000typed", typed, takeTyped, false, null, "not listed") : null}
         {chosenUnlisted.map((value) =>
           row(
             `\u0000chosen-${value}`,

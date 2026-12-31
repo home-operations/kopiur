@@ -8,7 +8,7 @@ import { HealthBadge } from "./HealthBadge";
 import { accessLabel, repositoryPhaseLabel } from "./repository";
 import { NotReported } from "./NotReported";
 import { RelativeTime } from "./RelativeTime";
-import { admitsText } from "./admits";
+import { admitsShort, admitsText } from "./admits";
 import { KIND_META } from "./kind";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
 import { REPOSITORY_COLUMNS, type RepositoryColumn } from "./listColumns";
@@ -20,7 +20,8 @@ import { healthLamp, healthRank } from "./health";
  *
  * Two kinds, one table, because "my repositories" is one question — the same
  * reason `GET /api/v1/repositories` returns one array. The kind survives as
- * the label strip's KIND, so the row still says which CRD to `kubectl edit`.
+ * the glyph and word in the name cell, so the row still says which CRD to
+ * `kubectl edit`.
  *
  * Every link is built from `summary.kindPath` (addenda item 16). The display
  * kind and the URL segment differ in case and punctuation, and the field
@@ -41,12 +42,15 @@ export interface RepositoryTableProps {
   caption?: string | undefined;
   /** The one clock every time cell in this render reads. */
   now?: Date | undefined;
+  /** Where the Columns menu is drawn instead of above the table (`ColumnLedger`). */
+  toolsSlot?: HTMLElement | null | undefined;
 }
 
 export function RepositoryTable({
   repositories,
   caption = "Repositories",
   now = new Date(),
+  toolsSlot,
 }: RepositoryTableProps) {
   return (
     <ColumnLedger
@@ -60,6 +64,7 @@ export function RepositoryTable({
       rowProps={(r) => ({ "data-kind": KIND_META[repoKind(r)].slug })}
       cell={(repository, id) => repositoryCell(repository, id, now)}
       sortValue={repositorySortValue}
+      toolsSlot={toolsSlot}
     />
   );
 }
@@ -85,6 +90,7 @@ function repositorySortValue(repository: RepositorySummary, id: RepositoryColumn
     case "lastObserved":
       return timeValue(repository.lastObservedAt);
     case "access":
+    case "admits":
       return null;
     default:
       return id satisfies never;
@@ -101,21 +107,48 @@ function repositoryCell(repository: RepositorySummary, id: RepositoryColumn, now
           namespace={repository.namespace}
           showKindName
           className="repo-table__object"
-        >
-          {repository.admits !== null && repository.admits !== undefined ? (
-            <span className="table__note">{admitsText(repository.admits)}</span>
-          ) : null}
-        </ObjectCell>
+        />
       );
-    case "health":
-      return <HealthBadge health={repository.health} />;
+    case "admits":
+      // Only a ClusterRepository publishes who it admits; a Repository is
+      // written from its own namespace, so the question does not apply.
+      return repository.admits !== null && repository.admits !== undefined ? (
+        <span title={admitsText(repository.admits)}>{admitsShort(repository.admits)}</span>
+      ) : (
+        EMPTY_CELL
+      );
+    case "health": {
+      // A phase this console cannot read lamps as Unknown, and the Phase
+      // column that would say what the operator called it is off by default:
+      // the operator's own word rides beside the lamp, so "unknown" is never
+      // all the row says.
+      const unread =
+        typeof repository.phase === "object" && repository.phase !== null
+          ? repository.phase.unknown.raw
+          : undefined;
+      return (
+        <>
+          <HealthBadge health={repository.health} />
+          {unread !== undefined ? (
+            <>
+              {" "}
+              <span className="table__note">{unread}</span>
+            </>
+          ) : null}
+        </>
+      );
+    }
     case "phase":
       return repositoryPhaseLabel(repository.phase);
     case "access":
       return (
         <div className="repo-table__access">
           <span>{repository.mode}</span>
-          <span className="table__note">{accessLabel(repository)}</span>
+          {/* Direct to the backend is how nearly every repository is reached:
+              only the other way is worth a word on the row. */}
+          {repository.serverBacked ? (
+            <span className="table__note">{accessLabel(repository)}</span>
+          ) : null}
           {repository.serverEndpoint !== null &&
           repository.serverEndpoint !== undefined &&
           repository.serverEndpoint.length > 0 ? (

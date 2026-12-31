@@ -5,8 +5,9 @@ import { humanCount } from "../util/format";
 import { ColumnLedger } from "./ColumnLedger";
 import { ObjectCell } from "./ObjectCell";
 import { LampBadge } from "./HealthBadge";
-import { healthLamp, healthRank, loudLamp } from "./health";
+import { NOT_VISIBLE_LAMP, healthLamp, healthRank } from "./health";
 import { WireRef } from "./ObjectRef";
+import { policyState, policyStateLamp, policyStateNote } from "./policy";
 import { RelativeTime } from "./RelativeTime";
 import { LastRunCell } from "./LastRun";
 import { lastRun, lastRunSortKey } from "./runOutcome";
@@ -17,12 +18,12 @@ import { POLICY_COLUMNS, type PolicyColumn } from "./listColumns";
  * Every `SnapshotPolicy` in scope: what it writes into, whether it is
  * running, and when it last worked.
  *
- * There is no health column, because a policy has none — see `policy.ts`.
- * What the ledger reports instead is the pair of facts an operator actually
- * asks a recipe about: is it suspended, and when did it last succeed. A
- * policy that has never produced a snapshot says so in words rather than
- * leaving the cell blank, because "never" is the single most important thing
- * a backup recipe can tell you about itself.
+ * State is the one pill every screen gives a policy (`policyState` in
+ * `policy.ts`): the server's `health`, worded by the fact behind it — the
+ * repository that does not exist, the run that failed, "Never succeeded" —
+ * so this table can never show as fine a policy the overview calls failed.
+ * The pill is where a problem is said; the cells beside it are facts, and an
+ * absence there is worded quietly ("never") rather than lit a second time.
  *
  * Last run is the operator's own verdict on the newest completed run (the
  * `LastRunSucceeded` condition), with its failure message — a different fact
@@ -32,9 +33,11 @@ export interface PolicyTableProps {
   policies: readonly PolicyRow[];
   /** The clock ages are measured against. */
   now?: Date | undefined;
+  /** Where the Columns menu is drawn instead of above the table (`ColumnLedger`). */
+  toolsSlot?: HTMLElement | null | undefined;
 }
 
-export function PolicyTable({ policies, now = new Date() }: PolicyTableProps) {
+export function PolicyTable({ policies, now = new Date(), toolsSlot }: PolicyTableProps) {
   return (
     <ColumnLedger
       id="policies"
@@ -47,6 +50,7 @@ export function PolicyTable({ policies, now = new Date() }: PolicyTableProps) {
       rowProps={() => ({ "data-kind": "snapshot-policy" })}
       cell={(policy, id) => policyCell(policy, id, now)}
       sortValue={policySortValue}
+      toolsSlot={toolsSlot}
     />
   );
 }
@@ -56,7 +60,7 @@ function policySortValue(policy: PolicyRow, id: PolicyColumn): SortValue {
     case "policy":
       return nameValue(policy.name, policy.namespace);
     case "state":
-      return healthRank(policy.suspended ? "suspended" : "healthy");
+      return healthRank(policyStateLamp(policyState(policy)).key);
     case "lastRun":
       return healthRank(lastRunSortKey(lastRun(policy)));
     case "lastSnapshot":
@@ -86,15 +90,13 @@ function policyCell(policy: PolicyRow, id: PolicyColumn, now: Date): ReactNode {
     case "writesInto":
       return <Repositories policy={policy} />;
     case "state":
-      return policy.suspended ? (
-        <LampBadge lamp={healthLamp("suspended")} />
-      ) : (
-        <span className="policy-table__active">Active</span>
-      );
+      return <State policy={policy} />;
     case "lastRun":
-      return <LastRunCell row={policy} />;
+      // A failed run is already the State pill ("Run failed"): the message
+      // stays here, the verdict is not lit twice in one row.
+      return <LastRunCell row={policy} failureShown={policyState(policy).kind === "runFailed"} />;
     case "lastSnapshot":
-      return <Instant at={policy.lastSuccessfulSnapshot} now={now} never="never succeeded" />;
+      return <Instant at={policy.lastSuccessfulSnapshot} now={now} never="never" />;
     case "lastVerified":
       return <Instant at={policy.lastVerified} now={now} never="never verified" />;
     case "snapshots":
@@ -104,54 +106,76 @@ function policyCell(policy: PolicyRow, id: PolicyColumn, now: Date): ReactNode {
   }
 }
 
-/** The repositories a policy writes into, and whether that is a fan-out. */
-function Repositories({ policy }: { policy: PolicyRow }) {
-  if (policy.repositories.length === 0) {
-    return <span className="table__never">names no repository</span>;
+/**
+ * The state pill, and under it the reason where the row does not already say
+ * it: a held policy. A missing repository is named in "Writes into", and a
+ * failed run's message is the "Last run" cell, so neither is repeated here.
+ */
+function State({ policy }: { policy: PolicyRow }) {
+  const state = policyState(policy);
+  const note = state.kind === "blocked" ? policyStateNote(state) : null;
+  // Running and fine is a word, not a lamp: the "Last run" pill beside it is
+  // the row's one check mark, and a second would be two lamps for one fact.
+  if (state.kind === "active") {
+    return <span className="policy-table__active">{policyStateLamp(state).word}</span>;
   }
   return (
-    <div className="policy-table__repos">
-      <ul className="ref-list" aria-label={`Repositories for ${policy.name}`}>
-        {policy.repositories.map((repository) => (
-          <li key={repository}>
-            <WireRef value={repository} contextNamespace={policy.namespace} />
-          </li>
-        ))}
-      </ul>
-      {policy.multiRepo ? (
-        <span className="table__note">fans out — one Snapshot per repository, per run</span>
-      ) : null}
+    <div className="run-outcome">
+      <LampBadge lamp={policyStateLamp(state)} />
+      {note !== null ? <span className="table__note">{note}</span> : null}
     </div>
   );
 }
 
 /**
- * An instant with a direction, or the loud word for a thing that has never
- * happened. A dash here would read as "not applicable"; for "has this backup
- * ever worked" it never is.
- *
- * The absence is a lamp, not coloured prose. This column is the only alarm a
- * policy row has — there is no health column, because a policy has no health
- * — so drawing it in the failed ink alone left a colour-blind reader with
- * "never verified" set exactly like "3 days ago". `loudLamp` keeps the
- * wording and adds the icon; nothing here claims a `Health`.
+ * The repositories a policy writes into — more than one is a fan-out, and the
+ * list itself says so. One
+ * that does not exist says so beside its name; one the caller may not see is
+ * named without a link — there is nothing they could open — and says that.
  */
-function Instant({ at, now, never }: { at: string | null | undefined; now: Date; never: string }) {
-  return <RelativeTime at={at} now={now} absent={<LampBadge lamp={loudLamp(never)} />} />;
+function Repositories({ policy }: { policy: PolicyRow }) {
+  if (policy.repositories.length === 0) {
+    return <span className="table__never">names no repository</span>;
+  }
+  return (
+    <ul className="ref-list" aria-label={`Repositories for ${policy.name}`}>
+      {policy.repositories.map((repository) => (
+        <li key={repository}>
+          {policy.notVisibleRepositories.includes(repository) ? (
+            <span className="policy-table__repo">
+              <code className="ref__name">{repository}</code>
+              <LampBadge lamp={NOT_VISIBLE_LAMP} />
+            </span>
+          ) : (
+            // The mark sits under the name, not beside it: in a narrow
+            // column a pill beside a long name squeezed it to a letter a line.
+            <span className="policy-table__repo">
+              <WireRef value={repository} contextNamespace={policy.namespace} />
+              {policy.missingRepositories.includes(repository) ? (
+                <LampBadge lamp={{ ...healthLamp("failed"), word: "does not exist" }} />
+              ) : null}
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 /**
- * The same cell, for the detail screen — so the list and the detail cannot
- * word the same absence differently.
+ * An instant with a direction, or the word for a thing that has never
+ * happened. A dash here would read as "not applicable"; for "has this backup
+ * ever worked" it never is.
+ *
+ * The word is quiet. A policy that has never succeeded already wears the
+ * "Never succeeded" pill in its State cell, and lighting the same fact again
+ * two columns along made every new policy two alarms. "never verified" is
+ * quiet for a different reason: `PolicyRow` carries `lastVerified` and nothing
+ * that says verification was ever asked for, so the console cannot tell an
+ * unverified policy from one that is not meant to be — and a red cell on
+ * every row of the table trained the eye to skip it. The drawer's
+ * Verification section is loud where the wire can prove it.
  */
-export function LastSuccess({
-  at,
-  now = new Date(),
-  never = "never succeeded",
-}: {
-  at: string | null | undefined;
-  now?: Date;
-  never?: string;
-}) {
-  return <Instant at={at} now={now} never={never} />;
+function Instant({ at, now, never }: { at: string | null | undefined; now: Date; never: string }) {
+  return <RelativeTime at={at} now={now} absent={<span className="absent">{never}</span>} />;
 }

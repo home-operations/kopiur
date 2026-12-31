@@ -27,7 +27,10 @@ sourceKind?: string | null,
  */
 targetKind: string,
 /**
- * Repository the snapshot is read from.
+ * Repository the snapshot is read from: the one the restore pinned, the one
+ * all of a populator's claims pinned, or the one its spec names, else the
+ * one its source `Snapshot` in the same namespace is in. Absent when none of
+ * them says, and when the claims read different ones.
  */
 repository?: string | null,
 /**
@@ -35,11 +38,15 @@ repository?: string | null,
  */
 kopiaSnapshotId?: string | null,
 /**
- * `status.startTime` as RFC3339.
+ * RFC3339 instant the last run began: `status.timing.startTime`. Absent
+ * when it was not recorded: the restore has not finished a run, it is a
+ * populator, or an older operator ran it. So absent does not mean it never
+ * ran; read `phase` and `endTime` for that.
  */
 startTime?: string | null,
 /**
- * `status.endTime` as RFC3339.
+ * RFC3339 instant a finished restore ended: `status.timing.endTime`, else
+ * when its terminal condition was written. Absent while it is not finished.
  */
 endTime?: string | null,
 /**

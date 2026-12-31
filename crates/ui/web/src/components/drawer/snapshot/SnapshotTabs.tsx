@@ -1,4 +1,4 @@
-import { Camera, Database, FolderTree, GitBranch, Sigma, Timer } from "lucide-react";
+import { Camera, Database, FolderTree, GitBranch, Timer } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useSnapshotRetention, useSnapshots } from "../../../api/hooks";
@@ -10,37 +10,32 @@ import {
   formatTimestamp,
   humanBytes,
   humanCount,
-  humanDuration,
   relativeTime,
 } from "../../../util/format";
 import { ErrorState, NotPermittedState } from "../../ErrorState";
 import { type Fact, Facts } from "../../Facts";
 import { Finding } from "../../Finding";
-import { LampBadge } from "../../HealthBadge";
 import { healthLamp } from "../../health";
 import { LineageTrail } from "../../LineageTrail";
 import { LoadingState } from "../../LoadingState";
+import { readState } from "../../readState";
+import { StaleNotice } from "../../StaleNotice";
 import { NotReported } from "../../NotReported";
 import { RetentionPreview } from "../../RetentionPreview";
-import {
-  deletionPolicyLabel,
-  durationSeconds,
-  originLabel,
-  snapshotPhaseLamp,
-} from "../../snapshot";
+import { deletionPolicyLabel, originLabel, snapshotPhaseLamp } from "../../snapshot";
+import { Disclosure } from "../../Disclosure";
 import { DrawerSection } from "../DrawerSection";
 
-export function RunTab({ detail, now }: { detail: SnapshotDetailData; now: Date }) {
-  return (
-    <DrawerSection title="This run" icon={Camera}>
-      <Facts label="This run" facts={runFacts(detail, now)} />
-    </DrawerSection>
-  );
-}
-
-export function StorageTab({ detail }: { detail: SnapshotDetailData }) {
+/**
+ * What the run did, where the snapshot lives and what it read — and, behind a
+ * closed section, its size among its policy's other runs.
+ */
+export function OverviewTab({ detail, now }: { detail: SnapshotDetailData; now: Date }) {
   return (
     <>
+      <DrawerSection title="This run" icon={Camera}>
+        <Facts label="This run" facts={runFacts(detail, now)} />
+      </DrawerSection>
       <DrawerSection title="In the repository" icon={Database}>
         <Facts label="In the repository" facts={storageFacts(detail)} />
       </DrawerSection>
@@ -55,23 +50,24 @@ export function StorageTab({ detail }: { detail: SnapshotDetailData }) {
             ))}
           </ul>
         ) : (
-          <p className="page__section-note">
-            No resolved sources recorded (<span className="mono">status.resolved.sources</span>).
-            Discovered snapshots often have none.
-          </p>
+          <p className="page__section-note">No resolved sources are recorded.</p>
         )}
       </DrawerSection>
-      <DrawerSection title="Size over time" icon={Sigma}>
-        <SizeHistory detail={detail} />
-      </DrawerSection>
+      {/* Closed until asked for: a policy's history is a list call the drawer
+          must not pay for on every open. */}
+      <section className="page__section drawer__region" aria-label="Size over time">
+        <Disclosure label="Size over time">
+          <SizeHistory detail={detail} />
+        </Disclosure>
+      </section>
     </>
   );
 }
 
-/** "The 13 runs", or "The newest 100 of 240 runs" when the history is cut. */
-function runsText(shown: number, total: number): string {
-  const runs = (n: number) => `${String(n)} run${n === 1 ? "" : "s"}`;
-  return total > shown ? `The newest ${String(shown)} of ${runs(total)}` : `The ${runs(shown)}`;
+/** "All 13 snapshots", or "The newest 100 of 240 snapshots" when the history is cut. */
+function historyText(shown: number, total: number): string {
+  const count = (n: number) => `${String(n)} snapshot${n === 1 ? "" : "s"}`;
+  return total > shown ? `The newest ${String(shown)} of ${count(total)}` : `All ${count(shown)}`;
 }
 
 /** How many runs the size history reads: the newest, which is what a trend is. */
@@ -79,10 +75,15 @@ const HISTORY_RUNS = 100;
 
 /**
  * This snapshot's size among its policy's other runs into the same
- * repository, with its own point marked. Read only while the Storage tab is
- * open — a policy's history is a list call the drawer must not pay for
- * unopened. A fan-out policy writes one series per repository, so the
- * repository narrows it: sizes in two repositories are two different trends.
+ * repository. Read only once its section is opened — a policy's history is a
+ * list call the drawer must not pay for unopened. A fan-out policy writes one
+ * series per repository, so the repository narrows it: sizes in two
+ * repositories are two different trends.
+ *
+ * The line above the chart says only what was read. Whether this snapshot's
+ * own point is the one shown is the chart's to say (`SnapshotSizeChart`): a
+ * policy with several sources charts one of them, and a run with no size has
+ * no point at all.
  */
 function SizeHistory({ detail }: { detail: SnapshotDetailData }) {
   const { row } = detail;
@@ -104,11 +105,12 @@ function SizeHistory({ detail }: { detail: SnapshotDetailData }) {
       </p>
     );
   }
-  if (history.isPending) {
+  const read = readState(history);
+  if (read.state === "loading") {
     return <LoadingState what="this policy's earlier runs" rows={3} />;
   }
-  if (history.isError) {
-    const { problem } = history.error;
+  if (read.state === "failed") {
+    const { problem } = read;
     if (isNotPermitted(problem)) {
       return <NotPermittedState problem={problem} what="this policy's earlier runs" />;
     }
@@ -122,8 +124,11 @@ function SizeHistory({ detail }: { detail: SnapshotDetailData }) {
   }
   return (
     <>
+      {read.stale !== null ? (
+        <StaleNotice stale={read.stale} onRetry={() => void history.refetch()} />
+      ) : null}
       <p className="page__section-note">
-        {runsText(history.data.items.length, history.data.total)} of{" "}
+        {historyText(read.data.items.length, read.data.total)} of{" "}
         <span className="mono">{policy}</span>
         {row.repository !== null && row.repository !== undefined ? (
           <>
@@ -131,10 +136,10 @@ function SizeHistory({ detail }: { detail: SnapshotDetailData }) {
             into <span className="mono">{row.repository}</span>
           </>
         ) : null}
-        ; this snapshot&apos;s point is the one shown.
+        .
       </p>
       <SnapshotSizeChart
-        rows={history.data.items}
+        rows={read.data.items}
         maxSeries={1}
         focus={{
           namespace: row.namespace,
@@ -165,7 +170,7 @@ export function RetentionTab({ detail }: { detail: SnapshotDetailData }) {
           }
           why={
             preview.kept
-              ? "The slot is its position in that rule's window (keepDaily slot 3 is the third-newest day kept), which shows how close it is to ageing out."
+              ? "The slot is its place in that rule's window: the higher it is, the sooner it ages out."
               : "It is older than every rule's window and is not pinned."
           }
           lamp={healthLamp(preview.kept ? "healthy" : "degraded")}
@@ -179,7 +184,8 @@ export function RetentionTab({ detail }: { detail: SnapshotDetailData }) {
   );
 }
 
-export function LineageTab({ detail }: { detail: SnapshotDetailData }) {
+/** Where it was copied from and to: the first section of the Details tab. */
+export function LineageSection({ detail }: { detail: SnapshotDetailData }) {
   return (
     <DrawerSection title="Lineage" icon={GitBranch}>
       <LineageTrail
@@ -242,11 +248,12 @@ function PlanSection({ namespace, name }: { namespace: string; name: string }) {
   // for a fan-out policy the plan is every child of the policy, and opening
   // the drawer must not pay for it.
   const plan = useSnapshotRetention(namespace, name);
-  if (plan.isPending) {
+  const read = readState(plan);
+  if (read.state === "loading") {
     return <LoadingState what="the retention plan" rows={5} />;
   }
-  if (plan.isError) {
-    const { problem } = plan.error;
+  if (read.state === "failed") {
+    const { problem } = read;
     if (isNotPermitted(problem)) {
       return <NotPermittedState problem={problem} what="this snapshot's retention plan" />;
     }
@@ -264,7 +271,14 @@ function PlanSection({ namespace, name }: { namespace: string; name: string }) {
       <ErrorState problem={problem} what="the retention plan" onRetry={() => void plan.refetch()} />
     );
   }
-  return <RetentionPreview plan={plan.data} />;
+  return (
+    <>
+      {read.stale !== null ? (
+        <StaleNotice stale={read.stale} onRetry={() => void plan.refetch()} />
+      ) : null}
+      <RetentionPreview plan={read.data} />
+    </>
+  );
 }
 
 /** The three 422s that explain rather than fail. */
@@ -275,12 +289,13 @@ function isExplanation(problem: Problem): boolean {
   );
 }
 
-/** What the run did. */
+/**
+ * What the run did. The phase, the size and how long it took are not
+ * repeated here: the panel's title and the strip above the tabs carry them.
+ */
 function runFacts(detail: SnapshotDetailData, now: Date): Fact[] {
   const { row, stats } = detail;
-  const duration = detail.durationSeconds ?? durationSeconds(row);
   return [
-    { term: "Phase", value: <LampBadge lamp={snapshotPhaseLamp(row.phase)} /> },
     { term: "Origin", value: originLabel(row.origin) },
     {
       term: "Started",
@@ -290,8 +305,6 @@ function runFacts(detail: SnapshotDetailData, now: Date): Fact[] {
       term: "Finished",
       value: instant(row.endTime, now),
     },
-    { term: "Took", value: humanDuration(duration) },
-    { term: "Size", value: humanBytes(stats?.sizeBytes ?? row.sizeBytes) },
     {
       term: "New bytes",
       value:
@@ -320,17 +333,19 @@ function runFacts(detail: SnapshotDetailData, now: Date): Fact[] {
   ];
 }
 
-/** Where the snapshot lives and what happens to it. */
+/**
+ * Where the snapshot lives and what happens to it. Its policy is the
+ * reference above the tabs ("Taken under"), not a second row here.
+ */
 function storageFacts(detail: SnapshotDetailData): Fact[] {
   const { row } = detail;
   return [
     { term: "Repository", value: mono(row.repository) },
-    { term: "Policy", value: mono(row.policy) },
     { term: "kopia manifest", value: mono(row.kopiaSnapshotId) },
     { term: "kopia identity", value: mono(row.identity) },
     {
       term: "Pinned",
-      value: row.pinned ? "yes — never pruned by retention" : "no — retention decides",
+      value: row.pinned ? "yes — retention does not prune it" : "no — retention decides",
     },
     {
       term: "Deletion policy",

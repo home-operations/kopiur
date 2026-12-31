@@ -4,11 +4,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: var(--space-3) var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
+  gap: var(--space-2) var(--space-4);
 }
 
 .controls__field {
@@ -19,16 +15,15 @@
 
 .controls__field > label {
   color: var(--fg-muted);
-  font-weight: var(--weight-medium);
 }
 
 .controls__input {
-  min-height: 2rem;
+  min-height: var(--control-h);
   width: 11rem;
   padding: 0 var(--space-2);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-md);
-  background: var(--bg-canvas);
+  background: var(--bg-surface);
   color: var(--fg);
   font-family: var(--font-mono);
   font-size: var(--text-sm);
@@ -58,22 +53,79 @@
   margin-left: auto;
 }
 
+/* The report: the checks that need someone, then the ones that passed. Rows
+   on the page divided by hairlines, like every list — no card and no table,
+   because a finding is prose and a column of it starved every other column. */
+.doctor-checks {
+  display: grid;
+  gap: var(--space-6);
+}
+
+/* Hangs into the gutter like a table, so a row's text starts on the page's
+   left edge and a tinted outcome's padding sits outside it. */
+.doctor-checks__list {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
+  margin: 0 calc(-1 * var(--space-3));
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+
+/* Outcome · what the check is · its id and scope; the finding under the
+   title, at a reading measure rather than the row's whole width. */
+.doctor-check {
+  display: grid;
+  grid-column: 1 / -1;
+  /* One set of columns for the whole list, so every title starts on the
+     same edge whatever the widest outcome's word is. */
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  gap: 6px var(--space-3);
+  padding: 10px var(--space-3);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+
+/* A check that passed is one line. */
+.doctor-check--pass {
+  padding-block: 6px;
+}
+
+.doctor-check__outcome > .health {
+  margin-inline: -6px;
+}
+
 .doctor-checks__check {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .doctor-checks__title {
   font-weight: var(--weight-medium);
 }
 
-.doctor-checks__id,
-.doctor-checks__sep {
+.doctor-check--pass .doctor-checks__title {
+  font-weight: var(--weight-regular);
+}
+
+.doctor-checks__meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 var(--space-3);
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+
+.doctor-checks__id {
   color: var(--fg-muted);
 }
 
 .doctor-checks__scope {
   color: var(--fg-muted);
-  white-space: nowrap;
 }
 
 .doctor-checks__note {
@@ -82,15 +134,47 @@
 }
 
 .doctor-checks__finding {
+  grid-column: 2 / -1;
   display: grid;
   gap: var(--space-2);
-  min-width: 24ch;
+  min-width: 0;
+  max-width: 88ch;
 }
 
-/* Inside the ledger the outcome lamp already carries the severity; the
-   finding's first line need not shout as well. */
-.doctor-checks .finding__what {
-  font-weight: var(--weight-medium);
+/* The row's outcome already carries the severity; the finding's first line
+   need not shout as well, and the row is its enclosure. */
+.doctor-check .finding {
+  padding: 0;
+  border: 0;
+}
+
+.doctor-check .finding__what {
+  font-weight: var(--weight-regular);
+}
+
+/* Why a check matters, after the objects that say what is wrong. */
+.doctor-checks__why {
+  margin: 0;
+  color: var(--fg-muted);
+  line-height: var(--leading-prose);
+  overflow-wrap: anywhere;
+}
+
+/* Below 700px a row is a block: the outcome beside the title, then the id
+   and scope, then the finding at the full width. */
+@media (max-width: 700px) {
+  .doctor-checks__list {
+    grid-template-columns: max-content minmax(0, 1fr);
+  }
+
+  .doctor-checks__meta {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+
+  .doctor-checks__finding {
+    grid-column: 1 / -1;
+  }
 }
 
 .doctor-checks__denied {
@@ -103,11 +187,61 @@
 
 .doctor-checks__denied svg {
   margin-top: 0.2em;
-  color: var(--health-unknown-fg);
+  color: var(--fg-muted);
 }
 
-.doctor-checks tr[data-not-permitted="true"] td {
-  background: color-mix(in srgb, var(--health-unknown-bg) 45%, transparent);
+/* The objects a check found: hairline-divided rows, each a reference and
+   when, then what is wrong with it. No box — the check's row is already its
+   enclosure. */
+.doctor-checks__objects {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A hairline between two objects, none above the first: the first object is
+   the finding, not a row under one. */
+.doctor-checks__object {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.doctor-checks__object:first-child {
+  padding-top: 0;
+}
+
+/* Under the check's own sentence the list is a list again. */
+.finding + .doctor-checks__objects {
+  border-top: 1px solid var(--line);
+}
+
+.finding + .doctor-checks__objects > .doctor-checks__object:first-child {
+  padding-top: var(--space-2);
+}
+
+.doctor-checks__object:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.doctor-checks__object-id {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+}
+
+.doctor-checks__object-what {
+  margin: 0;
+  max-width: 75ch;
+  color: var(--fg-muted);
+  line-height: var(--leading-prose);
+  overflow-wrap: anywhere;
 }
 
 /* ---- gates ---------------------------------------------------------------- */
@@ -119,7 +253,9 @@
 .gate-list__kinds {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
+  gap: 0 var(--space-3);
+  margin: 0;
   padding: 0;
   list-style: none;
+  color: var(--fg-muted);
 }

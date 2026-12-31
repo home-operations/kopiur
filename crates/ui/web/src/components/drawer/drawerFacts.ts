@@ -12,7 +12,9 @@ import {
   lastRun,
   lastRunWord,
   readinessText,
+  maintenanceRunStarted,
   trackOutcomeWord,
+  trackStarted,
 } from "../runOutcome";
 import { deletionPolicyLabel, originLabel } from "../snapshot";
 import type { Absence } from "../StatStrip";
@@ -95,8 +97,8 @@ class Builder {
    * The newest completed run's verdict and what `Ready` waits on. The verdict
    * is a word — the failure's message is the finding at the top of the drawer.
    */
-  runOutcome(row: RunOutcomeRow): this {
-    return this.fact("Last run", lastRunWord(lastRun(row))).fact(
+  runOutcome(row: RunOutcomeRow, started = false): this {
+    return this.fact("Last run", lastRunWord(lastRun(row), started)).fact(
       "Readiness",
       readinessText(row.readinessMode),
     );
@@ -178,9 +180,10 @@ export function drawerFacts(card: CardRow): DrawerFacts {
           : [run.mode, run.phase].filter((p): p is string => typeof p === "string").join(" · ") ||
               "requested",
       );
-      b.runOutcome(m)
-        .fact("Quick last outcome", trackOutcomeWord(m.quick.lastOutcome))
-        .fact("Full last outcome", trackOutcomeWord(m.full.lastOutcome));
+      // A run time with no verdict is a run, worded as the table words it.
+      b.runOutcome(m, maintenanceRunStarted(m))
+        .fact("Quick last outcome", trackOutcomeWord(m.quick.lastOutcome, trackStarted(m.quick)))
+        .fact("Full last outcome", trackOutcomeWord(m.full.lastOutcome, trackStarted(m.full)));
       b.ref("Repository", m.repository);
       // A projected Maintenance is usually owned by the repository it governs;
       // naming the same object twice says nothing the first did not.

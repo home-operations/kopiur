@@ -11,6 +11,7 @@ import {
   problemResponse,
   renderWithClient,
   sentBody,
+  typeOption,
 } from "../../test-utils";
 import { RestoreDialog } from "./RestoreDialog";
 
@@ -33,6 +34,11 @@ async function open() {
   return user;
 }
 
+/** Open the closed Advanced section, where the rare fields are. */
+async function advanced(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: /^Advanced/ }));
+}
+
 describe("RestoreDialog", () => {
   it("marks the answer that destroys data, not the whole question", async () => {
     mockApi({ [RESTORE]: jsonResponse(receipt) });
@@ -49,7 +55,7 @@ describe("RestoreDialog", () => {
     mockApi({ [RESTORE]: jsonResponse(receipt) });
     renderWithClient(<RestoreDialog namespace="media" />);
     const user = await open();
-    await user.type(screen.getByLabelText("Snapshot name"), "nightly-1");
+    await typeOption(user, "Snapshot", "nightly-1");
     await user.type(screen.getByLabelText("Claim name"), "data");
     await user.click(screen.getByRole("radio", { name: /Leave existing files alone/ }));
     await user.click(screen.getByRole("button", { name: "Create the restore" }));
@@ -66,8 +72,9 @@ describe("RestoreDialog", () => {
     mockApi({ [RESTORE]: jsonResponse(receipt) });
     renderWithClient(<RestoreDialog namespace="media" />);
     const user = await open();
-    await user.type(screen.getByLabelText("Snapshot name"), "nightly-1");
+    await typeOption(user, "Snapshot", "nightly-1");
     await user.type(screen.getByLabelText("Claim name"), "data");
+    await advanced(user);
     await user.type(
       screen.getByLabelText(/Only these paths/),
       "docs/report.odt{Enter}{Enter}   {Enter}music/album{Enter}",
@@ -90,8 +97,9 @@ describe("RestoreDialog", () => {
     mockApi({ [RESTORE]: jsonResponse(receipt) });
     renderWithClient(<RestoreDialog namespace="media" />);
     const user = await open();
-    await user.type(screen.getByLabelText("Snapshot name"), "nightly-1");
+    await typeOption(user, "Snapshot", "nightly-1");
     await user.type(screen.getByLabelText("Claim name"), "data");
+    await advanced(user);
     await user.type(screen.getByLabelText(/Only these paths/), "docs/report {Enter} lead.txt");
     await user.click(screen.getByRole("radio", { name: /Leave existing files alone/ }));
     await user.click(screen.getByRole("button", { name: "Create the restore" }));
@@ -102,11 +110,12 @@ describe("RestoreDialog", () => {
     mockApi({ [RESTORE]: jsonResponse(receipt) });
     renderWithClient(<RestoreDialog namespace="media" />);
     const user = await open();
-    await user.click(screen.getByRole("radio", { name: /SnapshotPolicy produced/ }));
-    await user.type(screen.getByLabelText("Policy name"), "nightly");
+    await pickOption(user, "Restore from", "The latest snapshot of a policy");
+    await typeOption(user, "Policy", "nightly");
+    await advanced(user);
     await user.type(screen.getByLabelText("As of (optional)"), "2026-09-08T02:00:00Z");
     await user.type(screen.getByLabelText("Steps back (optional)"), "2");
-    await user.click(screen.getByRole("radio", { name: /new claim the operator creates/ }));
+    await pickOption(user, "Restore into", "A new claim");
     await user.type(screen.getByLabelText("New claim name"), "restore-target");
     await user.type(screen.getByLabelText("Size"), "10Gi");
     await user.click(screen.getByRole("radio", { name: /Overwrite them/ }));
@@ -124,14 +133,15 @@ describe("RestoreDialog", () => {
     mockApi({ [RESTORE]: jsonResponse(receipt) });
     renderWithClient(<RestoreDialog namespace="media" />);
     const user = await open();
-    await user.click(screen.getByRole("radio", { name: /kopia identity/ }));
+    await pickOption(user, "Restore from", "A kopia identity");
     await user.type(screen.getByLabelText("Kopia username"), "kopiur");
     await user.type(screen.getByLabelText("Kopia hostname"), "media");
+    await advanced(user);
     await user.type(screen.getByLabelText("Kopia manifest ID (optional)"), "k123");
     await user.type(screen.getByLabelText("Claim name"), "data");
     await user.click(screen.getByRole("radio", { name: /Leave existing files alone/ }));
-    await pickOption(user, "Repository (optional)", "ClusterRepository");
-    await user.type(screen.getByLabelText("Repository name"), "shared");
+    // No list to pick from here (the read is unmocked): typed, as its key.
+    await typeOption(user, "Repository", "ClusterRepository/shared");
     await user.click(screen.getByRole("button", { name: "Create the restore" }));
     const expected: RestoreBody = {
       namespace: "media",
@@ -148,15 +158,13 @@ describe("RestoreDialog", () => {
     mockApi({ [RESTORE]: jsonResponse(receipt) });
     renderWithClient(<RestoreDialog namespace="media" />);
     const user = await open();
+    await advanced(user);
     // The handler refuses sourcePath with a snapshotRef outright, so the
     // input is not there to be filled in.
     expect(screen.queryByLabelText("Source path (optional)")).toBeNull();
-    expect(screen.getByRole("group", { name: "Restore" })).toHaveTextContent(
-      "A source path cannot be chosen for this source",
-    );
 
-    await user.click(screen.getByRole("radio", { name: /SnapshotPolicy produced/ }));
-    await user.type(screen.getByLabelText("Policy name"), "nightly");
+    await pickOption(user, "Restore from", "The latest snapshot of a policy");
+    await typeOption(user, "Policy", "nightly");
     await user.type(screen.getByLabelText("Source path (optional)"), "/pvc/data");
     await user.type(screen.getByLabelText("Claim name"), "data");
     await user.click(screen.getByRole("radio", { name: /Leave existing files alone/ }));
@@ -175,9 +183,10 @@ describe("RestoreDialog", () => {
     mockApi({ [RESTORE]: jsonResponse(receipt) });
     renderWithClient(<RestoreDialog namespace="media" />);
     const user = await open();
+    await advanced(user);
     // The default is the CRD's: the Secret is expected in the restore's namespace.
     expect(screen.getByRole("radio", { name: /already in/ })).toBeChecked();
-    await user.type(screen.getByLabelText("Snapshot name"), "nightly-1");
+    await typeOption(user, "Snapshot", "nightly-1");
     await user.type(screen.getByLabelText("Claim name"), "data");
     await user.click(screen.getByRole("radio", { name: /Leave existing files alone/ }));
     await user.click(screen.getByRole("radio", { name: /Copy the repository/ }));
@@ -198,22 +207,13 @@ describe("RestoreDialog", () => {
     mockApi({ [RESTORE]: jsonResponse(receipt) });
     renderWithClient(<RestoreDialog namespace="media" />);
     const user = await open();
-    await user.type(screen.getByLabelText("Snapshot name"), "nightly-1");
+    await typeOption(user, "Snapshot", "nightly-1");
     await user.type(screen.getByLabelText("Claim name"), "data");
     const confirm = screen.getByRole("button", { name: "Create the restore" });
     expect(confirm).toHaveAttribute("aria-disabled", "true");
     expect(confirm).toHaveAttribute("data-reason", expect.stringContaining("no neutral answer"));
     await user.click(confirm);
     expect(() => sentBody(RESTORE)).toThrow(/no request/);
-  });
-
-  it("names the field that decides whether existing data survives", async () => {
-    mockApi({ [RESTORE]: jsonResponse(receipt) });
-    renderWithClient(<RestoreDialog namespace="media" />);
-    await open();
-    const panel = screen.getByRole("group", { name: "Restore" });
-    expect(panel).toHaveTextContent("spec.options.overwriteFiles");
-    expect(panel).toHaveTextContent("--[no-]overwrite-files");
   });
 
   it("blocks on an incomplete source before it blames anything else", async () => {
@@ -232,7 +232,7 @@ describe("RestoreDialog", () => {
       <RestoreDialog namespace="media" snapshot={{ namespace: "media", name: "nightly-1" }} />,
     );
     await open();
-    expect(screen.getByLabelText("Snapshot name")).toHaveValue("nightly-1");
+    expect(screen.getByLabelText("Snapshot")).toHaveTextContent("nightly-1");
   });
 
   it("stays visible, disabled and explained without createRestores", async () => {
@@ -263,7 +263,7 @@ describe("RestoreDialog", () => {
     mockApi({ [RESTORE]: problemResponse(refused) });
     renderWithClient(<RestoreDialog namespace="media" />);
     const user = await open();
-    await user.type(screen.getByLabelText("Snapshot name"), "nightly-1");
+    await typeOption(user, "Snapshot", "nightly-1");
     await user.type(screen.getByLabelText("Claim name"), "data");
     await user.click(screen.getByRole("radio", { name: /Leave existing files alone/ }));
     await user.click(screen.getByRole("button", { name: "Create the restore" }));

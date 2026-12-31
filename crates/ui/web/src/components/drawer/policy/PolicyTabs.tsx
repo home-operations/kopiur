@@ -2,22 +2,21 @@ import { Link } from "@tanstack/react-router";
 import { Camera, Database, FolderTree, ShieldCheck, Timer } from "lucide-react";
 
 import type { PolicyDetail, SnapshotRow } from "../../../api/types";
-import { EMPTY_CELL, humanBytes, humanCount } from "../../../util/format";
+import { EMPTY_CELL, humanBytes } from "../../../util/format";
 import { Facts } from "../../Facts";
 import { LampBadge } from "../../HealthBadge";
+import { loudLamp } from "../../health";
 import { InspectLink } from "../../InspectLink";
-import { KindChip } from "../../KindMark";
 import { retentionRules } from "../../policy";
 import { RelativeTime } from "../../RelativeTime";
-import { LastSuccess } from "../../PolicyTable";
 import { ROW_LINK_ROW, followRowLink } from "../../rowLink";
 import { snapshotPhaseLamp } from "../../snapshot";
 import { DrawerSection } from "../DrawerSection";
+import { RunsSections } from "./RunsTab";
 
-/** What it backs up, and where it writes. */
-export function BacksUpTab({ detail, now }: { detail: PolicyDetail; now: Date }) {
+/** What it backs up, where it writes, and whether what it wrote was read back. */
+export function OverviewTab({ detail, now }: { detail: PolicyDetail; now: Date }) {
   const { row } = detail;
-  const scope = { namespace: row.namespace };
   return (
     <>
       <DrawerSection title="What it backs up" icon={FolderTree}>
@@ -30,7 +29,10 @@ export function BacksUpTab({ detail, now }: { detail: PolicyDetail; now: Date })
                 detail.identity !== null && detail.identity !== undefined ? (
                   <span className="mono">{detail.identity}</span>
                 ) : (
-                  "not resolved yet — the policy has not been reconciled"
+                  // All the wire says is that none is there. A fan-out policy
+                  // is reconciled and still has no single identity, so this
+                  // does not guess at why.
+                  "none recorded on this policy"
                 ),
             },
             {
@@ -80,20 +82,11 @@ export function BacksUpTab({ detail, now }: { detail: PolicyDetail; now: Date })
                 ? "yes — one Snapshot per repository per run"
                 : "no — one Snapshot per run",
             },
-            { term: "Live snapshots", value: humanCount(row.activeSnapshotCount) },
-            {
-              term: "Last successful snapshot",
-              value: <LastSuccess at={row.lastSuccessfulSnapshot} now={now} />,
-            },
           ]}
         />
-        <p className="page__section-note">
-          <Link to="/repositories" search={scope}>
-            Repositories
-          </Link>{" "}
-          shows each one&apos;s health, and whether anything is holding it back.
-        </p>
       </DrawerSection>
+
+      <Verification detail={detail} now={now} />
     </>
   );
 }
@@ -127,12 +120,31 @@ export function RetentionTab({ detail }: { detail: PolicyDetail }) {
   );
 }
 
-export function VerificationTab({ detail, now }: { detail: PolicyDetail; now: Date }) {
+/**
+ * Per-repository verification. "never verified" is loud only where the wire
+ * proves it is a fault: `PolicyDetail.verification` lists every repository
+ * whether or not verification was asked for, so an entry with no
+ * `lastVerified` proves nothing on its own. Once one repository of the
+ * fan-out has been verified, verification is plainly running for this policy
+ * — and a sibling that never has been is the one to look at.
+ */
+function Verification({ detail, now }: { detail: PolicyDetail; now: Date }) {
+  const running = detail.verification.some(
+    (entry) => entry.lastVerified !== null && entry.lastVerified !== undefined,
+  );
   return (
     <DrawerSection title="Verification" icon={ShieldCheck}>
       {detail.verification.length === 0 ? (
         <p className="page__section-note">
           Nothing to verify against: this policy names no repository.
+        </p>
+      ) : !running ? (
+        // No repository has ever been verified, and the wire cannot say
+        // whether verification is configured: one sentence, not a row of
+        // "never verified" per repository under a strip that already says it.
+        <p className="page__section-note">
+          No verification is recorded for this policy; the console cannot tell whether one is
+          configured.
         </p>
       ) : (
         // A ledger rather than `Facts`: the term here is a repository key,
@@ -153,7 +165,11 @@ export function VerificationTab({ detail, now }: { detail: PolicyDetail; now: Da
                 <tr key={entry.repository}>
                   <td className="mono">{entry.repository}</td>
                   <td className="num">
-                    <LastSuccess at={entry.lastVerified} now={now} never="never verified" />
+                    <RelativeTime
+                      at={entry.lastVerified}
+                      now={now}
+                      absent={<LampBadge lamp={loudLamp("never verified")} />}
+                    />
                   </td>
                 </tr>
               ))}
@@ -161,25 +177,30 @@ export function VerificationTab({ detail, now }: { detail: PolicyDetail; now: Da
           </table>
         </div>
       )}
-      <p className="page__section-note">
-        Verification reads snapshots back to prove they can be restored.
-      </p>
     </DrawerSection>
   );
 }
 
+/** The snapshots it produced, then how its runs went: the last one, and the manual trigger. */
 export function SnapshotsTab({ detail, now }: { detail: PolicyDetail; now: Date }) {
+  const { row } = detail;
   return (
-    <DrawerSection title="Recent snapshots" icon={Camera}>
-      <RecentSnapshots snapshots={detail.recentSnapshots} now={now} />
-      <p className="page__section-note">
-        The most recent runs this policy produced.{" "}
-        <Link to="/snapshots" search={{ namespace: detail.row.namespace }}>
-          Snapshots
-        </Link>{" "}
-        lists every one, with its size, retention and lineage.
-      </p>
-    </DrawerSection>
+    <>
+      <DrawerSection title="Recent snapshots" icon={Camera}>
+        <RecentSnapshots
+          snapshots={detail.recentSnapshots}
+          // One repository is named above the tabs; a fan-out says which per row.
+          showRepository={row.multiRepo}
+          now={now}
+        />
+        <p className="page__section-note">
+          <Link to="/snapshots" search={{ namespace: row.namespace, policy: row.name }}>
+            All snapshots of {row.name}
+          </Link>
+        </p>
+      </DrawerSection>
+      <RunsSections row={row} now={now} />
+    </>
   );
 }
 
@@ -191,14 +212,17 @@ export function SnapshotsTab({ detail, now }: { detail: PolicyDetail; now: Date 
  * screens — the phase is printed as the operator's own word, loud only when
  * it says `Failed`.
  */
-function RecentSnapshots({ snapshots, now }: { snapshots: readonly SnapshotRow[]; now: Date }) {
+function RecentSnapshots({
+  snapshots,
+  showRepository,
+  now,
+}: {
+  snapshots: readonly SnapshotRow[];
+  showRepository: boolean;
+  now: Date;
+}) {
   if (snapshots.length === 0) {
-    return (
-      <p className="page__section-note">
-        This policy has produced no snapshots. A schedule fires it on a cron, and &ldquo;snapshot
-        now&rdquo; below runs it once.
-      </p>
-    );
+    return <p className="page__section-note">This policy has produced no snapshots.</p>;
   }
   return (
     <div className="ledger-scroll">
@@ -207,7 +231,7 @@ function RecentSnapshots({ snapshots, now }: { snapshots: readonly SnapshotRow[]
           <tr>
             <th scope="col">Snapshot</th>
             <th scope="col">Phase</th>
-            <th scope="col">Repository</th>
+            {showRepository ? <th scope="col">Repository</th> : null}
             <th scope="col" className="num">
               Size
             </th>
@@ -225,9 +249,8 @@ function RecentSnapshots({ snapshots, now }: { snapshots: readonly SnapshotRow[]
               onClick={followRowLink}
               onAuxClick={followRowLink}
             >
-              <td className="has-stripe">
+              <td>
                 <div className="table__object">
-                  <KindChip kind="snapshot" size="sm" />
                   <InspectLink
                     className="row-link mono"
                     target={{
@@ -243,7 +266,9 @@ function RecentSnapshots({ snapshots, now }: { snapshots: readonly SnapshotRow[]
               <td>
                 <SnapshotPhase phase={snapshot.phase} pinned={snapshot.pinned} />
               </td>
-              <td className="mono">{snapshot.repository ?? EMPTY_CELL}</td>
+              {showRepository ? (
+                <td className="mono">{snapshot.repository ?? EMPTY_CELL}</td>
+              ) : null}
               <td className="num">{humanBytes(snapshot.sizeBytes)}</td>
               <td className="num">
                 <RelativeTime at={snapshot.startTime} now={now} absent={EMPTY_CELL} />

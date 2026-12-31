@@ -146,3 +146,53 @@ async fn a_retry_deletes_the_failed_job_under_its_bounded_name() {
         "{calls:#?}"
     );
 }
+
+/// The next attempt has not run, so the failed one's times must not stay on the
+/// Restore while it waits: it would read as finished.
+#[tokio::test]
+async fn a_retry_clears_the_failed_attempts_timing() {
+    let mut restore = failed_restore("app");
+    restore.status.as_mut().unwrap().timing = Some(kopiur_api::restore::RestoreTiming {
+        start_time: Some("2026-12-01T00:00:00Z".into()),
+        end_time: Some("2026-12-01T00:00:05Z".into()),
+    });
+    let patches: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
+    let seen = patches.clone();
+    let served = serde_json::to_value(&restore).expect("json");
+    let client = kopiur_testkit::routed_client("media", move |req| match req.method.as_str() {
+        "PATCH" if req.path.ends_with("/restores/app/status") => {
+            seen.lock().expect("log").push(req.body.clone());
+            (StatusCode::OK, served.clone())
+        }
+        "GET" if req.path.ends_with("/restores/app") => (StatusCode::OK, served.clone()),
+        "POST" | "PATCH" => (StatusCode::OK, req.body.clone()),
+        _ => (StatusCode::NOT_FOUND, kopiur_testkit::not_found_body()),
+    });
+    let ctx = Context::test_context(client);
+    let _ = reconcile(Arc::new(restore), Arc::new(ctx)).await;
+    let patches = patches.lock().expect("log");
+    let retry = patches
+        .iter()
+        .map(|p| &p["status"])
+        .find(|s| s["phase"] == "Pending")
+        .unwrap_or_else(|| panic!("no retry patch in {patches:?}"));
+    assert_eq!(
+        retry.get("timing"),
+        Some(&serde_json::Value::Null),
+        "{retry}"
+    );
+}
+
+/// `kopiur_restore_duration_seconds` is how long a restore took. A failed run
+/// is timed too, and must not publish one.
+#[test]
+fn only_a_completed_restore_has_a_duration() {
+    let mut restore = failed_restore("app");
+    restore.status.as_mut().unwrap().timing = Some(kopiur_api::restore::RestoreTiming {
+        start_time: Some("2026-12-01T00:00:00Z".into()),
+        end_time: Some("2026-12-01T00:00:05Z".into()),
+    });
+    assert_eq!(recorded_restore_secs(&restore), None);
+    restore.status.as_mut().unwrap().phase = Some(RestorePhase::Completed);
+    assert_eq!(recorded_restore_secs(&restore), Some(5));
+}

@@ -71,6 +71,51 @@ describe("QueryState", () => {
     expect(refetch).toHaveBeenCalledOnce();
   });
 
+  it("keeps the rows it has when a later refresh fails, and says so with a retry", async () => {
+    const refetch = vi.fn();
+    render(
+      ladder(
+        query({
+          isError: true,
+          error: { problem: unavailable },
+          data: ["nightly", "weekly"],
+          dataUpdatedAt: Date.parse("2026-10-08T02:20:00"),
+          refetch,
+        }),
+      ),
+    );
+    expect(screen.getByRole("list", { name: "Rows" })).toHaveTextContent("nightlyweekly");
+    expect(screen.queryByText("Could not load policies")).toBeNull();
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("Could not refresh; showing data from 02:20:00");
+    expect(notice).toHaveTextContent("The apiserver did not answer.");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
+    expect(refetch).toHaveBeenCalledOnce();
+  });
+
+  it("keeps an empty answer's empty state through a failed refresh", () => {
+    render(
+      ladder(query({ isError: true, error: { problem: unavailable }, data: [], dataUpdatedAt: 1 })),
+    );
+    expect(screen.getByText("No policies")).toBeInTheDocument();
+    expect(screen.getByText(/Could not refresh/)).toBeInTheDocument();
+  });
+
+  it.each([403, 404])("replaces the rows when a refresh answers %i", (status) => {
+    render(
+      ladder(
+        query({
+          isError: true,
+          error: { problem: { ...unavailable, status } },
+          data: ["nightly"],
+          dataUpdatedAt: 1,
+        }),
+      ),
+    );
+    expect(screen.queryByRole("list", { name: "Rows" })).toBeNull();
+    expect(screen.queryByText(/Could not refresh/)).toBeNull();
+  });
+
   it("renders the route's empty state for an empty answer", () => {
     render(ladder(query({ data: [] })));
     expect(screen.getByText("No policies")).toBeInTheDocument();

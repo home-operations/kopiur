@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import { useBrowseSession } from "../../api/hooks";
 import { parseSnapshotParam } from "./browse";
 import { type BrowseStatus, browseStatus, browsed } from "./browsed";
+import { visibleData } from "../readState";
 
 /**
  * How Browse stands, for its line in the sidebar: grey with no session, green
@@ -15,5 +16,5 @@ export function useBrowseStatus(): BrowseStatus {
   const session = useBrowseSession(target?.namespace ?? "", target?.name ?? "", {
     enabled: target !== null,
   });
-  return browseStatus(on, session.data != null, session.isError);
+  return browseStatus(on, visibleData(session) != null, session.isError);
 }

@@ -12,15 +12,10 @@ import {
   useSchedules,
   useSnapshotSearch,
 } from "../../api/hooks";
-import type { ObjectKind } from "../../api/types";
 import { useCurrentNamespace } from "../../util/namespace";
 import { ObjectRef } from "../ObjectRef";
-
-interface Hit {
-  kind: ObjectKind;
-  name: string;
-  namespace?: string | undefined;
-}
+import { readState, visibleData } from "../readState";
+import { type Hit, rankHits } from "./searchHits";
 
 const MAX_HITS = 8;
 
@@ -37,6 +32,11 @@ function typingInField(target: EventTarget | null): boolean {
  * The list reads are the ones every list page uses (and usually already
  * cached); snapshots, which are paged, are searched by the server's `?q=`.
  * `/` focuses the field from anywhere that is not itself a text field.
+ *
+ * The best match leads whatever its kind (`rankHits`), and the list says how
+ * many more matched than it shows. A read that fails over an answer it holds
+ * goes on being searched; one that is refused is not — its results go, and
+ * the list says that kind could not be searched (`visibleData`).
  */
 export function ObjectSearch() {
   const namespace = useCurrentNamespace();
@@ -86,54 +86,61 @@ export function ObjectSearch() {
     ["snapshots", snapshots],
   ] as const;
   const searching = active && sources.some(([, query]) => query.isPending);
-  const unsearched = sources.filter(([, query]) => query.isError).map(([label]) => label);
+  const unsearched = sources
+    .filter(([, query]) => readState<unknown>(query).state === "failed")
+    .map(([label]) => label);
   const matches = (name: string) => name.toLowerCase().includes(term);
-  const hits: Hit[] = active
+  const found = visibleData(snapshots);
+  const copies = visibleData(replications);
+  const all: Hit[] = active
     ? [
-        ...(repositories.data ?? [])
+        ...(visibleData(repositories) ?? [])
           .filter((r) => matches(r.name))
           .map((r): Hit => ({
             kind: r.kind === "ClusterRepository" ? "clusterRepository" : "repository",
             name: r.name,
             namespace: r.namespace ?? undefined,
           })),
-        ...(policies.data ?? [])
+        ...(visibleData(policies) ?? [])
           .filter((p) => matches(p.name))
           .map((p): Hit => ({
             kind: "snapshotPolicy",
             name: p.name,
             namespace: p.namespace,
           })),
-        ...(schedules.data ?? [])
+        ...(visibleData(schedules) ?? [])
           .filter((s) => matches(s.name))
           .map((s): Hit => ({ kind: "snapshotSchedule", name: s.name, namespace: s.namespace })),
-        ...(snapshots.data?.items ?? []).map((s): Hit => ({
+        ...(found?.items ?? []).map((s): Hit => ({
           kind: "snapshot",
           name: s.name,
           namespace: s.namespace,
         })),
-        ...(restores.data ?? [])
+        ...(visibleData(restores) ?? [])
           .filter((r) => matches(r.name))
           .map((r): Hit => ({
             kind: "restore",
             name: r.name,
             namespace: r.namespace,
           })),
-        ...(maintenance.data ?? [])
+        ...(visibleData(maintenance) ?? [])
           .filter((m) => matches(m.name))
           .map((m): Hit => ({ kind: "maintenance", name: m.name, namespace: m.namespace })),
-        ...(replications.data?.repository ?? [])
+        ...(copies?.repository ?? [])
           .filter((r) => matches(r.name))
           .map((r): Hit => ({
             kind: "repositoryReplication",
             name: r.name,
             namespace: r.namespace,
           })),
-        ...(replications.data?.snapshot ?? [])
+        ...(copies?.snapshot ?? [])
           .filter((r) => matches(r.name))
           .map((r): Hit => ({ kind: "snapshotReplication", name: r.name, namespace: r.namespace })),
-      ].slice(0, MAX_HITS)
+      ]
     : [];
+  // The snapshot search is capped by the server: what it held back is more.
+  const held = Math.max(0, (found?.total ?? 0) - (found?.items.length ?? 0));
+  const { shown: hits, more } = rankHits(all, term, MAX_HITS, held);
 
   return (
     <div className="search">
@@ -175,6 +182,7 @@ export function ObjectSearch() {
                   name={hit.name}
                   namespace={hit.namespace}
                   contextNamespace={namespace}
+                  showKind
                   onOpen={() => {
                     setQ("");
                   }}
@@ -182,6 +190,9 @@ export function ObjectSearch() {
               </li>
             ))
           )}
+          {more > 0 ? (
+            <li className="search__empty">and {more} more — keep typing to narrow it.</li>
+          ) : null}
         </ul>
       ) : null}
     </div>

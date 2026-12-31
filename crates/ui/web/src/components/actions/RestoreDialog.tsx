@@ -3,25 +3,25 @@ import { useId, useState } from "react";
 
 import { useCreateRestore } from "../../api/hooks";
 import type { RestoreBody } from "../../api/types";
-import { PickerField } from "../PickerField";
-import { NamespaceField } from "../ResourceFields";
+import { Disclosure } from "../Disclosure";
 import { useCapabilityReason } from "../useCapabilityReason";
 import { ActionPanel } from "./ActionPanel";
-import { Field, Radio } from "./fields";
+import { RestoreAdvancedFields } from "./RestoreAdvancedFields";
 import {
-  blockedReason,
-  buildRepository,
-  buildSource,
-  buildTarget,
-  type OverwriteChoice,
-  type SourceInputs,
-  type SourceKind,
-  splitPaths,
-  type TargetInputs,
-  type TargetKind,
-} from "./restoreBody";
+  type RestoreAnswers,
+  type SnapshotTarget,
+  advancedSet,
+  applyEdit,
+  blankAnswers,
+  sourceNamespace,
+} from "./restoreAnswers";
+import { blockedReason, sourceProblem } from "./restoreBody";
+import { draftBody, restoreDraft, restoreSentences } from "./restoreDraft";
+import { DestinationNamespaceField } from "./restorePickers";
 import { RestoreSourceFields } from "./RestoreSourceFields";
+import { RestoreSummary } from "./RestoreSummary";
 import { RestoreTargetFields } from "./RestoreTargetFields";
+import { useSubmission } from "./useSubmission";
 
 /**
  * Create a `Restore`: every source the wire type allows, every target it
@@ -38,10 +38,33 @@ import { RestoreTargetFields } from "./RestoreTargetFields";
  * destructive `overwrite`, wearing the clothes of an unanswered question.
  *
  * So this dialog never leaves it unset: it is an unanswered pair of radios,
- * the confirm button is blocked until one is chosen, and the confirmation
- * names the field (addenda item 23). The target still matters and is still
- * said — a claim the operator creates has nothing in it to lose — but it is
- * said as context for the lever, not as the lever.
+ * and the confirm button is blocked until one is chosen (addenda item 23).
+ * The form says what each answer does to the files, not which flag carries
+ * it; that mapping is this comment's to keep. An overwrite is committed with
+ * the destructive button, anything else with the primary one.
+ *
+ * # Essentials first
+ *
+ * What to restore, where, and what happens to the files there are on the
+ * form. Everything rare — a path selection, the repository, credentials, the
+ * name, a source's refinements — is behind a closed Advanced section
+ * (`RestoreAdvancedFields`) that says how many of its answers are set and is
+ * held open while one of them has an error. A snapshot, a policy and a
+ * namespace are picked from lists and can still be typed; a claim is typed,
+ * because the console has no list of claims.
+ *
+ * # The namespace
+ *
+ * A restore is created in a namespace and writes only into a claim there. A
+ * page scoped to one passes it (`namespace`) and the form does not ask. With
+ * none — the console on "all namespaces", or a snapshot's drawer — the form
+ * asks, starting from the snapshot it was opened on and following the
+ * snapshot or policy that is picked until the reader chooses one themselves.
+ * Either way the destination is on the form, and the sentence beside the
+ * confirm (`RestoreSummary`) states source, destination and the overwrite
+ * answer together. `createRestores` is reviewed in the destination: at the
+ * trigger when the page fixed it, and at the confirm otherwise — so the form
+ * opens from a snapshot in a namespace the reader may not restore into.
  *
  * # `sourcePath` is a source selector, and one source has none
  *
@@ -69,6 +92,15 @@ import { RestoreTargetFields } from "./RestoreTargetFields";
  * controls are deployment policy; the handler leaves them unset so the
  * operator's defaults apply, exactly as a bare `kubectl kopiur restore` does.
  *
+ * # After it is sent
+ *
+ * An accepted restore empties the form: the next one is a different restore,
+ * and above all its `overwrite` must be answered again rather than inherited
+ * from the last. A refused one keeps every answer, so the one thing that was
+ * wrong can be corrected and the rest sent as it was. The form empties at the
+ * moment of acceptance, and only for the submission that was accepted — never
+ * over something typed since (`useSubmission`).
+ *
  * # Credentials
  *
  * `credentialProjection` is offered, because without it a restore whose
@@ -80,224 +112,179 @@ export interface RestoreDialogProps {
   /**
    * The namespace the `Restore` is created in — and, because a restore only
    * ever writes into its own namespace, the namespace of the target claim.
-   * `createRestores` is reviewed here (addenda item 17).
+   * Omit it and the form asks: mount `<RestoreDialog />` bare on a page that
+   * is showing all namespaces.
    */
-  namespace: string;
-  /** Pre-fill a `snapshotRef` source, for a button on a snapshot's own page. */
-  snapshot?: { namespace: string; name: string } | undefined;
+  namespace?: string | undefined;
+  /**
+   * Open on this snapshot (a button in its drawer). Without `namespace`, the
+   * form starts on the snapshot's own namespace and lets it be changed.
+   */
+  snapshot?: SnapshotTarget | undefined;
+  /**
+   * Refuse the trigger for a reason of the caller's — a snapshot that holds
+   * nothing to restore. Wins over the capability refusal: it is the one the
+   * reader can do nothing about here.
+   */
+  disabledReason?: string | undefined;
+  /** `inline` (the default) for a page; `popover` from a drawer's foot. */
+  presentation?: "inline" | "popover" | undefined;
   open?: boolean | undefined;
   onOpenChange?: ((open: boolean) => void) | undefined;
 }
 
-export function RestoreDialog({ namespace, snapshot, open, onOpenChange }: RestoreDialogProps) {
+/**
+ * The form, remounted whenever what it is about changes: the namespace the
+ * page fixed, or the snapshot it was opened on. Its answers belong to that
+ * namespace and that snapshot — carried over, a claim name and an "overwrite"
+ * given for `media` would be one click from being sent for `billing`. A new
+ * key is a new form: closed, empty, `overwrite` unanswered.
+ */
+export function RestoreDialog(props: RestoreDialogProps) {
+  const { namespace, snapshot } = props;
+  const about = [namespace ?? "", snapshot?.namespace ?? "", snapshot?.name ?? ""].join("\u0000");
+  return <RestoreForm key={about} {...props} />;
+}
+
+function RestoreForm({
+  namespace: fixedNamespace,
+  snapshot,
+  disabledReason,
+  presentation = "inline",
+  open,
+  onOpenChange,
+}: RestoreDialogProps) {
   const fieldId = useId();
-  const restore = useCreateRestore();
-  const reason = useCapabilityReason(namespace, "createRestores");
+  const [answers, setAnswers] = useState<RestoreAnswers>(() => blankAnswers(snapshot));
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
-  const [sourceKind, setSourceKind] = useState<SourceKind>("snapshotRef");
-  const [sourceInputs, setSourceInputs] = useState<SourceInputs>({
-    snapshotName: snapshot?.name ?? "",
-    snapshotNamespace: snapshot?.namespace ?? "",
-    policyName: "",
-    policyNamespace: "",
-    asOf: "",
-    offset: "",
-    username: "",
-    hostname: "",
-    identityPath: "",
-    snapshotId: "",
+  /** Back to how the dialog opens: every answer forgotten, `overwrite` unanswered. */
+  const reset = () => {
+    setAnswers(blankAnswers(snapshot));
+    setAdvancedOpen(false);
+  };
+  const submission = useSubmission<RestoreBody>(reset, () => {
+    setAnswers((prev) => ({ ...prev, overwrite: "" }));
   });
+  const restore = useCreateRestore({ onAccepted: submission.accepted });
+  /** An edit: whatever is in flight no longer owns the form. */
+  const update = (change: (prev: RestoreAnswers) => Partial<RestoreAnswers>) => {
+    submission.touched();
+    // An edit that moves the destination forgets the overwrite answer, and
+    // an unchosen destination follows the source (`applyEdit`).
+    setAnswers((prev) => applyEdit(prev, change, fixedNamespace));
+  };
 
-  const [targetKind, setTargetKind] = useState<TargetKind>("pvcRef");
-  const [targetInputs, setTargetInputs] = useState<TargetInputs>({
-    claimName: "",
-    newClaimName: "",
-    storageClass: "",
-    size: "",
-  });
+  const namespace = (fixedNamespace ?? answers.namespace).trim();
+  // A page that fixed the namespace can restore nowhere else, so its trigger
+  // is refused there. Otherwise the form always opens — someone who may
+  // restore only into `staging` must be able to open it from a `prod`
+  // snapshot — and the permission is reviewed for the destination that is
+  // chosen, holding the confirm.
+  const reviewed = namespace.length > 0 ? namespace : undefined;
+  const destinationReason = useCapabilityReason(reviewed, "createRestores");
+  const triggerReason = fixedNamespace !== undefined ? destinationReason : undefined;
 
-  const [overwrite, setOverwrite] = useState<OverwriteChoice>("");
-  const [projectCredentials, setProjectCredentials] = useState(false);
-  const [restoreName, setRestoreName] = useState("");
-  const [sourcePath, setSourcePath] = useState("");
-  const [pathLines, setPathLines] = useState("");
-  const [repositoryKind, setRepositoryKind] = useState("");
-  const [repositoryName, setRepositoryName] = useState("");
-  const [repositoryNamespace, setRepositoryNamespace] = useState("");
+  const { sourceKind, overwrite } = answers;
+  // The draft is the restore these answers add up to. The body that is sent
+  // and the sentence beside the confirm are both read from it.
+  const draft = restoreDraft(answers, namespace);
+  const { source, target, repository } = draft;
+  const body = draftBody(draft);
 
-  const source = buildSource(sourceKind, sourceInputs);
-  const target = buildTarget(targetKind, targetInputs);
-  const repository = buildRepository(repositoryKind, repositoryName, repositoryNamespace);
-  // `sourcePath` is meaningless for a snapshotRef and the handler refuses it,
-  // so it is never carried into the body from a stale input.
-  const selector = sourceKind === "snapshotRef" ? "" : sourcePath.trim();
-  const paths = splitPaths(pathLines);
-
-  const body: RestoreBody | undefined =
-    source === undefined || target === undefined || overwrite === ""
-      ? undefined
-      : {
-          namespace,
-          source,
-          target,
-          overwrite: overwrite === "yes",
-          ...(restoreName.trim().length > 0 ? { name: restoreName.trim() } : {}),
-          ...(selector.length > 0 ? { sourcePath: selector } : {}),
-          ...(paths.length > 0 ? { paths } : {}),
-          ...(repository !== undefined ? { repository } : {}),
-          ...(projectCredentials ? { credentialProjection: true } : {}),
-        };
+  // An answer that cannot be sent is named before one that is missing.
+  const invalid = sourceProblem(sourceKind, answers.source);
+  const blocked =
+    invalid ??
+    blockedReason({ namespace, source, target, overwrite, repository }) ??
+    (reviewed !== undefined ? destinationReason : undefined);
+  // The fields that can hold an error are all in Advanced: it stays open
+  // while one does, or the reason the confirm is held would be out of sight.
+  const advancedProblem = invalid !== undefined || repository.state === "invalid";
+  const set = advancedSet(answers);
 
   return (
     <ActionPanel
       label="Restore"
       icon={ArchiveRestore}
-      // A long form: it opens in the page, where it can be read at length.
-      presentation="inline"
-      variant="danger"
-      disabledReason={reason}
+      presentation={presentation}
+      disabledReason={disabledReason ?? triggerReason}
+      summary={<RestoreSummary sentences={restoreSentences(draft)} />}
       confirmLabel="Create the restore"
-      blockedReason={blockedReason(source, target, overwrite, repositoryKind, repositoryName)}
+      // Only an overwrite destroys anything: that is the one red commit.
+      confirmVariant={overwrite === "yes" ? "danger" : "primary"}
+      blockedReason={blocked}
       running={restore.isPending}
       onConfirm={() => {
         if (body !== undefined) {
+          submission.send(body);
           restore.mutate(body);
         }
       }}
       open={open}
       onOpenChange={onOpenChange}
     >
-      <p>
-        This creates a <span className="mono">Restore</span> in{" "}
-        <span className="mono">{namespace}</span>. The operator runs it in a mover Job; the
-        restore&apos;s page shows the outcome.
-      </p>
-
-      <RestoreSourceFields
-        fieldId={fieldId}
-        namespace={namespace}
-        kind={sourceKind}
-        onKind={setSourceKind}
-        inputs={sourceInputs}
-        setInputs={setSourceInputs}
-      />
-
-      <RestoreTargetFields
-        fieldId={fieldId}
-        namespace={namespace}
-        kind={targetKind}
-        onKind={setTargetKind}
-        inputs={targetInputs}
-        setInputs={setTargetInputs}
-        overwrite={overwrite}
-        onOverwrite={setOverwrite}
-      />
-
-      <div className="controls__field">
-        <label htmlFor={`${fieldId}-paths`}>Only these paths (optional, one per line)</label>
-        <textarea
-          id={`${fieldId}-paths`}
-          className="controls__input"
-          rows={3}
-          value={pathLines}
-          placeholder={"docs/report.odt\nmusic/album"}
-          onChange={(event) => {
-            setPathLines(event.target.value);
-          }}
+      <div className="restore-form">
+        <RestoreSourceFields
+          fieldId={fieldId}
+          answers={answers}
+          update={update}
+          kindFixed={snapshot !== undefined}
         />
-        <p className="action__note">
-          Relative to the snapshot root. Each file or directory is restored to the same place in the
-          target and nothing else is touched. Leave empty to restore the whole snapshot.
-        </p>
-      </div>
 
-      {sourceKind === "snapshotRef" ? (
-        <p className="action__note">
-          A source path cannot be chosen for this source: the <span className="mono">Snapshot</span>{" "}
-          is already one kopia source. Use a policy or identity source to pick a path.
-        </p>
-      ) : (
-        <Field
-          id={`${fieldId}-spath`}
-          label="Source path (optional)"
-          value={sourcePath}
-          set={setSourcePath}
-          placeholder="/pvc/data"
-        />
-      )}
-
-      <PickerField
-        id={`${fieldId}-repo-kind`}
-        label="Repository (optional)"
-        value={repositoryKind}
-        onChange={setRepositoryKind}
-        options={[
-          { value: "Repository", label: "Repository" },
-          { value: "ClusterRepository", label: "ClusterRepository" },
-        ]}
-        emptyLabel="Infer it from the source"
-        strategy="fixed"
-      />
-      {repositoryKind.length > 0 ? (
-        <>
-          <Field
-            id={`${fieldId}-repo-name`}
-            label="Repository name"
-            value={repositoryName}
-            set={setRepositoryName}
+        {fixedNamespace === undefined ? (
+          <DestinationNamespaceField
+            id={`${fieldId}-ns`}
+            label="Namespace"
+            value={answers.namespace}
+            onChange={(value) => {
+              // Chosen, it stays through later picks. Cleared, it goes back
+              // to following the source.
+              update((prev) =>
+                value.length > 0
+                  ? { namespace: value, namespaceChosen: true }
+                  : { namespace: sourceNamespace(prev), namespaceChosen: false },
+              );
+            }}
+            emptyLabel="Choose a namespace"
+            hint="The restore is created here, and the claim it writes must be here too."
           />
-          {repositoryKind === "Repository" ? (
-            <NamespaceField
-              id={`${fieldId}-repo-ns`}
-              label="Repository namespace"
-              value={repositoryNamespace}
-              onChange={setRepositoryNamespace}
-              emptyLabel={`${namespace} (the restore's)`}
-            />
-          ) : null}
-        </>
-      ) : null}
+        ) : (
+          <p className="action__note">
+            Restores into a claim in <span className="mono">{fixedNamespace}</span>.
+          </p>
+        )}
 
-      <fieldset className="action__choice">
-        <legend>Repository credentials</legend>
-        <p className="action__note">
-          The mover reads the repository with its credential <span className="mono">Secret</span>,
-          which it can only load from <span className="mono">{namespace}</span>. This is{" "}
-          <span className="mono">spec.credentialProjection.enabled</span>.
-        </p>
-        <Radio
-          id={`${fieldId}-creds-here`}
-          group={`${fieldId}-creds`}
-          checked={!projectCredentials}
-          onPick={() => {
-            setProjectCredentials(false);
+        <RestoreTargetFields
+          fieldId={fieldId}
+          answers={answers}
+          update={update}
+          onOverwrite={(answer) => {
+            // The costly question itself, answered again: this answer is kept.
+            submission.touched(true);
+            setAnswers((prev) => ({ ...prev, overwrite: answer }));
+          }}
+        />
+
+        <Disclosure
+          label="Advanced"
+          summary={set > 0 ? `${String(set)} set` : undefined}
+          open={advancedOpen || advancedProblem}
+          onOpenChange={(next) => {
+            // Held open over an error: closing it would hide why the confirm is
+            // blocked, and it must not fold away by itself once that is fixed.
+            setAdvancedOpen(advancedProblem || next);
           }}
         >
-          Use the <span className="mono">Secret</span> already in{" "}
-          <span className="mono">{namespace}</span>.
-        </Radio>
-        <Radio
-          id={`${fieldId}-creds-copy`}
-          group={`${fieldId}-creds`}
-          checked={projectCredentials}
-          onPick={() => {
-            setProjectCredentials(true);
-          }}
-        >
-          Copy the repository&apos;s <span className="mono">Secret</span> into{" "}
-          <span className="mono">{namespace}</span> for this restore. A{" "}
-          <span className="mono">ClusterRepository</span> must allow it with{" "}
-          <span className="mono">spec.credentialProjection.allowed</span>.
-        </Radio>
-      </fieldset>
-
-      <Field
-        id={`${fieldId}-name`}
-        label="Restore name (optional)"
-        value={restoreName}
-        set={setRestoreName}
-        placeholder="the server generates one"
-      />
+          <RestoreAdvancedFields
+            fieldId={fieldId}
+            answers={answers}
+            update={update}
+            namespace={namespace}
+            repositoryInvalid={repository.state === "invalid"}
+          />
+        </Disclosure>
+      </div>
     </ActionPanel>
   );
 }

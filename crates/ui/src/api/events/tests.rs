@@ -61,6 +61,25 @@ fn an_event_from_a_core_api_writer_still_has_a_time() {
     );
 }
 
+/// A repeating event keeps its first `eventTime`; only its series says it is
+/// still happening. Read by its start, an ongoing warning looks old and sorts
+/// under everything newer.
+#[test]
+fn a_repeating_event_is_dated_by_its_last_occurrence() {
+    let e = event(serde_json::json!({
+        "apiVersion": "events.k8s.io/v1",
+        "kind": "Event",
+        "metadata": { "name": "nas.17d", "namespace": "media" },
+        "eventTime": "2026-09-08T01:00:00.000000Z",
+        "series": { "count": 40, "lastObservedTime": "2026-09-08T04:00:00.250000Z" },
+        "regarding": { "kind": "Repository", "namespace": "media", "name": "nas" }
+    }));
+    assert_eq!(
+        event_row(&e).time.as_deref(),
+        Some("2026-09-08T04:00:00.250+00:00")
+    );
+}
+
 #[test]
 fn an_event_note_is_redacted_like_every_other_passthrough_text() {
     let e = event(serde_json::json!({

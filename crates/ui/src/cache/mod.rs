@@ -24,6 +24,7 @@
 //! read [`authz`] before changing it.
 
 pub mod authz;
+mod coverage;
 pub mod stores;
 
 use std::collections::BTreeSet;

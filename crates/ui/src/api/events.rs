@@ -14,11 +14,12 @@ use k8s_openapi::api::events::v1::Event;
 use kube::api::{Api, ListParams};
 use serde::Deserialize;
 
+use kopiur_ops::doctor::event_last_seen;
 use kopiur_ui_model::views::EventRow;
 
 use crate::AppState;
 use crate::api::problem::{ApiError, problem};
-use crate::api::{UiQuery, client_for, rfc3339};
+use crate::api::{UiQuery, client_for};
 use crate::auth::CurrentIdentity;
 use crate::auth::redact::redact_text;
 
@@ -59,10 +60,8 @@ pub fn field_selector(kind: &str, name: &str) -> String {
 
 /// **Pure.** One event as a table row.
 ///
-/// The timestamp is whichever of the three the writer set: `eventTime` is what
-/// `events.k8s.io/v1` writes, and the deprecated fields are what a controller
-/// still using the core API produces — a row with no time at all would sort to
-/// the bottom forever.
+/// The time is [`event_last_seen`], doctor's own reading: the last time a
+/// repeating event happened, not the first, so an ongoing warning stays on top.
 ///
 /// `note` is redacted: an event message is free text a controller composed, and
 /// a failing backup's event can quote the same kopia output the snapshot's log
@@ -81,24 +80,12 @@ pub fn event_row(e: &Event) -> EventRow {
         })
         .unwrap_or_default();
     EventRow {
-        time: e
-            .event_time
-            .as_ref()
-            .and_then(micro_rfc3339)
-            .or_else(|| e.deprecated_last_timestamp.as_ref().and_then(rfc3339))
-            .or_else(|| e.deprecated_first_timestamp.as_ref().and_then(rfc3339))
-            .or_else(|| e.metadata.creation_timestamp.as_ref().and_then(rfc3339)),
+        time: event_last_seen(e).map(|t| t.to_rfc3339()),
         r#type: e.type_.clone(),
         reason: e.reason.clone(),
         message: e.note.as_deref().map(redact_text),
         regarding,
     }
-}
-
-/// **Pure.** A `MicroTime` as RFC 3339.
-fn micro_rfc3339(t: &k8s_openapi::apimachinery::pkg::apis::meta::v1::MicroTime) -> Option<String> {
-    chrono::DateTime::from_timestamp(t.0.as_second(), t.0.subsec_nanosecond().max(0) as u32)
-        .map(|t| t.to_rfc3339())
 }
 
 /// **Pure.** Newest first, capped for display.

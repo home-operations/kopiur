@@ -88,6 +88,11 @@ export interface ActionPanelProps {
   /** What the action will do, and the fields it needs. */
   children: ReactNode;
   /**
+   * For a long form: the one sentence saying what confirming will do, kept
+   * with the committing row — beside the button, not scrolled away above it.
+   */
+  summary?: ReactNode;
+  /**
    * Controlled open state, for a bar that allows one open question at a time.
    * Omit both and the panel manages its own.
    */
@@ -119,6 +124,7 @@ export function ActionPanel({
   running,
   onConfirm,
   children,
+  summary,
   open,
   onOpenChange,
   presentation = "popover",
@@ -173,6 +179,9 @@ export function ActionPanel({
     <>
       <div className="action__prose">{children}</div>
       <div className="action__actions">
+        {summary !== undefined && summary !== null ? (
+          <div className="action__summary">{summary}</div>
+        ) : null}
         <ActionButton
           variant={confirmVariant}
           disabledReason={confirmReason}

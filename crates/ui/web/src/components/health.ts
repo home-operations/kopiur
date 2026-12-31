@@ -4,6 +4,7 @@ import {
   CirclePause,
   CirclePlay,
   Clock,
+  EyeOff,
   OctagonX,
   TriangleAlert,
   type LucideIcon,
@@ -79,6 +80,13 @@ export function healthLamp(health: Health): Lamp {
 export function loudLamp(word: string): Lamp {
   return { key: "failed", word, icon: OctagonX };
 }
+
+/**
+ * The neutral lamp for something the caller's rights hide — a repository they
+ * may not list. It is about the reader, not the object: never failed (nothing
+ * is known to be wrong) and never healthy (nothing is known at all).
+ */
+export const NOT_VISIBLE_LAMP: Lamp = { key: "unknown", word: "Not visible to you", icon: EyeOff };
 
 /**
  * The lamps worst first, for any strip or summary that counts by health:

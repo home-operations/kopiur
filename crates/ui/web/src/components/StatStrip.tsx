@@ -8,7 +8,10 @@ import type { UnwiredField } from "./unwired";
 /**
  * A value that is not there, said as what kind of not-there it is.
  *
- * - `loud` — a real problem the operator should act on ("never verified");
+ * - `loud` — a real problem the operator should act on ("never run");
+ * - `quiet` — a worded absence that is not, or is not known to be, a problem,
+ *   or one the view has already said loudly ("never" under a "Never
+ *   succeeded" pill);
  * - `unreported` — the CRD declares it, no controller writes it;
  * - `na` — it does not apply to this object.
  *
@@ -16,6 +19,7 @@ import type { UnwiredField } from "./unwired";
  */
 export type Absence =
   | { absent: "loud"; text: string }
+  | { absent: "quiet"; text: string }
   | { absent: "unreported"; field: UnwiredField }
   | { absent: "na" };
 
@@ -40,6 +44,8 @@ export function AbsenceText({ absence }: { absence: Absence }) {
           {absence.text}
         </span>
       );
+    case "quiet":
+      return <span className="absent">{absence.text}</span>;
     case "unreported":
       return <NotReported field={absence.field} />;
     case "na":

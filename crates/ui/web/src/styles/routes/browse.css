@@ -1,19 +1,14 @@
 /* ---- snapshot file browser: session, breadcrumbs, dir ledger, pager ------- */
 
-/* The intro and the way back out, on one line at width and stacked below it.
-   The prose is capped like every other `page__prose`; the button does not
-   stretch to meet it. */
-/* The page's one card: the snapshot being browsed (the picker that names it,
-   a way to its details, its facts in one row) and, under a rule, the browse
-   session that reads it. */
+/* The head of the page: the snapshot being browsed (the picker that names it,
+   a way to its details, its facts in one row) and, under it, the browse
+   session that reads it. No card: it sits on the page's one surface, and a
+   hairline under it sets it off from the files. */
 .browse-head {
   display: grid;
   gap: var(--space-3);
-  max-width: 46rem;
-  padding: var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--line);
 }
 
 .browse-head__pick {
@@ -38,17 +33,9 @@
 }
 
 .browse-head__body {
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--line);
-}
-
-/* Inside the card the session is a half of it, not a panel of its own. */
-.browse-head .browse-session {
-  max-width: none;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: none;
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
 }
 
 .browse-head .facts {
@@ -63,23 +50,72 @@
   gap: var(--space-1);
 }
 
-/* The one panel on this screen, and the one place the cost of browsing is
-   stated. A panel on the canvas: the warning plate inside it is the same
-   device the Finding's fix plate is, not a second card. */
+/* The session: the prompt that starts one (the one place the cost of
+   browsing is stated, on its warning plate), or the one line that says one is
+   running. No box of its own. */
 .browse-session {
   display: grid;
   gap: var(--space-3);
   justify-items: start;
   max-width: 46rem;
-  padding: var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
+}
+
+/* Running: one line — what it is and when it ends, Stop, and the way to its
+   details — that wraps on a phone. The line and the disclosure lend their
+   children to this row (`display: contents`), so the details' toggle sits on
+   the line and what it opens takes a row of its own under it. */
+.browse-session[data-running="true"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  max-width: none;
+}
+
+.browse-session[data-running="true"] > .browse-session__line,
+.browse-session[data-running="true"] > .disclosure {
+  display: contents;
+}
+
+.browse-session[data-running="true"] .button__reason,
+.browse-session[data-running="true"] .disclosure__body {
+  flex-basis: 100%;
+}
+
+.browse-session[data-running="true"] .disclosure__body {
+  max-width: 46rem;
+}
+
+/* On the line the toggle is a quiet link to more, not a section's heading. */
+.browse-session[data-running="true"] .disclosure__toggle {
+  color: var(--fg-muted);
+  font-weight: var(--weight-regular);
+}
+
+.browse-session__state {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.browse-session__state > svg {
+  flex: none;
+  align-self: center;
+}
+
+.browse-session__state strong {
+  color: var(--fg);
+  font-weight: var(--weight-semibold);
 }
 
 .browse-session__title {
   margin: 0;
-  font-size: var(--text-lg);
+  font-size: var(--text-md);
   font-weight: var(--weight-semibold);
   line-height: 1.25;
 }
@@ -220,9 +256,5 @@
   .browse-session__warning {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-2);
-  }
-
-  .browse-head {
-    flex-direction: column;
   }
 }

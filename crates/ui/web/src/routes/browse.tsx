@@ -5,6 +5,8 @@ import { type ReactNode, useEffect } from "react";
 import { useBrowseSession, useSnapshot, useSnapshotTree } from "../api/hooks";
 import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
+import { readState, visibleData } from "../components/readState";
+import { StaleNotice } from "../components/StaleNotice";
 import { ActiveSnapshot, BrowseNote } from "../components/browse/ActiveSnapshot";
 import { Breadcrumbs } from "../components/browse/Breadcrumbs";
 import { Listing, RefusedPath } from "../components/browse/Listing";
@@ -28,6 +30,10 @@ import { namespaceFromSearch } from "../util/namespace";
  * [`SessionBar`]: listing a directory needs a mover pod holding the
  * repository open, with that repository's credentials mounted, execed into as
  * the signed-in user. The panel says so where the session is started.
+ *
+ * **The files start high on the page.** There is no introduction above the
+ * snapshot's head, and a running session is one line under it
+ * ([`SessionBar`]), so the listing is what the screen is given to.
  *
  * **The snapshot is part of the address** (`?snapshot=namespace/name`), and
  * the head of the page says which one it is and picks another. A snapshot's
@@ -111,10 +117,6 @@ function BrowseRoute() {
 
   return (
     <div className="page">
-      <p className="page__prose">
-        The files inside a snapshot, read from the repository through a browse session. Sizes and
-        times are as they were when the snapshot was taken.
-      </p>
       {target === null ? (
         <ActiveSnapshot target={null} value="" scope={scope}>
           {asked.length > 0 ? (
@@ -171,23 +173,32 @@ function Browser({ namespace, name, scope, search }: BrowserProps) {
   // The operator says up front whether there are files to read. Asked first,
   // so a failed or still-running backup never costs a session request.
   const detail = useSnapshot(namespace, name);
-  const blocker = detail.isSuccess && !detail.data.browsable ? detail.data.browseBlocker : null;
+  // What it last said stands through a refresh that fails: a snapshot that
+  // cannot be browsed does not become browsable because a poll was dropped.
+  const known = visibleData(detail);
+  const blocked = known !== undefined && !known.browsable;
+  const blocker = blocked ? known.browseBlocker : null;
   const session = useBrowseSession(namespace, name, {
-    enabled: detail.isError || (detail.isSuccess && detail.data.browsable),
+    enabled: known !== undefined ? known.browsable : detail.isError,
   });
   const treeParams = { path: path ?? "", offset };
   const tree = useSnapshotTree(namespace, name, treeParams, {
     // Never issue a read that cannot be served: without a session `…/tree` is
     // a guaranteed 409, and a path the server refuses is a guaranteed 400.
-    enabled: session.data != null && path !== null,
+    enabled: visibleData(session) != null && path !== null,
   });
+
+  // A refresh that fails over an answer already on screen keeps the answer
+  // (`readState.ts`): a 503 on a poll must not take a listing away.
+  const sessionRead = readState(session);
+  const treeRead = readState(tree);
 
   // The session can lapse between the page render and this listing, and the
   // read is the first thing that finds out. Its 409 supersedes the session
   // query's cached answer: the prompt is the truth, not the running panel.
   const treeFailure = tree.error !== null ? classifyBrowseFailure(tree.error.problem) : null;
   const lapsed = treeFailure?.state === "sessionRequired";
-  const live = lapsed ? null : (session.data ?? null);
+  const live = lapsed || sessionRead.state !== "ready" ? null : sessionRead.data;
 
   const card = (body: ReactNode) => (
     <ActiveSnapshot target={{ namespace, name }} value={`${namespace}/${name}`} scope={scope}>
@@ -195,7 +206,7 @@ function Browser({ namespace, name, scope, search }: BrowserProps) {
     </ActiveSnapshot>
   );
 
-  if (detail.isSuccess && !detail.data.browsable) {
+  if (blocked) {
     return card(
       <BrowseNote title={`${name} cannot be browsed`}>
         {blocker ?? "The operator did not say why."}
@@ -203,20 +214,20 @@ function Browser({ namespace, name, scope, search }: BrowserProps) {
     );
   }
 
-  if (session.isPending) {
+  if (sessionRead.state === "loading") {
     return card(<LoadingState what={`the browse session for ${name}`} rows={3} />);
   }
 
   // A failure the hook did not fold to `null` — a 403 on the session read, a
   // gateway's 502. The prompt would be a lie here: nothing was asked and
   // refused, the question itself could not be put.
-  if (session.isError) {
+  if (sessionRead.state === "failed") {
     return card(
       <ErrorState
-        problem={session.error.problem}
+        problem={sessionRead.problem}
         what={`the browse session for ${name}`}
         onRetry={
-          classifyBrowseFailure(session.error.problem).state === "tooLarge"
+          classifyBrowseFailure(sessionRead.problem).state === "tooLarge"
             ? undefined
             : () => void session.refetch()
         }
@@ -226,7 +237,14 @@ function Browser({ namespace, name, scope, search }: BrowserProps) {
 
   return (
     <>
-      {card(<SessionBar namespace={namespace} name={name} session={live} lapsed={lapsed} />)}
+      {card(
+        <>
+          {sessionRead.stale !== null ? (
+            <StaleNotice stale={sessionRead.stale} onRetry={() => void session.refetch()} />
+          ) : null}
+          <SessionBar namespace={namespace} name={name} session={live} lapsed={lapsed} />
+        </>,
+      )}
       {live === null ? null : (
         <section className="page__section" aria-label="Snapshot contents">
           {path === null ? (
@@ -240,14 +258,17 @@ function Browser({ namespace, name, scope, search }: BrowserProps) {
                 rootLabel={name}
                 scope={scope}
               />
+              {treeRead.state === "ready" && treeRead.stale !== null ? (
+                <StaleNotice stale={treeRead.stale} onRetry={() => void tree.refetch()} />
+              ) : null}
               <Listing
                 namespace={namespace}
                 name={name}
                 path={path}
                 scope={scope}
                 pending={tree.isPending || tree.isFetching}
-                problem={tree.error?.problem}
-                listing={tree.data}
+                problem={treeRead.state === "failed" ? treeRead.problem : undefined}
+                listing={treeRead.state === "ready" ? treeRead.data : undefined}
                 onRetry={() => void tree.refetch()}
               />
             </>

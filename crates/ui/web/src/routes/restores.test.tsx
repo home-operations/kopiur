@@ -14,6 +14,7 @@ import {
   nth,
   problemResponse,
   sentBody,
+  typeOption,
 } from "../test-utils";
 
 const RESTORE = "/api/v1/actions/restore";
@@ -118,7 +119,7 @@ describe("Restores", () => {
       expect(trigger).not.toHaveAttribute("aria-disabled");
     });
     await user.click(trigger);
-    await user.type(screen.getByLabelText("Snapshot name"), "nightly-1");
+    await typeOption(user, "Snapshot", "nightly-1");
     await user.type(screen.getByLabelText("Claim name"), "data");
     await user.click(screen.getByRole("radio", { name: /Overwrite them/ }));
     await user.click(screen.getByRole("button", { name: "Create the restore" }));
@@ -131,12 +132,44 @@ describe("Restores", () => {
     expect(sentBody(RESTORE)).toEqual(expected);
   });
 
-  it("offers no create control cluster-wide, and says which scope to pick", async () => {
+  it("creates a restore from all namespaces, in the namespace the form is given", async () => {
+    mockApi({
+      "/api/v1/restores": jsonResponse(rows),
+      [RESTORE]: jsonResponse({
+        kind: "Restore",
+        created: [{ namespace: "billing", name: "recover-db" }],
+        requestedAt: null,
+        note: null,
+      } satisfies ActionReceipt),
+    });
+    mountApp("/restores");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Restore" }));
+    // No scope to inherit: the form asks where, and creates there.
+    await typeOption(user, "Namespace", "billing");
+    await typeOption(user, "Snapshot", "nightly-1");
+    await user.type(screen.getByLabelText("Claim name"), "data");
+    await user.click(screen.getByRole("radio", { name: /Leave/ }));
+    const create = screen.getByRole("button", { name: "Create the restore" });
+    await waitFor(() => {
+      expect(create).not.toHaveAttribute("aria-disabled");
+    });
+    await user.click(create);
+    expect(sentBody(RESTORE)).toMatchObject({
+      namespace: "billing",
+      target: { pvcRef: { name: "data" } },
+      overwrite: false,
+    });
+  });
+
+  it("offers the create control under all namespaces too, beside the filter", async () => {
     mockApi({ "/api/v1/restores": jsonResponse(rows) });
     mountApp("/restores");
-    const region = await screen.findByRole("region", { name: "Actions" });
-    expect(region).toHaveTextContent("Scope this page to a namespace");
-    expect(within(region).queryByRole("button", { name: "Restore" })).toBeNull();
+    await table();
+    const toolbar = screen.getByRole("region", { name: "Filters" });
+    expect(within(toolbar).getByRole("button", { name: "Restore" })).toBeInTheDocument();
+    // No "scope this page to a namespace first": the dialog asks for one.
+    expect(document.body).not.toHaveTextContent("Scope this page to a namespace");
   });
 
   it("keeps the create control visible and explained without createRestores", async () => {
@@ -196,14 +229,39 @@ describe("Restores", () => {
 });
 
 describe("Restores — kind identity", () => {
-  it("stripes each restore and names its repository as a reference", async () => {
+  it("marks each restore and names its repository as a reference", async () => {
     mockApi({ "/api/v1/restores": jsonResponse(rows) });
     mountApp("/restores");
     const row = nth(bodyRows(await table()), 0);
     expect(row).toHaveAttribute("data-kind", "restore");
-    expect(row.querySelector("td.has-stripe .kind-chip svg")).not.toBeNull();
+    expect(row.querySelector(".has-stripe")).toBeNull();
     expect(row.querySelector('a.ref[data-kind="repository"]')?.getAttribute("href")).toMatch(
       /inspect=repository%2Fmedia%2Fnas$/,
     );
+  });
+
+  it("never says not started of a restore that ran: its start was not recorded", async () => {
+    mockApi({ "/api/v1/restores": jsonResponse(rows) });
+    mountApp("/restores");
+    const table = await screen.findByRole("table", { name: "Restores" });
+    const failed = nth(bodyRows(table), 1);
+    expect(failed).toHaveTextContent("Failed");
+    expect(failed).toHaveTextContent("start not recorded");
+    expect(failed).not.toHaveTextContent("not started");
+  });
+
+  it("says not started of one still waiting, and keeps the server's newest-first order", async () => {
+    const waiting: RestoreRow = { ...nth(rows, 1), name: "queued", phase: "pending" };
+    // As the server sends them: newest first by creation, whatever their names
+    // or start times would sort to.
+    mockApi({ "/api/v1/restores": jsonResponse([waiting, nth(rows, 1), nth(rows, 0)]) });
+    mountApp("/restores");
+    const body = bodyRows(await screen.findByRole("table", { name: "Restores" }));
+    expect(body.map((r) => within(r).getAllByRole("link")[0]?.textContent)).toEqual([
+      "queued",
+      "failed-one",
+      "recover-db",
+    ]);
+    expect(nth(body, 0)).toHaveTextContent("not started");
   });
 });

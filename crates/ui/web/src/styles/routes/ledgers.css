@@ -1,7 +1,9 @@
 /* ---- policy ledger and detail --------------------------------------------- */
 
-.policy-table__repos {
+/* One repository a policy names, with what is wrong with it under its name. */
+.policy-table__repo {
   display: grid;
+  justify-items: start;
   gap: 2px;
   min-width: 0;
 }
@@ -10,8 +12,8 @@
   min-width: 9rem;
 }
 
-/* Not suspended is a word, not a lamp: a policy carries no operator health,
-   and a green lamp here would claim one. */
+/* Running and fine is a word, not a lamp: the Last run pill beside it is the
+   row's one check mark. Every other state is the policy's pill. */
 .policy-table__active {
   color: var(--fg-muted);
 }
@@ -59,12 +61,6 @@
   white-space: nowrap;
 }
 
-/* An absence that is merely an absence (no next slot computed) stays quiet:
-   it is usually just a suspended schedule. */
-.schedule-table__absent {
-  color: var(--fg-muted);
-}
-
 .schedule-table__action {
   min-width: 0;
 }
@@ -95,10 +91,23 @@
   min-width: 0;
 }
 
+/* The restore drawer's worded absence (`drawer/restore/RestoreTabs`); the
+   table itself uses `.absent`, like every other table. */
 .restore-table__absent {
   font-size: var(--text-xs);
   color: var(--fg-muted);
   overflow-wrap: anywhere;
+}
+
+/* ---- maintenance ledger --------------------------------------------------- */
+
+/* When a track last ran and, only when some have, how many runs in a row
+   failed — beside the time, wrapping under it in a narrowed column. */
+.maintenance-table__last {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--space-2);
 }
 
 /* ---- maintenance regions -------------------------------------------------- */
@@ -166,11 +175,6 @@
   justify-items: start;
   gap: var(--space-1);
   min-width: 0;
-}
-
-/* No run has completed: an absence that is nobody's fault, so it stays quiet. */
-.run-outcome__none {
-  color: var(--fg-muted);
 }
 
 /* The failure message is the operator's own and can run long; the cell keeps

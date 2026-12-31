@@ -1,149 +1,117 @@
-import type { Dispatch, SetStateAction } from "react";
+import { PickerField } from "../PickerField";
+import { Field } from "./fields";
+import type { RestoreAnswers } from "./restoreAnswers";
+import { type SourceInputs, type SourceKind, refValue, splitRef } from "./restoreBody";
+import { PolicyRefField, SnapshotRefField } from "./restorePickers";
 
-import { NamespaceField } from "../ResourceFields";
-import { Field, Radio } from "./fields";
-import type { SourceInputs, SourceKind } from "./restoreBody";
+/** What a group of the restore form's fields is handed. */
+export interface RestoreFieldsProps {
+  fieldId: string;
+  answers: RestoreAnswers;
+  /** Apply an edit, computed from the answers as they are when it lands. */
+  update: (change: (prev: RestoreAnswers) => Partial<RestoreAnswers>) => void;
+}
+
+/** The three sources the wire type allows, in the words of someone restoring. */
+const SOURCES: readonly { value: SourceKind; label: string }[] = [
+  { value: "snapshotRef", label: "A snapshot" },
+  { value: "fromPolicy", label: "The latest snapshot of a policy" },
+  { value: "identity", label: "A kopia identity" },
+];
+
+function isSourceKind(value: string): value is SourceKind {
+  return SOURCES.some((source) => source.value === value);
+}
 
 /**
- * The restore form's Source question: the three sources the wire type allows
- * (a `Snapshot` by name, a policy's latest, a kopia identity) as radios, and
- * the fields of whichever is chosen. Each variant keeps its own inputs, so
- * switching away and back loses nothing typed.
+ * The restore form's first question: what to restore from. A `Snapshot` is
+ * picked from the list, a policy likewise (its latest snapshot is used), and
+ * a kopia identity — `user@host`, for snapshots this operator did not take —
+ * is typed, because nothing lists those. Each source keeps its own answers,
+ * so switching away and back loses nothing.
+ *
+ * A picked snapshot or policy carries its namespace, and the field shows it
+ * (`namespace/name`). Until the reader chooses where to restore, the
+ * destination is that namespace and follows every pick — the claim is almost
+ * always beside what was backed up, and a destination left over from an
+ * earlier pick is how one namespace's data lands in another's claim. Once
+ * chosen it stays, and the form says when the two differ (`RestoreSummary`).
+ *
+ * The optional refinements of a source (a policy's step back, an identity's
+ * path) are with the other rare fields, in `RestoreAdvancedFields`.
  */
 export function RestoreSourceFields({
   fieldId,
-  namespace,
-  kind,
-  onKind,
-  inputs,
-  setInputs,
-}: {
-  fieldId: string;
-  /** The restore's namespace — what an empty namespace field falls back to. */
-  namespace: string;
-  kind: SourceKind;
-  onKind: (kind: SourceKind) => void;
-  inputs: SourceInputs;
-  setInputs: Dispatch<SetStateAction<SourceInputs>>;
+  answers,
+  update,
+  kindFixed = false,
+}: RestoreFieldsProps & {
+  /**
+   * The form was opened on a snapshot: the other kinds of source are not
+   * offered, only which snapshot (already chosen, still changeable).
+   */
+  kindFixed?: boolean | undefined;
 }) {
-  const field = (key: keyof SourceInputs) => (value: string) => {
-    setInputs((prev) => ({ ...prev, [key]: value }));
+  const { source } = answers;
+  const typed = (key: keyof SourceInputs) => (value: string) => {
+    update((prev) => ({ source: { ...prev.source, [key]: value } }));
+  };
+  /** A picked `namespace/name`, into the two inputs of its source. */
+  const picked = (name: keyof SourceInputs, namespace: keyof SourceInputs) => (value: string) => {
+    const ref = splitRef(value);
+    update((prev) => ({
+      // A destination nobody chose follows this pick (`applyEdit`).
+      source: { ...prev.source, [name]: ref.name, [namespace]: ref.namespace },
+    }));
   };
   return (
     <>
-      <fieldset className="action__choice">
-        <legend>Source</legend>
-        <Radio
-          id={`${fieldId}-src-snapshot`}
-          group={`${fieldId}-src`}
-          checked={kind === "snapshotRef"}
-          onPick={() => {
-            onKind("snapshotRef");
+      {kindFixed ? null : (
+        <PickerField
+          id={`${fieldId}-src`}
+          label="Restore from"
+          value={answers.sourceKind}
+          onChange={(value) => {
+            if (isSourceKind(value)) update(() => ({ sourceKind: value }));
           }}
-        >
-          A <span className="mono">Snapshot</span> resource, by name.
-        </Radio>
-        <Radio
-          id={`${fieldId}-src-policy`}
-          group={`${fieldId}-src`}
-          checked={kind === "fromPolicy"}
-          onPick={() => {
-            onKind("fromPolicy");
-          }}
-        >
-          The latest snapshot a <span className="mono">SnapshotPolicy</span> produced, optionally
-          stepped back in time.
-        </Radio>
-        <Radio
-          id={`${fieldId}-src-identity`}
-          group={`${fieldId}-src`}
-          checked={kind === "identity"}
-          onPick={() => {
-            onKind("identity");
-          }}
-        >
-          A kopia identity — <span className="mono">user@host:/path</span> — including snapshots
-          this operator did not take.
-        </Radio>
-      </fieldset>
+          options={SOURCES}
+          strategy="fixed"
+        />
+      )}
 
-      {kind === "snapshotRef" ? (
-        <>
-          <Field
-            id={`${fieldId}-snap`}
-            label="Snapshot name"
-            value={inputs.snapshotName}
-            set={field("snapshotName")}
-          />
-          <NamespaceField
-            id={`${fieldId}-snap-ns`}
-            label="Snapshot namespace"
-            value={inputs.snapshotNamespace}
-            onChange={field("snapshotNamespace")}
-            emptyLabel={`${namespace} (the restore's)`}
-          />
-        </>
+      {answers.sourceKind === "snapshotRef" ? (
+        <SnapshotRefField
+          id={`${fieldId}-snap`}
+          label="Snapshot"
+          placeholder="Choose a snapshot"
+          value={refValue(source.snapshotName, source.snapshotNamespace)}
+          onChange={picked("snapshotName", "snapshotNamespace")}
+        />
       ) : null}
 
-      {kind === "fromPolicy" ? (
-        <>
-          <Field
-            id={`${fieldId}-pol`}
-            label="Policy name"
-            value={inputs.policyName}
-            set={field("policyName")}
-          />
-          <NamespaceField
-            id={`${fieldId}-pol-ns`}
-            label="Policy namespace"
-            value={inputs.policyNamespace}
-            onChange={field("policyNamespace")}
-            emptyLabel={`${namespace} (the restore's)`}
-          />
-          <Field
-            id={`${fieldId}-asof`}
-            label="As of (optional)"
-            value={inputs.asOf}
-            set={field("asOf")}
-            placeholder="2026-09-08T02:00:00Z"
-          />
-          <Field
-            id={`${fieldId}-offset`}
-            label="Steps back (optional)"
-            value={inputs.offset}
-            set={field("offset")}
-            placeholder="0 is the latest"
-          />
-        </>
+      {answers.sourceKind === "fromPolicy" ? (
+        <PolicyRefField
+          id={`${fieldId}-pol`}
+          label="Policy"
+          placeholder="Choose a policy"
+          value={refValue(source.policyName, source.policyNamespace)}
+          onChange={picked("policyName", "policyNamespace")}
+        />
       ) : null}
 
-      {kind === "identity" ? (
+      {answers.sourceKind === "identity" ? (
         <>
           <Field
             id={`${fieldId}-user`}
             label="Kopia username"
-            value={inputs.username}
-            set={field("username")}
+            value={source.username}
+            set={typed("username")}
           />
           <Field
             id={`${fieldId}-host`}
             label="Kopia hostname"
-            value={inputs.hostname}
-            set={field("hostname")}
-          />
-          <Field
-            id={`${fieldId}-ipath`}
-            label="Source path (optional)"
-            value={inputs.identityPath}
-            set={field("identityPath")}
-            placeholder="/data"
-          />
-          <Field
-            id={`${fieldId}-manifest`}
-            label="Kopia manifest ID (optional)"
-            value={inputs.snapshotId}
-            set={field("snapshotId")}
-            placeholder="the newest match"
+            value={source.hostname}
+            set={typed("hostname")}
           />
         </>
       ) : null}

@@ -8,11 +8,14 @@
  */
 
 /**
- * Placeholder for an absent value in a table cell, matching the CLI's
- * `EMPTY_CELL`. Never render an absent size as `0 B` or an absent time as
- * `now`: an absence is a fact of its own.
+ * Placeholder for an absent value in a table cell: the em dash the stat strip
+ * and the facts list already use for "does not apply", so a cell, a stat and a
+ * fact never mark the same absence two ways. (The CLI's `EMPTY_CELL` is a
+ * hyphen, which a terminal column needs; here it read as a minus sign beside
+ * a number.) Never render an absent size as `0 B` or an absent time as `now`:
+ * an absence is a fact of its own.
  */
-export const EMPTY_CELL = "-";
+export const EMPTY_CELL = "—";
 
 /**
  * A count where zero is a measurement and absent is not one: `0`, `12,345`.
@@ -187,4 +190,17 @@ export function formatTimestamp(at: string | Date | null | undefined): string {
     return EMPTY_CELL;
   }
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+}
+
+/**
+ * The local time of day to the second: `14:34:56`. For an instant the reader
+ * knows is recent — when the data on screen was read — where the date would
+ * only be noise; `formatTimestamp` is its `title`.
+ */
+export function formatClock(at: string | Date | null | undefined): string {
+  const date = parseInstant(at);
+  if (date === null) {
+    return EMPTY_CELL;
+  }
+  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
 }

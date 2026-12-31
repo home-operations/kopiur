@@ -4,11 +4,13 @@ import { SEARCH_MIN_CHARS, usePolicies, useRepositories, useSnapshots } from "..
 import type { SnapshotRow } from "../api/types";
 import { relativeTime } from "../util/format";
 import { useCurrentNamespace } from "../util/namespace";
-import { KindChip } from "./KindMark";
+import { KindGlyph } from "./KindMark";
 import { useNamespaceOptions } from "./namespaceOptions";
 import { repositoryKey } from "./pickerChoices";
 import { PickerField } from "./PickerField";
 import type { PickerOption } from "./PickerOptions";
+import { pickerStatus } from "./pickerStatus";
+import { visibleData } from "./readState";
 
 /** Fetch only after the field's list is first opened. */
 function useOpened(): [boolean, () => void] {
@@ -40,13 +42,14 @@ export function NamespaceField({
   ...field
 }: FieldProps & { value: string; onChange: (value: string) => void }) {
   const [opened, onOpen] = useOpened();
-  const { options } = useNamespaceOptions(opened);
+  const { options, status } = useNamespaceOptions(opened);
   return (
     <PickerField
       {...field}
       value={value}
       onChange={onChange}
       options={options}
+      status={status}
       search="namespaces"
       freeform
       onOpen={onOpen}
@@ -67,13 +70,13 @@ export function PolicyField({
   const [opened, onOpen] = useOpened();
   const policies = usePolicies(useCurrentNamespace(), { enabled: opened });
   const where = new Map<string, string[]>();
-  for (const policy of policies.isSuccess ? policies.data : []) {
+  for (const policy of visibleData(policies) ?? []) {
     where.set(policy.name, [...(where.get(policy.name) ?? []), policy.namespace]);
   }
   const options: PickerOption[] = [...where].map(([name, namespaces]) => ({
     value: name,
     label: name,
-    icon: <KindChip kind="snapshotPolicy" size="sm" />,
+    icon: <KindGlyph kind="snapshotPolicy" />,
     meta: namespaces.join(", "),
   }));
   return (
@@ -83,6 +86,7 @@ export function PolicyField({
       value={value}
       onChange={onChange}
       options={options}
+      status={pickerStatus(policies)}
       search="policies"
       freeform
       onOpen={onOpen}
@@ -92,7 +96,7 @@ export function PolicyField({
 
 /**
  * Repositories, any number, picked from the ones in the shell's scope —
- * namespaced and cluster-scoped together, each with its kind chip. A choice
+ * namespaced and cluster-scoped together, each with its kind glyph. A choice
  * is the repository's qualified key, which carries its kind and namespace, so
  * two repositories with one name are never confused; a typed name is sent
  * bare and located in the listing's namespace.
@@ -104,12 +108,12 @@ export function RepositoryField({
 }: FieldProps & { value: readonly string[]; onChange: (value: string[]) => void }) {
   const [opened, onOpen] = useOpened();
   const repositories = useRepositories(useCurrentNamespace(), { enabled: opened });
-  const options: PickerOption[] = (repositories.isSuccess ? repositories.data : []).map((repo) => {
+  const options: PickerOption[] = (visibleData(repositories) ?? []).map((repo) => {
     const cluster = repo.kindPath === "cluster-repository";
     return {
       value: repositoryKey(repo.kindPath, repo.namespace, repo.name),
       label: repo.name,
-      icon: <KindChip kind={cluster ? "clusterRepository" : "repository"} size="sm" />,
+      icon: <KindGlyph kind={cluster ? "clusterRepository" : "repository"} />,
       meta: cluster ? "cluster" : (repo.namespace ?? undefined),
     };
   });
@@ -120,6 +124,7 @@ export function RepositoryField({
       value={value}
       onChange={onChange}
       options={options}
+      status={pickerStatus(repositories)}
       search="repositories"
       freeform
       // Before the list is fetched, a key still reads as the name.
@@ -168,16 +173,13 @@ export function SnapshotField({
     { enabled: opened && term.length >= SEARCH_MIN_CHARS },
   );
   const rows = new Map<string, SnapshotRow>();
-  for (const row of [
-    ...(newest.isSuccess ? newest.data.items : []),
-    ...(named.isSuccess ? named.data.items : []),
-  ]) {
+  for (const row of [...(visibleData(newest)?.items ?? []), ...(visibleData(named)?.items ?? [])]) {
     rows.set(`${row.namespace}/${row.name}`, row);
   }
   const options: PickerOption[] = [...rows].map(([key, row]) => ({
     value: key,
     label: row.name,
-    icon: <KindChip kind="snapshot" size="sm" />,
+    icon: <KindGlyph kind="snapshot" />,
     meta: [
       scope === undefined ? row.namespace : null,
       row.policy ?? null,
@@ -193,6 +195,7 @@ export function SnapshotField({
       value={value}
       onChange={onChange}
       options={options}
+      status={pickerStatus(newest, named)}
       placeholder={placeholder}
       search="snapshots"
       onSearch={setTyped}

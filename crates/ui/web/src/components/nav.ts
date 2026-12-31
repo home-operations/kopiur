@@ -35,7 +35,7 @@ export interface NavItem {
   to: NavPath;
   label: string;
   icon: LucideIcon;
-  /** The kind the section lists, which tints its chip; none for the tool pages. */
+  /** The kind the section lists; none for the tool pages. */
   kind?: ObjectKind | undefined;
 }
 

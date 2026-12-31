@@ -5,8 +5,11 @@ import type { ActionReceipt, Problem } from "../../api/types";
  * of answer cannot be pushed without the toaster rendering it.
  */
 export type ToastEntry =
-  /** Accepted: the receipt, worded as requested, never as done. */
-  | { kind: "receipt"; label: string; receipt: ActionReceipt }
+  /**
+   * Accepted: the receipt. Worded as requested, never as done — unless the
+   * action is complete when the request returns, and says so itself (`done`).
+   */
+  | { kind: "receipt"; label: string; done?: string | undefined; receipt: ActionReceipt }
   /** Refused: the problem's what / why / fix. Stays until closed. */
   | { kind: "problem"; label: string; problem: Problem };
 

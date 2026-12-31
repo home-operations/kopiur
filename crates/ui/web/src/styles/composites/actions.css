@@ -17,9 +17,8 @@
   max-width: 34rem;
   padding: var(--space-4);
   border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  /* Canvas, not surface: inside a hero card the panel reads as set into it. */
-  background: var(--bg-canvas);
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
 }
 
 /* The same question floating over a page of cards (`presentation="popover"`):
@@ -31,9 +30,27 @@
   padding: var(--space-4);
 }
 
+/* A question's fields are wide enough to read their own placeholder and a
+   picked name, and their control fills them. */
 .action__confirm .controls__field,
 .action__popover .controls__field {
-  max-width: 12rem;
+  max-width: 20rem;
+}
+
+.action__popover .controls__input,
+.action__popover .picker-field__button {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+
+/* A long value is cut inside its field, never allowed to widen it. */
+.action__popover .picker-field {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.action__popover .picker-field__value {
+  min-width: 0;
 }
 
 .action__prose {
@@ -50,7 +67,16 @@
 .action__actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
+}
+
+/* Why the confirm is held goes under the two buttons, on a line of its own:
+   between them it pushed Cancel onto a third line. */
+.action__actions > .button__reason {
+  order: 1;
+  flex-basis: 100%;
+  margin-left: 0;
 }
 
 /* ---- toasts: what every action answered ---------------------------------- */
@@ -82,10 +108,10 @@
   overflow: hidden;
   padding: var(--space-3) var(--space-3) calc(var(--space-3) + 2px) var(--space-4);
   border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--bg-surface);
   color: var(--fg);
-  box-shadow: var(--shadow-2);
+  box-shadow: var(--shadow-float);
   pointer-events: auto;
   animation: toast-in var(--dur-base) cubic-bezier(0.2, 0, 0, 1);
 }
@@ -177,7 +203,7 @@
   bottom: 0;
   left: 0;
   height: 2px;
-  background: var(--health-healthy-fg);
+  background: var(--line-strong);
   transform-origin: left center;
   animation: toast-decay var(--toast-ms) linear var(--toast-elapsed, 0ms) forwards;
 }
@@ -215,4 +241,24 @@
   .toast__timer {
     display: none;
   }
+}
+
+/* The sentence a long form ends on, above its two buttons: what confirming
+   will write where. Ink, not muted — it is the thing to read before the click. */
+.action__actions > .action__summary {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+.restore-summary {
+  margin: 0;
+  max-width: 34rem;
+  color: var(--fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-prose);
+  overflow-wrap: anywhere;
+}
+
+.restore-summary strong {
+  font-weight: var(--weight-semibold);
 }

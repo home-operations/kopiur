@@ -56,3 +56,6 @@ tracing-subscriber = { workspace = true }
 [dev-dependencies]
 # The shared browse fake (`kopiur_ops::browse::testutil`), test-only.
 kopiur-ops = { workspace = true, features = ["testutil"] }
+# The hermetic mock apiserver client, for a doctor run end to end.
+kopiur-testkit = { workspace = true }
+http = { workspace = true }

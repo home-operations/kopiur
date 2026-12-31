@@ -2,7 +2,11 @@ use super::*;
 
 fn cred_row(name: &str, probe: SecretProbe, evidence: ConnectEvidence) -> CredentialRow {
     CredentialRow {
-        repository: "Repository/nas".into(),
+        repository: FindingTarget {
+            kind: FindingKind::Repository,
+            namespace: None,
+            name: "nas".into(),
+        },
         namespace: Some("media".into()),
         name: name.into(),
         probe,
@@ -100,7 +104,7 @@ fn a_missing_secret_fails_and_an_unreadable_one_warns_whatever_else_was_denied()
     let (what, ..) = fail_parts(&missing.outcome);
     assert_eq!(
         what,
-        "missing credential Secret(s): Repository/nas: secret media/pw not found"
+        "1 missing credential Secret(s): Repository/nas: secret media/pw not found"
     );
     assert_eq!(
         missing.denied,
@@ -109,12 +113,16 @@ fn a_missing_secret_fails_and_an_unreadable_one_warns_whatever_else_was_denied()
     );
 
     let mut no_namespace = cred_row("pw", SecretProbe::Missing, ConnectEvidence::None);
-    no_namespace.repository = "ClusterRepository/shared".into();
+    no_namespace.repository = FindingTarget {
+        kind: FindingKind::ClusterRepository,
+        namespace: None,
+        name: "shared".into(),
+    };
     no_namespace.namespace = None;
     let (what, ..) = fail_parts(&credentials_outcome(&[no_namespace]).outcome);
     assert_eq!(
         what,
-        "missing credential Secret(s): ClusterRepository/shared: secret \"pw\" has no \
+        "1 missing credential Secret(s): ClusterRepository/shared: secret \"pw\" has no \
              namespace (set one on the ClusterRepository's reference)"
     );
 

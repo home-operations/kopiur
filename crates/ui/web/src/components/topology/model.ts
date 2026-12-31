@@ -23,11 +23,12 @@ import type {
   GraphEdge,
   GraphNode,
   NodeKind,
+  NodePresence,
   ObjectKind,
   RepositoryGraph,
 } from "../../api/types";
 import { unknownVariant } from "../../util/assertNever";
-import { type HealthKey, type Lamp, healthLamp } from "../health";
+import { type HealthKey, type Lamp, NOT_VISIBLE_LAMP, healthLamp } from "../health";
 
 /** The `data-edge` keys the stylesheet draws; `unknown` is a kind this bundle has not seen. */
 export type EdgeStyleKey = EdgeKind | "unknown";
@@ -54,7 +55,13 @@ export interface TopologyNode {
   lamp: Lamp;
   /** The kind, as a word: "Cluster repository", not `clusterRepository`. */
   kindWord: string;
-  /** The server's dangling-reference flag, here so a renderer never reads `node.missing` and forgets the lamp. */
+  /**
+   * Whether the object is there, does not exist, or is not the caller's to
+   * see — the server's `presence`, here so a renderer never reads the node
+   * and forgets the lamp.
+   */
+  presence: NodePresence;
+  /** `presence` is missing: a dangling reference, drawn as a ghost. */
   missing: boolean;
   /** A repository (or cluster repository) that exists and that no replication copies anywhere. */
   replicatesNowhere: boolean;
@@ -162,17 +169,39 @@ export function nodeObjectKind(kind: NodeKind): ObjectKind | null {
 }
 
 /**
- * The lamp for a node. A missing node is the failed lamp wearing the words
+ * `presence` narrowed. `NodePresence` has no fallback variant; a value this
+ * bundle has never seen is treated as not visible — the neutral reading —
+ * rather than as an object known to be there.
+ */
+export function nodePresence(node: GraphNode): NodePresence {
+  switch (node.presence) {
+    case "present":
+    case "missing":
+    case "notVisible":
+      return node.presence;
+    default:
+      unknownVariant(node.presence, "NodePresence");
+      return "notVisible";
+  }
+}
+
+/**
+ * The lamp for a node. A node the caller may not see is the neutral "Not
+ * visible to you" — its health was never read. A missing node is the failed lamp wearing the words
  * that matter — "referenced but not found" — and a dashed icon, so a dangling
  * reference cannot be read as an ordinary failure, let alone as healthy. Any
  * other node lamps its server-reported health; a health this bundle has never
  * seen is the unknown lamp carrying the raw word (`healthLamp`).
  */
 export function nodeLamp(node: GraphNode): Lamp {
-  if (node.missing) {
-    return { key: "failed", word: "referenced but not found", icon: CircleDashed };
+  switch (nodePresence(node)) {
+    case "missing":
+      return { key: "failed", word: "referenced but not found", icon: CircleDashed };
+    case "notVisible":
+      return NOT_VISIBLE_LAMP;
+    case "present":
+      return healthLamp(node.health);
   }
-  return healthLamp(node.health);
 }
 
 /**
@@ -249,13 +278,17 @@ export function topologyModel(graph: RepositoryGraph): TopologyModel {
     }
   }
   const nodes: TopologyNode[] = graph.nodes.map((node) => {
+    const presence = nodePresence(node);
     const entry: TopologyNode = {
       id: node.id,
       node,
       lamp: nodeLamp(node),
       kindWord: nodeKindWord(node.kind),
-      missing: node.missing,
-      replicatesNowhere: !node.missing && isRepositoryKind(node.kind) && !replicating.has(node.id),
+      presence,
+      missing: presence === "missing",
+      // Only a repository the console can see is known to have no copy.
+      replicatesNowhere:
+        presence === "present" && isRepositoryKind(node.kind) && !replicating.has(node.id),
     };
     byId.set(node.id, entry);
     return entry;
@@ -307,22 +340,31 @@ const plural = (n: number, one: string, many: string): string => `${n} ${n === 1
  * unread, suspended — and only then healthy. An empty graph is unknown, not
  * healthy: nothing was observed. A bare backend's health is never observed
  * by the server (it is always `unknown` by construction), so it does not
- * count towards "cannot read".
+ * count towards "cannot read" — and neither does a node the caller may not
+ * see, nor the edge into it.
  */
 export function topologyVerdict(model: TopologyModel): TopologyVerdict {
   const facts: TopologyFacts = {
-    repositories: model.nodes.filter((n) => !n.missing && isRepositoryKind(n.node.kind)).length,
+    repositories: model.nodes.filter(
+      (n) => n.presence === "present" && isRepositoryKind(n.node.kind),
+    ).length,
     policies: model.nodes.filter((n) => n.node.kind === "policy").length,
     replications: model.edges.filter((e) => isReplicationKind(e.edge.kind)).length,
     replicateNowhere: model.nodes.filter((n) => n.replicatesNowhere).length,
     missing: model.nodes.filter((n) => n.missing).length,
   };
-  const present = model.nodes.filter((n) => !n.missing && n.node.kind !== "backend");
+  // What the caller may not see was never read: it is neither a state the
+  // console "cannot read" nor anything else, so it stays out of every count.
+  const present = model.nodes.filter((n) => n.presence === "present" && n.node.kind !== "backend");
   const replications = model.edges.filter((e) => isReplicationKind(e.edge.kind));
   const nodesAt = (key: HealthKey) => present.filter((n) => n.lamp.key === key).length;
   const replicationsAt = (key: HealthKey) => replications.filter((e) => e.lamp.key === key).length;
+  const hidden = (id: string) => model.byId.get(id)?.presence === "notVisible";
   const otherEdgesAt = (key: HealthKey) =>
-    model.edges.filter((e) => !isReplicationKind(e.edge.kind) && e.lamp.key === key).length;
+    model.edges.filter(
+      (e) =>
+        !isReplicationKind(e.edge.kind) && e.lamp.key === key && !hidden(e.from) && !hidden(e.to),
+    ).length;
 
   const verdict = (health: HealthKey, text: string): TopologyVerdict => ({ health, text, facts });
 

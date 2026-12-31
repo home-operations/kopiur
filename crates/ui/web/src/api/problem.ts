@@ -256,3 +256,11 @@ function createProblemBanner() {
 }
 
 export const problemBanner = createProblemBanner();
+
+/**
+ * Whether this failure means an answer already held must not be shown any
+ * more: a 403 (the caller may no longer see it) or a 404 (it is gone).
+ */
+export function replacesData(problem: Problem): boolean {
+  return problem.status === 403 || problem.status === 404;
+}

@@ -35,6 +35,16 @@ async function open() {
 }
 
 describe("SnapshotNowDialog", () => {
+  it("points at nothing that is not on the screen", async () => {
+    mockApi({ [SNAPSHOT_NOW]: jsonResponse(receipt) });
+    renderWithClient(<SnapshotNowDialog namespace="media" policy="nightly" />);
+    await open();
+    const panel = screen.getByRole("dialog", { name: "Snapshot now" });
+    // There is no list in this panel: what was created is named by the answer.
+    expect(panel).not.toHaveTextContent("list below");
+    expect(panel).toHaveTextContent("one per repository and source");
+  });
+
   it("sends the policy, an empty tag list and pin: false when pruning is chosen", async () => {
     mockApi({ [SNAPSHOT_NOW]: jsonResponse(receipt) });
     renderWithClient(<SnapshotNowDialog namespace="media" policy="nightly" />);
@@ -173,5 +183,50 @@ describe("SnapshotNowDialog", () => {
     await user.click(screen.getByRole("button", { name: "Take the snapshot" }));
     const created = await screen.findByRole("list", { name: "Created" });
     expect(created).toHaveTextContent("nightly-20260910");
+  });
+});
+
+describe("SnapshotNowDialog — after it is sent", () => {
+  const refused: Problem = {
+    type: "urn:kopiur:problem:conflict",
+    title: "Conflict",
+    status: 409,
+    detail: "A snapshot named before-upgrade exists.",
+    what: "A snapshot named before-upgrade exists.",
+    why: "Names are unique in a namespace.",
+    fix: "choose another name",
+  };
+
+  it("forgets the pin answer once the snapshot is accepted: the next one is asked afresh", async () => {
+    mockApi({ [SNAPSHOT_NOW]: jsonResponse(receipt) });
+    renderWithClient(<SnapshotNowDialog namespace="media" policy="nightly" />);
+    const user = await open();
+    await user.click(screen.getByRole("radio", { name: /Pin it/ }));
+    await user.type(screen.getByLabelText("Name (optional)"), "before-upgrade");
+    await user.click(screen.getByRole("button", { name: "Take the snapshot" }));
+    await waitFor(() => {
+      expect(sentBody(SNAPSHOT_NOW)).toMatchObject({ pin: true });
+    });
+    await user.click(screen.getByRole("button", { name: "Snapshot now" }));
+    await waitFor(() => {
+      expect(screen.getByRole("radio", { name: /Pin it/ })).not.toBeChecked();
+    });
+    expect(screen.getByRole("radio", { name: /Prune it under/ })).not.toBeChecked();
+    expect(screen.getByLabelText("Name (optional)")).toHaveValue("");
+    const confirm = screen.getByRole("button", { name: "Take the snapshot" });
+    expect(confirm).toHaveAttribute("data-reason", expect.stringContaining("Pinning is permanent"));
+  });
+
+  it("keeps what was entered when the snapshot is refused", async () => {
+    mockApi({ [SNAPSHOT_NOW]: problemResponse(refused) });
+    renderWithClient(<SnapshotNowDialog namespace="media" policy="nightly" />);
+    const user = await open();
+    await user.click(screen.getByRole("radio", { name: /Pin it/ }));
+    await user.type(screen.getByLabelText("Name (optional)"), "before-upgrade");
+    await user.click(screen.getByRole("button", { name: "Take the snapshot" }));
+    expect(await screen.findByText("A snapshot named before-upgrade exists.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Snapshot now" }));
+    expect(screen.getByRole("radio", { name: /Pin it/ })).toBeChecked();
+    expect(screen.getByLabelText("Name (optional)")).toHaveValue("before-upgrade");
   });
 });

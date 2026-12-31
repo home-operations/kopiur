@@ -113,16 +113,41 @@ export function restoreProgress(row: RestoreRow): string {
   return parts.join(" · ");
 }
 
+/** When a restore's run began, or which of the two absences it is. */
+export type RestoreStart = { at: string } | { absent: "not started" | "start not recorded" };
+
 /**
- * Where a restore reads and writes, in one clause.
+ * When the run began — and, when `startTime` is absent, why.
  *
- * `sourceKind` is the *pinned* discriminant when the run has resolved one and
- * the spec's otherwise, so it survives a spec edit; both are the server's own
- * strings and neither is re-spelled here.
+ * `status.timing.startTime` is absent in two different cases the wire tells
+ * apart by everything else on the row: the restore is still waiting, or it
+ * ran and the instant was not written (a populator, an older operator, a run
+ * that has not finished). Only the first is "not started". A restore that is
+ * restoring, finished, has an end time or has written a byte plainly began;
+ * saying "not started" beside "Completed" contradicts the row's own pill. A
+ * phase this bundle cannot read claims nothing either way, so it gets the
+ * absence that claims nothing.
  */
-export function restoreRoute(row: RestoreRow): string {
-  const from = row.sourceKind ?? "an unrecorded source";
-  return `${from} → ${row.targetKind}`;
+export function restoreStart(row: RestoreRow): RestoreStart {
+  if (row.startTime !== null && row.startTime !== undefined) return { at: row.startTime };
+  const measured = (n: number | null | undefined) => n !== null && n !== undefined;
+  const waiting =
+    row.phase === null ||
+    row.phase === undefined ||
+    row.phase === "pending" ||
+    row.phase === "resolving";
+  const ran =
+    !waiting ||
+    (row.endTime !== null && row.endTime !== undefined) ||
+    measured(row.bytesRestored) ||
+    measured(row.filesRestored);
+  return { absent: ran ? "start not recorded" : "not started" };
+}
+
+/** The words for an absent start, for a site that already knows there is none. */
+export function startAbsence(row: RestoreRow): string {
+  const start = restoreStart(row);
+  return "absent" in start ? start.absent : "";
 }
 
 /** One sentence for the detail screen's verdict line. */

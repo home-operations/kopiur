@@ -38,6 +38,8 @@ describe("Repository drawer — where it sits", () => {
             cron: "0 2 * * *",
             suspended: false,
             consecutiveFailures: 0,
+            readinessMode: "reconciled",
+            gates: [],
           },
         ],
       }),
@@ -50,7 +52,6 @@ describe("Repository drawer — where it sits", () => {
     expect(steps.map((s) => s.getAttribute("aria-label"))).toEqual([
       "Fired by",
       "Written by",
-      "This repository",
       "Copies to",
     ]);
     // No row for "nightly" came back: it is still named, as a reference.

@@ -4,19 +4,29 @@ import { type ReactNode, useState } from "react";
 import { useDeleteSnapshot } from "../api/hooks";
 import type { SnapshotRow } from "../api/types";
 import { ActionPanel } from "./actions/ActionPanel";
+import { RestoreDialog } from "./actions/RestoreDialog";
 import { SnapshotNowDialog } from "./actions/SnapshotNowDialog";
-import { deletionConsequence, deletionPolicyLabel } from "./snapshot";
+import { useAtOpen } from "./actions/useAtOpen";
+import { deletionConsequence, deletionPolicyLabel, snapshotPhaseLamp } from "./snapshot";
 import { useCapabilityReason } from "./useCapabilityReason";
 
 /**
- * The two things an operator does to a snapshot from this screen: ask for
- * another backup under the same policy, and ask for this one to be deleted.
+ * The three things an operator does to a snapshot from this screen: restore
+ * it, ask for another backup under the same policy, and ask for this one to
+ * be deleted.
  *
- * Both are the shared action shells (`actions/`): never hidden, judged in the
+ * All are the shared action shells (`actions/`): never hidden, judged in the
  * namespace of the object being written, confirmed before they run, and
  * answered by the server's own `ActionReceipt` with `note` intact. Two things
  * are specific to snapshots and both are about not destroying data by
  * accident.
+ *
+ * **Restore is `RestoreDialog`, opened on this snapshot.** It restores into
+ * the snapshot's own namespace unless the reader chooses another, and still
+ * asks what happens to the files already at the target. A snapshot that
+ * recorded no kopia snapshot — one that failed, or is still running — holds
+ * nothing to restore, so the control is refused with that reason rather than
+ * offered and then failed by the operator.
  *
  * **The delete confirmation names what happens to the kopia snapshot, not to
  * the resource.** Deleting the `Snapshot` is reversible in the sense that
@@ -42,7 +52,14 @@ export interface SnapshotActionsProps {
 }
 
 /** Which confirmation is open. */
-type ActionId = "snapshot-now" | "delete";
+type ActionId = "restore" | "snapshot-now" | "delete";
+
+/** Why this snapshot cannot be restored from, or `undefined` when it can. */
+function restoreBlocker(row: SnapshotRow): string | undefined {
+  const id = row.kopiaSnapshotId;
+  if (id !== null && id !== undefined && id.length > 0) return undefined;
+  return `${row.name} is ${snapshotPhaseLamp(row.phase).word} and recorded no kopia snapshot, so there is nothing to restore from it.`;
+}
 
 export function SnapshotActions({ row, extra }: SnapshotActionsProps) {
   const remove = useDeleteSnapshot();
@@ -63,9 +80,25 @@ export function SnapshotActions({ row, extra }: SnapshotActionsProps) {
     : `${row.name} names no SnapshotPolicy, so there is no recipe to run again. A discovered or hand-written snapshot has no policy to snapshot under.`;
 
   const consequence = deletionConsequence(row.deletionPolicy);
+  // What deleting it does is read live, so the panel always states the truth —
+  // but the reader agreed to what it said when they opened it. If that has
+  // changed since (a deletion policy edited from Retain to Delete), the
+  // confirm is held until they close it and read it again (`useAtOpen`).
+  const agreed = useAtOpen(open === "delete", consequence.text);
+  const moved =
+    agreed !== undefined && agreed !== consequence.text
+      ? "What deleting this snapshot does changed while this was open. Close this, then open it again and read it before confirming."
+      : undefined;
 
   return (
     <div className="action-bar">
+      <RestoreDialog
+        snapshot={{ namespace: row.namespace, name: row.name }}
+        disabledReason={restoreBlocker(row)}
+        presentation="popover"
+        open={open === "restore"}
+        onOpenChange={openChange("restore")}
+      />
       <SnapshotNowDialog
         namespace={row.namespace}
         policy={hasPolicy ? policy : ""}
@@ -80,6 +113,7 @@ export function SnapshotActions({ row, extra }: SnapshotActionsProps) {
         disabledReason={deleteReason}
         confirmLabel="Request deletion"
         confirmVariant="danger"
+        blockedReason={moved}
         running={remove.isPending}
         onConfirm={() => {
           remove.mutate({ namespace: row.namespace, name: row.name });
@@ -102,9 +136,9 @@ export function SnapshotActions({ row, extra }: SnapshotActionsProps) {
           <p>The kopia manifest is pinned. A pin stops pruning, not this deletion.</p>
         ) : null}
         <p>
-          The deletion is <em>requested</em>, not done yet. The finalizer does the work afterwards,
-          and the repository&apos;s mass-deletion breaker can hold it. The answer may not say so, so
-          check the snapshot&apos;s conditions to be sure.
+          The deletion is <em>requested</em>, not done: the repository&apos;s mass-deletion breaker
+          can hold it, and the answer may not say so. To be sure, check the snapshot&apos;s
+          conditions.
         </p>
       </ActionPanel>
       {extra}

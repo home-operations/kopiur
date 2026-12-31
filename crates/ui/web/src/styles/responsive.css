@@ -5,6 +5,9 @@
      whole width. */
   .shell {
     grid-template-columns: minmax(0, 1fr);
+    /* The bar keeps its own height; the page takes what is left. Left to
+       stretch, a short page shared its spare height with the bar. */
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .mobile-bar {
@@ -16,22 +19,22 @@
     gap: var(--space-3);
     padding: var(--space-2) var(--space-4);
     border-bottom: 1px solid var(--line);
-    background: var(--bg-surface);
+    background: var(--bg-inset);
   }
 
   .mobile-bar__menu {
     display: inline-grid;
     place-items: center;
-    width: 34px;
-    height: 34px;
-    border: 1px solid var(--line);
+    width: 32px;
+    height: 32px;
+    border: 1px solid var(--line-strong);
     border-radius: var(--radius-md);
-    background: var(--bg-canvas);
+    background: transparent;
     color: var(--fg);
   }
 
   .mobile-bar__brand {
-    font-weight: var(--weight-bold);
+    font-weight: var(--weight-semibold);
   }
 
   .sidebar {
@@ -40,12 +43,22 @@
     z-index: 50;
     width: min(var(--sidebar-width), 85vw);
     transform: translateX(-100%);
-    transition: transform var(--dur-base) var(--ease-out);
+    /* Parked off screen it is hidden outright: a transform alone leaves every
+       link in it in the tab order and the accessibility tree. The delay lets
+       it slide out before it goes. */
+    visibility: hidden;
+    transition:
+      transform var(--dur-base) var(--ease-out),
+      visibility 0s linear var(--dur-base);
   }
 
   .shell[data-nav-open="true"] .sidebar {
     transform: none;
-    box-shadow: var(--shadow-2);
+    visibility: visible;
+    box-shadow: var(--shadow-float);
+    transition:
+      transform var(--dur-base) var(--ease-out),
+      visibility 0s;
   }
 
   .page-head,
@@ -55,10 +68,6 @@
   }
   :root {
     --rail-width: 100%;
-  }
-
-  .topo-board {
-    max-height: 60vh;
   }
 
   /* One column: the sample above the words rather than a 56px column

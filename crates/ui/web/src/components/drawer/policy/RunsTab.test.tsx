@@ -10,7 +10,7 @@ import {
   renderWithRouter,
   unletteredLamps,
 } from "../../../test-utils";
-import { RunsTab, TriggerFinding } from "./RunsTab";
+import { RunsSections, TriggerFinding } from "./RunsTab";
 
 const NOW = new Date("2026-10-08T12:00:00Z");
 
@@ -19,6 +19,9 @@ const row = (over: Partial<PolicyRow> = {}): PolicyRow => ({
   namespace: "media",
   name: "nightly",
   repositories: ["Repository/media/nas"],
+  missingRepositories: [],
+  notVisibleRepositories: [],
+  health: "healthy",
   multiRepo: false,
   suspended: false,
   lastSuccessfulSnapshot: "2026-10-08T02:00:00Z",
@@ -36,14 +39,14 @@ const trigger = (over: Partial<TriggerView> = {}): TriggerView => ({
 });
 
 async function runs(policy: PolicyRow) {
-  renderWithRouter(<RunsTab row={policy} now={NOW} />);
+  renderWithRouter(<RunsSections row={policy} now={NOW} />);
   return {
     last: await screen.findByRole("region", { name: "Last run" }),
     manual: screen.getByRole("region", { name: "Manual trigger" }),
   };
 }
 
-describe("RunsTab — last run", () => {
+describe("RunsSections — last run", () => {
   it("shows a succeeded run as a pill and the reconciled readiness in words", async () => {
     const { last } = await runs(row({ lastRunSucceeded: true }));
     expect(last.querySelector('.health[data-health="healthy"]')).toHaveTextContent("Succeeded");
@@ -72,7 +75,7 @@ describe("RunsTab — last run", () => {
   });
 });
 
-describe("RunsTab — manual trigger", () => {
+describe("RunsSections — manual trigger", () => {
   it("says there is none and how to ask for one", async () => {
     const { manual } = await runs(row());
     expect(manual).toHaveTextContent("No manual trigger.");
@@ -217,7 +220,7 @@ describe("Policy drawer — run outcomes", () => {
       "Change spec.trigger.manual to retry.",
     );
 
-    await userEvent.click(within(panel).getByRole("tab", { name: "Runs" }));
+    await userEvent.click(within(panel).getByRole("tab", { name: /^Snapshots/ }));
     const tab = within(panel).getByRole("tabpanel");
     expect(within(tab).getByRole("region", { name: "Manual trigger" })).toHaveTextContent(
       "deploy-42",
@@ -232,7 +235,7 @@ describe("Policy drawer — run outcomes", () => {
     });
     mountApp("/doctor?inspect=snapshot-policy/media/nightly");
     const panel = await screen.findByRole("dialog");
-    await within(panel).findByRole("tab", { name: "Runs" });
+    await within(panel).findByRole("tab", { name: /^Snapshots/ });
     expect(within(panel).queryByRole("article", { name: "Last run failed" })).toBeNull();
     expect(within(panel).queryByRole("article", { name: "Manual trigger failed" })).toBeNull();
   });

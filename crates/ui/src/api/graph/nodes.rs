@@ -10,11 +10,12 @@ use kopiur_api::common::{RepositoryKind, RepositoryRef, repo_key};
 use kopiur_api::gates::GateScope;
 use kopiur_api::repository::AnyRepository;
 use kopiur_api::{Maintenance, RepositoryReplication, SnapshotPolicy};
-use kopiur_ui_model::graph::{GateSeverityView, GraphNode, Health, NodeKind};
+use kopiur_ui_model::graph::{GraphNode, Health, NodeKind, NodePresence};
 
 use crate::api::gate_hits;
+use crate::api::repository_refs::{ListedRepositories, RefPresence};
 
-use super::health::{maintenance_failing, with_maintenance};
+use super::health::{maintenance_failing, policy_health, with_maintenance};
 use super::{GraphInputs, repository_health};
 
 /// Every repository of either kind, namespaced first. A node's id is the
@@ -75,6 +76,7 @@ pub(super) fn repository_node(
         name,
         namespace: namespace.map(str::to_string),
         health,
+        presence: NodePresence::Present,
         missing: false,
         allows_all_namespaces,
         backend_kind: Some(repo.spec_backend().kind_str().to_string()),
@@ -91,7 +93,7 @@ fn allows_all(allowed: &AllowedNamespaces) -> bool {
 }
 
 /// The graph node for one policy.
-pub(super) fn policy_node(policy: &SnapshotPolicy) -> GraphNode {
+pub(super) fn policy_node(policy: &SnapshotPolicy, listed: &ListedRepositories) -> GraphNode {
     let name = policy.metadata.name.clone().unwrap_or_default();
     let namespace = policy.metadata.namespace.clone();
     let gates = gate_hits(
@@ -102,13 +104,7 @@ pub(super) fn policy_node(policy: &SnapshotPolicy) -> GraphNode {
             .unwrap_or_default(),
         GateScope::covers_snapshot_policy,
     );
-    let health = if policy.spec.suspend {
-        Health::Suspended
-    } else if gates.iter().any(|g| g.severity == GateSeverityView::Error) {
-        Health::Failed
-    } else {
-        Health::Healthy
-    };
+    let health = policy_health(policy, listed);
     GraphNode {
         id: policy_id(policy),
         kind: NodeKind::Policy,
@@ -116,6 +112,7 @@ pub(super) fn policy_node(policy: &SnapshotPolicy) -> GraphNode {
         name,
         namespace,
         health,
+        presence: NodePresence::Present,
         missing: false,
         allows_all_namespaces: false,
         backend_kind: None,
@@ -123,35 +120,44 @@ pub(super) fn policy_node(policy: &SnapshotPolicy) -> GraphNode {
     }
 }
 
-/// A ghost node for a reference that resolves to nothing.
+/// A node for a reference to a repository this graph has no object for.
 ///
-/// `Failed` rather than `Unknown`: a reference to an object that is not there
-/// will never reconcile, and drawing it grey would read as "not observed yet".
-fn missing_node(id: &str, kind: NodeKind) -> GraphNode {
+/// `Missing` is `Failed` rather than `Unknown`: a reference to an object that is
+/// not there will never reconcile, and drawing it grey would read as "not
+/// observed yet". `NotVisible` is `Unknown`: all that is known is that this view
+/// did not list it.
+fn unlisted_node(id: &str, kind: NodeKind, presence: NodePresence) -> GraphNode {
     let (name, namespace) = match id.split('/').collect::<Vec<_>>().as_slice() {
         [_, ns, name] => ((*name).to_string(), Some((*ns).to_string())),
         [_, name] => ((*name).to_string(), None),
         _ => (id.to_string(), None),
     };
+    let (health, why) = match presence {
+        NodePresence::Missing => (Health::Failed, " (missing)"),
+        NodePresence::NotVisible => (Health::Unknown, " (not visible)"),
+        NodePresence::Present => (Health::Unknown, ""),
+    };
     GraphNode {
         id: id.to_string(),
         kind,
-        label: format!("{name} (missing)"),
+        label: format!("{name}{why}"),
         name,
         namespace,
-        health: Health::Failed,
-        missing: true,
+        health,
+        presence,
+        missing: presence == NodePresence::Missing,
         allows_all_namespaces: false,
         backend_kind: None,
         gates: Vec::new(),
     }
 }
 
-/// Resolve a repository ref to a node id, minting a ghost node when nothing in
-/// the graph answers to it.
+/// Resolve a repository ref to a node id, minting an [`unlisted_node`] when
+/// nothing in the graph answers to it.
 pub(super) fn resolve_repository(
     r: &RepositoryRef,
     owner_ns: &str,
+    listed: &ListedRepositories,
     nodes: &mut BTreeMap<String, GraphNode>,
 ) -> String {
     let id = repo_key(r, owner_ns);
@@ -160,7 +166,13 @@ pub(super) fn resolve_repository(
             RepositoryKind::Repository => NodeKind::Repository,
             RepositoryKind::ClusterRepository => NodeKind::ClusterRepository,
         };
-        nodes.insert(id.clone(), missing_node(&id, kind));
+        let presence = match listed.presence(r, owner_ns) {
+            RefPresence::Missing => NodePresence::Missing,
+            // `Listed` and yet not a node: it exists, in a namespace this view
+            // leaves out.
+            RefPresence::Listed | RefPresence::NotVisible => NodePresence::NotVisible,
+        };
+        nodes.insert(id.clone(), unlisted_node(&id, kind, presence));
     }
     id
 }
@@ -206,6 +218,7 @@ pub(super) fn backend_node(repl: &RepositoryReplication) -> GraphNode {
         name,
         namespace: Some(namespace),
         health: Health::Unknown,
+        presence: NodePresence::Present,
         missing: false,
         allows_all_namespaces: false,
         backend_kind: Some(kind),

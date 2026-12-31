@@ -1,16 +1,14 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { healthLamp } from "../health";
 import { DrawerHead } from "./DrawerHead";
 
 describe("DrawerHead", () => {
-  it("leads with the verdict as a lettered lamp and a sentence, then the facts", () => {
+  it("leads with the verdict sentence, then the facts — and leaves the state to the panel's title", () => {
     const { container } = render(
       <DrawerHead
         verdict={{
           label: "Snapshot verdict",
-          lamp: healthLamp("failed"),
           text: "Failed: the mover exited 1.",
         }}
         stats={[
@@ -23,8 +21,9 @@ describe("DrawerHead", () => {
     );
     const verdict = screen.getByRole("status", { name: "Snapshot verdict" });
     expect(verdict).toHaveTextContent("Failed: the mover exited 1.");
-    const lamp = verdict.querySelector(".verdict__lamp[data-health='failed']");
-    expect(lamp?.querySelector("svg")).not.toBeNull();
+    // The state is drawn once, beside the name in the panel's title
+    // (`ResourceDrawer`); the head explains it and does not repeat it.
+    expect(container.querySelector(".health, .verdict__lamp")).toBeNull();
     expect(container.querySelector('dl[aria-label="Snapshot nightly at a glance"]')).not.toBeNull();
     expect(screen.getByText("a gate")).toBeInTheDocument();
     expect(container.querySelector("h1, h2")).toBeNull();

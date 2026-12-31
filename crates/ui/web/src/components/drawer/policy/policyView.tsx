@@ -2,50 +2,74 @@ import type { PolicyDetail, RepositorySummary } from "../../../api/types";
 import { humanCount, relativeTime } from "../../../util/format";
 import { countFact } from "../../countFact";
 import { gateSeverityLamp } from "../../gates";
-import { type Lamp, healthLamp } from "../../health";
+import { type Lamp, NOT_VISIBLE_LAMP, healthLamp } from "../../health";
 import { parseRef } from "../../kind";
 import { cardFacts } from "../../objectCard";
-import { policyVerdict } from "../../policy";
+import { policyState, policyStateLamp, policyVerdict } from "../../policy";
 import { LastRunFinding } from "../../LastRun";
-import { nodeMeaning } from "../../topology/drawer";
 import type { TopologyModel } from "../../topology/model";
 import { Chain, type ChainItem } from "../Chain";
 import { DrawerHead } from "../DrawerHead";
-import { conditionsTab } from "../conditionsTab";
+import { detailsTab } from "../detailsTab";
 import { GateFindings } from "../DrawerSection";
 import { GraphFindings, GraphRelationships } from "../GraphSections";
 import { graphContext } from "../graphFacts";
 import type { DrawerView } from "../views";
 import { PolicyActions } from "./PolicyActions";
-import { RunsTab, TriggerFinding } from "./RunsTab";
-import { BacksUpTab, RetentionTab, SnapshotsTab, VerificationTab } from "./PolicyTabs";
+import { TriggerFinding } from "./RunsTab";
+import { OverviewTab, RetentionTab, SnapshotsTab } from "./PolicyTabs";
 
 /**
- * The verdict's pill: suspended, then the worst gate holding it, else active.
- * "Never succeeded" and "never verified" are loud facts in the stats, not a
- * pill — the same split the overview's policy tile makes.
+ * The panel's one state: the same pill the table and every reference give
+ * the policy (`policyState`) — suspended, a repository that does not exist,
+ * a failed run, held, "Never succeeded", else active. A policy that has never
+ * worked must not sit under a calm "Active" while its own facts say "never"
+ * beside it.
+ *
+ * The detail knows one thing the row does not: its gates. A gate on a policy
+ * the row would otherwise call fine (a warning the server does not count as
+ * failed) still leads, as the gate's own severity.
  */
 function policyLamp(detail: PolicyDetail): Lamp {
-  if (detail.row.suspended) return healthLamp("suspended");
-  const gates = detail.gates.map((gate) => gateSeverityLamp(gate.severity));
-  return (
-    gates.find((lamp) => lamp.key === "failed") ??
-    gates[0] ?? { ...healthLamp("healthy"), word: "Active" }
-  );
+  const state = policyState(detail.row);
+  switch (state.kind) {
+    case "suspended":
+    case "missing":
+    case "runFailed":
+    case "blocked":
+      return policyStateLamp(state);
+    case "notVisible":
+    case "reported":
+    case "neverSucceeded":
+    case "active": {
+      const gates = detail.gates.map((gate) => gateSeverityLamp(gate.severity));
+      return gates.find((lamp) => lamp.key === "failed") ?? gates[0] ?? policyStateLamp(state);
+    }
+    default:
+      return state satisfies never;
+  }
 }
 
 /**
  * The repositories it writes into, each with its own pill when its row is
- * loaded. A key the console cannot read stays its text, never dropped.
+ * loaded; one that does not exist says so. A key the console cannot read, or
+ * one the caller may not list, stays its text, never dropped.
  */
 function writesInto(
-  keys: readonly string[],
+  policy: PolicyDetail["row"],
   rows: readonly RepositorySummary[] | undefined,
   now: Date,
 ): ChainItem[] {
-  return keys.map((key): ChainItem => {
+  return policy.repositories.map((key): ChainItem => {
+    // Not the caller's to see: named, never a link, and never a state.
+    if (policy.notVisibleRepositories.includes(key)) {
+      return { text: key, health: NOT_VISIBLE_LAMP };
+    }
     const ref = parseRef(key);
     if (ref === null) return { text: key };
+    if (policy.missingRepositories.includes(key)) {
+      return { ref, health: { ...healthLamp("failed"), word: "does not exist" } };
+    }
     const row = rows?.find(
       (r) =>
         r.name === ref.name &&
@@ -60,8 +84,8 @@ function writesInto(
 /**
  * One policy: what it writes and whether it has ever worked (the verdict),
  * the schedules that fire it and the repositories it writes into (the chain),
- * then the recipe, how its runs went (the last run, readiness, the manual
- * trigger), its retention, its verification and its snapshots a tab away.
+ * then four tabs: the recipe and its verification, its snapshots and how its
+ * runs went, its retention, and its relationships and conditions.
  */
 export function policyView(
   detail: PolicyDetail,
@@ -80,11 +104,9 @@ export function policyView(
     lamp,
     head: (
       <DrawerHead
-        verdict={{ label: "Policy verdict", lamp, text: policyVerdict(row).text }}
-        meaning={nodeMeaning("policy")}
+        verdict={{ label: "Policy verdict", text: policyVerdict(row).text }}
         chain={
           <Chain
-            kind="snapshotPolicy"
             namespace={row.namespace}
             before={[
               {
@@ -99,9 +121,7 @@ export function policyView(
                 })),
               },
             ]}
-            after={[
-              { label: "Writes into", items: writesInto(row.repositories, repositories, now) },
-            ]}
+            after={[{ label: "Writes into", items: writesInto(row, repositories, now) }]}
           />
         }
         stats={[
@@ -111,7 +131,8 @@ export function policyView(
             value:
               row.lastSuccessfulSnapshot !== null && row.lastSuccessfulSnapshot !== undefined
                 ? relativeTime(row.lastSuccessfulSnapshot, now)
-                : { absent: "loud", text: "never succeeded" },
+                : // Quiet: the title's pill and the sentence above already say it.
+                  { absent: "quiet", text: "never" },
             abs: row.lastSuccessfulSnapshot ?? undefined,
           },
           {
@@ -119,7 +140,7 @@ export function policyView(
             value:
               row.lastVerified !== null && row.lastVerified !== undefined
                 ? relativeTime(row.lastVerified, now)
-                : { absent: "loud", text: "never verified" },
+                : { absent: "quiet", text: "never verified" },
             abs: row.lastVerified ?? undefined,
           },
           { label: "Schedules", value: humanCount(detail.schedules.length) },
@@ -141,13 +162,10 @@ export function policyView(
     ),
     tabsLabel: "About this policy",
     tabs: [
-      { id: "backs-up", label: "Backs up", render: () => <BacksUpTab detail={detail} now={now} /> },
-      { id: "runs", label: "Runs", render: () => <RunsTab row={row} now={now} /> },
-      { id: "retention", label: "Retention", render: () => <RetentionTab detail={detail} /> },
       {
-        id: "verification",
-        label: "Verification",
-        render: () => <VerificationTab detail={detail} now={now} />,
+        id: "overview",
+        label: "Overview",
+        render: () => <OverviewTab detail={detail} now={now} />,
       },
       {
         id: "snapshots",
@@ -155,16 +173,14 @@ export function policyView(
         count: detail.recentSnapshots.length,
         render: () => <SnapshotsTab detail={detail} now={now} />,
       },
-      ...(graph !== null
-        ? [
-            {
-              id: "relationships",
-              label: "Relationships",
-              render: () => <GraphRelationships context={graph} />,
-            },
-          ]
-        : []),
-      conditionsTab(detail.conditions, now, "policy"),
+      { id: "retention", label: "Retention", render: () => <RetentionTab detail={detail} /> },
+      // Always the last tab; what the graph adds appears inside it when it arrives.
+      detailsTab(
+        detail.conditions,
+        now,
+        "policy",
+        graph !== null ? <GraphRelationships context={graph} /> : null,
+      ),
     ],
     actions: <PolicyActions row={row} />,
   };

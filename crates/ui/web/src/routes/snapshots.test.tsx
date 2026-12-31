@@ -201,7 +201,7 @@ describe("Snapshots list", () => {
     await pickOption(user, "Origin", "Manual");
     await user.click(await screen.findByRole("link", { name: "Clear all" }));
     expect(router.state.location.search).toEqual({ namespace: "media" });
-    expect(screen.getByRole("button", { name: "Origin: any origin" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Origin: any" })).toBeInTheDocument();
   });
 
   it("keeps a filter value the server would refuse, says so, and does not send it", async () => {

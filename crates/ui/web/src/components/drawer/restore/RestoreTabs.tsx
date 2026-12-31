@@ -3,12 +3,22 @@ import { Database, HardDrive, ListTree } from "lucide-react";
 import type { RestoreDetail } from "../../../api/types";
 import { EMPTY_CELL } from "../../../util/format";
 import { Facts } from "../../Facts";
-import { restoreProgress } from "../../restore";
+import { restoreProgress, startAbsence } from "../../restore";
 import { RelativeTime } from "../../RelativeTime";
 import { DrawerSection } from "../DrawerSection";
 
+/** What the restore reads, then where it writes. */
+export function OverviewTab({ detail, now }: { detail: RestoreDetail; now: Date }) {
+  return (
+    <>
+      <SourceSection detail={detail} now={now} />
+      <TargetSections detail={detail} now={now} />
+    </>
+  );
+}
+
 /** What the restore reads: the source as it resolved, once, at creation. */
-export function SourceTab({ detail, now }: { detail: RestoreDetail; now: Date }) {
+function SourceSection({ detail, now }: { detail: RestoreDetail; now: Date }) {
   const { row, source, selectedPaths } = detail;
   return (
     <DrawerSection title="What it reads" icon={Database}>
@@ -63,7 +73,7 @@ export function SourceTab({ detail, now }: { detail: RestoreDetail; now: Date })
 }
 
 /** Where it writes: the target claim, how far it got, and one row per claim of a fan-out. */
-export function TargetTab({ detail, now }: { detail: RestoreDetail; now: Date }) {
+function TargetSections({ detail, now }: { detail: RestoreDetail; now: Date }) {
   const { row, target, retry } = detail;
   return (
     <>
@@ -79,7 +89,7 @@ export function TargetTab({ detail, now }: { detail: RestoreDetail; now: Date })
             { term: "Restored so far", value: restoreProgress(row) },
             {
               term: "Started",
-              value: <Instant at={row.startTime} now={now} absent="not started" />,
+              value: <Instant at={row.startTime} now={now} absent={startAbsence(row)} />,
             },
             {
               term: "Finished",
@@ -102,8 +112,8 @@ export function TargetTab({ detail, now }: { detail: RestoreDetail; now: Date })
           ]}
         />
         <p className="page__section-note">
-          No percentage: the operator reports no total. A restore writes only into its own
-          namespace, <span className="mono">{row.namespace}</span>.
+          A restore writes only into its own namespace,{" "}
+          <span className="mono">{row.namespace}</span>.
         </p>
       </DrawerSection>
       {row.claims.length > 0 ? (
@@ -128,10 +138,6 @@ export function TargetTab({ detail, now }: { detail: RestoreDetail; now: Date })
               </tbody>
             </table>
           </div>
-          <p className="page__section-note">
-            One row per target claim. A claim not yet processed shows as{" "}
-            <span className="mono">Pending</span>.
-          </p>
         </DrawerSection>
       ) : null}
     </>

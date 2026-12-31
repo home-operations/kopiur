@@ -12,13 +12,14 @@ use axum::{Json, Router, routing::get};
 
 use kopiur_api::common::effective_readiness;
 use kopiur_api::expand::{label_selector_string, labels_match_selector};
+use kopiur_api::gates::GateScope;
 use kopiur_api::{SnapshotPolicy, SnapshotSchedule};
 use kopiur_ui_model::views::ScheduleRow;
 
 use crate::AppState;
 use crate::api::problem::ApiError;
 use crate::api::run_outcome::{last_run_failure, last_run_succeeded, readiness_mode_view};
-use crate::api::{NamespaceQuery, UiQuery, client_for, failing_since};
+use crate::api::{NamespaceQuery, UiQuery, client_for, failing_since, gate_hits};
 use crate::auth::CurrentIdentity;
 
 /// This module's routes, relative to `/api/v1`.
@@ -60,6 +61,7 @@ pub fn schedule_row(s: &SnapshotSchedule) -> ScheduleRow {
         last_run_failed_at: kopiur_ops::run_outcome::last_run_failed_at(conditions)
             .map(|t| t.to_rfc3339()),
         failing_since: failing_since(conditions),
+        gates: gate_hits(conditions, GateScope::covers_snapshot_schedule),
     }
 }
 

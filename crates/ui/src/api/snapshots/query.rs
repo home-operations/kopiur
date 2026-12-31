@@ -52,8 +52,8 @@ pub struct SnapshotQuery {
     #[serde(default)]
     pub origin: Option<String>,
     /// Only snapshots in these phases, as the wire view names
-    /// (`succeeded`, `failed`, …) plus `unknown` for anything this build does
-    /// not recognize.
+    /// (`succeeded`, `failed`, …) plus `unknown` for one this build does not
+    /// recognize and for a snapshot with no phase yet.
     #[serde(default)]
     pub phase: Option<String>,
     /// Restrict to this namespace; absent lists cluster-wide.
@@ -126,13 +126,13 @@ pub fn name_filter(q: Option<&str>) -> Option<String> {
 /// A phase the caller asked for.
 ///
 /// `Unknown` is its own variant rather than a `SnapshotPhase::Unknown(String)`
-/// because the caller is asking "show me everything this build cannot interpret",
+/// because the caller is asking "show me everything whose state is not known",
 /// not "show me the phase literally spelled `unknown`".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PhaseFilter {
     /// One canonical phase.
     Exactly(SnapshotPhase),
-    /// Any phase this build does not recognize.
+    /// A phase this build does not recognize, or no phase at all.
     Unrecognized,
 }
 
@@ -160,22 +160,23 @@ pub fn parse_phase(value: &str) -> Option<PhaseFilter> {
 }
 
 /// **Pure.** Whether a snapshot's phase satisfies the filter. Exhaustive over
-/// both the filter and the phase.
+/// both the filter and the phase. No phase at all is `Unrecognized` too: nothing
+/// is known about that snapshot, and the overview counts it as unknown.
 fn phase_matches(snap: &Snapshot, filter: &PhaseFilter) -> bool {
-    let Some(actual) = snap.status.as_ref().and_then(|s| s.phase.as_ref()) else {
-        return false;
-    };
+    let actual = snap.status.as_ref().and_then(|s| s.phase.as_ref());
     match filter {
-        PhaseFilter::Exactly(wanted) => actual == wanted,
+        PhaseFilter::Exactly(wanted) => actual == Some(wanted),
         PhaseFilter::Unrecognized => match actual {
-            SnapshotPhase::Unknown(_) => true,
-            SnapshotPhase::Pending
-            | SnapshotPhase::Running
-            | SnapshotPhase::Succeeded
-            | SnapshotPhase::Failed
-            | SnapshotPhase::Deleting
-            | SnapshotPhase::Discovered
-            | SnapshotPhase::Unchanged => false,
+            None | Some(SnapshotPhase::Unknown(_)) => true,
+            Some(
+                SnapshotPhase::Pending
+                | SnapshotPhase::Running
+                | SnapshotPhase::Succeeded
+                | SnapshotPhase::Failed
+                | SnapshotPhase::Deleting
+                | SnapshotPhase::Discovered
+                | SnapshotPhase::Unchanged,
+            ) => false,
         },
     }
 }
@@ -390,6 +391,6 @@ pub(super) fn bad_phase(value: &str) -> ApiError {
         format!("`{value}` is not a snapshot phase."),
         "It is not a value snapshots carry.",
         "use one of pending, running, succeeded, failed, deleting, discovered, unchanged, or \
-         unknown (a phase this UI does not recognize)",
+         unknown (no phase yet, or one this UI does not recognize)",
     )
 }

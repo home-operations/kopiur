@@ -54,6 +54,9 @@ const orphaned: PolicyDetail = {
     namespace: "media",
     name: "orphaned",
     repositories: ["Repository/media/gone"],
+    missingRepositories: [],
+    notVisibleRepositories: [],
+    health: "healthy",
     multiRepo: false,
     suspended: false,
   },
@@ -82,7 +85,7 @@ describe("the resource drawer, with what the board knows", () => {
   it("lists every relationship with its own state and label, ends named in their kind", async () => {
     mockApi({ ...GRAPH, "/api/v1/repositories/repository/nas": jsonResponse(repo({})) });
     mountApp(`${PAGE}?inspect=repository/media/nas`);
-    const tab = await openTab("Relationships");
+    const tab = await openTab("Details");
     const out = within(tab).getByRole("region", { name: "Points at" });
     expect(within(out).getByText("Seed")).toBeInTheDocument();
     expect(within(out).getByRole("link", { name: /mirror/ })).toBeInTheDocument();
@@ -101,7 +104,7 @@ describe("the resource drawer, with what the board knows", () => {
   it("states a link's own state only when its end does not already say it", async () => {
     mockApi({ ...GRAPH, "/api/v1/repositories/repository/nas": jsonResponse(repo({})) });
     mountApp(`${PAGE}?inspect=repository/media/nas`);
-    const tab = await openTab("Relationships");
+    const tab = await openTab("Details");
     // A healthy policy's healthy membership: the policy's own badge says it once.
     const into = within(tab).getByRole("region", { name: "Pointed at by" });
     const membership = within(into).getByText("Policy membership").closest("li");
@@ -113,10 +116,12 @@ describe("the resource drawer, with what the board knows", () => {
     expect(seed?.querySelectorAll(".health")).toHaveLength(2);
   });
 
-  it("says in one line what the kind is", async () => {
+  it("does not define the kind to someone who runs it every day", async () => {
     mockApi({ ...GRAPH, "/api/v1/repositories/repository/nas": jsonResponse(repo({})) });
     mountApp(`${PAGE}?inspect=repository/media/nas`);
-    expect(await within(await drawer()).findByText(/a namespaced Repository/)).toBeInTheDocument();
+    const panel = await drawer();
+    await within(panel).findByRole("status", { name: "Repository verdict" });
+    expect(within(panel).queryByText(/a namespaced Repository/)).toBeNull();
   });
 
   it("says loudly when nothing copies a repository anywhere", async () => {
@@ -143,7 +148,7 @@ describe("the resource drawer, with what the board knows", () => {
       ),
     });
     mountApp(`${PAGE}?inspect=cluster-repository/shared`);
-    const out = within(await openTab("Relationships")).getByRole("region", { name: "Points at" });
+    const out = within(await openTab("Details")).getByRole("region", { name: "Points at" });
     expect(within(out).getAllByText("Allowed namespace")).toHaveLength(2);
     expect(out).toHaveTextContent("prod");
     expect(out).toHaveTextContent("staging");
@@ -160,6 +165,7 @@ describe("the resource drawer, with what the board knows", () => {
           name: "shared",
           label: "team=media",
           health: "healthy" as const,
+          presence: "present",
           missing: false,
           allowsAllNamespaces: false,
           gates: [],
@@ -189,7 +195,7 @@ describe("the resource drawer, with what the board knows", () => {
       ),
     });
     mountApp(`${PAGE}?inspect=cluster-repository/shared`);
-    const out = within(await openTab("Relationships")).getByRole("region", { name: "Points at" });
+    const out = within(await openTab("Details")).getByRole("region", { name: "Points at" });
     expect(within(out).getAllByText("team=media")).toHaveLength(1);
   });
 
@@ -232,6 +238,14 @@ describe("the resource drawer, with what the board knows", () => {
     mountApp(`${PAGE}?inspect=repository/media/nas`);
     const panel = await drawer();
     await within(panel).findByRole("status", { name: "Repository verdict" });
-    expect(within(panel).queryByRole("tab", { name: /Relationships/ })).toBeNull();
+    // The same tabs as with the graph; Details only says less.
+    expect(
+      within(panel)
+        .getAllByRole("tab")
+        .map((t) => t.textContent),
+    ).toEqual(["Overview", "Maintenance", "Details"]);
+    const details = await openTab("Details");
+    expect(within(details).queryByRole("region", { name: "Points at" })).toBeNull();
+    expect(within(details).getByRole("region", { name: "Conditions" })).toBeInTheDocument();
   });
 });

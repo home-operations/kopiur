@@ -2,14 +2,16 @@
 
 import { apiDelete, apiPost, withQuery } from "../client";
 import type { ActionReceipt, RepositoryDetail, RepositorySummary, ScanCatalogBody } from "../types";
+import { repositoriesBusy, repositoryDetailBusy } from "./busy";
 import { type ReadOptions, useApiMutation, useApiQuery } from "./core";
 import { type Namespace, paths, queryKeys, staleTime } from "./keys";
+import { POLL } from "./polling";
 
 export function useRepositories(namespace: Namespace, options: ReadOptions = {}) {
   return useApiQuery<RepositorySummary[]>(
     queryKeys.repositories(namespace),
     withQuery(paths.repositories, { namespace }),
-    { staleTime: staleTime.list, ...options },
+    { staleTime: staleTime.list, poll: { idle: POLL.idle, busy: repositoriesBusy }, ...options },
   );
 }
 
@@ -28,7 +30,11 @@ export function useRepository(
   return useApiQuery<RepositoryDetail>(
     queryKeys.repository(kindPath, name, namespace),
     withQuery(paths.repository(kindPath, name), { namespace }),
-    { staleTime: staleTime.detail, ...options },
+    {
+      staleTime: staleTime.detail,
+      poll: { idle: POLL.idle, busy: repositoryDetailBusy },
+      ...options,
+    },
   );
 }
 

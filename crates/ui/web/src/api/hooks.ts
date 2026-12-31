@@ -20,9 +20,16 @@
  * Stale times: topology 30s, lists and details 15s, doctor 60s, the static
  * gate registry 5 minutes.
  *
+ * Lists, status, the overview and open objects **poll** (`hooks/polling.ts`):
+ * about every 5s while the answer shows work in flight (`hooks/busy.ts`) or
+ * an action was just taken, 20s otherwise, slower for the topology and the
+ * overview's doctor subset, never in a hidden tab, backing off while a read
+ * keeps failing. The full doctor, the gate registry, `/me`, a search and a
+ * directory listing do not.
+ *
  * This module is the one import path routes use; the hooks live by resource
  * under `hooks/`: `keys` (paths, stale times, query keys), `core` (the two
- * primitives), then `fleet`, `repositories`, `snapshots`, `browse` and
+ * primitives), `polling` and `busy` (the pace of a read), then `fleet`, `repositories`, `snapshots`, `browse` and
  * `workloads`.
  */
 

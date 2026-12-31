@@ -1,7 +1,9 @@
 import { Download } from "lucide-react";
+import type { MouseEvent } from "react";
 
 import { paths } from "../../api/hooks";
 import { ActionButton } from "../ActionButton";
+import { useDownload } from "./useDownload";
 
 /**
  * Download one file out of the snapshot — **an anchor, never a `fetch`**.
@@ -9,9 +11,17 @@ import { ActionButton } from "../ActionButton";
  * The whole point of this control is what it is *not*. `fetch`ing the file
  * would buffer every byte in the tab's heap before anything could be saved,
  * so a multi-gigabyte restore would take the page down. A plain `<a href>` is
- * a top-level navigation: the browser streams the response to disk, which is
- * also why the server serves `…/file` outside its request timeout and behind
+ * a navigation: the browser streams the response to disk, which is also why
+ * the server serves `…/file` outside its request timeout and behind
  * `require_same_site_navigation` rather than the SPA's CSRF header.
+ *
+ * **A plain click does not navigate this tab**, though. Followed here, an
+ * error answer — the session ended, the file is gone — would replace the
+ * console with a page of raw JSON. So the click is taken: the session is
+ * re-checked, and the same address is then opened in a hidden frame
+ * (`useDownload`, `download.ts`), where a file still streams to disk and an
+ * error cannot touch the page. It stays a real link all the same: a middle
+ * click or a modified one is left to the browser, which opens it elsewhere.
  *
  * **No `download` attribute.** On a same-origin link its value *overrides*
  * `Content-Disposition`, and that header is where the server's filename
@@ -54,6 +64,24 @@ export function DownloadButton({
   disabledReason,
   disabledWord,
 }: DownloadButtonProps) {
+  const download = useDownload(namespace, name);
+  const href = paths.snapshotFile(namespace, name, path);
+  const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    // Anything but a plain primary click asks for another tab or window;
+    // there an error page costs nothing.
+    if (
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      event.defaultPrevented
+    ) {
+      return;
+    }
+    event.preventDefault();
+    if (!download.checking) void download.start(href, label);
+  };
   // Both states take the default button shape, and that is deliberate. On the
   // quiet variant the *enabled* control was a bare underlined word while the
   // refused ones carried the disabled fill — so the dead controls out-shouted
@@ -83,7 +111,12 @@ export function DownloadButton({
     );
   }
   return (
-    <a className="button dir-table__download" href={paths.snapshotFile(namespace, name, path)}>
+    <a
+      className="button dir-table__download"
+      href={href}
+      aria-busy={download.checking ? "true" : undefined}
+      onClick={onClick}
+    >
       <Download size={14} strokeWidth={2} aria-hidden="true" />
       <span className="visually-hidden">Download {label}</span>
       <span aria-hidden="true">Download</span>

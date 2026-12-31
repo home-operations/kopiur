@@ -268,6 +268,8 @@ pub(super) async fn direct_mover_failed(
             // when the next attempt launches.
             status["failure"] = serde_json::Value::Null;
             status["logTail"] = serde_json::Value::Null;
+            // So does the time it ran: a waiting restore has not finished.
+            status["timing"] = serde_json::Value::Null;
             status["waitStartedAt"] = serde_json::Value::Null;
             // Status FIRST: it records that this Job's failure was counted, so
             // a crash before the delete replays the delete instead of counting

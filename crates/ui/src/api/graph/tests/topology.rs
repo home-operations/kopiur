@@ -77,8 +77,20 @@ fn a_dangling_repository_reference_becomes_a_failed_ghost() {
         .find(|n| n.id == "Repository/media/gone")
         .expect("a policy pointing at nothing still draws the nothing");
     assert!(ghost.missing);
+    assert_eq!(ghost.presence, NodePresence::Missing);
     assert_eq!(ghost.health, Health::Failed);
     assert_eq!(ghost.kind, NodeKind::Repository);
+
+    let policy = graph
+        .nodes
+        .iter()
+        .find(|n| n.id == "Policy/media/orphaned")
+        .unwrap();
+    assert_eq!(
+        policy.health,
+        Health::Failed,
+        "a policy that can back up nowhere is not healthy"
+    );
 
     let edge = graph
         .edges
@@ -112,4 +124,63 @@ fn the_graph_is_stamped_with_the_clock_it_was_built_at() {
         "got {}",
         graph.generated_at
     );
+}
+
+/// `?namespace=media`, or a caller who may not list ClusterRepositories: a
+/// reference out of what was listed proves nothing, so it is not drawn as a
+/// missing, failed repository.
+#[test]
+fn a_reference_outside_what_was_listed_is_not_visible_rather_than_missing() {
+    let policy: SnapshotPolicy = from_yaml(
+        r#"
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotPolicy
+metadata: { name: nightly, namespace: media }
+spec:
+  repositories:
+    - { kind: Repository, name: nas, namespace: infra }
+    - { kind: ClusterRepository, name: shared }
+    - { kind: Repository, name: gone }
+  sources: [{ pvc: { name: data } }]
+"#,
+    );
+    let narrow = listed(&[], only("media"), only("media"));
+    let graph = build(&GraphInputs {
+        repositories: &[],
+        cluster_repositories: &[],
+        policies: &[Arc::new(policy)],
+        snapshot_replications: &[],
+        repository_replications: &[],
+        maintenances: &[],
+        listed: &narrow,
+        now: Utc::now(),
+    });
+    for (id, presence, health, label) in [
+        (
+            "Repository/infra/nas",
+            NodePresence::NotVisible,
+            Health::Unknown,
+            "nas (not visible)",
+        ),
+        (
+            "ClusterRepository/shared",
+            NodePresence::NotVisible,
+            Health::Unknown,
+            "shared (not visible)",
+        ),
+        (
+            "Repository/media/gone",
+            NodePresence::Missing,
+            Health::Failed,
+            "gone (missing)",
+        ),
+    ] {
+        let node = graph.nodes.iter().find(|n| n.id == id).unwrap();
+        assert_eq!(node.presence, presence, "{id}");
+        assert_eq!(node.missing, presence == NodePresence::Missing, "{id}");
+        assert_eq!(node.health, health, "{id}");
+        assert_eq!(node.label, label);
+        let edge = graph.edges.iter().find(|e| e.to == id).unwrap();
+        assert_eq!(edge.health, health, "{id}");
+    }
 }

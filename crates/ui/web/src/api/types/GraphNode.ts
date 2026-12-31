@@ -2,6 +2,7 @@
 import type { GateHit } from "./GateHit";
 import type { Health } from "./Health";
 import type { NodeKind } from "./NodeKind";
+import type { NodePresence } from "./NodePresence";
 
 /**
  * One vertex of the repository topology graph.
@@ -34,8 +35,13 @@ label: string,
  */
 health: Health,
 /**
- * True when the node is referenced by an edge but the object does not
- * exist — a dangling reference, drawn as a ghost.
+ * Whether the object is there, does not exist, or is not visible in this
+ * view.
+ */
+presence: NodePresence,
+/**
+ * True when `presence` is [`NodePresence::Missing`] — a dangling reference,
+ * drawn as a ghost. Never true for a node that is only not visible.
  */
 missing: boolean,
 /**

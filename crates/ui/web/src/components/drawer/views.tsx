@@ -9,6 +9,7 @@ import { Chain, type ChainStep } from "./Chain";
 import type { DrawerData } from "./drawerData";
 import { type DrawerRelation, drawerFacts } from "./drawerFacts";
 import { DrawerHead } from "./DrawerHead";
+import { GateFindings } from "./DrawerSection";
 import { FactsList } from "./FactsList";
 import { ListActions } from "./ListActions";
 import { policyView } from "./policy/policyView";
@@ -27,6 +28,12 @@ export interface DrawerView {
   /** Names the tab list: "About this policy". */
   tabsLabel: string;
   tabs: readonly TabSpec[];
+  /**
+   * The tab a drawer opens on when it is not the first: a failed run opens on
+   * its log. Read once, when the resource first shows; the reader's own choice
+   * is kept after that.
+   */
+  initialTab?: string | undefined;
   actions?: ReactNode;
 }
 
@@ -69,12 +76,23 @@ export function aboutLabel(kind: CardRow["kind"]): string {
 
 /**
  * What needs fixing on a resource told from its card: a failed last run, for
- * the two kinds here that record one. Nothing for a replication, whose phase
+ * the two kinds here that record one, and the gates that stop a schedule
+ * firing. Nothing for a replication, whose phase
  * is its pill; the kinds with a view of their own place theirs themselves.
  */
 function cardFindings(card: CardRow): ReactNode {
   switch (card.kind) {
     case "snapshotSchedule":
+      return card.row.lastRunSucceeded === false || card.row.gates.length > 0 ? (
+        <>
+          <GateFindings
+            gates={card.row.gates}
+            title="Gates stopping this schedule"
+            namespace={card.row.namespace}
+          />
+          <LastRunFinding row={card.row} />
+        </>
+      ) : undefined;
     case "maintenance":
       return card.row.lastRunSucceeded === false ? <LastRunFinding row={card.row} /> : undefined;
     case "repository":
@@ -102,7 +120,6 @@ function cardView(card: CardRow, now: Date, actions: ReactNode): DrawerView {
       <DrawerHead
         chain={
           <Chain
-            kind={card.kind}
             namespace={facts.namespace}
             before={steps(related, "before")}
             after={steps(related, "after")}

@@ -57,11 +57,11 @@ describe("countByHealth", () => {
 });
 
 describe("StatusCards", () => {
-  it("renders one lamp link per health with its count, carrying the namespace", async () => {
+  it("renders one lamp link per health that has repositories, carrying the namespace", async () => {
     mount(<StatusCards repositories={fleet} namespace="media" />);
     const nav = await screen.findByRole("navigation", { name: "Repositories by health" });
     const links = within(nav).getAllByRole("link");
-    expect(links).toHaveLength(HEALTH_ORDER.length);
+    expect(links).toHaveLength(new Set(fleet.map((r) => r.health)).size);
     const failed = within(nav).getByRole("link", { name: "1 failed repository" });
     expect(failed).toHaveAttribute("href", "/repositories?namespace=media&health=failed");
     expect(failed.querySelector(".health")).toHaveAttribute("data-health", "failed");
@@ -70,10 +70,27 @@ describe("StatusCards", () => {
       "href",
       "/repositories?namespace=media&health=healthy",
     );
-    // A zero is still a fact — the lamp stays, dimmed, so the vocabulary is stable.
-    const degraded = within(nav).getByRole("link", { name: "0 degraded repositories" });
-    expect(degraded.closest("li")).toHaveAttribute("data-empty", "true");
-    expect(failed.closest("li")).not.toHaveAttribute("data-empty");
+    // A health nothing is in takes no room: a row of zeros is nothing to read.
+    expect(within(nav).queryByRole("link", { name: /^0 / })).toBeNull();
+  });
+
+  it("keeps the health the list is filtered to, at zero too: it is the way back", async () => {
+    mount(<StatusCards repositories={fleet} namespace="media" active="degraded" />);
+    const nav = await screen.findByRole("navigation", { name: "Repositories by health" });
+    const lit = within(nav).getByRole("link", {
+      name: "0 degraded repositories, shown — select again to show all",
+    });
+    expect(lit).toHaveAttribute("href", "/repositories?namespace=media");
+    expect(lit.closest("li")).toHaveAttribute("data-empty", "true");
+  });
+
+  it("keeps the list's name filter on every lamp", async () => {
+    mount(<StatusCards repositories={fleet} namespace={undefined} query="nas" />);
+    const nav = await screen.findByRole("navigation", { name: "Repositories by health" });
+    expect(within(nav).getByRole("link", { name: "1 failed repository" })).toHaveAttribute(
+      "href",
+      "/repositories?q=nas&health=failed",
+    );
   });
 
   it("omits the namespace from the links when the scope is cluster-wide", async () => {

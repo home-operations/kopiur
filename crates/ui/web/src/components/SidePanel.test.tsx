@@ -25,11 +25,10 @@ describe("SidePanel", () => {
     const dialog = screen.getByRole("dialog", { name: "app-data" });
     expect(dialog).toHaveAttribute("open");
     expect(dialog).toHaveAttribute("data-kind", "snapshot-policy");
-    expect(dialog).toHaveClass("has-stripe");
     expect(dialog).toHaveTextContent("SnapshotPolicy");
   });
 
-  it("carries no kind stripe when it shows something that is not a resource", () => {
+  it("names no kind when it shows something that is not a resource", () => {
     render(
       <SidePanel label="s3://bucket" kindWord="Backend" onClose={noop}>
         body
@@ -37,7 +36,6 @@ describe("SidePanel", () => {
     );
     const dialog = screen.getByRole("dialog", { name: "s3://bucket" });
     expect(dialog).not.toHaveAttribute("data-kind");
-    expect(dialog).not.toHaveClass("has-stripe");
     expect(dialog).toHaveTextContent("Backend");
   });
 
@@ -109,8 +107,10 @@ describe("SidePanel", () => {
     );
     await userEvent.click(screen.getByText("inside"));
     expect(onClose).not.toHaveBeenCalled();
-    // A click on the ::backdrop lands on the dialog element itself.
-    fireEvent.click(screen.getByRole("dialog"));
+    // A click on the ::backdrop lands on the dialog element itself — press
+    // and release both, which is what a real click delivers
+    // (`SidePanel.backdrop.test.tsx` covers the ones that are not).
+    await userEvent.click(screen.getByRole("dialog"));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 

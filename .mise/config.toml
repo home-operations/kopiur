@@ -327,6 +327,14 @@ depends = ["ui-install"]
 dir = "crates/ui/web"
 run = "pnpm dev"
 
+[tasks.ui-smoke]
+description = "Open every console page and drawer in Chromium against a RUNNING console with data (KOPIUR_SMOKE_URL); read-only"
+# Not part of `ui-check` or `ci`: it needs a populated console, normally
+# `mise run //crates/e2e:ui-dev-stack` + the backend + `mise run ui-dev`.
+depends = ["ui-install"]
+dir = "crates/ui/web"
+run = "node scripts/smoke.mjs"
+
 [tasks.ui-build]
 description = "Build the SPA into crates/ui/web/dist (what crates/ui/build.rs embeds)"
 depends = ["ui-install"]

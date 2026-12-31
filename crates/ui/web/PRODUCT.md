@@ -96,16 +96,19 @@ disagree about a failure. **[repo]** — `crates/ui/src/api/problem.rs`.
 
 Name: **Kopiur** (product), **kopiur-ui** (this console). **[repo]**
 
-The look — palette, type, per-kind identity, every component and the shell — is
-defined by the `kopiur-ui-design` skill (`.claude/skills/kopiur-ui-design/`),
+The look — palette, type, how a kind and a state are drawn, every component and
+the shell — is defined by the `kopiur-ui-design` skill (`.claude/skills/kopiur-ui-design/`),
 which is the canonical design system. This file says who the console is for and
 what it must answer; the skill says how it looks and behaves.
 
 Binding visual constraints from the task brief **[repo]**: dense, calm,
-legible at a glance; dark and light both first-class, following
-`prefers-color-scheme` with a user override (the server sends no theme);
-health colours colour-blind safe and never carrying meaning by hue alone —
-every health colour pairs with an icon or a word; loading is a skeleton, not
+legible at a glance — a quiet operator console of neutral greys with one
+accent kept for focus, selection and the primary action; colour means status
+and nothing else, so no kind has a colour of its own; dark and light both
+first-class, following `prefers-color-scheme` with a user override (the server
+sends no theme); health colours colour-blind safe and never carrying meaning by
+hue alone — every state pairs an icon with a word, and only failed and degraded
+are tinted; loading is a skeleton, not
 a spinner; empty states say what would appear and how to create it; error
 states render what / why / fix with fix visually distinct; a not-permitted
 state derives from a 403 problem.
@@ -129,8 +132,8 @@ state derives from a 403 problem.
 3. Teach the permission model: show every action, disable what the user
    cannot do, and say why.
 4. Scannable over decorative: this is a console read many times a day, not a
-   page visited once — every object is recognisably its kind and every state
-   is legible at a glance, with room to breathe rather than maximum density.
+   page visited once — dense rows, every state legible at a glance, and an
+   object's name always readable in full and copyable into `kubectl`.
 5. Same words as the CLI and the CRDs; no invented vocabulary.
 
 ## Accessibility & Inclusion

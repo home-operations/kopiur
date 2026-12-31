@@ -1,9 +1,10 @@
 import { screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import type { RepositorySummary } from "../api/types";
 import { bodyRows, nth, renderWithRouter } from "../test-utils";
 import { formatTimestamp } from "../util/format";
+import { COLUMNS_KEY, forgetColumnPrefs } from "./columnPrefs";
 import { RepositoryTable } from "./RepositoryTable";
 
 const nas: RepositorySummary = {
@@ -48,15 +49,30 @@ function table() {
   return screen.findByRole("table", { name: "Repositories" });
 }
 
+const headers = async () =>
+  within(await table())
+    .getAllByRole("columnheader")
+    .map((th) => th.textContent);
+
+/** What a person's browser remembers about this table's columns. */
+function remember(prefs: object) {
+  window.localStorage.setItem(COLUMNS_KEY, JSON.stringify({ repositories: prefs }));
+  forgetColumnPrefs();
+}
+
+afterEach(() => {
+  window.localStorage.clear();
+  forgetColumnPrefs();
+});
+
 describe("RepositoryTable", () => {
-  it("shows the kind, name, namespace, health, phase, mode and storage of each row", async () => {
+  it("shows the kind, name, namespace, health, mode and storage of each row", async () => {
     renderWithRouter(<RepositoryTable repositories={[nas]} />);
     const row = nth(bodyRows(await table()), 0);
     expect(row).toHaveTextContent("Repository");
     expect(row).toHaveTextContent("nas");
     expect(row).toHaveTextContent("media");
     expect(row.querySelector(".health")).toHaveTextContent("Healthy");
-    expect(row).toHaveTextContent("Ready");
     expect(row).toHaveTextContent("ReadWrite");
     expect(row).toHaveTextContent("412");
     expect(row).toHaveTextContent("941.9 MiB");
@@ -73,18 +89,76 @@ describe("RepositoryTable", () => {
     );
   });
 
+  it("leaves Phase and Last observed off until asked for: Health says the first, nothing writes the second", async () => {
+    renderWithRouter(<RepositoryTable repositories={[nas]} />);
+    expect(await headers()).toEqual([
+      "Repository",
+      "Health",
+      "Access",
+      "Admits",
+      "Backend",
+      "Snapshots",
+      "Size",
+      "Index blobs",
+    ]);
+    const row = nth(bodyRows(await table()), 0);
+    expect(row).not.toHaveTextContent("Ready");
+    expect(within(row).queryByText("not reported")).toBeNull();
+  });
+
+  it("keeps the columns a person chose before those two were turned off", async () => {
+    // Someone who had ticked them on, moved Size forward and hidden Backend.
+    remember({
+      hidden: { phase: false, lastObserved: false, backend: true },
+      order: ["size", "phase", "access", "backend", "snapshots", "indexBlobs", "lastObserved"],
+      width: { size: 140 },
+    });
+    renderWithRouter(<RepositoryTable repositories={[nas]} />);
+    // Health is new to nothing; Admits, new to them, takes its declared place
+    // after what they ordered.
+    expect(await headers()).toEqual([
+      "Repository",
+      "Size",
+      "Phase",
+      "Access",
+      "Snapshots",
+      "Index blobs",
+      "Last observed",
+      "Health",
+      "Admits",
+    ]);
+    const row = nth(bodyRows(await table()), 0);
+    expect(row).toHaveTextContent("Ready");
+    expect(within(row).getByText("not reported")).toBeInTheDocument();
+  });
+
   it("renders the never-written last-observed stamp as 'not reported', not as blank", async () => {
+    remember({ hidden: { lastObserved: false } });
     renderWithRouter(<RepositoryTable repositories={[nas]} />);
     const row = nth(bodyRows(await table()), 0);
     expect(within(row).getByText("not reported")).toBeInTheDocument();
   });
 
   it("says how a server-backed repository is reached and which namespaces it admits", async () => {
-    renderWithRouter(<RepositoryTable repositories={[shared]} />);
-    const row = nth(bodyRows(await table()), 0);
-    expect(row).toHaveTextContent("Repository server");
-    expect(row).toHaveTextContent("admits all namespaces");
-    expect(row).not.toHaveTextContent("-1");
+    renderWithRouter(<RepositoryTable repositories={[nas, shared]} />);
+    const [direct, server] = bodyRows(await table());
+    expect(server).toHaveTextContent("Repository server");
+    expect(server).toHaveTextContent("all namespaces");
+    expect(server).not.toHaveTextContent("-1");
+    // Direct to the backend is the ordinary case and is not said on every row;
+    // a namespaced Repository admits nobody else, so the question does not apply.
+    expect(direct).not.toHaveTextContent(/direct/i);
+    expect(nth(Array.from(direct?.querySelectorAll("td") ?? []), 3)).toHaveTextContent("—");
+  });
+
+  it("names a selector by the selector itself", async () => {
+    renderWithRouter(
+      <RepositoryTable
+        repositories={[{ ...shared, admits: { selector: { selector: "team=media" } } }]}
+      />,
+    );
+    const cell = within(nth(bodyRows(await table()), 0)).getByText("team=media");
+    expect(cell).toHaveAttribute("title", "admits namespaces matching team=media");
   });
 
   it("marks a suspended repository as taking no new backups", async () => {
@@ -96,6 +170,7 @@ describe("RepositoryTable", () => {
   });
 
   it("renders a phase from a newer operator as the raw word rather than as healthy", async () => {
+    remember({ hidden: { phase: false } });
     renderWithRouter(
       <RepositoryTable
         repositories={[{ ...nas, phase: { unknown: { raw: "Reconciling" } }, health: "unknown" }]}
@@ -104,6 +179,26 @@ describe("RepositoryTable", () => {
     const row = nth(bodyRows(await table()), 0);
     expect(row).toHaveTextContent("Reconciling");
     expect(row.querySelector(".health")).toHaveTextContent("Unknown");
+  });
+
+  it("shows a phase it cannot read as the raw word beside the health, though Phase is hidden", async () => {
+    // Health says Unknown and the column that would say why is off by
+    // default: the operator's own word must still be on the row.
+    renderWithRouter(
+      <RepositoryTable
+        repositories={[
+          { ...nas, phase: { unknown: { raw: "Reconciling" } }, health: "unknown" },
+          { ...nas, name: "fine" },
+        ]}
+      />,
+    );
+    expect(await headers()).not.toContain("Phase");
+    const [odd, fine] = bodyRows(await table());
+    const health = nth(Array.from(odd?.querySelectorAll("td") ?? []), 1);
+    expect(health.querySelector(".health")).toHaveTextContent("Unknown");
+    expect(health).toHaveTextContent("Reconciling");
+    // A phase the console can read is what Health already says.
+    expect(fine).not.toHaveTextContent("Ready");
   });
 
   it("keeps a count of zero as zero — an absent count is the one that is unknown", async () => {
@@ -117,15 +212,20 @@ describe("RepositoryTable", () => {
 });
 
 describe("RepositoryTable — kind identity", () => {
-  it("stripes each row in its own kind, Repository and ClusterRepository apart", async () => {
+  it("marks each row with its own kind, Repository and ClusterRepository apart", async () => {
     renderWithRouter(<RepositoryTable repositories={[nas, shared]} />);
     const rows = bodyRows(await table());
     expect(nth(rows, 0)).toHaveAttribute("data-kind", "repository");
     expect(nth(rows, 1)).toHaveAttribute("data-kind", "cluster-repository");
-    expect(nth(rows, 0).querySelector("td.has-stripe .kind-chip svg")).not.toBeNull();
+    // A table of mixed kinds leads each row with its kind's glyph and word.
+    expect(nth(rows, 0).querySelector("td .kind-glyph svg")).not.toBeNull();
+    expect(nth(rows, 0).querySelector(".kind-name")).toHaveTextContent("Repository");
+    expect(nth(rows, 1).querySelector(".kind-name")).toHaveTextContent("ClusterRepository");
+    expect(nth(rows, 0).querySelector(".has-stripe")).toBeNull();
   });
 
   it("renders last observed relative to the table's now, titled with the local instant", async () => {
+    remember({ hidden: { lastObserved: false } });
     const at = "2026-09-08T09:00:00Z";
     renderWithRouter(
       <RepositoryTable

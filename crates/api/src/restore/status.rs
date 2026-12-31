@@ -26,7 +26,9 @@ pub struct RestoreStatus {
     /// Resolved target details (the PVC written to / populator handshake).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<RestoreTargetStatus>,
-    /// Start/end timestamps for the restore run.
+    /// Start/end timestamps of a direct restore's last run. Absent for a
+    /// `target.populator` restore, which runs once per claim, and for a restore
+    /// that finished under an operator that did not record it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<RestoreTiming>,
     /// When the `policy.waitTimeout` window OPENED (RFC3339) — the first reconcile on which
@@ -271,10 +273,14 @@ pub struct RestoreTargetStatus {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RestoreTiming {
-    /// When the mover began restoring (RFC3339).
+    /// When the mover began work on the restore, connecting to the repository
+    /// included (RFC3339). Written by the mover pod when it ends, completed or
+    /// failed. When the Job retried its pod, these are the times of the last pod
+    /// that could report: one that was killed (out of memory, evicted) writes
+    /// nothing, and the times of the pod before it stay.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_time: Option<String>,
-    /// When the restore reached a terminal phase (RFC3339).
+    /// When that same pod completed or failed the restore (RFC3339).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_time: Option<String>,
 }

@@ -3,14 +3,16 @@ import { LampBadge } from "./HealthBadge";
 import { healthLamp } from "./health";
 import { splitFix } from "./attention";
 import {
-  NO_COMPLETED_RUN,
+  NO_VERDICT_YET_WHY,
   READY_GATED,
   type RunOutcomeRow,
   lastRun,
   lastRunFailure,
   lastRunLamp,
+  noVerdictWord,
   readinessGated,
 } from "./runOutcome";
+import { Message } from "./Message";
 
 /**
  * A row's last-run verdict, in a table cell: the pill in the operator's word,
@@ -30,11 +32,18 @@ export function LastRunCell({
   row,
   verdict = "pill",
   failureShown = false,
+  started = false,
 }: {
   row: RunOutcomeRow;
   verdict?: "pill" | "note";
   /** The cell's own state pill already says the run failed. */
   failureShown?: boolean;
+  /**
+   * The row shows a run time although no verdict is recorded (a maintenance
+   * track's `lastRunAt`): "no completed run" beside "3s ago" would contradict
+   * it, so the cell says the verdict is what is missing.
+   */
+  started?: boolean;
 }) {
   const outcome = lastRun(row);
   const lamp = lastRunLamp(outcome);
@@ -42,7 +51,9 @@ export function LastRunCell({
   return (
     <div className="run-outcome">
       {lamp === null ? (
-        <span className="run-outcome__none">{NO_COMPLETED_RUN}</span>
+        <span className="absent" title={started ? NO_VERDICT_YET_WHY : undefined}>
+          {noVerdictWord(started)}
+        </span>
       ) : failed ? (
         failureShown ? null : (
           // Under a "Last run" heading the word is the verdict; beside another
@@ -52,7 +63,7 @@ export function LastRunCell({
       ) : verdict === "pill" ? (
         <LampBadge lamp={lamp} />
       ) : (
-        <span className="run-outcome__none">last run succeeded</span>
+        <span className="absent">last run succeeded</span>
       )}
       {failed ? <FailureNote message={lastRunFailure(row)} /> : null}
       {readinessGated(row.readinessMode) ? (
@@ -69,7 +80,7 @@ export function LastRunCell({
 function FailureNote({ message }: { message: string }) {
   return (
     <span className="table__note run-outcome__why" title={message}>
-      {message}
+      <Message text={message} />
     </span>
   );
 }

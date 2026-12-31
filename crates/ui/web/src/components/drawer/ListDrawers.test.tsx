@@ -20,6 +20,7 @@ const schedule: ScheduleRow = {
   policy: "nightly",
   cron: "H 2 * * *",
   suspended: false,
+  gates: [],
   consecutiveFailures: 0,
 };
 
@@ -107,7 +108,7 @@ describe("the drawer for a kind with no page of its own", () => {
     };
     expect(sentBody("/api/v1/actions/suspend")).toEqual(expected);
     expect(await within(await notifications()).findByRole("status")).toHaveTextContent(
-      "Suspend schedule media/nightly-cron requested",
+      "Schedule media/nightly-cron suspended",
     );
   });
 
@@ -154,7 +155,10 @@ describe("the drawer for a kind with no page of its own", () => {
       .join("\n");
     expect(foot).not.toMatch(/overflow(-y)?:\s*(auto|scroll)/);
     expect(foot).not.toMatch(/max-height/);
-    const question = rules.find((r) => r.selector === ".side-panel__foot .popover__panel");
+    const question = rules.find(
+      // Every question but one pinned to the screen, which its inline style places.
+      (r) => r.selector === '.side-panel__foot .popover__panel:not([data-strategy="fixed"])',
+    );
     expect(question?.body).toMatch(/max-height/);
     expect(question?.body).toMatch(/overflow-y:\s*auto/);
   });
@@ -166,7 +170,10 @@ describe("the drawer for a kind with no page of its own", () => {
 
   it("opens a question upward from its button", () => {
     const rules = cssRules(readStyles());
-    const question = rules.find((r) => r.selector === ".side-panel__foot .popover__panel");
+    const question = rules.find(
+      // Every question but one pinned to the screen, which its inline style places.
+      (r) => r.selector === '.side-panel__foot .popover__panel:not([data-strategy="fixed"])',
+    );
     expect(question?.body).toMatch(/bottom:\s*calc\(100%/);
   });
 });
@@ -220,5 +227,26 @@ describe("a failed last run in the drawer", () => {
     const facts = await within(panel).findByRole("region", { name: "Facts" });
     expect(facts).toHaveTextContent("no completed run yet");
     expect(within(panel).queryByRole("article", { name: "Last run failed" })).toBeNull();
+  });
+});
+
+describe("a gated schedule's drawer", () => {
+  it("reads as failed in its title and says why, in the gate's words", async () => {
+    const gate = {
+      condition: "Ready",
+      reason: "PolicyNotFound",
+      severity: "error" as const,
+      message: "SnapshotPolicy nightly does not exist.",
+    };
+    mockApi({ "/api/v1/schedules": jsonResponse([{ ...schedule, gates: [gate] }]) });
+    mountApp(`${PAGE}?inspect=snapshot-schedule/media/nightly-cron`);
+    const panel = await drawer(/nightly-cron/);
+    await within(panel).findByRole("list", { name: "Where this sits" });
+    const pill = panel.querySelector(".side-panel__status .health");
+    expect(pill).toHaveAttribute("data-health", "failed");
+    expect(pill).toHaveTextContent("Blocked");
+    expect(within(panel).getByRole("article", { name: "PolicyNotFound" })).toHaveTextContent(
+      "SnapshotPolicy nightly does not exist.",
+    );
   });
 });

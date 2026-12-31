@@ -2,18 +2,12 @@ import { Pin } from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { SnapshotRow } from "../api/types";
-import {
-  EMPTY_CELL,
-  formatTimestamp,
-  humanAge,
-  humanBytes,
-  humanCount,
-  humanDuration,
-} from "../util/format";
+import { EMPTY_CELL, humanBytes, humanCount, humanDuration } from "../util/format";
 import { ColumnLedger } from "./ColumnLedger";
 import { ObjectCell } from "./ObjectCell";
 import { LampBadge } from "./HealthBadge";
 import { ObjectRef, WireRef } from "./ObjectRef";
+import { RelativeTime } from "./RelativeTime";
 import { durationSeconds, originLabel, snapshotPhaseLamp } from "./snapshot";
 import { SNAPSHOT_COLUMNS, type SnapshotColumn } from "./listColumns";
 
@@ -52,12 +46,15 @@ export interface SnapshotTableProps {
   now?: Date | undefined;
   /** Table caption / accessible name. */
   caption?: string | undefined;
+  /** Where the Columns menu is drawn instead of above the table (`ColumnLedger`). */
+  toolsSlot?: HTMLElement | null | undefined;
 }
 
 export function SnapshotTable({
   rows,
   now = new Date(),
   caption = "Snapshots",
+  toolsSlot,
 }: SnapshotTableProps) {
   return (
     <ColumnLedger
@@ -71,6 +68,7 @@ export function SnapshotTable({
       rowProps={() => ({ "data-kind": "snapshot" })}
       cell={(row, id) => snapshotCell(row, id, now)}
       serverSorted
+      toolsSlot={toolsSlot}
     />
   );
 }
@@ -115,13 +113,9 @@ function snapshotCell(row: SnapshotRow, id: SnapshotColumn, now: Date): ReactNod
     case "files":
       return <FilesCell total={row.filesTotal} failed={row.filesFailed} />;
     case "started":
-      return row.startTime !== null && row.startTime !== undefined ? (
-        <time dateTime={row.startTime} title={formatTimestamp(row.startTime)}>
-          {humanAge(row.startTime, now)}
-        </time>
-      ) : (
-        EMPTY_CELL
-      );
+      // The one way every table says "when": relative, with the instant in
+      // its title (`RelativeTime`).
+      return <RelativeTime at={row.startTime} now={now} absent={EMPTY_CELL} />;
     case "took":
       return humanDuration(durationSeconds(row));
     default:

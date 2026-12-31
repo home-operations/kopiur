@@ -10,7 +10,7 @@ import { NotReported } from "./NotReported";
 import { WireRef } from "./ObjectRef";
 import { RelativeTime } from "./RelativeTime";
 import { LastRunCell } from "./LastRun";
-import { lastRun, lastRunSortKey } from "./runOutcome";
+import { lastRun, lastRunSortKey, maintenanceRunStarted } from "./runOutcome";
 import { type SortValue, nameValue, timeValue } from "./tableColumns";
 import {
   MAINTENANCE_COLUMNS,
@@ -29,8 +29,9 @@ import {
  * honors a hand-authored one it finds instead. Their specs are
  * indistinguishable — the difference is a controller `ownerReference` — so
  * `managedByRepository` is the field that tells a reader whether editing this
- * object will stick or be reconciled away, and it is said under every name
- * (the repository that projected it is the Repository column).
+ * object will stick or be reconciled away. It is one word after every name
+ * ("managed" / "user-authored"), with the consequence in its title and in the
+ * drawer (the repository that projected it is the Repository column).
  *
  * # The next run is a column nobody fills yet
  *
@@ -40,6 +41,11 @@ import {
  * default, and say so in words when turned on; the value is read first, so
  * the day a controller writes it the number simply appears.
  *
+ * # A run time with no verdict is a run, not "no run"
+ *
+ * See `maintenanceRunStarted` (`runOutcome.ts`): `lastRunAt` is stamped when a run starts, the verdict when
+ * its Job finishes.
+ *
  * Presentation only: the run control is built by the route, which owns the
  * hooks.
  */
@@ -48,9 +54,16 @@ export interface MaintenanceTableProps {
   /** The "run now" control for one row, built by the route. */
   renderAction?: ((row: MaintenanceRow) => ReactNode) | undefined;
   now?: Date | undefined;
+  /** Where the Columns menu is drawn instead of above the table (`ColumnLedger`). */
+  toolsSlot?: HTMLElement | null | undefined;
 }
 
-export function MaintenanceTable({ rows, renderAction, now = new Date() }: MaintenanceTableProps) {
+export function MaintenanceTable({
+  rows,
+  renderAction,
+  now = new Date(),
+  toolsSlot,
+}: MaintenanceTableProps) {
   return (
     <ColumnLedger
       id="maintenance"
@@ -63,6 +76,7 @@ export function MaintenanceTable({ rows, renderAction, now = new Date() }: Maint
       rowProps={() => ({ "data-kind": "maintenance" })}
       cell={(row, id) => maintenanceCell(row, id, now, renderAction)}
       sortValue={maintenanceSortValue}
+      toolsSlot={toolsSlot}
     />
   );
 }
@@ -108,17 +122,22 @@ function maintenanceCell(
     case "maintenance":
       return (
         <ObjectCell kind="maintenance" name={row.name} namespace={row.namespace}>
-          <span className="table__note">
-            {row.managedByRepository
-              ? "operator-managed; edits here are reconciled away"
-              : "user-authored; the operator never rewrites it"}
+          <span
+            className="table__note"
+            title={
+              row.managedByRepository
+                ? "Projected from the repository's spec.maintenance: edits here are reconciled away."
+                : "Written by hand: the operator honors it and never rewrites it."
+            }
+          >
+            {row.managedByRepository ? "managed" : "user-authored"}
           </span>
         </ObjectCell>
       );
     case "repository":
       return <WireRef value={row.repository} contextNamespace={row.namespace} />;
     case "lastRun":
-      return <LastRunCell row={row} />;
+      return <LastRunCell row={row} started={maintenanceRunStarted(row)} />;
     case "quickLast":
       return <LastRun track={row.quick} now={now} />;
     case "quickNext":
@@ -146,13 +165,25 @@ function maintenanceCell(
   }
 }
 
+/**
+ * When a track last ran and, beside it, how many runs in a row have failed —
+ * only when some have: a `0` on every healthy row is a column of nothing.
+ */
 function LastRun({ track, now }: { track: RunStatusView; now: Date }) {
   return (
-    <RelativeTime
-      at={track.lastRunAt}
-      now={now}
-      absent={<LampBadge lamp={loudLamp("never run")} />}
-    />
+    <span className="maintenance-table__last">
+      <RelativeTime
+        at={track.lastRunAt}
+        now={now}
+        absent={<LampBadge lamp={loudLamp("never run")} />}
+      />
+      {track.consecutiveFailures > 0 ? (
+        <LampBadge
+          lamp={healthLamp("failed")}
+          label={`${String(track.consecutiveFailures)} failed`}
+        />
+      ) : null}
+    </span>
   );
 }
 
@@ -196,17 +227,18 @@ function ManualRun({ row, now }: { row: MaintenanceRow; now: Date }) {
   if (manual === null || manual === undefined) {
     return EMPTY_CELL;
   }
+  // One instant, the later one: when it finished, else when it was asked
+  // for. The drawer shows both.
+  const done = manual.completedAt !== null && manual.completedAt !== undefined;
+  const at = done ? manual.completedAt : manual.requestedAt;
   return (
-    <span>
-      <span className="mono">{manual.mode ?? "run"}</span> — {manual.phase ?? "requested"}
-      {manual.requestedAt !== null && manual.requestedAt !== undefined ? (
+    <span title={done ? "When the manual run finished" : "When the manual run was asked for"}>
+      <span className="mono">{manual.mode ?? "run"}</span> {manual.phase ?? "requested"}
+      {at !== null && at !== undefined ? (
         <>
-          , asked for <RelativeTime at={manual.requestedAt} now={now} absent={null} />
-        </>
-      ) : null}
-      {manual.completedAt !== null && manual.completedAt !== undefined ? (
-        <>
-          , finished <RelativeTime at={manual.completedAt} now={now} absent={null} />
+          {" "}
+          <span className="visually-hidden">{done ? "finished" : "asked for"} </span>
+          <RelativeTime at={at} now={now} absent={null} />
         </>
       ) : null}
     </span>

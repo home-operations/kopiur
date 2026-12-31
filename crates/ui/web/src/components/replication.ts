@@ -255,6 +255,25 @@ export function lastRunSummary(row: ReplicationRow): string | null {
   return parts.length === 0 ? EMPTY_CELL : parts.join(", ");
 }
 
+/**
+ * {@link lastRunSummary} for a table cell: what was copied and what was
+ * already there, and a failure or a prune only when there was one — "0
+ * failed, 0 pruned" on every row is two facts nobody reads.
+ */
+export function lastRunBrief(row: ReplicationRow): string | null {
+  const counters = row.counters;
+  if (counters === undefined) return null;
+  const some = (value: number | null | undefined, word: string) =>
+    value !== null && value !== undefined && value > 0 ? count(value, word) : null;
+  const parts = [
+    count(counters.snapshotsCopied, "copied"),
+    count(counters.alreadyPresent, "already present"),
+    some(counters.failed, "failed"),
+    some(counters.pruned, "pruned"),
+  ].filter((part): part is string => part !== null);
+  return parts.length === 0 ? null : parts.join(", ");
+}
+
 function count(value: number | null | undefined, word: string): string | null {
   return value === null || value === undefined ? null : `${String(value)} ${word}`;
 }

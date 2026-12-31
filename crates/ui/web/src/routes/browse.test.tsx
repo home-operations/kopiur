@@ -55,16 +55,44 @@ describe("Snapshot file browser — the session", () => {
     expect(calledPaths().some((path) => path.startsWith(TREE_PATH))).toBe(false);
   });
 
-  it("shows a running session with its expiry, its Job and its pod", async () => {
+  it("says a running session in one line: that it runs, when it expires, and a way to stop it", async () => {
     const live: SessionInfo = { ...SESSION, expiresAt: expiringIn(27) };
     mockBrowse({ session: { GET: () => jsonResponse(live) } });
     mountApp(ROUTE);
     expect(await screen.findByText("A browse session is running")).toBeInTheDocument();
     const panel = screen.getByRole("region", { name: "Browse session" });
-    expect(panel).toHaveTextContent("kopiur-browse-nas");
-    expect(panel).toHaveTextContent("kopiur-browse-nas-abcde");
     expect(within(panel).getByText("in 27m")).toHaveAttribute("datetime", live.expiresAt);
-    expect(panel).toHaveTextContent(/holding this repository open with its credentials mounted/);
+    expect(within(panel).getByRole("button", { name: /Stop the session/ })).toBeInTheDocument();
+    // One line: no heading of its own, and the pod's particulars are not spelled out.
+    expect(within(panel).queryByRole("heading")).toBeNull();
+    expect(panel).not.toHaveTextContent("kopiur-browse-nas-abcde");
+    // What the session costs is still on the line, not behind a click.
+    expect(panel).toHaveTextContent(/credentials mounted/);
+    // Stopping ends something but destroys nothing: not the red button, and not a second primary.
+    const stop = within(panel).getByRole("button", { name: /Stop the session/ });
+    expect(stop).not.toHaveClass("button--danger");
+    expect(stop).not.toHaveClass("button--primary");
+  });
+
+  it("keeps the session's Job, pod and namespace a click away", async () => {
+    mockBrowse({ session: { GET: () => jsonResponse({ ...SESSION, expiresAt: expiringIn(27) }) } });
+    mountApp(ROUTE);
+    const panel = await screen.findByRole("region", { name: "Browse session" });
+    const details = within(panel).getByRole("button", { name: "Session details" });
+    expect(details).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(details);
+    const facts = within(panel).getByRole("group", { name: "Session details" });
+    expect(facts).toHaveTextContent("kopiur-browse-nas");
+    expect(facts).toHaveTextContent("kopiur-browse-nas-abcde");
+    expect(facts).toHaveTextContent(/holding this repository open with its credentials mounted/);
+  });
+
+  it("puts the files straight under the session line, with no paragraph between", async () => {
+    mockBrowse({ session: running() });
+    mountApp(ROUTE);
+    await table();
+    const main = document.querySelector("#main") ?? document.body;
+    expect(main).not.toHaveTextContent("read from the repository through a browse session");
   });
 
   it("marks a session whose deadline has already passed rather than counting up quietly", async () => {

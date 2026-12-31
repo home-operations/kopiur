@@ -156,10 +156,10 @@ describe("SnapshotSizeChart", () => {
     expect(screen.getByText(/3 more series are in this list/)).toBeInTheDocument();
   });
 
-  it("says in words why new bytes is not a second series", () => {
-    render(<SnapshotSizeChart rows={history} />);
-    expect(screen.getByText(/New bytes after deduplication is not charted/)).toBeInTheDocument();
-    expect(screen.getByText("not reported")).toBeInTheDocument();
+  it("explains no field of the CRD under the chart", () => {
+    const { container } = render(<SnapshotSizeChart rows={history} />);
+    expect(container).not.toHaveTextContent("bytesNew");
+    expect(container).not.toHaveTextContent("New bytes after deduplication");
   });
 
   // #689 finding 3: a policy over 8 PVCs mints 8 Snapshots per run. Joined
@@ -239,6 +239,57 @@ describe("SnapshotSizeChart", () => {
       expect(figure).not.toHaveTextContent("samba@samba:/pvc/backup");
       // No point of its own: the readout must not claim to be "this snapshot".
       expect(screen.getByRole("status")).toHaveTextContent("(latest)");
+      // And the chart says so, rather than leaving the reader to look for it.
+      expect(figure).toHaveTextContent(
+        "This snapshot has no point here: it recorded no size, or is older than the runs read. The latest run is shown.",
+      );
+    });
+
+    it("says nothing about a missing point when this snapshot's point is the one shown", () => {
+      const focus = {
+        namespace: "media",
+        name: "samba-2026-09-08-pvc-home",
+        policy: "samba",
+        source: "samba@samba:/pvc/home",
+      };
+      render(<SnapshotSizeChart rows={multi} maxSeries={1} focus={focus} />);
+      expect(screen.getByRole("figure")).not.toHaveTextContent("has no point here");
+    });
+
+    it("names the sources it leaves out as the policy's other sources", () => {
+      const focus = {
+        namespace: "media",
+        name: "samba-2026-09-08-pvc-home",
+        policy: "samba",
+        source: "samba@samba:/pvc/home",
+      };
+      render(<SnapshotSizeChart rows={multi} maxSeries={1} focus={focus} />);
+      expect(screen.getByText(/7 more series are in this list and not drawn/)).toBeInTheDocument();
+    });
+
+    it("says whose the lone measurement is when a focused source has only one", () => {
+      const one = row({
+        name: "samba-2026-09-07-pvc-home",
+        policy: "samba",
+        identity: "samba@samba:/pvc/home",
+        sizeBytes: 4096,
+      });
+      const other = { namespace: "media", policy: "samba", source: "samba@samba:/pvc/home" };
+      const { unmount } = render(
+        <SnapshotSizeChart rows={[one]} maxSeries={1} focus={{ ...other, name: one.name }} />,
+      );
+      expect(screen.getByRole("figure")).toHaveTextContent("(this snapshot)");
+      unmount();
+      render(
+        <SnapshotSizeChart
+          rows={[one]}
+          maxSeries={1}
+          focus={{ ...other, name: "samba-2026-09-09-pvc-home" }}
+        />,
+      );
+      const tile = screen.getByRole("figure");
+      expect(tile).not.toHaveTextContent("(this snapshot)");
+      expect(tile).toHaveTextContent("This snapshot has no point here");
     });
 
     it("says the source is unavailable rather than drawing a sibling's", () => {

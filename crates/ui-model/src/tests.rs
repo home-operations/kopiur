@@ -65,7 +65,7 @@ fn exports_every_wire_type_as_typescript() {
         .filter(|n| n.ends_with(".ts"))
         .count();
     assert_eq!(
-        exported, 90,
+        exported, 92,
         "expected one .ts file per wire type; add the new type's root to \
              `export_all` and bump this count deliberately. 64 -> 65 when \
              `GateSeverityView` replaced `GateHit.severity`/`GateDescriptor.severity`'s \
@@ -104,6 +104,10 @@ fn exports_every_wire_type_as_typescript() {
              `TriggerPhaseView` and `TriggerView` (#871), so the policy, \
              schedule and maintenance rows say whether `Ready` waits on run \
              outcomes, how the last run went, and where a GitOps manual \
-             trigger stands"
+             trigger stands; 90 -> 91 for `NodePresence`, so a repository this \
+             view did not list is not drawn as one that does not exist; 91 -> 92 for \
+             `DoctorOtherObjectView`, so a doctor finding on a kind this build \
+             does not know reaches the console instead of living only in the \
+             check's one sentence"
     );
 }
