@@ -376,7 +376,8 @@ pub struct SnapshotReplicationRunStats {
     /// Copies in the destination that lack files because kopia could not read
     /// them from the source. kopia keeps such a copy and never makes it again by
     /// itself. The mover log names them. Check the source with `kopia snapshot
-    /// verify`, then delete the copy's `Snapshot` to have it copied again.
+    /// verify`. Once it is healthy, deleting a copy's `Snapshot` has it copied
+    /// again, except with `selection.latestOnly`, which only copies the newest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub damaged_copies: Option<u32>,
     /// Incomplete source manifests of selected identities — checkpoints an

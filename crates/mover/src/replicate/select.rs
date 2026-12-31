@@ -224,8 +224,10 @@ pub fn damaged_copies<'a>(
         .collect()
 }
 
-/// Name (up to 10) damaged copies in the log, with the fix. Every run repeats
-/// this: the damage does not go away by itself.
+/// Name (up to 10) damaged copies in the log. Every run repeats this: the damage
+/// does not go away by itself. It does not suggest deleting them: a seed never
+/// runs again and `latestOnly` only copies the newest snapshot, so the partial
+/// copy may be all there will ever be.
 pub fn warn_damaged(damaged: &[&SnapshotListEntry]) {
     if damaged.is_empty() {
         return;
@@ -247,8 +249,8 @@ pub fn warn_damaged(damaged: &[&SnapshotListEntry]) {
     tracing::warn!(
         count = damaged.len(),
         %sample,
-        "copies are missing files that kopia could not read from the source. Fix: check the \
-         source with `kopia snapshot verify`, then delete these copies so that they are made again"
+        "copies are missing files that kopia could not read from the source; the partial copies \
+         are kept. Fix: check the source with `kopia snapshot verify`"
     );
 }
 

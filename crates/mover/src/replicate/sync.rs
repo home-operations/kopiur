@@ -92,7 +92,9 @@ fn pinned_copies(rows: &[Snapshot], repl_name: &str) -> BTreeSet<SnapKey> {
         .iter()
         .filter(|s| {
             use kube::ResourceExt;
+            // One the user is deleting has no protection left to pass on.
             s.spec.pin
+                && s.metadata.deletion_timestamp.is_none()
                 && s.labels().get(ORIGIN_LABEL).and_then(|v| Origin::parse(v))
                     == Some(Origin::Replicated)
         })

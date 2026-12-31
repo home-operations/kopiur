@@ -57,7 +57,7 @@ An interrupted `kopia snapshot create` (a killed pod, a cancelled manual run) le
 
 :::caution[`damagedCopies` above zero: some copies lack files]
 
-If kopia cannot read some of a snapshot's files from the source repository, it still saves the copy without them and never makes it again by itself. The run succeeds, because a partial copy is better than none, but the `Ready` message says so on every run and the mover log names the copies. Check the source with `kopia snapshot verify`. Once it is healthy again, delete the copy's `Snapshot` object, and the next run copies it anew.
+If kopia cannot read some of a snapshot's files from the source repository, it still saves the copy without them and never makes it again by itself. The run succeeds, because a partial copy is better than none, but the `Ready` message says so on every run and the mover log names the copies. Check the source with `kopia snapshot verify`. Once it is healthy again, delete the copy's `Snapshot` object, and the next run copies it anew. With `selection.latestOnly`, that only works for the newest snapshot, so keep the older partial copies.
 
 :::
 

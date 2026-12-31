@@ -153,6 +153,19 @@ fn snapshot_replicate_failed_body_is_ready_false_with_optional_stats() {
         incomplete_skipped: 0,
     };
     let body = snapshot_replicate_failed_body("3 missing", Some(&stats));
+    assert_eq!(body["status"]["conditions"][0]["message"], "3 missing");
+    let damaged = SnapshotReplicationRunStats {
+        damaged_copies: 2,
+        ..stats
+    };
+    let failed = snapshot_replicate_failed_body("3 missing", Some(&damaged));
+    let message = failed["status"]["conditions"][0]["message"]
+        .as_str()
+        .unwrap();
+    assert!(
+        message.starts_with("3 missing; 2 copies are missing files"),
+        "{message}"
+    );
     assert_eq!(body["status"]["lastRun"]["failed"], 3);
     assert_eq!(body["status"]["lastRun"]["snapshotsCopied"], 1);
 }

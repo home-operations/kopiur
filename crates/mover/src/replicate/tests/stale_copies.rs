@@ -404,4 +404,14 @@ async fn a_copy_made_again_inherits_the_pin() {
     assert!(pin_of(1, true).await);
     assert!(!pin_of(1, false).await);
     assert!(!pin_of(2, true).await, "another snapshot's pin");
+
+    let mut leaving = copy_cr("old", "gone", "gone", 1);
+    leaving.spec.pin = true;
+    leaving.metadata.deletion_timestamp =
+        Some(serde_json::from_value(serde_json::json!("2026-01-05T00:00:00Z")).expect("timestamp"));
+    let writes = reconcile_one(vec![leaving]).await;
+    assert!(
+        !writes[0]["spec"]["pin"].as_bool().unwrap_or(false),
+        "deleted by the user"
+    );
 }
