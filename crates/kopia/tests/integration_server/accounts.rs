@@ -67,9 +67,9 @@ fn add_and_set_are_not_upserts() {
 /// Changes written straight to the repository reach a running server through
 /// `server refresh`, and then at once: new accounts, new ACL rules and new snapshots.
 ///
-/// Without a refresh, neither a new account nor a new rule took effect within 40 seconds of
-/// watching, and kopia itself announces 5 to 10 minutes for accounts. How long exactly is
-/// printed here rather than asserted. Whoever provisions accounts, or writes snapshots next
+/// Before the refresh this watches for 5 seconds and only prints whether anything became
+/// visible; how long kopia takes on its own is not asserted. kopia itself announces 5 to
+/// 10 minutes for accounts. Whoever provisions accounts, or writes snapshots next
 /// to a server, has to refresh it.
 #[test]
 fn refresh_publishes_accounts_rules_and_snapshots() {
@@ -114,11 +114,13 @@ fn refresh_revokes_old_credentials() {
 
     let flag = "--user-password=rotated-pw";
     server.admin.ok(&["server", "user", "set", ALICE, flag]);
+    assert!(can_list(&old), "the old password outlives the change");
     server.refresh();
     poll(AFTER_REFRESH, || can_list(&new)).expect("new password works");
     poll(AFTER_REFRESH, || !can_list(&old)).expect("old password is refused");
 
     server.admin.ok(&["server", "user", "delete", ALICE]);
+    assert!(can_list(&new), "the account outlives its deletion");
     server.refresh();
     poll(AFTER_REFRESH, || !can_list(&new)).expect("deleted account is refused");
 }

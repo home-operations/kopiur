@@ -92,6 +92,10 @@ fn stopped_server_reads_as_connection_refused() {
     let source = server.source();
     let alice = server.login(ALICE);
     server.stop();
+    // Another test's server may be handed the freed port at any moment. Nothing can take
+    // the privileged port 1, and a client cannot tell the two refusals apart.
+    server.url = "https://127.0.0.1:1".into();
+    alice.repoint(&server.url);
 
     let list = alice.fails(&["snapshot", "list", "--all", "--json"]);
     golden::assert_stderr(&server, "open_server_stopped.txt", &list.stderr, &[]);

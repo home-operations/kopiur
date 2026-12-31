@@ -19,8 +19,11 @@ pub const SERVED_FINGERPRINT: &str =
     "abababababababababababababababababababababababababababababababab";
 pub const SNAPSHOT_ID: &str = "0123456789abcdef0123456789abcdef";
 
+/// Resolved at run time: CI runs this binary from an archive, where the checkout may be at
+/// another path than the one it was compiled in. Cargo and nextest both set the variable.
 fn fixture_path(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR").expect("run by cargo or nextest");
+    PathBuf::from(manifest_dir)
         .join("tests/fixtures/server")
         .join(name)
 }

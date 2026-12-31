@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use crate::fixture::{ALICE, BOB, Client, KopiaServer, snapshot_args};
+use crate::fixture::{ALICE, BOB, Client, KopiaServer, as_refs, snapshot_args};
 use crate::golden;
 
 const APP: &str = "app@ns:/data";
@@ -89,6 +89,25 @@ fn hidden_and_missing_snapshots_fail_differently_on_delete() {
     );
 }
 
+/// Deleting a snapshot the login owns a SECOND time gives the same `no snapshots matched`
+/// text as an ID that never existed, on the client that deleted it and on a fresh one. A
+/// retried deletion can therefore be recognised as already done.
+#[test]
+fn repeated_delete_reads_as_missing() {
+    let server = KopiaServer::start();
+    let alice = server.login(ALICE);
+    let id = alice.snapshot(&server.source(), "alice@home:/data");
+    alice.ok(&["snapshot", "delete", &id, "--delete"]);
+
+    let fresh = server.client("fresh", "alice-pw");
+    fresh.ok(&as_refs(&server.connect_args(ALICE, &[])));
+    for client in [&alice, &fresh] {
+        let again = client.fails(&["snapshot", "delete", &id, "--delete"]);
+        let ids = [(id.as_str(), golden::SNAPSHOT_ID)];
+        golden::assert_stderr(&server, "snapshot_delete_missing.txt", &again.stderr, &ids);
+    }
+}
+
 /// `snapshot delete a b` is all or nothing. When one ID fails, the others are still there
 /// afterwards, even though kopia already printed `Deleting snapshot` for them. A batch
 /// has to be retried without the refused ID, and that line is not proof of deletion.
@@ -155,8 +174,7 @@ fn snapshot_and_policy_rules_allow_any_identity() {
 
     let bob = server.login(BOB);
     bob.ok(&["policy", "set", APP, "--keep-latest=5"]);
-    let app = bob.snapshot(&source, APP);
-    bob.ok(&["snapshot", "expire", APP, "--delete"]);
+    let app = bob.expire_down_to_one(&source, APP);
     bob.ok(&["policy", "delete", APP]);
     assert_eq!(bob.identities(&["--all"]), ["alice@home:/data", APP]);
 

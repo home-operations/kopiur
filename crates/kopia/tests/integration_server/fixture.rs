@@ -137,6 +137,32 @@ impl Client {
         out.json()["id"].as_str().expect("snapshot id").to_string()
     }
 
+    /// Take two more snapshots of `source` under `identity`, then let `snapshot expire`
+    /// apply a policy that keeps only the newest. Asserts that exactly the last one is
+    /// left and returns its ID. Leaves that policy behind on `identity`.
+    pub fn expire_down_to_one(&self, source: &str, identity: &str) -> String {
+        self.snapshot(source, identity);
+        let newest = self.snapshot(source, identity);
+        self.ok(&[
+            "policy",
+            "set",
+            identity,
+            "--keep-latest=1",
+            "--keep-hourly=0",
+            "--keep-daily=0",
+            "--keep-weekly=0",
+            "--keep-monthly=0",
+            "--keep-annual=0",
+        ]);
+        assert!(self.list(&[identity]).len() >= 2, "expire has work to do");
+        self.ok(&["snapshot", "expire", identity, "--delete"]);
+        assert_eq!(
+            self.list(&[identity]),
+            [(newest.clone(), identity.to_string())]
+        );
+        newest
+    }
+
     /// `(id, user@host:path)` of what `snapshot list --json <args>` returns, sorted by
     /// identity. JSON only: the text listing hides other users' snapshots behind a hint.
     pub fn list(&self, args: &[&str]) -> Vec<(String, String)> {

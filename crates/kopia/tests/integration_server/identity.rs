@@ -27,9 +27,10 @@ fn whole_lifecycle_under_other_paths(server: &KopiaServer) {
     alice.ok(&["policy", "delete", FIRST]);
     assert_eq!(keep_latest(&alice, FIRST), json!(7));
 
-    alice.ok(&["snapshot", "expire", FIRST, "--delete"]);
+    let newest = alice.expire_down_to_one(&source, FIRST);
+    assert_ne!(newest, first);
     alice.ok(&["snapshot", "delete", &second, "--delete"]);
-    assert_eq!(alice.list(&["--all"]), [(first, FIRST.into())]);
+    assert_eq!(alice.list(&["--all"]), [(newest, FIRST.into())]);
 }
 
 fn keep_latest(client: &Client, target: &str) -> serde_json::Value {
