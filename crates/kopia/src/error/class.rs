@@ -204,31 +204,6 @@ impl KopiaErrorClass {
         }
     }
 
-    /// [`Self::classify`] for a command that went to a kopia repository server. Every
-    /// text the server and its transport use themselves gets a server class; anything
-    /// else is read like a direct connection's. Sessions pick the right one themselves.
-    ///
-    /// Two texts also occur in errors of the server's own storage, which it passes
-    /// through and which the login cannot fix. Those keep their storage class: kopia
-    /// writes `access denied` where S3 writes `Access Denied`, and only a failed
-    /// handshake with the server itself says `authentication handshake failed`.
-    pub fn classify_from_server(stderr: &str) -> KopiaErrorClass {
-        if stderr.contains("supported only on direct repository")
-            || stderr.contains("only supports directly-connected repositories")
-        {
-            KopiaErrorClass::UnsupportedOnServer
-        } else if stderr.contains("access denied") {
-            KopiaErrorClass::ServerAccessDenied
-        } else if stderr.contains("authentication handshake failed")
-            && (stderr.contains("x509: ")
-                || stderr.contains("can't find certificate matching SHA256 fingerprint"))
-        {
-            KopiaErrorClass::ServerCertificateUntrusted
-        } else {
-            Self::classify(stderr)
-        }
-    }
-
     /// Best-effort classification from captured stderr text. Matches against
     /// substrings kopia is observed to emit (kopia 0.23). Order matters: more
     /// specific checks come first.

@@ -152,7 +152,7 @@ impl<R: Route> WriteSession<R> {
     /// per-source migration goroutines only LOG their errors (verified against
     /// kopia 0.23.1's `cli/command_snapshot_migrate.go`), so a zero exit does
     /// NOT mean every selected snapshot arrived. Callers MUST post-verify by
-    /// listing the destination ([`Self::snapshot_list_all`]) and checking that
+    /// listing the destination ([`ReadSession::snapshot_list_all`](crate::ReadSession::snapshot_list_all)) and checking that
     /// every expected `(identity, startTime)` pair is present.
     pub async fn snapshot_migrate(&self, opts: &SnapshotMigrateOptions) -> Result<(), KopiaError> {
         self.runner()

@@ -83,7 +83,7 @@ async fn restore_accepts_m2_flag_sweep_and_deletes_extra_files() {
 /// the three facts the mover relies on:
 ///
 /// - `kopia ls <id>/<path>` distinguishes directory / file / missing
-///   ([`KopiaClient::snapshot_path_kind`]), so a missing selected path fails
+///   ([`ReadSession::snapshot_path_kind`]), so a missing selected path fails
 ///   before anything is written;
 /// - a FILE sub-path restore does NOT create missing parent directories (the
 ///   mover creates them), while a DIRECTORY restore does;

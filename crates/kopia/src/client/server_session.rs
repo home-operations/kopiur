@@ -24,14 +24,38 @@ use crate::error::KopiaError;
 /// # }
 /// ```
 ///
+/// The same call on a [`DirectClient`](super::DirectClient) compiles:
+///
+/// ```no_run
+/// # async fn run(session: kopiur_kopia::DirectClient) {
+/// let _ = session.maintenance_run(kopiur_kopia::MaintenanceMode::Quick).await;
+/// # }
+/// ```
+///
 /// ```compile_fail,E0599
 /// # async fn run(session: kopiur_kopia::ServerClient) {
 /// let _ = session.repository_throttle_set(&Default::default()).await;
 /// # }
 /// ```
 ///
+/// The same call on a [`DirectClient`](super::DirectClient) compiles:
+///
+/// ```no_run
+/// # async fn run(session: kopiur_kopia::DirectClient) {
+/// let _ = session.repository_throttle_set(&Default::default()).await;
+/// # }
+/// ```
+///
 /// ```compile_fail,E0599
 /// # fn run(session: kopiur_kopia::ServerClient) {
+/// let _ = session.server_start(&Default::default(), None);
+/// # }
+/// ```
+///
+/// The same call on a [`DirectClient`](super::DirectClient) compiles:
+///
+/// ```no_run
+/// # fn run(session: kopiur_kopia::DirectClient) {
 /// let _ = session.server_start(&Default::default(), None);
 /// # }
 /// ```
@@ -44,8 +68,24 @@ use crate::error::KopiaError;
 /// # }
 /// ```
 ///
+/// The same call on a [`KopiaClient`] compiles:
+///
+/// ```no_run
+/// # async fn run(session: kopiur_kopia::KopiaClient, spec: kopiur_kopia::ConnectSpec) {
+/// let _ = session.repository_connect(&spec, Default::default()).await;
+/// # }
+/// ```
+///
 /// ```compile_fail,E0599
 /// # async fn run(session: kopiur_kopia::ServerClient, spec: kopiur_kopia::ConnectSpec) {
+/// let _ = session.repository_create(&spec, Default::default(), &Default::default()).await;
+/// # }
+/// ```
+///
+/// The same call on a [`KopiaClient`] compiles:
+///
+/// ```no_run
+/// # async fn run(session: kopiur_kopia::KopiaClient, spec: kopiur_kopia::ConnectSpec) {
 /// let _ = session.repository_create(&spec, Default::default(), &Default::default()).await;
 /// # }
 /// ```
@@ -70,8 +110,24 @@ pub type ServerClient = WriteSession<ServerRoute>;
 /// # }
 /// ```
 ///
+/// The same call on a [`ServerClient`] compiles:
+///
+/// ```no_run
+/// # async fn run(session: kopiur_kopia::ServerClient) {
+/// let _ = session.snapshot_create("/data", &Default::default(), None).await;
+/// # }
+/// ```
+///
 /// ```compile_fail,E0599
 /// # async fn run(session: kopiur_kopia::ServerReadClient) {
+/// let _ = session.snapshot_delete("k1").await;
+/// # }
+/// ```
+///
+/// The same call on a [`ServerClient`] compiles:
+///
+/// ```no_run
+/// # async fn run(session: kopiur_kopia::ServerClient) {
 /// let _ = session.snapshot_delete("k1").await;
 /// # }
 /// ```
@@ -82,8 +138,24 @@ pub type ServerClient = WriteSession<ServerRoute>;
 /// # }
 /// ```
 ///
+/// The same call on a [`ServerClient`] compiles:
+///
+/// ```no_run
+/// # async fn run(session: kopiur_kopia::ServerClient) {
+/// let _ = session.snapshot_pin("k1", "keep").await;
+/// # }
+/// ```
+///
 /// ```compile_fail,E0599
 /// # async fn run(session: kopiur_kopia::ServerReadClient) {
+/// let _ = session.policy_set("u@h", &Default::default()).await;
+/// # }
+/// ```
+///
+/// The same call on a [`ServerClient`] compiles:
+///
+/// ```no_run
+/// # async fn run(session: kopiur_kopia::ServerClient) {
 /// let _ = session.policy_set("u@h", &Default::default()).await;
 /// # }
 /// ```

@@ -1,9 +1,13 @@
-//! One kopia argument, marked as printable or secret, and the redaction every error and
-//! log line goes through.
+//! One kopia argument, marked as printable or secret, and the redaction of the errors
+//! and log lines this crate writes.
 //!
 //! Almost every secret reaches kopia through the environment. The few it only takes as a
 //! flag are carried as [`Arg::Secret`], so that no caller has to remember which command
 //! lines must not be printed.
+//!
+//! Two things are out of reach. The process list shows a secret argument while kopia
+//! runs. And `kopia server start` replaces this process, so what it prints goes straight
+//! to the pod's log and never passes a [`Redactor`].
 
 use std::borrow::Cow;
 use std::fmt;

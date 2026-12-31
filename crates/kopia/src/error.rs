@@ -8,6 +8,7 @@
 use crate::humanize::{exit_code_desc, humanize_tail};
 
 mod class;
+mod server_class;
 mod server_denial;
 pub use class::{KopiaErrorClass, notfound_is_uninitialized, snapshot_skipped_unchanged};
 pub use server_denial::ServerDenial;

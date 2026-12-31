@@ -81,6 +81,11 @@ impl DirectReadClient {
     /// to argv **here**, inside the server pod, so it never reaches the controller,
     /// a ConfigMap, or the pure [`server_start_args`] builder. For
     /// [`ServerAuthMode::None`] it is ignored.
+    ///
+    /// The password is redacted only in what this crate prints. After the `exec` it is
+    /// on kopia's command line, where the pod's process list shows it, and kopia writes
+    /// to the pod's log directly: if it rejects the argument and quotes it, the password
+    /// is in that log.
     #[cfg(unix)]
     pub fn server_start(&self, spec: &ServerStartSpec, password: Option<&str>) -> KopiaError {
         use std::os::unix::process::CommandExt;

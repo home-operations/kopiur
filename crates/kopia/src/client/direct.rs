@@ -27,8 +27,24 @@ pub type DirectClient = WriteSession<DirectRoute>;
 /// # }
 /// ```
 ///
+/// The same call on a [`DirectClient`] compiles:
+///
+/// ```no_run
+/// # async fn run(session: kopiur_kopia::DirectClient) {
+/// let _ = session.snapshot_delete("k1").await;
+/// # }
+/// ```
+///
 /// ```compile_fail,E0599
 /// # async fn run(session: kopiur_kopia::DirectReadClient) {
+/// let _ = session.maintenance_set_owner_me().await;
+/// # }
+/// ```
+///
+/// The same call on a [`DirectClient`] compiles:
+///
+/// ```no_run
+/// # async fn run(session: kopiur_kopia::DirectClient) {
 /// let _ = session.maintenance_set_owner_me().await;
 /// # }
 /// ```
