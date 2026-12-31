@@ -34,11 +34,7 @@ pub async fn ensure_policy_fits_repository(
     repo_ref: &RepositoryRef,
     default_ns: &str,
 ) -> Result<()> {
-    let limited = spec
-        .upload
-        .as_ref()
-        .is_some_and(|u| u.max_parallel_snapshots.is_some());
-    if !limited {
+    if !validate::policy_needs_repository_check(spec) {
         return Ok(());
     }
     let backend = match repo_lookup(repo_ref, default_ns) {

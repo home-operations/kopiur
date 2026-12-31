@@ -99,7 +99,7 @@ pub async fn namespace_is_terminating(client: &kube::Client, namespace: &str) ->
 
 pub use kopiur_api::creds::backend_auth_secret_ref;
 
-pub use kopiur_api::creds::{CredsSecretRef, mover_creds_secret_refs, mover_creds_secrets};
+pub use kopiur_api::creds::{CredsSecretRef, mover_creds_secret_refs};
 
 // The pure Backend → mover-shape projections (filesystem path/volume, TLS CA
 // ConfigMap) moved to `kopiur_mover::repo_meta` (next to the work-spec contract)

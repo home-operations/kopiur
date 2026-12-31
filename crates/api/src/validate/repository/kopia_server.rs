@@ -10,13 +10,15 @@ use std::collections::BTreeMap;
 
 use super::spec::RepoSpecView;
 use crate::backend::{Backend, BackendRef, ServerUrl, SnapshotIdentityMode};
-use crate::common::RepositoryRef;
+use crate::common::{RepositoryKind, RepositoryRef};
 use crate::consts::{ALLOW_SERVER_URL_CHANGE_ANNOTATION, DEFAULT_INDEX_BLOB_WARN_THRESHOLD};
 use crate::error::{
     RouteError, ServerAccessError, StorageOnlyConsumer, StorageOnlyField, ValidationError,
     ValidationResult,
 };
-use crate::repository::{AnyRepository, ObservedRepositoryId, RepositoryHealthSpec};
+use crate::repository::{
+    AnyRepository, ObservedRepositoryId, RepositoryHealthSpec, RepositoryRoute,
+};
 use crate::snapshot_policy::SnapshotPolicySpec;
 use crate::validate::validate_backend;
 
@@ -42,6 +44,35 @@ pub fn validate_repository_access(repo: AnyRepository<'_>) -> Vec<ValidationErro
     errs.extend(access_errors(&view));
     errs.extend(validate_repository_pin(repo).err());
     errs
+}
+
+/// Why nothing may be started against a repository until somebody edits it, or until it
+/// has connected ([`validate_repository_use`]).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RepositoryUnusable {
+    /// Its spec does not say how to reach it.
+    #[error(transparent)]
+    Route(#[from] RouteError),
+    /// It does, but the object may not be used like this.
+    #[error(transparent)]
+    Refused(#[from] ValidationError),
+}
+
+/// How to reach `repo`, for everybody who is about to use it: a mover, a browse session,
+/// `kubectl kopiur browse --local`. All of them send a password there, so all of them ask
+/// here first, whatever phase the repository reports.
+///
+/// The repository's own reconciler asks [`validate_repository_access`] instead: it has to
+/// make the first connect to a new URL, which this waits for.
+pub fn validate_repository_use(
+    repo: AnyRepository<'_>,
+) -> Result<RepositoryRoute, RepositoryUnusable> {
+    let route = repo.route()?;
+    let refused = validate_repository_access(repo).into_iter().next();
+    match refused.or_else(|| validate_server_connected(repo).err()) {
+        Some(e) => Err(e.into()),
+        None => Ok(route),
+    }
 }
 
 /// The spec rules that depend on how the backend is reached.
@@ -270,6 +301,44 @@ pub fn storage_consumer_error(
     .into()
 }
 
+/// Whether a pod in `consumer_namespace` may load credentials for the repository
+/// `reference`, whose namespace is filled in, or absent for a `ClusterRepository`.
+///
+/// A pod reads a Secret of the same name in its own namespace. The owner of a namespaced
+/// `Repository` writes that name, the key and, behind a kopia server, the address the
+/// value is sent to. From another namespace that would let them read its Secrets, so it is
+/// refused, whichever namespace the reference to the Secret names. A `ClusterRepository`
+/// is written by cluster admins, who can read those anyway. Direct storage keeps its
+/// rules: there the value decrypts a repository, and is not sent anywhere.
+pub fn validate_credentials_namespace(
+    reference: &RepositoryRef,
+    backend: &Backend,
+    consumer_namespace: &str,
+) -> ValidationResult {
+    match (reference.kind, backend.split()) {
+        (RepositoryKind::ClusterRepository, _) | (_, BackendRef::Direct(_)) => Ok(()),
+        (RepositoryKind::Repository, BackendRef::Server(_)) => {
+            let namespace = reference.namespace.as_deref().unwrap_or_default();
+            if namespace == consumer_namespace {
+                return Ok(());
+            }
+            Err(ServerAccessError::ForeignNamespace {
+                repository: format!("{namespace}/{}", reference.name),
+                consumer: consumer_namespace.to_string(),
+            }
+            .into())
+        }
+    }
+}
+
+/// Whether [`validate_policy_for_repository`] can refuse `spec` at all. Lets a caller
+/// that would have to fetch the repository first leave that out.
+pub fn policy_needs_repository_check(spec: &SnapshotPolicySpec) -> bool {
+    spec.upload
+        .as_ref()
+        .is_some_and(|u| u.max_parallel_snapshots.is_some())
+}
+
 /// The policy knobs one of its repositories cannot honor. `backend` is the
 /// referenced repository's.
 ///
@@ -280,10 +349,7 @@ pub fn validate_policy_for_repository(
     reference: &RepositoryRef,
     backend: &Backend,
 ) -> ValidationResult {
-    let limited = spec
-        .upload
-        .as_ref()
-        .is_some_and(|u| u.max_parallel_snapshots.is_some());
+    let limited = policy_needs_repository_check(spec);
     match backend.kopia_server().map(|s| s.snapshot_identity) {
         Some(SnapshotIdentityMode::Login) if limited => {
             Err(ServerAccessError::SharedIdentityLimit {

@@ -46,7 +46,7 @@ impl CredsEnvFrom {
 
     /// Mark this Secret as holding the repository password under `key`, a key
     /// other than `KOPIA_PASSWORD` (pass
-    /// [`kopiur_api::creds::remapped_password_key`]). `None` changes nothing.
+    /// [`kopiur_api::creds::RepositoryCredentials::password_key`]). `None` changes nothing.
     pub fn with_password_key(mut self, key: Option<&str>) -> Self {
         self.password_key = key.map(str::to_string);
         self
@@ -65,36 +65,6 @@ impl CredsEnvFrom {
         );
         Some(secret_key_env(name, &self.name, key))
     }
-}
-
-/// A repository's credential Secrets as **verbatim** (unprefixed) `envFrom`
-/// entries, for any pod that runs kopia against it (mover Job, web-UI server,
-/// browse session).
-///
-/// `names` is the password-first list
-/// ([`kopiur_api::creds::mover_creds_secret_refs`] order) under the names the
-/// pod loads — a projected or mirrored copy's name where one is in use; copies
-/// keep the source's keys. When `encryption.passwordSecretRef.key` is not
-/// `KOPIA_PASSWORD`, the first entry carries the key so the pod maps it onto
-/// `KOPIA_PASSWORD` (#725). Taking the encryption block, not a bare name list,
-/// is what keeps a new caller from dropping the key again.
-pub fn repo_creds(
-    names: impl IntoIterator<Item = String>,
-    encryption: &kopiur_api::common::Encryption,
-) -> Vec<CredsEnvFrom> {
-    let password_key = kopiur_api::creds::remapped_password_key(encryption);
-    names
-        .into_iter()
-        .enumerate()
-        .map(|(idx, name)| {
-            let creds = CredsEnvFrom::plain(name);
-            if idx == 0 {
-                creds.with_password_key(password_key)
-            } else {
-                creds
-            }
-        })
-        .collect()
 }
 
 /// The explicit password env vars a pod loading `creds` needs

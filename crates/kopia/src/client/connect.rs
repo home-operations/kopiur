@@ -29,8 +29,7 @@ use std::path::PathBuf;
 ///   * rclone:`Rclone::config_file` → rclone `--config` (a file path)
 ///   * all:   `KOPIA_PASSWORD` (the repository encryption password; env)
 ///
-/// These are kopia 0.23's storage backends. The operator's CRD `Backend` enum maps
-/// onto the first eight; `Gdrive` is exposed for client completeness. A kopia
+/// These are kopia 0.23's storage backends, and the operator's CRD has all of them. A kopia
 /// repository server is not a storage backend and has its own input,
 /// [`ServerConnect`](super::ServerConnect), because it can neither be created nor
 /// mirrored to, and what it connects to supports fewer verbs. kopia's `from-config`

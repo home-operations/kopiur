@@ -126,7 +126,7 @@ mod secret_env;
 mod volumes;
 
 pub use build::{build_job, build_result_config_map, owner_ref};
-pub use creds::{CredsEnvFrom, creds_password_env, repo_creds};
+pub use creds::{CredsEnvFrom, creds_password_env};
 pub use inputs::MoverJobInputs;
 pub use placement::{HOSTNAME_LABEL, NODE_NAME_FIELD, NodePin, pin_affinity, pin_affinity_to_node};
 pub use pull_secrets::{

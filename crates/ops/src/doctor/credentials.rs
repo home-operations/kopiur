@@ -262,20 +262,16 @@ pub fn credential_targets(
     let loaded_from = connect_namespace(repo, operator_namespace);
     // Without a password reference the spec itself is broken, which the
     // repository's own `Ready` condition reports.
-    let refs = match repo.backend.kopia_server() {
-        Some(server) => {
-            let password = &server.login.password_secret_ref;
-            vec![CredsSecretRef {
+    let refs = match (repo.backend.kopia_server(), &repo.encryption) {
+        (None, Some(encryption)) => mover_creds_secret_refs(&repo.backend, encryption, None),
+        (Some(_), _) | (None, None) => repo
+            .password_secret_ref()
+            .map(|password| CredsSecretRef {
                 name: password.name.clone(),
                 namespace: password.namespace.clone(),
-            }]
-        }
-        None => repo
-            .encryption
-            .as_ref()
-            .map_or_else(Vec::new, |encryption| {
-                mover_creds_secret_refs(&repo.backend, encryption, None)
-            }),
+            })
+            .into_iter()
+            .collect(),
     };
     refs.into_iter()
         .enumerate()

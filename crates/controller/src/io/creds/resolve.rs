@@ -6,6 +6,7 @@ use super::*;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 
 use kopiur_api::creds::{KOPIA_PASSWORD_ENV, RepositoryCredentials};
+use kopiur_api::validate;
 
 use crate::io::{CredsSecretRef, ResolvedRepository, apply};
 
@@ -267,6 +268,20 @@ async fn project_one_ref(
     }
 }
 
+/// Refuse a pod in `job_ns` any credentials for a `Repository` of another namespace that
+/// is behind a kopia server ([`validate::validate_credentials_namespace`]). Asked where
+/// every mover gets its credentials, and before that wherever it can be reported before
+/// other work was done.
+pub fn ensure_credentials_namespace(repo: &ResolvedRepository, job_ns: &str) -> Result<()> {
+    let reference = kopiur_api::common::RepositoryRef {
+        kind: repo.kind,
+        name: repo.owner_ref.name.clone(),
+        namespace: repo.repo_namespace.clone(),
+    };
+    validate::validate_credentials_namespace(&reference, &repo.backend, job_ns)
+        .map_err(Error::ServerRepositoryRefused)
+}
+
 /// Resolve the mover Job's `envFrom` credential Secret names for a consumer run
 /// (Snapshot/Restore/Maintenance) against a [`ResolvedRepository`]. Convenience over
 /// [`resolve_mover_creds`] that derives the credential references (with their
@@ -294,6 +309,7 @@ pub async fn resolve_mover_creds_for(
     repo_kind: &str,
     repo_name: &str,
 ) -> Result<MoverCreds> {
+    ensure_credentials_namespace(repo, job_ns)?;
     let route = repo.route()?;
     let credentials = route.credentials();
     let refs = credentials.secret_refs(repo.repo_namespace.as_deref());

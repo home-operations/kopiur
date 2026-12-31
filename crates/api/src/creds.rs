@@ -3,8 +3,8 @@
 //! referent watches) and external tooling (`kubectl kopiur doctor`), so the
 //! "what credentials does this backend reference" answer cannot fork.
 
-use crate::backend::{Backend, WorkloadIdentity};
-use crate::common::Encryption;
+use crate::backend::{Backend, BackendRef, WorkloadIdentity};
+use crate::common::{Encryption, SecretKeyRef};
 
 mod placement;
 mod repository_credentials;
@@ -89,7 +89,7 @@ pub fn browse_session_copy_name(job: &str, idx: usize) -> String {
 /// `Repository`), used as the source-namespace fallback when a reference omits
 /// one; pass `None` for a cluster-scoped `ClusterRepository`, whose references
 /// pin their own namespace. The dedup/order contract lives in
-/// [`RepositoryCredentials::secret_refs`]; [`mover_creds_secrets`] is its names-only form.
+/// [`RepositoryCredentials::secret_refs`].
 pub fn mover_creds_secret_refs(
     backend: &Backend,
     enc: &Encryption,
@@ -102,16 +102,19 @@ pub fn mover_creds_secret_refs(
     .secret_refs(repo_namespace)
 }
 
-/// The distinct credential Secret names a mover Job for `backend` + `encryption`
-/// needs as `envFrom`: always the encryption-password Secret, plus the backend
-/// `auth` Secret when present and different. Deduped, order-stable (password
-/// first). The common single-secret setup (password + keys in one Secret)
-/// collapses to one entry. Names-only projection of [`mover_creds_secret_refs`].
-pub fn mover_creds_secrets(backend: &Backend, enc: &Encryption) -> Vec<String> {
-    mover_creds_secret_refs(backend, enc, None)
-        .into_iter()
-        .map(|r| r.name)
-        .collect()
+/// The reference to the password kopia opens a repository with: the repository password
+/// for direct storage, the login's for a kopia server. `None` when the spec names none.
+///
+/// Unlike [`RepositoryCredentials::password`] this answers for a spec nobody can use as
+/// well, for messages about it and for finding what belongs to it.
+pub fn password_ref<'a>(
+    backend: &'a Backend,
+    encryption: Option<&'a Encryption>,
+) -> Option<&'a SecretKeyRef> {
+    match backend.split() {
+        BackendRef::Direct(_) => encryption.map(|e| &e.password_secret_ref),
+        BackendRef::Server(server) => Some(&server.login.password_secret_ref),
+    }
 }
 
 /// The env var kopia reads the repository encryption password from, and the
@@ -125,17 +128,6 @@ pub fn password_secret_key(enc: &Encryption) -> &str {
         .key
         .as_deref()
         .unwrap_or(KOPIA_PASSWORD_ENV)
-}
-
-/// The password key a pod must map onto `KOPIA_PASSWORD` explicitly, or `None`
-/// when the key is already `KOPIA_PASSWORD`.
-///
-/// Credential Secrets reach kopia through `envFrom`, which exposes every key
-/// under its own name and cannot rename one. So a password stored under any
-/// other key never becomes `KOPIA_PASSWORD` unless the pod also carries a
-/// `secretKeyRef` for it (#725).
-pub fn remapped_password_key(enc: &Encryption) -> Option<&str> {
-    Some(password_secret_key(enc)).filter(|key| *key != KOPIA_PASSWORD_ENV)
 }
 
 /// Env-var prefix under which a replication mover receives the **destination**

@@ -83,6 +83,20 @@ pub enum ServerAccessError {
         url: String,
     },
 
+    /// A namespaced `Repository` behind a server is used from another namespace.
+    #[error(
+        "Repository {repository} is behind a kopia server, so it cannot be used from namespace \
+         {consumer}: whoever can edit it could have any Secret of {consumer} sent to a server of \
+         their choice, and its own Secret is never copied. Fix: use a ClusterRepository, or a \
+         Repository in {consumer}"
+    )]
+    ForeignNamespace {
+        /// `<namespace>/<name>`.
+        repository: String,
+        /// The namespace that would supply the Secret.
+        consumer: String,
+    },
+
     /// `status.uniqueId` is a server pin whose URL cannot be read.
     #[error(
         "status.uniqueId {pinned:?} does not hold a readable server URL, so there is no \

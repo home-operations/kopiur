@@ -235,7 +235,8 @@ pub fn session_gates(
             repository,
         });
     }
-    match AnyRepository::from(repo).route() {
+    // The pod logs in with what is copied, so the same is asked as for a backup.
+    match validate::validate_repository_use(AnyRepository::from(repo)) {
         // `None`: a `ClusterRepository` has no namespace to default to.
         Ok(route) => Ok(route.credentials().secret_refs(None)),
         Err(e) => Err(Refusal::RepositoryUnusable {

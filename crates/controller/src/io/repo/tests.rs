@@ -272,18 +272,6 @@ fn merged_throttle_override_alone_stands_without_defaults() {
     assert!(!out.is_empty());
 }
 
-#[test]
-fn mover_creds_secrets_is_names_only_projection() {
-    let backend = Backend::Filesystem(FilesystemBackend {
-        path: "/r".into(),
-        volume: None,
-    });
-    assert_eq!(
-        mover_creds_secrets(&backend, &enc("repo-pw", Some("x"))),
-        vec!["repo-pw"]
-    );
-}
-
 // --- read_repo_credential → the shared io::server::read_secret_key ----------
 
 /// A client answering every GET with `(status, body)` and recording the paths.

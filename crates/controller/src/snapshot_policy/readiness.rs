@@ -213,6 +213,7 @@ async fn resolve_policy_target(
     io::ensure_consumer_tenancy(pass.ctx, rref, &pass.namespace).await?;
     io::ensure_policy_fits_repository(pass.ctx, &pass.config.spec, rref, &pass.namespace).await?;
     let repo = io::resolve_repository_ref_cached(pass.ctx, rref, &pass.namespace).await?;
+    io::ensure_credentials_namespace(&repo, &pass.namespace)?;
     let resolved = resolve_config_identity(
         pass.config,
         &pass.namespace,

@@ -396,3 +396,72 @@ fn a_session_opens_with_the_password_of_its_route() {
         "{msg}"
     );
 }
+
+fn server_repository(unique_id: &str, annotations: serde_json::Value) -> kopiur_api::Repository {
+    serde_json::from_value(serde_json::json!({
+        "apiVersion": kopiur_api::consts::API_VERSION, "kind": "Repository",
+        "metadata": { "name": "nas", "namespace": "media", "annotations": annotations },
+        "spec": { "backend": { "kopiaServer": {
+            "url": "https://kopia:51515",
+            "login": { "username": "u", "hostname": "h",
+                       "passwordSecretRef": { "name": "login", "namespace": "payroll" } } } } },
+        "status": { "phase": "Ready", "uniqueId": unique_id } }))
+    .unwrap()
+}
+
+/// A session, and `--local` too, sends the login's password to the URL. So it asks the
+/// same as a backup does before it opens a repository.
+#[test]
+fn nothing_is_opened_at_a_url_the_repository_has_not_connected_to() {
+    let key = kopiur_api::consts::ALLOW_SERVER_URL_CHANGE_ANNOTATION;
+    let acknowledged = serde_json::json!({ key: "https://kopia:51515" });
+    let old = "kopia-server:https://old:51515";
+    for (repo, says) in [
+        (server_repository(old, serde_json::json!({})), key),
+        (server_repository(old, acknowledged), "no connect"),
+    ] {
+        let err = RepoHandle::open(AnyRepository::from(&repo))
+            .err()
+            .expect("refused");
+        assert_eq!(err.kind(), crate::error::OpsErrorKind::Invalid);
+        assert!(err.to_string().contains(says), "{says}: {err}");
+    }
+    let here = server_repository("kopia-server:https://kopia:51515", serde_json::json!({}));
+    assert!(RepoHandle::open(AnyRepository::from(&here)).is_ok());
+}
+
+/// `--local` reads with the caller's own rights, which may reach every namespace. A
+/// Repository behind a server names a Secret of `payroll`; its movers would load the one
+/// in its own namespace, and so does `--local`.
+#[test]
+fn a_repository_cannot_point_local_at_another_namespaces_secret() {
+    let server = server_repository("kopia-server:https://kopia:51515", serde_json::json!({}));
+    let refs = RepoHandle::open(AnyRepository::from(&server))
+        .unwrap()
+        .credential_refs();
+    let found = |refs: &[kopiur_api::creds::CredsSecretRef]| {
+        (refs[0].name.clone(), refs[0].namespace.clone().unwrap())
+    };
+    assert_eq!(found(&refs), ("login".to_string(), "media".to_string()));
+
+    // Direct storage, and a ClusterRepository, are read where they say.
+    let password =
+        serde_json::json!({ "passwordSecretRef": { "name": "pw", "namespace": "vault" } });
+    let direct: kopiur_api::Repository = serde_json::from_value(serde_json::json!({
+        "apiVersion": kopiur_api::consts::API_VERSION, "kind": "Repository",
+        "metadata": { "name": "nas", "namespace": "media" },
+        "spec": { "backend": { "s3": { "bucket": "b" } }, "encryption": password } }))
+    .unwrap();
+    let refs = RepoHandle::open(AnyRepository::from(&direct))
+        .unwrap()
+        .credential_refs();
+    assert_eq!(found(&refs), ("pw".to_string(), "vault".to_string()));
+    let mut cluster = serde_json::to_value(&server).unwrap();
+    cluster["kind"] = serde_json::json!("ClusterRepository");
+    cluster["spec"]["allowedNamespaces"] = serde_json::json!({ "all": true });
+    let cluster: kopiur_api::ClusterRepository = serde_json::from_value(cluster).unwrap();
+    let refs = RepoHandle::open(AnyRepository::from(&cluster))
+        .unwrap()
+        .credential_refs();
+    assert_eq!(found(&refs), ("login".to_string(), "payroll".to_string()));
+}

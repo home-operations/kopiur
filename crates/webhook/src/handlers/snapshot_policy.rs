@@ -10,7 +10,7 @@ use super::decode::{
     decode_object_spec, decode_old_spec, decode_old_status, object_name, raw_object,
 };
 use super::response::with_warnings;
-use super::server_access::refuse_policy_knobs;
+use super::server_access::refuse_policy_repositories;
 use super::tenancy_gate::{DenialPrefix, apply_tenancy, tenancy_for};
 use crate::error::{AdmissionError, AdmissionResult};
 use kube::Client;
@@ -70,7 +70,7 @@ pub(super) async fn handle_snapshot_policy(
         )?;
     }
 
-    refuse_policy_knobs(req, &spec, client).await?;
+    refuse_policy_repositories(req, &spec, client).await?;
 
     // Identity-collision detection (ADR-0005 §6): reject a SnapshotPolicy whose
     // resolved `username@hostname[:path]` identity collides with an already-admitted

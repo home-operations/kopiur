@@ -9,13 +9,13 @@ pub enum UnopenableRepository {
     /// its kopia server is unusable.
     #[error(transparent)]
     Connect(#[from] ConnectError),
-    /// Its spec does not say how to open it.
+    /// Its spec does not say how to open it, or it may not be used as it is.
     #[error("repository {repository:?} cannot be opened: {source}")]
     Spec {
         /// The repository's name.
         repository: String,
-        /// What is wrong with the spec, and the fix.
+        /// What is wrong with it, and the fix.
         #[source]
-        source: kopiur_api::RouteError,
+        source: kopiur_api::validate::RepositoryUnusable,
     },
 }

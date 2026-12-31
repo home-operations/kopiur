@@ -144,11 +144,7 @@ impl LocalSession {
         // Fetch every credential Secret the repository's movers would load.
         // `--local` may read across namespaces (it is the caller's RBAC, not a
         // pod's envFrom).
-        let refs = target
-            .repo
-            .route
-            .credentials()
-            .secret_refs(target.repo.namespace.as_deref());
+        let refs = target.repo.credential_refs();
         let mut env = BTreeMap::new();
         // The password Secret is always the first reference.
         let mut password_secret = BTreeMap::new();

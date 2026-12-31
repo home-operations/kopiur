@@ -274,3 +274,57 @@ async fn login_mode_refuses_the_parallel_snapshots_limit() {
         }
     }
 }
+
+/// Whoever may edit the Repository picks the Secret's name and the server it goes to, so
+/// it gets none from another namespace.
+#[tokio::test]
+async fn a_server_repository_cannot_be_used_from_another_namespace() {
+    let foreign = json!({ "kind": "Repository", "name": "nas", "namespace": "team-a" });
+    let sources = json!([{ "pvc": { "name": "data" } }]);
+    let policy_spec = json!({ "repository": foreign, "sources": sources });
+    let policy = json!({ "apiVersion": "kopiur.home-operations.com/v1alpha1",
+        "kind": "SnapshotPolicy", "metadata": { "name": "pg", "namespace": "billing" },
+        "spec": policy_spec });
+    let target = json!({ "pvcRef": { "name": "data" } });
+    let identity = json!({ "identity": { "username": "pg", "hostname": "billing",
+                                         "sourcePath": "/pvc/data" } });
+    let requests = [
+        request("SnapshotPolicy", policy_spec.clone()),
+        request(
+            "Restore",
+            json!({ "source": identity, "target": target, "repository": foreign }),
+        ),
+        request(
+            "Restore",
+            json!({ "source": { "fromPolicy": { "name": "pg" } }, "target": target }),
+        ),
+        request("Snapshot", json!({ "policyRef": { "name": "pg" } })),
+    ];
+    let client = |backend: Value| {
+        let mut repo = repo_body("Repository", backend);
+        repo["metadata"]["namespace"] = json!("team-a");
+        mock_path_client(vec![
+            ("/repositories/nas", repo),
+            ("/snapshotpolicies/pg", policy.clone()),
+        ])
+    };
+    for req in &requests {
+        let server = client(server_backend("https://kopia", "PerPolicy"));
+        denied(
+            req,
+            Some(&server),
+            &["Repository team-a/nas", "billing", "ClusterRepository"],
+        )
+        .await;
+        let resp = dispatch(req, Some(&client(s3()))).await;
+        assert!(resp.allowed, "direct storage: {}", resp.result.message);
+    }
+    // In its own namespace, and as a ClusterRepository, it is fine.
+    for repo_kind in KINDS {
+        let spec =
+            json!({ "repository": { "kind": repo_kind, "name": "nas" }, "sources": sources });
+        let own = client_with(repo_kind, server_backend("https://kopia", "PerPolicy"));
+        let resp = dispatch(&request("SnapshotPolicy", spec), Some(&own)).await;
+        assert!(resp.allowed, "{repo_kind}: {}", resp.result.message);
+    }
+}

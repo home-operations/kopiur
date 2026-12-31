@@ -37,14 +37,6 @@ impl<'a> RepositoryCredentials<'a> {
         }
     }
 
-    /// The path of [`Self::password`] in the repository's spec, for messages.
-    pub fn password_field(&self) -> &'static str {
-        match self {
-            Self::EncryptionPassword { .. } => "spec.encryption.passwordSecretRef",
-            Self::ServerUser { .. } => "spec.backend.kopiaServer.login.passwordSecretRef",
-        }
-    }
-
     /// The key of the password in its Secret, defaulting to [`KOPIA_PASSWORD_ENV`].
     pub fn password_key(&self) -> &'a str {
         self.password().key.as_deref().unwrap_or(KOPIA_PASSWORD_ENV)

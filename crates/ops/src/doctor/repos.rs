@@ -193,10 +193,7 @@ impl RepoSummary {
     /// repository password for direct storage, the login's for a kopia server.
     /// `None` when the spec names none.
     pub fn password_secret_ref(&self) -> Option<&SecretKeyRef> {
-        match self.backend.kopia_server() {
-            Some(server) => Some(&server.login.password_secret_ref),
-            None => self.encryption.as_ref().map(|e| &e.password_secret_ref),
-        }
+        kopiur_api::creds::password_ref(&self.backend, self.encryption.as_ref())
     }
 
     /// `Repository/<ns>/<name>` or `ClusterRepository/<name>` — the identity

@@ -18,7 +18,8 @@ use super::{
 use crate::ClusterRepository;
 use crate::backend::Backend;
 use crate::common::{
-    Encryption, RepositoryKind, RepositoryMode, RepositoryRef, create_enabled, repo_key,
+    Encryption, RepositoryKind, RepositoryMode, RepositoryRef, SecretKeyRef, create_enabled,
+    repo_key,
 };
 use crate::error::RouteError;
 use crate::seed::{SeedSpec, SeedStatus};
@@ -132,6 +133,12 @@ impl<'a> AnyRepository<'a> {
     /// `spec.encryption`; absent when the repository is reached through a server.
     pub fn encryption(self) -> Option<&'a Encryption> {
         either!(self, |r| r.spec.encryption.as_ref())
+    }
+
+    /// The reference to the password kopia opens this repository with
+    /// ([`password_ref`](crate::creds::password_ref)).
+    pub fn password_ref(self) -> Option<&'a SecretKeyRef> {
+        crate::creds::password_ref(self.spec_backend(), self.encryption())
     }
 
     /// How kopia reaches this repository. An error means the spec is unreadable:

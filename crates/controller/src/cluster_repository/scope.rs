@@ -5,6 +5,7 @@ use crate::context::Context;
 use crate::error::{Error, Result};
 use kopiur_api::ClusterRepository;
 use kopiur_api::backend::BackendRef;
+use kopiur_api::repository::AnyRepository;
 
 /// Resolve where a `ClusterRepository`'s managed (namespaced) `Maintenance` CR
 /// should live (ADR §3.7): `spec.maintenance.namespace` if set, else the
@@ -45,21 +46,14 @@ pub(crate) struct PasswordLocation<'a> {
 /// login's for a kopia server. Answers for a spec nobody can use too, because a
 /// repository that is being deleted still has to find its Jobs.
 pub(super) fn password_location(repo: &ClusterRepository) -> PasswordLocation<'_> {
-    let (password, field) = match repo.spec.backend.split() {
-        BackendRef::Direct(_) => (
-            repo.spec
-                .encryption
-                .as_ref()
-                .map(|e| &e.password_secret_ref),
-            "encryption.passwordSecretRef",
-        ),
-        BackendRef::Server(server) => (
-            Some(&server.login.password_secret_ref),
-            "backend.kopiaServer.login.passwordSecretRef",
-        ),
+    let field = match repo.spec.backend.split() {
+        BackendRef::Direct(_) => "encryption.passwordSecretRef",
+        BackendRef::Server(_) => "backend.kopiaServer.login.passwordSecretRef",
     };
     PasswordLocation {
-        namespace: password.and_then(|p| p.namespace.as_deref()),
+        namespace: AnyRepository::from(repo)
+            .password_ref()
+            .and_then(|p| p.namespace.as_deref()),
         field,
     }
 }

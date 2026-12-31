@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::server_access::ServerRefusal;
+use kopiur_api::validate::RepositoryUnusable;
 
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 
@@ -297,14 +298,10 @@ pub async fn resolve_repository_ref(
 /// The resolvers ask before they read the CA bundle as well: a `ConfigMap` that is not
 /// there is worth waiting for, and would hide that this repository needs an edit.
 pub(crate) fn check_access(repo: AnyRepository<'_>) -> Result<()> {
-    repo.route()?;
-    match validate::validate_repository_access(repo)
-        .into_iter()
-        .chain(validate::validate_server_connected(repo).err())
-        .next()
-    {
-        None => Ok(()),
-        Some(e) => Err(Error::RepositoryParked(e)),
+    match validate::validate_repository_use(repo) {
+        Ok(_) => Ok(()),
+        Err(RepositoryUnusable::Route(e)) => Err(e.into()),
+        Err(RepositoryUnusable::Refused(e)) => Err(Error::RepositoryParked(e)),
     }
 }
 

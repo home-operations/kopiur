@@ -114,3 +114,60 @@ async fn nothing_starts_against_a_url_before_its_first_connect() {
         assert!(!writes.iter().any(|(_, path, _)| path.contains("/jobs")));
     }
 }
+
+/// `pg` of the namespace `billing` uses a Repository of `team-a`, whose owner decides
+/// where the password goes. Whatever needs credentials says why it has none.
+#[tokio::test]
+async fn a_server_repository_of_another_namespace_is_refused_with_the_way_out() {
+    let reference = json!({ "repository": { "name": "nas", "namespace": "team-a" } });
+    let mut objects = world(&format!("kopia-server:{URL}"), "PerPolicy", reference);
+    objects[0].1["metadata"]["namespace"] = json!("team-a");
+    objects[1].1["metadata"]["uid"] = json!("uid-pg");
+    let run = snapshot(json!({}), json!({}));
+    let done = json!({
+        "phase": "Succeeded",
+        "snapshot": { "kopiaSnapshotID": "k1", "identity": {
+            "username": "pg", "hostname": "billing", "sourcePath": "/pvc/data" } },
+    });
+    let pinned = snapshot(json!({ "pin": true }), done);
+    let restore = json!({
+        "apiVersion": "kopiur.home-operations.com/v1alpha1", "kind": "Restore",
+        "metadata": { "name": "r", "namespace": "billing", "uid": "uid-r" },
+        "spec": { "source": { "fromPolicy": { "name": "pg" } },
+                  "target": { "pvcRef": { "name": "data" } } },
+    });
+    let check = |writes: &Writes, condition: &str| {
+        let (status, reason, message) = written_condition(writes, condition)
+            .unwrap_or_else(|| panic!("no {condition} in {writes:?}"));
+        assert_eq!(
+            (status.as_str(), reason.as_str()),
+            ("False", "KopiaServerNotAllowed")
+        );
+        for part in ["Repository team-a/nas", "ClusterRepository"] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
+        let writes = writes.lock().unwrap();
+        assert!(!writes.iter().any(|(_, path, _)| path.contains("/jobs")));
+    };
+
+    let policy = serde_json::from_value(objects[1].1.clone()).unwrap();
+    let (ctx, writes) = recording_context(objects.clone());
+    let result = crate::snapshot_policy::reconcile(Arc::new(policy), Arc::new(ctx)).await;
+    result.expect_err("the policy");
+    check(&writes, "Ready");
+    for (run, condition) in [(run, "Ready"), (pinned, crate::consts::PINNED_CONDITION)] {
+        let mut objects = objects.clone();
+        objects.push(("snapshots", run.clone()));
+        let (ctx, writes) = recording_context(objects);
+        let run = Arc::new(serde_json::from_value(run).unwrap());
+        let result = crate::snapshot::reconcile(run, Arc::new(ctx)).await;
+        result.expect_err(condition);
+        check(&writes, condition);
+    }
+    objects.push(("restores", restore.clone()));
+    let (ctx, writes) = recording_context(objects);
+    let restore = Arc::new(serde_json::from_value(restore).unwrap());
+    let result = crate::restore::reconcile(restore, Arc::new(ctx)).await;
+    result.expect_err("the restore");
+    check(&writes, "Ready");
+}

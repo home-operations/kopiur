@@ -38,7 +38,7 @@ fn a_server_user_needs_one_secret() {
 }
 
 #[test]
-fn each_password_knows_its_field_and_key() {
+fn each_password_knows_its_key() {
     let keyless: SecretKeyRef = from_yaml("{ name: pw }");
     let keyed: SecretKeyRef = from_yaml("{ name: login, key: pass }");
     let login = ServerLogin::new("u", "h").unwrap();
@@ -52,11 +52,6 @@ fn each_password_knows_its_field_and_key() {
     };
     assert_eq!(direct.password(), &keyless);
     assert_eq!(direct.password_key(), "KOPIA_PASSWORD");
-    assert_eq!(direct.password_field(), "spec.encryption.passwordSecretRef");
     assert_eq!(server.password(), &keyed);
     assert_eq!(server.password_key(), "pass");
-    assert_eq!(
-        server.password_field(),
-        "spec.backend.kopiaServer.login.passwordSecretRef"
-    );
 }

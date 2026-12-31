@@ -3,9 +3,9 @@
 
 use kopiur_api::backend::Backend;
 use kopiur_api::common::{MoverDefaults, RepositoryKind, RepositoryMode};
-use kopiur_api::creds::KOPIA_PASSWORD_ENV;
+use kopiur_api::creds::{CredsSecretRef, KOPIA_PASSWORD_ENV};
 use kopiur_api::repository::{AnyRepository, RepositoryRoute};
-use kopiur_api::{ClusterRepository, ExecutionMode, Repository};
+use kopiur_api::{ClusterRepository, ExecutionMode, Repository, validate};
 use kube::Api;
 
 use crate::ctx::OpsCtx;
@@ -93,7 +93,9 @@ pub struct RepoHandle {
 }
 
 impl RepoHandle {
-    /// **Pure.** The handle for `repo`, or why a session cannot open it.
+    /// **Pure.** The handle for `repo`, or why a session cannot open it. Asks the same as
+    /// the controller does before a backup ([`validate::validate_repository_use`]), since
+    /// opening it sends a password to the address in its spec.
     pub fn open(repo: AnyRepository<'_>) -> Result<Self, OpsError> {
         let RepoSite {
             kind,
@@ -101,9 +103,11 @@ impl RepoHandle {
             namespace,
             execution,
         } = RepoSite::of(repo);
-        let route = repo.route().map_err(|source| UnopenableRepository::Spec {
-            repository: name.clone(),
-            source,
+        let route = validate::validate_repository_use(repo).map_err(|source| {
+            UnopenableRepository::Spec {
+                repository: name.clone(),
+                source,
+            }
         })?;
         Ok(Self {
             kind,
@@ -119,6 +123,27 @@ impl RepoHandle {
                 AnyRepository::Cluster(r) => r.spec.mover_defaults.clone(),
             },
         })
+    }
+
+    /// The Secrets `--local` reads, password first, each with the namespace it is in.
+    ///
+    /// The caller's own rights may reach every namespace, and whoever edits a namespaced
+    /// `Repository` chooses the kopia server its password goes to. So behind a server only
+    /// the `Repository`'s own namespace counts, whichever one the reference names. Its
+    /// movers read the Secret there as well.
+    pub fn credential_refs(&self) -> Vec<CredsSecretRef> {
+        let own = self.namespace.as_deref();
+        let mut refs = self.route.credentials().secret_refs(own);
+        match (self.kind, &self.route) {
+            (RepositoryKind::Repository, RepositoryRoute::Server(_)) => {
+                for r in &mut refs {
+                    r.namespace = self.namespace.clone();
+                }
+            }
+            (RepositoryKind::Repository, RepositoryRoute::Direct(_))
+            | (RepositoryKind::ClusterRepository, _) => {}
+        }
+        refs
     }
 
     /// The key of the password in its Secret, when it is not already
