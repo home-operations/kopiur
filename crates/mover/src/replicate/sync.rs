@@ -47,6 +47,8 @@ pub(super) struct ManifestRow {
     pub(super) origin: Option<Origin>,
     /// Whether `status.snapshot` is recorded.
     pub(super) has_snapshot: bool,
+    /// `spec.pin`.
+    pub(super) pinned: bool,
 }
 
 /// Index Snapshot CRs by the manifest ids they claim. **Pure.** A row is found
@@ -75,6 +77,7 @@ pub(super) fn rows_by_manifest(rows: &[Snapshot]) -> BTreeMap<String, Vec<Manife
                 name: snap.name_any(),
                 origin,
                 has_snapshot: recorded.is_some(),
+                pinned: snap.spec.pin,
             });
         }
     }
@@ -189,11 +192,13 @@ pub async fn reconcile_copy_crs(
             &item.dest_entry,
             &item.source_manifest_id,
         );
-        // The user's protection is for the snapshot, not for one kopia id of it.
+        // The user's protection is for the snapshot, not for one kopia id of it,
+        // and writing a half-made CR again must not take back its pin.
         snap.spec.pin = pinned.contains(&(
             super::entry_triple(&item.dest_entry),
             item.dest_entry.start_time,
-        ));
+        )) || rows
+            .is_some_and(|v| v.iter().any(|r| r.pinned && r.name == own_name));
         join.spawn(async move {
             sync_one(&api, replicated_exists, snap, status, &dups).await?;
             Ok(())
@@ -329,8 +334,9 @@ async fn owned_ids(
     Ok(rows_by_manifest(&api.list(&lp).await?.items)
         .into_iter()
         .filter(|(_, rows)| {
+            // A CR without a recorded snapshot owns nothing yet, label or not.
             rows.iter()
-                .any(|r| !matches!(r.origin, Some(Origin::Discovered)))
+                .any(|r| r.has_snapshot && !matches!(r.origin, Some(Origin::Discovered)))
         })
         .map(|(id, _)| id)
         .collect())

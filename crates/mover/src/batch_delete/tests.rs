@@ -39,10 +39,22 @@ fn heal_never_resolves_to_a_snapshot_another_cr_owns() {
     assert_eq!(plan.owned_elsewhere[0].live, "recopied");
 }
 
-/// Two CRs whose ids are BOTH outdated name each other. Neither id exists, so
-/// neither may stop the heal, or the live snapshot would be left without owner.
+/// A pin just rewrote the other CR's id and its status does not say so yet. The
+/// match may be its snapshot, so it must stay.
 #[test]
-fn an_outdated_owner_does_not_block_the_heal() {
+fn an_owner_whose_id_is_outdated_too_keeps_the_match() {
+    let listing = vec![entry("pinned-anew", "/p", START)];
+    let mut lost = item("lost", anchored("/p", Some(START)));
+    lost.owned_elsewhere = vec!["before-the-pin".into()];
+    let plan = plan_batch_delete(&[lost], &listing);
+    assert!(plan.ids.is_empty(), "{plan:?}");
+    assert_eq!(plan.owned_elsewhere[0].live, "pinned-anew");
+}
+
+/// Both CRs are deleted together, so nobody is left to want the snapshot. If
+/// each kept it for the other, it would stay in the repository for good.
+#[test]
+fn owners_deleted_in_the_same_batch_do_not_block_each_other() {
     let listing = vec![entry("live", "/p", START)];
     let mut a = item("old-a", anchored("/p", Some(START)));
     a.owned_elsewhere = vec!["old-b".into()];

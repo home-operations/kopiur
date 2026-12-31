@@ -69,6 +69,8 @@ pub fn snapshot_replication_row(r: &SnapshotReplication) -> SnapshotReplicationR
         already_present: run.and_then(|s| s.already_present),
         failed: run.and_then(|s| s.failed),
         pruned: run.and_then(|s| s.pruned),
+        stale_copies_removed: run.and_then(|s| s.stale_copies_removed),
+        damaged_copies: run.and_then(|s| s.damaged_copies),
         failing_since: failing_since(status.map(|s| s.conditions.as_slice()).unwrap_or_default()),
         namespace,
     }

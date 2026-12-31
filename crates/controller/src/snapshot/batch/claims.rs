@@ -8,17 +8,18 @@
 //! copy the new CR owns.
 //!
 //! The controller does not know which recorded ids still exist, so it only names
-//! them; the Job, which lists the repository, refuses to heal onto one. Deciding
-//! here would let two CRs with outdated ids block each other's heal and leave the
-//! live snapshot with no owner.
+//! them. The Job, which lists the repository, decides what they mean for the heal
+//! (`kopiur_mover::batch_delete`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
+use kopiur_api::snapshot::PrunedBy;
 use kopiur_api::{Origin, Snapshot};
+use kube::ResourceExt;
 
-use crate::snapshot::plan::resolve_origin;
+use crate::snapshot::plan::{pruned_by, resolve_origin};
 
 use super::PendingMember;
 use super::pending::repo_matches;
@@ -31,7 +32,9 @@ type Identity<'a> = (&'a str, &'a str, &'a str);
 ///
 /// `discovered` rows do not count as owners. They only mirror the repository,
 /// and one appears for a pin-rewritten id too, where the heal is right.
-/// Everything else does, including a row whose origin this build cannot read.
+/// Neither does a row being removed because its snapshot is gone
+/// ([`PrunedBy::MissingCopy`]). Everything else does, including a row whose
+/// origin this build cannot read.
 pub(super) fn note_other_owners(
     members: &mut [PendingMember],
     snapshots: &[Arc<Snapshot>],
@@ -42,7 +45,9 @@ pub(super) fn note_other_owners(
     }
     let mut by_identity: HashMap<Identity<'_>, Vec<(&Snapshot, &str)>> = HashMap::new();
     for snap in snapshots {
-        if matches!(resolve_origin(snap), Some(Origin::Discovered)) || !repo_matches(snap, key) {
+        let owns_nothing = matches!(resolve_origin(snap), Some(Origin::Discovered))
+            || pruned_by(snap.annotations()) == Some(PrunedBy::MissingCopy);
+        if owns_nothing || !repo_matches(snap, key) {
             continue;
         }
         if let Some((identity, id)) = recorded(snap) {

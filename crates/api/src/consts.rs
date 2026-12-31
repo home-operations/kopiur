@@ -172,7 +172,8 @@ pub const ALLOW_IDENTITY_CHANGE_ANNOTATION: &str =
 /// Marks a `Snapshot` the OPERATOR is deleting as part of its own lifecycle,
 /// stamped immediately before the delete call. Values: `PrunedBy` annotation
 /// values (`retention`, `failed-history`, `policy-cascade`,
-/// `replication-retention`). The Snapshot finalizer uses it to
+/// `replication-retention`, `replaced-run`, `replication-missing-copy`). The
+/// Snapshot finalizer uses it to
 /// distinguish Kopiur's own prunes from external deletions (GC cascades,
 /// kubectl, third-party controllers); external destructive deletions are
 /// subject to the schedule-cascade guard and the mass-deletion breaker,

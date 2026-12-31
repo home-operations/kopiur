@@ -183,6 +183,29 @@ describe("drawerFacts", () => {
     expect(drawerFacts(copy).related.map((r) => r.side)).toEqual(["before", "after"]);
   });
 
+  it("names lost and damaged copies only when a replication has some", () => {
+    const card = (over: object): CardRow => ({
+      kind: "snapshotReplication",
+      row: {
+        namespace: "kopiur-dev",
+        name: "copy",
+        source: "Repository/kopiur-dev/dev-repo",
+        destination: "ClusterRepository/shared",
+        cron: "0 4 * * *",
+        suspended: false,
+        ...over,
+      },
+    });
+    const bad = card({ damagedCopies: 2, staleCopiesRemoved: 3 });
+    expect(fact(bad, "Copies lacking files")).toBe("2");
+    expect(fact(bad, "Copies deleted elsewhere")).toBe("3");
+    const labels = drawerFacts(card({ damagedCopies: 0, staleCopiesRemoved: 0 })).facts.map(
+      (f) => f.label,
+    );
+    expect(labels).not.toContain("Copies lacking files");
+    expect(labels).not.toContain("Copies deleted elsewhere");
+  });
+
   it("keeps a reference it cannot parse as text, never as a guessed link", () => {
     const card: CardRow = {
       kind: "maintenance",

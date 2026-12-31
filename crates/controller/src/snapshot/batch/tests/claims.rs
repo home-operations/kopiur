@@ -119,6 +119,15 @@ fn unrelated_rows_are_not_owners() {
     // Another CR pinned to the very same (gone) id.
     let twin = copy("twin", "gone", Origin::Replicated, false);
     assert_eq!(owned_elsewhere(old(), vec![twin]), none);
+    // Being removed because its own snapshot is gone.
+    let mut leaving = copy("leaving", "x", Origin::Replicated, true);
+    leaving.metadata.annotations = Some(BTreeMap::from([(
+        kopiur_api::consts::PRUNED_BY_ANNOTATION.to_string(),
+        kopiur_api::snapshot::PrunedBy::MissingCopy
+            .annotation_value()
+            .to_string(),
+    )]));
+    assert_eq!(owned_elsewhere(old(), vec![leaving]), none);
     // Another start time, another identity, another repository.
     let mut later = copy("later", "x", Origin::Replicated, false);
     later.status.as_mut().unwrap().timing = Some(kopiur_api::SnapshotTiming {

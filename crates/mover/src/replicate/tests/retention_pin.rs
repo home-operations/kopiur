@@ -310,3 +310,33 @@ fn copy_does_not_mistake_a_pin_for_an_existing_policy() {
         )])
     );
 }
+
+/// One policy kopia refuses makes it reject the whole import, and one it
+/// misreads lands on another target.
+#[test]
+fn only_policies_kopia_imports_as_written_are_copied() {
+    use crate::replicate::retention_pin::imports_as_written;
+    for ok in [
+        "(global)",
+        "@ns",
+        "app@ns",
+        "app@ns:/",
+        "app@ns:/pvc/a",
+        r"app@pc:C:\data",
+        r"app@pc:C:\",
+    ] {
+        assert!(imports_as_written(ok), "{ok}");
+    }
+    for refused in [
+        "app@ns:/pvc/a/",
+        r"app@pc:C:\data\",
+        "jon@example.com@h:/p",
+        "jon@example.com@h",
+        "@ns:/pvc/a",
+        "app@fe80::1:/p",
+        "app@",
+        "app",
+    ] {
+        assert!(!imports_as_written(refused), "{refused}");
+    }
+}

@@ -194,24 +194,32 @@ pub fn missing_after_migrate(
 ///
 /// When kopia cannot read some of a source's files, `snapshot migrate` still
 /// saves the copy without them, exits 0, and calls it "already migrated" from
-/// then on, so neither the post-verify nor a later run notices. A healthy copy
-/// reads its source without an error. It is compared with the source's own count
-/// because a destination seeded blob by blob holds the source's manifests as
-/// they are, including those of backups that skipped files.
+/// then on, so neither the post-verify nor a later run notices.
+///
+/// A healthy copy reports no unreadable file, even one of a backup that skipped
+/// files itself: it reads the source snapshot, where those are simply absent. The
+/// exception is a destination seeded blob by blob. It holds the source's own
+/// manifests, counts included, which the identical root object gives away.
 pub fn damaged_copies<'a>(
     source: &[SnapshotListEntry],
     selected: &BTreeSet<IdentityTriple>,
     dest: &'a [SnapshotListEntry],
 ) -> Vec<&'a SnapshotListEntry> {
-    let on_source: BTreeMap<SnapKey, u64> = complete(source)
-        .map(|e| ((entry_triple(e), e.start_time), e.unreadable_entries()))
+    fn root(e: &SnapshotListEntry) -> Option<&str> {
+        e.root_entry.as_ref().map(|r| r.obj.as_str())
+    }
+    let on_source: BTreeMap<SnapKey, &SnapshotListEntry> = complete(source)
+        .map(|e| ((entry_triple(e), e.start_time), e))
         .collect();
     complete(dest)
         .filter(|e| selected.contains(&entry_triple(e)))
         .filter(|e| {
             on_source
                 .get(&(entry_triple(e), e.start_time))
-                .is_some_and(|known| e.unreadable_entries() > *known)
+                .is_some_and(|original| {
+                    let same_manifest = root(e).is_some() && root(e) == root(original);
+                    e.unreadable_entries() > 0 && !same_manifest
+                })
         })
         .collect()
 }

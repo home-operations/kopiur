@@ -288,6 +288,34 @@ async fn failed_stale_removals_are_counted() {
     assert_eq!((outcome.stale_removed, outcome.failed), (0, 1));
 }
 
+/// The new copy's CR exists but its status write failed, so it owns nothing yet.
+/// Dropping the old CR for it could leave the snapshot without any owner.
+#[tokio::test]
+async fn a_row_is_kept_while_the_new_copy_has_no_status() {
+    let mut half = copy_cr("new", "live-3", "live-3", 3);
+    half.status = None;
+    let list = serde_json::json!({
+        "apiVersion": "v1", "kind": "List", "metadata": {},
+        "items": [copy_cr("lost", "gone", "gone", 3), half],
+    });
+    let client = kopiur_testkit::routed_client("ns", move |req| {
+        assert_eq!(req.method, "GET", "nothing is written");
+        (StatusCode::OK, list.clone())
+    });
+    let outcome = prune_copy_crs(
+        &kube::Api::<Snapshot>::namespaced(client, "ns"),
+        "repl",
+        "dest-uid",
+        &PruningSpec::None(NoPruningSpec {}),
+        &BTreeSet::new(),
+        &[held("live-3", 3)],
+        LostCopies::Remove,
+    )
+    .await
+    .expect("prune");
+    assert_eq!(outcome, PruneOutcome::default());
+}
+
 /// Connected to a repository nobody recorded, a missing snapshot proves nothing.
 /// The row is neither removed nor given a retention slot.
 #[tokio::test]
@@ -355,6 +383,12 @@ async fn a_copy_without_a_status_is_written_again() {
     let writes = reconcile_one(vec![half]).await;
     assert_eq!(writes.len(), 2, "the CR and its status: {writes:?}");
     assert_eq!(writes[1]["status"]["snapshot"]["kopiaSnapshotID"], "k1");
+
+    let mut pinned = copy_cr(&copy_cr_name("repl", "k1"), "k1", "k1", 1);
+    pinned.status = None;
+    pinned.spec.pin = true;
+    let writes = reconcile_one(vec![pinned]).await;
+    assert_eq!(writes[0]["spec"]["pin"], true, "the user's pin stays");
 }
 
 /// A pinned copy was lost and made again. The pin protects the snapshot, so the

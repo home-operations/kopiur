@@ -83,7 +83,7 @@ fn sample() -> StatusReport {
                 failed: Some(0),
                 pruned: Some(2),
                 stale_copies_removed: None,
-                damaged_copies: None,
+                damaged_copies: Some(4),
                 incomplete_skipped: None,
             }),
             problem: Some("destination repository not Ready".into()),
@@ -237,6 +237,10 @@ fn render_shows_the_snapshot_replication_section_with_last_run_counts() {
     // The Ready-condition problem line renders like the repository ones.
     assert!(
         text.contains("! SnapshotReplication media/to-offsite: destination repository not Ready"),
+        "{text}"
+    );
+    assert!(
+        text.contains("! SnapshotReplication media/to-offsite: 4 copies lack files"),
         "{text}"
     );
 }

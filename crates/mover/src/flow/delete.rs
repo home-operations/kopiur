@@ -166,8 +166,8 @@ fn log_batch_plan(op: &SnapshotDeleteBatchOp, plan: &BatchDeletePlan) {
         info!(
             recorded = %h.recorded,
             live = %h.live,
-            "recorded snapshot is gone; the current copy of it belongs to another Snapshot and is \
-             kept",
+            "recorded snapshot id is gone; the snapshot found for it belongs, or may belong, to \
+             another Snapshot and is kept",
         );
     }
 }

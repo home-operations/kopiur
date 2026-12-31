@@ -82,6 +82,13 @@ pub struct SnapshotReplicationRow {
     /// Snapshots the last run pruned from the destination.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pruned: Option<u32>,
+    /// Copies the last run found missing from the destination, deleted by
+    /// something other than Kopiur.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale_copies_removed: Option<u32>,
+    /// Copies that lack files kopia could not read from the source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub damaged_copies: Option<u32>,
     /// RFC3339 instant its `Stalled=True` or `Ready=False` condition last
     /// changed: when it went wrong, not when it last succeeded. Absent while
     /// neither holds.

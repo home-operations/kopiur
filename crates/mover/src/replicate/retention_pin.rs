@@ -132,7 +132,18 @@ async fn copy_policies(
         .policy_export()
         .await
         .map_err(op(KopiaOp::DestPolicyList))?;
-    let copies = policies_to_copy(exported, &existing, mode, scope, selected);
+    let mut copies = policies_to_copy(exported, &existing, mode, scope, selected);
+    copies.retain(|target, _| {
+        let storable = imports_as_written(target);
+        if !storable {
+            warn!(
+                %target,
+                "not copying this kopia policy: `kopia policy import` would refuse it or store it \
+                 for another target"
+            );
+        }
+        storable
+    });
     if copies.is_empty() {
         return Ok(());
     }
@@ -185,6 +196,49 @@ pub fn policies_to_copy(
         })
         .filter(|(target, policy)| dest.get(target) != Some(policy))
         .collect()
+}
+
+/// Whether `kopia policy import` stores a policy under exactly the target its
+/// export key names. **Pure.**
+///
+/// kopia parses the key again: everything before the first `@` is the user and
+/// everything after the first `:` the path. A user such as `jon@example.com` or
+/// a policy for one path on any user of a host comes out as another target, and
+/// one path with a trailing slash makes it reject the whole import.
+pub(super) fn imports_as_written(target: &str) -> bool {
+    if target == "(global)" {
+        return true;
+    }
+    let (owner, path) = match target.split_once(':') {
+        Some((owner, path)) => (owner, Some(path)),
+        None => (target, None),
+    };
+    let Some((user, host)) = owner.split_once('@') else {
+        return false;
+    };
+    if host.contains('@') {
+        return false;
+    }
+    match path {
+        None => !host.is_empty(),
+        Some(path) => !user.is_empty() && is_absolute(path) && can_hold_policy(path),
+    }
+}
+
+/// A path as kopia records one. Anything else after the first `:` means that the
+/// `:` belonged to the host or the user.
+fn is_absolute(path: &str) -> bool {
+    path.starts_with(['/', '\\']) || has_drive(path)
+}
+
+fn has_drive(path: &str) -> bool {
+    path.as_bytes().get(1) == Some(&b':') && path.as_bytes()[0].is_ascii_alphabetic()
+}
+
+/// kopia refuses a policy on a path with a trailing slash, except a root.
+fn can_hold_policy(path: &str) -> bool {
+    let rest = if has_drive(path) { &path[2..] } else { path };
+    rest.len() <= 1 || !rest.ends_with(['/', '\\'])
 }
 
 /// `policy` with its `keep-*` values replaced by the ones `dest` has, if any.
@@ -263,8 +317,7 @@ pub fn plan_pins(defined: &[PolicyEntry], selected: &BTreeSet<IdentityTriple>) -
 fn pin_target((user, host, path): &IdentityTriple) -> Option<String> {
     let plain_user = !user.contains(['@', ':']);
     let plain_host = !host.contains(':');
-    let plain_path = path == "/" || !path.ends_with(['/', '\\']);
-    if !user.is_empty() && !path.is_empty() && plain_user && plain_host && plain_path {
+    if !user.is_empty() && !path.is_empty() && plain_user && plain_host && can_hold_policy(path) {
         Some(format!("{user}@{host}:{path}"))
     } else if host.is_empty() || !plain_host {
         None
@@ -339,9 +392,7 @@ fn path_scopes(path: &str) -> Vec<String> {
 }
 
 fn parent_path(path: &str) -> String {
-    let has_drive =
-        path.as_bytes().get(1) == Some(&b':') && path.as_bytes()[0].is_ascii_alphabetic();
-    let (drive, rest) = path.split_at(if has_drive { 2 } else { 0 });
+    let (drive, rest) = path.split_at(if has_drive(path) { 2 } else { 0 });
     let separators = ['/', '\\'];
     let trimmed = match rest.len() {
         0 | 1 => rest,
