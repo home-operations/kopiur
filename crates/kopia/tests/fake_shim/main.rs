@@ -15,6 +15,8 @@ use kopiur_kopia::{
 };
 
 mod error_classification;
+mod failed_create;
+mod migrate_and_policies;
 mod raw_streaming;
 mod snapshot_create;
 mod snapshot_delete_and_list;

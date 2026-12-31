@@ -226,7 +226,13 @@ pub fn policy_replace_argv(
 
 /// Build the args for `kopia policy set <target>` plus flags. Pure.
 pub(super) fn policy_set_args(target: &str, policy: &PolicyArgs) -> Vec<String> {
-    let mut args = vec!["policy".into(), "set".into(), target.to_string()];
+    policy_set_many_args(&[target.to_string()], policy)
+}
+
+/// [`policy_set_args`] for several targets in one invocation. Pure.
+pub(super) fn policy_set_many_args(targets: &[String], policy: &PolicyArgs) -> Vec<String> {
+    let mut args = vec!["policy".into(), "set".into()];
+    args.extend(targets.iter().cloned());
     if let Some(c) = &policy.compression {
         args.push("--compression".into());
         args.push(c.clone());

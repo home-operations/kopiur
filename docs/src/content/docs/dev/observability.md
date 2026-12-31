@@ -19,7 +19,7 @@ Recording a value updates both; there is no double instrumentation. Traces (the 
 
 Every component writes structured `tracing` events to **stdout** via an fmt layer installed by `kopiur_telemetry::init_tracing`. No collector is needed — this is the always-on path that `kubectl logs` shows. Reconcilers carry a `#[instrument]` span with `kind`, `namespace`, and `name`, so each line is attributable to the resource being reconciled.
 
-**Level** — the standard `RUST_LOG` filter (default `info`). Per-target directives work: `RUST_LOG=info,kopia=debug` keeps the operator at `info` while surfacing **kopia's own progress and log output** (emitted line-by-line under the `kopia` target) in mover and controller logs. Without it, kopia's output is captured for the failure tail but not printed.
+**Level** — the standard `RUST_LOG` filter (default `info`). Per-target directives work: `RUST_LOG=info,kopia=debug` keeps the operator at `info` while surfacing **kopia's own progress and log output** (emitted line-by-line under the `kopia` target) in mover and controller logs. Without it, kopia's output is captured for the failure tail but not printed, with one exception: `snapshot migrate` exits 0 even when a source failed, so there is no failure tail. Its problem lines are logged at `warn`, up to 200 per run, and the rest at `debug`.
 
 **Format** — `KOPIUR_LOG_FORMAT` selects `text` (human-readable, default) or `json` (one structured object per line for Loki/ELK/Datadog). An unrecognized value degrades to `text` with a warning. In `text` mode ANSI color is suppressed when stdout is not a TTY (i.e. in a container), so `kubectl logs` stays clean.
 

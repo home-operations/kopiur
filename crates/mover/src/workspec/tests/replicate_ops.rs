@@ -247,18 +247,7 @@ fn snapshot_replicate_old_wire_decodes_with_selection_and_pruning_defaulted() {
 }
 
 #[test]
-fn policy_copy_mode_maps_every_variant_to_the_kopia_mode() {
-    // Exhaustive mapping — kopia's own default for --policies is TRUE, so the
-    // None arm rendering an explicit --no-policies downstream depends on this
-    // mapping never silently dropping a variant.
-    use kopiur_kopia::MigratePolicies;
-    assert_eq!(PolicyCopyModeSpec::None.to_kopia(), MigratePolicies::None);
-    assert_eq!(PolicyCopyModeSpec::Copy.to_kopia(), MigratePolicies::Copy);
-    assert_eq!(
-        PolicyCopyModeSpec::CopyOverwrite.to_kopia(),
-        MigratePolicies::CopyOverwrite
-    );
-    // Wire values are camelCase strings.
+fn policy_copy_mode_wire_values_are_camel_case() {
     assert_eq!(
         serde_json::to_value(PolicyCopyModeSpec::CopyOverwrite).unwrap(),
         "copyOverwrite"

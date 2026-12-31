@@ -221,6 +221,22 @@ impl PolicyArgsSpec {
 /// overflow risk of reaching for an unbounded value on a numeric CLI flag.
 pub const KOPIA_KEEP_MAX: i64 = i32::MAX as i64; // 2_147_483_647
 
+/// The retention pin alone: kopia's six `--keep-*` fields at [`KOPIA_KEEP_MAX`].
+/// Every flow that lets kopia write snapshots needs it first: a backup (through
+/// [`identity_retention_policy`]) and `snapshot migrate`, which applies the
+/// destination's retention at each upload checkpoint (#935).
+pub fn retention_pin_policy() -> kopiur_kopia::PolicyArgs {
+    kopiur_kopia::PolicyArgs {
+        keep_latest: Some(KOPIA_KEEP_MAX),
+        keep_hourly: Some(KOPIA_KEEP_MAX),
+        keep_daily: Some(KOPIA_KEEP_MAX),
+        keep_weekly: Some(KOPIA_KEEP_MAX),
+        keep_monthly: Some(KOPIA_KEEP_MAX),
+        keep_annual: Some(KOPIA_KEEP_MAX),
+        ..Default::default()
+    }
+}
+
 /// Build the identity-scope `policy set` args applied before every `snapshot
 /// create` (M0b, confirmed data-loss bug): kopia's six `--keep-*` retention
 /// fields, ALWAYS pinned to [`KOPIA_KEEP_MAX`], with `user_identity_policy`
@@ -235,12 +251,6 @@ pub fn identity_retention_policy(
     user_identity_policy: Option<kopiur_kopia::PolicyArgs>,
 ) -> kopiur_kopia::PolicyArgs {
     kopiur_kopia::PolicyArgs {
-        keep_latest: Some(KOPIA_KEEP_MAX),
-        keep_hourly: Some(KOPIA_KEEP_MAX),
-        keep_daily: Some(KOPIA_KEEP_MAX),
-        keep_weekly: Some(KOPIA_KEEP_MAX),
-        keep_monthly: Some(KOPIA_KEEP_MAX),
-        keep_annual: Some(KOPIA_KEEP_MAX),
         // Floor, same shape and same reasoning as the six `keep_*` pins above:
         // a kopia-side retention setting Kopiur did not choose must not silently
         // change what a backup run produces. With `ignoreIdenticalSnapshots` on,
@@ -260,6 +270,6 @@ pub fn identity_retention_policy(
                 .and_then(|p| p.max_parallel_snapshots)
                 .unwrap_or(kopiur_kopia::PolicyInt::Inherit),
         ),
-        ..Default::default()
+        ..retention_pin_policy()
     }
 }

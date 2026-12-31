@@ -1,0 +1,230 @@
+//! Copy CRs whose snapshot is gone from the destination, and pruning after an
+//! incomplete run (#935).
+
+use super::*;
+use std::sync::{Arc, Mutex};
+
+use crate::replicate::sync::rows_by_manifest;
+use crate::workspec::{NoPruningSpec, PruningSpec, ReplicationRetentionSpec};
+use http::StatusCode;
+use kopiur_api::consts::PRUNED_BY_ANNOTATION;
+use kopiur_api::snapshot::{PrunedBy, Snapshot};
+
+/// Row `name` recording manifest `id`, one day per `day`.
+fn row(name: &str, id: &str, day: u32, pinned: bool) -> CopyRow {
+    let at = ts(&format!("2026-01-{day:02}T00:00:00Z"));
+    CopyRow {
+        name: name.into(),
+        snapshot_id: id.into(),
+        identity: t("u", "h", "/data"),
+        start_time: Some(at),
+        end_time: Some(at),
+        pinned,
+    }
+}
+
+fn ids(ids: &[&str]) -> BTreeSet<String> {
+    ids.iter().map(|s| s.to_string()).collect()
+}
+
+fn keep_latest(n: u32) -> Retention {
+    Retention {
+        keep_latest: Some(n),
+        ..Default::default()
+    }
+}
+
+/// The dangling CR and its re-made copy are the same snapshot by identity and
+/// time, so GFS cannot tell them apart: counting both deletes a real copy.
+#[test]
+fn a_stale_row_never_takes_a_retention_slot_from_a_real_copy() {
+    let rows = vec![
+        row("lost-1", "gone-1", 3, false),
+        row("lost-2", "gone-2", 3, false),
+        row("recopied", "live-3", 3, false),
+        row("older", "live-2", 2, false),
+        row("pinned-lost", "gone-3", 1, true),
+    ];
+    let split = split_stale(rows, &ids(&["live-2", "live-3"]));
+    let names = |rows: &[CopyRow]| rows.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&split.stale), ["lost-1", "lost-2"]);
+    assert_eq!(names(&split.stale_pinned), ["pinned-lost"]);
+    assert_eq!(names(&split.live), ["recopied", "older"]);
+    assert!(retention_prune_names(&split.live, &keep_latest(2)).is_empty());
+}
+
+/// Why pruning may run although some copies did not arrive: what retention
+/// deletes from any subset, it also deletes from the full set.
+#[test]
+fn pruning_a_partial_set_never_deletes_more_than_pruning_the_full_one() {
+    let full: Vec<CopyRow> = [1, 2, 3, 5, 8, 9, 15, 16, 28, 29]
+        .into_iter()
+        .map(|d| row(&format!("d{d}"), "x", d, false))
+        .collect();
+    let policies = [
+        keep_latest(3),
+        Retention {
+            keep_daily: Some(4),
+            ..Default::default()
+        },
+        Retention {
+            keep_latest: Some(1),
+            keep_weekly: Some(3),
+            keep_monthly: Some(1),
+            ..Default::default()
+        },
+    ];
+    for policy in policies {
+        let all: BTreeSet<String> = retention_prune_names(&full, &policy).into_iter().collect();
+        assert!(!all.is_empty());
+        for mask in 0u32..(1 << full.len()) {
+            let subset: Vec<CopyRow> = full
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| mask & (1 << i) != 0)
+                .map(|(_, r)| r.clone())
+                .collect();
+            for name in retention_prune_names(&subset, &policy) {
+                assert!(all.contains(&name), "{name} under {policy:?}, set {mask:b}");
+            }
+        }
+    }
+}
+
+fn copy_cr(name: &str, label_id: &str, status_id: &str, day: u32) -> Snapshot {
+    let time = format!("2026-01-{day:02}T00:00:00Z");
+    serde_json::from_value(serde_json::json!({
+        "apiVersion": "kopiur.home-operations.com/v1alpha1",
+        "kind": "Snapshot",
+        "metadata": {
+            "name": name,
+            "namespace": "ns",
+            "labels": {
+                (ORIGIN_LABEL): "replicated",
+                (SNAPSHOT_ID_LABEL): label_id,
+                (REPOSITORY_UID_LABEL): "dest-uid",
+                (SNAPSHOT_REPLICATION_LABEL): "repl",
+            },
+        },
+        "spec": { "deletionPolicy": "Delete" },
+        "status": {
+            "snapshot": {
+                "kopiaSnapshotID": status_id,
+                "identity": { "username": "u", "hostname": "h", "sourcePath": "/data" },
+            },
+            "timing": { "startTime": time, "endTime": time },
+        },
+    }))
+    .expect("copy CR fixture")
+}
+
+/// A pin rewrites the id in status only. Looking by label alone would create a
+/// second CR for the pinned snapshot.
+#[test]
+fn a_repinned_copy_is_found_under_its_new_id() {
+    let index = rows_by_manifest(&[
+        copy_cr("pinned", "old", "new", 1),
+        copy_cr("b", "x", "x", 2),
+    ]);
+    for id in ["old", "new"] {
+        assert_eq!(
+            index[id],
+            [("pinned".to_string(), Some(Origin::Replicated))],
+            "{id}"
+        );
+    }
+    assert_eq!(index["x"].len(), 1, "one entry, not one per source");
+}
+
+/// Every write `prune_copy_crs` makes, as `METHOD name stamp`.
+async fn prune_writes(pruning: PruningSpec, fail_deletes: bool) -> (PruneOutcome, Vec<String>) {
+    let list = serde_json::json!({
+        "apiVersion": "v1", "kind": "List", "metadata": {},
+        "items": [
+            copy_cr("lost", "gone", "gone", 3),
+            copy_cr("new", "live-3", "live-3", 3),
+            copy_cr("old", "live-1", "live-1", 1),
+        ],
+    });
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let log = writes.clone();
+    let client = kopiur_testkit::routed_client("ns", move |req| {
+        let name = req.path.rsplit('/').next().unwrap_or_default().to_string();
+        match req.method.as_str() {
+            "GET" => (StatusCode::OK, list.clone()),
+            method => {
+                let stamp = req.body["metadata"]["annotations"][PRUNED_BY_ANNOTATION]
+                    .as_str()
+                    .unwrap_or_default();
+                log.lock().unwrap().push(format!("{method} {name} {stamp}"));
+                if fail_deletes && method == "DELETE" {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        kopiur_testkit::status_body(500, "InternalError", "no"),
+                    );
+                }
+                (
+                    StatusCode::OK,
+                    serde_json::to_value(copy_cr(&name, "x", "x", 1)).unwrap(),
+                )
+            }
+        }
+    });
+    let api = kube::Api::<Snapshot>::namespaced(client, "ns");
+    let outcome = prune_copy_crs(
+        &api,
+        "repl",
+        "dest-uid",
+        &pruning,
+        &BTreeSet::new(),
+        &ids(&["live-1", "live-3"]),
+    )
+    .await
+    .expect("prune");
+    let writes = writes.lock().unwrap().clone();
+    (outcome, writes)
+}
+
+/// The stale CR goes under its own stamp, which keeps its finalizer out of the
+/// repository; the real prune keeps the retention stamp.
+#[tokio::test]
+async fn stale_and_pruned_copies_carry_different_stamps() {
+    let retention = PruningSpec::Retention(ReplicationRetentionSpec {
+        keep_latest: Some(1),
+        ..Default::default()
+    });
+    let (outcome, writes) = prune_writes(retention, false).await;
+    assert_eq!(
+        outcome,
+        PruneOutcome {
+            pruned: 1,
+            stale_removed: 1,
+            failed: 0
+        }
+    );
+    let missing = PrunedBy::MissingCopy.annotation_value();
+    let retention = PrunedBy::ReplicationRetention.annotation_value();
+    assert_eq!(
+        writes,
+        [
+            format!("PATCH lost {missing}"),
+            "DELETE lost ".to_string(),
+            format!("PATCH old {retention}"),
+            "DELETE old ".to_string(),
+        ]
+    );
+}
+
+/// `pruning: none` keeps every copy, but a CR without a snapshot is not one.
+#[tokio::test]
+async fn stale_copies_are_removed_without_a_pruning_mode() {
+    let (outcome, writes) = prune_writes(PruningSpec::None(NoPruningSpec {}), false).await;
+    assert_eq!((outcome.pruned, outcome.stale_removed), (0, 1));
+    assert_eq!(writes.len(), 2, "{writes:?}");
+}
+
+#[tokio::test]
+async fn failed_stale_removals_are_counted() {
+    let (outcome, _) = prune_writes(PruningSpec::None(NoPruningSpec {}), true).await;
+    assert_eq!((outcome.stale_removed, outcome.failed), (0, 1));
+}

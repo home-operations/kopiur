@@ -15,8 +15,8 @@ use tracing::{info, warn};
 use crate::workspec::{PruningSpec, ReplicationRepositoryRef, ReplicationSourceRef};
 
 use super::{
-    COPY_SYNC_CONCURRENCY, CopyCorrespondence, CopyRow, FIELD_MANAGER, SnapKey,
-    build_copy_snapshot, mirror_prune_names, owned_copy_rows, retention_prune_names,
+    COPY_SYNC_CONCURRENCY, CopyCorrespondence, CopyRow, CopyRows, FIELD_MANAGER, SnapKey,
+    build_copy_snapshot, mirror_prune_names, owned_copy_rows, retention_prune_names, split_stale,
 };
 
 /// Outcome counters of a copy-CR reconciliation wave.
@@ -36,6 +36,39 @@ pub struct CopySyncOutcome {
 /// fail on them.
 fn tolerable(err: &kube::Error) -> bool {
     matches!(err, kube::Error::Api(e) if e.code == 404 || e.code == 409)
+}
+
+/// Index Snapshot CRs by the manifest ids they claim. **Pure.** A row is found
+/// under its snapshot-id label and under the id its status records: a pin
+/// rewrites the manifest id and only the status follows, so going by the label
+/// alone would give a pinned copy a second, unpinned CR that retention may prune
+/// together with the snapshot both of them claim.
+pub(super) fn rows_by_manifest(
+    rows: &[Snapshot],
+) -> BTreeMap<String, Vec<(String, Option<Origin>)>> {
+    use kube::ResourceExt;
+    let mut by_id: BTreeMap<String, Vec<(String, Option<Origin>)>> = BTreeMap::new();
+    for snap in rows {
+        let labels = snap.labels();
+        let origin = labels.get(ORIGIN_LABEL).and_then(|v| Origin::parse(v));
+        let recorded = snap
+            .status
+            .as_ref()
+            .and_then(|s| s.snapshot.as_ref())
+            .map(|s| &s.kopia_snapshot_id);
+        let ids: BTreeSet<&String> = labels
+            .get(SNAPSHOT_ID_LABEL)
+            .into_iter()
+            .chain(recorded)
+            .collect();
+        for id in ids {
+            by_id
+                .entry(id.clone())
+                .or_default()
+                .push((snap.name_any(), origin));
+        }
+    }
+    by_id
 }
 
 /// Reconcile the dest-side copy `Snapshot` CRs for the FULL correspondence
@@ -58,23 +91,10 @@ pub async fn reconcile_copy_crs(
     correspondence: &[CopyCorrespondence],
 ) -> Result<CopySyncOutcome, kube::Error> {
     // One LIST up front: every Snapshot CR in this namespace carrying the dest
-    // repo's uid label, keyed by its snapshot-id label. This is what "already
-    // has a non-discovered CR" and "discovered duplicate" are decided from.
+    // repo's uid label. This is what "already has a non-discovered CR" and
+    // "discovered duplicate" are decided from.
     let lp = ListParams::default().labels(&format!("{REPOSITORY_UID_LABEL}={}", dest_repo.uid));
-    let existing = api.list(&lp).await?;
-    let mut by_id: BTreeMap<String, Vec<(String, Option<Origin>)>> = BTreeMap::new();
-    for snap in existing.items {
-        use kube::ResourceExt;
-        let labels = snap.labels();
-        let Some(id) = labels.get(SNAPSHOT_ID_LABEL) else {
-            continue;
-        };
-        let origin = labels.get(ORIGIN_LABEL).and_then(|v| Origin::parse(v));
-        by_id
-            .entry(id.clone())
-            .or_default()
-            .push((snap.name_any(), origin));
-    }
+    let by_id = rows_by_manifest(&api.list(&lp).await?.items);
 
     let mut join: tokio::task::JoinSet<Result<(), kube::Error>> = tokio::task::JoinSet::new();
     let mut outcome = CopySyncOutcome {
@@ -181,12 +201,33 @@ async fn sync_one(
     Ok(())
 }
 
-/// Execute the carried pruning mode over the copy CRs whose labels carry ALL
+/// What [`prune_copy_crs`] did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PruneOutcome {
+    /// Copies the pruning mode deleted.
+    pub pruned: usize,
+    /// CRs removed because their snapshot no longer exists (see
+    /// [`split_stale`]).
+    pub stale_removed: usize,
+    /// Deletes that failed; the next run retries them.
+    pub failed: usize,
+}
+
+/// Remove stale copy CRs, then execute the carried pruning mode.
+///
+/// Both work on the copy CRs whose labels carry ALL
 /// THREE of: this replication instance, `origin: replicated`, and the
 /// destination repo uid, AND which record this replication's full name
 /// ([`super::copy_owned_by`]: the instance label is bounded, so two
 /// replications can share it). Together they make any other row unreachable
-/// to this prune. Returns `(pruned, failed)` counts.
+/// to this prune.
+///
+/// **Stale rows** (snapshot not in `present`) go first, whatever the mode, and
+/// only the rest is counted by it. They are stamped `pruned-by:
+/// replication-missing-copy`, which releases the CR without contacting the
+/// repository. That stamp matters: a plain delete would run the finalizer's
+/// stale-id self-heal, which finds the re-copied snapshot by identity and start
+/// time and deletes it.
 ///
 /// `pruning: retention` stamps `pruned-by: replication-retention` BEFORE each
 /// delete (operator prune ⇒ breaker-exempt); `pruning: mirrorSource`
@@ -198,30 +239,77 @@ pub async fn prune_copy_crs(
     dest_repo_uid: &str,
     pruning: &PruningSpec,
     source_keys: &BTreeSet<SnapKey>,
-) -> Result<(usize, usize), kube::Error> {
-    let (names, stamp): (Vec<String>, bool) = match pruning {
-        PruningSpec::None(_) => return Ok((0, 0)),
-        PruningSpec::Retention(r) => {
-            let rows = list_copy_rows(api, repl_name, dest_repo_uid).await?;
-            (retention_prune_names(&rows, &r.to_retention()), true)
-        }
-        PruningSpec::MirrorSource(_) => {
-            let rows = list_copy_rows(api, repl_name, dest_repo_uid).await?;
-            (mirror_prune_names(&rows, source_keys), false)
-        }
+    present: &BTreeSet<String>,
+) -> Result<PruneOutcome, kube::Error> {
+    let rows = split_stale(
+        list_copy_rows(api, repl_name, dest_repo_uid).await?,
+        present,
+    );
+    warn_stale(&rows);
+    let stale: Vec<String> = rows.stale.iter().map(|r| r.name.clone()).collect();
+    let (stale_removed, stale_failed) = prune_each(api, &stale, Some(PrunedBy::MissingCopy)).await;
+
+    let (names, stamp) = match pruning {
+        PruningSpec::None(_) => (Vec::new(), None),
+        PruningSpec::Retention(r) => (
+            retention_prune_names(&rows.live, &r.to_retention()),
+            Some(PrunedBy::ReplicationRetention),
+        ),
+        PruningSpec::MirrorSource(_) => (mirror_prune_names(&rows.live, source_keys), None),
     };
-    let mut pruned = 0usize;
+    let (pruned, prune_failed) = prune_each(api, &names, stamp).await;
+    Ok(PruneOutcome {
+        pruned,
+        stale_removed,
+        failed: stale_failed + prune_failed,
+    })
+}
+
+/// Say which copies were lost: something other than Kopiur deleted them.
+fn warn_stale(rows: &CopyRows) {
+    let sample = |rows: &[CopyRow]| {
+        rows.iter()
+            .take(10)
+            .map(|r| format!("{} (id {})", r.name, r.snapshot_id))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if !rows.stale.is_empty() {
+        warn!(
+            count = rows.stale.len(),
+            sample = %sample(&rows.stale),
+            "removing copy Snapshots whose kopia snapshot no longer exists in the destination; \
+             something other than Kopiur deleted it"
+        );
+    }
+    if !rows.stale_pinned.is_empty() {
+        warn!(
+            count = rows.stale_pinned.len(),
+            sample = %sample(&rows.stale_pinned),
+            "pinned copy Snapshots point to a kopia snapshot that no longer exists in the \
+             destination. Fix: delete them if you no longer need the record"
+        );
+    }
+}
+
+/// Delete each named CR, continuing past failures. Returns `(deleted, failed)`.
+async fn prune_each(
+    api: &kube::Api<Snapshot>,
+    names: &[String],
+    stamp: Option<PrunedBy>,
+) -> (usize, usize) {
+    let mut deleted = 0usize;
     let mut failed = 0usize;
-    for name in &names {
+    for name in names {
         match prune_one(api, name, stamp).await {
-            Ok(()) => pruned += 1,
+            Ok(()) => deleted += 1,
             Err(e) => {
                 warn!(snapshot = %name, error = %e, "copy CR prune failed; continuing");
                 failed += 1;
             }
         }
     }
-    Ok((pruned, failed))
+    (deleted, failed)
 }
 
 /// The three-label selector for one replication's copies in one destination
@@ -250,15 +338,19 @@ async fn list_copy_rows(
     Ok(owned_copy_rows(&list.items, repl_name))
 }
 
-/// Delete one pruned copy CR, annotating `pruned-by: replication-retention`
-/// first when `stamp` (retention mode) — the stamp is what classifies the
-/// deletion as an operator prune (breaker-exempt); mirror-source deletes skip
-/// it ON PURPOSE. 404-tolerant on both steps.
-async fn prune_one(api: &kube::Api<Snapshot>, name: &str, stamp: bool) -> Result<(), kube::Error> {
-    if stamp {
+/// Delete one pruned copy CR, annotating `pruned-by` first when there is a
+/// `stamp`. The stamp is what classifies the deletion as an operator prune
+/// (breaker-exempt); mirror-source deletes skip it ON PURPOSE. 404-tolerant on
+/// both steps.
+async fn prune_one(
+    api: &kube::Api<Snapshot>,
+    name: &str,
+    stamp: Option<PrunedBy>,
+) -> Result<(), kube::Error> {
+    if let Some(stamp) = stamp {
         let body = serde_json::json!({
             "metadata": { "annotations": {
-                PRUNED_BY_ANNOTATION: PrunedBy::ReplicationRetention.annotation_value(),
+                PRUNED_BY_ANNOTATION: stamp.annotation_value(),
             } }
         });
         match api

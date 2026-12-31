@@ -290,3 +290,97 @@ async fn failed_mover_writes_log_tail_and_failure_block() {
         .delete("e2e-movertail-cfg", &DeleteParams::default())
         .await;
 }
+
+/// #933: a failed backup leaves NOTHING in the repository.
+///
+/// kopia saves the snapshot manifest before it reports fatal file errors, so
+/// each attempt at an unreadable source used to leave a snapshot that lists as
+/// complete. No `Snapshot` recorded it, so retention never removed it.
+///
+/// The control backup goes to the same repository first. The assertion is that
+/// its manifest is the ONLY one, so a listing that failed or read the wrong
+/// repository cannot pass.
+#[tokio::test]
+#[ignore = "requires the e2e harness (mise run //crates/e2e:test)"]
+async fn failed_backup_leaves_no_partial_snapshot_in_the_repository() {
+    let Some(world) = World::connect().await else {
+        return;
+    };
+    world
+        .ensure(&[Need::Filesystem, Need::ErrorSource])
+        .await
+        .expect("fixtures ready");
+    let client = world.client().clone();
+
+    use kopiur_api::{Snapshot, SnapshotPolicy};
+    use kopiur_e2e::common::{
+        create_idempotent, ensure_seed, manifest_ids, raw_snapshots, snapshot_json,
+        snapshot_kopia_id, snapshot_policy_json,
+    };
+    use kopiur_e2e::consts::PVC_SRC_EH;
+
+    const SUBPATH: &str = "failpartial";
+    const REPO: &str = "e2e-failpartial-repo";
+    const GOOD: &str = "e2e-failpartial-good";
+    const BAD: &str = "e2e-failpartial-bad";
+
+    // The control: a readable source, one real snapshot.
+    ensure_seed(&client, REPO, GOOD, GOOD, SUBPATH).await;
+    let backups: Api<Snapshot> = Api::namespaced(client.clone(), E2E_NAMESPACE);
+    let good_id = snapshot_kopia_id(&backups.get(GOOD).await.expect("get the control Snapshot"));
+    assert!(!good_id.is_empty(), "the control owns a kopia snapshot");
+
+    // The same repository, a source with one unreadable file, no ignore flags.
+    let configs: Api<SnapshotPolicy> = Api::namespaced(client.clone(), E2E_NAMESPACE);
+    create_idempotent(
+        &configs,
+        &cr(snapshot_policy_json(
+            E2E_NAMESPACE,
+            BAD,
+            "Repository",
+            REPO,
+            serde_json::json!({ "sources": [ { "pvc": { "name": PVC_SRC_EH } } ] }),
+        )),
+        "create the unreadable-source SnapshotPolicy",
+    )
+    .await;
+    create_idempotent(
+        &backups,
+        &cr(snapshot_json(
+            E2E_NAMESPACE,
+            BAD,
+            BAD,
+            // Two attempts: EVERY attempt has to clean up after itself.
+            serde_json::json!({ "failurePolicy": { "backoffLimit": 1 } }),
+        )),
+        "create the Snapshot that must fail",
+    )
+    .await;
+    wait_phase(&backups, BAD, "Failed")
+        .await
+        .expect("a default backup of an unreadable file must fail");
+    let status = status_json(&backups, BAD).await;
+    assert_eq!(
+        status["failure"]["kopiaErrorClass"], "PermissionDenied",
+        "it must fail on the unreadable file, where kopia has already saved a manifest: {status}"
+    );
+    assert!(
+        status.get("snapshot").is_none(),
+        "a failed Snapshot records no kopia snapshot: {status}"
+    );
+
+    let held = raw_snapshots(&client, "e2e-failpartial-list", SUBPATH).await;
+    assert_eq!(
+        manifest_ids(&held),
+        std::collections::BTreeSet::from([good_id]),
+        "only the control's snapshot may exist; anything else is a partial snapshot a failed \
+         attempt left behind: {held:#?}"
+    );
+
+    // Cleanup (Retain on both, so no kopia snapshot is deleted).
+    use kube::api::DeleteParams;
+    for name in [BAD, GOOD] {
+        let _ = backups.delete(name, &DeleteParams::default()).await;
+        let _ = configs.delete(name, &DeleteParams::default()).await;
+    }
+}

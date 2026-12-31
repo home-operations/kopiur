@@ -13,6 +13,7 @@
 
 mod entry;
 mod maintenance;
+mod policy;
 mod repository;
 mod snapshot;
 pub use entry::{DirEntry, DirManifest, DirSummaryLite, EntryKind};
@@ -23,6 +24,7 @@ pub use maintenance::{
     TASK_DELETE_SUPERSEDED_EPOCH_INDEXES, TASK_DELETE_UNREFERENCED_PACKS_STATS,
     TASK_FULL_DELETE_BLOBS, TASK_QUICK_DELETE_BLOBS, reclaimed_bytes_since,
 };
+pub use policy::{PolicyEntry, PolicyRetention};
 pub use repository::{
     BlobRetention, ClientOptions, ContentFormat, EpochParameters, RepositoryStatus, StorageInfo,
 };

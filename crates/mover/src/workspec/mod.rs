@@ -39,7 +39,10 @@ pub use parameters::{
     BlobRetentionSpec, EpochParametersSpec, blob_retention_drift, epoch_drift,
     observed_blob_retention, observed_epoch, parameters_drift,
 };
-pub use policy::{KOPIA_KEEP_MAX, PolicyArgsSpec, SourcePolicyPlan, identity_retention_policy};
+pub use policy::{
+    KOPIA_KEEP_MAX, PolicyArgsSpec, SourcePolicyPlan, identity_retention_policy,
+    retention_pin_policy,
+};
 pub use replicate::{
     IdentityMatcherSpec, MirrorSourcePruningSpec, NoPruningSpec, PolicyCopyModeSpec, PruningSpec,
     ReplicateOp, ReplicationRepositoryRef, ReplicationRetentionSpec, ReplicationSourceRef,

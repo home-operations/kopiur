@@ -120,7 +120,8 @@ fn breaker_relevant_classifies_every_pruned_by_variant() {
     // so a new variant cannot ship without a deliberate row here (the match in
     // `breaker_relevant` won't compile until classified, and this won't pass
     // until the expected set is updated). Operator prunes (retention,
-    // failed-history, replication-retention, replaced-run) are exempt;
+    // failed-history, replication-retention, replaced-run,
+    // replication-missing-copy) are exempt;
     // unstamped and policy-cascade count.
     use kopiur_api::snapshot::PrunedBy;
     assert!(super::plan::breaker_relevant(None), "unstamped is external");
@@ -141,7 +142,8 @@ fn breaker_relevant_classifies_every_pruned_by_variant() {
             "retention",
             "failed-history",
             "replication-retention",
-            "replaced-run"
+            "replaced-run",
+            "replication-missing-copy"
         ]
     );
 }

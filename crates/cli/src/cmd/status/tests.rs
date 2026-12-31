@@ -82,6 +82,7 @@ fn sample() -> StatusReport {
                 already_present: Some(88),
                 failed: Some(0),
                 pruned: Some(2),
+                stale_copies_removed: None,
                 incomplete_skipped: None,
             }),
             problem: Some("destination repository not Ready".into()),

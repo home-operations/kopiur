@@ -16,6 +16,7 @@ use crate::snapshot::plan::{
     pruned_by, resolve_origin, schedule_owner_ref,
 };
 
+use super::claims::close_heal_on_owned;
 use super::pinned_repo_key;
 
 /// One member of a pending batch delete.
@@ -168,6 +169,9 @@ fn is_pending_candidate(backup: &Snapshot, key: &str) -> bool {
 /// teardown COUNT toward the breaker and become fireable — exactly like an
 /// unstamped external child. A non-terminating member's plan ignores `ns_policy`,
 /// so it is classified identically to the old `ns_terminating: false` form.
+///
+/// A member whose snapshot another `Snapshot` owns under a new id loses its
+/// self-heal anchor ([`close_heal_on_owned`]).
 pub fn pending_members(
     snapshots: &[Arc<Snapshot>],
     key: &str,
@@ -175,10 +179,12 @@ pub fn pending_members(
     terminating: &HashSet<String>,
     ns_policy: NamespaceDeletePolicy,
 ) -> Vec<PendingMember> {
-    snapshots
+    let mut members: Vec<PendingMember> = snapshots
         .iter()
         .filter_map(|s| pending_member_for(s, key, &owner_lookup, terminating, ns_policy))
-        .collect()
+        .collect();
+    close_heal_on_owned(&mut members, snapshots, key);
+    members
 }
 
 fn pending_member_for(

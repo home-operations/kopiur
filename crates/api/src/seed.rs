@@ -263,11 +263,10 @@ pub struct SeedMigrateOptions {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub latest_only: bool,
     /// Whether the source's kopia **policies** are copied along with the
-    /// snapshots. Defaults to `PolicyCopyMode::None` (an explicit
-    /// `--no-policies`), not kopia's own copy-by-default: retention in a
-    /// kopiur-managed repository is driven by `Snapshot` CRs, and importing the
-    /// source's kopia-side policies could delete manifests behind the
-    /// operator's back.
+    /// snapshots. Defaults to `PolicyCopyMode::None`, not kopia's own
+    /// copy-by-default: retention in a Kopiur-managed repository is driven by
+    /// `Snapshot` CRs. Whatever the mode, kopia's own retention is turned off for
+    /// the seeded identities, so a copied policy never deletes a snapshot.
     #[serde(default)]
     pub policies: PolicyCopyMode,
     /// Bandwidth/ops caps for THIS seed's copy, per side. A migrate seed opens

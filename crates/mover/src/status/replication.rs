@@ -62,6 +62,9 @@ pub struct SnapshotReplicationRunStats {
     pub failed: usize,
     /// How many dest-side copy CRs this run's pruning deleted.
     pub pruned: usize,
+    /// How many copy CRs were removed because their snapshot is gone from the
+    /// destination (issue #935).
+    pub stale_copies_removed: usize,
     /// How many INCOMPLETE source manifests (checkpoints an interrupted
     /// `kopia snapshot create` left behind) of selected identities this run
     /// deliberately did not replicate (issue #477).
@@ -84,6 +87,13 @@ pub fn snapshot_replicate_success_message(stats: &SnapshotReplicationRunStats) -
         stats.already_present,
         stats.pruned,
     );
+    if stats.stale_copies_removed > 0 {
+        msg.push_str(&format!(
+            "; removed {} copy Snapshot(s) whose kopia snapshot was deleted by something other \
+             than Kopiur (names in the mover log)",
+            stats.stale_copies_removed
+        ));
+    }
     push_incomplete_skipped(&mut msg, stats);
     msg
 }

@@ -18,6 +18,8 @@ use super::{IdentityTriple, SnapKey};
 pub struct CopyRow {
     /// The CR name (what a prune deletes).
     pub name: String,
+    /// The recorded manifest id, `status.snapshot.kopiaSnapshotID`.
+    pub snapshot_id: String,
     /// The identity triple from `status.snapshot.identity`.
     pub identity: IdentityTriple,
     /// Parsed `status.timing.startTime` — the mirror-source correlation key.
@@ -43,6 +45,7 @@ pub fn copy_row_from_snapshot(snap: &Snapshot) -> Option<CopyRow> {
     let timing = status.timing.as_ref();
     Some(CopyRow {
         name: snap.name_any(),
+        snapshot_id: info.kopia_snapshot_id.clone(),
         identity: (
             info.identity.username.clone(),
             info.identity.hostname.clone(),

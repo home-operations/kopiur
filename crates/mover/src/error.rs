@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use kopiur_kopia::{KopiaError, KopiaErrorClass};
 
 pub use op::KopiaOp;
-pub use replication::{MISSING_SAMPLE_CAP, ReplicationError};
+pub use replication::{MISSING_SAMPLE_CAP, ReplicationError, migrate_problems};
 pub use restore::RestoreError;
 pub use spec::SpecError;
 pub use verify::VerifyError;

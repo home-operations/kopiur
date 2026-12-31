@@ -124,6 +124,7 @@ fn pruned_by_parse_is_the_exact_inverse_of_annotation_value() {
         PrunedBy::PolicyCascade,
         PrunedBy::ReplicationRetention,
         PrunedBy::ReplacedRun,
+        PrunedBy::MissingCopy,
     ];
     assert_eq!(PrunedBy::ALL, all, "PrunedBy::ALL must list every variant");
     // The `concurrencyPolicy: Replace` stamp, pinned as a literal: it is a
@@ -133,6 +134,12 @@ fn pruned_by_parse_is_the_exact_inverse_of_annotation_value() {
     assert_eq!(PrunedBy::ReplacedRun.annotation_value(), "replaced-run");
     assert_eq!(PrunedBy::parse("replaced-run"), Some(PrunedBy::ReplacedRun));
     assert_eq!(PrunedBy::parse("replaced_run"), None);
+    // The mover writes this one and the controller reads it: a rename would
+    // send a stale copy's delete back to the repository (#935).
+    assert_eq!(
+        PrunedBy::MissingCopy.annotation_value(),
+        "replication-missing-copy"
+    );
     for variant in all {
         assert_eq!(
             PrunedBy::parse(variant.annotation_value()),

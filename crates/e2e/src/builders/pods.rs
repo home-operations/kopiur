@@ -304,6 +304,60 @@ pub fn foreign_kopia_pod(ns: &str, name: &str, steps: &[SeedStep<'_>]) -> Pod {
     }))
 }
 
+/// A one-shot Pod (`restartPolicy: Never`) that runs one RAW kopia command
+/// against the isolated filesystem repository over `subpath`: an initContainer
+/// connects (the shared repository password), the main container runs
+/// `kopia <args>`, so its log is that command's output alone. Uses the mover
+/// image, hence the mover's uid, which can read the 0600 blobs movers wrote.
+pub fn repo_kopia_pod(ns: &str, name: &str, subpath: &str, args: &[&str]) -> Pod {
+    let kopia = |container: &str, args: &[&str]| {
+        let mut command = vec![consts::KOPIA_BIN];
+        command.extend(args);
+        // Looking at a repository must not run its maintenance.
+        command.push("--no-auto-maintenance");
+        json!({
+            "name": container,
+            "image": consts::MOVER_IMAGE,
+            "imagePullPolicy": "Never",
+            "command": command,
+            "env": [
+                { "name": "KOPIA_PASSWORD", "value": consts::KOPIA_PASSWORD },
+                { "name": "KOPIA_CONFIG_PATH", "value": "/kopia/repository.config" },
+                { "name": "KOPIA_CACHE_DIRECTORY", "value": "/kopia/cache" },
+                { "name": "KOPIA_LOG_DIR", "value": "/kopia/logs" },
+                { "name": "KOPIA_CHECK_FOR_UPDATES", "value": "false" },
+            ],
+            "volumeMounts": [
+                { "name": "kopia", "mountPath": "/kopia" },
+                { "name": "repo", "mountPath": consts::ISOLATED_REPO_PATH },
+            ],
+        })
+    };
+    let connect = [
+        "repository",
+        "connect",
+        "filesystem",
+        "--path",
+        consts::ISOLATED_REPO_PATH,
+    ];
+    from_json(json!({
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": { "name": name, "namespace": ns },
+        "spec": {
+            "restartPolicy": "Never",
+            "initContainers": [kopia("connect", &connect)],
+            "containers": [kopia("kopia", args)],
+            "volumes": [
+                { "name": "kopia", "emptyDir": {} },
+                { "name": "repo", "persistentVolumeClaim": {
+                    "claimName": consts::isolated_repo_pvc(subpath)
+                } },
+            ],
+        },
+    }))
+}
+
 /// A long-running labeled workload Pod (busybox `sleep`) mounting `pvc` at
 /// `mount_path` — the exec target for `workloadExec` hook scenarios.
 pub fn sleeper_pod(
@@ -342,3 +396,6 @@ pub fn sleeper_pod(
 // the same grant a real administrator makes, by hand, and in the same two shapes
 // the docs prescribe — `kopiur-ui-user` cluster-wide, `kopiur-ui-browse` as a
 // namespaced RoleBinding and never cluster-wide.
+
+#[cfg(test)]
+mod tests;

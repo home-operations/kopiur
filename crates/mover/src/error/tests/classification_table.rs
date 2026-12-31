@@ -173,6 +173,7 @@ fn replication_leaves() -> Vec<fn() -> ReplicationError> {
             missing: 1,
             expected: 2,
             sample: "u@h:/p@t".into(),
+            reported: "kopia reported no error".into(),
         },
         || ReplicationError::CopyCrSyncIncomplete {
             failed: 1,

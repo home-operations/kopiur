@@ -3914,11 +3914,10 @@ spec:
                         default: none
                         description: |-
                           Whether the source's kopia **policies** are copied along with the
-                          snapshots. Defaults to `PolicyCopyMode::None` (an explicit
-                          `--no-policies`), not kopia's own copy-by-default: retention in a
-                          kopiur-managed repository is driven by `Snapshot` CRs, and importing the
-                          source's kopia-side policies could delete manifests behind the
-                          operator's back.
+                          snapshots. Defaults to `PolicyCopyMode::None`, not kopia's own
+                          copy-by-default: retention in a Kopiur-managed repository is driven by
+                          `Snapshot` CRs. Whatever the mode, kopia's own retention is turned off for
+                          the seeded identities, so a copied policy never deletes a snapshot.
                         enum:
                         - none
                         - copy
@@ -8942,11 +8941,10 @@ spec:
                         default: none
                         description: |-
                           Whether the source's kopia **policies** are copied along with the
-                          snapshots. Defaults to `PolicyCopyMode::None` (an explicit
-                          `--no-policies`), not kopia's own copy-by-default: retention in a
-                          kopiur-managed repository is driven by `Snapshot` CRs, and importing the
-                          source's kopia-side policies could delete manifests behind the
-                          operator's back.
+                          snapshots. Defaults to `PolicyCopyMode::None`, not kopia's own
+                          copy-by-default: retention in a Kopiur-managed repository is driven by
+                          `Snapshot` CRs. Whatever the mode, kopia's own retention is turned off for
+                          the seeded identities, so a copied policy never deletes a snapshot.
                         enum:
                         - none
                         - copy
@@ -20663,7 +20661,9 @@ spec:
                     default: none
                     description: |-
                       Whether kopia **policies** attached to the copied sources are also copied
-                      to the destination. Defaults to [`PolicyCopyMode::None`].
+                      to the destination. Defaults to [`PolicyCopyMode::None`]. Whatever the
+                      mode, kopia's own retention is turned off for the copied identities, so
+                      only `spec.pruning` deletes copies.
                     enum:
                     - none
                     - copy
@@ -22114,6 +22114,16 @@ spec:
                     type: integer
                   snapshotsCopied:
                     description: Snapshots newly copied to the destination this run.
+                    format: uint32
+                    minimum: 0.0
+                    nullable: true
+                    type: integer
+                  staleCopiesRemoved:
+                    description: |-
+                      Copy `Snapshot` objects removed because their kopia snapshot no longer
+                      exists in the destination. Non-zero means something other than Kopiur
+                      deleted copies, for example another kopia client applying its own
+                      retention there. They are copied again while the source still has them.
                     format: uint32
                     minimum: 0.0
                     nullable: true

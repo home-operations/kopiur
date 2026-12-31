@@ -64,8 +64,7 @@ use std::time::Instant;
 
 use kopiur_kopia::client::SetParametersArgs;
 use kopiur_kopia::{
-    ConnectOptions, ConnectSpec, KopiaClient, MigratePolicies, MigrateSources,
-    SnapshotMigrateOptions, ThrottleArgs,
+    ConnectOptions, ConnectSpec, KopiaClient, MigrateSources, SnapshotMigrateOptions, ThrottleArgs,
 };
 
 const SRC_PASSWORD: &str = "setclient-pass-a";
@@ -245,7 +244,6 @@ async fn timed_cold_migrate(
         sources: MigrateSources::All,
         latest_only: false,
         parallel: None,
-        policies: MigratePolicies::None,
     })
     .await
     .expect("snapshot migrate");

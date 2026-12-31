@@ -21,6 +21,7 @@ pub(crate) struct SreplRunData {
     pub(crate) dest_after: Vec<kopiur_kopia::SnapshotListEntry>,
     pub(crate) missing: Vec<srepl::SnapKey>,
     pub(crate) expected_len: usize,
+    pub(crate) report: kopiur_kopia::MigrateReport,
     pub(crate) stats: SnapshotReplicationRunStats,
 }
 
@@ -113,24 +114,43 @@ pub(crate) async fn srepl_migrate_and_verify(
     };
     let dest_before_keys = srepl::dest_keys(&dest_before, &selected);
 
-    let sources = if op.include.is_empty() && op.exclude.is_empty() {
-        MigrateSources::All
+    let (sources, scope) = if op.include.is_empty() && op.exclude.is_empty() {
+        (MigrateSources::All, srepl::PolicyCopyScope::AllPolicies)
     } else {
-        MigrateSources::List(selected.iter().map(srepl::triple_spec).collect())
+        (
+            MigrateSources::List(selected.iter().map(srepl::triple_spec).collect()),
+            srepl::PolicyCopyScope::SelectedIdentities,
+        )
     };
-    if let Err(e) = dest_client
+    // Before the migrate, never after: kopia deletes with the destination's own
+    // retention while it copies (#935).
+    if let Err(e) = srepl::prepare_destination_policies(
+        source_client,
+        dest_client,
+        op.policies,
+        scope,
+        &selected,
+    )
+    .await
+    {
+        srepl_terminal(&spec.target_ref, e, None).await?;
+        unreachable!("srepl_terminal always errors");
+    }
+    let report = match dest_client
         .snapshot_migrate(&SnapshotMigrateOptions {
             source_config_path: paths.source_config.clone(),
             sources,
             latest_only: op.latest_only,
             parallel: op.parallel,
-            policies: op.policies.to_kopia(),
         })
         .await
     {
-        srepl_terminal_kopia(&spec.target_ref, Op::SnapshotMigrate, e).await?;
-        unreachable!("srepl_terminal_kopia always errors");
-    }
+        Ok(report) => report,
+        Err(e) => {
+            srepl_terminal_kopia(&spec.target_ref, Op::SnapshotMigrate, e).await?;
+            unreachable!("srepl_terminal_kopia always errors");
+        }
+    };
 
     let dest_after = match dest_client.snapshot_list_all().await {
         Ok(l) => l,
@@ -149,6 +169,7 @@ pub(crate) async fn srepl_migrate_and_verify(
         already_present: expected.intersection(&dest_before_keys).count(),
         failed: missing.len(),
         pruned: 0,
+        stale_copies_removed: 0,
         incomplete_skipped: incomplete_skipped.len(),
     };
     let expected_len = expected.len();
@@ -158,40 +179,42 @@ pub(crate) async fn srepl_migrate_and_verify(
         dest_after,
         missing,
         expected_len,
+        report,
         stats,
     }))
 }
 
-/// Steps 8–9 of the replicate flow: copy-CR reconciliation over the FULL
-/// correspondence set (runs even when the migrate partially failed — a mover
-/// that died between migrate and CR creation heals here on the next run, and
-/// a partial run's arrived copies get their CRs immediately), the post-verify
-/// and copy-CR failure terminals, then pruning per the carried mode over the
-/// three-label candidate set (mirror-source correlates against the source's
-/// FULL key set so narrowing the selection never deletes copies whose
-/// snapshots still exist). Every failure PATCHes the terminal failed body with
-/// the stats gathered so far; callers just `?`.
-#[allow(clippy::too_many_arguments)]
+/// Steps 8–9 of the replicate flow: copy-CR reconciliation, removal of copy CRs
+/// whose snapshot is gone, and pruning per the carried mode, then the run's
+/// verdict. Every failure PATCHes the terminal failed body with the stats
+/// gathered so far; callers just `?`.
+///
+/// All of it runs even when snapshots are missing:
+///
+/// - **CR reconciliation** covers the FULL correspondence set, so a mover that
+///   died between migrate and CR creation heals on the next run, and what did
+///   arrive gets its CRs immediately.
+/// - **Pruning** used to wait for a complete run, so a replication that kept
+///   failing never pruned and copies piled up (#935). It is safe on a partial
+///   set. Retention keeps the newest N of each bucket, so adding the missing
+///   copies could only push more rows out, never bring one back: whatever it
+///   deletes now it would also delete with them present. `mirrorSource` compares
+///   against the source's own listing, which a failed copy does not change (the
+///   FULL key set, so narrowing the selection never deletes copies whose
+///   snapshots still exist).
 pub(crate) async fn srepl_sync_and_prune(
     spec: &MoverWorkSpec,
     op: &SnapshotReplicateOp,
-    source_list: &[kopiur_kopia::SnapshotListEntry],
-    selected: &std::collections::BTreeSet<srepl::IdentityTriple>,
-    dest_after: &[kopiur_kopia::SnapshotListEntry],
-    missing: &[srepl::SnapKey],
-    expected_len: usize,
-    stats: &mut SnapshotReplicationRunStats,
+    run: &mut SreplRunData,
 ) -> Result<()> {
     let kube_client = match kube_client().await {
         Ok(c) => c,
-        Err(err) => {
-            srepl_terminal(&spec.target_ref, err, Some(stats)).await?;
-            unreachable!("srepl_terminal always errors");
-        }
+        Err(err) => return srepl_terminal(&spec.target_ref, err, Some(&run.stats)).await,
     };
     let api: kube::Api<kopiur_api::snapshot::Snapshot> =
         kube::Api::namespaced(kube_client, &spec.target_ref.namespace);
-    let correspondence = srepl::correspondence_set(source_list, selected, dest_after);
+    let correspondence =
+        srepl::correspondence_set(&run.source_list, &run.selected, &run.dest_after);
     let sync = match srepl::reconcile_copy_crs(
         &api,
         &spec.target_ref.name,
@@ -204,12 +227,8 @@ pub(crate) async fn srepl_sync_and_prune(
     {
         Ok(o) => o,
         Err(e) => {
-            let err = MoverError::from(ReplicationError::ReplicationCrList {
-                context: "copy-CR reconciliation",
-                source: Box::new(e),
-            });
-            srepl_terminal(&spec.target_ref, err, Some(stats)).await?;
-            unreachable!("srepl_terminal always errors");
+            let err = cr_list_error("copy-CR reconciliation", e);
+            return srepl_terminal(&spec.target_ref, err, Some(&run.stats)).await;
         }
     };
     info!(
@@ -219,54 +238,80 @@ pub(crate) async fn srepl_sync_and_prune(
         "reconciled replicated copy Snapshot CRs"
     );
 
-    // Post-verify misses are the more fundamental failure; copy-CR failures
-    // surface only when the data itself all arrived.
-    if !missing.is_empty() {
-        let err = MoverError::from(ReplicationError::MigrateIncomplete {
-            missing: missing.len(),
-            expected: expected_len,
-            sample: srepl::missing_sample(missing, kopiur_mover::error::MISSING_SAMPLE_CAP),
-        });
-        srepl_terminal(&spec.target_ref, err, Some(stats)).await?;
-        unreachable!("srepl_terminal always errors");
-    }
-    if sync.failed > 0 {
-        let err = MoverError::from(ReplicationError::CopyCrSyncIncomplete {
-            failed: sync.failed,
-            total: sync.total,
-        });
-        srepl_terminal(&spec.target_ref, err, Some(stats)).await?;
-        unreachable!("srepl_terminal always errors");
-    }
-
-    let source_keys = srepl::all_keys(source_list);
-    match srepl::prune_copy_crs(
+    let prune = srepl::prune_copy_crs(
         &api,
         &spec.target_ref.name,
         &op.destination_repository.uid,
         &op.pruning,
-        &source_keys,
+        &srepl::all_keys(&run.source_list),
+        &srepl::manifest_ids(&run.dest_after),
     )
-    .await
-    {
-        Ok((pruned, 0)) => {
-            stats.pruned = pruned;
-            Ok(())
-        }
-        Ok((pruned, failed)) => {
-            stats.pruned = pruned;
-            let err = MoverError::from(ReplicationError::PruneIncomplete {
-                failed,
-                total: pruned + failed,
-            });
-            srepl_terminal(&spec.target_ref, err, Some(stats)).await
-        }
-        Err(e) => {
-            let err = MoverError::from(ReplicationError::ReplicationCrList {
-                context: "pruning",
-                source: Box::new(e),
-            });
-            srepl_terminal(&spec.target_ref, err, Some(stats)).await
-        }
+    .await;
+    if let Ok(o) = &prune {
+        run.stats.pruned = o.pruned;
+        run.stats.stale_copies_removed = o.stale_removed;
+        info!(
+            pruned = o.pruned,
+            stale_removed = o.stale_removed,
+            failed = o.failed,
+            "pruned replicated copy Snapshot CRs"
+        );
+    }
+
+    match run_failure(run, sync, prune) {
+        Some(err) => srepl_terminal(&spec.target_ref, err, Some(&run.stats)).await,
+        None => Ok(()),
+    }
+}
+
+fn cr_list_error(context: &'static str, e: kube::Error) -> MoverError {
+    ReplicationError::ReplicationCrList {
+        context,
+        source: Box::new(e),
+    }
+    .into()
+}
+
+/// The failure to report for a run that got as far as pruning, most fundamental
+/// first: data that did not arrive, then CRs that could not be written, then
+/// pruning.
+fn run_failure(
+    run: &SreplRunData,
+    sync: srepl::CopySyncOutcome,
+    prune: std::result::Result<srepl::PruneOutcome, kube::Error>,
+) -> Option<MoverError> {
+    if !run.missing.is_empty() {
+        return Some(
+            ReplicationError::MigrateIncomplete {
+                missing: run.missing.len(),
+                expected: run.expected_len,
+                sample: srepl::missing_sample(
+                    &run.missing,
+                    kopiur_mover::error::MISSING_SAMPLE_CAP,
+                ),
+                reported: kopiur_mover::error::migrate_problems(&run.report),
+            }
+            .into(),
+        );
+    }
+    if sync.failed > 0 {
+        return Some(
+            ReplicationError::CopyCrSyncIncomplete {
+                failed: sync.failed,
+                total: sync.total,
+            }
+            .into(),
+        );
+    }
+    match prune {
+        Ok(o) if o.failed == 0 => None,
+        Ok(o) => Some(
+            ReplicationError::PruneIncomplete {
+                failed: o.failed,
+                total: o.pruned + o.stale_removed + o.failed,
+            }
+            .into(),
+        ),
+        Err(e) => Some(cr_list_error("pruning", e)),
     }
 }

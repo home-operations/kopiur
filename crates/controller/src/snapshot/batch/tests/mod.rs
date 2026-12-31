@@ -14,6 +14,7 @@ use kopiur_api::{DeletionPolicy, Snapshot};
 
 use crate::metrics::BatchJobOutcome;
 mod breaker_and_requeue;
+mod claims;
 mod fire_decision;
 mod fire_eligibility;
 mod job_lifecycle;

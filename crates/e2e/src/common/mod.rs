@@ -31,12 +31,14 @@ use kopiur_api::{Repository, Snapshot, SnapshotPolicy};
 
 mod csi_populator;
 mod job_spec;
+mod raw_kopia;
 mod repository;
 mod seeding;
 mod waits;
 
 pub use csi_populator::*;
 pub use job_spec::*;
+pub use raw_kopia::*;
 pub use repository::*;
 pub use seeding::*;
 pub use waits::*;

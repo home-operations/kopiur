@@ -7,6 +7,29 @@
 /// limits) even when a whole first-full-history run failed.
 pub const MISSING_SAMPLE_CAP: usize = 10;
 
+/// Longest kopia line [`migrate_problems`] quotes.
+const PROBLEM_QUOTE_BYTES: usize = 300;
+
+/// One sentence on what a migrate that left snapshots missing reported, without
+/// its final period. It quotes the first problem, so `kubectl describe` already
+/// says why; the mover logs every one at warn (#934). It also says when kopia
+/// reported nothing, so nobody searches the log for an error that is not there.
+pub fn migrate_problems(report: &kopiur_kopia::MigrateReport) -> String {
+    let Some(first) = report.problems.first() else {
+        return "kopia reported no error, so they were probably deleted from one of the \
+                repositories during the run"
+            .to_string();
+    };
+    let quoted = kopiur_api::recorded::truncate_utf8(first, PROBLEM_QUOTE_BYTES);
+    let cut = if quoted.len() < first.len() {
+        "…"
+    } else {
+        ""
+    };
+    let count = report.problem_count;
+    format!("kopia reported {count} problem(s), listed in the pod logs. The first: {quoted}{cut}")
+}
+
 /// A replication run the mover failed outside a kopia invocation. Wrapped
 /// transparently by [`MoverError::Replication`](super::MoverError::Replication),
 /// so the message is exactly the variant's own.
@@ -33,7 +56,7 @@ pub enum ReplicationError {
     /// is the real success gate.
     #[error(
         "snapshot replication is incomplete: {missing} of {expected} snapshot(s) did not \
-         arrive on the destination (kopia's per-source errors are in the mover pod logs). \
+         arrive on the destination. {reported}. \
          Missing (up to {sample_cap} shown): {sample}. Retried automatically; only missing \
          snapshots are copied",
         sample_cap = MISSING_SAMPLE_CAP
@@ -45,6 +68,8 @@ pub enum ReplicationError {
         expected: usize,
         /// A capped, human-readable `identity@startTime` sample list.
         sample: String,
+        /// What kopia said about it ([`migrate_problems`]).
+        reported: String,
     },
 
     /// Some dest-side copy `Snapshot` CRs could not be created/stamped/deduped

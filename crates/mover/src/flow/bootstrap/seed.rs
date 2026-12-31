@@ -175,7 +175,8 @@ async fn run_seed_migrate(
 
     let migrate = seed.migrate.unwrap_or_default();
     let snapshots_copied =
-        seed_migrate_and_verify(&local_client, paths, migrate, &source_list).await?;
+        seed_migrate_and_verify(&source.client, &local_client, paths, migrate, &source_list)
+            .await?;
     info!(
         snapshot_count = source_list.len(),
         snapshots_copied, "seeded this repository from the source repository"

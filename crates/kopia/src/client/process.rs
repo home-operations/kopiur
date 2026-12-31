@@ -10,7 +10,7 @@ use serde::de::DeserializeOwned;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
-use super::output::{drain_stderr_logged, extract_json, non_zero_exit};
+use super::output::{StderrLog, drain_stderr, extract_json, non_zero_exit};
 use super::{KopiaClient, RawOutput};
 use crate::error::{KopiaError, tail_lines};
 
@@ -110,6 +110,16 @@ impl KopiaClient {
         args: &[String],
         env_overlay: &BTreeMap<String, Option<String>>,
     ) -> Result<RawOutput, KopiaError> {
+        self.run_logged(args, env_overlay, StderrLog::Debug).await
+    }
+
+    /// [`Self::run_with_env`] with a choice of how kopia's stderr is logged.
+    pub(super) async fn run_logged(
+        &self,
+        args: &[String],
+        env_overlay: &BTreeMap<String, Option<String>>,
+        stderr_log: StderrLog,
+    ) -> Result<RawOutput, KopiaError> {
         let display_args = args.join(" ");
         let mut cmd = self.base_command(args);
         // Per-invocation overlay wins over both the inherited env and common_env.
@@ -134,7 +144,7 @@ impl KopiaClient {
             let mut buf = String::new();
             stdout_pipe.read_to_string(&mut buf).await.map(|_| buf)
         };
-        let read_err = drain_stderr_logged(stderr_pipe);
+        let read_err = drain_stderr(stderr_pipe, stderr_log);
 
         let wait_with_io = async {
             let (out, err, status) = tokio::join!(read_out, read_err, child.wait());

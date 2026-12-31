@@ -187,19 +187,19 @@ pub struct IdentityMatcherSpec {
     pub source_path: Option<String>,
 }
 
-/// How `kopia snapshot migrate` treats kopia-side policies on the destination —
-/// the wire mirror of [`kopiur_kopia::MigratePolicies`]. Defaults to `None`:
-/// kopia's own `--policies` default is TRUE, so the mover must always render
-/// the mode explicitly (see [`Self::to_kopia`]).
+/// Which kopia policies are copied from the source to the destination before a
+/// `kopia snapshot migrate`. The mover copies them itself and always migrates
+/// with `--no-policies`, so that the retention pin lands after them (see
+/// [`crate::replicate::prepare_destination_policies`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PolicyCopyModeSpec {
-    /// `--no-policies`: copy no kopia policies (the default).
+    /// Copy no kopia policies (the default).
     #[default]
     None,
-    /// `--policies`: copy policies, keeping existing destination ones.
+    /// Copy policies, keeping existing destination ones.
     Copy,
-    /// `--policies --overwrite-policies`: copy, overwriting existing ones.
+    /// Copy policies, overwriting existing ones.
     CopyOverwrite,
 }
 
@@ -207,16 +207,6 @@ impl PolicyCopyModeSpec {
     /// Whether this is the default mode (elided from the wire).
     pub fn is_default(&self) -> bool {
         *self == PolicyCopyModeSpec::None
-    }
-
-    /// Convert to the kopia client's [`MigratePolicies`](kopiur_kopia::MigratePolicies).
-    /// Exhaustive — a new mode cannot compile until mapped.
-    pub fn to_kopia(&self) -> kopiur_kopia::MigratePolicies {
-        match self {
-            PolicyCopyModeSpec::None => kopiur_kopia::MigratePolicies::None,
-            PolicyCopyModeSpec::Copy => kopiur_kopia::MigratePolicies::Copy,
-            PolicyCopyModeSpec::CopyOverwrite => kopiur_kopia::MigratePolicies::CopyOverwrite,
-        }
     }
 }
 

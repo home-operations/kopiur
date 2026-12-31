@@ -34,6 +34,7 @@ mod connect;
 mod maintenance;
 mod output;
 mod policy;
+mod policy_inventory;
 mod process;
 mod replicate;
 mod repository;
@@ -48,7 +49,7 @@ pub use maintenance::MaintenanceMode;
 pub use policy::{
     PolicyArgs, PolicyInt, policy_replace_argv, policy_set_argv, split_policy_scopes,
 };
-pub use replicate::{MigratePolicies, MigrateSources, SnapshotMigrateOptions, SyncToOptions};
+pub use replicate::{MigrateReport, MigrateSources, SnapshotMigrateOptions, SyncToOptions};
 pub use repository::{CreateOptions, SetParametersArgs, ThrottleArgs};
 pub use restore::{RestoreOptions, SnapshotPathKind, restore_path_target};
 pub use server::{ServerAuthMode, ServerStartSpec};

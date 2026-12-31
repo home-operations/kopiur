@@ -312,7 +312,12 @@ fn seed_failures_are_retryable_and_carry_no_partial_outcome() {
             SEED_SOURCE_EMPTY_CLASS,
         ),
         (
-            BootstrapResult::seed_incomplete(2, 5, "a@b:/c@2026-01-01T00:00:00Z"),
+            BootstrapResult::seed_incomplete(
+                2,
+                5,
+                "a@b:/c@2026-01-01T00:00:00Z",
+                "kopia reported x",
+            ),
             SEED_INCOMPLETE_CLASS,
         ),
         (BootstrapResult::seed_left_empty(), SEED_LEFT_EMPTY_CLASS),
@@ -423,14 +428,20 @@ fn every_seed_failure_message_says_what_why_and_how_to_fix_it() {
         "{empty}"
     );
 
-    let incomplete = BootstrapResult::seed_incomplete(2, 5, "mydb@prod:/pvc@t")
-        .failure
-        .unwrap()
-        .message;
+    let incomplete = BootstrapResult::seed_incomplete(
+        2,
+        5,
+        "mydb@prod:/pvc@t",
+        "kopia reported 1 problem(s), listed in the pod logs. The first: BLOB not found",
+    )
+    .failure
+    .unwrap()
+    .message;
     // what: the counts and a sample of what did not arrive
     assert!(incomplete.contains("2 of 5"), "{incomplete}");
     assert!(incomplete.contains("mydb@prod:/pvc@t"), "{incomplete}");
-    // where the per-source errors are
+    // why, in kopia's own words, and where the rest is
+    assert!(incomplete.contains("BLOB not found"), "{incomplete}");
     assert!(incomplete.contains("pod logs"), "{incomplete}");
     // fix: retrying is safe and copies only the remainder
     assert!(

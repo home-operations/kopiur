@@ -155,7 +155,9 @@ pub struct MigrateOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parallel: Option<u32>,
     /// Whether kopia **policies** attached to the copied sources are also copied
-    /// to the destination. Defaults to [`PolicyCopyMode::None`].
+    /// to the destination. Defaults to [`PolicyCopyMode::None`]. Whatever the
+    /// mode, kopia's own retention is turned off for the copied identities, so
+    /// only `spec.pruning` deletes copies.
     #[serde(default)]
     pub policies: PolicyCopyMode,
     /// Bandwidth/ops caps for THIS replication's runs, per side. `snapshot
@@ -168,14 +170,13 @@ pub struct MigrateOptions {
     pub throttle: Option<MigrateThrottle>,
 }
 
-/// How `kopia snapshot migrate` treats the source's kopia policies.
+/// Which of the source's kopia policies are copied to the destination.
 ///
-/// kopia's own default is to copy policies, but Kopiur defaults to `none`: in a
-/// Kopiur-managed destination, retention is driven by `Snapshot` CRs (GFS over
-/// CRs, ADR §4.4) and kopia-side policies are deliberately inert — importing the
-/// source's policies could re-introduce kopia-side retention that deletes
-/// destination manifests behind the operator's back. `none` maps to an explicit
-/// `--no-policies`.
+/// kopia's own `snapshot migrate` copies policies by default, but Kopiur
+/// defaults to `none`: in a Kopiur-managed destination, retention is driven by
+/// `Snapshot` CRs (GFS over CRs). Kopiur copies the policies itself before the
+/// migrate and then pins kopia's six `keep-*` values for every copied identity,
+/// so a copied retention policy never deletes a copy.
 ///
 /// ```
 /// use kopiur_api::snapshot_replication::PolicyCopyMode;
@@ -187,15 +188,14 @@ pub struct MigrateOptions {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum PolicyCopyMode {
-    /// Do not copy kopia policies (`--no-policies`) — the default, so a
-    /// Kopiur-managed destination's retention stays CR-driven.
+    /// Do not copy kopia policies (the default).
     #[default]
     None,
     /// Copy policies for the migrated sources, keeping any policy that already
-    /// exists at the destination (kopia's migrate default).
+    /// exists at the destination, including the retention pins Kopiur wrote.
     Copy,
-    /// Copy policies and overwrite same-named policies already at the
-    /// destination (`--overwrite-policies`).
+    /// Copy policies and overwrite the ones already at the destination for the
+    /// same target. The retention pins are written again afterwards.
     CopyOverwrite,
 }
 
@@ -367,6 +367,12 @@ pub struct SnapshotReplicationRunStats {
     /// Copies pruned this run per `spec.pruning`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pruned: Option<u32>,
+    /// Copy `Snapshot` objects removed because their kopia snapshot no longer
+    /// exists in the destination. Non-zero means something other than Kopiur
+    /// deleted copies, for example another kopia client applying its own
+    /// retention there. They are copied again while the source still has them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale_copies_removed: Option<u32>,
     /// Incomplete source manifests of selected identities — checkpoints an
     /// interrupted `kopia snapshot create` left behind — that this run did not
     /// replicate. kopia can never migrate a checkpoint as a complete snapshot,

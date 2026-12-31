@@ -9,7 +9,7 @@ use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::task::JoinHandle;
 
-use super::output::{decode_create_outcome, drain_stderr_logged, non_zero_exit};
+use super::output::{decode_create_outcome, drain_stderr_logged};
 use super::process::kill_and_reap;
 use super::snapshot::snapshot_create_args;
 use super::{KopiaClient, RawOutput, SnapshotCreateOptions};
@@ -289,7 +289,7 @@ impl KopiaClient {
     ///
     /// stdout/stderr are captured as usual. `feed`'s own error is returned verbatim,
     /// after the child has been killed and reaped.
-    async fn run_with_stdin<F>(
+    pub(super) async fn run_with_stdin<F>(
         &self,
         args: &[String],
         finalize_timeout: Option<Duration>,
@@ -435,9 +435,7 @@ impl KopiaClient {
         let out = self
             .run_with_stdin(&args, snapshot.finalize_timeout, feed)
             .await?;
-        if out.code != Some(0) {
-            return Err(non_zero_exit(args.join(" "), out.code, &out.stderr));
-        }
+        let out = self.settle_create(&args, out).await?;
         // A stdin snapshot has no previous tree to compare against, so kopia's
         // `ignoreIdenticalSnapshots` shortcut cannot really apply — but decode it
         // the same way rather than mis-reporting it as an empty-output failure.

@@ -74,6 +74,16 @@ pub enum KopiaOp {
     SourceSnapshotList,
     /// `snapshot list --all` on the replication DESTINATION.
     DestSnapshotList,
+    /// `policy export` on the SOURCE of a replication or migrate-mode seed that
+    /// copies kopia policies.
+    SourcePolicyExport,
+    /// `policy list` on the repository a migrate writes into, deciding where the
+    /// retention pin is missing.
+    DestPolicyList,
+    /// `policy import` of the copied source policies.
+    DestPolicyImport,
+    /// `policy set` pinning the six `keep-*` values before a migrate (#935).
+    DestRetentionPin,
     /// `repository connect --readonly --persist-credentials` to a `spec.seed`
     /// SOURCE (under the dedicated `seed-source` config), issue #380.
     SeedSourceConnect,
@@ -136,6 +146,10 @@ impl KopiaOp {
             KopiaOp::SnapshotMigrate => "snapshot migrate",
             KopiaOp::SourceSnapshotList => "source snapshot list",
             KopiaOp::DestSnapshotList => "destination snapshot list",
+            KopiaOp::SourcePolicyExport => "source policy export",
+            KopiaOp::DestPolicyList => "destination policy list",
+            KopiaOp::DestPolicyImport => "destination policy import",
+            KopiaOp::DestRetentionPin => "destination retention pin",
             KopiaOp::SeedSourceConnect => "seed source connect",
             KopiaOp::SeedLocalConnect => "seed local repository connect",
             KopiaOp::SeedSourcePasswordProbe => "seed source password probe",

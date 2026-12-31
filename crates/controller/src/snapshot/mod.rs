@@ -129,6 +129,7 @@ pub(crate) const PRODUCTION_SOURCES: &[(&str, &str)] = &[
     ),
     ("snapshot/launch_job.rs", include_str!("launch_job.rs")),
     ("snapshot/batch.rs", include_str!("batch.rs")),
+    ("snapshot/batch/claims.rs", include_str!("batch/claims.rs")),
     (
         "snapshot/batch/classify.rs",
         include_str!("batch/classify.rs"),

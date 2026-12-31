@@ -4,7 +4,7 @@
 
 use super::*;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use kopiur_api::common::{DeletionPolicy, RepositoryKind, Retention};
@@ -21,6 +21,8 @@ mod copy_snapshot;
 mod expected_and_missing;
 mod identity_selection;
 mod prune_and_correspondence;
+mod retention_pin;
+mod stale_copies;
 
 fn entry(
     id: &str,
