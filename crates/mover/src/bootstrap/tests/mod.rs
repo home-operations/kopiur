@@ -18,16 +18,7 @@ mod seed_decision;
 
 /// Every `KopiaErrorClass`, so the matrices below cannot silently skip one
 /// a future variant adds.
-const ALL_CLASSES: [KopiaErrorClass; 8] = [
-    KopiaErrorClass::RepositoryUnavailable,
-    KopiaErrorClass::AuthFailure,
-    KopiaErrorClass::AccessDenied,
-    KopiaErrorClass::PermissionDenied,
-    KopiaErrorClass::NotFound,
-    KopiaErrorClass::Locked,
-    KopiaErrorClass::SourceError,
-    KopiaErrorClass::Unknown,
-];
+const ALL_CLASSES: [KopiaErrorClass; 11] = KopiaErrorClass::ALL;
 
 /// A blob seed fixture whose `resume` flag the caller chooses.
 fn sample_seed(resume: bool) -> crate::workspec::SeedOpSpec {

@@ -31,8 +31,7 @@ async fn identity_scope_keep_max_pin_survives_twelve_creates() {
 
     std::fs::write(source_dir.path().join("a.txt"), b"x").unwrap();
 
-    let client = isolated_client(config_dir.path());
-    client
+    let client = isolated_client(config_dir.path())
         .repository_create(
             &ConnectSpec::Filesystem {
                 path: repo_dir.path().to_path_buf(),
@@ -111,8 +110,7 @@ async fn policy_replace_removes_rules_dropped_from_the_spec() {
     }
     let source = source_dir.path().to_str().unwrap();
 
-    let client = isolated_client(config_dir.path());
-    client
+    let client = isolated_client(config_dir.path())
         .repository_create(
             &ConnectSpec::Filesystem {
                 path: repo_dir.path().to_path_buf(),

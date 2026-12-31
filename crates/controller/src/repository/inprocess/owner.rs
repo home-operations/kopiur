@@ -4,7 +4,7 @@
 //! the controller pod's ephemeral identity as kopia's maintenance owner and its
 //! managed Maintenance (`takeoverPolicy: Never`) yielded forever).
 
-use kopiur_kopia::KopiaClient;
+use kopiur_kopia::DirectClient;
 use kopiur_mover::workspec::RestampPolicy;
 
 use crate::context::Context;
@@ -55,7 +55,7 @@ pub(crate) async fn stamp_maintenance_owner<R: RepoObject>(
     repo: &R,
     name: &str,
     job_ns: &str,
-    client: &KopiaClient,
+    client: &DirectClient,
     created: bool,
 ) {
     let (desired, policy, aliases) = owner_stamp_plan(ctx, repo, name, job_ns);

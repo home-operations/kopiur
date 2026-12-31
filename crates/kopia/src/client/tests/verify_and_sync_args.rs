@@ -237,12 +237,13 @@ async fn sync_to_env_overlay_sets_destination_and_unsets_source_only_vars() {
         .env("AWS_SESSION_TOKEN", "source-token")
         .env("KOPIUR_SYNCENV_OUT", out.to_str().unwrap())
         .build();
+    let session = DirectClient::assume_connected(&client);
     let dest = ConnectSpec::Filesystem {
         path: "/mirror".into(),
     };
 
     // No overlay → the source credentials pass through unchanged.
-    client
+    session
         .repository_sync_to(&dest, &SyncToOptions::default())
         .await
         .unwrap();
@@ -260,7 +261,7 @@ async fn sync_to_env_overlay_sets_destination_and_unsets_source_only_vars() {
         ),
         ("AWS_SESSION_TOKEN".to_string(), None),
     ]);
-    client
+    session
         .repository_sync_to_with_env(&dest, &SyncToOptions::default(), &overlay)
         .await
         .unwrap();

@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use kopiur_api::common::ResolvedIdentity;
-use kopiur_kopia::{KopiaClient, SnapshotSource, filter_as_of, pick_offset};
+use kopiur_kopia::{DirectReadClient, SnapshotSource, filter_as_of, pick_offset};
 use tracing::info;
 
 use kopiur_mover::error::{KopiaOp, MoverError, RestoreError, Result};
@@ -27,7 +27,7 @@ use crate::flow::restore::restore_snapshot;
 /// Restore's creation) passes, then apply `onMissingSnapshot` — `Continue` leaves
 /// the target empty (deploy-or-restore), `Fail` errors.
 pub(crate) async fn resolve_and_restore(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     op: &RestoreOp,
     sel: &RestoreSelector,
     reporter: &StatusReporter,
@@ -58,7 +58,7 @@ pub(crate) async fn resolve_and_restore(
 /// resolved here can only be the mover's own pre-restore pin). `None` when
 /// nothing was pinned yet.
 async fn restore_prior_pin(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     op: &RestoreOp,
     sel: &RestoreSelector,
     filter: &SnapshotSource,
@@ -99,7 +99,7 @@ fn wait_deadline(sel: &RestoreSelector) -> Option<chrono::DateTime<chrono::Utc>>
 
 /// A snapshot matched: pin the choice, then restore it.
 async fn pin_and_restore(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     op: &RestoreOp,
     sel: &RestoreSelector,
     filter: &SnapshotSource,
@@ -241,7 +241,7 @@ pub(crate) fn pick_selected(
 
 /// List `filter`'s snapshots and [`pick_selected`] one.
 pub(crate) async fn list_selected(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     filter: &SnapshotSource,
     cutoff: Option<chrono::DateTime<chrono::Utc>>,
     offset: i64,

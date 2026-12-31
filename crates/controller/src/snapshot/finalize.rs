@@ -100,7 +100,7 @@ pub(super) async fn resolve_succeeded_snapshot(
     let client = ctx
         .kopia
         .build([(kopiur_api::creds::KOPIA_PASSWORD_ENV.to_string(), password)]);
-    client
+    let session = client
         .repository_connect(&connect, kopiur_kopia::CacheTuning::default())
         .await?;
     // Match the snapshot by identity, newest first: source path is
@@ -109,7 +109,7 @@ pub(super) async fn resolve_succeeded_snapshot(
     // repository, across clusters) — the recorded username/hostname
     // must match too, or this could resolve to a DIFFERENT source's
     // snapshot.
-    let mut list = client.snapshot_list(None).await?;
+    let mut list = session.snapshot_list(None).await?;
     list.sort_by_key(|e| std::cmp::Reverse(e.end_time));
     let matched = list
         .into_iter()

@@ -65,9 +65,9 @@ pub fn matcher_matches(m: &IdentityMatcherSpec, t: &IdentityTriple) -> bool {
 /// The complete snapshots of a listing. Every key-set kernel below reads
 /// through this, so an incomplete checkpoint is never a replicable identity,
 /// an expected key, or a copy correspondence — even if a caller hands in a raw
-/// [`KopiaClient::snapshot_list_all_with_incomplete`] listing.
+/// [`DirectReadClient::snapshot_list_all_with_incomplete`] listing.
 ///
-/// [`KopiaClient::snapshot_list_all_with_incomplete`]: kopiur_kopia::KopiaClient::snapshot_list_all_with_incomplete
+/// [`DirectReadClient::snapshot_list_all_with_incomplete`]: kopiur_kopia::DirectReadClient::snapshot_list_all_with_incomplete
 pub(super) fn complete(entries: &[SnapshotListEntry]) -> impl Iterator<Item = &SnapshotListEntry> {
     entries.iter().filter(|e| e.incomplete_reason().is_none())
 }

@@ -2,11 +2,17 @@
 
 use std::time::Duration;
 
-use kopiur_kopia::{ConnectOptions, ConnectSpec, KopiaClient};
+use kopiur_kopia::{ConnectSpec, KopiaClient};
 use tracing::{error, info};
 
 use kopiur_mover::error::{KopiaOp, MoverError, Result};
-use kopiur_mover::workspec::{BrowseSessionOp, MoverWorkSpec};
+use kopiur_mover::workspec::{BrowseSessionOp, MoverWorkSpec, RepositoryAccess};
+
+// The volume is mounted by this constant; the connect below has to match it.
+const _: () = assert!(matches!(
+    BrowseSessionOp::REPOSITORY_ACCESS,
+    RepositoryAccess::ReadOnly
+));
 
 /// Drive a `BrowseSession` run (M7a): connect to the repository **read-only**
 /// (`repository connect --readonly` — the read-only bit persists in the client
@@ -56,12 +62,10 @@ async fn browse_connect_read_only(
     spec: &MoverWorkSpec,
     connect: &ConnectSpec,
 ) -> Result<()> {
-    let options = ConnectOptions {
-        readonly: BrowseSessionOp::REPOSITORY_ACCESS.connects_read_only(),
-        persist_credentials: false,
-    };
+    // The session is dropped: the reads are exec'd into this pod by the CLI, which
+    // finds the connection in the kopia config file.
     if let Err(e) = client
-        .repository_connect_with(connect, spec.cache, options)
+        .repository_connect_readonly(connect, spec.cache)
         .await
     {
         // Mirrors the maintenance connect-failure logging (class + message) so

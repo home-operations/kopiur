@@ -2,7 +2,7 @@
 //! owner self-heal, the mutable-parameter reconcile, the snapshot listing and
 //! the catalog prepared from it, and the index-blob count.
 
-use kopiur_kopia::KopiaClient;
+use kopiur_kopia::{DirectClient, DirectReadClient};
 use tracing::{error, info, warn};
 
 use kopiur_mover::bootstrap::BootstrapResult;
@@ -10,6 +10,7 @@ use kopiur_mover::workspec::{BootstrapRepositoryOp, maintenance_restamp_target};
 
 use crate::flow::bootstrap::result::{digest_salt, log_catalog_preparation};
 use crate::flow::bootstrap::seed::SeedStep;
+use crate::flow::connect::OpenRepository;
 
 /// Self-heal a stale maintenance owner on connect-to-EXISTING. The stable,
 /// lease-derived owner is only stamped on CREATE (`stamp_owner_on_new_repository` in
@@ -25,7 +26,7 @@ use crate::flow::bootstrap::seed::SeedStep;
 ///
 /// Only called when this run did NOT `repository create`.
 pub(crate) async fn restamp_existing_owner(
-    client: &KopiaClient,
+    repository: &OpenRepository,
     op: &BootstrapRepositoryOp,
     created: bool,
     seeded: bool,
@@ -33,7 +34,7 @@ pub(crate) async fn restamp_existing_owner(
     let Some(desired) = op.maintenance_owner.as_deref() else {
         return;
     };
-    match client.maintenance_info().await {
+    match repository.reader().maintenance_info().await {
         Ok(info) => {
             if let Some(owner) = maintenance_restamp_target(
                 created,
@@ -43,7 +44,7 @@ pub(crate) async fn restamp_existing_owner(
                 &op.maintenance_owner_aliases,
                 &info.owner,
             ) {
-                restamp_owner(client, owner, &info.owner).await;
+                restamp_owner(repository, owner, &info.owner).await;
             }
         }
         Err(e) => warn!(
@@ -54,8 +55,16 @@ pub(crate) async fn restamp_existing_owner(
 }
 
 /// `maintenance set --owner` the stable owner over a stale one, best-effort.
-async fn restamp_owner(client: &KopiaClient, owner: &str, stale: &str) {
-    match client.maintenance_set_owner(owner).await {
+async fn restamp_owner(repository: &OpenRepository, owner: &str, stale: &str) {
+    let session = match repository {
+        OpenRepository::ReadWrite(session) => session,
+        // The controller sends no owner for a `mode: ReadOnly` repository.
+        OpenRepository::ReadOnly(_) => {
+            warn!(%owner, "not re-stamping the maintenance owner: the repository is connected read-only");
+            return;
+        }
+    };
+    match session.maintenance_set_owner(owner).await {
         Ok(()) => info!(
             %owner,
             stale = %stale,
@@ -73,7 +82,7 @@ async fn restamp_owner(client: &KopiaClient, owner: &str, stale: &str) {
 /// returning the status to mirror (re-read after a successful apply) and the
 /// apply failure to surface, if any.
 pub(crate) async fn reconcile_parameters(
-    client: &KopiaClient,
+    repository: &OpenRepository,
     op: &BootstrapRepositoryOp,
     mut status: kopiur_kopia::RepositoryStatus,
 ) -> (kopiur_kopia::RepositoryStatus, Option<String>) {
@@ -93,20 +102,24 @@ pub(crate) async fn reconcile_parameters(
     // Only on drift. `set-parameters` rewrites the format blob and invalidates every other
     // kopia client's cached copy of it ("you must disconnect and re-connect all other Kopia
     // clients"), so an unconditional apply would churn the whole fleet on every bootstrap.
-    if op.read_only {
-        // Defense in depth: admission rejects `mode: ReadOnly` + `spec.parameters`, and the
-        // controller does not send them — but `set-parameters` HARD-ERRORS on a read-only
-        // connection (`storage is read-only`), so never risk it.
-        if !op.epoch_parameters.is_empty() || op.blob_retention.is_some() {
-            warn!("skipping repository set-parameters: this repository is connected read-only");
+    let session = match repository {
+        OpenRepository::ReadWrite(session) => session,
+        // Admission rejects `mode: ReadOnly` + `spec.parameters`, and the controller does
+        // not send them, so this says something only if both failed.
+        OpenRepository::ReadOnly(_) => {
+            if !op.epoch_parameters.is_empty() || op.blob_retention.is_some() {
+                warn!("skipping repository set-parameters: this repository is connected read-only");
+            }
+            return (status, epoch_error);
         }
-    } else if let Some(args) = kopiur_mover::workspec::parameters_drift(
+    };
+    if let Some(args) = kopiur_mover::workspec::parameters_drift(
         &op.epoch_parameters,
         status.content_format.epoch_parameters.as_ref(),
         op.blob_retention.as_ref(),
         status.blob_retention.as_ref(),
     ) {
-        (status, epoch_error) = apply_parameters(client, &args, status).await;
+        (status, epoch_error) = apply_parameters(session, &args, status).await;
     }
     (status, epoch_error)
 }
@@ -114,7 +127,7 @@ pub(crate) async fn reconcile_parameters(
 /// Apply drifted `spec.parameters` with one `kopia repository set-parameters`,
 /// returning the status to mirror and the apply failure to surface, if any.
 async fn apply_parameters(
-    client: &KopiaClient,
+    client: &DirectClient,
     args: &kopiur_kopia::client::SetParametersArgs,
     status: kopiur_kopia::RepositoryStatus,
 ) -> (kopiur_kopia::RepositoryStatus, Option<String>) {
@@ -159,7 +172,7 @@ async fn apply_parameters(
 /// Re-read `repository status` after a successful `set-parameters`; keeps the
 /// pre-apply `status` (and warns) when the re-read fails.
 async fn reread_status(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     status: kopiur_kopia::RepositoryStatus,
 ) -> kopiur_kopia::RepositoryStatus {
     match client.repository_status().await {
@@ -177,7 +190,7 @@ async fn reread_status(
 
 /// The bootstrap's snapshot listing, or `None` for a `probe_only` run.
 pub(crate) async fn bootstrap_listing(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     op: &BootstrapRepositoryOp,
 ) -> SeedStep<Option<Vec<kopiur_kopia::SnapshotListEntry>>> {
     // List to report an authoritative snapshot count (unaffected by either
@@ -194,7 +207,7 @@ pub(crate) async fn bootstrap_listing(
     // repository-stranding decision on its length, and the catalog's membership
     // digest makes row-EXPIRING decisions on its contents. Plain `snapshot
     // list` happens to be unscoped on kopia 0.23.1, but only `--all` promises
-    // it (see `KopiaClient::snapshot_list_all`). Complete snapshots only.
+    // it (see `DirectReadClient::snapshot_list_all`). Complete snapshots only.
     let listing = if op.probe_only && op.seed.is_none() {
         None
     } else {
@@ -266,7 +279,7 @@ pub(crate) fn prepare_catalog(
 }
 
 /// The repository's content-index blob count, best-effort.
-pub(crate) async fn read_index_blob_count(client: &KopiaClient) -> Option<i64> {
+pub(crate) async fn read_index_blob_count(client: &DirectReadClient) -> Option<i64> {
     // Index-blob health (best-effort, off the hot path): count the content-index
     // blobs so the controller can warn before maintenance falls far enough behind
     // to degrade backups. A read failure must never fail bootstrap — leave it

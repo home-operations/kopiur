@@ -2,7 +2,7 @@
 //! manifest id for `status.snapshot`.
 
 use kopiur_api::snapshot::SnapshotInfo;
-use kopiur_kopia::KopiaClient;
+use kopiur_kopia::{DirectClient, DirectReadClient};
 use tracing::warn;
 
 use kopiur_mover::error::{KopiaOp, Result};
@@ -14,7 +14,7 @@ use crate::flow::kopia;
 
 /// The [`Operation::SnapshotPin`] arm of `run_operation`.
 pub(crate) async fn run_pin(
-    client: &KopiaClient,
+    client: &DirectClient,
     spec: &MoverWorkSpec,
     op: &SnapshotPinOp,
 ) -> Result<StatusUpdate> {
@@ -63,7 +63,7 @@ pub(crate) async fn run_pin(
 /// CRs), look it up from the still-present pre-pin manifest id, since the id is
 /// deleted once the pin rewrites the manifest.
 async fn pin_start_anchor(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     op: &SnapshotPinOp,
 ) -> Option<chrono::DateTime<chrono::Utc>> {
     if let Some(t) = op.anchor.start_instant() {
@@ -85,7 +85,7 @@ async fn pin_start_anchor(
 /// `kopiur_mover::resolve::match_current_manifest`). `None` when unresolvable
 /// or ambiguous.
 async fn resolve_pinned_info(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     op: &SnapshotPinOp,
     fallback_source_path: &str,
     start: Option<chrono::DateTime<chrono::Utc>>,

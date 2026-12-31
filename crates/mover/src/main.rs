@@ -181,10 +181,7 @@ async fn dispatch(
         | Operation::PartialRestore(_)
         | Operation::SnapshotDelete(_)
         | Operation::SnapshotDeleteBatch(_)
-        | Operation::SnapshotPin(_) => {
-            let access = spec.operation.repository_access();
-            run_generic_flow(client, spec, connect, access).await
-        }
+        | Operation::SnapshotPin(_) => run_generic_flow(client, spec, connect).await,
     }
 }
 

@@ -15,6 +15,9 @@ fn an_unopenable_repository_is_never_created_and_never_seeded_over() {
         KopiaErrorClass::Locked,
         KopiaErrorClass::AccessDenied,
         KopiaErrorClass::PermissionDenied,
+        KopiaErrorClass::ServerAccessDenied,
+        KopiaErrorClass::ServerCertificateUntrusted,
+        KopiaErrorClass::UnsupportedOnServer,
     ] {
         for seed in [false, true] {
             for create in [false, true] {
@@ -178,6 +181,9 @@ fn resume_never_reaches_create_and_never_survives_the_denylist() {
         KopiaErrorClass::Locked,
         KopiaErrorClass::AccessDenied,
         KopiaErrorClass::PermissionDenied,
+        KopiaErrorClass::ServerAccessDenied,
+        KopiaErrorClass::ServerCertificateUntrusted,
+        KopiaErrorClass::UnsupportedOnServer,
     ] {
         assert_eq!(
             bootstrap_init_action(true, true, CreateGrant::Enabled, Some(class), true),

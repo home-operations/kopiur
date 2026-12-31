@@ -20,7 +20,7 @@ async fn empty_throttle_never_invokes_kopia() {
         "#!/bin/sh\ntouch \"{}\"\nexit 0\n",
         marker.display()
     ));
-    apply_repository_throttle(&s.client(), &ThrottleSpec::default())
+    apply_repository_throttle(&s.session(), &ThrottleSpec::default())
         .await
         .expect("an empty throttle is a no-op");
     assert!(
@@ -40,7 +40,7 @@ async fn every_limit_reaches_kopia_argv() {
         "#!/bin/sh\necho \"$*\" > \"{}\"\nexit 0\n",
         argv.display()
     ));
-    apply_repository_throttle(&s.client(), &full_throttle())
+    apply_repository_throttle(&s.session(), &full_throttle())
         .await
         .expect("throttle set succeeds");
     let recorded = std::fs::read_to_string(&argv).expect("the shim recorded its argv");
@@ -65,7 +65,7 @@ async fn every_limit_reaches_kopia_argv() {
 #[tokio::test]
 async fn a_refused_throttle_is_terminal_and_labeled() {
     let s = shim("#!/bin/sh\necho 'nope' >&2\nexit 1\n");
-    let err = apply_repository_throttle(&s.client(), &full_throttle())
+    let err = apply_repository_throttle(&s.session(), &full_throttle())
         .await
         .expect_err("a failing throttle set must surface");
     assert!(
@@ -80,7 +80,7 @@ async fn a_refused_throttle_is_terminal_and_labeled() {
     );
 }
 
-/// The kopia argv of `connect_and_throttle(.., access)`, recorded by a shim.
+/// The kopia argv of `open_and_throttle(.., access)`, recorded by a shim.
 async fn connect_argv(access: RepositoryAccess) -> String {
     let argv_dir = tempfile::tempdir().unwrap();
     let argv = argv_dir.path().join("argv");
@@ -91,7 +91,7 @@ async fn connect_argv(access: RepositoryAccess) -> String {
     let connect = ConnectSpec::Filesystem {
         path: "/repo".into(),
     };
-    if connect_and_throttle(
+    if open_and_throttle(
         &s.client(),
         &connect,
         kopiur_kopia::CacheTuning::default(),
@@ -225,6 +225,31 @@ const BINARY_SOURCES: &[(&str, &str)] = &[
     ("main.rs", include_str!("../main.rs")),
 ];
 
+/// How many source lines of the mover binary contain `call`, comments aside.
+fn calls_in_the_binary(call: &str) -> usize {
+    BINARY_SOURCES
+        .iter()
+        .flat_map(|(_, src)| src.lines())
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .filter(|l| l.contains(call))
+        .count()
+}
+
+/// `repository_create` hands out a connected session too, and that one is NOT
+/// throttled. Both callers drop it and open their own through the funnel; a third has
+/// to do the same before it is counted here.
+#[test]
+fn a_created_repository_is_reconnected_through_the_funnel() {
+    let created = calls_in_the_binary(&[".repository", "_create("].concat());
+    assert_eq!(
+        created, 2,
+        "`repository_create` calls in the mover binary changed. Sanctioned: \
+         bootstrap_create_arm and seed_create_local_if_absent, which both drop the \
+         session it returns and connect again through `connect_and_throttle` or \
+         `open_and_throttle`, because the created one carries no throttle"
+    );
+}
+
 /// Every DIRECT `repository_connect*` call the mover binary is allowed to
 /// contain. One is the funnel itself; the rest are the connects
 /// that legitimately do not carry a `MoverWorkSpec.throttle` — keep in
@@ -232,7 +257,11 @@ const BINARY_SOURCES: &[(&str, &str)] = &[
 const SANCTIONED_DIRECT_CONNECTS: &[(&str, &str)] = &[
     (
         "connect_and_throttle",
-        "the funnel, bootstrap included (1 call; mode from RepositoryAccess)",
+        "the read-write half of the funnel (1 call)",
+    ),
+    (
+        "connect_read_only_and_throttle",
+        "the read-only half of the funnel (1 call)",
     ),
     (
         "connect_before_serve",
@@ -260,7 +289,7 @@ const SANCTIONED_DIRECT_CONNECTS: &[(&str, &str)] = &[
 ];
 
 /// Total direct calls the sanctioned list above accounts for.
-const SANCTIONED_DIRECT_CONNECT_CALLS: usize = 7;
+const SANCTIONED_DIRECT_CONNECT_CALLS: usize = 8;
 
 /// **The #374 ratchet.** A mover flow must obtain its connection from
 /// [`connect_and_throttle`], so that "connects
@@ -275,18 +304,9 @@ const SANCTIONED_DIRECT_CONNECT_CALLS: usize = 7;
 fn connect_funnel_is_the_only_way_flows_connect() {
     // Assembled at runtime, never written whole: a literal here would
     // match THIS test's own source lines and inflate the count.
-    let base = ".repository_connect";
-    let patterns = [
-        format!("{base}("),
-        format!("{base}_readonly("),
-        format!("{base}_with("),
-    ];
-    let direct = BINARY_SOURCES
-        .iter()
-        .flat_map(|(_, src)| src.lines())
-        .filter(|l| !l.trim_start().starts_with("//"))
-        .filter(|l| patterns.iter().any(|p| l.contains(p.as_str())))
-        .count();
+    // The bare prefix also covers `_readonly`, `_readonly_with`, `_server` and any
+    // connect method added later.
+    let direct = calls_in_the_binary(&[".repository", "_connect"].concat());
     assert_eq!(
         direct, SANCTIONED_DIRECT_CONNECT_CALLS,
         "direct `repository_connect*` calls in the mover binary changed ({direct} found, \

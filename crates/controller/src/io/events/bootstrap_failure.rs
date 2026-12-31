@@ -271,6 +271,10 @@ impl BootstrapFailure {
                         | KopiaErrorClass::NotFound
                         | KopiaErrorClass::Locked
                         | KopiaErrorClass::SourceError
+                        // All three need a change to the login, the server or the spec.
+                        | KopiaErrorClass::ServerAccessDenied
+                        | KopiaErrorClass::ServerCertificateUntrusted
+                        | KopiaErrorClass::UnsupportedOnServer
                         | KopiaErrorClass::Unknown => false,
                     }
             }

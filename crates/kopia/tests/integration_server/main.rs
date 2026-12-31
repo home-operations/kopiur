@@ -5,9 +5,9 @@
 //! ```
 //!
 //! Every test spawns its own `kopia server start` on a loopback port, over its own
-//! throwaway filesystem repository, and drives it with raw kopia argv. Nothing here goes
-//! through `KopiaClient`: these are the facts a typed server client is built on, so they
-//! must not depend on one. The kopia binary is mise's pin (`v0.23.1`), the same one the
+//! throwaway filesystem repository, and drives it with raw kopia argv. Only
+//! `typed_session` goes through `KopiaClient`: the rest are the facts its server
+//! sessions are built on, so they must not depend on it. The kopia binary is mise's pin (`v0.23.1`), the same one the
 //! mover image ships, so a version bump that changes any of this fails here first.
 //!
 //! The findings that are easiest to get wrong:
@@ -36,4 +36,5 @@ mod identity;
 mod migrate;
 mod readonly;
 mod tls;
+mod typed_session;
 mod verbs;

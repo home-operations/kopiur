@@ -269,10 +269,12 @@ esac
 "#,
     );
     let config = "/var/cache/kopia/seed-source.config";
-    let builder = KopiaClient::builder()
+    let client = KopiaClient::builder()
         .binary(s.path())
-        .env(kopiur_api::creds::KOPIA_PASSWORD_ENV, "ambient");
-    let (err, msg) = *probe_persisted_password(builder, config, KopiaOp::SeedSourcePasswordProbe)
+        .env(kopiur_api::creds::KOPIA_PASSWORD_ENV, "ambient")
+        .build();
+    let source = DirectReadClient::assume_connected(&client);
+    let (err, msg) = *probe_persisted_password(&source, config, KopiaOp::SeedSourcePasswordProbe)
         .await
         .expect_err("the persisted password does not open the source");
     assert_eq!(err.kopia_class(), KopiaErrorClass::AuthFailure, "{err:?}");

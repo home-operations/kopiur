@@ -50,7 +50,7 @@ pub struct ReplicateOp {
 impl ReplicateOp {
     /// Project this op's sync-tuning fields into a
     /// [`SyncToOptions`](kopiur_kopia::SyncToOptions) for
-    /// `KopiaClient::repository_sync_to_with_env`. Pure so the field → option
+    /// `DirectReadClient::repository_sync_to_with_env`. Pure so the field → option
     /// mapping is unit-testable without a kopia binary (the regression guard for
     /// this whole gap class: plumbing that exists but a hardcoded `None` never
     /// reaches it).

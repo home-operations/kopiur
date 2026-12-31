@@ -15,8 +15,8 @@ echo "error deleting snapshots by root ID abc: no snapshots matched abc" 1>&2
 exit 1
 "#,
     );
-    let client = s.client();
-    client.snapshot_delete("abc").await.unwrap();
+    let session = s.session();
+    session.snapshot_delete("abc").await.unwrap();
 
     // Any OTHER delete failure still surfaces (the idempotency match is exact).
     let s = shim(
@@ -25,8 +25,8 @@ echo "error deleting snapshots: access denied" 1>&2
 exit 1
 "#,
     );
-    let client = s.client();
-    let err = client.snapshot_delete("abc").await.unwrap_err();
+    let session = s.session();
+    let err = session.snapshot_delete("abc").await.unwrap_err();
     assert!(matches!(err, KopiaError::NonZeroExit { .. }));
 }
 
@@ -48,13 +48,13 @@ fn list_shim() -> Shim {
 #[tokio::test]
 async fn snapshot_lists_are_complete_only_by_default() {
     let s = list_shim();
-    let client = s.client();
+    let session = s.session();
     let ids =
         |v: Vec<kopiur_kopia::SnapshotListEntry>| v.into_iter().map(|e| e.id).collect::<Vec<_>>();
-    assert_eq!(ids(client.snapshot_list(None).await.unwrap()), ["done"]);
-    assert_eq!(ids(client.snapshot_list_all().await.unwrap()), ["done"]);
+    assert_eq!(ids(session.snapshot_list(None).await.unwrap()), ["done"]);
+    assert_eq!(ids(session.snapshot_list_all().await.unwrap()), ["done"]);
     assert_eq!(
-        ids(client.snapshot_list_all_with_incomplete().await.unwrap()),
+        ids(session.snapshot_list_all_with_incomplete().await.unwrap()),
         ["done", "ckpt"],
         "the presence listing keeps every manifest id"
     );
@@ -63,8 +63,8 @@ async fn snapshot_lists_are_complete_only_by_default() {
 #[tokio::test]
 async fn snapshot_delete_many_is_one_invocation_with_every_id() {
     let s = argv_gate_shim("snapshot delete a b c --delete");
-    let client = s.client();
-    client
+    let session = s.session();
+    session
         .snapshot_delete_many(&["a".into(), "b".into(), "c".into()])
         .await
         .unwrap();
@@ -73,7 +73,7 @@ async fn snapshot_delete_many_is_one_invocation_with_every_id() {
 /// A multi-id delete with one absent id commits NOTHING (kopia's write session
 /// only flushes on success — verified against a real 0.23.1 repository), yet
 /// its stderr carries the very `no snapshots matched` text the single-id
-/// [`KopiaClient::snapshot_delete`] treats as "already gone". The bulk call
+/// [`DirectClient::snapshot_delete`] treats as "already gone". The bulk call
 /// must surface it, or a batch would report success having deleted nothing.
 #[tokio::test]
 async fn snapshot_delete_many_never_swallows_no_snapshots_matched() {
@@ -84,8 +84,8 @@ echo "error deleting snapshots by root ID b: no snapshots matched b" 1>&2
 exit 1
 "#,
     );
-    let client = s.client();
-    let err = client
+    let session = s.session();
+    let err = session
         .snapshot_delete_many(&["a".into(), "b".into()])
         .await
         .unwrap_err();

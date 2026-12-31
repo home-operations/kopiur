@@ -2,7 +2,7 @@
 //! best-effort post-run measurements.
 
 use kopiur_api::{LeaseAction, lease_action};
-use kopiur_kopia::{ConnectSpec, KopiaClient, KopiaError};
+use kopiur_kopia::{ConnectSpec, DirectClient, DirectReadClient, KopiaClient, KopiaError};
 use tracing::{error, info, warn};
 
 use kopiur_mover::error::{KopiaOp, MoverError, Result};
@@ -10,7 +10,7 @@ use kopiur_mover::status::{
     MaintenanceObservations, lease_blocked_body, maintenance_failed_body, maintenance_ran_body,
     patch_target_status,
 };
-use kopiur_mover::workspec::{self, MaintenanceOp, MoverWorkSpec, RepositoryAccess};
+use kopiur_mover::workspec::{self, MaintenanceOp, MoverWorkSpec};
 
 use crate::flow::connect::connect_and_throttle;
 
@@ -47,7 +47,7 @@ const MAINTENANCE_MEASURE_TIMEOUT: std::time::Duration = std::time::Duration::fr
 /// `before` is the `maintenance info` the lease decision already read, so the
 /// only extra kopia call for the reclaimed figure is the post-run one.
 async fn measure_maintenance(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     before: &kopiur_kopia::MaintenanceInfo,
 ) -> MaintenanceObservations {
     let after =
@@ -85,7 +85,7 @@ async fn measure_maintenance(
 /// Best-effort in both directions — a kopia error and a timeout both degrade to
 /// `None` ("not recounted"), which leaves the repository's existing bootstrap
 /// observation standing rather than overwriting it with a guess.
-async fn recount_index_blobs(client: &KopiaClient) -> Option<i64> {
+async fn recount_index_blobs(client: &DirectReadClient) -> Option<i64> {
     match tokio::time::timeout(MAINTENANCE_MEASURE_TIMEOUT, client.index_blob_count()).await {
         Ok(Ok(count)) => Some(count),
         Ok(Err(e)) => {
@@ -124,8 +124,8 @@ pub(crate) async fn run_maintenance_flow(
         maintenance = %spec.target_ref.name,
         "running maintenance"
     );
-    let info = match connect_and_read_lease(client, spec, op, connect).await {
-        Ok(info) => info,
+    let (session, info) = match connect_and_read_lease(client, spec, op, connect).await {
+        Ok(connected) => connected,
         Err((kopia_op, source)) => {
             return maintenance_terminal(&spec.target_ref, kopia_op, source).await;
         }
@@ -149,7 +149,7 @@ pub(crate) async fn run_maintenance_flow(
             Ok(())
         }
         action @ (LeaseAction::Claim | LeaseAction::Takeover) => {
-            run_owned_maintenance(client, spec, op, &info, action).await
+            run_owned_maintenance(&session, spec, op, &info, action).await
         }
     }
 }
@@ -167,30 +167,25 @@ const REMEDIATION: &str = "Fix: if another cluster runs maintenance, set \
      ownership.takeoverPolicy: Force once";
 
 /// Connect, assume the stable lease identity, and read the current lease
-/// holder. A failure is the failing kopia invocation and its error, for
-/// [`maintenance_terminal`].
+/// holder, returned with the session. A failure is the failing kopia invocation
+/// and its error, for [`maintenance_terminal`].
 async fn connect_and_read_lease(
     client: &KopiaClient,
     spec: &MoverWorkSpec,
     op: &MaintenanceOp,
     connect: &ConnectSpec,
-) -> std::result::Result<kopiur_kopia::MaintenanceInfo, (KopiaOp, KopiaError)> {
+) -> std::result::Result<(DirectClient, kopiur_kopia::MaintenanceInfo), (KopiaOp, KopiaError)> {
     // Connect first: for object stores this pod is the only place with repo
     // access, which is exactly why the lease decision is made here.
     // Connect AND cap, as one operation (`connect_and_throttle`): a full
     // maintenance rewrites and drops blobs, so it is exactly the kind of backend
     // traffic `moverDefaults.throttle` exists to bound.
-    if let Err(e) = connect_and_throttle(
-        client,
-        connect,
-        spec.cache,
-        &spec.throttle,
-        RepositoryAccess::ReadWrite,
-    )
-    .await
-    {
-        return Err(e.into_kopia(KopiaOp::MaintenanceConnect));
-    }
+    let session = match connect_and_throttle(client, connect, spec.cache, &spec.throttle).await {
+        Ok(session) => session,
+        Err(e) => {
+            return Err(e.into_kopia(KopiaOp::MaintenanceConnect));
+        }
+    };
 
     // Assume the STABLE lease-derived client identity before anything else:
     // this pod's own user@hostname is ephemeral (a fresh pod every run), so
@@ -198,7 +193,7 @@ async fn connect_and_read_lease(
     // as — the stable identity. (kopia 0.23 has no identity override at
     // connect; `repository set-client` flips it post-connect.)
     let (lease_user, lease_host) = kopiur_api::maintenance::kopia_lease_identity(&op.owner);
-    if let Err(e) = client
+    if let Err(e) = session
         .repository_set_client_identity(&lease_user, &lease_host)
         .await
     {
@@ -207,10 +202,10 @@ async fn connect_and_read_lease(
 
     // Read the current lease holder. The takeover policy is applied by the
     // caller, [`run_maintenance_flow`], against what this returns.
-    client
-        .maintenance_info()
-        .await
-        .map_err(|e| (KopiaOp::MaintenanceInfo, e))
+    match session.maintenance_info().await {
+        Ok(info) => Ok((session, info)),
+        Err(e) => Err((KopiaOp::MaintenanceInfo, e)),
+    }
 }
 
 /// [`LeaseAction::Yield`]: the lease is held by another owner and
@@ -248,7 +243,7 @@ async fn prompt_for_takeover(target: &workspec::TargetRef, owner: &str) {
 /// The lease is ours (claimed or taken over): run maintenance, measure it, and
 /// PATCH the success.
 async fn run_owned_maintenance(
-    client: &KopiaClient,
+    client: &DirectClient,
     spec: &MoverWorkSpec,
     op: &MaintenanceOp,
     info: &kopiur_kopia::MaintenanceInfo,

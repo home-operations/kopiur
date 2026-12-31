@@ -5,18 +5,25 @@
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use super::RawOutput;
-use crate::error::{KopiaError, KopiaErrorClass, tail_lines};
+use super::arg::Redactor;
+use super::connected::Endpoint;
+use crate::error::{KopiaError, tail_lines};
 use crate::model::{SnapshotCreateOutcome, SnapshotCreateResult};
 
 /// The structured error for a kopia run that exited non-zero: `args` is the
-/// display argv, the class is classified from `stderr`, and the stderr tail is
-/// carried so the user sees kopia's own reason. Every runner builds its
-/// non-zero-exit error here, so they cannot drift.
-pub(super) fn non_zero_exit(args: String, code: Option<i32>, stderr: &str) -> KopiaError {
+/// display argv, the class is classified from `stderr` as `endpoint` words it, and
+/// the stderr tail is carried so the user sees kopia's own reason. Every runner
+/// builds its non-zero-exit error here, so they cannot drift.
+pub(super) fn non_zero_exit(
+    args: String,
+    code: Option<i32>,
+    stderr: &str,
+    endpoint: Endpoint,
+) -> KopiaError {
     KopiaError::NonZeroExit {
         args,
         code,
-        class: KopiaErrorClass::classify(stderr),
+        class: endpoint.classify(stderr),
         stderr_tail: tail_lines(stderr),
     }
 }
@@ -63,11 +70,15 @@ pub(super) fn decode_create_outcome(out: &RawOutput) -> Result<SnapshotCreateOut
 /// decided by kopia's exit status and stdout — so a stray non-UTF-8 byte (a
 /// non-UTF-8 file name in a warning, say) must not turn a successful run into a
 /// failure. Previously `run_with_env` failed mid-stream on it (the EPIPE hazard
-/// above), `run_raw_streaming_within` failed at EOF with an io error
+/// above), `run_raw_streaming` failed at EOF with an io error
 /// misattributed to the kopia binary, and `StdioDrains` swallowed it into an
 /// empty string, losing the whole diagnostic; all three now keep the text.
+///
+/// **The run's secret arguments are redacted here**, before a line is logged or
+/// returned, so no error built from the text can carry one.
 pub(super) async fn drain_stderr_logged(
     pipe: impl tokio::io::AsyncRead + Unpin,
+    secrets: Redactor,
 ) -> std::io::Result<String> {
     let mut reader = BufReader::new(pipe);
     let mut buf = String::new();
@@ -78,6 +89,7 @@ pub(super) async fn drain_stderr_logged(
             Ok(0) => return Ok(buf),
             Ok(_) => {
                 let text = String::from_utf8_lossy(&line);
+                let text = secrets.redact(&text);
                 let trimmed = text.trim_end_matches(['\n', '\r']);
                 if !trimmed.is_empty() {
                     tracing::debug!(target: "kopia", "{trimmed}");

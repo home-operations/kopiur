@@ -10,7 +10,7 @@ use kopiur_mover::bootstrap::{
 use kopiur_mover::workspec::{self, BootstrapRepositoryOp, MoverWorkSpec, ThrottleSpec};
 
 use crate::flow::bootstrap::seed::{SeedStep, run_seed};
-use crate::flow::connect::{ConnectFailure, connect_and_throttle};
+use crate::flow::connect::{ConnectFailure, OpenRepository, open_and_throttle};
 
 /// Stamp the stable, lease-derived maintenance owner on a repository this run
 /// just INITIALIZED (created, or migrate-seeded into a fresh create).
@@ -21,9 +21,17 @@ use crate::flow::connect::{ConnectFailure, connect_and_throttle};
 /// runs and index blobs accumulate. Best-effort: a failed stamp degrades to the
 /// pre-existing `takeoverPolicy: Force` recovery rather than failing the
 /// bootstrap (degrade-not-crash).
-async fn stamp_owner_on_new_repository(client: &KopiaClient, owner: Option<&String>) {
+async fn stamp_owner_on_new_repository(repository: &OpenRepository, owner: Option<&String>) {
     let Some(owner) = owner else { return };
-    match client.maintenance_set_owner(owner).await {
+    let session = match repository {
+        OpenRepository::ReadWrite(session) => session,
+        // The controller sends no owner for a `mode: ReadOnly` repository.
+        OpenRepository::ReadOnly(_) => {
+            warn!(%owner, "not setting the maintenance owner: the repository is connected read-only");
+            return;
+        }
+    };
+    match session.maintenance_set_owner(owner).await {
         Ok(()) => info!(%owner, "stamped maintenance owner on newly initialized repository"),
         Err(e) => warn!(
             %owner,
@@ -103,7 +111,7 @@ pub(crate) async fn bootstrap_create_arm(
     connect_spec: &ConnectSpec,
     cache: kopiur_kopia::CacheTuning,
     throttle: &ThrottleSpec,
-) -> SeedStep<()> {
+) -> SeedStep<OpenRepository> {
     // `repository create` runs before any connection exists to throttle; it
     // writes one format blob, so there is nothing here for a bandwidth cap to
     // bound. The reconnect below is throttled like every other connect.
@@ -113,7 +121,7 @@ pub(crate) async fn bootstrap_create_arm(
     {
         return Err(Box::new(BootstrapResult::failed(&ce)));
     }
-    if let Err(ce) = connect_and_throttle(
+    let repository = match open_and_throttle(
         client,
         connect_spec,
         cache,
@@ -122,16 +130,17 @@ pub(crate) async fn bootstrap_create_arm(
     )
     .await
     {
-        return Err(Box::new(ce.into_bootstrap_result()));
-    }
-    stamp_owner_on_new_repository(client, op.maintenance_owner.as_ref()).await;
-    Ok(())
+        Ok(repository) => repository,
+        Err(ce) => return Err(Box::new(ce.into_bootstrap_result())),
+    };
+    stamp_owner_on_new_repository(&repository, op.maintenance_owner.as_ref()).await;
+    Ok(repository)
 }
 
 /// The [`BootstrapInitAction::Seed`] arm (issue #380): initialize this
 /// repository from `spec.seed`'s source, then reconnect to it.
 ///
-/// Returns `(created, outcome)`. `created` is TRUE only for a migrate that
+/// Returns `(repository, created, outcome)`. `created` is TRUE only for a migrate that
 /// actually created the local repository this run — migrate mode into a backend
 /// that was NOT already initialized. It then takes the ordinary create path,
 /// including the create-time owner stamp.
@@ -159,7 +168,7 @@ pub(crate) async fn bootstrap_seed_arm(
     cache: kopiur_kopia::CacheTuning,
     kopia_binary: Option<&str>,
     local_initialized: bool,
-) -> SeedStep<(bool, SeedOutcome)> {
+) -> SeedStep<(OpenRepository, bool, SeedOutcome)> {
     let outcome = run_seed(
         client,
         spec,
@@ -179,7 +188,7 @@ pub(crate) async fn bootstrap_seed_arm(
         workspec::SeedModeSpec::Blob => false,
         workspec::SeedModeSpec::Migrate => !local_initialized,
     };
-    if let Err(ce) = connect_and_throttle(
+    let repository = match open_and_throttle(
         client,
         connect_spec,
         cache,
@@ -188,18 +197,19 @@ pub(crate) async fn bootstrap_seed_arm(
     )
     .await
     {
-        return Err(Box::new(ce.into_bootstrap_result()));
-    }
+        Ok(repository) => repository,
+        Err(ce) => return Err(Box::new(ce.into_bootstrap_result())),
+    };
     if created {
-        stamp_owner_on_new_repository(client, op.maintenance_owner.as_ref()).await;
+        stamp_owner_on_new_repository(&repository, op.maintenance_owner.as_ref()).await;
     }
-    Ok((created, outcome))
+    Ok((repository, created, outcome))
 }
 
 /// Everything the first bootstrap connect decided, gathered in one place.
 pub(crate) struct BootstrapProbe {
-    /// The connect failure, when it failed.
-    pub(crate) err: Option<KopiaError>,
+    /// The opened repository, or the connect failure.
+    pub(crate) connected: std::result::Result<OpenRepository, KopiaError>,
     /// Whether this repository's backend already holds a kopia format blob —
     /// true iff the connect opened it. This, NOT
     /// [`crate::workspec::SeedOpSpec::resume`], is what decides whether a seed
@@ -232,7 +242,7 @@ pub(crate) async fn bootstrap_connect_probe(
     // THROTTLE failure ends the bootstrap here — the connection is open but
     // uncapped, and nothing about the backend has been learned that would
     // justify creating or seeding a repository over it.
-    let err = match connect_and_throttle(
+    let connected = match open_and_throttle(
         client,
         connect_spec,
         cache,
@@ -241,13 +251,13 @@ pub(crate) async fn bootstrap_connect_probe(
     )
     .await
     {
-        Ok(()) => None,
-        Err(ConnectFailure::Connect(e)) => Some(e),
+        Ok(repository) => Ok(repository),
+        Err(ConnectFailure::Connect(e)) => Err(e),
         Err(e @ ConnectFailure::Throttle(_)) => return Err(Box::new(e.into_bootstrap_result())),
     };
+    let err = connected.as_ref().err();
     let local_initialized = err.is_none();
     let uninitialized = err
-        .as_ref()
         .and_then(KopiaError::stderr_tail)
         .is_some_and(kopiur_kopia::notfound_is_uninitialized);
     let already_initialized = if local_initialized {
@@ -268,11 +278,11 @@ pub(crate) async fn bootstrap_connect_probe(
         // The typed grant: an acked re-initialize creates ONLY on a proven-empty
         // backend (wave 2, finding 1b); the wire pair is folded here, once.
         CreateGrant::from_flags(op.auto_create, op.create_via_reinit_ack),
-        err.as_ref().map(KopiaError::class),
+        err.map(KopiaError::class),
         uninitialized,
     );
     Ok(BootstrapProbe {
-        err,
+        connected,
         local_initialized,
         uninitialized,
         already_initialized,

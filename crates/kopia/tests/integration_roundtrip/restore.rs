@@ -26,8 +26,7 @@ async fn restore_accepts_m2_flag_sweep_and_deletes_extra_files() {
 
     std::fs::write(source_dir.path().join("keep.txt"), b"from the snapshot\n").unwrap();
 
-    let client = isolated_client(config_dir.path());
-    client
+    let client = isolated_client(config_dir.path())
         .repository_create(
             &ConnectSpec::Filesystem {
                 path: repo_dir.path().to_path_buf(),
@@ -110,8 +109,7 @@ async fn partial_restore_writes_only_selected_paths_in_place() {
     std::fs::write(src.join("top.txt"), b"snapshot top\n").unwrap();
     std::fs::write(src.join("a b/c d.txt"), b"spaced\n").unwrap();
 
-    let client = isolated_client(config_dir.path());
-    client
+    let client = isolated_client(config_dir.path())
         .repository_create(
             &ConnectSpec::Filesystem {
                 path: repo_dir.path().to_path_buf(),

@@ -79,7 +79,7 @@ async fn stream_root_object_without_start_time_refuses_the_path_only_match() {
     let log = dir.path().join("argv.log");
     let s = heal_shim(&log);
     let op = heal_restore_op("/data", None, &[]);
-    let err = stream_root_object(&s.client(), &op, "stale-id", "postgres.sql")
+    let err = stream_root_object(&s.session(), &op, "stale-id", "postgres.sql")
         .await
         .expect_err("no start_time: the not-found error must surface");
     assert!(
@@ -104,7 +104,7 @@ async fn stream_root_object_with_matching_start_time_heals() {
     let log = dir.path().join("argv.log");
     let s = heal_shim(&log);
     let op = heal_restore_op("/data", Some(HEAL_START), &[]);
-    let (id, root) = stream_root_object(&s.client(), &op, "stale-id", "postgres.sql")
+    let (id, root) = stream_root_object(&s.session(), &op, "stale-id", "postgres.sql")
         .await
         .expect("a start-time anchor heals to the pinned rewrite");
     assert_eq!((id.as_str(), root.as_str()), ("other", "kroot"));
@@ -118,7 +118,7 @@ async fn stream_root_object_with_no_matching_snapshot_reports_it_gone() {
     let log = dir.path().join("argv.log");
     let s = heal_shim(&log);
     let op = heal_restore_op("/data", Some("2020-01-01T00:00:00Z"), &[]);
-    let err = stream_root_object(&s.client(), &op, "stale-id", "postgres.sql")
+    let err = stream_root_object(&s.session(), &op, "stale-id", "postgres.sql")
         .await
         .expect_err("no snapshot started at the anchor's time");
     super::restore_selection::assert_why(&err.to_string(), HealRefusal::NoMatch);
@@ -217,7 +217,7 @@ async fn stream_restore_with_invalid_as_of_fails_before_listing() {
             "timeoutSeconds": 60,
         }))
         .unwrap();
-    let err = restore_stream(&s.client(), &op, &consumer)
+    let err = restore_stream(&s.session(), &op, &consumer)
         .await
         .expect_err("an invalid asOf is terminal");
     assert!(

@@ -1,7 +1,7 @@
 //! Steps 5–9 of the snapshot-replication flow: enumerate + select + migrate +
 //! post-verify, then copy-CR reconciliation and pruning.
 
-use kopiur_kopia::{KopiaClient, MigrateSources, SnapshotMigrateOptions};
+use kopiur_kopia::{DirectClient, DirectReadClient, MigrateSources, SnapshotMigrateOptions};
 use tracing::{info, warn};
 
 use kopiur_mover::error::{MoverError, ReplicationError, Result};
@@ -66,8 +66,8 @@ fn warn_incomplete_skipped(skipped: &[&kopiur_kopia::SnapshotListEntry]) {
 pub(crate) async fn srepl_migrate_and_verify(
     spec: &MoverWorkSpec,
     op: &SnapshotReplicateOp,
-    source_client: &KopiaClient,
-    dest_client: &KopiaClient,
+    source_client: &DirectReadClient,
+    dest_client: &DirectClient,
     paths: &SreplPaths,
 ) -> Result<Option<SreplRunData>> {
     use kopiur_mover::error::KopiaOp as Op;

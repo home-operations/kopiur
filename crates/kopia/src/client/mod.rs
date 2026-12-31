@@ -11,26 +11,44 @@
 //!
 //! Secrets (the repository password) are passed via the environment
 //! (`KOPIA_PASSWORD`), never on argv, so they never leak into process listings
-//! or error messages.
-
+//! or error messages. The one flag kopia offers no better way for
+//! (`--server-password`) is a secret argument, see `arg`.
 //!
-//! The client is split by verb family — each submodule adds its own
-//! `impl KopiaClient` block next to the option types and pure argv builders of
-//! that family:
+//! ## Unconnected client, connected sessions
 //!
+//! [`KopiaClient`] can only connect or create. Doing so returns a session, and the
+//! verbs live there, on the least capable type that supports them:
+//!
+//! | | Read | Write (derefs to the read session) |
+//! |---|---|---|
+//! | repository storage | [`DirectReadClient`] | [`DirectClient`] |
+//! | repository server | [`ServerReadClient`] | [`ServerClient`] |
+//!
+//! Verbs both routes support are on [`ReadSession`] and [`WriteSession`], generic over
+//! the [`Route`]. Verbs that need the storage itself (throttling, maintenance,
+//! parameters, `sync-to`, hosting a server) are on the direct sessions only.
+//!
+//! The code is split by verb family — each submodule adds its own `impl` blocks next
+//! to the option types and pure argv builders of that family:
+//!
+//! * `connected` — the session types; `direct`/`server_session` — obtaining one;
 //! * `connect`/`backend` — how to reach a repository ([`ConnectSpec`]) and
-//!   its per-backend argv; `repository` — connect/create/status/parameters;
+//!   its per-backend argv; `repository` — status/throttle/parameters;
 //! * `snapshot`, `restore`, `policy`, `maintenance`, `replicate`
-//!   (`sync-to` + `snapshot migrate`), `server`;
+//!   (`sync-to` + `snapshot migrate`), `server` (hosting the web UI);
 //! * process plumbing: `process` (spawn/run/parse), `stdin` (stdin-fed
-//!   snapshots), `streaming` (byte-for-byte stdout), and `output`.
+//!   snapshots), `streaming` (byte-for-byte stdout), `output`, and `arg`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
+mod arg;
 mod backend;
 mod connect;
+mod connected;
+mod direct;
 mod maintenance;
 mod output;
 mod policy;
@@ -39,11 +57,15 @@ mod replicate;
 mod repository;
 mod restore;
 mod server;
+mod server_session;
 mod snapshot;
 mod stdin;
 mod streaming;
 
 pub use connect::{CacheTuning, ConnectOptions, ConnectSpec};
+use connected::Endpoint;
+pub use connected::{DirectRoute, ReadSession, Route, ServerRoute, WriteSession};
+pub use direct::{DirectClient, DirectReadClient};
 pub use maintenance::MaintenanceMode;
 pub use policy::{
     PolicyArgs, PolicyInt, policy_replace_argv, policy_set_argv, split_policy_scopes,
@@ -52,16 +74,31 @@ pub use replicate::{MigratePolicies, MigrateSources, SnapshotMigrateOptions, Syn
 pub use repository::{CreateOptions, SetParametersArgs, ThrottleArgs};
 pub use restore::{RestoreOptions, SnapshotPathKind, restore_path_target};
 pub use server::{ServerAuthMode, ServerStartSpec};
+pub use server_session::{ServerClient, ServerConnect, ServerReadClient};
 pub use snapshot::{SnapshotCreateOptions, VerifyOptions, snapshot_create_argv};
 pub use stdin::{
     DEFAULT_STDIN_FINALIZE_TIMEOUT, STDIN_FINALIZE_GRACE, StdinOutcome, StdinSnapshot, StdinWriter,
 };
 
+use process::Runner;
+
+/// Environment variables for the kopia process. Prints the names only: the values
+/// include the repository password and the storage credentials.
+#[derive(Clone, Default)]
+struct EnvVars(BTreeMap<String, String>);
+
+impl fmt::Debug for EnvVars {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redacted = self.0.keys().map(|name| (name, format_args!("***")));
+        f.debug_map().entries(redacted).finish()
+    }
+}
+
 /// Builder for [`KopiaClient`].
 #[derive(Debug, Clone, Default)]
 pub struct KopiaClientBuilder {
     binary: Option<PathBuf>,
-    common_env: BTreeMap<String, String>,
+    common_env: EnvVars,
     common_env_remove: BTreeSet<String>,
     common_args: Vec<String>,
     default_timeout: Option<Duration>,
@@ -78,7 +115,7 @@ impl KopiaClientBuilder {
     /// Add an environment variable applied to every invocation. Use this for
     /// `KOPIA_PASSWORD`, `KOPIA_CONFIG_PATH`, cache dirs, and S3 credentials.
     pub fn env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
-        self.common_env.insert(key.into(), value.into());
+        self.common_env.0.insert(key.into(), value.into());
         self
     }
 
@@ -126,20 +163,36 @@ impl KopiaClientBuilder {
             .contains(crate::env::CHECK_FOR_UPDATES_ENV)
         {
             common_env
+                .0
                 .entry(crate::env::CHECK_FOR_UPDATES_ENV.to_string())
                 .or_insert_with(|| "false".to_string());
         }
         KopiaClient {
-            binary: self.binary.unwrap_or_else(|| PathBuf::from("kopia")),
-            common_env,
-            common_env_remove: self.common_env_remove,
-            common_args,
-            default_timeout: self.default_timeout,
+            runner: Runner {
+                binary: self.binary.unwrap_or_else(|| PathBuf::from("kopia")),
+                common_env,
+                common_env_remove: self.common_env_remove,
+                common_args,
+                default_timeout: self.default_timeout,
+                endpoint: Endpoint::Storage,
+            },
         }
     }
 }
 
-/// A kopia client backed by the real `kopia` binary via `tokio::process`.
+/// A kopia client backed by the real `kopia` binary via `tokio::process`, not yet
+/// connected to a repository.
+///
+/// All it can do is connect ([`Self::repository_connect`],
+/// [`Self::repository_connect_readonly`], [`Self::repository_connect_server`],
+/// [`Self::repository_connect_server_readonly`]) or create
+/// ([`Self::repository_create`]). Each returns the session whose verbs that connection
+/// supports, so no verb can run before a connect succeeded.
+///
+/// The connection itself lives in the kopia config file the environment names. Two
+/// repositories open at once therefore need two clients with different
+/// [`crate::env::CONFIG_PATH_ENV`], and reconnecting one client replaces the
+/// connection behind the sessions it handed out before.
 ///
 /// Construction is pure — building a client never spawns a process. Only the
 /// `async` methods invoke `kopia`. The builder defaults the binary to `kopia`
@@ -160,11 +213,7 @@ impl KopiaClientBuilder {
 /// ```
 #[derive(Debug, Clone)]
 pub struct KopiaClient {
-    binary: PathBuf,
-    common_env: BTreeMap<String, String>,
-    common_env_remove: BTreeSet<String>,
-    common_args: Vec<String>,
-    default_timeout: Option<Duration>,
+    runner: Runner,
 }
 
 /// The raw outcome of running a kopia subprocess.
@@ -182,32 +231,32 @@ impl KopiaClient {
 
     /// The configured binary path (useful for diagnostics / tests).
     pub fn binary(&self) -> &PathBuf {
-        &self.binary
+        &self.runner.binary
     }
 
     /// The environment applied to every invocation (useful for tests asserting
     /// that the cache/log/config dirs were injected).
     pub fn common_env(&self) -> &BTreeMap<String, String> {
-        &self.common_env
+        &self.runner.common_env.0
     }
 
     /// The environment-variable names UNSET on every invocation (useful for
     /// tests asserting a credential is structurally kept away from a client).
     pub fn common_env_remove(&self) -> &BTreeSet<String> {
-        &self.common_env_remove
+        &self.runner.common_env_remove
     }
 
     /// The global args appended after the subcommand on every invocation
     /// (useful for tests asserting e.g. `--no-auto-maintenance` is always
     /// present).
     pub fn common_args(&self) -> &[String] {
-        &self.common_args
+        &self.runner.common_args
     }
 
     /// The timeout applied to every invocation when set (useful for tests
     /// asserting a caller time-bounds its subprocesses).
     pub fn default_timeout(&self) -> Option<Duration> {
-        self.default_timeout
+        self.runner.default_timeout
     }
 }
 

@@ -1,8 +1,9 @@
-//! Process plumbing every runner shares: the `kopia` command with this client's
-//! env/argv policy, the spawn retry, the capture-everything runner, and the
+//! Process plumbing every client and session shares, as [`Runner`]: the `kopia` command
+//! with its env/argv policy, the spawn retry, the capture-everything runner, and the
 //! zero-exit / JSON-parsing wrappers on top of it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -10,8 +11,10 @@ use serde::de::DeserializeOwned;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
-use super::output::{drain_stderr_logged, extract_json, non_zero_exit};
-use super::{KopiaClient, RawOutput};
+use super::arg::{Arg, Redactor, display_args, plain};
+use super::connected::Endpoint;
+use super::output::{drain_stderr_logged, extract_json};
+use super::{EnvVars, RawOutput};
 use crate::error::{KopiaError, tail_lines};
 
 /// SIGKILL a timed-out kopia child AND reap it (`Child::kill()` = `start_kill` +
@@ -24,7 +27,38 @@ pub(super) async fn kill_and_reap(child: &mut tokio::process::Child) {
     }
 }
 
-impl KopiaClient {
+/// Runs the kopia binary with one fixed environment. The unconnected
+/// [`KopiaClient`](super::KopiaClient) and every session own one, so a session cannot
+/// drift from the environment its connection was made with.
+#[derive(Debug, Clone)]
+pub(super) struct Runner {
+    pub(super) binary: PathBuf,
+    pub(super) common_env: EnvVars,
+    pub(super) common_env_remove: BTreeSet<String>,
+    pub(super) common_args: Vec<String>,
+    pub(super) default_timeout: Option<Duration>,
+    pub(super) endpoint: Endpoint,
+}
+
+impl Runner {
+    /// This runner, reading kopia's errors as they come from `endpoint`.
+    pub(super) fn at(&self, endpoint: Endpoint) -> Self {
+        Self {
+            endpoint,
+            ..self.clone()
+        }
+    }
+
+    /// The error for a kopia run that did not exit 0. See [`super::output::non_zero_exit`].
+    pub(super) fn non_zero_exit(
+        &self,
+        args: &[Arg],
+        code: Option<i32>,
+        stderr: &str,
+    ) -> KopiaError {
+        super::output::non_zero_exit(display_args(args), code, stderr, self.endpoint)
+    }
+
     /// The `kopia` [`Command`] with this client's environment and common args
     /// applied, and NO stdio configured yet — every runner sets its own.
     ///
@@ -32,7 +66,7 @@ impl KopiaClient {
     /// ordinary one uses: a stdin-fed snapshot that silently missed
     /// `common_env`/`common_args` would connect to a different repository, or skip
     /// `--no-check-for-updates`, in a way no test would obviously catch.
-    pub(super) fn base_command(&self, args: &[String]) -> Command {
+    pub(super) fn base_command(&self, args: &[Arg]) -> Command {
         Command::from(self.std_command(args))
     }
 
@@ -40,12 +74,12 @@ impl KopiaClient {
     /// [`std::process::Command`]. `server_start` `exec`s this directly, so the
     /// long-lived, credential-carrying server pod can never drift from the
     /// policy every other invocation uses.
-    pub(super) fn std_command(&self, args: &[String]) -> std::process::Command {
+    pub(super) fn std_command(&self, args: &[Arg]) -> std::process::Command {
         let mut cmd = std::process::Command::new(&self.binary);
         // Do not inherit the ambient environment's KOPIA_* unless the caller
         // set it explicitly; but we *do* inherit PATH etc. by default, which is
         // fine. We only override what common_env specifies.
-        for (k, v) in &self.common_env {
+        for (k, v) in &self.common_env.0 {
             cmd.env(k, v);
         }
         // Builder-recorded unsets (env_remove) are applied after common_env,
@@ -53,7 +87,7 @@ impl KopiaClient {
         for k in &self.common_env_remove {
             cmd.env_remove(k);
         }
-        cmd.args(args);
+        cmd.args(args.iter().map(Arg::expose));
         // Append common args (e.g. --no-check-for-updates) after the subcommand
         // tokens the caller passed.
         cmd.args(&self.common_args);
@@ -107,10 +141,10 @@ impl KopiaClient {
     /// source `AWS_SESSION_TOKEN` (etc.) cannot leak into the destination auth.
     pub(super) async fn run_with_env(
         &self,
-        args: &[String],
+        args: &[Arg],
         env_overlay: &BTreeMap<String, Option<String>>,
     ) -> Result<RawOutput, KopiaError> {
-        let display_args = args.join(" ");
+        let shown_args = display_args(args);
         let mut cmd = self.base_command(args);
         // Per-invocation overlay wins over both the inherited env and common_env.
         for (k, v) in env_overlay {
@@ -134,7 +168,7 @@ impl KopiaClient {
             let mut buf = String::new();
             stdout_pipe.read_to_string(&mut buf).await.map(|_| buf)
         };
-        let read_err = drain_stderr_logged(stderr_pipe);
+        let read_err = drain_stderr_logged(stderr_pipe, Redactor::for_args(args));
 
         let wait_with_io = async {
             let (out, err, status) = tokio::join!(read_out, read_err, child.wait());
@@ -150,7 +184,7 @@ impl KopiaClient {
                 Err(_) => {
                     kill_and_reap(&mut child).await;
                     return Err(KopiaError::Timeout {
-                        args: display_args,
+                        args: shown_args,
                         seconds: t.as_secs(),
                     });
                 }
@@ -182,7 +216,9 @@ impl KopiaClient {
         args: &[String],
         env_overlay: &BTreeMap<String, Option<String>>,
     ) -> Result<String, KopiaError> {
-        self.run_ok_full(args, env_overlay).await.map(|o| o.stdout)
+        self.run_ok_full(&plain(args), env_overlay)
+            .await
+            .map(|o| o.stdout)
     }
 
     /// [`Self::run_ok_with_env`] keeping **stderr on success**.
@@ -199,14 +235,14 @@ impl KopiaClient {
     /// that need to reason about a silent success use this.
     pub(super) async fn run_ok_full(
         &self,
-        args: &[String],
+        args: &[Arg],
         env_overlay: &BTreeMap<String, Option<String>>,
     ) -> Result<RawOutput, KopiaError> {
         let out = self.run_with_env(args, env_overlay).await?;
         if out.code == Some(0) {
             Ok(out)
         } else {
-            Err(non_zero_exit(args.join(" "), out.code, &out.stderr))
+            Err(self.non_zero_exit(args, out.code, &out.stderr))
         }
     }
 
@@ -222,7 +258,19 @@ impl KopiaClient {
         args: &[String],
         context: &str,
     ) -> Result<T, KopiaError> {
-        let out = self.run_ok_full(args, &BTreeMap::new()).await?;
+        self.run_json_with_env(args, &BTreeMap::new(), context)
+            .await
+    }
+
+    /// [`Self::run_json`] with a per-invocation environment overlay (see
+    /// [`Self::run_with_env`]).
+    pub(super) async fn run_json_with_env<T: DeserializeOwned>(
+        &self,
+        args: &[String],
+        env_overlay: &BTreeMap<String, Option<String>>,
+        context: &str,
+    ) -> Result<T, KopiaError> {
+        let out = self.run_ok_full(&plain(args), env_overlay).await?;
         let json = extract_json(&out.stdout).ok_or_else(|| KopiaError::EmptyOutput {
             context: context.to_string(),
             stderr_tail: tail_lines(&out.stderr),

@@ -15,10 +15,8 @@ async fn filesystem_roundtrip() {
     std::fs::create_dir(source_dir.path().join("sub")).unwrap();
     std::fs::write(source_dir.path().join("sub/b.bin"), [0u8, 1, 2, 3, 255]).unwrap();
 
-    let client = isolated_client(config_dir.path());
-
     // Create the repository.
-    client
+    let client = isolated_client(config_dir.path())
         .repository_create(
             &ConnectSpec::Filesystem {
                 path: repo_dir.path().to_path_buf(),
@@ -118,8 +116,7 @@ async fn verbs_roundtrip() {
     std::fs::write(source_dir.path().join("keep.txt"), b"keep me\n").unwrap();
     std::fs::write(source_dir.path().join("skip.tmp"), b"scratch\n").unwrap();
 
-    let client = isolated_client(config_dir.path());
-    client
+    let client = isolated_client(config_dir.path())
         .repository_create(
             &ConnectSpec::Filesystem {
                 path: repo_dir.path().to_path_buf(),

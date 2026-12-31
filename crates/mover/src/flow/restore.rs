@@ -5,7 +5,7 @@
 pub(crate) mod partial;
 pub(crate) mod resolve;
 
-use kopiur_kopia::{KopiaClient, KopiaErrorClass, SnapshotSource};
+use kopiur_kopia::{DirectReadClient, KopiaErrorClass, SnapshotSource};
 
 use kopiur_mover::batch_delete::HealRefusal;
 use kopiur_mover::error::{KopiaOp, MoverError, RestoreError, Result};
@@ -26,7 +26,7 @@ use crate::flow::restore::resolve::{
 /// repository read is recorded, so no destination or source kind can miss it;
 /// the timing is `run_to_terminal`'s, which also sees the failures.
 pub(crate) async fn run_restore(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     op: &RestoreOp,
     reporter: &StatusReporter,
 ) -> Result<StatusUpdate> {
@@ -35,7 +35,7 @@ pub(crate) async fn run_restore(
 }
 
 async fn restore_to_destination(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     op: &RestoreOp,
     reporter: &StatusReporter,
 ) -> Result<StatusUpdate> {
@@ -82,7 +82,7 @@ async fn restore_to_destination(
 /// exec. Both halves must succeed: a `psql` that died halfway leaves a half-loaded
 /// database, and calling that a completed restore would be worse than failing.
 pub(crate) async fn restore_stream(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     op: &RestoreOp,
     consumer: &kopiur_mover::workspec::StreamExecSpec,
 ) -> Result<StatusUpdate> {
@@ -143,7 +143,7 @@ pub(crate) async fn restore_stream(
 /// Returns the id actually resolved (which may differ from the one passed in) so
 /// the caller records the manifest it really read.
 pub(crate) async fn stream_root_object(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     op: &RestoreOp,
     snapshot_id: &str,
     file_name: &str,
@@ -217,7 +217,7 @@ pub(crate) fn anchor_source_filter(anchor: &SnapshotAnchor) -> Option<SnapshotSo
 /// [`RestoreScope`], so a selection can never silently become a whole-root
 /// restore (or the reverse).
 pub(crate) async fn restore_snapshot(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     op: &RestoreOp,
     snapshot_id: &str,
 ) -> Result<String> {
@@ -230,7 +230,7 @@ pub(crate) async fn restore_snapshot(
 /// Whole-root restore of `snapshot_id`, healing a stale id once on `NotFound`.
 /// A refused heal is the actionable, still-`NotFound` [`MoverError::SnapshotIdGone`].
 pub(crate) async fn restore_with_heal(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     op: &RestoreOp,
     snapshot_id: &str,
 ) -> Result<String> {

@@ -1,6 +1,6 @@
 //! The ONE stale-id self-heal step every id-consuming path shares.
 
-use kopiur_kopia::KopiaClient;
+use kopiur_kopia::DirectReadClient;
 use tracing::{info, warn};
 
 use kopiur_mover::batch_delete::{HealRefusal, anchor_self_heal_allowed};
@@ -22,7 +22,7 @@ use kopiur_mover::workspec::SnapshotAnchor;
 /// [`HealRefusal::ListFailed`] a failed re-resolving list. `op` names the
 /// calling path in the structured log line.
 pub(crate) async fn live_id_for_heal(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     anchor: &SnapshotAnchor,
     stale: &str,
     op: &'static str,

@@ -3,7 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use super::{ConnectSpec, KopiaClient, push_tristate};
+use super::connected::{Route, WriteSession};
+use super::{ConnectSpec, DirectReadClient, push_tristate};
 use crate::error::KopiaError;
 
 /// Which source-repository snapshot sources `kopia snapshot migrate` copies.
@@ -39,7 +40,7 @@ pub enum MigratePolicies {
 
 /// Options for `kopia snapshot migrate --source-config <path>` — logical
 /// (snapshot-level) replication from another repository into the CONNECTED
-/// one. See [`KopiaClient::snapshot_migrate`] for the execution contract.
+/// one. See [`WriteSession::snapshot_migrate`] for the execution contract.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotMigrateOptions {
     /// `--source-config`: path to the kopia config file of the SOURCE
@@ -89,7 +90,9 @@ pub struct SyncToOptions {
     pub max_upload_speed_bytes_per_second: Option<i64>,
 }
 
-impl KopiaClient {
+/// Mirroring only READS the connected repository, so a read session is enough. The
+/// destination is written with its own credentials and is never connected.
+impl DirectReadClient {
     /// Mirror the *connected* repository's blobs to a destination backend
     /// (`kopia repository sync-to <destination> [flags]`), ADR-0005 §13(d) / issue
     /// #216. The caller must already be connected to the **source** repository;
@@ -126,9 +129,14 @@ impl KopiaClient {
         dest_env: &BTreeMap<String, Option<String>>,
     ) -> Result<(), KopiaError> {
         let args = sync_to_args(destination, opts);
-        self.run_ok_with_env(&args, dest_env).await.map(|_| ())
+        self.runner()
+            .run_ok_with_env(&args, dest_env)
+            .await
+            .map(|_| ())
     }
+}
 
+impl<R: Route> WriteSession<R> {
     /// Copy snapshot manifests (and their content) from ANOTHER repository
     /// into the CONNECTED one (`kopia snapshot migrate --source-config
     /// <path>`). The caller must already be connected to the **destination**;
@@ -138,7 +146,7 @@ impl KopiaClient {
     /// [`ConnectOptions::persist_credentials`](super::ConnectOptions::persist_credentials)) — this client's
     /// `KOPIA_PASSWORD` belongs to the destination. `snapshot migrate` has no
     /// `--json`; success is exit code 0, like
-    /// [`Self::repository_sync_to`].
+    /// [`DirectReadClient::repository_sync_to`].
     ///
     /// **CAVEAT — kopia exits 0 even when a per-source migration failed**: the
     /// per-source migration goroutines only LOG their errors (verified against
@@ -147,7 +155,10 @@ impl KopiaClient {
     /// listing the destination ([`Self::snapshot_list_all`]) and checking that
     /// every expected `(identity, startTime)` pair is present.
     pub async fn snapshot_migrate(&self, opts: &SnapshotMigrateOptions) -> Result<(), KopiaError> {
-        self.run_ok(&snapshot_migrate_args(opts)).await.map(|_| ())
+        self.runner()
+            .run_ok(&snapshot_migrate_args(opts))
+            .await
+            .map(|_| ())
     }
 }
 

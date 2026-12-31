@@ -23,7 +23,7 @@ esac
 "#,
         marker = marker.display()
     ));
-    let client = s.client();
+    let client = s.session();
     let anchor = anchor_without_start_time("/pvc/db");
     delete_one(&client, "stale-id", &anchor)
         .await
@@ -51,7 +51,7 @@ case "$*" in
 esac
 "#,
     );
-    let client = s.client();
+    let client = s.session();
     let anchor = anchor_with_start_time("/pvc/db", "2026-06-19T05:54:19Z");
     delete_one(&client, "stale-id", &anchor)
         .await
@@ -124,7 +124,7 @@ async fn delete_batch_opens_the_repository_once_for_the_whole_batch() {
         &["a", "b", "c"],
         r#"  "snapshot delete a b c --delete"*) exit 0 ;;"#,
     );
-    let update = delete_batch(&s.client(), &batch(&["a", "gone", "b", "c"]))
+    let update = delete_batch(&s.session(), &batch(&["a", "gone", "b", "c"]))
         .await
         .expect("every present member deleted; the absent one was already done");
     assert_eq!(update.phase.as_deref(), Some("Succeeded"));
@@ -142,7 +142,7 @@ async fn delete_batch_with_nothing_present_deletes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("argv.log");
     let s = logging_shim(&log, &[], "");
-    delete_batch(&s.client(), &batch(&["gone"]))
+    delete_batch(&s.session(), &batch(&["gone"]))
         .await
         .expect("an already-absent member is success");
     assert_eq!(invocations(&log), ["snapshot list --json --all"]);
@@ -161,7 +161,7 @@ async fn delete_batch_self_heals_a_stale_id_in_the_same_bulk_call() {
     op.items[1].anchor = anchor_with_start_time("/pvc/live", "2026-06-19T05:54:19Z");
     op.items[1].anchor.username = Some("mydb".into());
     op.items[1].anchor.hostname = Some("prod".into());
-    delete_batch(&s.client(), &op).await.expect("healed");
+    delete_batch(&s.session(), &op).await.expect("healed");
     assert_eq!(
         invocations(&log),
         [
@@ -181,7 +181,7 @@ async fn delete_batch_list_failure_deletes_nothing() {
         "#!/bin/sh\necho \"$*\" >> \"{}\"\necho 'failed to open repository: unexpected EOF' 1>&2\nexit 1\n",
         log.display()
     ));
-    let err = delete_batch(&s.client(), &batch(&["a", "b"]))
+    let err = delete_batch(&s.session(), &batch(&["a", "b"]))
         .await
         .expect_err("the list failed");
     assert!(
@@ -209,7 +209,7 @@ async fn delete_batch_retryable_bulk_failure_does_not_fan_out() {
         &["a", "b"],
         r#"  "snapshot delete"*) echo "failed to open repository: error loading indexes: unexpected EOF" 1>&2; exit 1 ;;"#,
     );
-    let err = delete_batch(&s.client(), &batch(&["a", "b"]))
+    let err = delete_batch(&s.session(), &batch(&["a", "b"]))
         .await
         .expect_err("the bulk delete failed");
     assert!(
@@ -244,7 +244,7 @@ async fn delete_batch_non_retryable_bulk_failure_falls_back_per_id() {
   "snapshot delete vanished --delete"*) echo "no snapshots matched vanished" 1>&2; exit 1 ;;
   "snapshot delete good --delete"*) exit 0 ;;"#,
     );
-    let err = delete_batch(&s.client(), &batch(&["bad", "vanished", "good"]))
+    let err = delete_batch(&s.session(), &batch(&["bad", "vanished", "good"]))
         .await
         .expect_err("one member really failed");
     assert!(
@@ -288,7 +288,7 @@ async fn live_id_for_heal_require_start_time_refuses_path_only_match() {
     // The listing holds exactly ONE other snapshot at the path, so the
     // matcher's path-only fallback WOULD pick it — the gate must not let it.
     let healed = live_id_for_heal(
-        &s.client(),
+        &s.session(),
         &anchor_without_start_time("/pvc/db"),
         "stale-id",
         "test",
@@ -304,7 +304,7 @@ async fn live_id_for_heal_unparseable_start_time_is_closed() {
     let log = dir.path().join("argv.log");
     let s = heal_shim(&log);
     let healed = live_id_for_heal(
-        &s.client(),
+        &s.session(),
         &anchor_with_start_time("/pvc/db", "not-a-timestamp"),
         "stale-id",
         "test",
@@ -325,14 +325,14 @@ async fn live_id_for_heal_matching_start_time_heals_to_a_different_id() {
     let s = heal_shim(&log);
     let anchor = anchor_with_start_time("/pvc/db", HEAL_START);
     assert_eq!(
-        live_id_for_heal(&s.client(), &anchor, "stale-id", "test")
+        live_id_for_heal(&s.session(), &anchor, "stale-id", "test")
             .await
             .as_deref(),
         Ok("other")
     );
     // Resolving to the SAME id is not a heal: the original outcome stands.
     assert_eq!(
-        live_id_for_heal(&s.client(), &anchor, "other", "test").await,
+        live_id_for_heal(&s.session(), &anchor, "other", "test").await,
         Err(HealRefusal::NoMatch)
     );
 }
@@ -362,7 +362,7 @@ async fn delete_one_unparseable_start_time_skips_self_heal() {
     // `snapshot delete stale-id` reports NotFound in this shim; use a present
     // id so only the heal decision is under test.
     delete_one(
-        &s.client(),
+        &s.session(),
         "other",
         &anchor_with_start_time("/pvc/db", "garbage"),
     )

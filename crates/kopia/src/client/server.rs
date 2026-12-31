@@ -1,7 +1,8 @@
 //! `kopia server start` (the web UI): its typed spec, the `exec` that hands the
 //! PID to kopia, and the pure argv builder.
 
-use super::KopiaClient;
+use super::DirectReadClient;
+use super::arg::{Arg, plain};
 use crate::error::KopiaError;
 
 /// UI authentication mode for `kopia server start`. Controller-agnostic mirror of
@@ -9,7 +10,7 @@ use crate::error::KopiaError;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServerAuthMode {
     /// Require a UI login. `username` goes on argv; the password is supplied
-    /// separately to [`KopiaClient::server_start`] (it is never baked into the pure
+    /// separately to [`DirectReadClient::server_start`] (it is never baked into the pure
     /// arg builder, nor into a ConfigMap).
     Password {
         /// HTTP basic-auth username for the UI (`--server-username`).
@@ -36,7 +37,7 @@ impl ServerAuthMode {
 ///
 /// `server start` is a long-running process that never exits on success, so the
 /// `run_ok`/`run_json` "spawn, read to EOF, wait for exit code" pattern would hang
-/// forever. [`KopiaClient::server_start`] instead `exec`s the binary so kopia takes
+/// forever. [`DirectReadClient::server_start`] instead `exec`s the binary so kopia takes
 /// over this PID and receives `SIGTERM` directly from the kubelet on pod shutdown.
 ///
 /// ## TLS and auth
@@ -66,14 +67,15 @@ impl Default for ServerStartSpec {
     }
 }
 
-impl KopiaClient {
+/// Whether the served repository can be written is decided by its connection, whose
+/// `--readonly` bit the server reads from the kopia config, not by this session's type.
+impl DirectReadClient {
     /// Run `kopia server start`, **replacing this process** with kopia via `exec`.
     ///
     /// On success this never returns (kopia takes over the PID and runs until it is
     /// signalled). It returns a [`KopiaError`] only if `exec` itself fails (e.g. the
-    /// binary is missing). The repository must already be connected (call
-    /// [`KopiaClient::repository_connect`] first) — the server reads the connected
-    /// repo from the kopia config file.
+    /// binary is missing). The session proves that the repository is
+    /// connected; the server reads the connection from the kopia config file.
     ///
     /// `password` is the UI password for [`ServerAuthMode::Password`]; it is appended
     /// to argv **here**, inside the server pod, so it never reaches the controller,
@@ -83,28 +85,28 @@ impl KopiaClient {
     pub fn server_start(&self, spec: &ServerStartSpec, password: Option<&str>) -> KopiaError {
         use std::os::unix::process::CommandExt;
 
-        let mut args = server_start_args(spec);
+        let mut args = plain(&server_start_args(spec));
         if let ServerAuthMode::Password { .. } = &spec.auth
             && let Some(pw) = password
         {
-            args.push("--server-password".into());
-            args.push(pw.to_string());
+            args.push(Arg::Plain("--server-password".into()));
+            args.push(Arg::Secret(pw.into()));
         }
 
         // Same env/argv policy as every other invocation (see `std_command`).
-        let mut cmd = self.std_command(&args);
+        let mut cmd = self.runner().std_command(&args);
 
         // exec(2) replaces the current image. It returns ONLY on failure.
         let source = cmd.exec();
         KopiaError::Spawn {
-            binary: self.binary.display().to_string(),
+            binary: self.runner().binary.display().to_string(),
             source,
         }
     }
 }
 
 /// Build the args for `kopia server start` (everything except the secret password,
-/// which [`KopiaClient::server_start`] appends at exec time). Pure and unit-testable.
+/// which [`DirectReadClient::server_start`] appends at exec time). Pure and unit-testable.
 ///
 /// Always emits `--insecure` (no in-pod TLS; the user's ingress terminates TLS).
 /// [`ServerAuthMode::Password`] emits `--server-username`; [`ServerAuthMode::None`]

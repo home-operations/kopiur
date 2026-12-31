@@ -209,7 +209,12 @@ pub fn bootstrap_init_action(
         KopiaErrorClass::AuthFailure
         | KopiaErrorClass::Locked
         | KopiaErrorClass::AccessDenied
-        | KopiaErrorClass::PermissionDenied => BootstrapInitAction::Fail,
+        | KopiaErrorClass::PermissionDenied
+        // A repository server holds the repository already; its refusals are never an
+        // empty backend, and there is nothing Kopiur could create on it.
+        | KopiaErrorClass::ServerAccessDenied
+        | KopiaErrorClass::ServerCertificateUntrusted
+        | KopiaErrorClass::UnsupportedOnServer => BootstrapInitAction::Fail,
         KopiaErrorClass::NotFound => {
             if seed_armed {
                 // `resume` does not gate this arm: a marker-bearing repository

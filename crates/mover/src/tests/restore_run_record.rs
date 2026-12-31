@@ -55,10 +55,8 @@ async fn run(connect_ok: bool, operation: serde_json::Value) -> (StatusUpdate, b
     let connect = ConnectSpec::Filesystem {
         path: "/repo".into(),
     };
-    let access = RepositoryAccess::ReadOnly;
     let kopia = kopia(connect_ok);
-    let (update, outcome) =
-        run_to_terminal(&kopia.client(), &spec, Ok(connect), access, &reporter).await;
+    let (update, outcome) = run_to_terminal(&kopia.client(), &spec, Ok(connect), &reporter).await;
     (update, outcome.is_ok())
 }
 
@@ -169,14 +167,7 @@ async fn a_restore_that_cannot_prepare_its_credentials_reports_the_failure() {
     let words = refused.to_string();
     let kopia = kopia(true);
     let before = chrono::Utc::now();
-    let (update, outcome) = run_to_terminal(
-        &kopia.client(),
-        &spec,
-        Err(refused),
-        RepositoryAccess::ReadOnly,
-        &reporter,
-    )
-    .await;
+    let (update, outcome) = run_to_terminal(&kopia.client(), &spec, Err(refused), &reporter).await;
     assert_eq!(outcome.unwrap_err().to_string(), words);
     assert_eq!(update.phase.as_deref(), Some("Failed"));
     assert!(update.failure.as_ref().unwrap().message.contains(&words));

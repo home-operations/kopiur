@@ -14,7 +14,7 @@ use kube::api::Api;
 
 use kopiur_api::backend::Backend;
 use kopiur_api::creds::mover_creds_secret_refs;
-use kopiur_kopia::{CacheTuning, KopiaClient, SessionCmd};
+use kopiur_kopia::{CacheTuning, DirectReadClient, KopiaClient, SessionCmd};
 use kopiur_mover::repo_meta::backend_to_repository_connect;
 
 use super::resolve::BrowseTarget;
@@ -25,17 +25,19 @@ use crate::error::{CliError, classify_kube};
 /// so one setting covers both worlds).
 const KOPIA_BINARY_ENV: &str = kopiur_mover::env::KOPIA_BINARY;
 
-/// A read-only local kopia connection. The private working directory (kopia
-/// config/cache/logs + staged file credentials) is removed on drop —
-/// best-effort, like any temp cleanup.
+/// A read-only local kopia connection.
 pub struct LocalSession {
-    client: KopiaClient,
-    workdir: PathBuf,
+    kopia: DirectReadClient,
+    _workdir: PrivateWorkdir,
 }
 
-impl Drop for LocalSession {
+/// The private working directory (kopia config/cache/logs + staged file
+/// credentials), removed on drop — best-effort, like any temp cleanup.
+struct PrivateWorkdir(PathBuf);
+
+impl Drop for PrivateWorkdir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.workdir);
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -224,21 +226,24 @@ impl LocalSession {
             builder = builder.env(k, v);
         }
         let client = builder.build();
-        let session = LocalSession { client, workdir };
+        // From here on a failure removes the directory again.
+        let workdir = PrivateWorkdir(workdir);
 
         eprintln!(
             "connecting to repository {} read-only with the local kopia…",
             target.repo.name
         );
-        session
-            .client
+        let kopia = client
             .repository_connect_readonly(&connect, CacheTuning::default())
             .await
             .map_err(|source| CliError::LocalKopia {
                 what: format!("read-only connect to repository {}", target.repo.name),
                 source: Box::new(source),
             })?;
-        Ok(session)
+        Ok(LocalSession {
+            kopia,
+            _workdir: workdir,
+        })
     }
 
     /// Run one session command and capture stdout (JSON surfaces).
@@ -256,14 +261,12 @@ impl LocalSession {
         cmd: SessionCmd,
         sink: &mut (dyn tokio::io::AsyncWrite + Unpin + Send),
     ) -> Result<u64, CliError> {
-        // argv[0] is the binary, which the client already holds.
-        let argv = cmd.argv("kopia");
-        let args = &argv[1..];
-        self.client
-            .run_raw_streaming(args, sink)
+        self.kopia
+            .stream_session_cmd(&cmd, sink)
             .await
             .map_err(|source| CliError::LocalKopia {
-                what: args.join(" "),
+                // argv[0] is the binary.
+                what: cmd.argv("kopia")[1..].join(" "),
                 source: Box::new(source),
             })
     }

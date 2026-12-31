@@ -1,7 +1,7 @@
 //! Snapshot deletion: the legacy single delete and the batched delete
 //! (one listing, bulk `kopia snapshot delete` per chunk).
 
-use kopiur_kopia::{KopiaClient, KopiaError};
+use kopiur_kopia::{DirectClient, KopiaError};
 use tracing::{info, warn};
 
 use kopiur_mover::batch_delete::{BatchDeletePlan, anchor_self_heal_allowed, plan_batch_delete};
@@ -17,7 +17,7 @@ use crate::flow::heal::live_id_for_heal;
 /// self-heal against one listing ([`plan_batch_delete`]) behind the SAME gate,
 /// [`anchor_self_heal_allowed`], so the data-loss rule lives in one place.
 ///
-/// kopia's [`KopiaClient::snapshot_delete`] is idempotent (a "no snapshots
+/// kopia's [`DirectClient::snapshot_delete`] is idempotent (a "no snapshots
 /// matched" miss is tolerated), so a delete-by-id call against a STALE id
 /// (kopia rewrites the manifest id on pin) silently no-ops — orphaning the
 /// live pinned manifest under `deletionPolicy: Delete`. When the gate below is
@@ -29,7 +29,7 @@ use crate::flow::heal::live_id_for_heal;
 /// carries a PARSEABLE `start_time`. When the gate is closed, only the recorded
 /// id is deleted; the self-heal is skipped and logged.
 pub(crate) async fn delete_one(
-    client: &KopiaClient,
+    client: &DirectClient,
     snapshot_id: &str,
     anchor: &SnapshotAnchor,
 ) -> std::result::Result<(), KopiaError> {
@@ -61,7 +61,7 @@ const SNAPSHOT_DELETE_CHUNK: usize = 500;
 /// repository open per member against a repository that just failed to open
 /// is the thundering herd this replaces.
 pub(crate) async fn delete_batch(
-    client: &KopiaClient,
+    client: &DirectClient,
     op: &SnapshotDeleteBatchOp,
 ) -> Result<StatusUpdate> {
     let listing = client
@@ -97,7 +97,7 @@ pub(crate) async fn delete_batch(
 ///   repository once per id;
 /// - any other failure (typically an id deleted between the listing and the
 ///   delete) retries each id alone with the idempotent single delete.
-async fn delete_chunk(client: &KopiaClient, ids: &[String], members: &[Vec<usize>]) -> Vec<usize> {
+async fn delete_chunk(client: &DirectClient, ids: &[String], members: &[Vec<usize>]) -> Vec<usize> {
     let err = match client.snapshot_delete_many(ids).await {
         Ok(()) => {
             info!(deleted = ids.len(), "batch snapshot delete committed");
@@ -125,7 +125,7 @@ async fn delete_chunk(client: &KopiaClient, ids: &[String], members: &[Vec<usize
 /// The non-retryable fallback: each id alone through the idempotent single
 /// delete (an id that vanished since the listing is success), attempting every
 /// id and returning the members whose delete really failed.
-async fn delete_each(client: &KopiaClient, ids: &[String], members: &[Vec<usize>]) -> Vec<usize> {
+async fn delete_each(client: &DirectClient, ids: &[String], members: &[Vec<usize>]) -> Vec<usize> {
     let mut failed = Vec::new();
     for (id, served) in ids.iter().zip(members) {
         if let Err(e) = client.snapshot_delete(id).await {

@@ -1,7 +1,7 @@
 //! Partial, in-place restore of selected snapshot paths (#689), with the
 //! symlink-safe target preparation it needs.
 
-use kopiur_kopia::{KopiaClient, KopiaError, KopiaErrorClass, SnapshotPathKind};
+use kopiur_kopia::{DirectReadClient, KopiaError, KopiaErrorClass, SnapshotPathKind};
 use tracing::info;
 
 use kopiur_mover::error::{KopiaOp, MoverError, RestoreError, Result};
@@ -28,7 +28,7 @@ use crate::flow::heal::live_id_for_heal;
 /// on the volume would otherwise redirect both the mover's `mkdir` and kopia's
 /// writes outside the target PVC — into another mount of the mover pod.
 pub(crate) async fn restore_selected_paths(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     op: &RestoreOp,
     snapshot_id: &str,
     paths: &[String],
@@ -194,7 +194,7 @@ fn create_one_dir(path: &std::path::Path) -> Result<()> {
 
 /// Probe every selected path in `snapshot_id`, in selection order.
 async fn probe_selection(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     snapshot_id: &str,
     paths: &[String],
 ) -> std::result::Result<Vec<(String, SnapshotPathKind)>, KopiaError> {

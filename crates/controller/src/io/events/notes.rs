@@ -153,6 +153,33 @@ pub(crate) fn backend_failure_event(
                 .fix("check the source volume and the mover pod logs; the run retries")
                 .to_string(),
         ),
+        KopiaErrorClass::ServerAccessDenied => (
+            CHECK_CREDENTIALS_ACTION,
+            Diagnostic::new("the kopia server denied access")
+                .because(detail)
+                .fix(
+                    "check the login's username, hostname and password Secret, and that the \
+                     server's access rules allow both snapshots and policies for this identity",
+                )
+                .to_string(),
+        ),
+        KopiaErrorClass::ServerCertificateUntrusted => (
+            CHECK_BACKEND_ACTION,
+            Diagnostic::new("the kopia server's certificate is not trusted")
+                .because(detail)
+                .fix(
+                    "pin the fingerprint of the certificate the server serves now, or trust \
+                     the CA that signed it for this host name",
+                )
+                .to_string(),
+        ),
+        KopiaErrorClass::UnsupportedOnServer => (
+            CHECK_BACKEND_ACTION,
+            Diagnostic::new("a kopia server does not offer this operation")
+                .because(detail)
+                .fix("run it where the repository's storage is connected directly")
+                .to_string(),
+        ),
         KopiaErrorClass::Unknown => (
             CHECK_BACKEND_ACTION,
             Diagnostic::new("the repository backend returned an unexpected error")

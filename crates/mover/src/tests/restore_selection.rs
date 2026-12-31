@@ -190,7 +190,7 @@ async fn restore_with_heal_without_start_time_refuses_the_path_only_match() {
     let log = dir.path().join("argv.log");
     let s = heal_shim(&log);
     let op = heal_restore_op("/data", None, &[]);
-    let err = restore_with_heal(&s.client(), &op, "stale-id")
+    let err = restore_with_heal(&s.session(), &op, "stale-id")
         .await
         .expect_err("no start_time: the original not-found must surface");
     assert_gone(&err, KopiaOp::SnapshotRestore, HealRefusal::NoStartTime);
@@ -207,7 +207,7 @@ async fn restore_with_heal_with_matching_start_time_heals() {
     let log = dir.path().join("argv.log");
     let s = heal_shim(&log);
     let op = heal_restore_op("/data", Some(HEAL_START), &[]);
-    let restored = restore_with_heal(&s.client(), &op, "stale-id")
+    let restored = restore_with_heal(&s.session(), &op, "stale-id")
         .await
         .expect("a start-time anchor heals to the pinned rewrite");
     assert_eq!(restored, "other");
@@ -223,7 +223,7 @@ async fn restore_selected_paths_without_start_time_refuses_the_path_only_match()
     let s = heal_shim(&log);
     let target_path = target.path().to_str().unwrap();
     let op = heal_restore_op(target_path, None, &["docs"]);
-    let err = restore_selected_paths(&s.client(), &op, "stale-id", &["docs".to_string()])
+    let err = restore_selected_paths(&s.session(), &op, "stale-id", &["docs".to_string()])
         .await
         .expect_err("no start_time: the original not-found must surface");
     assert_gone(&err, KopiaOp::RestorePathProbe, HealRefusal::NoStartTime);
@@ -242,7 +242,7 @@ async fn restore_selected_paths_with_matching_start_time_heals() {
     let s = heal_shim(&log);
     let target_path = target.path().to_str().unwrap();
     let op = heal_restore_op(target_path, Some(HEAL_START), &["docs"]);
-    let restored = restore_selected_paths(&s.client(), &op, "stale-id", &["docs".to_string()])
+    let restored = restore_selected_paths(&s.session(), &op, "stale-id", &["docs".to_string()])
         .await
         .expect("a start-time anchor heals to the pinned rewrite");
     assert_eq!(restored, "other");
@@ -308,7 +308,7 @@ esac
 "#,
     );
     let op = heal_restore_op("/data", Some(HEAL_START), &[]);
-    let err = restore_with_heal(&s.client(), &op, "stale-id")
+    let err = restore_with_heal(&s.session(), &op, "stale-id")
         .await
         .expect_err("the re-resolving list failed");
     assert_gone(
@@ -328,7 +328,7 @@ async fn restore_with_heal_with_no_matching_snapshot_reports_it_gone() {
     let log = dir.path().join("argv.log");
     let s = heal_shim(&log);
     let op = heal_restore_op("/data", Some("2020-01-01T00:00:00Z"), &[]);
-    let err = restore_with_heal(&s.client(), &op, "stale-id")
+    let err = restore_with_heal(&s.session(), &op, "stale-id")
         .await
         .expect_err("no snapshot started at the anchor's time");
     assert_gone(&err, KopiaOp::SnapshotRestore, HealRefusal::NoMatch);

@@ -126,7 +126,7 @@ impl BatchDeletePlan {
 
 /// Plan a batch against `listing`, a raw `snapshot list --all --json` that
 /// includes incomplete manifests (see
-/// [`kopiur_kopia::KopiaClient::snapshot_list_all_with_incomplete`]). A
+/// [`kopiur_kopia::DirectReadClient::snapshot_list_all_with_incomplete`]). A
 /// checkpoint a `Snapshot` points at is still a manifest id to delete. Only the
 /// self-heal matcher is restricted to complete snapshots.
 pub fn plan_batch_delete(

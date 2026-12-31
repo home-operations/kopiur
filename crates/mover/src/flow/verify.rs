@@ -1,16 +1,14 @@
 //! The `Verify` flow (ADR-0005 §4): quick (`snapshot verify`) or deep
 //! (scratch-restore) tier, the optional `successExpr`, and the status PATCH.
 
-use kopiur_kopia::{ConnectSpec, KopiaClient, KopiaError};
+use kopiur_kopia::{ConnectSpec, DirectReadClient, KopiaClient, KopiaError};
 use tracing::{error, info};
 
 use kopiur_mover::error::{KopiaOp, MoverError, Result, VerifyError};
 use kopiur_mover::resolve::matches_source;
 use kopiur_mover::status::{patch_target_status, verify_failed_body, verify_ok_body};
 use kopiur_mover::verify::quick_coverage;
-use kopiur_mover::workspec::{
-    self, DeepVerify, MoverWorkSpec, QuickVerify, RepositoryAccess, VerifyOp, VerifyTier,
-};
+use kopiur_mover::workspec::{self, DeepVerify, MoverWorkSpec, QuickVerify, VerifyOp, VerifyTier};
 
 use crate::flow::connect::connect_and_throttle;
 
@@ -47,23 +45,18 @@ pub(crate) async fn run_verify_flow(
     // Connect AND cap, as one operation: verification READS the repository — a
     // deep verify scratch-restores a whole snapshot — so it is throttled like
     // any other data flow.
-    if let Err(e) = connect_and_throttle(
-        client,
-        connect,
-        spec.cache,
-        &spec.throttle,
-        RepositoryAccess::ReadWrite,
-    )
-    .await
-    {
-        return verify_terminal(spec, op, e.into_mover_error(KopiaOp::VerifyConnect)).await;
-    }
+    let session = match connect_and_throttle(client, connect, spec.cache, &spec.throttle).await {
+        Ok(session) => session,
+        Err(e) => {
+            return verify_terminal(spec, op, e.into_mover_error(KopiaOp::VerifyConnect)).await;
+        }
+    };
 
     // Run the tier and collect the result environment for successExpr. A kopia
     // failure is terminal; a clean run yields the stats the predicate inspects.
     let tier = match &op.tier {
-        VerifyTier::Quick(q) => run_quick_tier(client, spec, q).await,
-        VerifyTier::Deep(d) => run_deep_tier(client, spec, d).await,
+        VerifyTier::Quick(q) => run_quick_tier(&session, spec, q).await,
+        VerifyTier::Deep(d) => run_deep_tier(&session, spec, d).await,
     };
     if let Err(failure) = tier.and_then(|tier| check_success_expr(op, tier)) {
         let message = failure.condition_message();
@@ -126,7 +119,7 @@ impl From<MoverError> for VerifyFailure {
 /// The quick tier: `kopia snapshot verify` scoped to this policy's identity,
 /// then the coverage proof from the newest matching manifest.
 pub(crate) async fn run_quick_tier(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     spec: &MoverWorkSpec,
     q: &QuickVerify,
 ) -> std::result::Result<TierOutcome, VerifyFailure> {
@@ -205,7 +198,7 @@ pub(crate) async fn run_quick_tier(
 /// The deep tier: scratch-restore the chosen (or newest) snapshot and count
 /// what arrived.
 async fn run_deep_tier(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     spec: &MoverWorkSpec,
     d: &DeepVerify,
 ) -> std::result::Result<TierOutcome, VerifyFailure> {
@@ -311,7 +304,7 @@ fn check_success_expr(op: &VerifyOp, tier: TierOutcome) -> std::result::Result<(
 /// manifest entry is returned so callers can read both its id (deep-verify
 /// restore target) and its `stats` (quick-verify predicate environment).
 async fn resolve_latest_snapshot(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     spec: &MoverWorkSpec,
 ) -> Result<Option<kopiur_kopia::SnapshotListEntry>, KopiaError> {
     let mut list = client.snapshot_list(None).await?;

@@ -4,7 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use super::KopiaClient;
+use super::arg::plain;
+use super::connected::{ReadSession, Route, WriteSession};
 use super::output::decode_create_outcome;
 use super::push_tristate;
 use crate::error::KopiaError;
@@ -62,7 +63,7 @@ pub struct SnapshotCreateOptions {
     pub extra_args: Vec<String>,
 }
 
-impl KopiaClient {
+impl<R: Route> WriteSession<R> {
     /// Create a snapshot of `source_path` with the given `tags`
     /// (`key:value`) and kopia's own defaults for `snapshot create`'s tuning
     /// knobs. Returns the parsed create result.
@@ -101,7 +102,9 @@ impl KopiaClient {
         opts: &SnapshotCreateOptions,
     ) -> Result<SnapshotCreateResult, KopiaError> {
         let args = snapshot_create_args(source_path, None, tags, override_source, opts);
-        self.run_json(&args, "snapshot create result").await
+        self.runner()
+            .run_json(&args, "snapshot create result")
+            .await
     }
 
     /// [`Self::snapshot_create_with`], but able to say "kopia deliberately
@@ -130,10 +133,15 @@ impl KopiaClient {
         opts: &SnapshotCreateOptions,
     ) -> Result<SnapshotCreateOutcome, KopiaError> {
         let args = snapshot_create_args(source_path, None, tags, override_source, opts);
-        let out = self.run_ok_full(&args, &BTreeMap::new()).await?;
+        let out = self
+            .runner()
+            .run_ok_full(&plain(&args), &BTreeMap::new())
+            .await?;
         decode_create_outcome(&out)
     }
+}
 
+impl<R: Route> ReadSession<R> {
     /// List COMPLETE snapshots, optionally filtered by source identity. With no
     /// filter this lists all snapshots in the repository.
     ///
@@ -151,7 +159,9 @@ impl KopiaClient {
             // kopia accepts the identity string as a positional source filter.
             args.push(src.identity());
         }
-        Ok(complete_only(self.run_json(&args, "snapshot list").await?))
+        Ok(complete_only(
+            self.runner().run_json(&args, "snapshot list").await?,
+        ))
     }
 
     /// List EVERY snapshot in the repository regardless of owning identity
@@ -190,10 +200,13 @@ impl KopiaClient {
     pub async fn snapshot_list_all_with_incomplete(
         &self,
     ) -> Result<Vec<SnapshotListEntry>, KopiaError> {
-        self.run_json(&snapshot_list_all_args(), "snapshot list --all")
+        self.runner()
+            .run_json(&snapshot_list_all_args(), "snapshot list --all")
             .await
     }
+}
 
+impl<R: Route> WriteSession<R> {
     /// Delete many snapshot manifests in ONE kopia invocation
     /// (`kopia snapshot delete <id>... --delete`): one repository open and one
     /// index load for the whole set, instead of one per id (issue #477).
@@ -211,7 +224,7 @@ impl KopiaClient {
         let mut args = vec!["snapshot".to_string(), "delete".to_string()];
         args.extend(ids.iter().cloned());
         args.push("--delete".into());
-        self.run_ok(&args).await.map(|_| ())
+        self.runner().run_ok(&args).await.map(|_| ())
     }
 
     /// Delete a single snapshot by manifest id. kopia's `snapshot delete`
@@ -232,7 +245,7 @@ impl KopiaClient {
             id.to_string(),
             "--delete".into(),
         ];
-        match self.run_ok(&args).await {
+        match self.runner().run_ok(&args).await {
             Ok(_) => Ok(()),
             Err(KopiaError::NonZeroExit { stderr_tail, .. })
                 if stderr_tail.contains("no snapshots matched") =>
@@ -243,12 +256,14 @@ impl KopiaClient {
             Err(e) => Err(e),
         }
     }
+}
 
+impl<R: Route> ReadSession<R> {
     /// Verify repository/snapshot integrity (`kopia snapshot verify`). Success is
     /// exit code 0; a verification failure surfaces as a non-zero exit.
     pub async fn snapshot_verify(&self, opts: &VerifyOptions) -> Result<(), KopiaError> {
         let args = verify_args(opts);
-        self.run_ok(&args).await.map(|_| ())
+        self.runner().run_ok(&args).await.map(|_| ())
     }
 
     /// Estimate the size/scope of snapshotting `source_path`
@@ -259,9 +274,11 @@ impl KopiaClient {
             "estimate".into(),
             source_path.to_string(),
         ];
-        self.run_ok(&args).await.map(|_| ())
+        self.runner().run_ok(&args).await.map(|_| ())
     }
+}
 
+impl<R: Route> WriteSession<R> {
     /// Add a pin to a snapshot so maintenance/expiration never deletes it
     /// (`kopia snapshot pin <id> --add <pin>`). Used to protect snapshots whose
     /// `Snapshot` carries `deletionPolicy: Retain`.
@@ -273,7 +290,7 @@ impl KopiaClient {
             "--add".into(),
             pin.to_string(),
         ];
-        self.run_ok(&args).await.map(|_| ())
+        self.runner().run_ok(&args).await.map(|_| ())
     }
 
     /// Remove a pin from a snapshot (`kopia snapshot pin <id> --remove <pin>`).
@@ -285,7 +302,7 @@ impl KopiaClient {
             "--remove".into(),
             pin.to_string(),
         ];
-        self.run_ok(&args).await.map(|_| ())
+        self.runner().run_ok(&args).await.map(|_| ())
     }
 
     /// Expire snapshots per the repository's policy
@@ -296,7 +313,7 @@ impl KopiaClient {
         if delete {
             args.push("--delete".into());
         }
-        self.run_ok(&args).await.map(|_| ())
+        self.runner().run_ok(&args).await.map(|_| ())
     }
 }
 
@@ -354,7 +371,7 @@ pub(super) fn snapshot_create_args(
     args
 }
 
-/// The `kopia snapshot create` argv for a path source with no source override: exactly what [`KopiaClient::snapshot_create_with`] runs for those
+/// The `kopia snapshot create` argv for a path source with no source override: exactly what [`WriteSession::snapshot_create_with`] runs for those
 /// inputs. Public so the flag-coverage round-trip tests can assert what a
 /// `SnapshotPolicy` field puts on the command line without spawning kopia.
 pub fn snapshot_create_argv(

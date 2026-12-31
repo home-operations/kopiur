@@ -1,10 +1,16 @@
-//! `run_raw_streaming`: verbatim binary stdout, a failing sink is not a
+//! `stream_session_cmd`: verbatim binary stdout, a failing sink is not a
 //! kopia spawn failure, and the stderr tail on a non-zero exit.
 
 use super::*;
 
+fn show(oid: &str) -> kopiur_kopia::SessionCmd {
+    kopiur_kopia::SessionCmd::ShowObject {
+        oid: kopiur_kopia::ObjectId::parse(oid).expect("valid oid"),
+    }
+}
+
 #[tokio::test]
-async fn run_raw_streaming_streams_binary_stdout_verbatim() {
+async fn stream_session_cmd_streams_binary_stdout_verbatim() {
     // `kopia show <file-oid>` streams raw bytes — including NULs and bytes that
     // are not valid UTF-8 — so the streaming path must be binary-safe and must
     // not line-split. The shim emits a deterministic non-UTF-8 byte sequence.
@@ -15,14 +21,10 @@ printf 'head\0\377\376body\nline2-no-trailing-newline'
 exit 0
 "#,
     );
-    let client = s.client();
+    let session = s.session();
     let mut sink: Vec<u8> = Vec::new();
-    let args = kopiur_kopia::SessionCmd::ShowObject {
-        oid: kopiur_kopia::ObjectId::parse("kfile").expect("valid oid"),
-    }
-    .argv("ignored-bin");
-    let n = client
-        .run_raw_streaming(&args[1..], &mut sink)
+    let n = session
+        .stream_session_cmd(&show("kfile"), &mut sink)
         .await
         .expect("streaming success");
     let want = b"head\0\xff\xfebody\nline2-no-trailing-newline".to_vec();
@@ -74,13 +76,9 @@ printf 'some object bytes'
 exit 0
 "#,
     );
-    let client = s.client();
-    let args = kopiur_kopia::SessionCmd::ShowObject {
-        oid: kopiur_kopia::ObjectId::parse("kfile").expect("valid oid"),
-    }
-    .argv("ignored-bin");
-    let err = client
-        .run_raw_streaming(&args[1..], &mut BrokenSink)
+    let session = s.session();
+    let err = session
+        .stream_session_cmd(&show("kfile"), &mut BrokenSink)
         .await
         .expect_err("a broken sink must fail the stream");
 
@@ -109,7 +107,7 @@ exit 0
 }
 
 #[tokio::test]
-async fn run_raw_streaming_nonzero_exit_carries_stderr_tail() {
+async fn stream_session_cmd_nonzero_exit_carries_stderr_tail() {
     let s = shim(
         r#"#!/bin/sh
 printf 'partial' 
@@ -117,10 +115,10 @@ echo 'object not found' 1>&2
 exit 1
 "#,
     );
-    let client = s.client();
+    let session = s.session();
     let mut sink: Vec<u8> = Vec::new();
-    let err = client
-        .run_raw_streaming(&["show".to_string(), "kmissing".to_string()], &mut sink)
+    let err = session
+        .stream_session_cmd(&show("kmissing"), &mut sink)
         .await
         .expect_err("non-zero exit must error");
     match err {

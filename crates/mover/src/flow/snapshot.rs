@@ -1,7 +1,7 @@
 //! The backup itself: apply the resolved kopia policy, then `snapshot create`
 //! from a filesystem path or a workload-pod stream.
 
-use kopiur_kopia::KopiaClient;
+use kopiur_kopia::DirectClient;
 use tracing::{info, warn};
 
 use kopiur_mover::error::{KopiaOp, MoverError, Result};
@@ -14,7 +14,7 @@ use crate::flow::kopia;
 /// kopia policy, create the snapshot (filesystem or stream), and map the
 /// outcome to the terminal status update.
 pub(crate) async fn run_snapshot(
-    client: &KopiaClient,
+    client: &DirectClient,
     spec: &MoverWorkSpec,
     op: &SnapshotOp,
 ) -> Result<StatusUpdate> {

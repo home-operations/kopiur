@@ -22,7 +22,7 @@ use crate::workspec::StreamExecSpec;
 /// reporting that as a completed restore would be worse than reporting nothing.
 pub async fn restore_into_pod(
     client: &kube::Client,
-    kopia: &kopiur_kopia::KopiaClient,
+    kopia: &kopiur_kopia::DirectReadClient,
     spec: &StreamExecSpec,
     object_id: &str,
 ) -> Result<()> {

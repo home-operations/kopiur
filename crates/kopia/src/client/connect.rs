@@ -29,11 +29,12 @@ use std::path::PathBuf;
 ///   * rclone:`Rclone::config_file` → rclone `--config` (a file path)
 ///   * all:   `KOPIA_PASSWORD` (the repository encryption password; env)
 ///
-/// This is the full set of kopia 0.23 `repository connect/create` backends. The
-/// operator's CRD `Backend` enum maps onto the first eight; `Gdrive`,
-/// `FromConfig`, and `Server` are exposed for client completeness (a kopia
-/// client connecting to an existing kopia API server is a legitimate backend —
-/// distinct from *running* a server, which the operator deliberately does not do).
+/// These are kopia 0.23's storage backends. The operator's CRD `Backend` enum maps
+/// onto the first eight; `Gdrive` is exposed for client completeness. A kopia
+/// repository server is not a storage backend and has its own input,
+/// [`ServerConnect`](super::ServerConnect), because it can neither be created nor
+/// mirrored to, and what it connects to supports fewer verbs. kopia's `from-config`
+/// is left out: it takes a token on argv that can contain the repository password.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectSpec {
     /// Filesystem backend at a local path (used in-cluster for hostPath/PVC
@@ -149,21 +150,6 @@ pub enum ConnectSpec {
         /// Secret at runtime; `None` uses kopia's ambient credential lookup.
         credentials_file: Option<String>,
     },
-    /// Reconnect from a kopia configuration token/file (`repository connect
-    /// from-config`). Exactly one of `file`/`token` is meaningful.
-    FromConfig {
-        /// Path to a kopia config file.
-        file: Option<String>,
-        /// A kopia configuration token.
-        token: Option<String>,
-    },
-    /// Connect to an existing kopia API server as a client.
-    Server {
-        /// Server URL.
-        url: String,
-        /// Expected server TLS certificate fingerprint (sha256 hex).
-        fingerprint: Option<String>,
-    },
 }
 
 /// Per-connection kopia cache budgets, applied at `repository connect`/`create`
@@ -203,16 +189,13 @@ impl CacheTuning {
     }
 }
 
-/// Options for `kopia repository connect` beyond backend/cache selection.
-/// `Copy` + `Default` so the common read-write, non-persisted connect is
-/// `ConnectOptions::default()` — which produces byte-identical argv to a
-/// pre-`ConnectOptions` [`KopiaClient::repository_connect`](super::KopiaClient::repository_connect).
+/// Options for `kopia repository connect` beyond backend/cache selection. Whether the
+/// connection is read-only is not one of them: that decides the session's type, so it
+/// is the choice between
+/// [`KopiaClient::repository_connect`](super::KopiaClient::repository_connect) and
+/// [`KopiaClient::repository_connect_readonly`](super::KopiaClient::repository_connect_readonly).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ConnectOptions {
-    /// `--readonly`: persist kopia's read-only bit into the client config, so
-    /// every subsequent invocation on this connection is structurally unable
-    /// to mutate the repository (browse sessions; replication source connects).
-    pub readonly: bool,
     /// `--persist-credentials`: write the repository password beside the
     /// config file (`<config>.kopia-password`) so later invocations reading
     /// that config — including `kopia snapshot migrate --source-config` run
@@ -222,23 +205,30 @@ pub struct ConnectOptions {
     pub persist_credentials: bool,
 }
 
+/// Whether a connect asks kopia for its persistent read-only client-config bit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Access {
+    ReadWrite,
+    ReadOnly,
+}
+
 /// Build the args for `kopia repository connect <backend> [flags]`. Pure so the
 /// option → argv mapping is unit-testable without spawning kopia.
-/// `--readonly` (kopia's persistent read-only client-config bit) is appended
-/// only for read-only connects (browse sessions; replication source connects),
-/// then `--persist-credentials` when the password must be written beside the
-/// config file. An all-default [`ConnectOptions`] appends nothing — byte-for-
-/// byte the pre-`ConnectOptions` read-write argv.
+/// `--readonly` is appended only for read-only connects (restores, browse sessions,
+/// replication source connects), then `--persist-credentials` when the password must
+/// be written beside the config file.
 pub(super) fn connect_args(
     spec: &ConnectSpec,
     cache: CacheTuning,
+    access: Access,
     opts: ConnectOptions,
 ) -> Vec<String> {
     let mut args = vec!["repository".into(), "connect".into()];
     args.extend(spec.backend_args());
     args.extend(cache.args());
-    if opts.readonly {
-        args.push("--readonly".into());
+    match access {
+        Access::ReadWrite => {}
+        Access::ReadOnly => args.push("--readonly".into()),
     }
     if opts.persist_credentials {
         args.push("--persist-credentials".into());

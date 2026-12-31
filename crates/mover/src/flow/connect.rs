@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use kopiur_kopia::{ConnectOptions, ConnectSpec, KopiaClient, KopiaError};
+use kopiur_kopia::{ConnectSpec, DirectClient, DirectReadClient, KopiaClient, KopiaError};
 use tracing::info;
 
 use kopiur_mover::bootstrap::BootstrapResult;
@@ -63,6 +63,25 @@ impl ConnectFailure {
     }
 }
 
+/// A connection opened with an access only known at run time
+/// ([`open_and_throttle`]). Flows whose access is fixed get the session itself.
+pub(crate) enum OpenRepository {
+    /// Connected read-write.
+    ReadWrite(DirectClient),
+    /// Connected `--readonly`.
+    ReadOnly(DirectReadClient),
+}
+
+impl OpenRepository {
+    /// The verbs both accesses allow.
+    pub(crate) fn reader(&self) -> &DirectReadClient {
+        match self {
+            OpenRepository::ReadWrite(session) => session,
+            OpenRepository::ReadOnly(session) => session,
+        }
+    }
+}
+
 /// Open a repository connection **and** apply its throttle, as ONE operation.
 ///
 /// This is the funnel every flow that owns its own connect goes through (the
@@ -82,28 +101,62 @@ impl ConnectFailure {
 /// obtaining its cap. `connect_funnel_is_the_only_way_flows_connect` (in
 /// `src/tests/throttle_tests.rs`) makes an attempt to bypass it loud.
 ///
-/// `access` is the connection mode, passed by every caller rather than
-/// defaulted: a read-only volume under a read-write connect fails reads once
-/// kopia's manifest auto-compaction kicks in (see [`RepositoryAccess`]), so each
-/// flow states which one it is.
+/// The connection mode is chosen by every caller rather than defaulted: a
+/// read-only volume under a read-write connect fails reads once kopia's manifest
+/// auto-compaction kicks in (see [`RepositoryAccess`]), so each flow states which
+/// one it is, by calling this, [`connect_read_only_and_throttle`] or
+/// [`open_and_throttle`].
 pub(crate) async fn connect_and_throttle(
     client: &KopiaClient,
     connect: &ConnectSpec,
     cache: kopiur_kopia::CacheTuning,
     throttle: &ThrottleSpec,
-    access: RepositoryAccess,
-) -> std::result::Result<(), ConnectFailure> {
-    let options = ConnectOptions {
-        readonly: access.connects_read_only(),
-        persist_credentials: false,
-    };
-    client
-        .repository_connect_with(connect, cache, options)
+) -> std::result::Result<DirectClient, ConnectFailure> {
+    let session = client
+        .repository_connect(connect, cache)
         .await
         .map_err(ConnectFailure::Connect)?;
-    repository_throttle_set(client, throttle)
+    repository_throttle_set(&session, throttle)
         .await
-        .map_err(ConnectFailure::Throttle)
+        .map_err(ConnectFailure::Throttle)?;
+    Ok(session)
+}
+
+/// [`connect_and_throttle`] for a run that only reads.
+async fn connect_read_only_and_throttle(
+    client: &KopiaClient,
+    connect: &ConnectSpec,
+    cache: kopiur_kopia::CacheTuning,
+    throttle: &ThrottleSpec,
+) -> std::result::Result<DirectReadClient, ConnectFailure> {
+    let session = client
+        .repository_connect_readonly(connect, cache)
+        .await
+        .map_err(ConnectFailure::Connect)?;
+    repository_throttle_set(&session, throttle)
+        .await
+        .map_err(ConnectFailure::Throttle)?;
+    Ok(session)
+}
+
+/// [`connect_and_throttle`] with the access the work spec asks for.
+pub(crate) async fn open_and_throttle(
+    client: &KopiaClient,
+    connect: &ConnectSpec,
+    cache: kopiur_kopia::CacheTuning,
+    throttle: &ThrottleSpec,
+    access: RepositoryAccess,
+) -> std::result::Result<OpenRepository, ConnectFailure> {
+    match access {
+        RepositoryAccess::ReadWrite => connect_and_throttle(client, connect, cache, throttle)
+            .await
+            .map(OpenRepository::ReadWrite),
+        RepositoryAccess::ReadOnly => {
+            connect_read_only_and_throttle(client, connect, cache, throttle)
+                .await
+                .map(OpenRepository::ReadOnly)
+        }
+    }
 }
 
 /// Apply the work spec's [`ThrottleSpec`] (`moverDefaults.throttle`, ADR-0005
@@ -164,7 +217,7 @@ pub(crate) async fn connect_and_throttle(
 /// needed anywhere, and `mode: ReadOnly` repositories are throttled like any
 /// other.
 pub(crate) async fn apply_repository_throttle(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     throttle: &ThrottleSpec,
 ) -> Result<()> {
     repository_throttle_set(client, throttle)
@@ -178,7 +231,7 @@ pub(crate) async fn apply_repository_throttle(
 /// [`apply_repository_throttle`] with the bare kopia error, for
 /// [`connect_and_throttle`], whose [`ConnectFailure`] labels the op itself.
 async fn repository_throttle_set(
-    client: &KopiaClient,
+    client: &DirectReadClient,
     throttle: &ThrottleSpec,
 ) -> std::result::Result<(), KopiaError> {
     if throttle.is_empty() {
