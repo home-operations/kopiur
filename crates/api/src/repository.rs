@@ -39,7 +39,8 @@ pub use parameters::{
 pub use phase::RepositoryPhase;
 pub use route::{CatalogVisibility, DirectAccess, OtherWriters, RepositoryRoute, ServerAccess};
 pub use status::{
-    CatalogCoverage, CatalogStatus, RepositoryHealthStatus, RepositoryStatus, StorageStats,
+    CatalogCoverage, CatalogStatus, RepositoryHealthStatus, RepositoryStatus, ServerConnectInputs,
+    StorageStats,
 };
 
 /// A kopia repository owned by one namespace, referenced by `SnapshotPolicy`s and `Restore`s.

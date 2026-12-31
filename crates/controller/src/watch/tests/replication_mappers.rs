@@ -332,6 +332,7 @@ fn snapshot_replication_cluster_secret_mapper_joins_through_the_cluster_repo() {
         &srepl_reader,
         &crepo_reader,
         &secret_meta("shared-pw", "kopiur-system"),
+        None,
     );
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].name, "offsite");
@@ -340,6 +341,7 @@ fn snapshot_replication_cluster_secret_mapper_joins_through_the_cluster_repo() {
             &srepl_reader,
             &crepo_reader,
             &secret_meta("shared-pw", "elsewhere"),
+            None,
         )
         .is_empty(),
         "a ClusterRepository's Secret ref pins its namespace"

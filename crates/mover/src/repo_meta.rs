@@ -69,32 +69,6 @@ pub fn filesystem_repo_volume(
     })
 }
 
-/// The TLS CA-bundle `ConfigMap` key reference an object-store backend declares,
-/// if any: [`Backend::tls_ca_bundle_ref`] as a function. The controller's
-/// `resolve_backend_ca` reads the referenced content at Job-build time;
-/// [`backend_tls_ca_configmap`] projects just the name for the ConfigMap→repo
-/// watch.
-pub fn backend_tls_ca_keyref(backend: &Backend) -> Option<&kopiur_api::common::ConfigMapKeyRef> {
-    backend.tls_ca_bundle_ref()
-}
-
-/// The TLS CA-bundle `ConfigMap` name an object-store backend references, if
-/// any. Used by the ConfigMap→repo watch so editing a CA bundle re-triggers a
-/// connect. Name-only projection of [`backend_tls_ca_keyref`].
-pub fn backend_tls_ca_configmap(backend: &Backend) -> Option<&str> {
-    backend_tls_ca_keyref(backend).and_then(|c| c.config_map_name.as_deref())
-}
-
-/// A repository behind a kopia server was given to something that can only open
-/// storage directly: [`backend_to_direct_connect`], and the callers that cannot run
-/// against a server.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error(
-    "spec.backend.kopiaServer is not supported by this version of kopiur yet, so nothing runs \
-     against this repository. Fix: use a repository on direct storage, or upgrade kopiur"
-)]
-pub struct KopiaServerUnsupported;
-
 /// Why a backend cannot be turned into a work spec's `repository`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConnectError {
@@ -140,17 +114,6 @@ pub fn backend_to_repository_connect(
             let access = ServerAccess::parse(server).map_err(RouteError::from)?;
             Ok(ServerConnectSpec::new(&access, mode, ca_bundle_pem)?.into())
         }
-    }
-}
-
-/// [`backend_to_repository_connect`] for work that needs the storage itself.
-pub fn backend_to_direct_connect(
-    backend: &Backend,
-    ca_bundle_pem: Option<String>,
-) -> Result<DirectConnect, KopiaServerUnsupported> {
-    match backend.split() {
-        BackendRef::Direct(direct) => Ok(direct_to_repository_connect(&direct, ca_bundle_pem)),
-        BackendRef::Server(_) => Err(KopiaServerUnsupported),
     }
 }
 

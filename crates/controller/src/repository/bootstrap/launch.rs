@@ -14,9 +14,10 @@ use kopiur_api::backend::Backend;
 use kopiur_api::common::CatalogBounds;
 
 use super::BootstrapScope;
+use super::attempt::{attempted_inputs, inputs_changed, live_inputs};
 use super::finalize::finalize_bootstrap;
 use super::launch_job::{LaunchPlan, launch_job};
-use super::server::{FreshConnect, live_password_version, password_outdated};
+use super::server::FreshConnect;
 use crate::catalog;
 use crate::context::Context;
 use crate::error::Result;
@@ -189,12 +190,12 @@ pub(crate) async fn bootstrap_via_mover<R: RepoObject>(
     // Behind a kopia server: an acknowledged URL and a changed login are news too, and
     // neither shows in the generation. Strict like a spec change, so that a refusal is
     // reported for what it is and a success may record the new URL.
-    let live_password = live_password_version(ctx, repo, &route, job_ns).await?;
+    let live = live_inputs(s, &route).await?;
     let fresh = FreshConnect::decide(
         &route,
         repo.any().observed_id().as_ref(),
         repo.any().resolved_credential_version(),
-        live_password.as_deref(),
+        live.as_ref().and_then(|l| l.credential_version.as_deref()),
     );
     // This finished Job IS the probe's own result (we launched it and stamped
     // `probeAttemptAt`): interpret it gently (the sensor path — `Ready` under Alert
@@ -230,10 +231,9 @@ pub(crate) async fn bootstrap_via_mover<R: RepoObject>(
         // generation (not `observedGeneration`) is what keeps this
         // livelock-free: the replacement Job carries the current generation,
         // so its own result — success OR failure — is always consumed.
-        let stamped_password =
-            io::bootstrap_job_credential_version(job.metadata.annotations.as_ref());
+        let attempted = attempted_inputs(&route, job.metadata.annotations.as_ref());
         if crate::snapshot::job_terminal_state(&job).is_some()
-            && (password_outdated(&route, stamped_password, live_password.as_deref())
+            && (inputs_changed(attempted.as_ref(), live.as_ref())
                 || super::stale_bootstrap_job(
                     job.metadata
                         .annotations
@@ -259,7 +259,7 @@ pub(crate) async fn bootstrap_via_mover<R: RepoObject>(
                 live_ack = ?launch_reinit_ack,
                 repo_kind = R::KIND_STR,
                 "replacing a stale finished bootstrap Job (older generation, new \
-                 allow-reinitialize ack, or changed kopia server password)"
+                 allow-reinitialize ack, or changed password or CA bundle of a kopia server)"
             );
             io::delete_mover_run(&ctx.client, job_ns, &job_name).await?;
             return Ok(Action::requeue(Duration::from_secs(5)));
@@ -364,7 +364,8 @@ pub(crate) async fn bootstrap_via_mover<R: RepoObject>(
                     probe_run,
                     seed_armed,
                     &index_blob_observed_at,
-                    stamped_password,
+                    io::bootstrap_job_credential_version(job.metadata.annotations.as_ref()),
+                    attempted.as_ref(),
                 )
                 .await
             }
@@ -406,10 +407,17 @@ pub(crate) async fn bootstrap_via_mover<R: RepoObject>(
     // `bootstrap_create_due` is unconditionally true for any non-Ready phase —
     // so this launch-side gate is what makes `strict_retry_backoff` real. A
     // spec change bypasses it: the user changed config (e.g. fixed the
-    // endpoint) and expects an immediate retry. A fresh connect that keeps failing while
-    // the phase stays `Ready` (`onFailure: Alert`) is held the same way: the first one
-    // has no streak and runs at once.
+    // endpoint) and expects an immediate retry. So does whatever a kopia server's answer
+    // depends on: the login's password, an acknowledged URL, the CA bundle. The attempt
+    // that follows records them if it fails, so the same again is held. A fresh connect
+    // that keeps failing while the phase stays `Ready` (`onFailure: Alert`) is held the
+    // same way.
+    let last_failed = repo
+        .any()
+        .health()
+        .and_then(|h| h.last_failed_connect.as_ref());
     if !spec_changed
+        && !inputs_changed(last_failed, live.as_ref())
         && let Some(remaining) = health::strict_retry_holdoff(
             prior_phase == Some(&RepositoryPhase::Degraded) || fresh.needed(),
             repo.any()

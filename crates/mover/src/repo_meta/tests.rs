@@ -54,6 +54,13 @@ fn s3_backend_has_no_filesystem_path() {
     assert_eq!(filesystem_repo_mount_source(&b), None);
 }
 
+fn direct_connect(backend: &Backend) -> DirectConnect {
+    match backend.split() {
+        BackendRef::Direct(direct) => direct_to_repository_connect(&direct, None),
+        BackendRef::Server(_) => panic!("not direct storage"),
+    }
+}
+
 #[test]
 fn s3_workload_identity_maps_to_ambient_credentials() {
     use kopiur_api::backend::{BackendAuth, S3Backend, WorkloadIdentity};
@@ -73,7 +80,7 @@ fn s3_workload_identity_maps_to_ambient_credentials() {
             service_account_name: "backup-mover".into(),
         }),
     }));
-    match backend_to_direct_connect(&wi, None).unwrap() {
+    match direct_connect(&wi) {
         DirectConnect::S3 {
             ambient_credentials,
             ..
@@ -91,7 +98,7 @@ fn s3_workload_identity_maps_to_ambient_credentials() {
             workload_identity: None,
         })),
     ] {
-        match backend_to_direct_connect(&backend, None).unwrap() {
+        match direct_connect(&backend) {
             DirectConnect::S3 {
                 ambient_credentials,
                 ..
@@ -164,7 +171,7 @@ fn every_backend_maps_to_a_repository_connect() {
     // Each maps without panicking and converts cleanly to a kopia ConnectSpec
     // whose discriminant matches the backend kind.
     for backend in cases {
-        let direct = backend_to_direct_connect(&backend, None).unwrap();
+        let direct = direct_connect(&backend);
         let spec = direct.to_connect_spec();
         let want = match backend.kind_str() {
             "WebDav" => "webdav",
@@ -276,17 +283,6 @@ fn a_kopia_server_maps_to_a_login_and_mounts_nothing() {
         assert!(filesystem_repo_mount_source(&backend).is_none());
         assert!(filesystem_repo_volume(&backend, RepositoryAccess::ReadWrite).is_none());
     }
-}
-
-#[test]
-fn a_kopia_server_is_not_storage() {
-    let refused = backend_to_direct_connect(&server(serde_json::json!({})), None).unwrap_err();
-    let msg = refused.to_string();
-    assert_eq!(kopiur_api::message_shape_issue(&msg), None, "{msg}");
-    assert!(
-        msg.contains("spec.backend.kopiaServer") && msg.contains("Fix: "),
-        "{msg}"
-    );
 }
 
 #[test]

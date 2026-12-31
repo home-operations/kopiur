@@ -16,13 +16,14 @@ use kopiur_api::backend::ServerLogin;
 use kopiur_api::common::RepositoryRef;
 use kopiur_api::consts::KOPIA_SNAPSHOT_DELETED_CONDITION;
 use kopiur_api::gates::{
-    SNAPSHOT_DELETE_READ_ONLY_GATE, SNAPSHOT_DELETE_REFUSED_GATE, SNAPSHOT_NOT_VISIBLE_GATE,
-    SNAPSHOT_REPOSITORY_UNKNOWN_GATE, StructuralGate,
+    SNAPSHOT_DELETE_NO_CONNECTION_GATE, SNAPSHOT_DELETE_READ_ONLY_GATE,
+    SNAPSHOT_DELETE_REFUSED_GATE, SNAPSHOT_NOT_VISIBLE_GATE, SNAPSHOT_REPOSITORY_UNKNOWN_GATE,
+    StructuralGate,
 };
 use kopiur_api::identity_string;
 use kopiur_kopia::KopiaErrorClass;
 
-use super::{KEPT_RETRY, KeepReason, MemberVerdict, existing_conditions};
+use super::{KEPT_RETRY, KeepReason, MemberVerdict, NO_CONNECTION_RETRY, existing_conditions};
 use crate::consts::{
     CHECK_KOPIA_SERVER_ACTION, KOPIA_SNAPSHOT_DELETE_RETRY_REASON, KOPIA_SNAPSHOT_GONE_REASON,
     REPOSITORY_UID_LABEL, SKIP_SNAPSHOT_CLEANUP_ANNOTATION,
@@ -30,7 +31,7 @@ use crate::consts::{
 use crate::context::Context;
 use crate::error::Result;
 use crate::io::{self, ResolvedRepository};
-use crate::server_access::acl_commands;
+use crate::server_access::{ServerRefusal, acl_commands};
 
 /// Whether `backup` is known to have been taken in, or adopted from, the very object
 /// `repo` is, and not in an earlier one of the same name.
@@ -76,6 +77,15 @@ fn gone_in(conditions: &[Condition]) -> bool {
         .any(|c| c.type_ == KOPIA_SNAPSHOT_DELETED_CONDITION && c.status == "True")
 }
 
+/// Whether `backup`'s kopia snapshot is known to be kept for now, for a reason its
+/// condition names. Its deletion was let through once and only waits for the server or
+/// the repository.
+pub(super) fn known_to_be_kept(backup: &Snapshot) -> bool {
+    existing_conditions(backup)
+        .iter()
+        .any(|c| c.type_ == KOPIA_SNAPSHOT_DELETED_CONDITION && c.status == "False")
+}
+
 /// How much longer to leave a snapshot alone that the server refused or did not show
 /// ([`KEPT_RETRY`]). `None` when it may be tried.
 pub(super) fn kept_for(backup: &Snapshot, now: DateTime<Utc>) -> Option<Duration> {
@@ -101,6 +111,7 @@ impl KeepReason {
             KeepReason::NotVisible => &SNAPSHOT_NOT_VISIBLE_GATE,
             KeepReason::OtherRepository => &SNAPSHOT_REPOSITORY_UNKNOWN_GATE,
             KeepReason::ReadOnly => &SNAPSHOT_DELETE_READ_ONLY_GATE,
+            KeepReason::NoConnection(_) => &SNAPSHOT_DELETE_NO_CONNECTION_GATE,
         }
     }
 }
@@ -162,6 +173,25 @@ pub fn keep_message(reason: KeepReason, kept: Kept<'_>) -> String {
              set spec.mode: ReadWrite on the repository, or, to keep the snapshot and only remove \
              this object, annotate it {give_up}"
         ),
+        KeepReason::NoConnection(refusal) => {
+            let (cause, fix) = match refusal {
+                ServerRefusal::Login => (
+                    format!("the kopia server refuses the login {login}"),
+                    "correct the password Secret or the account on the server",
+                ),
+                ServerRefusal::Certificate => (
+                    "the kopia server shows a certificate that spec.backend.kopiaServer.trust \
+                     does not accept"
+                        .to_string(),
+                    "if you changed the certificate, update spec.backend.kopiaServer.trust",
+                ),
+            };
+            format!(
+                "{cause}, so {repository} cannot connect and snapshot {id} of {identity} is not \
+                 deleted. Fix: {fix}; kopiur goes on by itself once the repository connects. To \
+                 keep the snapshot and only remove this object, annotate it {give_up}"
+            )
+        }
     }
 }
 
@@ -252,9 +282,14 @@ pub(super) async fn hold_undeleted(
         )
         .await;
     }
-    Ok(Action::requeue(
-        kept_for(backup, Utc::now()).unwrap_or(KEPT_RETRY),
-    ))
+    let wait = match reason {
+        KeepReason::NoConnection(_) => NO_CONNECTION_RETRY,
+        KeepReason::Refused
+        | KeepReason::NotVisible
+        | KeepReason::OtherRepository
+        | KeepReason::ReadOnly => kept_for(backup, Utc::now()).unwrap_or(KEPT_RETRY),
+    };
+    Ok(Action::requeue(wait))
 }
 
 /// Report an attempt that failed and will be repeated: phase `Deleting`, and the

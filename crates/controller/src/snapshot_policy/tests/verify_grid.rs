@@ -48,6 +48,7 @@ fn repo(name: &str, secret: &str) -> crate::io::ResolvedRepository {
         execution: kopiur_api::ExecutionMode::InNamespace,
         catalog: None,
         ca_bundle_pem: None,
+        refused: None,
     }
 }
 

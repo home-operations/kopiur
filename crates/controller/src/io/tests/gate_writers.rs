@@ -87,6 +87,12 @@ const GATE_WRITERS: &[(&str, bool, &str, &str)] = &[
     (
         kopiur_api::consts::KOPIA_SNAPSHOT_DELETED_CONDITION,
         false,
+        kopiur_api::consts::REPOSITORY_REFUSED_BY_SERVER_REASON,
+        "snapshot::hold_undeleted (upsert_gate)",
+    ),
+    (
+        kopiur_api::consts::KOPIA_SNAPSHOT_DELETED_CONDITION,
+        false,
         kopiur_api::consts::SNAPSHOT_REPOSITORY_UNKNOWN_REASON,
         "snapshot::hold_undeleted (upsert_gate)",
     ),

@@ -211,7 +211,7 @@ async fn reconcile_inner(repo: &Repository, ctx: &Context) -> Result<Action> {
 /// Apply / migrate / tear down the optional kopia web-UI server for a `Repository`.
 /// The server objects live in the Repository's own namespace and are owned by it
 /// (owner-ref GC reaps them on deletion).
-async fn reconcile_repository_server(
+pub(crate) async fn reconcile_repository_server(
     ctx: &Context,
     repo: &Repository,
     namespace: &str,

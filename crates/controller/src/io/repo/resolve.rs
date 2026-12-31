@@ -2,6 +2,7 @@
 //! [`ResolvedRepository`] surface, from either repository kind.
 
 use super::*;
+use crate::server_access::ServerRefusal;
 
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 
@@ -115,6 +116,9 @@ pub struct ResolvedRepository {
     /// projection ([`kopiur_mover::repo_meta::backend_to_repository_connect`])
     /// requires the value as a parameter, and this field is the single source.
     pub ca_bundle_pem: Option<String>,
+    /// The kopia server refused the last connect, or was refused. Always `None` for
+    /// direct storage.
+    pub refused: Option<ServerRefusal>,
 }
 
 impl ResolvedRepository {
@@ -260,6 +264,7 @@ pub async fn resolve_repository_ref(
             let repo = api.get_opt(&name).await?.ok_or_else(|| {
                 Error::MissingDependency(format!("Repository {namespace}/{name}"))
             })?;
+            check_access(AnyRepository::from(&repo))?;
             let ca_bundle_pem =
                 resolve_backend_ca(client, &repo.spec.backend, Some(&namespace), operator_ns)
                     .await?;
@@ -271,6 +276,7 @@ pub async fn resolve_repository_ref(
                 .get_opt(&name)
                 .await?
                 .ok_or_else(|| Error::MissingDependency(format!("ClusterRepository {name}")))?;
+            check_access(AnyRepository::from(&repo))?;
             let ca_bundle_pem =
                 resolve_backend_ca(client, &repo.spec.backend, None, operator_ns).await?;
             resolved_from_cluster(repo, ca_bundle_pem)
@@ -284,7 +290,10 @@ pub async fn resolve_repository_ref(
 /// The repository's own reconciler parks a repository that fails this, but leaves its
 /// phase alone, so it can still say `Ready`. Every consumer therefore checks here, where
 /// each of them resolves its repository.
-fn check_access(repo: AnyRepository<'_>) -> Result<()> {
+///
+/// The resolvers ask before they read the CA bundle as well: a `ConfigMap` that is not
+/// there is worth waiting for, and would hide that this repository needs an edit.
+pub(crate) fn check_access(repo: AnyRepository<'_>) -> Result<()> {
     repo.route()?;
     match validate::validate_repository_access(repo)
         .into_iter()
@@ -308,6 +317,7 @@ pub(crate) fn resolved_from_namespaced(
     check_access(AnyRepository::from(&repo))?;
     let owner_ref = crate::io::owner_ref_for(&repo, "Repository")?;
     let mass_deletion_ack = mass_deletion_ack(&repo);
+    let refused = ServerRefusal::reported_in(AnyRepository::from(&repo).conditions());
     Ok(ResolvedRepository {
         kind: RepositoryKind::Repository,
         repo_namespace: Some(namespace),
@@ -329,6 +339,7 @@ pub(crate) fn resolved_from_namespaced(
         mass_deletion_ack,
         catalog: repo.spec.catalog,
         ca_bundle_pem,
+        refused,
     })
 }
 
@@ -342,6 +353,7 @@ pub(crate) fn resolved_from_cluster(
     check_access(AnyRepository::from(&repo))?;
     let owner_ref = crate::io::owner_ref_for(&repo, "ClusterRepository")?;
     let mass_deletion_ack = mass_deletion_ack(&repo);
+    let refused = ServerRefusal::reported_in(AnyRepository::from(&repo).conditions());
     Ok(ResolvedRepository {
         kind: RepositoryKind::ClusterRepository,
         repo_namespace: None,
@@ -364,6 +376,7 @@ pub(crate) fn resolved_from_cluster(
         mass_deletion_ack,
         catalog: repo.spec.catalog,
         ca_bundle_pem,
+        refused,
     })
 }
 

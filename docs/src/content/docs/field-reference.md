@@ -1098,9 +1098,18 @@ Externally tagged — set **exactly one** of: `generate` · `insecure` · `secre
 | --- | --- | --- | --- |
 | `consecutiveProbeFailures` | integer | — | Consecutive failing probes accrued; reset to zero on any success. The loud condition is raised only once this reaches the failure threshold. |
 | `firstFailureAt` | string | — | RFC 3339 timestamp of the first failure in the current failing streak. |
+| `lastFailedConnect` | [object](#repository-statushealthlastfailedconnect) | — | Behind a kopia server: what the last failed connect used. When one of these changes, the next connect does not wait for the retry backoff. |
 | `lastHealthyAt` | string | — | RFC 3339 timestamp of the last *successful* probe (backend reachable, repo present). |
 | `lastProbeAt` | string | — | RFC 3339 timestamp of the last completed probe (success or failure); drives the `health_probe_due` timer so the probe re-fires on cadence. |
 | `probeAttemptAt` | string | — | RFC 3339 timestamp at which the last backend health probe was *launched* (the bootstrap Job created for it), cleared when its result is finalized.<br>This is the **launch-side** rate limit, and it is what makes the probe terminate. `lastProbeAt` is written only at *finalize*, so gating the launch on that alone recycles the bootstrap Job forever: the gate destroys every Job whose completion would have cleared it (#273). Never compared against `lastProbeAt` — see `kopiur_controller::health::probe_action`. |
+
+##### Repository `status.health.lastFailedConnect`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `caBundleHash` | string | — | A hash of the CA bundle, if the repository trusts one. |
+| `credentialVersion` | string | — | `resourceVersion` of the Secret with the login's password. |
+| `url` | string | — | The server's URL. |
 
 #### Repository `status.parameters`
 
@@ -2273,9 +2282,18 @@ Externally tagged — set **exactly one** of: `generate` · `insecure` · `secre
 | --- | --- | --- | --- |
 | `consecutiveProbeFailures` | integer | — | Consecutive failing probes accrued; reset to zero on any success. The loud condition is raised only once this reaches the failure threshold. |
 | `firstFailureAt` | string | — | RFC 3339 timestamp of the first failure in the current failing streak. |
+| `lastFailedConnect` | [object](#clusterrepository-statushealthlastfailedconnect) | — | Behind a kopia server: what the last failed connect used. When one of these changes, the next connect does not wait for the retry backoff. |
 | `lastHealthyAt` | string | — | RFC 3339 timestamp of the last *successful* probe (backend reachable, repo present). |
 | `lastProbeAt` | string | — | RFC 3339 timestamp of the last completed probe (success or failure); drives the `health_probe_due` timer so the probe re-fires on cadence. |
 | `probeAttemptAt` | string | — | RFC 3339 timestamp at which the last backend health probe was *launched* (the bootstrap Job created for it), cleared when its result is finalized.<br>This is the **launch-side** rate limit, and it is what makes the probe terminate. `lastProbeAt` is written only at *finalize*, so gating the launch on that alone recycles the bootstrap Job forever: the gate destroys every Job whose completion would have cleared it (#273). Never compared against `lastProbeAt` — see `kopiur_controller::health::probe_action`. |
+
+##### ClusterRepository `status.health.lastFailedConnect`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `caBundleHash` | string | — | A hash of the CA bundle, if the repository trusts one. |
+| `credentialVersion` | string | — | `resourceVersion` of the Secret with the login's password. |
+| `url` | string | — | The server's URL. |
 
 #### ClusterRepository `status.parameters`
 

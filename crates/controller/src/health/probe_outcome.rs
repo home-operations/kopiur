@@ -157,6 +157,7 @@ pub fn reconcile_probe_success(
             consecutive_probe_failures: None,
             first_failure_at: None,
             probe_attempt_at: None,
+            last_failed_connect: None,
         },
         event: None,
     }
@@ -347,6 +348,7 @@ pub fn failure_streak_health(
         consecutive_probe_failures: Some(prior_failures + 1),
         first_failure_at: Some(first_failure_at),
         probe_attempt_at: None,
+        last_failed_connect: None,
     }
 }
 

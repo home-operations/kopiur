@@ -31,6 +31,7 @@ fn resolved_repo(backend: Backend, uid: &str, ns: Option<&str>) -> ResolvedRepos
         mass_deletion_ack: None,
         catalog: None,
         ca_bundle_pem: None,
+        refused: None,
     }
 }
 

@@ -10,7 +10,7 @@ use kube::runtime::controller::Action;
 use kopiur_api::RepositoryPhase;
 use kopiur_api::backend::Backend;
 use kopiur_api::common::CatalogBounds;
-use kopiur_api::repository::{CatalogVisibility, RepositoryRoute};
+use kopiur_api::repository::{CatalogVisibility, RepositoryRoute, ServerConnectInputs};
 use kopiur_mover::bootstrap::BootstrapResult;
 
 use super::BootstrapScope;
@@ -59,6 +59,8 @@ pub(crate) async fn finalize_bootstrap<R: RepoObject>(
     // The password Secret revision stamped on the Job at launch
     // (`io::bootstrap_job_credential_version`); recorded on success only (#798).
     job_cred_version: Option<&str>,
+    // What the Job tried to connect to a kopia server with; recorded on failure only.
+    attempted: Option<&ServerConnectInputs>,
 ) -> Result<Action> {
     let BootstrapScope {
         ctx,
@@ -90,7 +92,10 @@ pub(crate) async fn finalize_bootstrap<R: RepoObject>(
             return Ok(Action::requeue(Duration::from_secs(5)));
         }
         io::BootstrapOutcome::Failed(failure) => {
-            return finalize_bootstrap_failure(s, job_name, failure, probe_run, seed_armed).await;
+            return finalize_bootstrap_failure(
+                s, job_name, failure, probe_run, seed_armed, attempted,
+            )
+            .await;
         }
         io::BootstrapOutcome::Succeeded(result) => result,
     };
@@ -428,6 +433,10 @@ pub(crate) fn success_patch<R: RepoObject>(
         // Explicit-null patch so the merge clears the failure counters (a `None`
         // would be elided and leave the prior streak, re-firing on the next failure).
         status_patch["health"] = fold.health_patch;
+    }
+    let failed_before = repo.any().health();
+    if failed_before.is_some_and(|h| h.last_failed_connect.is_some()) {
+        status_patch["health"]["lastFailedConnect"] = serde_json::Value::Null;
     }
     SuccessPatch {
         status_patch,

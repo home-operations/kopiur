@@ -4703,6 +4703,25 @@ spec:
                     description: RFC 3339 timestamp of the first failure in the current failing streak.
                     nullable: true
                     type: string
+                  lastFailedConnect:
+                    description: |-
+                      Behind a kopia server: what the last failed connect used. When one of these
+                      changes, the next connect does not wait for the retry backoff.
+                    nullable: true
+                    properties:
+                      caBundleHash:
+                        description: A hash of the CA bundle, if the repository trusts one.
+                        nullable: true
+                        type: string
+                      credentialVersion:
+                        description: "`resourceVersion` of the Secret with the login's password."
+                        nullable: true
+                        type: string
+                      url:
+                        description: The server's URL.
+                        nullable: true
+                        type: string
+                    type: object
                   lastHealthyAt:
                     description: RFC 3339 timestamp of the last *successful* probe (backend reachable, repo present).
                     nullable: true
@@ -9857,6 +9876,25 @@ spec:
                     description: RFC 3339 timestamp of the first failure in the current failing streak.
                     nullable: true
                     type: string
+                  lastFailedConnect:
+                    description: |-
+                      Behind a kopia server: what the last failed connect used. When one of these
+                      changes, the next connect does not wait for the retry backoff.
+                    nullable: true
+                    properties:
+                      caBundleHash:
+                        description: A hash of the CA bundle, if the repository trusts one.
+                        nullable: true
+                        type: string
+                      credentialVersion:
+                        description: "`resourceVersion` of the Secret with the login's password."
+                        nullable: true
+                        type: string
+                      url:
+                        description: The server's URL.
+                        nullable: true
+                        type: string
+                    type: object
                   lastHealthyAt:
                     description: RFC 3339 timestamp of the last *successful* probe (backend reachable, repo present).
                     nullable: true

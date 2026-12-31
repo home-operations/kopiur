@@ -31,6 +31,7 @@ fn repo_with(cache: Option<CacheDefaults>) -> ResolvedRepository {
         mass_deletion_ack: None,
         catalog: None,
         ca_bundle_pem: None,
+        refused: None,
     }
 }
 

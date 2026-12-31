@@ -77,6 +77,13 @@ fn expected_gates_are_registered_with_expected_scope_and_severity() {
             GateSeverity::Fail,
         ),
         (
+            consts::KOPIA_SNAPSHOT_DELETED_CONDITION,
+            CONDITION_FALSE,
+            consts::REPOSITORY_REFUSED_BY_SERVER_REASON,
+            GateScope::Snapshot,
+            GateSeverity::Fail,
+        ),
+        (
             consts::MASS_DELETION_HELD_CONDITION,
             CONDITION_TRUE,
             consts::MASS_DELETION_THRESHOLD_EXCEEDED_REASON,

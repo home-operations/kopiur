@@ -10,6 +10,7 @@ fn seeded_healthy() -> RepositoryHealthStatus {
         consecutive_probe_failures: None,
         first_failure_at: None,
         probe_attempt_at: None,
+        last_failed_connect: None,
     }
 }
 
@@ -78,6 +79,7 @@ fn success_fold_converges_after_one_write() {
         consecutive_probe_failures: None,
         first_failure_at: None,
         probe_attempt_at: None,
+        last_failed_connect: None,
     };
     assert!(
         success_fold(false, Some(&after), true, &t(210).to_rfc3339()).is_none(),

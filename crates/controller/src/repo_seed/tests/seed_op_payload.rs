@@ -34,6 +34,7 @@ fn resolved_source(backend: Backend, namespace: Option<&str>) -> ResolvedReposit
         mass_deletion_ack: None,
         catalog: None,
         ca_bundle_pem: Some("SOURCE-CA".into()),
+        refused: None,
     }
 }
 

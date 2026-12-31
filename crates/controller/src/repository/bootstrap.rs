@@ -17,6 +17,7 @@ use super::shared::RepoObject;
 use crate::context::Context;
 use crate::health;
 
+pub(crate) mod attempt;
 pub(crate) mod failure;
 pub(crate) mod finalize;
 pub(crate) mod launch;

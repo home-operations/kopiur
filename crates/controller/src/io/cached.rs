@@ -34,8 +34,8 @@ use crate::context::Context;
 use crate::error::{Error, Result};
 
 use super::repo::{
-    RepoLookup, ResolvedRepository, repo_lookup, resolve_backend_ca, resolved_from_cluster,
-    resolved_from_namespaced,
+    RepoLookup, ResolvedRepository, check_access, repo_lookup, resolve_backend_ca,
+    resolved_from_cluster, resolved_from_namespaced,
 };
 
 mod kernel;
@@ -119,6 +119,7 @@ pub async fn resolve_repository_ref_cached(
             // One clone per reconcile: the builder wants an owned object (it
             // moves spec fields into the resolved surface).
             let repo = (*repo).clone();
+            check_access(AnyRepository::from(&repo))?;
             let ca_bundle_pem = resolve_backend_ca(
                 &ctx.client,
                 &repo.spec.backend,
@@ -133,6 +134,7 @@ pub async fn resolve_repository_ref_cached(
                 .await?
                 .ok_or_else(|| Error::MissingDependency(format!("ClusterRepository {name}")))?;
             let repo = (*repo).clone();
+            check_access(AnyRepository::from(&repo))?;
             let ca_bundle_pem =
                 resolve_backend_ca(&ctx.client, &repo.spec.backend, None, operator_ns).await?;
             resolved_from_cluster(repo, ca_bundle_pem)

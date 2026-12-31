@@ -94,6 +94,7 @@ pub(crate) async fn launch_job<R: RepoObject>(
         ctx.operator_namespace.as_deref(),
     )
     .await?;
+    let ca_bundle_stamp = super::attempt::ca_bundle_annotation(&route, ca_bundle_pem.as_deref());
     // #380: the seed-arming pass. Resolves the source (a migrate reference's
     // repository CR, a blob backend's CA bundle), its credentials and its
     // volume — or decides the seed cannot start yet and parks. Never reached
@@ -261,6 +262,7 @@ pub(crate) async fn launch_job<R: RepoObject>(
             a.extend(super::bootstrap_credential_annotation(
                 creds.version.as_deref(),
             ));
+            a.extend(ca_bundle_stamp);
             a
         },
         // The bootstrap's own `repo_volume` slot is taken, so a filesystem seed

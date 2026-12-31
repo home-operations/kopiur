@@ -24,7 +24,7 @@ use crate::repository::shared::RepoObject;
 /// `ClusterRepository`. Children live in `spec.server.namespace` (cluster-scoped
 /// owners can't own them), tracked by back-reference labels for `.watches()` and
 /// finalizer cleanup.
-pub(super) async fn reconcile_cluster_server(
+pub(crate) async fn reconcile_cluster_server(
     ctx: &Context,
     repo: &ClusterRepository,
     name: &str,

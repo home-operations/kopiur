@@ -15,11 +15,16 @@ use kopiur_mover::batch_delete::{BatchDeleteResult, DeleteOutcome};
 
 use super::{BatchJobState, BatchJobView, FAILED_BATCH_REAP_AGE, ReapTarget};
 use crate::metrics::BatchJobOutcome;
+use crate::server_access::ServerRefusal;
 
 /// How long a snapshot the server refused or did not show is left alone. Asking again
 /// changes nothing until somebody edits the server's access rules, which cannot be seen
 /// from here.
 pub const KEPT_RETRY: Duration = Duration::from_secs(30 * 60);
+
+/// How long until a deletion looks again whether its repository can connect. Short,
+/// because it only reads the repository's conditions.
+pub const NO_CONNECTION_RETRY: Duration = Duration::from_secs(5 * 60);
 
 /// What a batch Job's result `ConfigMap` says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +58,8 @@ pub enum KeepReason {
     OtherRepository,
     /// The repository is `mode: ReadOnly`, and only Kopiur can keep to that on a server.
     ReadOnly,
+    /// The kopia server refuses the repository, or the repository its certificate.
+    NoConnection(ServerRefusal),
 }
 
 /// What a finished batch Job says about one member.

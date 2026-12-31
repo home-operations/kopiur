@@ -314,13 +314,119 @@ async fn the_skip_annotation_gives_a_snapshot_up() {
     assert!(pass.work_spec().is_none());
 }
 
+/// The repository `nas`, which the server does not let in for the reason `class`.
+fn locked_out(phase: &str, class: &str) -> Value {
+    let mut nas = repository(server_spec(json!({})), "kopia-server:https://kopia:51515");
+    nas["status"]["phase"] = json!(phase);
+    nas["status"]["conditions"] = json!([{ "type": "Ready", "status": "False", "reason": class,
+        "message": "", "lastTransitionTime": minutes_ago(5) }]);
+    nas
+}
+
+/// Without a login every delete run fails the same way. None is started until the
+/// repository connects again, and the Snapshot says what is wrong and not only that a
+/// run ended.
+#[tokio::test]
+async fn a_refused_login_starts_no_deletes_and_is_named() {
+    for (class, cause) in [
+        ("ServerAccessDenied", "refuses the login kopiur@cluster-a"),
+        ("ServerCertificateUntrusted", "certificate"),
+    ] {
+        for phase in ["Failed", "Degraded", "Initializing"] {
+            let mut waiting = world(vec![ours("a"), ours("b")]);
+            waiting.repository = locked_out(phase, class);
+            // The run that failed before the repository noticed: it has no report.
+            let mut after_a_run = waiting.clone();
+            after_a_run.jobs = vec![job("j", &["a", "b"], "Failed", &minutes_ago(0))];
+            for world in [waiting, after_a_run] {
+                let pass = world.reconcile("a").await;
+                assert!(pass.work_spec().is_none(), "{class}: {:?}", pass.lines());
+                assert!(!pass.released("a"));
+                let (status, reason, message) = verdict(&pass, "a").expect("a condition");
+                assert_eq!(
+                    (status.as_str(), reason.as_str()),
+                    ("False", "RepositoryRefusedByServer")
+                );
+                for part in [
+                    cause,
+                    "Repository billing/nas",
+                    "Fix: ",
+                    "k-a",
+                    SKIP_SNAPSHOT_CLEANUP_ANNOTATION,
+                ] {
+                    assert!(message.contains(part), "{part}: {message}");
+                }
+                let wait = format!("{:?}", pass.result.unwrap());
+                assert!(wait.contains("300s"), "{wait}");
+            }
+        }
+    }
+    // An outage is worth trying again, and so is a repository that is back.
+    let mut a = ours("a");
+    a["status"]["conditions"] = json!([{ "type": CONDITION, "status": "False",
+        "reason": "RepositoryRefusedByServer", "message": "",
+        "lastTransitionTime": minutes_ago(1) }]);
+    let mut back = world(vec![a]);
+    assert!(back.reconcile("a").await.work_spec().is_some());
+    back.repository = locked_out("Degraded", "BackendUnreachable");
+    assert!(back.reconcile("a").await.work_spec().is_some());
+}
+
+/// A run that ends without a report could not even connect. The repository is asked to
+/// check, or it would say `Ready` until its next probe while the runs keep failing.
+#[tokio::test]
+async fn a_run_without_a_report_makes_the_repository_check() {
+    let mut failed = world(vec![ours("a")]);
+    failed.jobs = vec![job("j", &["a"], "Failed", &minutes_ago(0))];
+    let pass = failed.reconcile("a").await;
+    let asked = pass.write(
+        "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/repositories/nas",
+    );
+    let key = crate::consts::REVERIFY_REQUESTED_ANNOTATION;
+    let asked = asked.unwrap_or_else(|| panic!("{:?}", pass.lines()));
+    assert!(asked["metadata"]["annotations"][key].is_string(), "{asked}");
+}
+
+/// One mistake in the server's access rules keeps a dozen snapshots. They were let
+/// through once and only wait for the server, so they do not hold up the next one.
+#[tokio::test]
+async fn kept_snapshots_do_not_trip_the_mass_deletion_breaker() {
+    let crowd = |conditions: Value| {
+        let mut all: Vec<Value> = (0..12)
+            .map(|i| {
+                let mut kept = ours(&format!("kept-{i}"));
+                kept["status"]["conditions"] = conditions.clone();
+                kept
+            })
+            .collect();
+        all.push(ours("a"));
+        world(all)
+    };
+    let kept = json!([{ "type": CONDITION, "status": "False",
+        "reason": "KopiaServerRefusedDelete", "message": "",
+        "lastTransitionTime": minutes_ago(5) }]);
+    let pass = crowd(kept).reconcile("a").await;
+    let spec = pass.work_spec().expect("a wave for a").to_string();
+    assert!(spec.contains("k-a") && !spec.contains("k-kept"), "{spec}");
+    // The breaker itself still works.
+    let pass = crowd(json!([])).reconcile("a").await;
+    assert!(pass.work_spec().is_none(), "{:?}", pass.lines());
+}
+
 /// A repository nobody can use as it is stored releases nothing: not one Snapshot, and
 /// not a whole terminating namespace. And it says so, with the way out.
 #[tokio::test]
 async fn an_unusable_repository_releases_no_finalizer() {
     let unreadable = json!({ "backend": { "s3": { "bucket": "b" } } });
     let moved = server_spec(json!({}));
+    let mut and_no_ca = moved.clone();
+    and_no_ca["backend"]["kopiaServer"]["trust"] = json!({ "caBundle": { "name": "gone" } });
     for (what, spec, pin) in [
+        (
+            "another URL, and no CA bundle",
+            and_no_ca,
+            "kopia-server:https://old:51515",
+        ),
         ("no password", unreadable, "9f3a"),
         ("another URL", moved, "kopia-server:https://old:51515"),
     ] {

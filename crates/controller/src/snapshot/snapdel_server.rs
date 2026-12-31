@@ -75,6 +75,15 @@ pub(super) async fn dispatch_server_batch(
                 return release_deleted(d.ctx, d.api, d.backup, d.namespace).await;
             }
             MemberVerdict::Retry { class } => {
+                if let Some(refusal) = d.repo.refused {
+                    let reason = KeepReason::NoConnection(refusal);
+                    return hold_undeleted(d.ctx, d.api, reason, None, d.kept(d.backup)).await;
+                }
+                if class.is_none() {
+                    // It may not even have connected. Until the repository finds out why,
+                    // it says `Ready` and the runs go on failing.
+                    io::nudge_repository_reverify(d.ctx, d.repo_ref, d.namespace, d.name).await;
+                }
                 d.ctx.metrics.inc_snapshot_deletion_failure(d.namespace);
                 report_retry(d.api, d.backup, class.as_deref()).await?;
                 tracing::warn!(backup = %d.name, ?class, "batch delete did not settle this member; backing off");
@@ -111,6 +120,10 @@ async fn enroll(
     }
     if let Some(left) = kept_for(d.backup, Utc::now()) {
         return Ok(Action::requeue(left));
+    }
+    if let Some(refusal) = d.repo.refused {
+        let reason = KeepReason::NoConnection(refusal);
+        return hold_undeleted(d.ctx, d.api, reason, None, d.kept(d.backup)).await;
     }
     let mut covered = server_covered_uids(views);
     covered.extend(not_to_enroll(state, d.repo));

@@ -4,9 +4,7 @@ use kopiur_api::repository::{ObservedRepositoryId, RepositoryRoute};
 use serde_json::{Value, json};
 
 use crate::health::{self, CreateGate};
-use crate::repository::bootstrap::server::{
-    FreshConnect, StorageSettings, next_unique_id, password_outdated,
-};
+use crate::repository::bootstrap::server::{FreshConnect, StorageSettings, next_unique_id};
 use crate::repository::shared::RepoObject;
 use crate::repository::tests::fixtures;
 use crate::test_fixtures::{direct_repo, server_repo};
@@ -92,11 +90,6 @@ fn a_changed_password_or_an_acknowledged_url_needs_a_connect() {
         decide(&direct, "9f3a", Some("1"), Some("2")),
         FreshConnect::NotNeeded
     );
-
-    assert!(password_outdated(&server, Some("1"), Some("2")));
-    assert!(!password_outdated(&server, Some("2"), Some("2")));
-    assert!(!password_outdated(&server, None, Some("2")));
-    assert!(!password_outdated(&direct, Some("1"), Some("2")));
 }
 
 /// `maintenance`, whose absence means "on", and every other setting for storage.

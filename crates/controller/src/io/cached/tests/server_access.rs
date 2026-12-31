@@ -162,3 +162,35 @@ async fn the_shared_identity_limit_is_checked_again() {
         }
     }
 }
+
+/// What has to be edited comes before what is merely missing: a missing CA bundle is
+/// waited for, and must not hide that nothing may connect here at all.
+#[tokio::test]
+async fn an_unacknowledged_url_shows_before_a_missing_ca_bundle() {
+    for kind in KINDS {
+        let mut backend = server("PerPolicy");
+        backend["kopiaServer"]["trust"] = json!({ "caBundle": { "name": "ca" } });
+        let ctx = Context::test_context(kopiur_testkit::routed_client("media", move |req| {
+            if req.path.contains("/configmaps/") {
+                return (
+                    http::StatusCode::NOT_FOUND,
+                    kopiur_testkit::not_found_body(),
+                );
+            }
+            let repo = json!({
+                "apiVersion": "kopiur.home-operations.com/v1alpha1", "kind": kind,
+                "metadata": { "name": "nas", "namespace": "media", "uid": "u" },
+                "spec": { "backend": backend, "allowedNamespaces": { "all": true } },
+                "status": { "phase": "Ready", "uniqueId": "kopia-server:https://old:51515" } });
+            (http::StatusCode::OK, repo)
+        }));
+        let mut ctx = ctx;
+        ctx.operator_namespace = Some("kopiur-system".into());
+        for repo in both_resolvers(&ctx, kind).await {
+            assert!(
+                matches!(repo, Err(Error::RepositoryParked(_))),
+                "{kind}: {repo:?}"
+            );
+        }
+    }
+}

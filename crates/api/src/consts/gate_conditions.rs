@@ -432,3 +432,7 @@ pub const KOPIA_SNAPSHOT_NOT_VISIBLE_REASON: &str = "KopiaSnapshotNotVisible";
 /// `reason` for [`KOPIA_SNAPSHOT_DELETED_CONDITION`] = `False`: nothing shows that the
 /// snapshot was taken in the repository object that has this name now.
 pub const SNAPSHOT_REPOSITORY_UNKNOWN_REASON: &str = "SnapshotRepositoryUnknown";
+/// `reason` for [`KOPIA_SNAPSHOT_DELETED_CONDITION`] = `False`: the repository itself
+/// cannot connect, because the kopia server refuses its login or shows a certificate it
+/// does not trust.
+pub const REPOSITORY_REFUSED_BY_SERVER_REASON: &str = "RepositoryRefusedByServer";

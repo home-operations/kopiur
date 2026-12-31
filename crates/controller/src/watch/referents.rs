@@ -51,7 +51,7 @@ pub fn secret_to_repositories(
         return Vec::new();
     };
     select(store, |r: &Repository| {
-        repo_references_secret(r, &sec_ns, &sec_name)
+        repo_references_secret(r, &sec_ns, &sec_name, None)
     })
 }
 
@@ -59,13 +59,13 @@ pub fn secret_to_repositories(
 pub fn secret_to_cluster_repositories(
     store: &Store<ClusterRepository>,
     secret: &PartialObjectMeta<Secret>,
+    operator_ns: Option<&str>,
 ) -> Vec<ObjectRef<ClusterRepository>> {
     let (Some(sec_ns), sec_name) = (secret.namespace(), secret.name_any()) else {
         return Vec::new();
     };
     select(store, |r: &ClusterRepository| {
-        // Cluster-scoped: refs pin their own namespace (repo_ns = None).
-        repo_references_secret(r, &sec_ns, &sec_name)
+        repo_references_secret(r, &sec_ns, &sec_name, operator_ns)
     })
 }
 

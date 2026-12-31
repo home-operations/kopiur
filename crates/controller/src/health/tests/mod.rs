@@ -56,6 +56,7 @@ fn health_with_failures(n: i64) -> RepositoryHealthStatus {
         consecutive_probe_failures: Some(n),
         first_failure_at: Some(t(0).to_rfc3339()),
         probe_attempt_at: None,
+        last_failed_connect: None,
     }
 }
 

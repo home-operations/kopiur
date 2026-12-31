@@ -141,6 +141,12 @@ const WORK_GATE_PARKS: &[(&str, &str, WorkGatePark, &str)] = &[
         "Snapshot kept because its repository is read-only — the deletion path",
     ),
     (
+        kopiur_api::consts::KOPIA_SNAPSHOT_DELETED_CONDITION,
+        kopiur_api::consts::REPOSITORY_REFUSED_BY_SERVER_REASON,
+        WorkGatePark::NonTerminalNoHealPossible,
+        "Snapshot kept while the kopia server refuses the repository — the deletion path",
+    ),
+    (
         kopiur_api::consts::REPOSITORY_WRITABLE_CONDITION,
         kopiur_api::consts::REPOSITORY_READ_ONLY_REASON,
         WorkGatePark::Terminal,

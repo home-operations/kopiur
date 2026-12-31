@@ -92,11 +92,11 @@ fn references_secret(
         Some(ns) => {
             let mut repo = Repository::new("r", serde_json::from_value(spec).unwrap());
             repo.metadata.namespace = Some(ns.into());
-            repo_references_secret(&repo, sec_ns, sec_name)
+            repo_references_secret(&repo, sec_ns, sec_name, None)
         }
         None => {
             let repo = ClusterRepository::new("r", serde_json::from_value(spec).unwrap());
-            repo_references_secret(&repo, sec_ns, sec_name)
+            repo_references_secret(&repo, sec_ns, sec_name, None)
         }
     }
 }
@@ -116,12 +116,32 @@ fn a_kopia_server_login_secret_is_a_referent() {
     };
     let mut repo = Repository::new("r", serde_json::from_value(server(None)).unwrap());
     repo.metadata.namespace = Some("billing".into());
-    assert!(repo_references_secret(&repo, "billing", "login"));
-    assert!(!repo_references_secret(&repo, "other", "login"));
+    assert!(repo_references_secret(&repo, "billing", "login", None));
+    assert!(!repo_references_secret(&repo, "other", "login", None));
     let spec = serde_json::from_value(server(Some("kopia-system"))).unwrap();
     let cluster = ClusterRepository::new("r", spec);
-    assert!(repo_references_secret(&cluster, "kopia-system", "login"));
-    assert!(!repo_references_secret(&cluster, "billing", "login"));
+    assert!(repo_references_secret(
+        &cluster,
+        "kopia-system",
+        "login",
+        None
+    ));
+    assert!(!repo_references_secret(&cluster, "billing", "login", None));
+    // Without a namespace it is read from the operator's, so that is the one to watch.
+    let spec = serde_json::from_value(server(None)).unwrap();
+    let cluster = ClusterRepository::new("r", spec);
+    let operator = Some("kopiur-system");
+    for (namespace, wakes) in [("kopiur-system", true), ("billing", false)] {
+        let got = repo_references_secret(&cluster, namespace, "login", operator);
+        assert_eq!(got, wakes, "{namespace}");
+    }
+    // A Repository's own namespace wins.
+    assert!(!repo_references_secret(
+        &repo,
+        "kopiur-system",
+        "login",
+        operator
+    ));
 }
 
 #[test]

@@ -52,6 +52,7 @@ fn pooled_repo(cap: Option<u32>) -> crate::io::ResolvedRepository {
         execution: kopiur_api::ExecutionMode::InNamespace,
         catalog: None,
         ca_bundle_pem: None,
+        refused: None,
     }
 }
 

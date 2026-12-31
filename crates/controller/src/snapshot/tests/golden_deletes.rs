@@ -72,9 +72,12 @@ async fn a_deletion_on_direct_storage_writes_what_it_always_did() {
     }
     let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src/snapshot/tests/golden_deletes.json");
-    let seen = serde_json::to_string_pretty(&seen).unwrap() + "\n";
+    let seen = serde_json::to_value(&seen).unwrap();
     if std::env::var_os("KOPIUR_BLESS").is_some() {
-        std::fs::write(&file, &seen).unwrap();
+        let text = serde_json::to_string_pretty(&seen).unwrap() + "\n";
+        std::fs::write(&file, text).unwrap();
     }
-    assert_eq!(seen, std::fs::read_to_string(&file).unwrap());
+    // By value: a formatter may have been over the file.
+    let golden = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(seen, serde_json::from_str::<Value>(&golden).unwrap());
 }

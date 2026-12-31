@@ -12,20 +12,26 @@ use crate::context::Context;
 use crate::repository::shared::RepoObject;
 use crate::repository::tests::fixtures::{self, Log};
 
-const PIN: &str = "kopia-server:https://kopia:51515";
+pub(super) const PIN: &str = "kopia-server:https://kopia:51515";
 const LONG_AHEAD: &str = "2999-01-01T00:00:00Z";
 
 /// What the cluster holds besides the repository.
 #[derive(Clone, Default)]
-struct Cluster {
-    /// The `resourceVersion` of the login's Secret now.
-    secret: &'static str,
+pub(super) struct Cluster {
+    /// The `resourceVersion` of the login's Secret now, in every namespace.
+    pub(super) secret: &'static str,
+    /// Another one for the Secret of that name in the namespace `vault`.
+    pub(super) vault: Option<&'static str>,
     /// The one the finished discovery Job logged in with, and its result.
-    finished: Option<(&'static str, Value)>,
+    pub(super) finished: Option<(&'static str, Value)>,
+    /// More annotations of that Job.
+    pub(super) stamped: Value,
+    /// The PEM text in the `ConfigMap` `ca`.
+    pub(super) ca: Option<&'static str>,
 }
 
 /// One reconcile. Returns every write but Events.
-async fn pass<R: RepoObject>(repo: &R, cluster: Cluster) -> Vec<(String, Value)> {
+pub(super) async fn pass<R: RepoObject>(repo: &R, cluster: Cluster) -> Vec<(String, Value)> {
     let log: Log = Arc::new(Mutex::new(Vec::new()));
     let object = serde_json::to_value(repo).unwrap();
     let job = crate::naming::discovery_job_name(&repo.name_any());
@@ -33,18 +39,33 @@ async fn pass<R: RepoObject>(repo: &R, cluster: Cluster) -> Vec<(String, Value)>
         let ok = |body: Value| (StatusCode::OK, body);
         let name = path.rsplit('/').next().unwrap_or_default();
         match (method, &cluster.finished) {
-            ("GET", Some((version, _))) if path.ends_with(&format!("/jobs/{job}")) => ok(json!({
-                "metadata": { "name": name, "annotations": {
+            ("GET", Some((version, _))) if path.ends_with(&format!("/jobs/{job}")) => {
+                let mut annotations = json!({
                     crate::consts::BOOTSTRAP_GENERATION_ANNOTATION: "3",
-                    crate::consts::BOOTSTRAP_CREDENTIAL_VERSION_ANNOTATION: version } },
-                "status": { "completionTime": "2026-12-01T00:00:00Z",
-                            "conditions": [{ "type": "Complete", "status": "True" }] } })),
+                    crate::consts::BOOTSTRAP_CREDENTIAL_VERSION_ANNOTATION: version });
+                if let Some(more) = cluster.stamped.as_object() {
+                    annotations.as_object_mut().unwrap().extend(more.clone());
+                }
+                ok(json!({
+                    "metadata": { "name": name, "annotations": annotations },
+                    "status": { "completionTime": "2026-12-01T00:00:00Z",
+                                "conditions": [{ "type": "Complete", "status": "True" }] } }))
+            }
             ("GET", Some((_, result))) if path.ends_with(&format!("/configmaps/{job}")) => {
                 let key = kopiur_mover::bootstrap::RESULT_CONFIGMAP_KEY;
                 ok(json!({ "metadata": { "name": name }, "data": { key: result.to_string() } }))
             }
-            ("GET", _) if path.ends_with("/secrets/login") => ok(json!({
-                "metadata": { "name": name, "resourceVersion": cluster.secret } })),
+            ("GET", _) if path.ends_with("/secrets/login") => {
+                let vault = cluster
+                    .vault
+                    .filter(|_| path.contains("/namespaces/vault/"));
+                ok(json!({ "metadata": { "name": name,
+                    "resourceVersion": vault.unwrap_or(cluster.secret) } }))
+            }
+            ("GET", _) if path.ends_with("/configmaps/ca") => match cluster.ca {
+                Some(pem) => ok(json!({ "metadata": { "name": name }, "data": { "ca.crt": pem } })),
+                None => fixtures::not_found(),
+            },
             ("GET", _) if path.ends_with("/snapshots") => {
                 ok(json!({ "metadata": {}, "items": [] }))
             }
@@ -74,14 +95,18 @@ async fn pass<R: RepoObject>(repo: &R, cluster: Cluster) -> Vec<(String, Value)>
 }
 
 /// Run the same case on both kinds.
-async fn both(status: Value, cluster: Cluster, check: impl Fn(&str, Vec<(String, Value)>)) {
+pub(super) async fn both(
+    status: Value,
+    cluster: Cluster,
+    check: impl Fn(&str, Vec<(String, Value)>),
+) {
     let repo = fixtures::namespaced(server_spec(), status.clone());
     check("Repository", pass(&repo, cluster.clone()).await);
     let repo = fixtures::cluster(server_spec(), status);
     check("ClusterRepository", pass(&repo, cluster).await);
 }
 
-fn ready(extra: Value) -> Value {
+pub(super) fn ready(extra: Value) -> Value {
     let mut status = json!({
         "phase": "Ready", "uniqueId": PIN, "observedGeneration": 3,
         "resolvedCredentialVersion": "1",
@@ -97,7 +122,7 @@ fn ready(extra: Value) -> Value {
 }
 
 /// The Job that was created, if one was.
-fn launched(writes: &[(String, Value)]) -> Option<&Value> {
+pub(super) fn launched(writes: &[(String, Value)]) -> Option<&Value> {
     let mut jobs = writes.iter().filter(|(line, body)| {
         line.contains("/jobs/") && line.starts_with("PATCH") && body["kind"] == "Job"
     });
@@ -105,7 +130,7 @@ fn launched(writes: &[(String, Value)]) -> Option<&Value> {
 }
 
 /// All status patches of the pass, later ones over earlier ones.
-fn status(writes: &[(String, Value)]) -> Value {
+pub(super) fn status(writes: &[(String, Value)]) -> Value {
     let mut merged = json!({});
     for (line, body) in writes {
         if let (true, Some(fields)) = (line.ends_with("/status"), body["status"].as_object()) {
@@ -122,13 +147,13 @@ fn condition(status: &Value, type_: &str) -> (String, String, String) {
     (field("status"), field("reason"), field("message"))
 }
 
-fn failed(class: &str) -> Value {
+pub(super) fn failed(class: &str) -> Value {
     let message = kopiur_kopia::KopiaErrorClass::from_label(class).summary();
     json!({ "success": false, "failure": { "kopiaErrorClass": class, "message": message,
                                            "retryRecommended": false } })
 }
 
-fn succeeded() -> Value {
+pub(super) fn succeeded() -> Value {
     json!({ "success": true, "uniqueId": PIN, "created": false, "snapshotCount": 0 })
 }
 
@@ -172,6 +197,7 @@ async fn a_connect_that_works_is_ready_and_leaves_maintenance_to_the_server() {
     let cluster = Cluster {
         secret: "1",
         finished: Some(("1", succeeded())),
+        ..Cluster::default()
     };
     both(json!({}), cluster, |kind, writes| {
         let status = status(&writes);
@@ -205,6 +231,7 @@ async fn an_outage_degrades_and_the_next_connect_recovers() {
     let outage = || Cluster {
         secret: "1",
         finished: Some(("1", failed("RepositoryUnavailable"))),
+        ..Cluster::default()
     };
     both(probing(0), outage(), |kind, writes| {
         assert_eq!(status(&writes)["phase"], "Ready", "{kind}: one blip");
@@ -236,6 +263,7 @@ async fn an_outage_degrades_and_the_next_connect_recovers() {
     let back = Cluster {
         secret: "1",
         finished: Some(("1", succeeded())),
+        ..Cluster::default()
     };
     both(degraded, back, |kind, writes| {
         assert_eq!(status(&writes)["phase"], "Ready", "{kind}");
@@ -257,6 +285,7 @@ async fn a_refusal_shows_at_once_and_says_what_it_is() {
         let refused = Cluster {
             secret: "1",
             finished: Some(("1", failed(class))),
+            ..Cluster::default()
         };
         both(probing.clone(), refused.clone(), |kind, writes| {
             let status = status(&writes);
@@ -287,10 +316,11 @@ async fn a_refusal_shows_at_once_and_says_what_it_is() {
 /// after its TTL, and the next pass connects.
 #[tokio::test]
 async fn a_corrected_password_is_tried_at_once() {
-    let mut refused = ready(json!({ "phase": "Failed" }));
+    let refused = ready(json!({ "phase": "Failed" }));
     let failed_job = |secret| Cluster {
         secret,
         finished: Some(("1", failed("ServerAccessDenied"))),
+        ..Cluster::default()
     };
     let deletes = |writes: &[(String, Value)]| {
         let mut lines = writes.iter().map(|(line, _)| line);
@@ -308,7 +338,7 @@ async fn a_corrected_password_is_tried_at_once() {
         secret,
         ..Cluster::default()
     };
-    both(refused.clone(), no_job("2"), |kind, writes| {
+    both(refused, no_job("2"), |kind, writes| {
         assert!(launched(&writes).is_some(), "{kind}");
     })
     .await;
@@ -324,14 +354,31 @@ async fn a_corrected_password_is_tried_at_once() {
         assert_eq!(status(&writes)["phase"], "Initializing", "{kind}");
     })
     .await;
+}
 
-    // But not over and over while the server is away.
-    refused = ready(json!({ "health": { "consecutiveProbeFailures": 1,
-        "lastProbeAt": chrono::Utc::now().to_rfc3339() } }));
-    both(refused, no_job("2"), |kind, writes| {
-        assert!(launched(&writes).is_none(), "{kind}: {writes:?}");
-    })
-    .await;
+/// `spec.server` beside a kopia server is refused by validation, so there is no web UI to
+/// host. An object stored without the webhook gets none either, and not one request is
+/// made to look for the leftovers of one.
+#[tokio::test]
+async fn no_web_ui_is_hosted_for_a_server() {
+    let mut spec = server_spec();
+    spec["server"] = json!({ "enabled": true, "namespace": "ui" });
+    let observed = json!({ "server": { "namespace": "ui" } });
+    let log: Log = Arc::new(Mutex::new(Vec::new()));
+    let client = fixtures::recording_client(log.clone(), |_, _| fixtures::not_found());
+    let ctx = Context::test_context(client.clone());
+
+    let repo = fixtures::cluster(spec.clone(), observed.clone());
+    let api = repo.api(&client);
+    crate::cluster_repository::reconcile_cluster_server(&ctx, &repo, "shared", &api)
+        .await
+        .expect("nothing to do");
+    spec["server"].as_object_mut().unwrap().remove("namespace");
+    let repo = fixtures::namespaced(spec, observed);
+    crate::repository::reconcile_repository_server(&ctx, &repo, "billing", "nas")
+        .await
+        .expect("nothing to do");
+    assert_eq!(fixtures::lines(&log), Vec::<String>::new());
 }
 
 /// After the acknowledgement the new URL is connected to and pinned, although the parked
@@ -357,6 +404,7 @@ async fn an_acknowledged_url_is_checked_and_then_pinned() {
     let connected = Cluster {
         secret: "1",
         finished: Some(("1", succeeded())),
+        ..Cluster::default()
     };
     let writes = pass(&repo, connected).await;
     assert_eq!(status(&writes)["uniqueId"], PIN);

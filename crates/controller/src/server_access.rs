@@ -1,10 +1,15 @@
 //! What a kopia server changes for everything that uses a repository: who has to refuse
 //! writes, and what to tell somebody whose login was refused.
 
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
 use kopiur_api::backend::{ServerLogin, SnapshotIdentityMode};
 use kopiur_api::common::{FailureBlock, RepositoryMode};
 use kopiur_api::repository::{RepositoryRoute, ServerAccess};
 use kopiur_kopia::{KopiaErrorClass, ServerDenial};
+
+use crate::consts::{
+    BACKEND_REACHABLE_CONDITION, READY_CONDITION, REPOSITORY_BOOTSTRAPPED_CONDITION,
+};
 
 /// Who keeps a `mode: ReadOnly` repository from being written to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +30,43 @@ impl KopiaWrites {
             (RepositoryRoute::Direct(_), _) | (RepositoryRoute::Server(_), true) => Self::UpToKopia,
             (RepositoryRoute::Server(_), false) => Self::RefusedHere,
         }
+    }
+}
+
+/// Why a kopia server and a repository do not come together. No run gets further than the
+/// connect until somebody changes something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerRefusal {
+    /// The server refuses the login.
+    Login,
+    /// The repository does not trust the server's certificate.
+    Certificate,
+}
+
+impl ServerRefusal {
+    /// What the last connect ended with, according to a repository's `conditions`. A
+    /// connect that works writes all of these as `True`, so this holds from the first
+    /// refusal until then, also while the next try is running.
+    pub fn reported_in(conditions: &[Condition]) -> Option<Self> {
+        let reported = [
+            READY_CONDITION,
+            REPOSITORY_BOOTSTRAPPED_CONDITION,
+            BACKEND_REACHABLE_CONDITION,
+        ];
+        conditions
+            .iter()
+            .filter(|c| c.status == "False" && reported.contains(&c.type_.as_str()))
+            .find_map(|c| {
+                [
+                    (KopiaErrorClass::ServerAccessDenied, Self::Login),
+                    (
+                        KopiaErrorClass::ServerCertificateUntrusted,
+                        Self::Certificate,
+                    ),
+                ]
+                .into_iter()
+                .find_map(|(class, refusal)| (c.reason == class.as_str()).then_some(refusal))
+            })
     }
 }
 

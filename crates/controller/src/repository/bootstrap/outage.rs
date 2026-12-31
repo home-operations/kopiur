@@ -5,8 +5,10 @@
 use kube::runtime::controller::Action;
 
 use kopiur_api::RepositoryPhase;
+use kopiur_api::repository::ServerConnectInputs;
 
 use super::BootstrapScope;
+use super::attempt::note_failed_attempt;
 use crate::error::Result;
 use crate::health;
 use crate::io;
@@ -29,6 +31,7 @@ pub(crate) async fn recycle_bootstrap_outage<R: RepoObject>(
     s: BootstrapScope<'_, R>,
     job_name: &str,
     failure: &io::BootstrapFailure,
+    attempted: Option<&ServerConnectInputs>,
 ) -> Result<Action> {
     let BootstrapScope {
         ctx,
@@ -95,11 +98,7 @@ pub(crate) async fn recycle_bootstrap_outage<R: RepoObject>(
         p.ready_message,
     );
     let current = repo.status_json();
-    let wrote = io::patch_status_if_changed(
-        api,
-        name,
-        current.as_ref(),
-        serde_json::json!({
+    let mut patch = serde_json::json!({
             "phase": p.phase_str,
             "backend": backend.kind_str(),
             "observedGeneration": repo.meta().generation,
@@ -107,9 +106,9 @@ pub(crate) async fn recycle_bootstrap_outage<R: RepoObject>(
             // retire `probeAttemptAt` — see `finalize_probe_failure`.
             "health": health::probe_failure_health_patch(&upd.health),
             "conditions": conditions,
-        }),
-    )
-    .await?;
+    });
+    note_failed_attempt(&mut patch, attempted);
+    let wrote = io::patch_status_if_changed(api, name, current.as_ref(), patch).await?;
     // The unified sensor's own alert (threshold crossing / reason change) is
     // already once-per-episode by construction.
     if let Some(w) = upd.event {
@@ -176,6 +175,7 @@ pub(crate) async fn finalize_probe_failure<R: RepoObject>(
     s: BootstrapScope<'_, R>,
     job_name: &str,
     failure: &io::BootstrapFailure,
+    attempted: Option<&ServerConnectInputs>,
 ) -> Result<Action> {
     let BootstrapScope {
         ctx,
@@ -223,11 +223,7 @@ pub(crate) async fn finalize_probe_failure<R: RepoObject>(
         p.ready_message,
     );
     let current = repo.status_json();
-    let wrote = io::patch_status_if_changed(
-        api,
-        name,
-        current.as_ref(),
-        serde_json::json!({
+    let mut patch = serde_json::json!({
             "phase": p.phase_str,
             // NOT `upd.health` directly: every field is `skip_serializing_if =
             // "Option::is_none"`, so the typed `None` for `probeAttemptAt` would be
@@ -236,9 +232,9 @@ pub(crate) async fn finalize_probe_failure<R: RepoObject>(
             // probe. `probe_failure_health_patch` emits the explicit RFC 7386 null.
             "health": health::probe_failure_health_patch(&upd.health),
             "conditions": conditions,
-        }),
-    )
-    .await?;
+    });
+    note_failed_attempt(&mut patch, attempted);
+    let wrote = io::patch_status_if_changed(api, name, current.as_ref(), patch).await?;
     if let Some(w) = upd.event {
         ctx.metrics.inc_health_probe_failure(repo, kind.label());
         if wrote {

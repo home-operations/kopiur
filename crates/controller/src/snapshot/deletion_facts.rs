@@ -1,6 +1,8 @@
 //! Fact-gathering for the deletion path: the owner state, the mass-deletion
 //! breaker, and the assembled [`DeletionFacts`] that [`plan_deletion`] decides on.
 
+use std::sync::Arc;
+
 use k8s_openapi::api::core::v1::ObjectReference;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
 use kube::runtime::reflector::ObjectRef;
@@ -16,10 +18,11 @@ use crate::io::{self, ResolvedRepository};
 
 use super::{
     BreakerState, DeletionFacts, DeletionPlan, OwnerState, breaker_state, counts_toward_breaker,
-    effective_on_schedule_delete, hint_deletion_blocker, newest_pending_deletion, owner_state_from,
-    parse_mass_deletion_ack, pending_candidate_namespaces, pending_members, pinned_repo_key,
-    plan_deletion, pruned_by, repo_mass_deletion_condition, resolve_repo_for_deletion,
-    resolve_terminating_namespaces, schedule_owner_ref, unacked_breaker_count,
+    effective_on_schedule_delete, hint_deletion_blocker, known_to_be_kept, newest_pending_deletion,
+    owner_state_from, parse_mass_deletion_ack, pending_candidate_namespaces, pending_members,
+    pinned_repo_key, plan_deletion, pruned_by, repo_mass_deletion_condition,
+    resolve_repo_for_deletion, resolve_terminating_namespaces, schedule_owner_ref,
+    unacked_breaker_count,
 };
 
 /// The gathered facts + decided plan for [`handle_deletion`]. Splitting the
@@ -157,7 +160,7 @@ pub(crate) async fn repo_mass_deletion_conditions(
     let now = chrono::Utc::now();
     let (ack, _invalid) = parse_mass_deletion_ack(raw_ack, now);
     let threshold = kopiur_api::consts::effective_mass_deletion_threshold(deletion_protection);
-    let state = store.state();
+    let state = undecided(store.state());
     let key = pinned_repo_key(repo_ref);
     // Only CONFIRMED-terminating namespaces feed the count-as-terminating plan
     // evaluation; an unreadable namespace must not flip a retain child into a
@@ -182,6 +185,14 @@ pub(crate) async fn repo_mass_deletion_conditions(
         &cond.message,
         generation,
     )
+}
+
+/// `state` without the Snapshots that are only waiting for a kopia server
+/// ([`known_to_be_kept`]). They were let through before, so one mistake in the server's
+/// access rules must not hold every later deletion.
+fn undecided(mut state: Vec<Arc<Snapshot>>) -> Vec<Arc<Snapshot>> {
+    state.retain(|s| !known_to_be_kept(s));
+    state
 }
 
 /// The `allow-mass-deletion` `InvalidMassDeletionAck` Warning, published on the
@@ -236,7 +247,7 @@ pub(super) async fn resolve_breaker(
     }
     let threshold =
         kopiur_api::consts::effective_mass_deletion_threshold(repo.deletion_protection.as_ref());
-    let state = store.state();
+    let state = undecided(store.state());
     let key = pinned_repo_key(repo_ref);
     // Count in the REAL `(ns_terminating, ns_policy)` form so an external
     // destructive delete that only arises under an `onNamespaceDelete: Delete`

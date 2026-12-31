@@ -26,7 +26,7 @@ mod server;
 
 pub use reconcile::*;
 pub(crate) use scope::*;
-use server::*;
+pub(crate) use server::*;
 
 #[cfg(test)]
 mod tests;

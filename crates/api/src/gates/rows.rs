@@ -114,6 +114,16 @@ pub const SNAPSHOT_DELETE_READ_ONLY_GATE: StructuralGate = StructuralGate {
     severity: GateSeverity::Fail,
 };
 
+/// Same condition: the repository is refused by the kopia server, or refuses its
+/// certificate, so no delete run could connect.
+pub const SNAPSHOT_DELETE_NO_CONNECTION_GATE: StructuralGate = StructuralGate {
+    applies_to: GateScope::Snapshot,
+    condition: consts::KOPIA_SNAPSHOT_DELETED_CONDITION,
+    blocked_status: CONDITION_FALSE,
+    reason: consts::REPOSITORY_REFUSED_BY_SERVER_REASON,
+    severity: GateSeverity::Fail,
+};
+
 /// The repository-level view of the same breaker: a whole wave is held.
 pub const MASS_DELETION_HELD_GATE: StructuralGate = StructuralGate {
     applies_to: GateScope::Repository,
@@ -416,6 +426,7 @@ pub const STRUCTURAL_GATES: &[StructuralGate] = &[
     SNAPSHOT_NOT_VISIBLE_GATE,
     SNAPSHOT_REPOSITORY_UNKNOWN_GATE,
     SNAPSHOT_DELETE_READ_ONLY_GATE,
+    SNAPSHOT_DELETE_NO_CONNECTION_GATE,
     MASS_DELETION_HELD_GATE,
     REPOSITORY_READ_ONLY_GATE,
     SCHEDULE_BLOCKED_GATE,

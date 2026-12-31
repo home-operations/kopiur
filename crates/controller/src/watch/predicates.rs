@@ -15,16 +15,21 @@ use kopiur_api::repository::AnyRepository;
 /// password, with the same namespace-defaulting the mover uses
 /// ([`RepositoryCredentials::secret_refs`](kopiur_api::creds::RepositoryCredentials::secret_refs)).
 /// A repository whose spec is unreadable references none: no Secret can fix it.
+///
+/// `operator_ns` is where a `ClusterRepository` looks for a Secret whose reference names
+/// no namespace
+/// ([`cluster_secret_namespace`](crate::cluster_repository::cluster_secret_namespace)).
 pub(super) fn repo_references_secret<'a>(
     repo: impl Into<AnyRepository<'a>>,
     sec_ns: &str,
     sec_name: &str,
+    operator_ns: Option<&str>,
 ) -> bool {
     let repo = repo.into();
     repo.route().is_ok_and(|route| {
         route
             .credentials()
-            .secret_refs(repo.namespace())
+            .secret_refs(repo.namespace().or(operator_ns))
             .iter()
             .any(|r| r.name == sec_name && r.namespace.as_deref() == Some(sec_ns))
     })

@@ -1,7 +1,6 @@
 //! What a bootstrap pass decides differently for a repository behind a kopia server:
 //! when it has to connect again, what it may ask for, and which `status.uniqueId`
-//! follows. Direct storage keeps the answers it always had. Pure, apart from the one
-//! Secret read.
+//! follows. Direct storage keeps the answers it always had. Pure.
 
 use kopiur_api::common::{CreateBehavior, MoverDefaults};
 use kopiur_api::repository::{
@@ -9,9 +8,7 @@ use kopiur_api::repository::{
 };
 use kopiur_api::validate::server_url_change_acknowledged;
 
-use crate::context::Context;
-use crate::error::Result;
-use crate::io;
+use super::attempt::differ;
 use crate::repository::shared::RepoObject;
 
 /// Whether a repository has to connect again although nothing scheduled asks for it.
@@ -46,7 +43,7 @@ impl FreshConnect {
             RepositoryRoute::Server(server) => {
                 if pinned.is_some_and(|pinned| !pinned.is_server_at(server.url())) {
                     Self::UrlAcknowledged
-                } else if versions_differ(connected_with, live) {
+                } else if differ(connected_with, live) {
                     Self::PasswordChanged
                 } else {
                     Self::NotNeeded
@@ -59,50 +56,6 @@ impl FreshConnect {
         match self {
             Self::NotNeeded => false,
             Self::UrlAcknowledged | Self::PasswordChanged => true,
-        }
-    }
-}
-
-/// Whether a finished bootstrap Job says nothing any more because it logged in with
-/// another revision of the Secret than the `live` one. Without this a wrong password
-/// that was corrected stays `Failed` until the Job's TTL. Never for direct storage, see
-/// [`FreshConnect::decide`].
-pub(crate) fn password_outdated(
-    route: &RepositoryRoute,
-    stamped: Option<&str>,
-    live: Option<&str>,
-) -> bool {
-    match route {
-        RepositoryRoute::Direct(_) => false,
-        RepositoryRoute::Server(_) => versions_differ(stamped, live),
-    }
-}
-
-/// A revision nobody recorded, or a Secret that is not there, is no difference: the
-/// launch itself reports a missing Secret.
-fn versions_differ(a: Option<&str>, b: Option<&str>) -> bool {
-    matches!((a, b), (Some(a), Some(b)) if a != b)
-}
-
-/// The revision of the login's Secret, or `None` for direct storage, where nothing
-/// compares it.
-pub(crate) async fn live_password_version<R: RepoObject>(
-    ctx: &Context,
-    repo: &R,
-    route: &RepositoryRoute,
-    job_ns: &str,
-) -> Result<Option<String>> {
-    match route {
-        RepositoryRoute::Direct(_) => Ok(None),
-        RepositoryRoute::Server(server) => {
-            let name = &server.password_secret_ref().name;
-            let ns = repo.referrer_ns().unwrap_or(job_ns);
-            let ns = server
-                .password_secret_ref()
-                .namespace
-                .as_deref()
-                .unwrap_or(ns);
-            io::secret_resource_version(&ctx.client, ns, name).await
         }
     }
 }
