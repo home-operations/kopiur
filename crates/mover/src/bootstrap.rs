@@ -23,8 +23,9 @@ mod seed;
 mod sentinel;
 
 pub use catalog::{
-    DESCRIPTION_WIRE_CAP_BYTES, MAX_RETURNED_SNAPSHOTS, PreparedCatalog, apply_foreign_prefilter,
-    logical_bytes_under_management, prepare_catalog_entries, window_cap,
+    DESCRIPTION_WIRE_CAP_BYTES, ForeignPrefilter, MAX_RETURNED_SNAPSHOTS, PreparedCatalog,
+    RecordedAs, apply_foreign_prefilter, logical_bytes_under_management, prepare_catalog_entries,
+    window_cap,
 };
 pub use init::{
     BootstrapInitAction, CreateGrant, already_initialized_outcome, bootstrap_init_action,

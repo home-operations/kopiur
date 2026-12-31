@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{RepositoryAccess, RepositoryConnect, ThrottleSpec};
+use super::{DirectConnect, RepositoryAccess, ThrottleSpec};
 
 /// Payload for a repository-replication run (ADR-0005 §13(d)). The mover connects
 /// to the **source** repository (the work-spec `repository` field), then runs
@@ -15,7 +15,7 @@ pub struct ReplicateOp {
     /// The destination backend to mirror to (the same serializable wire type as the
     /// source `repository`). Converted to a kopia [`ConnectSpec`](kopiur_kopia::ConnectSpec)
     /// for `sync-to`.
-    pub destination: RepositoryConnect,
+    pub destination: DirectConnect,
     /// Prune destination-only blobs (`--delete`) for a true mirror. Default `false`
     /// (additive sync) — safer, so a misconfigured destination is never emptied.
     #[serde(default)]
@@ -81,7 +81,7 @@ pub struct SnapshotReplicateOp {
     /// serializable wire type as the source `repository` field). The
     /// destination's credentials arrive `KOPIUR_DEST_`-prefixed (issue #200);
     /// its kopia password rides [`crate::env::DEST_KOPIA_PASSWORD`].
-    pub destination: RepositoryConnect,
+    pub destination: DirectConnect,
     /// The resolved destination repository CR — kind/name/namespace for the
     /// `spec.repository` pin stamped on every copy CR, uid for the
     /// `REPOSITORY_UID_LABEL` (and the three-label pruning candidate set).

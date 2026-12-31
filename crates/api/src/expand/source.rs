@@ -199,7 +199,7 @@ pub fn effective_source_in(
 /// looked for `user@host:/data` and reported `SnapshotNotFound`; quick
 /// verification verified a path with no manifests and **exited 0**; the
 /// collision webhook collapsed every stream policy onto one pathless identity,
-/// raising false collisions and missing real ones; and `identities_match`
+/// raising false collisions and missing real ones; and `PolicyIdentity::owns`
 /// compares source paths field-by-field, so a discovered stream snapshot could
 /// never be adopted.
 ///

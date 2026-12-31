@@ -2828,7 +2828,7 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc` · `pvcSelector` ·
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `identity` | [object](#snapshotpolicy-statusresolvedidentity) | — | The resolved `username@hostname` identity. |
+| `identity` | [object](#snapshotpolicy-statusresolvedidentity) | — | The resolved `username@hostname` identity the policy goes by. Through a kopia server with `snapshotIdentity: Login`, kopia records the login instead and keeps this identity in the path; `Snapshot.status.snapshot.identity` shows that name. |
 | `repositories` | [][object](#snapshotpolicy-statusresolvedrepositories) | — | Per-repository resolution for a MULTI-repository policy (`spec.repositories`): one entry per member, each carrying the identity resolved under THAT repository's `identityDefaults` (the unit of identity is the `(repository, identity)` pair — N members means N independent kopia lineages). Empty — and elided from the wire — for the classic single-repo shape, whose resolution stays in the top-level `identity`/`sources` fields exactly as before this field existed. |
 | `sources` | [][object](#snapshotpolicy-statusresolvedsources) | — | The concrete PVCs + source paths after selector expansion. |
 
@@ -2836,16 +2836,16 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc` · `pvcSelector` ·
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `hostname` | string | **required** | The final `hostname` kopia records, fixed at admission. |
-| `username` | string | **required** | The final `username` kopia records, fixed at admission. |
-| `sourcePath` | string | — | The resolved snapshot source path, when applicable (`username@hostname:path`). |
+| `hostname` | string | **required** | The `hostname` part of `username@hostname:path`. |
+| `username` | string | **required** | The `username` part of `username@hostname:path`. |
+| `sourcePath` | string | — | The source path, when applicable (`username@hostname:path`). |
 
 ##### SnapshotPolicy `status.resolved.repositories[]`
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `repository` | [object](#snapshotpolicy-statusresolvedrepositoriesrepository) | **required** | The member repository this entry resolves for (by value, as listed in `spec.repositories`). |
-| `identity` | [object](#snapshotpolicy-statusresolvedrepositoriesidentity) | — | The `username@hostname` identity resolved under this repository's `identityDefaults`; absent when it could not be resolved (the guard treats an absent baseline as "no baseline" and degrades to allow for that member only). |
+| `identity` | [object](#snapshotpolicy-statusresolvedrepositoriesidentity) | — | The `username@hostname` identity the policy goes by under this repository's `identityDefaults` (not a kopia server login it may be recorded under); absent when it could not be resolved (the guard treats an absent baseline as "no baseline" and degrades to allow for that member only). |
 
 ###### SnapshotPolicy `status.resolved.repositories[].repository`
 
@@ -2859,16 +2859,16 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc` · `pvcSelector` ·
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `hostname` | string | **required** | The final `hostname` kopia records, fixed at admission. |
-| `username` | string | **required** | The final `username` kopia records, fixed at admission. |
-| `sourcePath` | string | — | The resolved snapshot source path, when applicable (`username@hostname:path`). |
+| `hostname` | string | **required** | The `hostname` part of `username@hostname:path`. |
+| `username` | string | **required** | The `username` part of `username@hostname:path`. |
+| `sourcePath` | string | — | The source path, when applicable (`username@hostname:path`). |
 
 ##### SnapshotPolicy `status.resolved.sources[]`
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `pvc` | string | — | `namespace/name` of the PVC, as kopia sees it. |
-| `sourcePath` | string | — | The source path kopia records for this PVC. |
+| `sourcePath` | string | — | The policy's source path for this PVC, which kopia records as it is, except through a kopia server with `snapshotIdentity: Login`. |
 
 #### SnapshotPolicy `status.retention`
 
@@ -3208,7 +3208,7 @@ Externally tagged — set **exactly one** of: `pvc`.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `identity` | [object](#snapshot-statussnapshotidentity) | **required** | The `username@hostname:path` identity recorded for this snapshot. |
+| `identity` | [object](#snapshot-statussnapshotidentity) | **required** | The `username@hostname:path` identity recorded for this snapshot, as `kopia snapshot list` shows it. |
 | `kopiaSnapshotID` | string | **required** | kopia's snapshot ID — the handle the finalizer uses to delete content. |
 | `description` | string | — | The kopia snapshot description (`snapshot create --description`), when one is recorded and non-empty. For discovered rows this is copied from the repository listing TRUNCATED to 1024 bytes (char-boundary-safe) — the value is foreign-writer-controlled and must never fail the CR write. |
 
@@ -3216,9 +3216,9 @@ Externally tagged — set **exactly one** of: `pvc`.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `hostname` | string | **required** | The final `hostname` kopia records, fixed at admission. |
-| `username` | string | **required** | The final `username` kopia records, fixed at admission. |
-| `sourcePath` | string | — | The resolved snapshot source path, when applicable (`username@hostname:path`). |
+| `hostname` | string | **required** | The `hostname` part of `username@hostname:path`. |
+| `username` | string | **required** | The `username` part of `username@hostname:path`. |
+| `sourcePath` | string | — | The source path, when applicable (`username@hostname:path`). |
 
 #### Snapshot `status.staged`
 
@@ -3428,7 +3428,7 @@ Externally tagged — set **exactly one** of: `fromPolicy` · `identity` · `sna
 | `asOf` | string | — | Restore the newest snapshot at or before this RFC3339 timestamp (point-in-time). |
 | `namespace` | string | — | Namespace of the `SnapshotPolicy`; absent = the `Restore`'s own namespace. |
 | `offset` | integer | `0` | Which snapshot to pick: 0 = latest, 1 = previous, and so on. |
-| `sourcePath` | string | —<br><sub>maxLength 4096</sub> | The kopia source path to restore FROM, overriding the path kopiur derives from the policy.<br>Normally the path is derived: a policy with one plain `pvc:`/`nfs` source contributes its own path, and a `pvcSelector` policy contributes the path its `sourcePathStrategy` would have produced for the PVC being restored (`/pvc/&lt;name&gt;` or `/pvc/&lt;namespace&gt;/&lt;name&gt;`) — the same rule the backup side used when it wrote the snapshot, so a fan-out restore fills each PVC from ITS OWN snapshot instead of the newest snapshot of any member.<br>Set this when the derivation is ambiguous or wrong: selector sources that disagree on `sourcePathStrategy`/`sourcePathOverride` (kopiur fails closed rather than guess), a policy whose selector sources share one `sourcePathOverride`, or a cross-namespace `target.pvcRef` whose derived `/pvc/&lt;namespace&gt;/&lt;name&gt;` names a namespace the repository never saw.<br>Mirrors `IdentitySource::source_path`: it selects which kopia source to READ, it does not change where the data is written. |
+| `sourcePath` | string | —<br><sub>maxLength 4096</sub> | The kopia source path to restore FROM, overriding the path kopiur derives from the policy.<br>Normally the path is derived: a policy with one plain `pvc:`/`nfs` source contributes its own path, and a `pvcSelector` policy contributes the path its `sourcePathStrategy` would have produced for the PVC being restored (`/pvc/&lt;name&gt;` or `/pvc/&lt;namespace&gt;/&lt;name&gt;`) — the same rule the backup side used when it wrote the snapshot, so a fan-out restore fills each PVC from ITS OWN snapshot instead of the newest snapshot of any member.<br>Set this when the derivation is ambiguous or wrong: selector sources that disagree on `sourcePathStrategy`/`sourcePathOverride` (kopiur fails closed rather than guess), a policy whose selector sources share one `sourcePathOverride`, or a cross-namespace `target.pvcRef` whose derived `/pvc/&lt;namespace&gt;/&lt;name&gt;` names a namespace the repository never saw.<br>Write the path as the policy names it (`/pvc/&lt;name&gt;`), also when a kopia server records it inside a longer one (`snapshotIdentity: Login`).<br>Mirrors `IdentitySource::source_path`: it selects which kopia source to READ, it does not change where the data is written. |
 
 ##### Restore `spec.source.identity`
 
@@ -3439,7 +3439,7 @@ Externally tagged — set **exactly one** of: `fromPolicy` · `identity` · `sna
 | `asOf` | string | — | Restore the newest snapshot at or before this RFC3339 timestamp (point-in-time). |
 | `offset` | integer | — | Which snapshot to pick: 0 = latest, 1 = previous, and so on. |
 | `snapshotID` | string | — | Pin an exact kopia snapshot by ID. |
-| `sourcePath` | string | — | The kopia source path to match; absent matches any path for the identity. |
+| `sourcePath` | string | — | The kopia source path to match; absent matches any path for the identity. Required, with the full recorded path, when the repository is behind a kopia server with `snapshotIdentity: Login`: there every policy has the same `username@hostname`. |
 
 ##### Restore `spec.source.snapshotRef`
 
@@ -3706,9 +3706,9 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `hostname` | string | **required** | The final `hostname` kopia records, fixed at admission. |
-| `username` | string | **required** | The final `username` kopia records, fixed at admission. |
-| `sourcePath` | string | — | The resolved snapshot source path, when applicable (`username@hostname:path`). |
+| `hostname` | string | **required** | The `hostname` part of `username@hostname:path`. |
+| `username` | string | **required** | The `username` part of `username@hostname:path`. |
+| `sourcePath` | string | — | The source path, when applicable (`username@hostname:path`). |
 
 ##### Restore `status.resolved.repository`
 

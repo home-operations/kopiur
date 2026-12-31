@@ -105,7 +105,7 @@ fn the_bootstrap_work_spec_carries_the_seed_payload_only_when_one_is_armed() {
     // Armed: the payload rides verbatim, resume included.
     let op = SeedOpSpec {
         from: SeedConnectSource::Backend(Box::new(
-            kopiur_mover::workspec::RepositoryConnect::Filesystem {
+            kopiur_mover::workspec::DirectConnect::Filesystem {
                 path: "/mirror".into(),
             },
         )),

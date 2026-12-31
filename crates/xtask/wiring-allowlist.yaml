@@ -170,30 +170,6 @@ allow:
       backend-credential resolution as gdrive.
 
   # ==========================================================================
-  # (a2) `backend.kopiaServer` settings that are parsed and validated, but not
-  #      used: every reconciler still parks a repository behind a kopia server
-  #      (controller/src/repository/park.rs), so none of them is silently
-  #      ignored. Each entry goes stale, and must be deleted, when the mover and
-  #      the reconcilers learn to connect to one.
-  # ==========================================================================
-  - path: "*.kopiaServer.snapshotIdentity"
-    reason: >-
-      Read by kopiur_api::validate::validate_policy_for_repository and
-      ServerAccess::parse (api/src/repository/route.rs). No snapshot is recorded
-      through a server yet.
-  - path: "*.kopiaServer.trust"
-    reason: >-
-      Parsed by TrustAnchor::parse (api/src/backend/kopia_server/parsed.rs). No
-      mover connects to a server yet.
-  - path: "*.kopiaServer.trust.fingerprint.sha256"
-    reason: >-
-      Parsed by CertFingerprint::parse, through TrustAnchor::parse. No mover
-      connects to a server yet.
-  - path: "*.kopiaServer.trust.systemRoots"
-    reason: >-
-      The default TrustAnchor, chosen by TrustAnchor::parse. It has no settings.
-
-  # ==========================================================================
   # (b) Admission-only acknowledgment gates. Having no runtime reader IS the
   #     design: the field exists so a dangerous configuration must be opted
   #     into explicitly at `kubectl apply` time.

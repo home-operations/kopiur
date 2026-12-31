@@ -3,8 +3,10 @@
 
 mod collision;
 mod fork;
+mod recording;
 mod shape;
 
 pub use collision::*;
 pub use fork::*;
+pub use recording::*;
 pub use shape::*;

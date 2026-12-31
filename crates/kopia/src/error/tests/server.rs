@@ -171,6 +171,16 @@ fn names_in_other_server_output_never_choose_the_class() {
              reading from server: EOF",
             KopiaErrorClass::RepositoryUnavailable,
         ),
+        // A name with one quote. Which quotes belong together is then unknown, so none
+        // is removed: the cause must not go with them.
+        (
+            "error uploading: open /data/5\" disk.img: permission denied",
+            KopiaErrorClass::PermissionDenied,
+        ),
+        (
+            "unable to read /data/5\" disk.img in \"backup\": no such file or directory",
+            KopiaErrorClass::NotFound,
+        ),
     ] {
         assert_eq!(KopiaErrorClass::classify_from_server(text), want, "{text}");
     }

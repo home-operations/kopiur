@@ -13,6 +13,7 @@ pub mod replicate;
 pub mod repo_meta;
 pub mod resolve;
 pub mod serve;
+pub mod server_ca;
 pub mod status;
 pub mod stream;
 pub mod two_repo;

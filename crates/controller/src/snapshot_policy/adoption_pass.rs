@@ -13,7 +13,7 @@ use super::readiness::PolicyRepoTarget;
 use super::reconcile::PolicyPass;
 use super::{SnapshotRetentionView, retention_view};
 use crate::context::Context;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::io;
 
 /// What one target's adoption pass contributed, aggregated by [`run_adoption`].
@@ -63,6 +63,9 @@ async fn adoption_pass_for_target(
     let Some(policy_identity) = t.resolved.identity.as_ref() else {
         return Ok(None);
     };
+    // Rows carry the name kopia recorded, which this repository may map.
+    let policy_identity = crate::adoption::PolicyIdentity::new(&t.repo.route()?, policy_identity)
+        .map_err(|e| Error::Validation(e.to_string()))?;
 
     // 2. LIST discovered candidates cluster-wide (inv. 1), scoped to THIS repo.
     let repo_uid = t.repo.owner_ref.uid.as_str();
@@ -76,7 +79,7 @@ async fn adoption_pass_for_target(
     // 4. Plan (pure).
     let plan = crate::adoption::plan_adoption(
         SnapshotAdoption::Adopt,
-        policy_identity,
+        &policy_identity,
         repo_cluster,
         candidates,
         &crate::adoption::AdoptionHistory {
@@ -89,7 +92,7 @@ async fn adoption_pass_for_target(
 
     // 5. Execute adoptions (inv. 4: create → ensure-status → delete discovered).
     let adopted = execute_adoptions(ctx, config, namespace, repo_uid, &t.rref, &plan.adopt).await?;
-    let identity_str = kopiur_api::identity_string(policy_identity);
+    let identity_str = policy_identity.label().to_string();
 
     // Multi-repo: `status.adoption.scanRequestedIdentity` is single-valued, so
     // the once-per-(policy, identity) no-match scan arm cannot keep its

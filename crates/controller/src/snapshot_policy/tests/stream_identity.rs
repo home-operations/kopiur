@@ -8,7 +8,7 @@ use super::*;
 // consequences were silent: `fromPolicy` restores reported SnapshotNotFound,
 // quick verification verified a path with no manifests and exited 0, the
 // collision webhook collapsed every stream policy onto one identity, and
-// `adoption::identities_match` compares source paths field-by-field so a
+// `adoption::PolicyIdentity::owns` compares source paths field-by-field so a
 // discovered stream snapshot could never be adopted.
 //
 // These tests pin the three sites that live in this file. The other two are
@@ -80,7 +80,7 @@ fn resolved_status_mirrors_a_stream_policys_source_path() {
 }
 
 /// A discovered `/stream/...` snapshot is adoptable only because the policy side
-/// now resolves the same path: `adoption::identities_match` compares
+/// now resolves the same path: `adoption::PolicyIdentity::owns` compares
 /// `source_path` field-by-field, so a pathless policy identity could never match
 /// a kopia row (kopia rows always carry a path).
 #[test]
@@ -130,13 +130,11 @@ fn zero_source_config() -> SnapshotPolicy {
 
 #[test]
 fn backup_identity_records_a_pathless_resolution_under_data() {
-    let id = crate::snapshot::resolve_identity_for(&selector_config(), "apps", None, None)
+    let repo = crate::test_fixtures::direct_repo();
+    let id = crate::snapshot::resolve_identity_for(&selector_config(), "apps", &repo, None)
         .expect("resolves");
-    assert_eq!(id.source_path, "/data");
-    assert_eq!(
-        (id.username.as_str(), id.hostname.as_str()),
-        ("fleet", "apps")
-    );
+    assert_eq!(id.path(), "/data");
+    assert_eq!((id.username(), id.hostname()), ("fleet", "apps"));
 }
 
 #[test]

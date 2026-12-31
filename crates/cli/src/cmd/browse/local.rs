@@ -15,7 +15,7 @@ use kube::api::Api;
 use kopiur_api::backend::Backend;
 use kopiur_api::creds::mover_creds_secret_refs;
 use kopiur_kopia::{CacheTuning, DirectReadClient, KopiaClient, SessionCmd};
-use kopiur_mover::repo_meta::backend_to_repository_connect;
+use kopiur_mover::repo_meta::backend_to_direct_connect;
 
 use super::resolve::BrowseTarget;
 use crate::context::KubeCtx;
@@ -198,7 +198,7 @@ impl LocalSession {
         // flag (`--root-ca-pem-base64`), so a private-CA S3 endpoint verifies
         // on this machine too — no OS trust-store edits, any platform.
         let mut connect =
-            backend_to_repository_connect(&target.repo.backend, target.ca_bundle_pem.clone())
+            backend_to_direct_connect(&target.repo.backend, target.ca_bundle_pem.clone())
                 .map_err(kopiur_ops::error::UnopenableRepository::from)
                 .map_err(kopiur_ops::OpsError::from)?
                 .to_connect_spec();

@@ -81,12 +81,7 @@ pub(super) async fn resolve_succeeded_snapshot(
     namespace: &str,
 ) -> Result<Option<(String, serde_json::Value)>> {
     let (config, _effective_repo, repo) = resolve_recipe_cached(ctx, backup, namespace).await?;
-    let identity = resolve_identity_for(
-        &config,
-        namespace,
-        repo.identity_defaults.as_ref(),
-        backup.spec.source.as_ref(),
-    )?;
+    let identity = resolve_identity_for(&config, namespace, &repo, backup.spec.source.as_ref())?;
     // Only a bare-path filesystem repo is reachable in-process. Object stores,
     // and a PVC/NFS-backed filesystem whose path exists only inside the mover
     // pod, are skipped BEFORE any Secret read or kopia call (an in-process

@@ -24,11 +24,12 @@ fn an_out_of_window_bare_foreign_row_expires_under_capped_like_complete() {
 
     // The row-only namespace needs a tenancy answer too.
     assert_eq!(
-        candidate_namespaces(&window, &rows, Some("east")),
-        ["billing", "ghost"].into()
+        candidate_namespaces(&direct(), &window, &rows, Some("east")),
+        ["billing".to_string(), "ghost".to_string()].into()
     );
 
     let pass = plan_placements(
+        &direct(),
         &window,
         &rows,
         Some("east"),
@@ -62,6 +63,7 @@ fn an_out_of_window_bare_foreign_row_expires_under_capped_like_complete() {
         entry("ownid", ("u", "billing.east", "/p"), t(8)),
     ];
     let pass = plan_placements(
+        &direct(),
         &full,
         &rows,
         Some("east"),
@@ -94,6 +96,7 @@ fn namespace_placement_ignores_out_of_window_foreign_suffixed_rows_and_skips_hos
         row("r-nohost", "nohost", Some(t(9))),
     ];
     let pass = plan_placements(
+        &direct(),
         &[],
         &rows,
         Some("east"),

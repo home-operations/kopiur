@@ -25,7 +25,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::Parser as _;
-use kopiur_kopia::{ConnectSpec, KopiaClient};
+use kopiur_kopia::KopiaClient;
 use tracing::{error, info};
 
 use kopiur_mover::cli::{MoverCli, MoverCommand};
@@ -36,7 +36,7 @@ use kopiur_mover::workspec::{MoverWorkSpec, Operation};
 use flow::bootstrap::run_bootstrap_flow;
 use flow::browse::run_browse_session_flow;
 use flow::cache::{cache_root, scrub_legacy_cache_volume};
-use flow::connect::prepare_connect_spec;
+use flow::connect::{PreparedConnect, prepare_connect};
 use flow::generic::run_generic_flow;
 use flow::maintenance::run_maintenance_flow;
 use flow::replicate::run_replicate_flow;
@@ -110,25 +110,29 @@ fn session_ready(marker: &std::path::Path) -> bool {
 }
 
 /// Run the work spec's operation. `connect` is an error when the backend's
-/// credentials could not be written: the generic flow reports that on its CR, and
-/// the operations that own their connect lifecycle end the run with it, their
-/// controllers reading the failed Job.
+/// credentials could not be written, or a kopia server cannot be used as asked. The
+/// flows that work through a server report that where their controller reads it; the
+/// others end the run with it, their controllers reading the failed Job.
+///
+/// What needs the repository's storage takes a [`ConnectSpec`](kopiur_kopia::ConnectSpec),
+/// which a kopia server cannot give it.
 async fn dispatch(
     cli: &MoverCli,
     client: &KopiaClient,
     spec: &MoverWorkSpec,
-    connect: Result<ConnectSpec>,
+    connect: Result<PreparedConnect>,
 ) -> Result<()> {
     // Bootstrap owns its own connect/create lifecycle (and reports via a
     // result ConfigMap, not the CR status); every other operation connects
     // first, then runs with periodic progress PATCHes.
+    let operation = spec.operation.kind_str();
     match &spec.operation {
         Operation::BootstrapRepository(op) => {
             run_bootstrap_flow(
                 client,
                 spec,
                 op,
-                &connect?,
+                connect,
                 cli.result_configmap(),
                 cli.kopia_binary(),
             )
@@ -137,19 +141,25 @@ async fn dispatch(
         // Maintenance, like bootstrap, owns its own connect lifecycle: the
         // lease decision needs `kopia maintenance info`, which requires repo
         // access the controller does not have for object stores (ADR §3.7/§5.4).
-        Operation::Maintenance(op) => run_maintenance_flow(client, spec, op, &connect?).await,
+        Operation::Maintenance(op) => {
+            run_maintenance_flow(client, spec, op, connect?.direct(operation)?).await
+        }
         // Verify, like maintenance, owns its own connect lifecycle and PATCHes
         // the SnapshotPolicy `.status` directly (ADR-0005 §4).
-        Operation::Verify(op) => run_verify_flow(client, spec, op, &connect?).await,
+        Operation::Verify(op) => run_verify_flow(client, spec, op, connect).await,
         // Replicate connects to the source, then `repository sync-to` the
         // destination; PATCHes the RepositoryReplication `.status` (ADR-0005 §13(d)).
-        Operation::Replicate(op) => run_replicate_flow(client, spec, op, &connect?).await,
+        Operation::Replicate(op) => {
+            run_replicate_flow(client, spec, op, connect?.direct(operation)?).await
+        }
         // SnapshotReplicate owns a DUAL connect lifecycle (source read-only
         // + destination read-write under separate kopia configs) and builds
         // its own clients, so the generic `client` is not used; PATCHes the
         // SnapshotReplication `.status`.
         Operation::SnapshotReplicate(op) => {
-            run_snapshot_replicate_flow(spec, op, &connect?, cli.kopia_binary()).await
+            let connect = connect?;
+            run_snapshot_replicate_flow(spec, op, connect.direct(operation)?, cli.kopia_binary())
+                .await
         }
         // BrowseSession owns its own (read-only) connect lifecycle and has
         // no status to PATCH — its targetRef names nothing the controller
@@ -181,7 +191,9 @@ async fn dispatch(
         | Operation::PartialRestore(_)
         | Operation::SnapshotDelete(_)
         | Operation::SnapshotDeleteBatch(_)
-        | Operation::SnapshotPin(_) => run_generic_flow(client, spec, connect).await,
+        | Operation::SnapshotPin(_) => {
+            run_generic_flow(client, spec, connect, cli.result_configmap()).await
+        }
     }
 }
 
@@ -210,13 +222,13 @@ async fn run(cli: &MoverCli) -> Result<()> {
     let client = base_client_builder(cli.kopia_binary(), spec_timeout(&spec)).build();
 
     let started = std::time::Instant::now();
-    // Build the connect spec once, materializing any file-based backend
-    // credentials (SFTP key/known_hosts, GCS service-account JSON, rclone.conf)
-    // from the environment into files the kopia subprocess can read. Every flow
-    // below connects with this prepared spec.
-    let connect = prepare_connect_spec(&spec);
+    // Build the connect once, materializing any file-based backend credentials
+    // (SFTP key/known_hosts, GCS service-account JSON, rclone.conf) from the
+    // environment, or a kopia server's CA bundle from the work spec, into files the
+    // kopia subprocess can read. Every flow below connects with what is prepared here.
+    let connect = prepare_connect(&spec);
     if let Err(e) = &connect {
-        error!(error = %e, "could not write backend credentials");
+        error!(error = %e, "could not prepare the repository connect");
     }
     let result = dispatch(cli, &client, &spec, connect).await;
 

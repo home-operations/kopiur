@@ -37,6 +37,8 @@ mod snapshot_policy;
 mod snapshot_schedule;
 mod tenancy_gate;
 
+pub(crate) use replication::resolve_source_backend;
+
 use kopiur_api as api;
 
 use kube::Client;

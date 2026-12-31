@@ -10,6 +10,7 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 
 use kopiur_api::cluster_repository::AllowedNamespaces;
 use kopiur_api::common::{CatalogBounds, CatalogRetain, ForeignSnapshots};
+use kopiur_api::repository::RepositoryRoute;
 use kopiur_api::{HostClass, Snapshot, classify_hostname};
 use kopiur_kopia::{SnapshotListEntry, SnapshotSource};
 use kopiur_mover::bootstrap::BootstrapResult;
@@ -63,9 +64,53 @@ fn id_row(
 ) -> CatalogRow {
     CatalogRow {
         identity: Some(identity_key_parts(identity.0, identity.1, identity.2)),
-        host: Some(identity.1.into()),
+        host: Some(policy_host(identity.1)),
         ..row(name, id, end)
     }
+}
+
+/// Direct storage, where every recorded hostname is the policy's.
+fn direct() -> RepositoryRoute {
+    crate::test_fixtures::direct_repo().route().unwrap()
+}
+
+fn policy_host(hostname: &str) -> PlacementHost {
+    PlacementHost::Policy(hostname.into())
+}
+
+/// The namespaces a direct repository's scan asks about.
+fn candidates(
+    listing: &[SnapshotListEntry],
+    rows: &[CatalogRow],
+    cluster: Option<&str>,
+) -> Vec<String> {
+    candidate_namespaces(&direct(), listing, rows, cluster)
+        .into_iter()
+        .collect()
+}
+
+/// [`plan_placements`] on direct storage.
+fn run_pass(
+    listing: &[SnapshotListEntry],
+    rows: &[CatalogRow],
+    cluster: Option<&str>,
+    foreign: ForeignSnapshots,
+    placement: &Placement<'_>,
+    ns_allowed: &BTreeMap<String, bool>,
+) -> PlacementPass {
+    plan_placements(
+        &direct(),
+        listing,
+        rows,
+        cluster,
+        foreign,
+        placement,
+        ns_allowed,
+    )
+}
+
+fn decisions_by_name(pass: &PlacementPass) -> Vec<(&str, &PlacementDecision)> {
+    pass.decisions.iter().map(|(h, d)| (h.name(), d)).collect()
 }
 
 /// Membership unknown (an old mover's truncated result).
@@ -135,6 +180,8 @@ mod absence_expiry;
 mod bootstrap_create;
 mod entry_rejection;
 mod foreign_ignored;
+mod golden_direct;
+mod login_placement;
 mod placement;
 mod placement_pass;
 mod plan_catalog;

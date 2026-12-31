@@ -6,11 +6,12 @@ pub(crate) mod init;
 pub(crate) mod observe;
 pub(crate) mod result;
 pub(crate) mod seed;
+pub(crate) mod server;
 
 use kopiur_kopia::{ConnectSpec, KopiaClient, KopiaError, KopiaErrorClass};
 use tracing::{error, info};
 
-use kopiur_mover::bootstrap::{BootstrapInitAction, BootstrapResult, SeedOutcome};
+use kopiur_mover::bootstrap::{BootstrapInitAction, BootstrapResult, RecordedAs, SeedOutcome};
 use kopiur_mover::error::{MoverError, Result};
 use kopiur_mover::workspec::{BootstrapRepositoryOp, MoverWorkSpec};
 
@@ -24,7 +25,8 @@ use crate::flow::bootstrap::observe::{
 };
 use crate::flow::bootstrap::result::write_bootstrap_result;
 use crate::flow::bootstrap::seed::SeedStep;
-use crate::flow::connect::OpenRepository;
+use crate::flow::bootstrap::server::run_server_bootstrap;
+use crate::flow::connect::{OpenRepository, PreparedConnect};
 
 /// Drive a `BootstrapRepository` run: connect/create, write the result to the
 /// work-spec ConfigMap (so the controller can read it even on failure), and
@@ -33,7 +35,7 @@ pub(crate) async fn run_bootstrap_flow(
     client: &KopiaClient,
     spec: &MoverWorkSpec,
     op: &BootstrapRepositoryOp,
-    connect: &ConnectSpec,
+    connect: Result<PreparedConnect>,
     result_configmap: Option<&str>,
     kopia_binary: Option<&str>,
 ) -> Result<()> {
@@ -43,7 +45,15 @@ pub(crate) async fn run_bootstrap_flow(
         repository = %spec.target_ref.name,
         "bootstrapping repository"
     );
-    let result = run_bootstrap(client, spec, op, connect, kopia_binary).await;
+    let result = match connect {
+        Ok(PreparedConnect::Direct(connect)) => {
+            run_bootstrap(client, spec, op, &connect, kopia_binary).await
+        }
+        Ok(PreparedConnect::Server(server)) => {
+            run_server_bootstrap(client, spec, op, &server).await
+        }
+        Err(e) => BootstrapResult::from_mover_error(&e),
+    };
     // Persist BEFORE returning: a failed bootstrap still exits non-zero (so the
     // Job is marked Failed and backoff is bounded), but the controller must be
     // able to read the structured failure to set an actionable Repository status.
@@ -83,8 +93,8 @@ pub(crate) async fn run_bootstrap_flow(
     }
 }
 
-/// The bootstrap routine: connect-first (adopt an existing repo), create only
-/// when gated by [`should_attempt_create`], then read identity + catalog.
+/// The bootstrap routine for direct storage: connect-first (adopt an existing repo),
+/// create only when gated by [`should_attempt_create`], then read identity + catalog.
 async fn run_bootstrap(
     client: &KopiaClient,
     spec: &MoverWorkSpec,
@@ -148,7 +158,7 @@ async fn run_bootstrap(
     if let Some(result) = seed_backstop(op, snapshot_count) {
         return result;
     }
-    let catalog = prepare_catalog(op, listing, snapshot_count);
+    let catalog = prepare_catalog(op, RecordedAs::Policy, listing, snapshot_count);
     let index_blob_count = read_index_blob_count(session).await;
 
     let (snapshots, truncated, foreign_suffix_dropped, listed_ids, logical_bytes) = match catalog {

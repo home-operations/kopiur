@@ -14,7 +14,7 @@ use kopiur_api::consts::{
 };
 use kopiur_api::naming::fnv1a;
 use kopiur_mover::jobs::{self};
-use kopiur_mover::repo_meta::{KopiaServerUnsupported, backend_to_repository_connect};
+use kopiur_mover::repo_meta::{KopiaServerUnsupported, backend_to_direct_connect};
 use kopiur_mover::workspec::{
     BrowseSessionOp, MoverWorkSpec, Operation, ResolvedIdentity, TargetRef,
 };
@@ -136,10 +136,8 @@ pub fn session_work_spec(
             hostname: target.namespace.clone(),
             source_path: String::new(),
         },
-        repository: backend_to_repository_connect(
-            &target.repo.backend,
-            target.ca_bundle_pem.clone(),
-        )?,
+        repository: backend_to_direct_connect(&target.repo.backend, target.ca_bundle_pem.clone())?
+            .into(),
         target_ref: TargetRef {
             api_version: kopiur_api::consts::API_VERSION.into(),
             kind: target.repo.kind.kind_str().into(),

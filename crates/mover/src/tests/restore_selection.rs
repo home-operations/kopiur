@@ -281,7 +281,7 @@ pub(super) fn assert_why(msg: &str, want: HealRefusal) {
     let list = msg.contains("listing the repository's snapshots failed");
     let want = match want {
         HealRefusal::NoStartTime => (true, false, false),
-        HealRefusal::NoMatch => (false, true, false),
+        HealRefusal::NoMatch | HealRefusal::NoVisibleMatch => (false, true, false),
         HealRefusal::ListFailed(_) => (false, false, true),
     };
     assert_eq!((gate, gone, list), want, "{msg}");

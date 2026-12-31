@@ -4,15 +4,16 @@
 
 use std::time::Duration;
 
-use kopiur_kopia::{ConnectSpec, DirectClient, DirectReadClient, KopiaClient};
+use kopiur_kopia::{KopiaClient, ReadSession, WriteSession};
 use tracing::{error, info};
 
-use kopiur_mover::error::{KopiaOp, RestoreError, Result};
+use kopiur_mover::batch_delete::BatchDeleteResult;
+use kopiur_mover::error::{KopiaOp, RestoreError, Result, ServerRunError};
 use kopiur_mover::status::{StatusReporter, StatusUpdate};
 use kopiur_mover::workspec::{MoverWorkSpec, Operation};
 
-use crate::flow::connect::{OpenRepository, open_and_throttle};
-use crate::flow::delete::{delete_batch, delete_one};
+use crate::flow::connect::{FlowRoute, OpenRepository, OpenRoute, PreparedConnect, open};
+use crate::flow::delete::{batch_scope, delete_batch, delete_one, publish_batch_result};
 use crate::flow::kopia;
 use crate::flow::pin::run_pin;
 use crate::flow::restore::run_restore;
@@ -26,7 +27,8 @@ use crate::flow::snapshot::run_snapshot;
 pub(crate) async fn run_generic_flow(
     client: &KopiaClient,
     spec: &MoverWorkSpec,
-    connect: Result<ConnectSpec>,
+    connect: Result<PreparedConnect>,
+    result_configmap: Option<&str>,
 ) -> Result<()> {
     // A best-effort status reporter. If we cannot build a kube client
     // (e.g. running outside a cluster), we log instead of failing.
@@ -41,7 +43,8 @@ pub(crate) async fn run_generic_flow(
     } else {
         StatusReporter::try_new(spec).await
     };
-    let (update, outcome) = run_to_terminal(client, spec, connect, &reporter).await;
+    let (update, outcome) =
+        run_to_terminal(client, spec, connect, &reporter, result_configmap).await;
     reporter.report(&update).await;
     match &outcome {
         Ok(()) => info!(
@@ -67,13 +70,16 @@ pub(crate) async fn run_generic_flow(
 pub(crate) async fn run_to_terminal(
     client: &KopiaClient,
     spec: &MoverWorkSpec,
-    connect: Result<ConnectSpec>,
+    connect: Result<PreparedConnect>,
     reporter: &StatusReporter,
+    result_configmap: Option<&str>,
 ) -> (StatusUpdate, Result<()>) {
     let started_at = chrono::Utc::now();
     let ran = match connect {
         Err(e) => Err(e),
-        Ok(connect) => connect_and_execute(client, spec, &connect, reporter).await,
+        Ok(connect) => {
+            connect_and_execute(client, spec, &connect, reporter, result_configmap).await
+        }
     };
     let (update, outcome) = match ran {
         Ok(update) => (update, Ok(())),
@@ -89,21 +95,38 @@ pub(crate) async fn run_to_terminal(
     }
 }
 
-/// Connect AND throttle as one operation (see `open_and_throttle`), then run the
-/// operation with a session that can do no more than its access allows.
+/// Connect AND throttle as one operation (see [`open`]), then run the operation.
 async fn connect_and_execute(
     client: &KopiaClient,
     spec: &MoverWorkSpec,
-    connect: &ConnectSpec,
+    connect: &PreparedConnect,
     reporter: &StatusReporter,
+    result_configmap: Option<&str>,
 ) -> Result<StatusUpdate> {
-    let access = spec.operation.repository_access();
-    let repository = open_and_throttle(client, connect, spec.cache, &spec.throttle, access)
+    let repository = open(client, connect, spec)
         .await
         .map_err(|e| e.into_mover_error(KopiaOp::RepositoryConnect))?;
     match &repository {
+        OpenRoute::Direct(repository) => {
+            execute(repository, spec, reporter, result_configmap).await
+        }
+        OpenRoute::Server(repository) => {
+            execute(repository, spec, reporter, result_configmap).await
+        }
+    }
+}
+
+/// Run the operation with a session that can do no more than its access allows.
+async fn execute<R: FlowRoute>(
+    repository: &OpenRepository<R>,
+    spec: &MoverWorkSpec,
+    reporter: &StatusReporter,
+    result_configmap: Option<&str>,
+) -> Result<StatusUpdate> {
+    match repository {
         OpenRepository::ReadWrite(session) => {
-            with_progress(run_operation(session, spec, reporter), spec, reporter).await
+            let operation = run_operation(session, spec, reporter, result_configmap);
+            with_progress(operation, spec, reporter).await
         }
         OpenRepository::ReadOnly(session) => {
             with_progress(run_read_operation(session, spec, reporter), spec, reporter).await
@@ -177,10 +200,13 @@ async fn with_progress(
 
 /// Dispatch on the operation kind. Exhaustive `match` — a new [`Operation`]
 /// variant fails to compile until handled (the project's type-safety thesis).
-pub(crate) async fn run_operation(
-    client: &DirectClient,
+///
+/// A batch delete also writes what became of each member to `result_configmap`.
+pub(crate) async fn run_operation<R: FlowRoute>(
+    client: &WriteSession<R>,
     spec: &MoverWorkSpec,
     reporter: &StatusReporter,
+    result_configmap: Option<&str>,
 ) -> Result<StatusUpdate> {
     match &spec.operation {
         Operation::Snapshot(op) => run_snapshot(client, spec, op).await,
@@ -196,7 +222,16 @@ pub(crate) async fn run_operation(
                 .map_err(kopia(KopiaOp::SnapshotDelete))?;
             Ok(StatusUpdate::succeeded(chrono::Utc::now()))
         }
-        Operation::SnapshotDeleteBatch(op) => delete_batch(client, op).await,
+        Operation::SnapshotDeleteBatch(op) => {
+            let scope = batch_scope(spec, result_configmap).await?;
+            // Published before the verdict: a refused member fails the Job, and the
+            // controller needs to know which one it was.
+            let publish = async |result: &BatchDeleteResult, write| {
+                publish_batch_result(spec, result, result_configmap, write).await
+            };
+            delete_batch(client, op, scope, &publish).await?.verdict()?;
+            Ok(StatusUpdate::succeeded(chrono::Utc::now()))
+        }
         Operation::SnapshotPin(op) => run_pin(client, spec, op).await,
         // Bootstrap, Maintenance, and Verify are dispatched in `run()` before the
         // connect+execute path; they own their own connect lifecycle and never
@@ -228,9 +263,11 @@ pub(crate) async fn run_operation(
 }
 
 /// The operations that only read the repository. Their CR's repository may be
-/// mounted read-only, so they run on whatever access the connection has.
-async fn run_read_operation(
-    client: &DirectReadClient,
+/// mounted read-only, so they run on whatever access the connection has. Any other
+/// operation got a read-only connection because its repository is `mode: ReadOnly`,
+/// and is refused.
+async fn run_read_operation<R: FlowRoute>(
+    client: &ReadSession<R>,
     spec: &MoverWorkSpec,
     reporter: &StatusReporter,
 ) -> Result<StatusUpdate> {
@@ -255,12 +292,9 @@ async fn run_read_operation(
         | Operation::Verify(_)
         | Operation::Replicate(_)
         | Operation::BrowseSession(_)
-        | Operation::SnapshotReplicate(_) => {
-            unreachable!(
-                "{} is not a read operation; Operation::repository_access and \
-                 run_operation route it elsewhere",
-                spec.operation.kind_str()
-            )
+        | Operation::SnapshotReplicate(_) => Err(ServerRunError::ReadOnlyRepository {
+            operation: spec.operation.kind_str(),
         }
+        .into()),
     }
 }

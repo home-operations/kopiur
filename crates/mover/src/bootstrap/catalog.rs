@@ -4,11 +4,13 @@
 
 use std::collections::BTreeMap;
 
+use kopiur_api::backend::ServerLogin;
+use kopiur_api::identity::decode_login_path;
 use kopiur_api::recorded::{
     KOPIUR_META_TAG, MetaTagDecode, decode_meta_tag, encode_meta_tag, truncate_utf8,
 };
 use kopiur_api::{HostClass, classify_hostname};
-use kopiur_kopia::SnapshotListEntry;
+use kopiur_kopia::{SnapshotListEntry, SnapshotSource};
 
 use crate::digest::{DIGEST_BUDGET_BYTES, ListedIds, SnapshotIdDigest};
 
@@ -48,6 +50,45 @@ pub fn window_cap(max_returned_snapshots: Option<u32>) -> usize {
     }
 }
 
+/// The cluster whose snapshots [`apply_foreign_prefilter`] keeps, and how to find an
+/// entry's own hostname.
+#[derive(Debug, Clone, Copy)]
+pub struct ForeignPrefilter<'a> {
+    /// `BootstrapRepositoryOp::catalog_foreign_prefilter_cluster`.
+    pub cluster: &'a str,
+    /// Where a snapshot's own hostname is.
+    pub recorded_as: RecordedAs<'a>,
+}
+
+impl ForeignPrefilter<'_> {
+    fn is_foreign(&self, source: &SnapshotSource) -> bool {
+        let foreign_host = |host: &str| match classify_hostname(host, Some(self.cluster)) {
+            HostClass::ForeignCluster { .. } => true,
+            HostClass::Bare { .. } | HostClass::OwnCluster { .. } => false,
+        };
+        match self.recorded_as {
+            RecordedAs::Policy => foreign_host(&source.host),
+            RecordedAs::Login(login) => {
+                // The user first: another one's path can have the same shape.
+                let ours = source.user_name == login.username() && source.host == login.hostname();
+                match decode_login_path(&source.path) {
+                    Some((host, _, _)) if ours => foreign_host(&host),
+                    Some(_) | None => true,
+                }
+            }
+        }
+    }
+}
+
+/// Which identity a repository's snapshots are recorded under.
+#[derive(Debug, Clone, Copy)]
+pub enum RecordedAs<'a> {
+    /// Each under its policy's own `username@hostname`.
+    Policy,
+    /// All under this kopia server login, with the policy's identity in the path.
+    Login(&'a ServerLogin),
+}
+
 /// Drop listing entries whose hostname classifies
 /// [`kopiur_api::HostClass::ForeignCluster`] against `prefilter_cluster` — the
 /// controller's `BootstrapRepositoryOp::catalog_foreign_prefilter_cluster`, set only
@@ -57,20 +98,25 @@ pub fn window_cap(max_returned_snapshots: Option<u32>) -> usize {
 /// even under a cluster identity — classifying it needs a namespace lookup the mover
 /// cannot perform; it reaches the controller and still counts against
 /// [`MAX_RETURNED_SNAPSHOTS`], where the identity-aware placement pass decides its
-/// fate. Pure.
+/// fate.
+///
+/// Under [`RecordedAs::Login`] the hostname to classify is in the path. An entry of
+/// another user, or whose path this repository could not have written, is foreign too.
+/// Pure.
 pub fn apply_foreign_prefilter(
     listing: Vec<SnapshotListEntry>,
-    prefilter_cluster: Option<&str>,
+    prefilter: Option<ForeignPrefilter<'_>>,
 ) -> (Vec<SnapshotListEntry>, i64) {
-    let Some(cluster) = prefilter_cluster else {
+    let Some(prefilter) = prefilter else {
         return (listing, 0);
     };
     let mut kept = Vec::with_capacity(listing.len());
     let mut dropped = 0i64;
     for entry in listing {
-        match classify_hostname(&entry.source.host, Some(cluster)) {
-            HostClass::ForeignCluster { .. } => dropped += 1,
-            HostClass::Bare { .. } | HostClass::OwnCluster { .. } => kept.push(entry),
+        if prefilter.is_foreign(&entry.source) {
+            dropped += 1;
+        } else {
+            kept.push(entry);
         }
     }
     (kept, dropped)
@@ -110,11 +156,11 @@ pub struct PreparedCatalog {
 /// 4. Slim each returned entry (see [`slim_catalog_entry`]).
 pub fn prepare_catalog_entries(
     listing: Vec<SnapshotListEntry>,
-    prefilter_cluster: Option<&str>,
+    prefilter: Option<ForeignPrefilter<'_>>,
     cap: usize,
     salt: u64,
 ) -> PreparedCatalog {
-    let (listing, dropped) = apply_foreign_prefilter(listing, prefilter_cluster);
+    let (listing, dropped) = apply_foreign_prefilter(listing, prefilter);
     let listed_ids = SnapshotIdDigest::build(
         listing.iter().map(|e| e.id.as_str()),
         salt,

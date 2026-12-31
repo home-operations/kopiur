@@ -6,13 +6,13 @@ use crate::common::Encryption;
 use crate::identity_string;
 use crate::testutil::from_yaml;
 
-fn direct() -> RepositoryRoute {
+pub(super) fn direct() -> RepositoryRoute {
     let backend: Backend = from_yaml("filesystem: { path: /repo }");
     let encryption: Encryption = from_yaml("passwordSecretRef: { name: pw }");
     RepositoryRoute::resolve(backend.split(), Some(&encryption)).unwrap()
 }
 
-fn server(mode: &str) -> RepositoryRoute {
+pub(super) fn server(mode: &str) -> RepositoryRoute {
     let wire: KopiaServerBackend = from_yaml(&format!(
         "{{ url: \"https://kopia:51515\", login: {{ username: kopiur, hostname: cluster-a, \
          passwordSecretRef: {{ name: s }} }}, snapshotIdentity: {mode} }}"
@@ -20,7 +20,7 @@ fn server(mode: &str) -> RepositoryRoute {
     RepositoryRoute::resolve(BackendRef::Server(&wire), None).unwrap()
 }
 
-fn id(username: &str, hostname: &str) -> ResolvedIdentity {
+pub(super) fn id(username: &str, hostname: &str) -> ResolvedIdentity {
     ResolvedIdentity {
         username: username.into(),
         hostname: hostname.into(),

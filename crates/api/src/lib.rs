@@ -113,8 +113,8 @@ pub use error::{
 };
 pub use gates::{GateScope, GateSeverity, STRUCTURAL_GATES, StructuralGate};
 pub use identity::{
-    HostClass, IdentityInputs, RecordedIdentity, classify_hostname, identity_string,
-    resolve_identity, validate_identity_expr,
+    HostClass, IdentityInputs, RecordedIdentity, RecordedLookup, classify_hostname,
+    identity_string, policy_identity_of, resolve_identity, validate_identity_expr,
 };
 pub use jitter::{offset as jitter_offset, substitute_h};
 pub use message::{Diagnostic, message_shape_issue};

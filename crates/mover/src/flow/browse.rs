@@ -2,11 +2,13 @@
 
 use std::time::Duration;
 
-use kopiur_kopia::{ConnectSpec, KopiaClient};
+use kopiur_kopia::KopiaClient;
 use tracing::{error, info};
 
 use kopiur_mover::error::{KopiaOp, MoverError, Result};
 use kopiur_mover::workspec::{BrowseSessionOp, MoverWorkSpec, RepositoryAccess};
+
+use crate::flow::connect::PreparedConnect;
 
 // The volume is mounted by this constant; the connect below has to match it.
 const _: () = assert!(matches!(
@@ -16,7 +18,9 @@ const _: () = assert!(matches!(
 
 /// Drive a `BrowseSession` run (M7a): connect to the repository **read-only**
 /// (`repository connect --readonly` — the read-only bit persists in the client
-/// config, so nothing this pod later execs can mutate the repo), write the
+/// config, so on direct storage nothing this pod later execs can mutate the repo;
+/// a kopia server ignores the bit, and there only the commands
+/// ([`kopiur_kopia::SessionCmd`]) are what keeps a session from writing), write the
 /// readiness marker so the pod's `kopiur-mover ready` probe starts passing,
 /// then idle until the TTL elapses and exit cleanly. The CLI drives the actual
 /// reads ([`kopiur_kopia::SessionCmd`]) via pod exec while the pod is Ready.
@@ -29,7 +33,7 @@ pub(crate) async fn run_browse_session_flow(
     client: &KopiaClient,
     spec: &MoverWorkSpec,
     op: &BrowseSessionOp,
-    connect: &ConnectSpec,
+    connect: &PreparedConnect,
 ) -> Result<()> {
     info!(
         backend = spec.repository.kind_str(),
@@ -60,14 +64,21 @@ pub(crate) async fn run_browse_session_flow(
 async fn browse_connect_read_only(
     client: &KopiaClient,
     spec: &MoverWorkSpec,
-    connect: &ConnectSpec,
+    connect: &PreparedConnect,
 ) -> Result<()> {
     // The session is dropped: the reads are exec'd into this pod by the CLI, which
     // finds the connection in the kopia config file.
-    if let Err(e) = client
-        .repository_connect_readonly(connect, spec.cache)
-        .await
-    {
+    let connected = match connect {
+        PreparedConnect::Direct(connect) => client
+            .repository_connect_readonly(connect, spec.cache)
+            .await
+            .map(drop),
+        PreparedConnect::Server(server) => client
+            .repository_connect_server_readonly(&server.to_kopia(), spec.cache)
+            .await
+            .map(drop),
+    };
+    if let Err(e) = connected {
         // Mirrors the maintenance connect-failure logging (class + message) so
         // `kubectl logs` on the session pod tells the whole story — minus the
         // status PATCH, which has no target for a browse session.

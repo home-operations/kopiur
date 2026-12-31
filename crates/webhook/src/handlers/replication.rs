@@ -276,7 +276,7 @@ pub(super) fn repository_ref_label(r: &RepositoryRef) -> String {
 /// [`referent::fetch`]: `Missing` admits with a warning (#677) and `Unreadable`
 /// skips the backend checks rather than guessing. A namespaced ref with no
 /// resolvable namespace cannot be read at all and is treated as unreadable-skip.
-pub(super) async fn resolve_source_backend(
+pub(crate) async fn resolve_source_backend(
     client: &Client,
     source: &RepositoryRef,
     consumer_namespace: Option<&str>,

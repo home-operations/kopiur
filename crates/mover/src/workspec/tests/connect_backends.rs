@@ -5,7 +5,7 @@ use super::*;
 
 #[test]
 fn connect_spec_conversion() {
-    let fs = RepositoryConnect::Filesystem {
+    let fs = DirectConnect::Filesystem {
         path: "/repo".into(),
     };
     assert_eq!(
@@ -14,7 +14,7 @@ fn connect_spec_conversion() {
             path: "/repo".into()
         }
     );
-    let s3 = RepositoryConnect::S3 {
+    let s3 = DirectConnect::S3 {
         bucket: "b".into(),
         endpoint: None,
         prefix: None,
@@ -44,9 +44,9 @@ fn object_store_backends_convert_and_roundtrip() {
     use kopiur_kopia::ConnectSpec;
     // One representative per non-trivial backend: assert both the wire
     // round-trip and the conversion to the kopia client spec.
-    let cases: Vec<(RepositoryConnect, ConnectSpec)> = vec![
+    let cases: Vec<(DirectConnect, ConnectSpec)> = vec![
         (
-            RepositoryConnect::Azure {
+            DirectConnect::Azure {
                 container: "c".into(),
                 storage_account: Some("acct".into()),
                 prefix: None,
@@ -58,7 +58,7 @@ fn object_store_backends_convert_and_roundtrip() {
             },
         ),
         (
-            RepositoryConnect::Gcs {
+            DirectConnect::Gcs {
                 bucket: "b".into(),
                 prefix: Some("p/".into()),
             },
@@ -69,7 +69,7 @@ fn object_store_backends_convert_and_roundtrip() {
             },
         ),
         (
-            RepositoryConnect::B2 {
+            DirectConnect::B2 {
                 bucket: "b".into(),
                 prefix: None,
             },
@@ -79,7 +79,7 @@ fn object_store_backends_convert_and_roundtrip() {
             },
         ),
         (
-            RepositoryConnect::Sftp {
+            DirectConnect::Sftp {
                 host: "h".into(),
                 path: "/r".into(),
                 port: Some(2222),
@@ -96,7 +96,7 @@ fn object_store_backends_convert_and_roundtrip() {
             },
         ),
         (
-            RepositoryConnect::WebDav {
+            DirectConnect::WebDav {
                 url: "https://dav".into(),
             },
             ConnectSpec::WebDav {
@@ -104,7 +104,7 @@ fn object_store_backends_convert_and_roundtrip() {
             },
         ),
         (
-            RepositoryConnect::Rclone {
+            DirectConnect::Rclone {
                 remote_path: "r:bucket".into(),
                 startup_timeout: Some("2m".into()),
             },
@@ -115,7 +115,7 @@ fn object_store_backends_convert_and_roundtrip() {
             },
         ),
         (
-            RepositoryConnect::Gdrive {
+            DirectConnect::Gdrive {
                 folder_id: "fid".into(),
             },
             ConnectSpec::Gdrive {
@@ -127,7 +127,7 @@ fn object_store_backends_convert_and_roundtrip() {
     for (wire, expected_spec) in cases {
         // Wire round-trip (externally tagged, camelCase).
         let json = serde_json::to_string(&wire).unwrap();
-        let back: RepositoryConnect = serde_json::from_str(&json).unwrap();
+        let back: DirectConnect = serde_json::from_str(&json).unwrap();
         assert_eq!(back, wire, "round-trip for {json}");
         // Conversion to the kopia client spec.
         assert_eq!(wire.to_connect_spec(), expected_spec);
@@ -136,7 +136,7 @@ fn object_store_backends_convert_and_roundtrip() {
 
 #[test]
 fn azure_wire_shape_is_external_camel_case() {
-    let wire = RepositoryConnect::Azure {
+    let wire = DirectConnect::Azure {
         container: "c".into(),
         storage_account: Some("acct".into()),
         prefix: None,
@@ -152,7 +152,7 @@ fn azure_wire_shape_is_external_camel_case() {
 fn s3_ambient_credentials_roundtrips_and_defaults_false() {
     // Workload identity travels the wire as `ambientCredentials: true` and
     // reaches the kopia spec.
-    let wire = RepositoryConnect::S3 {
+    let wire = DirectConnect::S3 {
         bucket: "b".into(),
         endpoint: None,
         prefix: None,
@@ -164,7 +164,7 @@ fn s3_ambient_credentials_roundtrips_and_defaults_false() {
     };
     let v: serde_json::Value = serde_json::to_value(&wire).unwrap();
     assert_eq!(v["s3"]["ambientCredentials"], true);
-    let back: RepositoryConnect = serde_json::from_value(v).unwrap();
+    let back: DirectConnect = serde_json::from_value(v).unwrap();
     assert_eq!(back, wire);
     match back.to_connect_spec() {
         kopiur_kopia::ConnectSpec::S3 {
@@ -177,9 +177,9 @@ fn s3_ambient_credentials_roundtrips_and_defaults_false() {
     // Back-compat: a work-spec ConfigMap written before the field existed
     // (no `ambientCredentials` key) still parses, defaulting to static keys.
     let legacy = serde_json::json!({ "s3": { "bucket": "b" } });
-    let parsed: RepositoryConnect = serde_json::from_value(legacy).unwrap();
+    let parsed: DirectConnect = serde_json::from_value(legacy).unwrap();
     match &parsed {
-        RepositoryConnect::S3 {
+        DirectConnect::S3 {
             ambient_credentials,
             ..
         } => assert!(!ambient_credentials),
@@ -195,7 +195,7 @@ fn s3_ca_bundle_pem_roundtrips_and_reaches_the_kopia_connect_spec() {
     const PEM: &str = "-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n";
     // The resolved PEM travels the wire as `caBundlePem` (content, never a
     // ConfigMap reference — the mover has no ConfigMap access).
-    let wire = RepositoryConnect::S3 {
+    let wire = DirectConnect::S3 {
         bucket: "b".into(),
         endpoint: Some("https://minio.internal".into()),
         prefix: None,
@@ -207,7 +207,7 @@ fn s3_ca_bundle_pem_roundtrips_and_reaches_the_kopia_connect_spec() {
     };
     let v: serde_json::Value = serde_json::to_value(&wire).unwrap();
     assert_eq!(v["s3"]["caBundlePem"], PEM);
-    let back: RepositoryConnect = serde_json::from_value(v).unwrap();
+    let back: DirectConnect = serde_json::from_value(v).unwrap();
     assert_eq!(back, wire);
     // …and it reaches the kopia connect spec's `root_ca_pem`, the single
     // path to `--root-ca-pem-base64` for EVERY verb (kopia persists it in the
@@ -222,9 +222,9 @@ fn s3_ca_bundle_pem_roundtrips_and_reaches_the_kopia_connect_spec() {
     // Back-compat: a work spec written before the field existed still parses
     // (defaults to None — no CA, exactly the old behavior)…
     let legacy = serde_json::json!({ "s3": { "bucket": "b" } });
-    let parsed: RepositoryConnect = serde_json::from_value(legacy).unwrap();
+    let parsed: DirectConnect = serde_json::from_value(legacy).unwrap();
     match &parsed {
-        RepositoryConnect::S3 { ca_bundle_pem, .. } => assert_eq!(*ca_bundle_pem, None),
+        DirectConnect::S3 { ca_bundle_pem, .. } => assert_eq!(*ca_bundle_pem, None),
         other => panic!("expected S3, got {other:?}"),
     }
     // …and `None` stays OFF the wire, so legacy movers can read new specs too.

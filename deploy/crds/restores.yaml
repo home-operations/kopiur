@@ -1368,6 +1368,9 @@ spec:
                           `sourcePathOverride`, or a cross-namespace `target.pvcRef` whose derived
                           `/pvc/<namespace>/<name>` names a namespace the repository never saw.
                           
+                          Write the path as the policy names it (`/pvc/<name>`), also when a kopia
+                          server records it inside a longer one (`snapshotIdentity: Login`).
+                          
                           Mirrors `IdentitySource::source_path`: it selects which kopia source to
                           READ, it does not change where the data is written.
                         maxLength: 4096
@@ -1396,7 +1399,11 @@ spec:
                         nullable: true
                         type: string
                       sourcePath:
-                        description: The kopia source path to match; absent matches any path for the identity.
+                        description: |-
+                          The kopia source path to match; absent matches any path for the identity.
+                          Required, with the full recorded path, when the repository is behind a kopia
+                          server with `snapshotIdentity: Login`: there every policy has the same
+                          `username@hostname`.
                         nullable: true
                         type: string
                       username:
@@ -1676,14 +1683,14 @@ spec:
                           nullable: true
                           properties:
                             hostname:
-                              description: The final `hostname` kopia records, fixed at admission.
+                              description: The `hostname` part of `username@hostname:path`.
                               type: string
                             sourcePath:
-                              description: The resolved snapshot source path, when applicable (`username@hostname:path`).
+                              description: The source path, when applicable (`username@hostname:path`).
                               nullable: true
                               type: string
                             username:
-                              description: The final `username` kopia records, fixed at admission.
+                              description: The `username` part of `username@hostname:path`.
                               type: string
                           required:
                           - hostname
@@ -1979,14 +1986,14 @@ spec:
                     nullable: true
                     properties:
                       hostname:
-                        description: The final `hostname` kopia records, fixed at admission.
+                        description: The `hostname` part of `username@hostname:path`.
                         type: string
                       sourcePath:
-                        description: The resolved snapshot source path, when applicable (`username@hostname:path`).
+                        description: The source path, when applicable (`username@hostname:path`).
                         nullable: true
                         type: string
                       username:
-                        description: The final `username` kopia records, fixed at admission.
+                        description: The `username` part of `username@hostname:path`.
                         type: string
                     required:
                     - hostname

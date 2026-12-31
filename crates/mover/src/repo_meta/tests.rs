@@ -73,8 +73,8 @@ fn s3_workload_identity_maps_to_ambient_credentials() {
             service_account_name: "backup-mover".into(),
         }),
     }));
-    match backend_to_repository_connect(&wi, None).unwrap() {
-        RepositoryConnect::S3 {
+    match backend_to_direct_connect(&wi, None).unwrap() {
+        DirectConnect::S3 {
             ambient_credentials,
             ..
         } => assert!(ambient_credentials, "workload identity ⇒ ambient chain"),
@@ -91,8 +91,8 @@ fn s3_workload_identity_maps_to_ambient_credentials() {
             workload_identity: None,
         })),
     ] {
-        match backend_to_repository_connect(&backend, None).unwrap() {
-            RepositoryConnect::S3 {
+        match backend_to_direct_connect(&backend, None).unwrap() {
+            DirectConnect::S3 {
                 ambient_credentials,
                 ..
             } => assert!(!ambient_credentials),
@@ -164,13 +164,17 @@ fn every_backend_maps_to_a_repository_connect() {
     // Each maps without panicking and converts cleanly to a kopia ConnectSpec
     // whose discriminant matches the backend kind.
     for backend in cases {
-        let rc = backend_to_repository_connect(&backend, None);
-        let spec = rc.unwrap().to_connect_spec();
+        let direct = backend_to_direct_connect(&backend, None).unwrap();
+        let spec = direct.to_connect_spec();
         let want = match backend.kind_str() {
             "WebDav" => "webdav",
             other => &other.to_ascii_lowercase(),
         };
         assert_eq!(spec.kind_str(), want, "backend {}", backend.kind_str());
+        assert_eq!(
+            backend_to_repository_connect(&backend, RepositoryMode::ReadOnly, None).unwrap(),
+            direct.into()
+        );
     }
 }
 
@@ -219,23 +223,98 @@ fn filesystem_repo_volume_read_only_follows_access() {
     );
 }
 
-#[test]
-fn a_kopia_server_is_refused_with_a_typed_error_and_mounts_nothing() {
-    let server: Backend = serde_json::from_value(serde_json::json!({ "kopiaServer": {
-        "url": "https://kopia:51515",
+fn server(extra: serde_json::Value) -> Backend {
+    let mut block = serde_json::json!({
+        "url": "https://Kopia:51515/",
         "login": { "username": "u", "hostname": "h", "passwordSecretRef": { "name": "login" } },
-    } }))
-    .unwrap();
-    let refused = backend_to_repository_connect(&server, None).unwrap_err();
-    assert_eq!(refused, KopiaServerUnsupported);
+    });
+    block
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    serde_json::from_value(serde_json::json!({ "kopiaServer": block })).unwrap()
+}
+
+#[test]
+fn a_kopia_server_maps_to_a_login_and_mounts_nothing() {
+    let pin = ["AB"; 32].join(":");
+    let pem = "-----BEGIN CERTIFICATE-----";
+    for (extra, trust, identity) in [
+        (
+            serde_json::json!({}),
+            serde_json::json!({ "systemRoots": {} }),
+            "PerPolicy",
+        ),
+        (
+            serde_json::json!({
+                "trust": { "fingerprint": { "sha256": pin } }, "snapshotIdentity": "Login",
+            }),
+            serde_json::json!({ "fingerprint": { "sha256": "ab".repeat(32) } }),
+            "Login",
+        ),
+        (
+            serde_json::json!({ "trust": { "caBundle": { "name": "ca" } } }),
+            serde_json::json!({ "caBundle": { "file": crate::env::SERVER_CA_FILE, "pem": pem } }),
+            "PerPolicy",
+        ),
+    ] {
+        let backend = server(extra);
+        for mode in [RepositoryMode::ReadWrite, RepositoryMode::ReadOnly] {
+            let connect = backend_to_repository_connect(&backend, mode, Some(pem.into())).unwrap();
+            assert_eq!(
+                serde_json::to_value(&connect).unwrap(),
+                serde_json::json!({ "kopiaServer": {
+                    "url": "https://kopia:51515",
+                    "trust": trust,
+                    "login": { "username": "u", "hostname": "h" },
+                    "snapshotIdentity": identity,
+                    "mode": mode,
+                } })
+            );
+        }
+        assert_eq!(filesystem_repo_path(&backend), None);
+        assert!(filesystem_repo_mount_source(&backend).is_none());
+        assert!(filesystem_repo_volume(&backend, RepositoryAccess::ReadWrite).is_none());
+    }
+}
+
+#[test]
+fn a_kopia_server_is_not_storage() {
+    let refused = backend_to_direct_connect(&server(serde_json::json!({})), None).unwrap_err();
     let msg = refused.to_string();
     assert_eq!(kopiur_api::message_shape_issue(&msg), None, "{msg}");
     assert!(
         msg.contains("spec.backend.kopiaServer") && msg.contains("Fix: "),
         "{msg}"
     );
-    assert_eq!(filesystem_repo_path(&server), None);
-    assert!(filesystem_repo_mount_source(&server).is_none());
-    assert!(filesystem_repo_volume(&server, RepositoryAccess::ReadWrite).is_none());
-    assert_eq!(backend_tls_ca_configmap(&server), None);
+}
+
+#[test]
+fn a_malformed_kopia_server_is_a_typed_error() {
+    let backend = server(serde_json::json!({ "url": "http://kopia:51515" }));
+    let err = backend_to_repository_connect(&backend, RepositoryMode::ReadWrite, None).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            ConnectError::Route(kopiur_api::RouteError::KopiaServer(_))
+        ),
+        "{err:?}"
+    );
+}
+
+/// Refused here, before the content is in a work spec.
+#[test]
+fn a_ca_bundle_that_must_not_be_in_a_job_never_gets_there() {
+    use crate::error::CaBundleError;
+    let backend = server(serde_json::json!({ "trust": { "caBundle": { "name": "ca" } } }));
+    let connect = |pem: Option<&str>| {
+        backend_to_repository_connect(&backend, RepositoryMode::ReadWrite, pem.map(Into::into))
+            .unwrap_err()
+    };
+    assert_eq!(connect(None), CaBundleError::Missing.into());
+    let with_key = "-----BEGIN CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----";
+    assert!(matches!(
+        connect(Some(with_key)),
+        ConnectError::CaBundle(CaBundleError::NotOnlyCertificates { .. })
+    ));
 }

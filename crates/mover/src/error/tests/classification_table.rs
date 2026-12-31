@@ -16,7 +16,7 @@ use crate::status::FailureBlock;
 
 /// How many leaf failures exist across [`MoverError`] and its nested enums.
 /// Bump it together with the new row (and the [`leaf_name`] arm).
-const LEAF_COUNT: usize = 37;
+const LEAF_COUNT: usize = 47;
 
 /// The leaf variant's name, through the nesting. Exhaustive at BOTH levels — no
 /// `_ =>` — so it is the compile-time witness that the table names every leaf.
@@ -38,12 +38,14 @@ fn leaf_name(e: &MoverError) -> &'static str {
         MoverError::ReadyMarkerWrite { .. } => "ReadyMarkerWrite",
         MoverError::Verify(v) => match v {
             VerifyError::VerifyNoSnapshot { .. } => "VerifyNoSnapshot",
+            VerifyError::VerifyNoVisibleSnapshot { .. } => "VerifyNoVisibleSnapshot",
             VerifyError::ScratchNotWritable { .. } => "ScratchNotWritable",
             VerifyError::SuccessExprFalse { .. } => "SuccessExprFalse",
             VerifyError::SuccessExprEval { .. } => "SuccessExprEval",
         },
         MoverError::Restore(r) => match r {
             RestoreError::RestoreNoSnapshot { .. } => "RestoreNoSnapshot",
+            RestoreError::RestoreNoVisibleSnapshot { .. } => "RestoreNoVisibleSnapshot",
             RestoreError::RestorePathsMissing { .. } => "RestorePathsMissing",
             RestoreError::PartialRestoreInvalid { .. } => "PartialRestoreInvalid",
             RestoreError::RestoreTargetDir { .. } => "RestoreTargetDir",
@@ -57,12 +59,22 @@ fn leaf_name(e: &MoverError) -> &'static str {
         MoverError::StatusRead { .. } => "StatusRead",
         MoverError::ResultSerialize { .. } => "ResultSerialize",
         MoverError::ResultConfigMapPatch { .. } => "ResultConfigMapPatch",
+        MoverError::ResultConfigMapRead { .. } => "ResultConfigMapRead",
         MoverError::Replication(r) => match r {
             ReplicationError::DestPasswordMissing { .. } => "DestPasswordMissing",
             ReplicationError::MigrateIncomplete { .. } => "MigrateIncomplete",
             ReplicationError::CopyCrSyncIncomplete { .. } => "CopyCrSyncIncomplete",
             ReplicationError::ReplicationCrList { .. } => "ReplicationCrList",
             ReplicationError::PruneIncomplete { .. } => "PruneIncomplete",
+        },
+        MoverError::Server(s) => match s {
+            ServerRunError::OperationNeedsStorage { .. } => "OperationNeedsStorage",
+            ServerRunError::SettingNeedsStorage { .. } => "SettingNeedsStorage",
+            ServerRunError::ReadOnlyRepository { .. } => "ReadOnlyRepository",
+            ServerRunError::CaBundleInvalid(_) => "CaBundleInvalid",
+            ServerRunError::CaFileNotInEnvironment { .. } => "CaFileNotInEnvironment",
+            ServerRunError::CaFileWrite { .. } => "CaFileWrite",
+            ServerRunError::DeletesRefused { .. } => "DeletesRefused",
         },
         MoverError::SeedPasswordMissing { .. } => "SeedPasswordMissing",
         MoverError::Telemetry(_) => "Telemetry",
@@ -88,6 +100,67 @@ fn kopia(class: KopiaErrorClass) -> KopiaError {
         code: Some(1),
         class,
         stderr_tail: "boom".into(),
+    }
+}
+
+/// Every kopia-server leaf with the class kopia's own refusal would have had.
+fn server_leaves() -> Vec<(fn() -> ServerRunError, KopiaErrorClass)> {
+    vec![
+        (
+            || ServerRunError::OperationNeedsStorage {
+                operation: "Maintenance",
+            },
+            KopiaErrorClass::UnsupportedOnServer,
+        ),
+        (
+            || ServerRunError::SettingNeedsStorage {
+                setting: "throttle",
+            },
+            KopiaErrorClass::UnsupportedOnServer,
+        ),
+        (
+            || ServerRunError::ReadOnlyRepository {
+                operation: "Snapshot",
+            },
+            KopiaErrorClass::Unknown,
+        ),
+        (
+            || ServerRunError::CaBundleInvalid(CaBundleError::Missing),
+            KopiaErrorClass::ServerCertificateUntrusted,
+        ),
+        (
+            || ServerRunError::CaFileNotInEnvironment {
+                file: "/x".into(),
+                found: None,
+            },
+            KopiaErrorClass::ServerCertificateUntrusted,
+        ),
+        (
+            || ServerRunError::CaFileWrite {
+                file: "/x".into(),
+                source: io(),
+            },
+            KopiaErrorClass::Unknown,
+        ),
+        (
+            || ServerRunError::DeletesRefused {
+                refused: 1,
+                hidden: 0,
+                failed: 0,
+                total: 2,
+            },
+            KopiaErrorClass::ServerAccessDenied,
+        ),
+    ]
+}
+
+/// A person acts on each of these, so each says what to do.
+#[test]
+fn every_server_refusal_says_how_to_fix_it() {
+    for (mk, _) in server_leaves() {
+        let message = mk().to_string();
+        assert_eq!(kopiur_api::message_shape_issue(&message), None, "{message}");
+        assert!(message.contains(" Fix: "), "{message}");
     }
 }
 
@@ -125,6 +198,9 @@ fn restore_leaves() -> Vec<fn() -> RestoreError> {
         || RestoreError::RestoreNoSnapshot {
             identity: "u@h:/p".into(),
         },
+        || RestoreError::RestoreNoVisibleSnapshot {
+            identity: "u@h:/p".into(),
+        },
         || RestoreError::RestorePathsMissing {
             snapshot_id: "k1".into(),
             missing: vec!["a".into()],
@@ -145,6 +221,9 @@ fn restore_leaves() -> Vec<fn() -> RestoreError> {
 fn verify_leaves() -> Vec<fn() -> VerifyError> {
     vec![
         || VerifyError::VerifyNoSnapshot {
+            source_path: "/p".into(),
+        },
+        || VerifyError::VerifyNoVisibleSnapshot {
             source_path: "/p".into(),
         },
         || VerifyError::ScratchNotWritable {
@@ -281,6 +360,14 @@ fn top_level_leaves() -> Vec<(MoverError, KopiaErrorClass)> {
             Unknown,
         ),
         (
+            MoverError::ResultConfigMapRead {
+                configmap: "cm".into(),
+                namespace: "ns".into(),
+                source: Box::new(json()),
+            },
+            Unknown,
+        ),
+        (
             MoverError::SeedPasswordMissing {
                 env_key: crate::env::SEED_KOPIA_PASSWORD,
             },
@@ -342,6 +429,10 @@ fn all_leaves() -> Vec<(MoverError, KopiaErrorClass)> {
     for mk in replication_leaves() {
         assert_transparent(&mk(), &MoverError::from(mk()));
         rows.push((mk().into(), KopiaErrorClass::Unknown));
+    }
+    for (mk, class) in server_leaves() {
+        assert_transparent(&mk(), &MoverError::from(mk()));
+        rows.push((mk().into(), class));
     }
     rows
 }

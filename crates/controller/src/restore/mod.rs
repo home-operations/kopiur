@@ -26,6 +26,7 @@ use kube::{Api, ResourceExt};
 
 use kopiur_api::common::{PhaseLabel, RepositoryRef};
 use kopiur_api::expand::{populate_job_name, restore_source_path};
+use kopiur_api::identity::{RecordedIdentity, RecordedLookup};
 use kopiur_api::restore::ResolvedRestore;
 use kopiur_api::snapshot::Snapshot;
 use kopiur_api::{
@@ -63,6 +64,7 @@ mod claim_populate;
 mod claim_source;
 mod claimants;
 mod creds_reap;
+mod derived_path;
 mod direct_restore;
 mod direct_target;
 mod fanout;
@@ -89,6 +91,7 @@ use claim_populate::*;
 use claim_source::*;
 use claimants::*;
 use creds_reap::*;
+use derived_path::*;
 use direct_restore::*;
 use direct_target::*;
 use fanout::*;
@@ -135,6 +138,7 @@ pub(crate) const PRODUCTION_SOURCES: &[(&str, &str)] = &[
     ("restore/reconcile.rs", include_str!("reconcile.rs")),
     ("restore/creds_reap.rs", include_str!("creds_reap.rs")),
     ("restore/direct_target.rs", include_str!("direct_target.rs")),
+    ("restore/derived_path.rs", include_str!("derived_path.rs")),
     (
         "restore/direct_restore.rs",
         include_str!("direct_restore.rs"),
@@ -224,6 +228,13 @@ pub async fn reconcile(restore: Arc<Restore>, ctx: Arc<Context>) -> Result<Actio
         // Boxed: the pass's future is large, and moving it through the
         // wrapper by value would put a copy of it on the stack.
         Box::pin(reconcile_inner(&restore, &ctx)),
+    )
+    .await;
+    let result = crate::io::surface_unreadable_repository(
+        &ctx.client,
+        restore.as_ref(),
+        crate::io::HeldCondition::Ready,
+        result,
     )
     .await;
     // Reclaim the projected credential copy once no mover Job of this Restore

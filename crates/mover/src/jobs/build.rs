@@ -18,6 +18,21 @@ use super::{
     MAX_WORK_SPEC_BYTES, MoverJobInputs, RESULT_CONFIGMAP_ENV, WORK_SPEC_ENV, creds_password_env,
     escape_env_value, image_pull_secrets_field,
 };
+use crate::workspec::{MoverWorkSpec, RepositoryConnect};
+
+/// `SSL_CERT_FILE`, when the run's repository is a kopia server verified with a CA
+/// bundle. The mover writes the bundle to that path before it runs kopia.
+fn server_ca_env(work_spec: &MoverWorkSpec) -> Option<k8s_openapi::api::core::v1::EnvVar> {
+    let file = match &work_spec.repository {
+        RepositoryConnect::Direct(_) => None,
+        RepositoryConnect::Server(server) => server.ca_file(),
+    }?;
+    Some(k8s_openapi::api::core::v1::EnvVar {
+        name: crate::env::SSL_CERT_FILE.to_string(),
+        value: Some(file.to_string()),
+        value_from: None,
+    })
+}
 
 /// The caller-supplied labels with `app.kubernetes.io/managed-by=kopiur` always
 /// injected (ADR-0005 §14(c)): every mover Job / work-spec ConfigMap / pod is then
@@ -235,6 +250,9 @@ pub fn build_job(inputs: &MoverJobInputs<'_>) -> Result<Job, BuildJobError> {
             value_from: None,
         });
     }
+    // A kopia server's CA bundle. Here rather than on the mover's own kopia client, so
+    // that a command exec'd into a browse session's pod finds the bundle too.
+    env.extend(server_ca_env(inputs.work_spec));
     // A repository password stored under a custom Secret key: `envFrom` cannot
     // rename it, so map it onto `KOPIA_PASSWORD` explicitly (#725).
     env.extend(creds_password_env(&inputs.creds_secrets));

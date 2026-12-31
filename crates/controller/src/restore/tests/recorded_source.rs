@@ -42,12 +42,15 @@ fn catalog_row(
     .expect("catalog row fixture")
 }
 
-fn triple(username: &str, hostname: &str, source_path: Option<&str>) -> ResolvedIdentity {
-    ResolvedIdentity {
+/// What a policy with this identity looks for on direct storage.
+fn triple(username: &str, hostname: &str, source_path: Option<&str>) -> RecordedLookup {
+    let identity = ResolvedIdentity {
         username: username.into(),
         hostname: hostname.into(),
         source_path: source_path.map(String::from),
-    }
+    };
+    let route = crate::test_fixtures::direct_repo().route().unwrap();
+    RecordedLookup::for_policy(&route, &identity).unwrap()
 }
 
 fn cutoff(s: &str) -> chrono::DateTime<chrono::Utc> {

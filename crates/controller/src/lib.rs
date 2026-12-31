@@ -38,6 +38,8 @@ pub mod snapshot_replication;
 pub mod snapshot_schedule;
 mod startup;
 pub mod sweep;
+#[cfg(test)]
+mod test_fixtures;
 pub mod verification;
 pub mod watch;
 pub mod webhook_tls;

@@ -270,6 +270,12 @@ pub struct SnapshotDeleteBatchOp {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotDeleteItem {
+    /// The `metadata.uid` of the `Snapshot` CR this member is for, echoed in the
+    /// [`BatchDeleteResult`](crate::batch_delete::BatchDeleteResult). Several members can
+    /// record one `snapshot_id`, so that does not identify them. Absent from controllers
+    /// that do not read the result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<String>,
     /// The snapshot manifest id to delete.
     pub snapshot_id: String,
     /// Stable identity anchors for the snapshot, used to self-heal a stale

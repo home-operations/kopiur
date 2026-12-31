@@ -190,10 +190,18 @@ const BINARY_SOURCES: &[(&str, &str)] = &[
         "flow/bootstrap/seed/source.rs",
         include_str!("../flow/bootstrap/seed/source.rs"),
     ),
+    (
+        "flow/bootstrap/server.rs",
+        include_str!("../flow/bootstrap/server.rs"),
+    ),
     ("flow/browse.rs", include_str!("../flow/browse.rs")),
     ("flow/cache.rs", include_str!("../flow/cache.rs")),
     ("flow/connect.rs", include_str!("../flow/connect.rs")),
     ("flow/delete.rs", include_str!("../flow/delete.rs")),
+    (
+        "flow/delete/server.rs",
+        include_str!("../flow/delete/server.rs"),
+    ),
     ("flow/generic.rs", include_str!("../flow/generic.rs")),
     ("flow/heal.rs", include_str!("../flow/heal.rs")),
     (
@@ -210,6 +218,10 @@ const BINARY_SOURCES: &[(&str, &str)] = &[
     (
         "flow/restore/resolve.rs",
         include_str!("../flow/restore/resolve.rs"),
+    ),
+    (
+        "flow/result_configmap.rs",
+        include_str!("../flow/result_configmap.rs"),
     ),
     ("flow/serve.rs", include_str!("../flow/serve.rs")),
     ("flow/snapshot.rs", include_str!("../flow/snapshot.rs")),
@@ -284,12 +296,17 @@ const SANCTIONED_DIRECT_CONNECTS: &[(&str, &str)] = &[
     ),
     (
         "browse_connect_read_only",
-        "CLI-built work spec, throttle always empty (1 call)",
+        "CLI-built work spec, throttle always empty (2 calls, one per route)",
+    ),
+    (
+        "open_server",
+        "the kopia-server part of the funnel; kopia has no throttle there, and \
+                 `prepare_connect` refuses a run that asks for one (2 calls)",
     ),
 ];
 
 /// Total direct calls the sanctioned list above accounts for.
-const SANCTIONED_DIRECT_CONNECT_CALLS: usize = 8;
+const SANCTIONED_DIRECT_CONNECT_CALLS: usize = 11;
 
 /// **The #374 ratchet.** A mover flow must obtain its connection from
 /// [`connect_and_throttle`], so that "connects

@@ -8,7 +8,7 @@ use k8s_openapi::api::core::v1::PodSecurityContext;
 use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
 use kopiur_api::creds::CredsSecretRef;
 use kopiur_mover::serve::{ServerAuthSpec, ServerWorkSpec};
-use kopiur_mover::workspec::RepositoryConnect;
+use kopiur_mover::workspec::DirectConnect;
 use std::collections::BTreeMap;
 mod creds_plan;
 mod deployment;
@@ -30,7 +30,7 @@ fn inputs<'a>(ns: &'a str, auth: ResolvedAuth) -> ServerBuildInputs<'a> {
         image_pull_policy: Some("IfNotPresent"),
         image_pull_secrets: &[],
         service_account: Some("kopiur-controller"),
-        repository: RepositoryConnect::S3 {
+        repository: DirectConnect::S3 {
             bucket: "b".into(),
             endpoint: Some("https://minio".into()),
             prefix: None,

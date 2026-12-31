@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use k8s_openapi::api::core::v1::{PodSecurityContext, ResourceRequirements, SecurityContext};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, OwnerReference};
 use kopiur_mover::serve::{ServerAuthSpec, ServerWorkSpec};
-use kopiur_mover::workspec::RepositoryConnect;
+use kopiur_mover::workspec::DirectConnect;
 
 use super::layout::object_labels;
 
@@ -84,7 +84,7 @@ pub struct ServerBuildInputs<'a> {
     /// SA suffices; `None` uses the namespace default).
     pub service_account: Option<&'a str>,
     /// How the server connects to the repository.
-    pub repository: RepositoryConnect,
+    pub repository: DirectConnect,
     /// Connect the repository read-only (no UI mutation). The **effective** value
     /// (`spec.mode: ReadOnly` OR `spec.server.readOnly`), resolved by the reconciler.
     pub read_only: bool,

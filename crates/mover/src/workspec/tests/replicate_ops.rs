@@ -9,7 +9,7 @@ fn replicate_roundtrip_and_wire_shape() {
     let spec = MoverWorkSpec {
         version: 1,
         operation: Operation::Replicate(ReplicateOp {
-            destination: RepositoryConnect::S3 {
+            destination: DirectConnect::S3 {
                 bucket: "mirror".into(),
                 endpoint: Some("https://offsite".into()),
                 prefix: None,
@@ -33,9 +33,10 @@ fn replicate_roundtrip_and_wire_shape() {
             hostname: "prod".into(),
             source_path: String::new(),
         },
-        repository: RepositoryConnect::Filesystem {
+        repository: DirectConnect::Filesystem {
             path: "/repo".into(),
-        },
+        }
+        .into(),
         target_ref: TargetRef {
             kind: "RepositoryReplication".into(),
             ..sample_target()
@@ -136,9 +137,10 @@ fn snapshot_replicate_roundtrip_and_wire_shape() {
         version: 2,
         operation: Operation::SnapshotReplicate(sample_snapshot_replicate_op()),
         identity: sample_identity(),
-        repository: RepositoryConnect::Filesystem {
+        repository: DirectConnect::Filesystem {
             path: "/repo".into(),
-        },
+        }
+        .into(),
         target_ref: TargetRef {
             api_version: "kopiur.home-operations.com/v1alpha1".into(),
             kind: "SnapshotReplication".into(),

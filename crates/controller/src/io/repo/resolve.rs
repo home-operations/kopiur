@@ -10,7 +10,7 @@ use kopiur_api::common::{
     CatalogBounds, DeletionProtectionSpec, Encryption, IdentityDefaults, NamespaceDeletePolicy,
     RepositoryKind, RepositoryMode, RepositoryRef, ScheduleDefaults,
 };
-use kopiur_api::repository::AnyRepository;
+use kopiur_api::repository::{AnyRepository, RepositoryRoute};
 use kopiur_api::{ClusterRepository, Repository, RouteError};
 use kopiur_mover::repo_meta::KopiaServerUnsupported;
 
@@ -117,6 +117,15 @@ pub struct ResolvedRepository {
 }
 
 impl ResolvedRepository {
+    /// How kopia reaches this repository, which also decides the name its
+    /// snapshots are recorded under.
+    pub fn route(&self) -> Result<RepositoryRoute> {
+        Ok(RepositoryRoute::resolve(
+            self.backend.split(),
+            Some(&self.encryption),
+        )?)
+    }
+
     /// The **normalized** [`RepositoryRef`] naming the repository this actually
     /// resolved to: a namespaced `Repository` carries its effective namespace
     /// explicitly, a `ClusterRepository` carries none. Identical to running the

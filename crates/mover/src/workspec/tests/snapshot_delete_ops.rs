@@ -11,9 +11,10 @@ fn snapshot_delete_roundtrip() {
             anchor: SnapshotAnchor::default(),
         }),
         identity: sample_identity(),
-        repository: RepositoryConnect::Filesystem {
+        repository: DirectConnect::Filesystem {
             path: "/repo".into(),
-        },
+        }
+        .into(),
         target_ref: sample_target(),
         hook_plan: HookPlanSummary::default(),
         options: MoverOptions::default(),
@@ -81,6 +82,7 @@ fn snapshot_delete_batch_roundtrip() {
         operation: Operation::SnapshotDeleteBatch(SnapshotDeleteBatchOp {
             items: vec![
                 SnapshotDeleteItem {
+                    uid: None,
                     snapshot_id: "a1".into(),
                     anchor: SnapshotAnchor {
                         source_path: "/pvc/db".into(),
@@ -90,15 +92,17 @@ fn snapshot_delete_batch_roundtrip() {
                     },
                 },
                 SnapshotDeleteItem {
+                    uid: None,
                     snapshot_id: "a2".into(),
                     anchor: SnapshotAnchor::default(),
                 },
             ],
         }),
         identity: sample_identity(),
-        repository: RepositoryConnect::Filesystem {
+        repository: DirectConnect::Filesystem {
             path: "/repo".into(),
-        },
+        }
+        .into(),
         target_ref: TargetRef {
             kind: "SnapshotDeleteBatch".into(),
             ..sample_target()
@@ -124,6 +128,7 @@ fn snapshot_delete_batch_item_omits_empty_anchor() {
     // Wire-shape guard: an item with no anchor must elide the key entirely
     // (mirrors SnapshotDeleteOp's own idiom), not serialize `"anchor":{}`.
     let item = SnapshotDeleteItem {
+        uid: None,
         snapshot_id: "a1".into(),
         anchor: SnapshotAnchor::default(),
     };
@@ -135,6 +140,7 @@ fn snapshot_delete_batch_item_omits_empty_anchor() {
     );
     // And an item WITH an anchor keeps it.
     let with_anchor = SnapshotDeleteItem {
+        uid: None,
         snapshot_id: "a2".into(),
         anchor: SnapshotAnchor {
             source_path: "/pvc/db".into(),

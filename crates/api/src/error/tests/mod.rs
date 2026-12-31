@@ -9,6 +9,7 @@ use super::*;
 
 mod field_and_repository;
 mod identity_and_expr;
+mod recorded_names;
 mod workload;
 
 /// `(former flat variant name, domain, value, pre-split Display)`.

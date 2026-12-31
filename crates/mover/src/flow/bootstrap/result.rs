@@ -1,13 +1,15 @@
 //! Shaping and persisting a [`BootstrapResult`]: catalog-preparation logging,
-//! the ConfigMap size backstop, and the result ConfigMap write.
+//! the ConfigMap size backstop, and handing it to the result ConfigMap write.
 
 use tracing::{error, info, warn};
 
-use kopiur_mover::bootstrap::{BootstrapResult, RESULT_CONFIGMAP_KEY};
+use kopiur_mover::bootstrap::BootstrapResult;
+#[cfg(doc)]
+use kopiur_mover::bootstrap::RESULT_CONFIGMAP_KEY;
 use kopiur_mover::env::RESULT_CONFIGMAP;
-use kopiur_mover::error::{MoverError, Result};
-use kopiur_mover::status::kube_client;
 use kopiur_mover::workspec::MoverWorkSpec;
+
+use crate::flow::result_configmap::{Write, write_result_configmap};
 
 /// A fresh per-run salt for the catalog membership digest (issue #476): the
 /// wall clock's nanoseconds. It only has to differ between runs so a truncated
@@ -115,7 +117,7 @@ pub(crate) async fn write_bootstrap_result(
     };
     let ns = &spec.target_ref.namespace;
     let guarded = size_guarded_result(result);
-    match write_result_configmap(cm_name, ns, &guarded).await {
+    match write_result_configmap(cm_name, ns, &guarded, Write::Lasting).await {
         Ok(()) => info!(configmap = %cm_name, "wrote bootstrap result"),
         // Loud (issue #237): a rejected write leaves the controller unable to read
         // the result, so the Repository stays `Bootstrapped: False` and all backup
@@ -129,36 +131,4 @@ pub(crate) async fn write_bootstrap_result(
              Bootstrapped=False. Fix: check the mover's ConfigMap RBAC"
         ),
     }
-}
-
-/// Merge-patch the result JSON into the ConfigMap's `data` (adds
-/// [`RESULT_CONFIGMAP_KEY`] without disturbing the work-spec key).
-async fn write_result_configmap(
-    cm_name: &str,
-    namespace: &str,
-    result: &BootstrapResult,
-) -> Result<()> {
-    use k8s_openapi::api::core::v1::ConfigMap;
-    use kube::api::{Patch, PatchParams};
-
-    let client = kube_client().await?;
-    let api: kube::Api<ConfigMap> = kube::Api::namespaced(client, namespace);
-    let body = serde_json::json!({
-        "data": {
-            RESULT_CONFIGMAP_KEY: serde_json::to_string(result)
-                .map_err(|source| MoverError::ResultSerialize { source })?
-        }
-    });
-    api.patch(
-        cm_name,
-        &PatchParams::apply("kopiur.home-operations.com/mover"),
-        &Patch::Merge(&body),
-    )
-    .await
-    .map_err(|source| MoverError::ResultConfigMapPatch {
-        configmap: cm_name.to_string(),
-        namespace: namespace.to_string(),
-        source: Box::new(source),
-    })?;
-    Ok(())
 }

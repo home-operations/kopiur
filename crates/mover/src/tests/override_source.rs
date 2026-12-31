@@ -37,7 +37,7 @@ esac
     .expect("snapshot work spec decodes");
     let reporter = StatusReporter::log_only(spec.target_ref.clone());
 
-    let _ = run_operation(&s.session(), &spec, &reporter).await;
+    let _ = run_operation(&s.session(), &spec, &reporter, None).await;
 
     let argv = std::fs::read_to_string(&log).unwrap();
     let words: Vec<&str> = argv.lines().collect();

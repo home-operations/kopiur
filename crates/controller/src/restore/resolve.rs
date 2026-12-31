@@ -141,13 +141,16 @@ fn stream_restore_needs_a_stream_policy_message(
 /// `target: None` is a restore that fills no volume (`target.streamExec`); it
 /// routes to [`policy_own_source_path`], which fails closed the same way for a
 /// policy that recorded a volume tree rather than a file.
-pub(super) fn from_policy_identity(
+///
+/// The path is found first and mapped second, so `source.fromPolicy.sourcePath` is
+/// a path as the policy names it, whatever `repo` records.
+pub(super) fn from_policy_lookup(
     config: &kopiur_api::SnapshotPolicy,
     config_namespace: &str,
-    defaults: Option<&kopiur_api::IdentityDefaults>,
+    repo: &ResolvedRepository,
     source_path_override: Option<&str>,
     target: Option<&kopiur_api::snapshot::PvcTargetRef>,
-) -> std::result::Result<kopiur_api::common::ResolvedIdentity, String> {
+) -> std::result::Result<RecordedLookup, String> {
     let path = match target {
         Some(target) => {
             restore_source_path(config, source_path_override, target).map_err(|e| e.to_string())?
@@ -158,13 +161,67 @@ pub(super) fn from_policy_identity(
         // `sourcePath` override honoured exactly as `restore_source_path` does.
         None => policy_own_source_path(config, source_path_override)?,
     };
-    crate::snapshot_policy::config_identity_for_path(
-        config,
-        config_namespace,
-        defaults,
-        path.path(),
-    )
-    .map_err(|e| e.to_string())
+    crate::snapshot_policy::recorded_lookup_for_path(config, config_namespace, repo, path.path())
+        .map_err(|e| e.to_string())
+}
+
+/// What a raw `source.identity` restore looks for: the recorded name it spells
+/// out, exactly as `kopia snapshot list` shows it, so nothing is mapped.
+///
+/// Without a `sourcePath` any path matches, unless `route` records every policy
+/// under that one name: then the newest snapshot could be any policy's, and this
+/// is the ready-to-surface refusal. An empty `sourcePath` is not an absent one and
+/// matches nothing. Pure.
+pub(super) fn identity_source_lookup(
+    route: &kopiur_api::repository::RepositoryRoute,
+    id: &kopiur_api::restore::IdentitySource,
+) -> std::result::Result<RecordedLookup, String> {
+    RecordedLookup::as_written(route, &identity_as_written(id)).map_err(|e| e.to_string())
+}
+
+/// [`identity_source_lookup`], reading the repository only when the answer depends
+/// on it.
+pub(super) async fn resolve_identity_source(
+    ctx: &Context,
+    restore: &Restore,
+    namespace: &str,
+    id: &kopiur_api::restore::IdentitySource,
+) -> Result<std::result::Result<RecordedLookup, String>> {
+    if let Some(recorded) = RecordedIdentity::already_recorded(&identity_as_written(id)) {
+        return Ok(Ok(recorded.into()));
+    }
+    let repo = resolve_restore_repository(ctx, restore, namespace).await?;
+    Ok(identity_source_lookup(&repo.route()?, id))
+}
+
+/// The identity a `source.identity` spells out.
+pub(super) fn identity_as_written(
+    id: &kopiur_api::restore::IdentitySource,
+) -> kopiur_api::common::ResolvedIdentity {
+    kopiur_api::common::ResolvedIdentity {
+        username: id.username.clone(),
+        hostname: id.hostname.clone(),
+        source_path: id.source_path.clone(),
+    }
+}
+
+/// The mover's selector for `lookup`.
+fn restore_selector(
+    lookup: &RecordedLookup,
+    as_of: Option<&str>,
+    offset: i64,
+    on_missing: OnMissingSnapshot,
+    wait_deadline: Option<String>,
+) -> RestoreSelector {
+    RestoreSelector {
+        username: lookup.username().to_string(),
+        hostname: lookup.hostname().to_string(),
+        source_path: lookup.path().map(str::to_string),
+        as_of: as_of.map(str::to_string),
+        offset,
+        on_missing,
+        wait_deadline,
+    }
 }
 
 /// Resolve the restore's source (ADR §4.6). `snapshotRef`/`identity.snapshotID`
@@ -187,7 +244,7 @@ pub(super) async fn resolve_snapshot(
     target: Option<&kopiur_api::snapshot::PvcTargetRef>,
     cache: &mut PassCache,
 ) -> Result<SourceResolution> {
-    use kopiur_api::common::{ObjectRef, ResolvedIdentity};
+    use kopiur_api::common::ObjectRef;
     // Selector policy is the same for both deferred arms: the per-mode default
     // onMissing unless the spec overrides it, and the waitTimeout window as an
     // ABSOLUTE deadline anchored at `wait_anchor` — the instant the window OPENED
@@ -240,20 +297,16 @@ pub(super) async fn resolve_snapshot(
                     ResolvedSource {
                         kopia_snapshot_id: sid.clone(),
                         snapshot_ref: None,
-                        identity: Some(ResolvedIdentity {
-                            username: id.username.clone(),
-                            hostname: id.hostname.clone(),
-                            source_path: id.source_path.clone(),
-                        }),
+                        identity: Some(identity_as_written(id)),
                     },
                 ))));
             }
-            let triple = ResolvedIdentity {
-                username: id.username.clone(),
-                hostname: id.hostname.clone(),
-                source_path: id.source_path.clone(),
+            let lookup = match resolve_identity_source(ctx, restore, namespace, id).await? {
+                Ok(lookup) => lookup,
+                Err(message) => return Ok(SourceResolution::Ambiguous(message)),
             };
             if snapshot_inherit_active(restore) {
+                let repo = resolve_restore_repository(ctx, restore, namespace).await?;
                 // COHERENCE (the P1 review finding): the mover replays the identity
                 // recorded on a snapshot, so the DATA must be that same snapshot. A
                 // deferred selection would let the mover pick from the LIVE listing
@@ -263,9 +316,10 @@ pub(super) async fn resolve_snapshot(
                 return pin_from_recorded_catalog(
                     ctx,
                     restore,
+                    &repo,
                     namespace,
                     namespace,
-                    &triple,
+                    &lookup,
                     id.as_of.as_deref(),
                     id.offset.unwrap_or(0),
                 )
@@ -273,15 +327,13 @@ pub(super) async fn resolve_snapshot(
                 .map(|o| SourceResolution::Resolved(Some(o)));
             }
             Ok(SourceResolution::Resolved(Some(ResolveOutcome::Deferred(
-                RestoreSelector {
-                    username: id.username.clone(),
-                    hostname: id.hostname.clone(),
-                    source_path: id.source_path.clone(),
-                    as_of: id.as_of.clone(),
-                    offset: id.offset.unwrap_or(0),
+                restore_selector(
+                    &lookup,
+                    id.as_of.as_deref(),
+                    id.offset.unwrap_or(0),
                     on_missing,
-                    wait_deadline: wait_deadline.clone(),
-                },
+                    wait_deadline,
+                ),
             ))))
         }
         RestoreSource::FromPolicy(c) => {
@@ -296,14 +348,14 @@ pub(super) async fn resolve_snapshot(
             // None` becomes the kopia filter `user@host:` — an EMPTY path that
             // matches every member, so one volume could be filled with another's
             // data. Fails closed when the policy names no single volume.
-            let identity = match from_policy_identity(
+            let lookup = match from_policy_lookup(
                 &referents.config,
                 cfg_ns,
-                referents.identity_defaults.as_ref(),
+                &referents.repo,
                 c.source_path.as_deref(),
                 target,
             ) {
-                Ok(identity) => identity,
+                Ok(lookup) => lookup,
                 Err(message) => return Ok(SourceResolution::Ambiguous(message)),
             };
             if snapshot_inherit_active(restore) {
@@ -312,9 +364,10 @@ pub(super) async fn resolve_snapshot(
                 return pin_from_recorded_catalog(
                     ctx,
                     restore,
+                    &referents.repo,
                     namespace,
                     cfg_ns,
-                    &identity,
+                    &lookup,
                     c.as_of.as_deref(),
                     c.offset,
                 )
@@ -322,15 +375,13 @@ pub(super) async fn resolve_snapshot(
                 .map(|o| SourceResolution::Resolved(Some(o)));
             }
             Ok(SourceResolution::Resolved(Some(ResolveOutcome::Deferred(
-                RestoreSelector {
-                    username: identity.username,
-                    hostname: identity.hostname,
-                    source_path: identity.source_path,
-                    as_of: c.as_of.clone(),
-                    offset: c.offset,
+                restore_selector(
+                    &lookup,
+                    c.as_of.as_deref(),
+                    c.offset,
                     on_missing,
-                    wait_deadline: wait_deadline.clone(),
-                },
+                    wait_deadline,
+                ),
             ))))
         }
     }
@@ -343,16 +394,18 @@ pub(super) async fn resolve_snapshot(
 /// lag this restores the newest *catalogued* snapshot rather than the newest live
 /// one, coherently; the scan converges the catalog. No matching row is the
 /// `MissingRecordedIdentity` hold (condition + Event + slow structural requeue).
+#[allow(clippy::too_many_arguments)]
 async fn pin_from_recorded_catalog(
     ctx: &Context,
     restore: &Restore,
+    repo: &ResolvedRepository,
     namespace: &str,
     search_ns: &str,
-    triple: &kopiur_api::common::ResolvedIdentity,
+    lookup: &RecordedLookup,
     as_of: Option<&str>,
     offset: i64,
 ) -> Result<ResolveOutcome> {
-    match search_recorded_source(ctx, search_ns, triple, as_of, offset, None).await {
+    match search_recorded_source(ctx, repo, search_ns, lookup, as_of, offset, None).await {
         Ok(row) => Ok(ResolveOutcome::Pinned(ResolvedSource {
             kopia_snapshot_id: row.kopia_snapshot_id,
             snapshot_ref: Some(kopiur_api::common::ObjectRef {

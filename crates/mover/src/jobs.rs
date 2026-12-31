@@ -68,8 +68,8 @@ pub enum BuildJobError {
     /// The serialized work spec exceeds what a pod env var can carry.
     #[error(
         "the work spec is {bytes} bytes, over the {MAX_WORK_SPEC_BYTES}-byte limit for a pod \
-         env var. Fix: trim the policy (ignore rules, hooks, extra args) or split the source \
-         across policies"
+         env var. Fix: trim the policy (ignore rules, hooks, extra args) or the \
+         repository's CA bundle, or split the source across policies"
     )]
     TooLarge {
         /// Size of the serialized work spec.

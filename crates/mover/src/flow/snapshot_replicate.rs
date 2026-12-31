@@ -127,7 +127,7 @@ pub(crate) async fn srepl_connect_source(
     use kopiur_mover::error::KopiaOp as Op;
 
     // Source creds are the ambient pod env (the work-spec `repository` IS the
-    // source); file-based ones were materialized by `prepare_connect_spec`.
+    // source); file-based ones were materialized by `prepare_connect`.
     let source_client = base_client_builder(kopia_binary, spec_timeout(spec))
         .env(kopiur_kopia::env::CONFIG_PATH_ENV, &paths.source_config)
         .env(kopiur_kopia::env::CACHE_DIRECTORY_ENV, &paths.source_cache)

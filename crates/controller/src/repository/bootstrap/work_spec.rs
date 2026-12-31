@@ -1,7 +1,7 @@
 //! The bootstrap mover work spec, once for both repository kinds. Pure.
 
 use kopiur_api::backend::Backend;
-use kopiur_api::common::{ForeignSnapshots, RepositoryKind};
+use kopiur_api::common::{ForeignSnapshots, RepositoryKind, RepositoryMode};
 use kopiur_mover::workspec::{
     BootstrapRepositoryOp, MoverOptions, MoverWorkSpec, Operation, ResolvedIdentity, TargetRef,
 };
@@ -128,6 +128,12 @@ pub(crate) fn bootstrap_work_spec(
             cluster_ref,
             read_only || !maintenance_enabled || foreign_maintenance,
         );
+    // `read_only` is the caller's `spec.mode`, already reduced to a flag.
+    let mode = if read_only {
+        RepositoryMode::ReadOnly
+    } else {
+        RepositoryMode::ReadWrite
+    };
     // The sentinel identity hostname and the target kind, per kind.
     let (hostname, target_kind) = match kind {
         RepositoryKind::Repository => (job_ns, "Repository"),
@@ -177,7 +183,7 @@ pub(crate) fn bootstrap_work_spec(
             hostname: hostname.to_string(),
             source_path: String::new(),
         },
-        repository: backend_to_repository_connect(backend, ca_bundle_pem)?,
+        repository: backend_to_repository_connect(backend, mode, ca_bundle_pem)?,
         target_ref: TargetRef {
             api_version: API_VERSION.to_string(),
             kind: target_kind.to_string(),

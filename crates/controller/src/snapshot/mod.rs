@@ -235,9 +235,30 @@ pub async fn reconcile(backup: Arc<Snapshot>, ctx: Arc<Context>) -> Result<Actio
         Box::pin(reconcile_inner(&backup, &ctx)),
     )
     .await;
+    let result = io::surface_unreadable_repository(
+        &ctx.client,
+        backup.as_ref(),
+        held_condition(&backup),
+        result,
+    )
+    .await;
     ctx.metrics
         .record_reconcile("Snapshot", start.elapsed().as_secs_f64());
     result
+}
+
+/// Which condition says that this Snapshot's repository cannot be read. A finished
+/// backup stays `Ready`: only its pin can still need the repository.
+fn held_condition(backup: &Snapshot) -> io::HeldCondition {
+    use kopiur_api::SnapshotPhase as P;
+    match backup.status.as_ref().and_then(|s| s.phase.as_ref()) {
+        Some(P::Succeeded | P::Discovered | P::Unchanged) => {
+            io::HeldCondition::Only(crate::consts::PINNED_CONDITION)
+        }
+        Some(P::Pending | P::Running | P::Failed | P::Deleting | P::Unknown(_)) | None => {
+            io::HeldCondition::Ready
+        }
+    }
 }
 
 /// The `policy` label for a Snapshot's completion counter: `spec.policyRef.name`,

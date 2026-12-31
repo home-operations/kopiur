@@ -34,7 +34,7 @@ fn restore_roundtrip() {
             repository: None,
         }),
         identity: sample_identity(),
-        repository: RepositoryConnect::S3 {
+        repository: DirectConnect::S3 {
             bucket: "backups".into(),
             endpoint: Some("https://minio.local".into()),
             prefix: Some("kopiur/".into()),
@@ -43,7 +43,8 @@ fn restore_roundtrip() {
             disable_tls_verification: false,
             ambient_credentials: false,
             ca_bundle_pem: None,
-        },
+        }
+        .into(),
         target_ref: TargetRef {
             kind: "Restore".into(),
             ..sample_target()
@@ -135,7 +136,7 @@ fn restore_resolve_source_roundtrips_and_wire_shape() {
             repository: None,
         }),
         identity: sample_identity(),
-        repository: RepositoryConnect::S3 {
+        repository: DirectConnect::S3 {
             bucket: "backups".into(),
             endpoint: None,
             prefix: None,
@@ -144,7 +145,8 @@ fn restore_resolve_source_roundtrips_and_wire_shape() {
             disable_tls_verification: false,
             ambient_credentials: false,
             ca_bundle_pem: None,
-        },
+        }
+        .into(),
         target_ref: TargetRef {
             kind: "Restore".into(),
             ..sample_target()

@@ -56,7 +56,14 @@ async fn run(connect_ok: bool, operation: serde_json::Value) -> (StatusUpdate, b
         path: "/repo".into(),
     };
     let kopia = kopia(connect_ok);
-    let (update, outcome) = run_to_terminal(&kopia.client(), &spec, Ok(connect), &reporter).await;
+    let (update, outcome) = run_to_terminal(
+        &kopia.client(),
+        &spec,
+        Ok(PreparedConnect::Direct(connect)),
+        &reporter,
+        None,
+    )
+    .await;
     (update, outcome.is_ok())
 }
 
@@ -167,7 +174,8 @@ async fn a_restore_that_cannot_prepare_its_credentials_reports_the_failure() {
     let words = refused.to_string();
     let kopia = kopia(true);
     let before = chrono::Utc::now();
-    let (update, outcome) = run_to_terminal(&kopia.client(), &spec, Err(refused), &reporter).await;
+    let (update, outcome) =
+        run_to_terminal(&kopia.client(), &spec, Err(refused), &reporter, None).await;
     assert_eq!(outcome.unwrap_err().to_string(), words);
     assert_eq!(update.phase.as_deref(), Some("Failed"));
     assert!(update.failure.as_ref().unwrap().message.contains(&words));

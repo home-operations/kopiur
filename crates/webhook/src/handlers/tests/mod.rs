@@ -19,6 +19,8 @@ mod admission_extras;
 mod assessable_sources;
 mod config_label;
 mod policy_identity_fork;
+mod recorded_names;
+mod repointed_policy;
 mod repository_backend;
 mod repository_identity_defaults;
 mod repository_seed;

@@ -209,7 +209,7 @@ fn a_direct_restore_is_armed_once_at_launch_and_cleared_on_success() {
     assert!(status.get("retry").is_none(), "{status}");
 
     // Success clears the record, whichever path writes it.
-    let done = restore_success_status(&retried, None);
+    let done = restore_success_status(&retried, None, None);
     assert_eq!(done["retry"], serde_json::Value::Null, "{done}");
     assert_eq!(done["phase"], "Completed");
 }

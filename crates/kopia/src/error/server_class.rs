@@ -87,8 +87,15 @@ fn is_untrusted_certificate(line: &str) -> bool {
 }
 
 /// The line without quoted text and without the words that are a URL, a path or a login.
+///
+/// A name can itself hold a quote. With an odd number of them there is no telling which
+/// belong together, and a wrong guess would remove the cause, so the quoted text stays.
 fn without_names(line: &str) -> String {
-    let unquoted: String = line.split('"').step_by(2).collect();
+    let unquoted: String = if line.matches('"').count().is_multiple_of(2) {
+        line.split('"').step_by(2).collect()
+    } else {
+        line.to_string()
+    };
     let words: Vec<&str> = unquoted
         .split_whitespace()
         .filter(|word| !word.contains(['/', '@']))

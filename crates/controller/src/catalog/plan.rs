@@ -7,12 +7,13 @@ use chrono::{DateTime, Utc};
 use kube::ResourceExt;
 
 use kopiur_api::common::CatalogRetain;
+use kopiur_api::repository::RepositoryRoute;
 use kopiur_api::{Origin, Snapshot};
 use kopiur_kopia::{SnapshotListEntry, SnapshotSource};
 
 use crate::consts::{ORIGIN_LABEL, REPOSITORY_UID_LABEL, SNAPSHOT_ID_LABEL};
 
-use super::ListingCoverage;
+use super::{ListingCoverage, PlacementHost};
 
 /// The dedup key for a discovered snapshot: `(Repository CR UID, kopiaSnapshotID)`
 /// (ADR §2.1).
@@ -50,10 +51,10 @@ pub struct CatalogRow {
     /// ranked against its identity's `perIdentity` slots. `None` when the row
     /// records no source path (it is then unranked).
     pub identity: Option<String>,
-    /// The identity hostname (`status.snapshot.identity.hostname`), so the
-    /// placement pass can classify a row outside the listing window exactly as
-    /// it would classify its entry. `None` when the row carries no identity.
-    pub host: Option<String>,
+    /// Read from `status.snapshot.identity`, so the placement pass can classify a
+    /// row outside the listing window exactly as it would classify its entry.
+    /// `None` when the row carries no identity.
+    pub host: Option<PlacementHost>,
 }
 
 /// What a scan decided: entries to materialize and rows to expire.
@@ -329,8 +330,13 @@ fn fill_row_slots<'r>(
 }
 
 /// Extract this repository's discovered rows from a `Snapshot` LIST (rows carry
-/// the `(repository-uid, snapshot-id)` labels). Pure.
-pub fn rows_for(repo_uid: &str, snapshots: &[Snapshot]) -> Vec<CatalogRow> {
+/// the `(repository-uid, snapshot-id)` labels). `route` reads their recorded
+/// identities back to the policy's ([`PlacementHost`]). Pure.
+pub fn rows_for(
+    route: &RepositoryRoute,
+    repo_uid: &str,
+    snapshots: &[Snapshot],
+) -> Vec<CatalogRow> {
     snapshots
         .iter()
         .filter_map(|s| {
@@ -366,7 +372,7 @@ pub fn rows_for(repo_uid: &str, snapshots: &[Snapshot]) -> Vec<CatalogRow> {
                 snapshot_id: id,
                 end_time,
                 identity,
-                host: recorded.map(|i| i.hostname.clone()),
+                host: recorded.map(|i| PlacementHost::of(route, i)),
             })
         })
         .collect()

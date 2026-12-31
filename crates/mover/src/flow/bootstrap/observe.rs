@@ -2,10 +2,10 @@
 //! owner self-heal, the mutable-parameter reconcile, the snapshot listing and
 //! the catalog prepared from it, and the index-blob count.
 
-use kopiur_kopia::{DirectClient, DirectReadClient};
+use kopiur_kopia::{DirectClient, DirectReadClient, ReadSession, Route};
 use tracing::{error, info, warn};
 
-use kopiur_mover::bootstrap::BootstrapResult;
+use kopiur_mover::bootstrap::{BootstrapResult, ForeignPrefilter, RecordedAs};
 use kopiur_mover::workspec::{BootstrapRepositoryOp, maintenance_restamp_target};
 
 use crate::flow::bootstrap::result::{digest_salt, log_catalog_preparation};
@@ -189,8 +189,8 @@ async fn reread_status(
 }
 
 /// The bootstrap's snapshot listing, or `None` for a `probe_only` run.
-pub(crate) async fn bootstrap_listing(
-    client: &DirectReadClient,
+pub(crate) async fn bootstrap_listing<R: Route>(
+    client: &ReadSession<R>,
     op: &BootstrapRepositoryOp,
 ) -> SeedStep<Option<Vec<kopiur_kopia::SnapshotListEntry>>> {
     // List to report an authoritative snapshot count (unaffected by either
@@ -256,6 +256,7 @@ pub(crate) fn seed_backstop(
 /// Prepare the catalog from the listing, when one was taken and scanning is on.
 pub(crate) fn prepare_catalog(
     op: &BootstrapRepositoryOp,
+    recorded_as: RecordedAs<'_>,
     listing: Option<Vec<kopiur_kopia::SnapshotListEntry>>,
     snapshot_count: Option<i64>,
 ) -> Option<kopiur_mover::bootstrap::PreparedCatalog> {
@@ -267,7 +268,12 @@ pub(crate) fn prepare_catalog(
             let cap = kopiur_mover::bootstrap::window_cap(op.max_returned_snapshots);
             let prepared = kopiur_mover::bootstrap::prepare_catalog_entries(
                 listing,
-                op.catalog_foreign_prefilter_cluster.as_deref(),
+                op.catalog_foreign_prefilter_cluster
+                    .as_deref()
+                    .map(|cluster| ForeignPrefilter {
+                        cluster,
+                        recorded_as,
+                    }),
                 cap,
                 digest_salt(),
             );

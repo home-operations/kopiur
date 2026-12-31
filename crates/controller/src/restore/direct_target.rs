@@ -27,7 +27,7 @@ pub(super) async fn drive_direct_target(
     // `RestoreTarget`.
     // `None` for a stream target: it fills no volume, so there is nothing to
     // derive a per-PVC path from — the identity is the policy's own
-    // `/stream/<fileName>` (see `from_policy_identity`).
+    // `/stream/<fileName>` (see `from_policy_lookup`).
     let source_target: Option<kopiur_api::snapshot::PvcTargetRef> = match &restore.spec.target {
         RestoreTarget::Pvc(t) => Some(kopiur_api::snapshot::PvcTargetRef {
             namespace: namespace.to_string(),
@@ -261,7 +261,7 @@ async fn stall_source_path_ambiguous(
     name: &str,
     ambiguity: &str,
 ) -> Result<Action> {
-    let msg = direct_source_path_ambiguous_message(ambiguity);
+    let msg = direct_source_path_ambiguous_message(&restore.spec.source, ambiguity);
     let conditions = io::upsert_condition(
         &existing_conditions(restore),
         "Resolved",

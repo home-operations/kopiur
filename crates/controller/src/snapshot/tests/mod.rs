@@ -40,6 +40,8 @@ mod counts_toward_breaker;
 mod deletion_blockers_and_backfill;
 mod deletion_messages;
 mod effective_deletion_policy;
+mod golden_direct;
+mod golden_pin;
 mod identity_and_origin;
 mod inherit_heal;
 #[cfg(test)]
@@ -60,6 +62,7 @@ mod post_hook_gate;
 mod production_sources;
 mod recipe_placement;
 mod recorded_meta_tests;
+mod recorded_names;
 mod repository_shaped_failure_gate;
 mod run_decisions;
 mod snapdel_cache_and_throttle;
@@ -376,7 +379,7 @@ fn rendered_pod_labels(job: &k8s_openapi::api::batch::v1::Job) -> BTreeMap<Strin
 /// A minimal backup work spec for the Job-build assertion above.
 fn sample_backup_work_spec() -> kopiur_mover::workspec::MoverWorkSpec {
     use kopiur_mover::workspec::{
-        MoverOptions, MoverWorkSpec, Operation, RepositoryConnect, ResolvedIdentity, SnapshotOp,
+        DirectConnect, MoverOptions, MoverWorkSpec, Operation, ResolvedIdentity, SnapshotOp,
         TargetRef,
     };
     MoverWorkSpec {
@@ -397,9 +400,10 @@ fn sample_backup_work_spec() -> kopiur_mover::workspec::MoverWorkSpec {
             hostname: "prod".into(),
             source_path: "/data".into(),
         },
-        repository: RepositoryConnect::Filesystem {
+        repository: DirectConnect::Filesystem {
             path: "/repo".into(),
-        },
+        }
+        .into(),
         target_ref: TargetRef {
             api_version: crate::consts::API_VERSION.into(),
             kind: "Snapshot".into(),

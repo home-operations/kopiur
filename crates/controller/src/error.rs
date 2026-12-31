@@ -274,6 +274,16 @@ impl ErrorClass {
     }
 }
 
+impl From<kopiur_mover::repo_meta::ConnectError> for Error {
+    fn from(err: kopiur_mover::repo_meta::ConnectError) -> Self {
+        use kopiur_mover::repo_meta::ConnectError;
+        match err {
+            ConnectError::Route(e) => Error::Route(e),
+            ConnectError::CaBundle(e) => Error::Validation(e.to_string()),
+        }
+    }
+}
+
 impl Error {
     /// Classify this error. Exhaustive `match` — a new variant cannot compile
     /// until it is given a class (the type-safety thesis, ADR §5.5).

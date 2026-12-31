@@ -26,7 +26,10 @@ use super::*;
 /// construction); a raw `identity` source searches the Restore's own namespace (the
 /// renamed-cluster escape hatch restores into the namespace being rebuilt).
 ///
-/// Every `Err(MissingDependency)` from here is a permanent-shaped hold the caller
+/// Only rows of the repository this restore reads from count
+/// ([`row_is_in_repository`]): a snapshot ID means nothing in another one.
+///
+/// Every `Err(MissingDependency)` or `Err(MissingRecordedIdentity)` from here is a permanent-shaped hold the caller
 /// reports as `MissingRecordedIdentity` and requeues slowly.
 /// Whether this restore's mover replays the identity RECORDED on its snapshot
 /// (`inheritSecurityContextFrom: { snapshot: {} }`). Pure; shared by the meta
@@ -91,20 +94,16 @@ pub(super) async fn snapshot_recorded_source(
             // catalog is searched BY identity, so a pathless triple matches the
             // newest row of ANY member of a selector policy — the same
             // cross-volume hazard the restore itself has, by a different route.
-            let triple = from_policy_identity(
-                &config,
-                cfg_ns,
-                repo.identity_defaults.as_ref(),
-                c.source_path.as_deref(),
-                target,
-            )
-            .map_err(Error::Validation)?;
+            let lookup =
+                from_policy_lookup(&config, cfg_ns, &repo, c.source_path.as_deref(), target)
+                    .map_err(Error::MissingRecordedIdentity)?;
             // A pinned data id (the resolution pinned from this same catalog) selects
             // exactly that row; asOf/offset only apply on the un-pinned first pass.
             let row = search_recorded_source(
                 ctx,
+                &repo,
                 cfg_ns,
-                &triple,
+                &lookup,
                 c.as_of.as_deref().filter(|_| pinned_id.is_none()),
                 if pinned_id.is_some() { 0 } else { c.offset },
                 pinned_id,
@@ -116,16 +115,14 @@ pub(super) async fn snapshot_recorded_source(
             }))
         }
         RestoreSource::Identity(id) => {
-            let triple = kopiur_api::common::ResolvedIdentity {
-                username: id.username.clone(),
-                hostname: id.hostname.clone(),
-                source_path: id.source_path.clone(),
-            };
             let effective_pin = pinned_id.or(id.snapshot_id.as_deref());
+            let repo = resolve_restore_repository(ctx, restore, namespace).await?;
+            let lookup = identity_catalog_lookup(&repo, id, effective_pin.is_some())?;
             let row = search_recorded_source(
                 ctx,
+                &repo,
                 namespace,
-                &triple,
+                &lookup,
                 id.as_of.as_deref().filter(|_| effective_pin.is_none()),
                 if effective_pin.is_some() {
                     0
@@ -143,6 +140,19 @@ pub(super) async fn snapshot_recorded_source(
     }
 }
 
+/// The rows a `source.identity` restore may inherit from. With a snapshot ID to
+/// match as well (`id_is_pinned`), a missing path is no gap on any repository.
+pub(super) fn identity_catalog_lookup(
+    repo: &ResolvedRepository,
+    id: &kopiur_api::restore::IdentitySource,
+    id_is_pinned: bool,
+) -> Result<RecordedLookup> {
+    if id_is_pinned {
+        return Ok(RecordedLookup::beside_snapshot_id(&identity_as_written(id)));
+    }
+    identity_source_lookup(&repo.route()?, id).map_err(Error::MissingRecordedIdentity)
+}
+
 /// The `Snapshot` CR row a `fromPolicy`/`identity` restore selected from the CR
 /// catalog: the recorded identity it supplies AND the exact kopia snapshot it
 /// belongs to, so identity and data are pinned to the SAME snapshot.
@@ -158,35 +168,56 @@ pub(super) struct RecordedRow {
     pub(super) meta: kopiur_api::recorded::RecordedSnapshotMeta,
 }
 
-/// LIST the namespace's Snapshot CRs and run the pure [`select_recorded_source`]
+/// Whether `row` is a snapshot in `repo`: by the repository it records
+/// ([`kopiur_api::snapshot::repository_ref_for`]), else by its repository label. A
+/// row with neither is not used, since its snapshot ID could belong anywhere. Pure.
+pub(super) fn row_is_in_repository(repo: &ResolvedRepository, row: &Snapshot) -> bool {
+    use kopiur_api::common::repo_key;
+    match kopiur_api::snapshot::repository_ref_for(row) {
+        Some(rref) => {
+            repo_key(&rref, &row.namespace().unwrap_or_default())
+                == repo_key(&repo.repository_ref(), "")
+        }
+        None => row
+            .labels()
+            .get(crate::consts::REPOSITORY_UID_LABEL)
+            .is_some_and(|uid| *uid == repo.owner_ref.uid),
+    }
+}
+
+/// LIST the namespace's Snapshot CRs of `repo` and run the pure [`select_recorded_source`]
 /// over them; no match is the `MissingRecordedIdentity` hold (the scan may still be
 /// running). Thin IO wrapper so the selection semantics stay unit-tested.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn search_recorded_source(
     ctx: &Context,
+    repo: &ResolvedRepository,
     ns: &str,
-    triple: &kopiur_api::common::ResolvedIdentity,
+    lookup: &RecordedLookup,
     as_of: Option<&str>,
     offset: i64,
     snapshot_id: Option<&str>,
 ) -> Result<RecordedRow> {
     let api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), ns);
-    let rows = api.list(&kube::api::ListParams::default()).await?.items;
+    let mut rows = api.list(&kube::api::ListParams::default()).await?.items;
+    rows.retain(|row| row_is_in_repository(repo, row));
     // `asOf` was validated at admission with the same parser; re-parse defensively
     // (an unparseable stored value degrades to "no cutoff" rather than erroring —
     // the shared validator rejects it separately on the reconcile path).
     let cutoff = as_of
         .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
         .map(|t| t.with_timezone(&chrono::Utc));
-    select_recorded_source(triple, cutoff, offset, snapshot_id, &rows).ok_or_else(|| {
+    select_recorded_source(lookup, cutoff, offset, snapshot_id, &rows).ok_or_else(|| {
         Error::MissingDependency(format!(
             "no Snapshot with `status.recorded` matches `{}@{}:{}`{} in namespace \
-             `{ns}` yet; waiting (a catalog scan may still be running)",
-            triple.username,
-            triple.hostname,
-            triple.source_path.as_deref().unwrap_or("*"),
+             `{ns}` for {} yet; waiting (a catalog scan may still be running)",
+            lookup.username(),
+            lookup.hostname(),
+            lookup.path().unwrap_or("*"),
             snapshot_id
                 .map(|id| format!(" (kopia snapshot `{id}`)"))
                 .unwrap_or_default(),
+            kopiur_api::common::repo_key(&repo.repository_ref(), ""),
         ))
     })
 }
@@ -194,10 +225,10 @@ pub(super) async fn search_recorded_source(
 /// §3.6 CR-catalog search, pure: pick the `Snapshot` CR whose recorded identity a
 /// `fromPolicy`/`identity` restore should inherit.
 ///
-/// Candidates must match the kopia identity triple on `status.snapshot.identity`
-/// (username/hostname exact; a `sourcePath` in the triple must match exactly, an
-/// absent one matches any path — the same "absent matches any" the mover's own
-/// selector uses) and must carry `status.recorded` (a row without it cannot supply
+/// Candidates must match `lookup` on `status.snapshot.identity`
+/// ([`RecordedLookup::matches`]: username/hostname exact; a path must match
+/// exactly, an absent one matches any path — the same "absent matches any" the
+/// mover's own selector uses) and must carry `status.recorded` (a row without it cannot supply
 /// an identity — the backfill adds it when the kopia snapshot carries the tag).
 /// Discovered rows match too: identity comparison never touches `policyRef`.
 ///
@@ -218,20 +249,12 @@ pub(super) async fn search_recorded_source(
 /// there, so catalog lag or repository changes can no longer restore snapshot
 /// B's data under snapshot A's recorded uid/gid/fsGroup.
 pub(super) fn select_recorded_source(
-    triple: &kopiur_api::common::ResolvedIdentity,
+    lookup: &RecordedLookup,
     as_of: Option<chrono::DateTime<chrono::Utc>>,
     offset: i64,
     snapshot_id: Option<&str>,
     rows: &[Snapshot],
 ) -> Option<RecordedRow> {
-    let identity_matches = |row: &kopiur_api::snapshot::SnapshotInfo| {
-        row.identity.username == triple.username
-            && row.identity.hostname == triple.hostname
-            && match &triple.source_path {
-                Some(p) => row.identity.source_path.as_deref() == Some(p.as_str()),
-                None => true,
-            }
-    };
     // A row's selection timestamp: timing endTime, else startTime (RFC3339).
     let row_time = |snap: &Snapshot| -> Option<chrono::DateTime<chrono::Utc>> {
         let timing = snap.status.as_ref()?.timing.as_ref()?;
@@ -249,7 +272,11 @@ pub(super) fn select_recorded_source(
             let Some(status) = snap.status.as_ref() else {
                 return false;
             };
-            status.recorded.is_some() && status.snapshot.as_ref().is_some_and(identity_matches)
+            status.recorded.is_some()
+                && status
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|row| lookup.matches(&row.identity))
         })
         .map(|snap| (snap, row_time(snap)))
         .collect();

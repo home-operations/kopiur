@@ -19,9 +19,9 @@ use crate::jobs::{self, JobLimits, MoverJobInputs};
 
 use super::{
     FoundPinJob, PinAction, TERMINAL_SNAPSHOT_STEADY_REQUEUE, existing_conditions, find_pin_job,
-    job_terminal_state, pin_decision, pin_job_may_exist, pin_job_place, pin_job_target,
-    repo_job_identity, repository_connect, resolve_identity_for, resolve_recipe_cached, run_labels,
-    snapshot_anchor,
+    job_terminal_state, mover_identity, pin_decision, pin_job_may_exist, pin_job_place,
+    pin_job_target, repo_job_identity, repository_connect, resolve_identity_for,
+    resolve_recipe_cached, run_labels, snapshot_anchor,
 };
 
 /// #689: whether a pin/unpin mover must wait because its repository is
@@ -109,12 +109,12 @@ pub(super) async fn reconcile_pin(
     if pin_held_by_suspended_repository(ctx, repo_ref, namespace, name).await? {
         return Ok(Action::requeue(Duration::from_secs(60)));
     }
-    let identity = resolve_identity_for(
+    let identity = mover_identity(resolve_identity_for(
         &config,
         namespace,
-        repo.identity_defaults.as_ref(),
+        &repo,
         backup.spec.source.as_ref(),
-    )?;
+    )?);
     let owner = io::owner_ref_for(backup, "Snapshot")?;
     // A pin reads only the repository, so under `execution.mode: Central` its
     // Job runs in the operator namespace and the credentials stay there.

@@ -51,7 +51,11 @@ pub fn build_replication_work_spec(
             hostname: namespace.to_string(),
             source_path: String::new(),
         },
-        repository: backend_to_repository_connect(&repo.backend, repo.ca_bundle_pem.clone())?,
+        repository: backend_to_repository_connect(
+            &repo.backend,
+            repo.mode,
+            repo.ca_bundle_pem.clone(),
+        )?,
         target_ref: TargetRef {
             api_version: API_VERSION.to_string(),
             kind: "RepositoryReplication".to_string(),

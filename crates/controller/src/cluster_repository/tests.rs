@@ -67,7 +67,7 @@ fn unplaced_warning_names_the_shared_repo_fix_alongside_the_original_ones() {
 #[test]
 fn the_cluster_bootstrap_work_spec_carries_the_seed_payload_only_when_armed() {
     use kopiur_api::backend::FilesystemBackend;
-    use kopiur_mover::workspec::{RepositoryConnect, SeedConnectSource, SeedOpSpec};
+    use kopiur_mover::workspec::{DirectConnect, SeedConnectSource, SeedOpSpec};
     let backend = Backend::Filesystem(FilesystemBackend {
         path: "/repo".into(),
         volume: None,
@@ -117,7 +117,7 @@ fn the_cluster_bootstrap_work_spec_carries_the_seed_payload_only_when_armed() {
     let armed = build(
         false,
         Some(SeedOpSpec {
-            from: SeedConnectSource::Backend(Box::new(RepositoryConnect::Filesystem {
+            from: SeedConnectSource::Backend(Box::new(DirectConnect::Filesystem {
                 path: "/mirror".into(),
             })),
             source_description: "Filesystem".into(),

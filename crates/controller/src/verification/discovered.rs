@@ -7,6 +7,7 @@ use crate::consts::{ORIGIN_LABEL, REPOSITORY_UID_LABEL};
 use crate::context::Context;
 use crate::error::Result;
 use crate::io::ResolvedRepository;
+use kopiur_api::identity::RecordedLookup;
 use kopiur_api::{Origin, Snapshot};
 use kube::Api;
 use kube::api::ListParams;
@@ -87,12 +88,22 @@ const DISCOVERED_PROBE_PAGE_SIZE: u32 = 500;
 /// pathless identity is a different kopia address from one with an empty path).
 pub type IdentityKey = (String, String, Option<String>);
 
-/// **Pure.** See [`IdentityKey`].
+/// **Pure.** The key of a row's recorded identity (`status.snapshot.identity`).
+/// See [`IdentityKey`].
 pub fn identity_key(id: &kopiur_api::common::ResolvedIdentity) -> IdentityKey {
     (
         id.username.clone(),
         id.hostname.clone(),
         id.source_path.clone(),
+    )
+}
+
+/// **Pure.** The [`identity_key`] a member's snapshots carry.
+pub fn lookup_key(lookup: &RecordedLookup) -> IdentityKey {
+    (
+        lookup.username().to_string(),
+        lookup.hostname().to_string(),
+        lookup.path().map(str::to_string),
     )
 }
 

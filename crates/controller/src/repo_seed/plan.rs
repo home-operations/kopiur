@@ -3,7 +3,7 @@
 
 use kopiur_api::common::{MoverDefaults, Throttle};
 use kopiur_api::seed::{SeedMode, SeedSource, SeedSpec, SeedStatus};
-use kopiur_mover::repo_meta::{backend_to_repository_connect, direct_to_repository_connect};
+use kopiur_mover::repo_meta::{backend_to_direct_connect, direct_to_repository_connect};
 use kopiur_mover::workspec::{
     SeedConnectSource, SeedMigrateSpec, SeedOpSpec, SeedRepositoryConnect, SeedSyncSpec,
 };
@@ -104,7 +104,7 @@ pub(crate) fn seed_op_for(
                 kind: src.kind.kind_str().to_string(),
                 name: src.name.to_string(),
                 namespace: src.repo.repo_namespace.clone(),
-                connect: backend_to_repository_connect(
+                connect: backend_to_direct_connect(
                     &src.repo.backend,
                     src.repo.ca_bundle_pem.clone(),
                 )?,

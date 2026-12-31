@@ -73,6 +73,16 @@ pub const DEST_KOPIA_PASSWORD: &str = kopiur_api::creds::DEST_KOPIA_PASSWORD_ENV
 /// by `seed_kopia_password_env_is_stable`.
 pub const SEED_KOPIA_PASSWORD: &str = kopiur_api::creds::SEED_KOPIA_PASSWORD_ENV;
 
+/// The file kopia reads extra root CAs from. A kopia server's CA bundle can only be
+/// given this way: there is no flag, and kopia does not remember it, so it has to be in
+/// the environment of every command, exec'd ones included.
+/// [`build_job`](crate::jobs::build_job) sets it whenever the work spec carries a bundle.
+pub const SSL_CERT_FILE: &str = "SSL_CERT_FILE";
+
+/// Where the mover writes a kopia server's CA bundle. On the pod-local `emptyDir`, the
+/// one writable mount every mover pod has.
+pub const SERVER_CA_FILE: &str = "/var/cache/kopia/server-ca.pem";
+
 /// Marker file a `BrowseSession` mover writes once its read-only repository
 /// connect succeeded. The session pod's readinessProbe execs `kopiur-mover
 /// ready`, which exits 0 iff this file exists — the distroless image has no

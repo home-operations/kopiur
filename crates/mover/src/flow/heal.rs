@@ -1,11 +1,13 @@
 //! The ONE stale-id self-heal step every id-consuming path shares.
 
-use kopiur_kopia::DirectReadClient;
+use kopiur_kopia::ReadSession;
 use tracing::{info, warn};
 
 use kopiur_mover::batch_delete::{HealRefusal, anchor_self_heal_allowed};
 use kopiur_mover::resolve::match_current_manifest;
 use kopiur_mover::workspec::SnapshotAnchor;
+
+use crate::flow::connect::FlowRoute;
 
 /// The ONE stale-id self-heal step every id-consuming path shares (the three
 /// restore paths and [`delete_one`]): kopia rewrites a snapshot's manifest id on
@@ -21,8 +23,8 @@ use kopiur_mover::workspec::SnapshotAnchor;
 /// [`HealRefusal::NoMatch`] a missing, ambiguous or unchanged match, and
 /// [`HealRefusal::ListFailed`] a failed re-resolving list. `op` names the
 /// calling path in the structured log line.
-pub(crate) async fn live_id_for_heal(
-    client: &DirectReadClient,
+pub(crate) async fn live_id_for_heal<R: FlowRoute>(
+    client: &ReadSession<R>,
     anchor: &SnapshotAnchor,
     stale: &str,
     op: &'static str,
@@ -51,7 +53,7 @@ pub(crate) async fn live_id_for_heal(
     )
     .map(|e| e.id.clone())
     .filter(|live| live != stale)
-    .ok_or(HealRefusal::NoMatch)?;
+    .ok_or(HealRefusal::no_match(R::VISIBILITY))?;
     warn!(
         stale = %stale,
         live = %live,

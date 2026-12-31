@@ -24,7 +24,7 @@ const ALL_CLASSES: [KopiaErrorClass; 11] = KopiaErrorClass::ALL;
 fn sample_seed(resume: bool) -> crate::workspec::SeedOpSpec {
     crate::workspec::SeedOpSpec {
         from: crate::workspec::SeedConnectSource::Backend(Box::new(
-            crate::workspec::RepositoryConnect::Filesystem {
+            crate::workspec::DirectConnect::Filesystem {
                 path: "/mnt/mirror".into(),
             },
         )),
@@ -34,5 +34,13 @@ fn sample_seed(resume: bool) -> crate::workspec::SeedOpSpec {
         allow_empty_source: false,
         resume,
         replica_throttle: Default::default(),
+    }
+}
+
+/// The prefilter of cluster `east`, for policies recorded under their own identity.
+fn east() -> ForeignPrefilter<'static> {
+    ForeignPrefilter {
+        cluster: "east",
+        recorded_as: RecordedAs::Policy,
     }
 }

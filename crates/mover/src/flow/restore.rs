@@ -5,19 +5,20 @@
 pub(crate) mod partial;
 pub(crate) mod resolve;
 
-use kopiur_kopia::{DirectReadClient, KopiaErrorClass, SnapshotSource};
+use kopiur_kopia::{KopiaErrorClass, ReadSession, SnapshotSource};
 
 use kopiur_mover::batch_delete::HealRefusal;
-use kopiur_mover::error::{KopiaOp, MoverError, RestoreError, Result};
+use kopiur_mover::error::{KopiaOp, MoverError, Result};
 use kopiur_mover::status::{StatusReporter, StatusUpdate};
 use kopiur_mover::workspec::{
     RestoreOp, RestoreScope, RestoreSelection, SnapshotAnchor, restore_scope,
 };
 
+use crate::flow::connect::FlowRoute;
 use crate::flow::heal::live_id_for_heal;
 use crate::flow::restore::partial::restore_selected_paths;
 use crate::flow::restore::resolve::{
-    list_selected, parse_as_of, resolve_and_restore, selector_filter,
+    list_selected, no_snapshot, parse_as_of, resolve_and_restore, selector_filter,
 };
 
 /// Run a filesystem or stream restore — shared by [`Operation::Restore`] and
@@ -25,8 +26,8 @@ use crate::flow::restore::resolve::{
 /// off the op by `restore_snapshot` (`RestoreScope`). The one place the
 /// repository read is recorded, so no destination or source kind can miss it;
 /// the timing is `run_to_terminal`'s, which also sees the failures.
-pub(crate) async fn run_restore(
-    client: &DirectReadClient,
+pub(crate) async fn run_restore<R: FlowRoute>(
+    client: &ReadSession<R>,
     op: &RestoreOp,
     reporter: &StatusReporter,
 ) -> Result<StatusUpdate> {
@@ -34,8 +35,8 @@ pub(crate) async fn run_restore(
     Ok(update.with_restored_repository(op.repository.as_ref()))
 }
 
-async fn restore_to_destination(
-    client: &DirectReadClient,
+async fn restore_to_destination<R: FlowRoute>(
+    client: &ReadSession<R>,
     op: &RestoreOp,
     reporter: &StatusReporter,
 ) -> Result<StatusUpdate> {
@@ -81,8 +82,8 @@ async fn restore_to_destination(
 /// "parent is not a directory") and streams `kopia show <root>/<fileName>` into the
 /// exec. Both halves must succeed: a `psql` that died halfway leaves a half-loaded
 /// database, and calling that a completed restore would be worse than failing.
-pub(crate) async fn restore_stream(
-    client: &DirectReadClient,
+pub(crate) async fn restore_stream<R: FlowRoute>(
+    client: &ReadSession<R>,
     op: &RestoreOp,
     consumer: &kopiur_mover::workspec::StreamExecSpec,
 ) -> Result<StatusUpdate> {
@@ -99,9 +100,7 @@ pub(crate) async fn restore_stream(
             let cutoff = parse_as_of(sel)?;
             list_selected(client, &filter, cutoff, sel.offset)
                 .await?
-                .ok_or_else(|| RestoreError::RestoreNoSnapshot {
-                    identity: filter.identity(),
-                })?
+                .ok_or_else(|| no_snapshot(R::VISIBILITY, &filter))?
                 .id
         }
     };
@@ -142,8 +141,8 @@ pub(crate) async fn restore_stream(
 ///
 /// Returns the id actually resolved (which may differ from the one passed in) so
 /// the caller records the manifest it really read.
-pub(crate) async fn stream_root_object(
-    client: &DirectReadClient,
+pub(crate) async fn stream_root_object<R: FlowRoute>(
+    client: &ReadSession<R>,
     op: &RestoreOp,
     snapshot_id: &str,
     file_name: &str,
@@ -169,7 +168,7 @@ pub(crate) async fn stream_root_object(
     let why = match live_id_for_heal(client, &op.anchor, snapshot_id, "stream-restore").await {
         Ok(live) => match root_object_of(&listed, &live) {
             Some(obj) => return Ok((live, obj)),
-            None => HealRefusal::NoMatch,
+            None => HealRefusal::no_match(R::VISIBILITY),
         },
         Err(why) => why,
     };
@@ -216,8 +215,8 @@ pub(crate) fn anchor_source_filter(anchor: &SnapshotAnchor) -> Option<SnapshotSo
 /// a stale id either way. Returns the id actually restored. Exhaustive over
 /// [`RestoreScope`], so a selection can never silently become a whole-root
 /// restore (or the reverse).
-pub(crate) async fn restore_snapshot(
-    client: &DirectReadClient,
+pub(crate) async fn restore_snapshot<R: FlowRoute>(
+    client: &ReadSession<R>,
     op: &RestoreOp,
     snapshot_id: &str,
 ) -> Result<String> {
@@ -229,8 +228,8 @@ pub(crate) async fn restore_snapshot(
 
 /// Whole-root restore of `snapshot_id`, healing a stale id once on `NotFound`.
 /// A refused heal is the actionable, still-`NotFound` [`MoverError::SnapshotIdGone`].
-pub(crate) async fn restore_with_heal(
-    client: &DirectReadClient,
+pub(crate) async fn restore_with_heal<R: FlowRoute>(
+    client: &ReadSession<R>,
     op: &RestoreOp,
     snapshot_id: &str,
 ) -> Result<String> {

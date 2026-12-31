@@ -16,6 +16,7 @@ use super::response::with_warnings;
 use super::server_access::refuse_server_repositories;
 use super::tenancy_gate::{DenialPrefix, apply_tenancy, tenancy_for};
 use crate::error::{AdmissionError, AdmissionResult};
+use crate::identity_repo_edit::{IdentityInputs, guard_repository_identity_edit};
 use kube::Client;
 use kube::core::DynamicObject;
 use kube::core::admission::{AdmissionRequest, AdmissionResponse, Operation};
@@ -97,7 +98,8 @@ pub(super) async fn handle_cluster_repository(
             .await?;
     }
 
-    // identityDefaults edit guard (silent fleet-wide re-identification): editing
+    // Identity edit guard (silent fleet-wide re-identification), for both
+    // identityDefaults and a kopia server's snapshotIdentity/login: editing
     // identityDefaults on a live ClusterRepository re-resolves every consumer
     // SnapshotPolicy's identity on its next backup with no per-policy edit to
     // acknowledge it — reject unless the repository carries the
@@ -108,13 +110,19 @@ pub(super) async fn handle_cluster_repository(
     // fails (fail-open, same posture as the fork/collision guards).
     if let Some(old) = &old_spec {
         warnings.extend(
-            crate::identity_repo_edit::guard_repository_identity_edit(
+            guard_repository_identity_edit(
                 client,
                 RepositoryKind::ClusterRepository,
                 object_name(req, obj),
                 "",
-                old.identity_defaults.as_ref(),
-                spec.identity_defaults.as_ref(),
+                IdentityInputs {
+                    defaults: old.identity_defaults.as_ref(),
+                    backend: &old.backend,
+                },
+                IdentityInputs {
+                    defaults: spec.identity_defaults.as_ref(),
+                    backend: &spec.backend,
+                },
                 obj.metadata.annotations.as_ref(),
             )
             .await?,
@@ -210,13 +218,19 @@ pub(super) async fn handle_repository(
     // `identity_repo_edit::affected_consumers`'s doc).
     if let Some(old) = &old_spec {
         warnings.extend(
-            crate::identity_repo_edit::guard_repository_identity_edit(
+            guard_repository_identity_edit(
                 client,
                 RepositoryKind::Repository,
                 object_name(req, obj),
                 repo_namespace,
-                old.identity_defaults.as_ref(),
-                spec.identity_defaults.as_ref(),
+                IdentityInputs {
+                    defaults: old.identity_defaults.as_ref(),
+                    backend: &old.backend,
+                },
+                IdentityInputs {
+                    defaults: spec.identity_defaults.as_ref(),
+                    backend: &spec.backend,
+                },
                 obj.metadata.annotations.as_ref(),
             )
             .await?,

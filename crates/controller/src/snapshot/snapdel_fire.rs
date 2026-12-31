@@ -322,6 +322,7 @@ pub(super) async fn build_batch_job(
     let items: Vec<SnapshotDeleteItem> = members
         .iter()
         .map(|m| SnapshotDeleteItem {
+            uid: Some(m.uid.clone()),
             snapshot_id: m.snapshot_id.clone(),
             anchor: m.anchor.clone(),
         })

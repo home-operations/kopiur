@@ -43,10 +43,19 @@ pub fn effective_on_missing(
 /// terminal at the reconcile guard and a spec edit is never re-read, so this
 /// wrapper states the only recovery that actually exists — a NEW `Restore` —
 /// rather than promising one the reconciler will not honor.
-pub fn direct_source_path_ambiguous_message(ambiguity: &str) -> String {
+///
+/// Which field to set depends on the source: `source.identity` has its own
+/// `sourcePath`, and that one takes the recorded path.
+pub fn direct_source_path_ambiguous_message(source: &RestoreSource, ambiguity: &str) -> String {
+    let field = match source {
+        RestoreSource::FromPolicy(_) => " with source.fromPolicy.sourcePath set",
+        RestoreSource::Identity(_) => " with source.identity.sourcePath set",
+        // Names one snapshot, so no path is ever derived for it.
+        RestoreSource::SnapshotRef(_) => "",
+    };
     format!(
         "{ambiguity} This Restore has failed and spec edits are not re-read: create a new \
-         Restore with source.fromPolicy.sourcePath set."
+         Restore{field}."
     )
 }
 
@@ -60,15 +69,15 @@ pub fn direct_source_path_ambiguous_message(ambiguity: &str) -> String {
 /// selector-policy member into a differently-named PVC therefore derives a path
 /// the repository has never seen, and the honest `SnapshotNotFound` (or the
 /// empty volume under `Continue`) it gets says nothing about WHY unless this
-/// names the derived path and the override that fixes it. `recorded_path` is
-/// the path this claim (or the top-level `resolved.identity`) recorded; absent
-/// when resolution never got that far.
+/// names the derived path and the override that fixes it. `derived_path` is that
+/// path as the POLICY names it, the form the override takes; absent when resolution
+/// never got that far, or when the recorded path could not be read back.
 ///
 /// `None` for every other source: `snapshotRef` names a snapshot outright, and
 /// `identity` spells its own path, so a miss there is not a derivation problem.
 pub fn derived_source_path_hint(
     source: &RestoreSource,
-    recorded_path: Option<&str>,
+    derived_path: Option<&str>,
 ) -> Option<String> {
     let from_policy = match source {
         RestoreSource::FromPolicy(p) => p,
@@ -77,7 +86,7 @@ pub fn derived_source_path_hint(
     if from_policy.source_path.is_some() {
         return None;
     }
-    let path = match recorded_path.filter(|p| !p.is_empty()) {
+    let path = match derived_path.filter(|p| !p.is_empty()) {
         Some(p) => format!("the kopia source path `{p}` was derived from the policy"),
         None => "the kopia source path was derived from the policy".to_string(),
     };
@@ -92,9 +101,9 @@ pub fn derived_source_path_hint(
 pub fn with_derived_source_path_hint(
     message: String,
     source: &RestoreSource,
-    recorded_path: Option<&str>,
+    derived_path: Option<&str>,
 ) -> String {
-    match derived_source_path_hint(source, recorded_path) {
+    match derived_source_path_hint(source, derived_path) {
         Some(hint) => format!("{message} {hint}"),
         None => message,
     }

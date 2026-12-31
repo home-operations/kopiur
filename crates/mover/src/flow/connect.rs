@@ -1,16 +1,24 @@
 //! The connect funnel: every flow that owns its connect opens the repository
 //! and applies its throttle as ONE operation ([`connect_and_throttle`]), plus
-//! the run's prepared [`ConnectSpec`] (staged file-based credentials).
+//! what the run connects with ([`PreparedConnect`]: staged file-based credentials,
+//! or a kopia server's login).
 
 use std::path::PathBuf;
 
-use kopiur_kopia::{ConnectSpec, DirectClient, DirectReadClient, KopiaClient, KopiaError};
+use kopiur_api::repository::CatalogVisibility;
+use kopiur_kopia::{
+    ConnectSpec, DirectClient, DirectReadClient, DirectRoute, KopiaClient, KopiaError, ReadSession,
+    Route, ServerRoute, WriteSession,
+};
 use tracing::info;
 
 use kopiur_mover::bootstrap::BootstrapResult;
 use kopiur_mover::credentials;
-use kopiur_mover::error::{KopiaOp, MoverError, Result};
-use kopiur_mover::workspec::{MoverWorkSpec, RepositoryAccess, ThrottleSpec};
+use kopiur_mover::error::{KopiaOp, MoverError, Result, ServerRunError};
+use kopiur_mover::server_ca::stage_ca_bundle;
+use kopiur_mover::workspec::{
+    MoverWorkSpec, RepositoryAccess, RepositoryConnect, ServerConnectSpec, ThrottleSpec,
+};
 
 /// Why a repository connection is not usable for work: it never opened, or it
 /// opened UNCAPPED. The two are different facts and some callers must tell them
@@ -64,17 +72,42 @@ impl ConnectFailure {
 }
 
 /// A connection opened with an access only known at run time
-/// ([`open_and_throttle`]). Flows whose access is fixed get the session itself.
-pub(crate) enum OpenRepository {
+/// ([`open_and_throttle`], [`open_server`]). Flows whose access is fixed get the
+/// session itself.
+pub(crate) enum OpenRepository<R: Route = DirectRoute> {
     /// Connected read-write.
-    ReadWrite(DirectClient),
-    /// Connected `--readonly`.
-    ReadOnly(DirectReadClient),
+    ReadWrite(WriteSession<R>),
+    /// Connected `--readonly`. It is the session's type that keeps a run from
+    /// writing: a kopia server ignores the flag.
+    ReadOnly(ReadSession<R>),
 }
 
-impl OpenRepository {
+/// A connection by either route, for the flows that work through both ([`open`]).
+pub(crate) enum OpenRoute {
+    /// The repository's storage is open.
+    Direct(OpenRepository<DirectRoute>),
+    /// Logged in to a kopia server.
+    Server(OpenRepository<ServerRoute>),
+}
+
+/// What a flow that works through both routes needs to know about the one it has.
+/// Read off the session's type, so it cannot be passed wrongly.
+pub(crate) trait FlowRoute: Route {
+    /// Whether a snapshot missing from a listing is gone.
+    const VISIBILITY: CatalogVisibility;
+}
+
+impl FlowRoute for DirectRoute {
+    const VISIBILITY: CatalogVisibility = CatalogVisibility::Full;
+}
+
+impl FlowRoute for ServerRoute {
+    const VISIBILITY: CatalogVisibility = CatalogVisibility::AclScoped;
+}
+
+impl<R: Route> OpenRepository<R> {
     /// The verbs both accesses allow.
-    pub(crate) fn reader(&self) -> &DirectReadClient {
+    pub(crate) fn reader(&self) -> &ReadSession<R> {
         match self {
             OpenRepository::ReadWrite(session) => session,
             OpenRepository::ReadOnly(session) => session,
@@ -159,6 +192,51 @@ pub(crate) async fn open_and_throttle(
     }
 }
 
+/// Log in to a kopia server with `access`, or only for reading when the repository is
+/// `mode: ReadOnly`.
+///
+/// Part of the funnel although it applies no throttle: kopia has none on a server
+/// connection, and [`prepare_connect`] has already refused a run that asks for one.
+pub(crate) async fn open_server(
+    client: &KopiaClient,
+    server: &ServerConnectSpec,
+    cache: kopiur_kopia::CacheTuning,
+    access: RepositoryAccess,
+) -> std::result::Result<OpenRepository<ServerRoute>, ConnectFailure> {
+    let connect = server.to_kopia();
+    if !server.mode().allows_writes() || access.connects_read_only() {
+        client
+            .repository_connect_server_readonly(&connect, cache)
+            .await
+            .map(OpenRepository::ReadOnly)
+    } else {
+        client
+            .repository_connect_server(&connect, cache)
+            .await
+            .map(OpenRepository::ReadWrite)
+    }
+    .map_err(ConnectFailure::Connect)
+}
+
+/// Open the run's repository by whichever route it has, with its operation's access.
+pub(crate) async fn open(
+    client: &KopiaClient,
+    connect: &PreparedConnect,
+    spec: &MoverWorkSpec,
+) -> std::result::Result<OpenRoute, ConnectFailure> {
+    let access = spec.operation.repository_access();
+    match connect {
+        PreparedConnect::Direct(connect) => {
+            open_and_throttle(client, connect, spec.cache, &spec.throttle, access)
+                .await
+                .map(OpenRoute::Direct)
+        }
+        PreparedConnect::Server(server) => open_server(client, server, spec.cache, access)
+            .await
+            .map(OpenRoute::Server),
+    }
+}
+
 /// Apply the work spec's [`ThrottleSpec`] (`moverDefaults.throttle`, ADR-0005
 /// §13(e)) to the repository connection the caller just opened.
 ///
@@ -191,6 +269,8 @@ pub(crate) async fn open_and_throttle(
 ///   repository and the replica open at once under two kopia configs, so the
 ///   replica is connected directly and then throttled in place from the op's
 ///   `replicaThrottle`. Terminal, and reported as the bootstrap's failure.
+/// * **a kopia server** ([`open_server`]) — kopia cannot throttle a connection to
+///   one, so a run that asks for it ends in [`prepare_connect`] instead.
 ///
 /// No limits set → no kopia process is spawned (the common case stays free).
 ///
@@ -255,12 +335,51 @@ pub(crate) fn credential_staging_dir() -> PathBuf {
     PathBuf::from(kopiur_kopia::env::DEFAULT_CACHE_DIR).join("creds")
 }
 
-/// Build the repository [`ConnectSpec`] for this run, first materializing any
-/// file-based backend credentials (SFTP/GCS/rclone) from the environment into
-/// files under [`credential_staging_dir`]. Env-only backends (S3/Azure/B2/WebDAV)
-/// pass through unchanged.
-pub(crate) fn prepare_connect_spec(spec: &MoverWorkSpec) -> Result<ConnectSpec> {
-    let mut connect = spec.repository.to_connect_spec();
-    credentials::materialize(&mut connect, &credential_staging_dir())?;
-    Ok(connect)
+/// What a run connects with, ready to use: everything kopia reads from a file is
+/// written.
+#[derive(Debug)]
+pub(crate) enum PreparedConnect {
+    /// The storage, with any file-based credentials staged.
+    Direct(ConnectSpec),
+    /// The kopia server, with any CA bundle written.
+    Server(ServerConnectSpec),
+}
+
+impl PreparedConnect {
+    /// The storage, for an operation that needs it.
+    pub(crate) fn direct(&self, operation: &'static str) -> Result<&ConnectSpec> {
+        match self {
+            PreparedConnect::Direct(connect) => Ok(connect),
+            PreparedConnect::Server(_) => {
+                Err(ServerRunError::OperationNeedsStorage { operation }.into())
+            }
+        }
+    }
+}
+
+/// Prepare this run's connect.
+///
+/// For storage, first materialize any file-based backend credentials
+/// (SFTP/GCS/rclone) from the environment into files under
+/// [`credential_staging_dir`]. Env-only backends (S3/Azure/B2/WebDAV) pass through
+/// unchanged. For a kopia server, write its CA bundle, and refuse a throttle: the
+/// user asked for a cap that nothing would apply.
+pub(crate) fn prepare_connect(spec: &MoverWorkSpec) -> Result<PreparedConnect> {
+    match &spec.repository {
+        RepositoryConnect::Direct(direct) => {
+            let mut connect = direct.to_connect_spec();
+            credentials::materialize(&mut connect, &credential_staging_dir())?;
+            Ok(PreparedConnect::Direct(connect))
+        }
+        RepositoryConnect::Server(server) => {
+            if !spec.throttle.is_empty() {
+                return Err(ServerRunError::SettingNeedsStorage {
+                    setting: "throttle",
+                }
+                .into());
+            }
+            stage_ca_bundle(server, |key| std::env::var(key).ok())?;
+            Ok(PreparedConnect::Server(server.as_ref().clone()))
+        }
+    }
 }

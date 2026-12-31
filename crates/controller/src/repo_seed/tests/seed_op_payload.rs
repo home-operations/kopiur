@@ -56,7 +56,7 @@ fn seed_op_for_covers_both_source_shapes_and_carries_one_source_rendering() {
     assert!(!op.resume);
     match op.from {
         SeedConnectSource::Backend(b) => match *b {
-            RepositoryConnect::S3 {
+            DirectConnect::S3 {
                 bucket,
                 ca_bundle_pem,
                 ..
@@ -104,7 +104,7 @@ fn seed_op_for_covers_both_source_shapes_and_carries_one_source_rendering() {
             // The RESOLVED namespace, so logs/messages name the real object.
             assert_eq!(r.namespace.as_deref(), Some("backups"));
             match r.connect {
-                RepositoryConnect::S3 { ca_bundle_pem, .. } => {
+                DirectConnect::S3 { ca_bundle_pem, .. } => {
                     assert_eq!(ca_bundle_pem.as_deref(), Some("SOURCE-CA"));
                 }
                 other => panic!("expected an S3 connect, got {other:?}"),

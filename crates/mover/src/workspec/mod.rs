@@ -26,6 +26,7 @@ mod parameters;
 mod policy;
 mod replicate;
 mod restore;
+mod route;
 mod seed;
 mod snapshot;
 mod throttle;
@@ -33,7 +34,7 @@ mod verify;
 
 pub use bootstrap::{BootstrapRepositoryOp, CreateBlock, CreateOptionsSpec};
 pub use browse::BrowseSessionOp;
-pub use connect::RepositoryConnect;
+pub use connect::{DirectConnect, RepositoryConnect, ServerConnectSpec, ServerTrustSpec};
 pub use maintenance::{MaintenanceOp, RestampPolicy, maintenance_restamp_target};
 pub use parameters::{
     BlobRetentionSpec, EpochParametersSpec, blob_retention_drift, epoch_drift,
@@ -365,7 +366,7 @@ impl Default for MoverOptions {
 ///         hostname: "prod".into(),
 ///         source_path: "/data".into(),
 ///     },
-///     repository: RepositoryConnect::Filesystem { path: "/repo".into() },
+///     repository: DirectConnect::Filesystem { path: "/repo".into() }.into(),
 ///     target_ref: TargetRef {
 ///         api_version: "kopiur.home-operations.com/v1alpha1".into(),
 ///         kind: "Snapshot".into(),
@@ -390,8 +391,13 @@ impl Default for MoverOptions {
 /// assert_eq!(v["repository"]["filesystem"]["path"], "/repo");
 /// assert_eq!(spec.operation.kind_str(), "Snapshot");
 /// ```
+///
+/// An operation that needs the repository's storage does not deserialize together with
+/// a kopia server (see [`Operation::needs_storage`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+// `remote` makes the derived code inherent functions, which the trait implementations
+// in `route` wrap with that check.
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct MoverWorkSpec {
     /// Schema version for forward compatibility.
     #[serde(default = "default_spec_version")]

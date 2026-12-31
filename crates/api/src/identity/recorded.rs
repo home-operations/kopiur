@@ -30,6 +30,10 @@ use crate::error::ValidationResult;
 use crate::repository::RepositoryRoute;
 use crate::validate::{validate_identity_component, validate_source_path};
 
+mod lookup;
+
+pub use lookup::{RecordedLookup, policy_identity_of};
+
 /// A kopia source path: not empty, no control characters.
 ///
 /// Mandatory because kopia reads `username@hostname:` as "every path", which would
@@ -117,6 +121,20 @@ impl RecordedIdentity {
         })
     }
 
+    /// An identity kopia already stores, taken as it is: from a listing, from
+    /// `Snapshot.status.snapshot.identity`, or from `Restore.spec.source.identity`.
+    ///
+    /// `None` without a path, which names no single source. Never pass a policy's
+    /// own identity; that is [`Self::for_route`].
+    pub fn already_recorded(id: &ResolvedIdentity) -> Option<Self> {
+        let path = id.source_path.as_deref().filter(|p| !p.is_empty())?;
+        Some(Self {
+            username: id.username.clone(),
+            hostname: id.hostname.clone(),
+            path: path.to_string(),
+        })
+    }
+
     /// The recorded username.
     pub fn username(&self) -> &str {
         &self.username
@@ -160,8 +178,8 @@ fn encode_login_path(hostname: &str, username: &str, path: &SourcePath) -> Strin
 /// [`validate_identity_component`] refuses, or a marker before an absolute path.
 /// Treat such a snapshot as someone else's.
 ///
-/// A foreign path of the same shape (`/home/alice/docs`) decodes too. Check that
-/// the entry was recorded under this repository's login first.
+/// A foreign path of the same shape (`/home/alice/docs`) decodes too. Use
+/// [`policy_identity_of`], which checks the login first.
 ///
 /// ```
 /// use kopiur_api::identity::{SourcePath, decode_login_path};

@@ -281,6 +281,20 @@ impl StatusUpdate {
         }
     }
 
+    /// A successful pin/unpin whose new manifest id could not be found. `status.snapshot`
+    /// stays as it is, naming the old one, and `logTail` says so.
+    pub fn succeeded_pin_unresolved(snapshot_id: &str, observed_at: DateTime<Utc>) -> Self {
+        StatusUpdate {
+            log_tail: Some(format!(
+                "Snapshot pin reconciled, but the snapshot's new id could not be found, so \
+                 status.snapshot.kopiaSnapshotID ({snapshot_id}) may be out of date. Fix: find \
+                 the current id with `kubectl kopiur snapshots list`; behind a kopia server, \
+                 allow the login to read the snapshots of this identity"
+            )),
+            ..Self::succeeded(observed_at)
+        }
+    }
+
     /// A successful restore update with no stats. The Restore CRD's terminal
     /// success phase is `Completed` — NOT `Succeeded` (the Snapshot phase). Writing
     /// `Succeeded` here is rejected by the apiserver with a 422 (the enum forbids

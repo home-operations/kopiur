@@ -20,9 +20,9 @@ use crate::workspec::StreamExecSpec;
 /// succeed: kopia must read the object cleanly AND the consuming command must
 /// exit 0 — a `psql` that failed halfway leaves a half-loaded database, and
 /// reporting that as a completed restore would be worse than reporting nothing.
-pub async fn restore_into_pod(
+pub async fn restore_into_pod<R: kopiur_kopia::Route>(
     client: &kube::Client,
-    kopia: &kopiur_kopia::DirectReadClient,
+    kopia: &kopiur_kopia::ReadSession<R>,
     spec: &StreamExecSpec,
     object_id: &str,
 ) -> Result<()> {

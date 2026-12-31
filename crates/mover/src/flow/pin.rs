@@ -2,7 +2,7 @@
 //! manifest id for `status.snapshot`.
 
 use kopiur_api::snapshot::SnapshotInfo;
-use kopiur_kopia::{DirectClient, DirectReadClient};
+use kopiur_kopia::{ReadSession, Route, WriteSession};
 use tracing::warn;
 
 use kopiur_mover::error::{KopiaOp, Result};
@@ -13,8 +13,8 @@ use kopiur_mover::workspec::{KOPIUR_PIN_NAME, MoverWorkSpec, SnapshotPinOp};
 use crate::flow::kopia;
 
 /// The [`Operation::SnapshotPin`] arm of `run_operation`.
-pub(crate) async fn run_pin(
-    client: &DirectClient,
+pub(crate) async fn run_pin<R: Route>(
+    client: &WriteSession<R>,
     spec: &MoverWorkSpec,
     op: &SnapshotPinOp,
 ) -> Result<StatusUpdate> {
@@ -45,7 +45,8 @@ pub(crate) async fn run_pin(
         Some(info) => Ok(StatusUpdate::succeeded_pin(info, chrono::Utc::now())),
         // Re-resolution was inconclusive (ambiguous match / list failed).
         // The (un)pin itself SUCCEEDED, so never regress to a failure —
-        // just leave status.snapshot untouched and warn.
+        // just leave status.snapshot untouched and say so, in the status too: a
+        // delete by the old id would find nothing.
         None => {
             warn!(
                 snapshot_id = %op.snapshot_id,
@@ -53,7 +54,10 @@ pub(crate) async fn run_pin(
                  looked up; status.snapshot.kopiaSnapshotID may be stale until the next \
                  pin",
             );
-            Ok(StatusUpdate::succeeded(chrono::Utc::now()))
+            Ok(StatusUpdate::succeeded_pin_unresolved(
+                &op.snapshot_id,
+                chrono::Utc::now(),
+            ))
         }
     }
 }
@@ -62,8 +66,8 @@ pub(crate) async fn run_pin(
 /// spec normally carries it (`status.timing.startTime`); when it doesn't (older
 /// CRs), look it up from the still-present pre-pin manifest id, since the id is
 /// deleted once the pin rewrites the manifest.
-async fn pin_start_anchor(
-    client: &DirectReadClient,
+async fn pin_start_anchor<R: Route>(
+    client: &ReadSession<R>,
     op: &SnapshotPinOp,
 ) -> Option<chrono::DateTime<chrono::Utc>> {
     if let Some(t) = op.anchor.start_instant() {
@@ -84,8 +88,8 @@ async fn pin_start_anchor(
 /// that happens to share the exact same source path (see
 /// `kopiur_mover::resolve::match_current_manifest`). `None` when unresolvable
 /// or ambiguous.
-async fn resolve_pinned_info(
-    client: &DirectReadClient,
+async fn resolve_pinned_info<R: Route>(
+    client: &ReadSession<R>,
     op: &SnapshotPinOp,
     fallback_source_path: &str,
     start: Option<chrono::DateTime<chrono::Utc>>,

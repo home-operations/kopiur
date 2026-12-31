@@ -107,7 +107,9 @@ fn a_no_snapshot_outcome_names_the_derived_path_and_the_source_path_override() {
 #[test]
 fn a_direct_source_path_ambiguity_says_to_create_a_new_restore() {
     let ambiguity = "SnapshotPolicy `cfg`'s selector sources do not yield a per-PVC path.";
-    let msg = direct_source_path_ambiguous_message(ambiguity);
+    let from_policy: RestoreSource =
+        serde_json::from_value(serde_json::json!({ "fromPolicy": { "name": "cfg" } })).unwrap();
+    let msg = direct_source_path_ambiguous_message(&from_policy, ambiguity);
     assert!(msg.starts_with(ambiguity), "{msg}");
     assert!(msg.contains("create a new Restore"), "{msg}");
     assert!(msg.contains("source.fromPolicy.sourcePath"), "{msg}");
