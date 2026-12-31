@@ -4703,6 +4703,14 @@ spec:
                     description: RFC 3339 timestamp of the first failure in the current failing streak.
                     nullable: true
                     type: string
+                  lastEarlyConnectAt:
+                    description: |-
+                      Behind a kopia server: RFC 3339 timestamp of the last connect that was started
+                      early because one of its inputs had changed. The next early one waits two minutes
+                      from here, so a Secret that something rewrites all the time does not cause a login
+                      each time.
+                    nullable: true
+                    type: string
                   lastFailedConnect:
                     description: |-
                       Behind a kopia server: what the last failed connect used. When one of these

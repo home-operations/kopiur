@@ -51,6 +51,9 @@ pub(crate) struct LaunchPlan<'a> {
     pub catalog_create_due: bool,
     /// The launch is (also) driven by a pending scan-request token.
     pub token_driven_scan_request: bool,
+    /// The launch does not wait for its turn, because what the connect to a kopia server
+    /// depends on has changed.
+    pub early: bool,
 }
 
 /// Build + apply the Job (the ConfigMap carries the result: the mover writes it
@@ -362,12 +365,16 @@ pub(crate) async fn launch_job<R: RepoObject>(
     // stamp left over from an abandoned probe would make this strict result read as a
     // probe. Skipped entirely when there is nothing to say, keeping the patch a no-op
     // for repositories that never enable the probe.
-    if plan.probe_enabled || plan.probe_attempt_at.is_some() {
+    if plan.probe_enabled || plan.probe_attempt_at.is_some() || plan.probe_style_launch {
         create_status["health"] = health::probe_attempt_health_patch(
             plan.probe_style_launch
                 .then(|| chrono::Utc::now().to_rfc3339())
                 .as_deref(),
         );
+    }
+    if plan.early {
+        create_status["health"]["lastEarlyConnectAt"] =
+            serde_json::Value::String(chrono::Utc::now().to_rfc3339());
     }
     // Rate-limit backoff for the scan-request token: stamped BEFORE the outcome is
     // known (a probe-style failure never lands in `run_catalog_scan`, so the

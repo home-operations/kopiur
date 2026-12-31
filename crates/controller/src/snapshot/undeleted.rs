@@ -77,13 +77,22 @@ fn gone_in(conditions: &[Condition]) -> bool {
         .any(|c| c.type_ == KOPIA_SNAPSHOT_DELETED_CONDITION && c.status == "True")
 }
 
-/// Whether `backup`'s kopia snapshot is known to be kept for now, for a reason its
-/// condition names. Its deletion was let through once and only waits for the server or
-/// the repository.
-pub(super) fn known_to_be_kept(backup: &Snapshot) -> bool {
-    existing_conditions(backup)
-        .iter()
-        .any(|c| c.type_ == KOPIA_SNAPSHOT_DELETED_CONDITION && c.status == "False")
+/// Whether `backup` is kept for a reason that says nothing about other deletes
+/// ([`KeepReason::concerns_only_itself`]). A reason this build does not know counts as
+/// one that does.
+pub(super) fn kept_on_its_own(backup: &Snapshot) -> bool {
+    let known = [
+        KeepReason::Refused,
+        KeepReason::NotVisible,
+        KeepReason::OtherRepository,
+        KeepReason::ReadOnly,
+        KeepReason::NoConnection(ServerRefusal::Login),
+    ];
+    existing_conditions(backup).iter().any(|c| {
+        known.iter().any(|reason| {
+            reason.gate().matches(&c.type_, &c.status, &c.reason) && reason.concerns_only_itself()
+        })
+    })
 }
 
 /// How much longer to leave a snapshot alone that the server refused or did not show
@@ -188,7 +197,8 @@ pub fn keep_message(reason: KeepReason, kept: Kept<'_>) -> String {
             };
             format!(
                 "{cause}, so {repository} cannot connect and snapshot {id} of {identity} is not \
-                 deleted. Fix: {fix}; kopiur goes on by itself once the repository connects. To \
+                 deleted. Fix: {fix}; kopiur goes on by itself once the repository connects, \
+                 which a suspended one does only after spec.suspend: false. To \
                  keep the snapshot and only remove this object, annotate it {give_up}"
             )
         }

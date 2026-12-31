@@ -116,6 +116,12 @@ pub struct RepositoryHealthStatus {
     /// changes, the next connect does not wait for the retry backoff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_failed_connect: Option<ServerConnectInputs>,
+    /// Behind a kopia server: RFC 3339 timestamp of the last connect that was started
+    /// early because one of its inputs had changed. The next early one waits two minutes
+    /// from here, so a Secret that something rewrites all the time does not cause a login
+    /// each time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_early_connect_at: Option<String>,
 }
 
 /// What decides whether a kopia server lets a repository in, as one connect used it.

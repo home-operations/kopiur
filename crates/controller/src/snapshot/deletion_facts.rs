@@ -18,7 +18,7 @@ use crate::io::{self, ResolvedRepository};
 
 use super::{
     BreakerState, DeletionFacts, DeletionPlan, OwnerState, breaker_state, counts_toward_breaker,
-    effective_on_schedule_delete, hint_deletion_blocker, known_to_be_kept, newest_pending_deletion,
+    effective_on_schedule_delete, hint_deletion_blocker, kept_on_its_own, newest_pending_deletion,
     owner_state_from, parse_mass_deletion_ack, pending_candidate_namespaces, pending_members,
     pinned_repo_key, plan_deletion, pruned_by, repo_mass_deletion_condition,
     resolve_repo_for_deletion, resolve_terminating_namespaces, schedule_owner_ref,
@@ -145,6 +145,9 @@ pub(crate) fn schedule_owner_lookup(ctx: &Context) -> impl Fn(&Snapshot) -> Owne
 /// counted toward the breaker — the mirror softens correctly during Orphan
 /// teardowns. The candidate set is bounded by the CRs actually being deleted, so the
 /// namespace reads are near-zero in steady state.
+///
+/// Snapshots a kopia server keeps count here, though they hold up nobody else
+/// ([`counted_for`]): they need the acknowledgement themselves before the next try.
 pub(crate) async fn repo_mass_deletion_conditions(
     ctx: &Context,
     repo_ref: &RepositoryRef,
@@ -160,7 +163,7 @@ pub(crate) async fn repo_mass_deletion_conditions(
     let now = chrono::Utc::now();
     let (ack, _invalid) = parse_mass_deletion_ack(raw_ack, now);
     let threshold = kopiur_api::consts::effective_mass_deletion_threshold(deletion_protection);
-    let state = undecided(store.state());
+    let state = store.state();
     let key = pinned_repo_key(repo_ref);
     // Only CONFIRMED-terminating namespaces feed the count-as-terminating plan
     // evaluation; an unreadable namespace must not flip a retain child into a
@@ -187,11 +190,16 @@ pub(crate) async fn repo_mass_deletion_conditions(
     )
 }
 
-/// `state` without the Snapshots that are only waiting for a kopia server
-/// ([`known_to_be_kept`]). They were let through before, so one mistake in the server's
-/// access rules must not hold every later deletion.
-fn undecided(mut state: Vec<Arc<Snapshot>>) -> Vec<Arc<Snapshot>> {
-    state.retain(|s| !known_to_be_kept(s));
+/// The Snapshots that count when the breaker looks at the deletion of `backup`.
+///
+/// Leaves out the others that are kept on their own ([`kept_on_its_own`]), so they do not
+/// hold up `backup`. They were tried one at a time under this very exception, so as a
+/// crowd they never passed the breaker. When it is the turn of one of them again, all of
+/// them count.
+fn counted_for(backup: &Snapshot, mut state: Vec<Arc<Snapshot>>) -> Vec<Arc<Snapshot>> {
+    if !kept_on_its_own(backup) {
+        state.retain(|s| !kept_on_its_own(s));
+    }
     state
 }
 
@@ -247,7 +255,7 @@ pub(super) async fn resolve_breaker(
     }
     let threshold =
         kopiur_api::consts::effective_mass_deletion_threshold(repo.deletion_protection.as_ref());
-    let state = undecided(store.state());
+    let state = counted_for(backup, store.state());
     let key = pinned_repo_key(repo_ref);
     // Count in the REAL `(ns_terminating, ns_policy)` form so an external
     // destructive delete that only arises under an `onNamespaceDelete: Delete`

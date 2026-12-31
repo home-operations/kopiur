@@ -1,8 +1,6 @@
 //! Reflect a finished bootstrap Job's SUCCESS into the repository status, once
 //! for both kinds; failures route to [`super::failure`].
 
-use std::time::Duration;
-
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
 use kube::ResourceExt;
 use kube::runtime::controller::Action;
@@ -28,6 +26,9 @@ use crate::repository::status;
 /// `Ready` + uniqueId, then materialize discovered Snapshots from the returned
 /// snapshots. On failure: `Failed` + an actionable `Bootstrapped=False`
 /// condition carrying the kopia error class/message.
+///
+/// `None` while the result is not readable yet: nothing was recorded, so the Job must not
+/// go.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn finalize_bootstrap<R: RepoObject>(
     s: BootstrapScope<'_, R>,
@@ -61,7 +62,7 @@ pub(crate) async fn finalize_bootstrap<R: RepoObject>(
     job_cred_version: Option<&str>,
     // What the Job tried to connect to a kopia server with; recorded on failure only.
     attempted: Option<&ServerConnectInputs>,
-) -> Result<Action> {
+) -> Result<Option<Action>> {
     let BootstrapScope {
         ctx,
         repo,
@@ -89,13 +90,14 @@ pub(crate) async fn finalize_bootstrap<R: RepoObject>(
         // than guessing. A truly result-less Job stays terminal for the next pass.
         io::BootstrapOutcome::ResultPending => {
             tracing::warn!(repo = %name, "bootstrap Job complete but result not readable yet; requeueing");
-            return Ok(Action::requeue(Duration::from_secs(5)));
+            return Ok(None);
         }
         io::BootstrapOutcome::Failed(failure) => {
             return finalize_bootstrap_failure(
                 s, job_name, failure, probe_run, seed_armed, attempted,
             )
-            .await;
+            .await
+            .map(Some);
         }
         io::BootstrapOutcome::Succeeded(result) => result,
     };
@@ -288,8 +290,8 @@ pub(crate) async fn finalize_bootstrap<R: RepoObject>(
     if probe_run {
         status::delete_bootstrap_job(ctx, job_ns, job_name).await?;
     }
-    Ok(Action::requeue(status::probe_aware_reconcile_interval(
-        repo,
+    Ok(Some(Action::requeue(
+        status::probe_aware_reconcile_interval(repo),
     )))
 }
 

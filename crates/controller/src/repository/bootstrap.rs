@@ -20,6 +20,7 @@ use crate::health;
 pub(crate) mod attempt;
 pub(crate) mod failure;
 pub(crate) mod finalize;
+pub(crate) mod finished_job;
 pub(crate) mod launch;
 pub(crate) mod launch_creds;
 pub(crate) mod launch_job;

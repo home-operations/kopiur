@@ -52,6 +52,19 @@ impl FreshConnect {
         }
     }
 
+    /// Whether the connect runs beside the backups like a health probe, instead of
+    /// pausing them until it is through.
+    ///
+    /// Yes for a password: most changes of a Secret are no change of the password, and a
+    /// refusal shows after one probe anyway. No for a URL: until the first connect,
+    /// nobody has seen the server that the backups would go to.
+    pub(crate) fn runs_beside_backups(self) -> bool {
+        match self {
+            Self::NotNeeded | Self::PasswordChanged => true,
+            Self::UrlAcknowledged => false,
+        }
+    }
+
     pub(crate) fn needed(self) -> bool {
         match self {
             Self::NotNeeded => false,

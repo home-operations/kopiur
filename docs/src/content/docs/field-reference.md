@@ -1098,6 +1098,7 @@ Externally tagged — set **exactly one** of: `generate` · `insecure` · `secre
 | --- | --- | --- | --- |
 | `consecutiveProbeFailures` | integer | — | Consecutive failing probes accrued; reset to zero on any success. The loud condition is raised only once this reaches the failure threshold. |
 | `firstFailureAt` | string | — | RFC 3339 timestamp of the first failure in the current failing streak. |
+| `lastEarlyConnectAt` | string | — | Behind a kopia server: RFC 3339 timestamp of the last connect that was started early because one of its inputs had changed. The next early one waits two minutes from here, so a Secret that something rewrites all the time does not cause a login each time. |
 | `lastFailedConnect` | [object](#repository-statushealthlastfailedconnect) | — | Behind a kopia server: what the last failed connect used. When one of these changes, the next connect does not wait for the retry backoff. |
 | `lastHealthyAt` | string | — | RFC 3339 timestamp of the last *successful* probe (backend reachable, repo present). |
 | `lastProbeAt` | string | — | RFC 3339 timestamp of the last completed probe (success or failure); drives the `health_probe_due` timer so the probe re-fires on cadence. |
@@ -2282,6 +2283,7 @@ Externally tagged — set **exactly one** of: `generate` · `insecure` · `secre
 | --- | --- | --- | --- |
 | `consecutiveProbeFailures` | integer | — | Consecutive failing probes accrued; reset to zero on any success. The loud condition is raised only once this reaches the failure threshold. |
 | `firstFailureAt` | string | — | RFC 3339 timestamp of the first failure in the current failing streak. |
+| `lastEarlyConnectAt` | string | — | Behind a kopia server: RFC 3339 timestamp of the last connect that was started early because one of its inputs had changed. The next early one waits two minutes from here, so a Secret that something rewrites all the time does not cause a login each time. |
 | `lastFailedConnect` | [object](#clusterrepository-statushealthlastfailedconnect) | — | Behind a kopia server: what the last failed connect used. When one of these changes, the next connect does not wait for the retry backoff. |
 | `lastHealthyAt` | string | — | RFC 3339 timestamp of the last *successful* probe (backend reachable, repo present). |
 | `lastProbeAt` | string | — | RFC 3339 timestamp of the last completed probe (success or failure); drives the `health_probe_due` timer so the probe re-fires on cadence. |

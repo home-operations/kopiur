@@ -5,14 +5,14 @@ use serde_json::{Value, json};
 use super::deletion_world::{Pass, World, deleted, job, repository};
 use crate::consts::{REPOSITORY_UID_LABEL, SKIP_SNAPSHOT_CLEANUP_ANNOTATION};
 
-const CONDITION: &str = "KopiaSnapshotDeleted";
+pub(super) const CONDITION: &str = "KopiaSnapshotDeleted";
 
-fn minutes_ago(minutes: i64) -> String {
+pub(super) fn minutes_ago(minutes: i64) -> String {
     let time = chrono::Utc::now() - chrono::Duration::minutes(minutes);
     time.format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
-fn server_spec(extra: Value) -> Value {
+pub(super) fn server_spec(extra: Value) -> Value {
     let mut spec = json!({ "backend": { "kopiaServer": {
         "url": "https://kopia:51515",
         "login": { "username": "kopiur", "hostname": "cluster-a",
@@ -24,13 +24,13 @@ fn server_spec(extra: Value) -> Value {
 }
 
 /// A deleted Snapshot that is known to have been taken in the repository.
-fn ours(name: &str) -> Value {
+pub(super) fn ours(name: &str) -> Value {
     let mut snapshot = deleted(name, &format!("/pvc/{name}"));
     snapshot["metadata"]["labels"][REPOSITORY_UID_LABEL] = json!("uid-nas");
     snapshot
 }
 
-fn world(snapshots: Vec<Value>) -> World {
+pub(super) fn world(snapshots: Vec<Value>) -> World {
     World {
         repository: repository(server_spec(json!({})), "kopia-server:https://kopia:51515"),
         snapshots,
@@ -39,7 +39,12 @@ fn world(snapshots: Vec<Value>) -> World {
 }
 
 /// `world` with a Job for all its snapshots that finished `minutes` ago, and its report.
-fn finished(mut world: World, state: &str, minutes: i64, outcomes: &[(&str, Value)]) -> World {
+pub(super) fn finished(
+    mut world: World,
+    state: &str,
+    minutes: i64,
+    outcomes: &[(&str, Value)],
+) -> World {
     let names: Vec<&str> = outcomes.iter().map(|(name, _)| *name).collect();
     world.jobs = vec![job("j", &names, state, &minutes_ago(minutes))];
     let members: Vec<Value> = outcomes
@@ -315,7 +320,7 @@ async fn the_skip_annotation_gives_a_snapshot_up() {
 }
 
 /// The repository `nas`, which the server does not let in for the reason `class`.
-fn locked_out(phase: &str, class: &str) -> Value {
+pub(super) fn locked_out(phase: &str, class: &str) -> Value {
     let mut nas = repository(server_spec(json!({})), "kopia-server:https://kopia:51515");
     nas["status"]["phase"] = json!(phase);
     nas["status"]["conditions"] = json!([{ "type": "Ready", "status": "False", "reason": class,
@@ -349,6 +354,7 @@ async fn a_refused_login_starts_no_deletes_and_is_named() {
                 );
                 for part in [
                     cause,
+                    "spec.suspend",
                     "Repository billing/nas",
                     "Fix: ",
                     "k-a",
@@ -385,32 +391,6 @@ async fn a_run_without_a_report_makes_the_repository_check() {
     let key = crate::consts::REVERIFY_REQUESTED_ANNOTATION;
     let asked = asked.unwrap_or_else(|| panic!("{:?}", pass.lines()));
     assert!(asked["metadata"]["annotations"][key].is_string(), "{asked}");
-}
-
-/// One mistake in the server's access rules keeps a dozen snapshots. They were let
-/// through once and only wait for the server, so they do not hold up the next one.
-#[tokio::test]
-async fn kept_snapshots_do_not_trip_the_mass_deletion_breaker() {
-    let crowd = |conditions: Value| {
-        let mut all: Vec<Value> = (0..12)
-            .map(|i| {
-                let mut kept = ours(&format!("kept-{i}"));
-                kept["status"]["conditions"] = conditions.clone();
-                kept
-            })
-            .collect();
-        all.push(ours("a"));
-        world(all)
-    };
-    let kept = json!([{ "type": CONDITION, "status": "False",
-        "reason": "KopiaServerRefusedDelete", "message": "",
-        "lastTransitionTime": minutes_ago(5) }]);
-    let pass = crowd(kept).reconcile("a").await;
-    let spec = pass.work_spec().expect("a wave for a").to_string();
-    assert!(spec.contains("k-a") && !spec.contains("k-kept"), "{spec}");
-    // The breaker itself still works.
-    let pass = crowd(json!([])).reconcile("a").await;
-    assert!(pass.work_spec().is_none(), "{:?}", pass.lines());
 }
 
 /// A repository nobody can use as it is stored releases nothing: not one Snapshot, and

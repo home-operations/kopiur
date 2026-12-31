@@ -335,6 +335,7 @@ fn probe_failure_health_patch_clears_the_attempt_stamp() {
         first_failure_at: Some(t(80).to_rfc3339()),
         probe_attempt_at: Some(t(90).to_rfc3339()),
         last_failed_connect: None,
+        last_early_connect_at: None,
     };
     let raw = serde_json::to_value(&health).unwrap();
     assert_eq!(

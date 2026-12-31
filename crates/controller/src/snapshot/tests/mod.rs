@@ -67,6 +67,7 @@ mod recorded_meta_tests;
 mod recorded_names;
 mod repository_shaped_failure_gate;
 mod run_decisions;
+mod server_breaker;
 mod server_deletes;
 mod server_runs;
 mod snapdel_cache_and_throttle;

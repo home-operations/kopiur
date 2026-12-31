@@ -62,6 +62,22 @@ pub enum KeepReason {
     NoConnection(ServerRefusal),
 }
 
+impl KeepReason {
+    /// Whether a snapshot kept for this reason is left out when the mass-deletion breaker
+    /// looks at somebody ELSE's delete.
+    ///
+    /// Yes where it was a matter of that one snapshot: the server was asked about it, or
+    /// it is not this repository's to delete. One mistake in the access rules must not
+    /// hold up deletes that have nothing to do with it. No where nothing at all can be
+    /// deleted: those deletes only pile up, and all go at once when it is over.
+    pub fn concerns_only_itself(self) -> bool {
+        match self {
+            KeepReason::Refused | KeepReason::NotVisible | KeepReason::OtherRepository => true,
+            KeepReason::ReadOnly | KeepReason::NoConnection(_) => false,
+        }
+    }
+}
+
 /// What a finished batch Job says about one member.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MemberVerdict {

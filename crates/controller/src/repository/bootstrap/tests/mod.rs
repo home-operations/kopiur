@@ -8,6 +8,7 @@ mod reverify_retry;
 mod server;
 mod server_lifecycle;
 mod server_retry;
+mod server_rewritten_secret;
 mod status_writers;
 mod storage_stats;
 mod work_spec;

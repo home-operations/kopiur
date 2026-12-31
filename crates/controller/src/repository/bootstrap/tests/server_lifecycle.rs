@@ -53,7 +53,11 @@ pub(super) async fn pass<R: RepoObject>(repo: &R, cluster: Cluster) -> Vec<(Stri
             }
             ("GET", Some((_, result))) if path.ends_with(&format!("/configmaps/{job}")) => {
                 let key = kopiur_mover::bootstrap::RESULT_CONFIGMAP_KEY;
-                ok(json!({ "metadata": { "name": name }, "data": { key: result.to_string() } }))
+                let data = match result {
+                    Value::Null => json!({}),
+                    result => json!({ key: result.to_string() }),
+                };
+                ok(json!({ "metadata": { "name": name }, "data": data }))
             }
             ("GET", _) if path.ends_with("/secrets/login") => {
                 let vault = cluster
@@ -140,7 +144,7 @@ pub(super) fn status(writes: &[(String, Value)]) -> Value {
     merged
 }
 
-fn condition(status: &Value, type_: &str) -> (String, String, String) {
+pub(super) fn condition(status: &Value, type_: &str) -> (String, String, String) {
     let all = status["conditions"].as_array().expect("conditions");
     let c = all.iter().find(|c| c["type"] == type_).expect(type_);
     let field = |f: &str| c[f].as_str().unwrap_or_default().to_string();
@@ -350,8 +354,8 @@ async fn a_corrected_password_is_tried_at_once() {
     .await;
     both(ready(json!({})), no_job("2"), |kind, writes| {
         assert!(launched(&writes).is_some(), "{kind}: {writes:?}");
-        // Strict, so a wrong one is reported as what it is.
-        assert_eq!(status(&writes)["phase"], "Initializing", "{kind}");
+        // Backups go on meanwhile: most changes of a Secret do not change the password.
+        assert_eq!(status(&writes).get("phase"), None, "{kind}");
     })
     .await;
 }

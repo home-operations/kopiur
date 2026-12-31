@@ -8,10 +8,14 @@
 //! not change in any way that matters.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
-use kopiur_api::repository::{RepositoryRoute, ServerConnectInputs};
+use chrono::{DateTime, Utc};
+use kopiur_api::common::parse_rfc3339_utc;
+use kopiur_api::repository::{RepositoryHealthStatus, RepositoryRoute, ServerConnectInputs};
 
 use super::BootstrapScope;
+use super::server::FreshConnect;
 use crate::consts::BOOTSTRAP_CA_BUNDLE_HASH_ANNOTATION;
 use crate::error::Result;
 use crate::io;
@@ -106,6 +110,50 @@ pub(crate) fn inputs_changed(
             live.credential_version.as_deref(),
         )
         || differ(ca_bundle_hash.as_deref(), live.ca_bundle_hash.as_deref())
+}
+
+/// The least time between two connects that did not wait for their turn. A Secret is
+/// compared by its `resourceVersion`, which also moves when something rewrites it with
+/// the same content, and there is no telling the two apart without keeping a hash of the
+/// password. So the first change is followed at once, and a stream of them at this pace.
+pub(crate) const EARLY_CONNECT_INTERVAL: Duration = Duration::from_secs(120);
+
+/// How much longer until a connect may start early again, or `None` when it may now.
+/// `last` is `status.health.lastEarlyConnectAt`; one nobody can read holds nothing up.
+fn early_connect_wait(last: Option<&str>, now: DateTime<Utc>) -> Option<Duration> {
+    let last = parse_rfc3339_utc(last?)?;
+    let age = now.signed_duration_since(last).to_std().unwrap_or_default();
+    EARLY_CONNECT_INTERVAL
+        .checked_sub(age)
+        .filter(|left| !left.is_zero())
+}
+
+/// Whether a connect should not wait for its turn, and whether it may start yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct EarlyConnect {
+    /// A connect now would use something that was not tried yet. Never for direct storage.
+    pub(crate) wanted: bool,
+    /// How much longer the last early one holds the next ([`EARLY_CONNECT_INTERVAL`]).
+    pub(crate) wait: Option<Duration>,
+}
+
+impl EarlyConnect {
+    pub(crate) fn decide(
+        health: Option<&RepositoryHealthStatus>,
+        fresh: FreshConnect,
+        live: Option<&ServerConnectInputs>,
+        now: DateTime<Utc>,
+    ) -> Self {
+        let last_failed = health.and_then(|h| h.last_failed_connect.as_ref());
+        Self {
+            wanted: match last_failed {
+                // What it used was not enough; anything else is worth a try.
+                Some(_) => inputs_changed(last_failed, live),
+                None => fresh.needed(),
+            },
+            wait: early_connect_wait(health.and_then(|h| h.last_early_connect_at.as_deref()), now),
+        }
+    }
 }
 
 /// Something nobody recorded, or that is not there, is no difference: the launch itself
