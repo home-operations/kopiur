@@ -195,7 +195,7 @@ fn suspended_now(repository: Option<&RepositoryNow>) -> bool {
 /// Why an object's status says its repository is holding it back. The record
 /// can outlive the hold; see [`suspended_now`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum RepositoryHold {
+enum RepositoryHold {
     /// `spec.suspend: true`: a deliberate pause.
     Suspended,
     /// The repository is not `Ready`, or a mover could not reach it.
@@ -214,7 +214,7 @@ impl RepositoryHold {
     }
 
     /// The hold on a `Snapshot`, from its `Ready` reason.
-    pub(super) fn of_snapshot(s: &Snapshot) -> Option<Self> {
+    fn of_snapshot(s: &Snapshot) -> Option<Self> {
         let conditions = conditions_of(s.status.as_ref().map(|st| &st.conditions));
         ready_reason(conditions).and_then(Self::from_reason)
     }
@@ -225,7 +225,7 @@ impl RepositoryHold {
     /// records the hold per claim. Those are read only while the restore is
     /// `Pending`: in any other phase a sibling's mover is running, and that one
     /// can be stuck.
-    pub(super) fn of_restore(status: &RestoreStatus) -> Option<Self> {
+    fn of_restore(status: &RestoreStatus) -> Option<Self> {
         ready_reason(&status.conditions)
             .and_then(Self::from_reason)
             .or_else(|| {

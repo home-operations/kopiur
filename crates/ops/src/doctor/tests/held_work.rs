@@ -4,6 +4,7 @@
 use super::*;
 
 const OLD: i64 = 90 * 24 * 60;
+const HOUR: std::time::Duration = std::time::Duration::from_secs(3600);
 
 fn hour() -> chrono::Duration {
     chrono::Duration::hours(1)
@@ -185,7 +186,7 @@ async fn each_holding_repository_is_read_once_and_a_refused_read_exempts_nothing
             crate::testutil::forbidden_status("clusterrepositories is forbidden")
         }
     });
-    w.repositories = read_holding_repositories(&ctx(client), &w, &[]).await;
+    read_holders(&ctx(client), &mut w, &[], HOUR, now()).await;
 
     let base = "GET /apis/kopiur.home-operations.com/v1alpha1";
     assert_eq!(
@@ -195,7 +196,7 @@ async fn each_holding_repository_is_read_once_and_a_refused_read_exempts_nothing
             format!("{base}/namespaces/media/repositories/nas"),
         ]
     );
-    let (_, objects) = stuck(&w, std::time::Duration::from_secs(3600), now());
+    let (_, objects) = stuck(&w, HOUR, now());
     assert_eq!(
         objects.len(),
         2,
@@ -204,9 +205,9 @@ async fn each_holding_repository_is_read_once_and_a_refused_read_exempts_nothing
 }
 
 /// A repository this run already listed is not read again, and work nothing
-/// holds costs no request at all.
+/// holds, or that would not be reported anyway, costs no request at all.
 #[tokio::test]
-async fn a_listed_repository_is_reused_and_unheld_work_reads_nothing() {
+async fn a_listed_repository_is_reused_and_decided_work_reads_nothing() {
     let log = crate::testutil::RequestLog::default();
     let refused = |_: &http::Method, _: &str| crate::testutil::forbidden_status("refused");
     let ctx = ctx(crate::testutil::mock_client(log.clone(), refused));
@@ -214,16 +215,23 @@ async fn a_listed_repository_is_reused_and_unheld_work_reads_nothing() {
     let mut held = work(vec![held_snapshot("on-nas")], vec![]);
     held.policies = vec![policy("on-nas", serde_json::json!({ "name": "nas" }))];
     let listed = [repo_connected(ready_status(), 3, true)];
-    held.repositories = read_holding_repositories(&ctx, &held, &listed).await;
-    let outcome = check_stuck(&held, std::time::Duration::from_secs(3600), now());
+    read_holders(&ctx, &mut held, &listed, HOUR, now()).await;
+    let outcome = check_stuck(&held, HOUR, now());
     assert!(matches!(outcome, Outcome::Pass), "{outcome:?}");
 
-    let unheld = work(vec![snap_at("Pending", OLD, vec![])], vec![]);
-    assert!(
-        read_holding_repositories(&ctx, &unheld, &[])
-            .await
-            .is_empty()
+    // Not held, held but not overdue, and launched since: the repository could
+    // not change any of these verdicts.
+    let reason = || vec![ready_false("RepositorySuspended")];
+    let mut undecided = work(
+        vec![
+            snap_at("Pending", OLD, vec![]),
+            snap_at("Pending", 5, reason()),
+            snap_at("Running", OLD, reason()),
+        ],
+        vec![],
     );
+    read_holders(&ctx, &mut undecided, &[], HOUR, now()).await;
+    assert!(undecided.repositories.is_empty());
     assert!(log.lock().unwrap().is_empty());
 }
 

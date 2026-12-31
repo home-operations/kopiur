@@ -347,6 +347,11 @@ pub fn check_stuck(work: &Work, threshold: std::time::Duration, now: DateTime<Ut
     stuck(work, threshold, now).0
 }
 
+/// The `--stuck-threshold` as the classifiers take it.
+pub(super) fn age_threshold(threshold: std::time::Duration) -> chrono::Duration {
+    chrono::Duration::from_std(threshold).unwrap_or(chrono::Duration::hours(1))
+}
+
 /// [`check_stuck`], with one [`ObjectFinding`] per blocked or stuck object.
 /// Pure.
 pub fn stuck(
@@ -355,7 +360,7 @@ pub fn stuck(
     now: DateTime<Utc>,
 ) -> (Outcome, Vec<ObjectFinding>) {
     let threshold_label = format!("{}s", threshold.as_secs());
-    let threshold = chrono::Duration::from_std(threshold).unwrap_or(chrono::Duration::hours(1));
+    let threshold = age_threshold(threshold);
     let mut entries = Vec::new();
     for s in &work.snapshots {
         let repository = work.repository_now(snapshot_repository_key(work, s));

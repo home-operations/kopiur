@@ -271,7 +271,7 @@ async fn run_work_checks(
     }
     let mut work = list_work(ctx, &work_kinds_for(params)).await;
     if params.wants(DoctorCheck::NoStuckWork) {
-        work.repositories = read_holding_repositories(ctx, &work, listed_repos).await;
+        read_holders(ctx, &mut work, listed_repos, params.stuck_threshold, now).await;
     }
     out.extend(work_checks(&work, params, now));
 }

@@ -6,24 +6,25 @@
 //! it on work that never launched. So doctor checks the record against the
 //! repository itself.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
-use kopiur_api::common::{
-    ObjectRef, PolicyRef, RepositoryKind, RepositoryRef, normalized_repository_ref, repo_key,
-};
+use kopiur_api::common::{RepositoryKind, RepositoryRef, normalized_repository_ref, repo_key};
 use kopiur_api::consts::READY_CONDITION;
 use kopiur_api::snapshot::{effective_repository_ref, repository_ref_for};
 use kopiur_api::{
-    ClusterRepository, Repository, Restore, RestorePhase, RestoreSource, Snapshot, SnapshotPhase,
-    SnapshotPolicy, single_repository_ref,
+    ClusterRepository, Repository, Restore, RestoreSource, Snapshot, SnapshotPolicy,
+    single_repository_ref,
 };
 use kube::ResourceExt;
 use kube::api::Api;
 
-use super::{RepoSummary, RepositoryHold, Work, summarize_repository};
+use super::{
+    RepoSummary, StuckKind, Work, age_threshold, restore_stuck, snapshot_stuck,
+    summarize_repository,
+};
 use crate::conditions::transition_time;
-use crate::ctx::OpsCtx;
+use crate::ctx::{OpsCtx, Scope};
 
 /// What a repository says about the work it holds, at the time of this run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,30 +48,157 @@ impl RepositoryNow {
     }
 }
 
-/// Every repository that some in-flight work in `work` says holds it, by
-/// [`repo_key`].
+/// The most policies and Snapshots [`read_holders`] reads from outside the
+/// run's scope. Work past it is reported as if the read had been refused.
+const MAX_OUTSIDE_READS: usize = 50;
+
+/// What held work in scope refers to in a namespace this run did not list.
 ///
-/// One already in `listed` is reused, and each other one is read once, by
-/// name: a run may not have listed repositories at all, or only those of one
-/// namespace. Work that nothing holds costs no request. A repository that
-/// cannot be read is left out, and so excuses nothing.
-pub async fn read_holding_repositories(
+/// Kept apart from the listed work: these objects only say which repository
+/// holds something, and no check may report on them.
+#[derive(Default)]
+pub struct OutsideSources {
+    /// `SnapshotPolicy`s a `Snapshot` or `Restore` in scope names.
+    pub policies: Vec<SnapshotPolicy>,
+    /// `Snapshot`s a `Restore` in scope reads.
+    pub snapshots: Vec<Snapshot>,
+}
+
+/// Fill in what [`stuck`](super::stuck) needs to check a recorded hold against
+/// the repository itself: [`Work::outside`] and [`Work::repositories`].
+///
+/// Only work whose verdict depends on its repository costs a request: held,
+/// and overdue unless the repository excuses it. Each reference is read once,
+/// by name. A repository in `listed` is reused; the others are read, because a
+/// run may not have listed repositories at all, or only those of one namespace.
+/// Whatever cannot be read is left out, and so excuses nothing.
+pub async fn read_holders(
     ctx: &OpsCtx,
-    work: &Work,
+    work: &mut Work,
     listed: &[RepoSummary],
-) -> BTreeMap<String, RepositoryNow> {
-    let mut now: BTreeMap<String, RepositoryNow> = BTreeMap::new();
-    for (key, rref) in holding_repositories(work) {
-        let known = listed.iter().find(|r| r.label() == key);
-        let state = match known {
+    threshold: std::time::Duration,
+    now: DateTime<Utc>,
+) {
+    let threshold = age_threshold(threshold);
+    for source in outside_sources(work, &ctx.scope, threshold, now) {
+        match source {
+            SourceRef::Policy { namespace, name } => {
+                let api: Api<SnapshotPolicy> = Api::namespaced(ctx.client.clone(), &namespace);
+                work.outside.policies.extend(api.get(&name).await.ok());
+            }
+            SourceRef::Snapshot { namespace, name } => {
+                let api: Api<Snapshot> = Api::namespaced(ctx.client.clone(), &namespace);
+                work.outside.snapshots.extend(api.get(&name).await.ok());
+            }
+        }
+    }
+    for (key, rref) in holding_repositories(work, threshold, now) {
+        let state = match listed.iter().find(|r| r.label() == key) {
             Some(repo) => Some(RepositoryNow::of(repo)),
             None => read_repository(ctx, &rref).await,
         };
         if let Some(state) = state {
-            now.insert(key, state);
+            work.repositories.insert(key, state);
         }
     }
-    now
+}
+
+/// The object a `Snapshot` or `Restore` takes its repository from.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum SourceRef {
+    Policy { namespace: String, name: String },
+    Snapshot { namespace: String, name: String },
+}
+
+impl SourceRef {
+    fn namespace(&self) -> &str {
+        match self {
+            Self::Policy { namespace, .. } | Self::Snapshot { namespace, .. } => namespace,
+        }
+    }
+
+    /// The policy `s` runs; `None` when it names its repository itself.
+    fn of_snapshot(s: &Snapshot) -> Option<Self> {
+        let policy = s.spec.policy_ref.as_ref()?;
+        Some(Self::Policy {
+            namespace: policy.namespace.clone().or_else(|| s.namespace())?,
+            name: policy.name.clone(),
+        })
+    }
+
+    /// The source of `r`; `None` when `r` has to name its repository itself.
+    fn of_restore(r: &Restore) -> Option<Self> {
+        match &r.spec.source {
+            RestoreSource::SnapshotRef(snapshot) => Some(Self::Snapshot {
+                namespace: snapshot.namespace.clone().or_else(|| r.namespace())?,
+                name: snapshot.name.clone(),
+            }),
+            RestoreSource::FromPolicy(from) => Some(Self::Policy {
+                namespace: from.namespace.clone().or_else(|| r.namespace())?,
+                name: from.name.clone(),
+            }),
+            RestoreSource::Identity(_) => None,
+        }
+    }
+}
+
+/// **Pure.** The sources outside `scope` that work in it depends on for its
+/// verdict, each once, at most [`MAX_OUTSIDE_READS`].
+fn outside_sources(
+    work: &Work,
+    scope: &Scope,
+    threshold: chrono::Duration,
+    now: DateTime<Utc>,
+) -> BTreeSet<SourceRef> {
+    let Scope::Namespace(in_scope) = scope else {
+        return BTreeSet::new();
+    };
+    let snapshots = undecided_snapshots(work, threshold, now).filter_map(SourceRef::of_snapshot);
+    let restores = undecided_restores(work, threshold, now)
+        .filter(|r| r.spec.repository.is_none())
+        .filter_map(SourceRef::of_restore);
+    let distinct: BTreeSet<SourceRef> = snapshots
+        .chain(restores)
+        .filter(|source| source.namespace() != in_scope)
+        .collect();
+    distinct.into_iter().take(MAX_OUTSIDE_READS).collect()
+}
+
+/// **Pure.** The `Snapshot`s that are overdue unless their repository excuses
+/// them.
+fn undecided_snapshots(
+    work: &Work,
+    threshold: chrono::Duration,
+    now: DateTime<Utc>,
+) -> impl Iterator<Item = &Snapshot> {
+    work.snapshots
+        .iter()
+        .filter(move |s| repository_decides(now, |repo| snapshot_stuck(s, repo, now, threshold)))
+}
+
+/// [`undecided_snapshots`] for `Restore`s.
+fn undecided_restores(
+    work: &Work,
+    threshold: chrono::Duration,
+    now: DateTime<Utc>,
+) -> impl Iterator<Item = &Restore> {
+    work.restores
+        .iter()
+        .filter(move |r| repository_decides(now, |repo| restore_stuck(r, repo, now, threshold)))
+}
+
+/// Whether knowing the repository can change an overdue verdict: `classify`
+/// says overdue without it, and not with the most excusing answer there is.
+fn repository_decides(
+    now: DateTime<Utc>,
+    classify: impl Fn(Option<&RepositoryNow>) -> Option<StuckKind>,
+) -> bool {
+    let most_excusing = RepositoryNow {
+        suspended: true,
+        not_ready_since: Some(now),
+    };
+    classify(None) == Some(StuckKind::Overdue)
+        && classify(Some(&most_excusing)) != Some(StuckKind::Overdue)
 }
 
 /// Read one repository. `rref` is normalized, so it names its own namespace.
@@ -89,23 +217,15 @@ async fn read_repository(ctx: &OpsCtx, rref: &RepositoryRef) -> Option<Repositor
     Some(RepositoryNow::of(&summary))
 }
 
-/// **Pure.** The repositories in-flight work says holds it, by [`repo_key`].
-fn holding_repositories(work: &Work) -> BTreeMap<String, RepositoryRef> {
-    let snapshots = work.snapshots.iter().filter(|s| {
-        let status = s.status.as_ref();
-        let phase = status.and_then(|st| st.phase.as_ref());
-        !phase.is_some_and(SnapshotPhase::is_terminal)
-            && RepositoryHold::of_snapshot(s) == Some(RepositoryHold::Suspended)
-    });
-    let restores = work.restores.iter().filter(|r| {
-        r.status.as_ref().is_some_and(|st| {
-            !st.phase.as_ref().is_some_and(RestorePhase::is_terminal)
-                && RepositoryHold::of_restore(st).is_some()
-        })
-    });
-    snapshots
+/// **Pure.** The repositories that decide some work's verdict, by [`repo_key`].
+fn holding_repositories(
+    work: &Work,
+    threshold: chrono::Duration,
+    now: DateTime<Utc>,
+) -> BTreeMap<String, RepositoryRef> {
+    undecided_snapshots(work, threshold, now)
         .filter_map(|s| snapshot_repository(work, s))
-        .chain(restores.filter_map(|r| restore_repository(work, r)))
+        .chain(undecided_restores(work, threshold, now).filter_map(|r| restore_repository(work, r)))
         .map(|rref| (key(&rref), rref))
         .collect()
 }
@@ -128,58 +248,55 @@ pub(super) fn restore_repository_key(work: &Work, r: &Restore) -> Option<String>
 }
 
 /// The rule the `Snapshot` reconciler launches by
-/// ([`effective_repository_ref`]), over the listed policies.
+/// ([`effective_repository_ref`]), over the policies this run read.
 fn snapshot_repository(work: &Work, s: &Snapshot) -> Option<RepositoryRef> {
-    let namespace = s.namespace()?;
-    let Some(PolicyRef {
-        name,
-        namespace: policy_ns,
-    }) = s.spec.policy_ref.as_ref()
-    else {
-        return Some(normalized_repository_ref(
-            &repository_ref_for(s)?,
-            &namespace,
-        ));
-    };
-    let policy_ns = policy_ns.as_deref().unwrap_or(&namespace);
-    let policy = listed_policy(work, policy_ns, name)?;
-    let rref = effective_repository_ref(s, &policy.spec, policy_ns).ok()?;
-    Some(normalized_repository_ref(&rref, policy_ns))
+    match SourceRef::of_snapshot(s) {
+        Some(SourceRef::Policy { namespace, name }) => {
+            let policy = find(&work.policies, &work.outside.policies, &namespace, &name)?;
+            let rref = effective_repository_ref(s, &policy.spec, &namespace).ok()?;
+            Some(normalized_repository_ref(&rref, &namespace))
+        }
+        // It names its repository itself.
+        Some(SourceRef::Snapshot { .. }) | None => own_repository(s),
+    }
 }
 
 /// The rule the `Restore` reconciler's repository gate uses: an explicit
 /// `spec.repository`, else the source's.
 fn restore_repository(work: &Work, r: &Restore) -> Option<RepositoryRef> {
-    let namespace = r.namespace()?;
     if let Some(rref) = &r.spec.repository {
-        return Some(normalized_repository_ref(rref, &namespace));
+        return Some(normalized_repository_ref(rref, &r.namespace()?));
     }
-    match &r.spec.source {
-        RestoreSource::SnapshotRef(ObjectRef {
-            name,
-            namespace: snap_ns,
-        }) => {
-            let snap_ns = snap_ns.as_deref().unwrap_or(&namespace);
-            let snapshot = work.snapshots.iter().find(|s| {
-                s.metadata.name.as_ref() == Some(name) && s.namespace().as_deref() == Some(snap_ns)
-            })?;
-            Some(normalized_repository_ref(
-                &repository_ref_for(snapshot)?,
-                snap_ns,
-            ))
-        }
-        RestoreSource::FromPolicy(from) => {
-            let policy_ns = from.namespace.as_deref().unwrap_or(&namespace);
-            let policy = listed_policy(work, policy_ns, &from.name)?;
+    match SourceRef::of_restore(r)? {
+        SourceRef::Snapshot { namespace, name } => own_repository(find(
+            &work.snapshots,
+            &work.outside.snapshots,
+            &namespace,
+            &name,
+        )?),
+        SourceRef::Policy { namespace, name } => {
+            let policy = find(&work.policies, &work.outside.policies, &namespace, &name)?;
             let rref = single_repository_ref(&policy.spec).ok()?;
-            Some(normalized_repository_ref(rref, policy_ns))
+            Some(normalized_repository_ref(rref, &namespace))
         }
-        RestoreSource::Identity(_) => None,
     }
 }
 
-fn listed_policy<'a>(work: &'a Work, namespace: &str, name: &str) -> Option<&'a SnapshotPolicy> {
-    work.policies.iter().find(|p| {
-        p.metadata.name.as_deref() == Some(name) && p.namespace().as_deref() == Some(namespace)
+/// The repository a `Snapshot` names on its own, without its policy.
+fn own_repository(s: &Snapshot) -> Option<RepositoryRef> {
+    Some(normalized_repository_ref(
+        &repository_ref_for(s)?,
+        &s.namespace()?,
+    ))
+}
+
+fn find<'a, K: ResourceExt>(
+    listed: &'a [K],
+    outside: &'a [K],
+    namespace: &str,
+    name: &str,
+) -> Option<&'a K> {
+    listed.iter().chain(outside).find(|o| {
+        o.meta().name.as_deref() == Some(name) && o.meta().namespace.as_deref() == Some(namespace)
     })
 }

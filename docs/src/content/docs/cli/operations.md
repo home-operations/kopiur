@@ -142,7 +142,7 @@ Some work is waiting on purpose, or has only just started waiting, so its age al
 - **A Snapshot or Restore held by a suspended repository** (reason `RepositorySuspended`) is not reported for its age while it has not started and the repository is still suspended. It continues when you unsuspend the repository. From then on it is measured from its creation again, so an old one can be reported for a short time until it finishes.
 - **A Restore waiting for a repository that is not `Ready`** is measured from the start of the current wait: when the repository last stopped being `Ready`, or when a PVC claimed the Restore if that came later. If the repository keeps recovering and failing again, each new failure restarts the clock; doctor reports the repository itself while it is down.
 
-Doctor reads the repository to confirm the last two. If you may not read it, or doctor cannot work out which one it is, the work is measured by what its own status says and may be reported early. With `-n`, that includes work whose `SnapshotPolicy` is in another namespace.
+Doctor reads the repository to confirm the last two. If you may not read it, or doctor cannot work out which one it is, the work is measured by what its own status says and may be reported early. With `-n`, the `SnapshotPolicy` or `Snapshot` that names the repository can be in another namespace. Doctor then reads that one object, up to 50 of them in a run, so you need `get` on it there too.
 
 A block that needs you, such as `MoverPermitted=False`, is still reported on all of these.
 

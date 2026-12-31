@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use kopiur_api::{Maintenance, Restore, Snapshot, SnapshotPolicy, SnapshotSchedule};
 use kube::api::{Api, ListParams};
 
-use super::{DoctorCheck, DoctorParams, Outcome, RepositoryNow, degraded_for};
+use super::{DoctorCheck, DoctorParams, Outcome, OutsideSources, RepositoryNow, degraded_for};
 use crate::ctx::OpsCtx;
 
 /// One kind [`list_work`] can list. Closed, so a check's [`WorkKind::read_by`]
@@ -113,8 +113,11 @@ pub struct Work {
     /// alongside the verdict of each check that reads it
     /// ([`Work::degraded_for`]) — and only those checks.
     pub degraded: Vec<(WorkKind, Outcome)>,
+    /// Objects outside the scope that some held work here takes its repository
+    /// from ([`read_holders`](super::read_holders)).
+    pub outside: OutsideSources,
     /// The repositories that hold some of this work, as they are now, by
-    /// `repo_key` ([`read_holding_repositories`](super::read_holding_repositories)).
+    /// `repo_key` ([`read_holders`](super::read_holders)).
     /// One that is missing could not be read, and excuses nothing.
     pub repositories: BTreeMap<String, RepositoryNow>,
 }
@@ -174,6 +177,7 @@ pub async fn list_work(ctx: &OpsCtx, kinds: &[WorkKind]) -> Work {
         policies: listed(ctx, WorkKind::Policies, kinds, &mut degraded).await,
         maintenances: listed(ctx, WorkKind::Maintenances, kinds, &mut degraded).await,
         degraded,
+        outside: OutsideSources::default(),
         repositories: BTreeMap::new(),
     }
 }

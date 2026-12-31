@@ -343,6 +343,7 @@ mod findings;
 mod held_work;
 mod list_degradation;
 mod mock_apiserver;
+mod outside_sources;
 mod permissions;
 mod policies_and_repositories;
 mod recent_failures;
