@@ -27,11 +27,13 @@ pub const KIND_CONTROL_PLANE_CONTAINER: &str = "kopiur-e2e-control-plane";
 pub const PROJECTION_NS: &str = "kopiur-e2e-proj";
 
 mod backends;
+mod kopia_server;
 mod minio;
 mod secrets;
 mod volumes;
 
 pub use backends::*;
+pub use kopia_server::*;
 pub use minio::*;
 pub use secrets::*;
 pub use volumes::*;

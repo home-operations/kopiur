@@ -10,6 +10,7 @@ pub mod builders;
 pub mod cli;
 pub mod common;
 pub mod consts;
+pub mod kopia_server;
 pub mod metrics;
 pub mod port_forward;
 pub mod pvc;
@@ -18,6 +19,7 @@ pub mod ui;
 pub mod wait;
 pub mod world;
 
+pub use kopia_server::{KopiaLogin, KopiaServer};
 pub use metrics::scrape_controller_metrics;
 pub use world::{Need, World};
 
