@@ -99,6 +99,14 @@ fn s3_with_auth(auth: Option<crate::backend::BackendAuth>) -> crate::backend::Ba
     })
 }
 
+/// The same backend as a [`crate::backend::DirectBackend`].
+fn direct(backend: &crate::backend::Backend) -> crate::backend::DirectBackend {
+    match backend.split() {
+        crate::backend::BackendRef::Direct(d) => d,
+        crate::backend::BackendRef::Server(s) => panic!("not a storage backend: {s:?}"),
+    }
+}
+
 fn wi(sa: &str) -> crate::backend::WorkloadIdentity {
     crate::backend::WorkloadIdentity {
         service_account_name: sa.into(),
@@ -154,7 +162,7 @@ fn replication_spec(
     use crate::common::CronSpec;
     RepositoryReplicationSpec {
         source_ref: source,
-        destination: dest,
+        destination: direct(&dest),
         schedule: CronSpec {
             cron: cron.into(),
             jitter: None,

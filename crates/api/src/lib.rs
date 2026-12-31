@@ -39,7 +39,9 @@ pub mod secctx_compat;
 pub mod success_expr;
 pub mod validate;
 
-pub use backend::{Backend, NfsVolume, PvcVolume, RepoVolume};
+pub use backend::{
+    Backend, BackendRef, DirectBackend, KopiaServerBackend, NfsVolume, PvcVolume, RepoVolume,
+};
 pub use cluster_repository::{
     AllowedNamespaces, ClusterRepoCredentialProjection, ClusterRepository, ClusterRepositorySpec,
     ClusterRepositoryStatus, ExecutionMode, ExecutionSpec,
@@ -60,7 +62,7 @@ pub use maintenance::{
     lease_action, lease_held_by_other, managed_lease, parse_run_annotations,
 };
 pub use repository::{
-    ProbeOnFailure, Repository, RepositoryPhase, RepositorySpec, RepositoryStatus,
+    ProbeOnFailure, Repository, RepositoryPhase, RepositoryRoute, RepositorySpec, RepositoryStatus,
 };
 pub use repository_replication::{
     RepositoryReplication, RepositoryReplicationPhase, RepositoryReplicationSpec,
@@ -105,13 +107,14 @@ pub use snapshot_schedule::{
 // Shared logic re-exports.
 pub use duration::{parse_go_duration, render_go_duration, resolve_timeout};
 pub use error::{
-    ExprError, IdentityError, PolicyError, ReplicationError, RepositoryError, RestoreError,
-    ScheduleError, SeedError, SnapshotError, ValidationError, ValidationResult,
+    ExprError, IdentityError, KopiaServerError, PolicyError, ReplicationError, RepositoryError,
+    RestoreError, RouteError, ScheduleError, SeedError, SnapshotError, ValidationError,
+    ValidationResult,
 };
 pub use gates::{GateScope, GateSeverity, STRUCTURAL_GATES, StructuralGate};
 pub use identity::{
-    HostClass, IdentityInputs, classify_hostname, identity_string, resolve_identity,
-    validate_identity_expr,
+    HostClass, IdentityInputs, RecordedIdentity, classify_hostname, identity_string,
+    resolve_identity, validate_identity_expr,
 };
 pub use jitter::{offset as jitter_offset, substitute_h};
 pub use message::{Diagnostic, message_shape_issue};

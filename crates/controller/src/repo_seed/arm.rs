@@ -71,7 +71,8 @@ pub(crate) async fn arm_seed(
     let source_description = seed.from.describe();
     match &seed.from {
         SeedSource::Backend(backend) => {
-            arm_blob_seed(ctx, seed, backend, &source_description, sctx, resume).await
+            let backend = Backend::from(backend.as_ref().clone());
+            arm_blob_seed(ctx, seed, &backend, &source_description, sctx, resume).await
         }
         SeedSource::Repository(rref) => {
             arm_migrate_seed(ctx, seed, rref, &source_description, sctx, resume).await

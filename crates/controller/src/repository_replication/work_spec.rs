@@ -34,7 +34,10 @@ pub fn build_replication_work_spec(
     Ok(MoverWorkSpec {
         version: 1,
         operation: Operation::Replicate(ReplicateOp {
-            destination: backend_to_repository_connect(&repl.spec.destination, dest_ca_bundle_pem),
+            destination: backend_to_repository_connect(
+                &kopiur_api::Backend::from(repl.spec.destination.clone()),
+                dest_ca_bundle_pem,
+            ),
             // Additive sync by default (never prune the destination automatically).
             delete_extra: sync.delete_extra,
             parallel: sync.parallel,

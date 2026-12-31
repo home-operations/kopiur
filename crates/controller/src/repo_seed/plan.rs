@@ -93,7 +93,7 @@ pub(crate) fn seed_op_for(
     let (from, replica_throttle) = match (&seed.from, source) {
         (SeedSource::Backend(backend), _) => (
             SeedConnectSource::Backend(Box::new(backend_to_repository_connect(
-                backend,
+                &kopiur_api::Backend::from(backend.as_ref().clone()),
                 blob_ca_bundle_pem,
             ))),
             Default::default(),

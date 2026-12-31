@@ -9,7 +9,7 @@ fn repl_with_dest_ca(name: &str, ns: &str, ca_configmap: Option<&str>) -> Reposi
         name,
         RepositoryReplicationSpec {
             source_ref: rref(RepositoryKind::Repository, "nas", None),
-            destination: Backend::S3(S3Backend {
+            destination: DirectBackend::S3(S3Backend {
                 bucket: "mirror".into(),
                 prefix: None,
                 endpoint: Some("https://minio.internal".into()),

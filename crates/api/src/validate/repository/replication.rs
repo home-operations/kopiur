@@ -23,7 +23,7 @@ pub fn validate_repository_replication(spec: &RepositoryReplicationSpec) -> Vec<
     if let Err(e) = validate_timezone(spec.schedule.timezone.as_deref()) {
         errs.push(e);
     }
-    if let Err(e) = validate_backend(&spec.destination) {
+    if let Err(e) = validate_direct_backend(&spec.destination) {
         errs.push(e);
     }
     if let Some(m) = &spec.mover {
@@ -285,12 +285,9 @@ pub fn replication_filesystem_mount_collision(
     source: &crate::backend::Backend,
     dest: &crate::backend::Backend,
 ) -> Option<String> {
-    use crate::backend::Backend;
-    match (source, dest) {
-        (Backend::Filesystem(s), Backend::Filesystem(d)) if s.path == d.path => {
-            Some(s.path.clone())
-        }
-        _ => None,
+    match (source.filesystem(), dest.filesystem()) {
+        (Some(s), Some(d)) => (s.path == d.path).then(|| s.path.clone()),
+        (Some(_), None) | (None, Some(_)) | (None, None) => None,
     }
 }
 
@@ -309,10 +306,10 @@ pub fn replication_filesystem_mount_collision(
 /// into an identical string. Auth/TLS are deliberately excluded: the same bucket
 /// reached with different credentials is still the same storage.
 fn backend_target_key(backend: &crate::backend::Backend) -> String {
-    use crate::backend::{Backend, RepoVolume};
+    use crate::backend::{DirectParts, RepoVolume};
     let kind = backend.kind_str();
-    let target = match backend {
-        Backend::Filesystem(f) => {
+    let target = match backend.parts() {
+        DirectParts::Filesystem(f) => {
             // `path` is a mount path INSIDE the mover pod and is commonly the
             // same default (`/repo`) across repositories, so the backing volume
             // (a distinct PVC or NFS export) is what actually distinguishes two
@@ -324,14 +321,14 @@ fn backend_target_key(backend: &crate::backend::Backend) -> String {
             };
             format!("path={};volume={vol}", f.path)
         }
-        Backend::S3(s) => format!(
+        DirectParts::S3(s) => format!(
             "endpoint={};region={};bucket={};prefix={}",
             s.endpoint.clone().unwrap_or_default(),
             s.region.clone().unwrap_or_default(),
             s.bucket,
             s.prefix.clone().unwrap_or_default(),
         ),
-        Backend::Azure(a) => format!(
+        DirectParts::Azure(a) => format!(
             "account={};container={};prefix={}",
             a.storage_account.clone().unwrap_or_default(),
             a.container,
@@ -339,25 +336,25 @@ fn backend_target_key(backend: &crate::backend::Backend) -> String {
         ),
         // GCS/B2 bucket names are globally unique (no endpoint/account to key),
         // so bucket+prefix is the complete target identity.
-        Backend::Gcs(g) => format!(
+        DirectParts::Gcs(g) => format!(
             "bucket={};prefix={}",
             g.bucket,
             g.prefix.clone().unwrap_or_default()
         ),
-        Backend::B2(b) => format!(
+        DirectParts::B2(b) => format!(
             "bucket={};prefix={}",
             b.bucket,
             b.prefix.clone().unwrap_or_default()
         ),
-        Backend::Sftp(s) => format!(
+        DirectParts::Sftp(s) => format!(
             "host={};port={};path={}",
             s.host,
             s.port.map(|p| p.to_string()).unwrap_or_default(),
             s.path,
         ),
-        Backend::WebDav(w) => format!("url={}", w.url),
-        Backend::Rclone(r) => format!("remotePath={}", r.remote_path),
-        Backend::Gdrive(g) => format!("folderId={}", g.folder_id),
+        DirectParts::WebDav(w) => format!("url={}", w.url),
+        DirectParts::Rclone(r) => format!("remotePath={}", r.remote_path),
+        DirectParts::Gdrive(g) => format!("folderId={}", g.folder_id),
     };
     format!("{kind}:{target}")
 }

@@ -109,7 +109,7 @@ fn every_backend_variant_has_a_non_secret_location() {
         (r#"{ "gdrive": { "folderId": "fid" } }"#, "fid"),
     ];
     for (json, expected) in cases {
-        let backend: Backend = serde_json::from_str(json).expect(json);
+        let backend: DirectBackend = serde_json::from_str(json).expect(json);
         assert_eq!(backend_location(&backend), expected, "for {json}");
     }
 }

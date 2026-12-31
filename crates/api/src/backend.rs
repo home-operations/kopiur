@@ -7,9 +7,21 @@
 //! check becomes a compile-time invariant. The webhook still validates *content*
 //! (bucket names, credential reachability) but cannot receive a multi-variant value.
 
-use crate::common::{SecretRef, TlsConfig};
+use crate::common::{ConfigMapKeyRef, SecretRef, TlsConfig};
+use crate::creds::WorkloadIdentityCloud;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+mod direct;
+mod kopia_server;
+mod parts;
+
+pub use direct::{BackendRef, DirectBackend};
+pub use kopia_server::{
+    CaBundleTrust, CertFingerprint, FingerprintTrust, KopiaServerBackend, ServerLogin,
+    ServerLoginSpec, ServerTrust, ServerUrl, SnapshotIdentityMode, SystemRootsTrust, TrustAnchor,
+};
+pub(crate) use parts::DirectParts;
 
 /// Credentials for a cloud object-store backend with an IAM plane (S3 / Azure / GCS).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
@@ -91,17 +103,7 @@ impl Backend {
     /// assert_eq!(s3.kind_str(), "S3");
     /// ```
     pub fn kind_str(&self) -> &'static str {
-        match self {
-            Backend::S3(_) => "S3",
-            Backend::Azure(_) => "Azure",
-            Backend::Gcs(_) => "Gcs",
-            Backend::B2(_) => "B2",
-            Backend::Filesystem(_) => "Filesystem",
-            Backend::Sftp(_) => "Sftp",
-            Backend::WebDav(_) => "WebDav",
-            Backend::Rclone(_) => "Rclone",
-            Backend::Gdrive(_) => "Gdrive",
-        }
+        self.parts().kind_str()
     }
 
     /// The filesystem backend the CONTROLLER may connect to in its own process
@@ -110,8 +112,7 @@ impl Backend {
     /// `None` for a PVC/inline-NFS-backed filesystem — its path exists only
     /// inside a mover pod that mounts the volume, so an in-process connect there
     /// would hit the WRONG (or no) repository — and for every object store,
-    /// which the controller never reaches in-process. Exhaustive, so a new
-    /// backend must say which path it takes.
+    /// which the controller never reaches in-process.
     ///
     /// ```
     /// use kopiur_api::backend::{Backend, FilesystemBackend, PvcVolume, RepoVolume};
@@ -125,23 +126,55 @@ impl Backend {
     /// assert!(pvc.in_process_filesystem().is_none());
     /// ```
     pub fn in_process_filesystem(&self) -> Option<&FilesystemBackend> {
-        match self {
-            Backend::Filesystem(fs) => fs.volume.is_none().then_some(fs),
-            Backend::S3(_)
-            | Backend::Azure(_)
-            | Backend::Gcs(_)
-            | Backend::B2(_)
-            | Backend::Sftp(_)
-            | Backend::WebDav(_)
-            | Backend::Rclone(_)
-            | Backend::Gdrive(_) => None,
-        }
+        self.parts().in_process_filesystem()
     }
 
     /// Whether the controller connects to this backend in-process rather than
     /// in a mover Job — [`Self::in_process_filesystem`] as a predicate.
     pub fn connects_in_process(&self) -> bool {
         self.in_process_filesystem().is_some()
+    }
+
+    /// Whether kopia opens the storage itself or logs in to a server.
+    /// Exhaustive, so a new backend must say which.
+    pub fn split(&self) -> BackendRef<'_> {
+        BackendRef::Direct(self.parts().to_owned_backend())
+    }
+
+    /// The borrowed settings, shared with [`DirectBackend`].
+    pub(crate) fn parts(&self) -> DirectParts<'_> {
+        match self {
+            Backend::S3(b) => DirectParts::S3(b),
+            Backend::Azure(b) => DirectParts::Azure(b),
+            Backend::Gcs(b) => DirectParts::Gcs(b),
+            Backend::B2(b) => DirectParts::B2(b),
+            Backend::Filesystem(b) => DirectParts::Filesystem(b),
+            Backend::Sftp(b) => DirectParts::Sftp(b),
+            Backend::WebDav(b) => DirectParts::WebDav(b),
+            Backend::Rclone(b) => DirectParts::Rclone(b),
+            Backend::Gdrive(b) => DirectParts::Gdrive(b),
+        }
+    }
+
+    /// The filesystem settings, or `None` for every networked store.
+    pub fn filesystem(&self) -> Option<&FilesystemBackend> {
+        self.parts().filesystem()
+    }
+
+    /// The Secret holding the storage credentials, if the backend names one.
+    /// Never the repository password.
+    pub fn auth_secret_ref(&self) -> Option<&SecretRef> {
+        self.parts().auth_secret_ref()
+    }
+
+    /// The workload-identity binding, if any, with its cloud.
+    pub fn workload_identity(&self) -> Option<(&WorkloadIdentity, WorkloadIdentityCloud)> {
+        self.parts().workload_identity()
+    }
+
+    /// The `tls.caBundleRef` ConfigMap key, if the backend has one. Only S3 does.
+    pub fn tls_ca_bundle_ref(&self) -> Option<&ConfigMapKeyRef> {
+        self.parts().tls_ca_bundle_ref()
     }
 }
 

@@ -133,7 +133,7 @@ pub fn secret_to_replications(
     };
     select(store, |repl: &RepositoryReplication| {
         let repl_ns = repl.namespace();
-        io::backend_auth_secret_ref(&repl.spec.destination).is_some_and(|a| {
+        repl.spec.destination.auth_secret_ref().is_some_and(|a| {
             a.name == sec_name
                 && a.namespace.as_deref().or(repl_ns.as_deref()) == Some(sec_ns.as_str())
         })
@@ -172,7 +172,8 @@ pub fn configmap_to_replications(
         return Vec::new();
     };
     select(store, |repl: &RepositoryReplication| {
-        io::backend_tls_ca_configmap(&repl.spec.destination) == Some(cm_name.as_str())
+        let ca = repl.spec.destination.tls_ca_bundle_ref();
+        ca.and_then(|c| c.config_map_name.as_deref()) == Some(cm_name.as_str())
             && repl.namespace().as_deref() == Some(cm_ns.as_str())
     })
 }

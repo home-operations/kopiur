@@ -63,6 +63,7 @@ use crate::error::ValidationResult;
 mod expr;
 mod hostname;
 mod policy;
+mod recorded;
 
 #[cfg(doc)]
 use expr::identity_context;
@@ -72,6 +73,7 @@ pub use expr::validate_identity_expr;
 use expr::{NAMESPACE_ALIAS, alias_namespace_ident, restore_source};
 pub use hostname::{HostClass, classify_hostname};
 pub use policy::resolve_policy_identity;
+pub use recorded::{RecordedIdentity, SourcePath, decode_login_path};
 
 /// Maximum CEL expression length accepted at admission: the cost-budget surrogate
 /// (`cel` has no cost API); 1 KiB bounds parse/eval work on adversarial input.

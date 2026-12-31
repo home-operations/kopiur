@@ -11,10 +11,14 @@
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, ObjectMeta};
 use kube::ResourceExt;
 
-use super::{CatalogStatus, Repository, RepositoryHealthStatus, RepositoryPhase, StorageStats};
+use super::{
+    CatalogStatus, ObservedRepositoryId, Repository, RepositoryHealthStatus, RepositoryPhase,
+    RepositoryRoute, StorageStats,
+};
 use crate::ClusterRepository;
 use crate::backend::Backend;
 use crate::common::{Encryption, RepositoryKind, RepositoryMode, RepositoryRef, repo_key};
+use crate::error::RouteError;
 use crate::seed::{SeedSpec, SeedStatus};
 use crate::server::ServerStatus;
 
@@ -128,6 +132,12 @@ impl<'a> AnyRepository<'a> {
         either!(self, |r| &r.spec.encryption)
     }
 
+    /// How kopia reaches this repository. An error means the spec is unreadable:
+    /// park the repository, and never read it as a server.
+    pub fn route(self) -> Result<RepositoryRoute, RouteError> {
+        RepositoryRoute::resolve(self.spec_backend().split(), Some(self.encryption()))
+    }
+
     /// `spec.mode`.
     pub fn mode(self) -> RepositoryMode {
         either!(self, |r| r.spec.mode)
@@ -162,6 +172,16 @@ impl<'a> AnyRepository<'a> {
     /// `status.phase`.
     pub fn phase(self) -> Option<&'a RepositoryPhase> {
         either!(self, |r| r.status.as_ref().and_then(|s| s.phase.as_ref()))
+    }
+
+    /// `status.uniqueId`, parsed; `None` when the repository was never
+    /// bootstrapped (the field is absent or empty).
+    pub fn observed_id(self) -> Option<ObservedRepositoryId> {
+        either!(self, |r| r
+            .status
+            .as_ref()
+            .and_then(|s| s.unique_id.as_deref()))
+        .and_then(ObservedRepositoryId::parse)
     }
 
     /// `status.conditions`; empty when no status was written.

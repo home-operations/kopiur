@@ -15,8 +15,10 @@ use serde::{Deserialize, Serialize};
 
 mod any;
 mod health;
+mod observed_id;
 mod parameters;
 mod phase;
+mod route;
 mod status;
 
 pub use any::AnyRepository;
@@ -29,11 +31,13 @@ use health::{
     default_health_probe_enabled, default_health_probe_failure_threshold,
     default_health_probe_interval, default_index_blob_warn_threshold, default_probe_on_failure,
 };
+pub use observed_id::{NonEmptyId, ObservedRepositoryId, UnreadableServerPin};
 pub use parameters::{
     BlobRetention, EpochParameters, ObservedBlobRetention, ObservedEpochParameters,
     ObservedRepositoryParameters, RepositoryParameters, RetentionWindow,
 };
 pub use phase::RepositoryPhase;
+pub use route::{CatalogVisibility, DirectAccess, OtherWriters, RepositoryRoute, ServerAccess};
 pub use status::{
     CatalogCoverage, CatalogStatus, RepositoryHealthStatus, RepositoryStatus, StorageStats,
 };

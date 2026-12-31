@@ -1755,6 +1755,7 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "thiserror 2.0.28",
+ "url",
 ]
 
 [[package]]

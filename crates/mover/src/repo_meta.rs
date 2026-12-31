@@ -76,23 +76,12 @@ pub fn filesystem_repo_volume(
 }
 
 /// The TLS CA-bundle `ConfigMap` key reference an object-store backend declares,
-/// if any (currently only S3 exposes `tls.caBundleRef`). Exhaustive over
-/// [`Backend`] (ADR §5.5): a new backend that adds TLS must decide its CA source
-/// here. The controller's `resolve_backend_ca` reads the referenced content at
-/// Job-build time; [`backend_tls_ca_configmap`] projects just the name for the
-/// ConfigMap→repo watch.
+/// if any: [`Backend::tls_ca_bundle_ref`] as a function. The controller's
+/// `resolve_backend_ca` reads the referenced content at Job-build time;
+/// [`backend_tls_ca_configmap`] projects just the name for the ConfigMap→repo
+/// watch.
 pub fn backend_tls_ca_keyref(backend: &Backend) -> Option<&kopiur_api::common::ConfigMapKeyRef> {
-    match backend {
-        Backend::S3(b) => b.tls.as_ref().and_then(|t| t.ca_bundle_ref.as_ref()),
-        Backend::Azure(_)
-        | Backend::Gcs(_)
-        | Backend::B2(_)
-        | Backend::Filesystem(_)
-        | Backend::Sftp(_)
-        | Backend::WebDav(_)
-        | Backend::Rclone(_)
-        | Backend::Gdrive(_) => None,
-    }
+    backend.tls_ca_bundle_ref()
 }
 
 /// The TLS CA-bundle `ConfigMap` name an object-store backend references, if

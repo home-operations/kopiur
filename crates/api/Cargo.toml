@@ -19,6 +19,7 @@ chrono = { workspace = true }
 chrono-tz = { workspace = true }
 croner = { workspace = true }
 cel = { workspace = true }
+url = { workspace = true }
 # Only pulled in by the `testutil` feature, which exposes the YAML->JSON->typed
 # test bridge to downstream crates; the normal build never links it.
 serde-saphyr = { workspace = true, optional = true }

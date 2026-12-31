@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 
-use kopiur_api::backend::Backend;
+use kopiur_api::backend::DirectBackend;
 use kopiur_api::{
     ClusterRepository, Maintenance, Repository, RepositoryPhase, RepositoryReplication,
     SnapshotPolicy, SnapshotReplication,

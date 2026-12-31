@@ -103,7 +103,7 @@ pub(super) async fn handle_repository_replication(
             // Every failing pair rule is reported in one denial (API-3).
             let errs = api::validate::backend_pair(
                 &source_backend,
-                &spec.destination,
+                &spec.destination.clone().into(),
                 api::validate::PairKind::RepositoryReplication,
             );
             if !errs.is_empty() {

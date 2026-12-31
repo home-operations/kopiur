@@ -1,6 +1,6 @@
 //! `spec.seed` on a `Repository` / `ClusterRepository`.
 
-use crate::backend::Backend;
+use crate::backend::{Backend, DirectBackend};
 use crate::common::{CreateBehavior, RepositoryKind, RepositoryMode, RepositoryRef};
 use crate::error::{SeedError, ValidationError, ValidationResult};
 use crate::seed::{SeedSource, SeedSpec, SeedSyncOptions};
@@ -43,9 +43,7 @@ pub fn validate_repository_seed(
         return Vec::new();
     };
     let mut errs = Vec::new();
-    if let Backend::Filesystem(fs) = repo_backend
-        && fs.volume.is_none()
-    {
+    if let Some(fs) = repo_backend.in_process_filesystem() {
         errs.push(ValidationError::Seed(
             SeedError::SeedRequiresMountableRepository {
                 path: fs.path.clone(),
@@ -152,18 +150,16 @@ const SEED_FROM_REPOSITORY: &str = "repository";
 /// pod, its `sync` knobs are positive, and `spec.create`'s format algorithms are
 /// not silently discarded.
 fn validate_seed_blob_source(
-    source: &Backend,
+    source: &DirectBackend,
     repo_backend: &Backend,
     create: Option<&CreateBehavior>,
     kind: RepositoryKind,
 ) -> Vec<ValidationError> {
     let mut errs = Vec::new();
-    if let Err(e) = validate_backend(source) {
+    if let Err(e) = validate_direct_backend(source) {
         errs.push(e);
     }
-    if let Backend::Filesystem(fs) = source
-        && fs.volume.is_none()
-    {
+    if let Some(fs) = source.in_process_filesystem() {
         errs.push(ValidationError::Seed(
             SeedError::SeedSourceRequiresMountableBackend {
                 path: fs.path.clone(),
@@ -175,7 +171,7 @@ fn validate_seed_blob_source(
     // must not pin one. The namespaced arm needs the CR's namespace and lives in
     // `validate_seed_secret_namespace`.
     if kind == RepositoryKind::ClusterRepository
-        && let Some(secret) = crate::creds::backend_auth_secret_ref(source)
+        && let Some(secret) = source.auth_secret_ref()
         && let Some(ns) = secret.namespace.as_deref()
     {
         errs.push(ValidationError::Seed(
@@ -189,7 +185,11 @@ fn validate_seed_blob_source(
     // rules apply verbatim. `PairKind::Seed` only changes what each rejection
     // says — `spec.seed.from.backend` and the seeding Job, not "destination"
     // and a replication mover that never runs (#380).
-    errs.extend(backend_pair(repo_backend, source, PairKind::Seed));
+    errs.extend(backend_pair(
+        repo_backend,
+        &Backend::from(source.clone()),
+        PairKind::Seed,
+    ));
     let inert = inert_create_fields(create);
     if !inert.is_empty() {
         errs.push(SeedError::SeedCreateOptionsInert { fields: inert }.into());
@@ -284,7 +284,7 @@ pub fn validate_seed_secret_namespace(
     let Some(source) = seed.and_then(crate::seed::seed_backend) else {
         return Ok(());
     };
-    let Some(secret) = crate::creds::backend_auth_secret_ref(source) else {
+    let Some(secret) = source.auth_secret_ref() else {
         return Ok(());
     };
     match secret.namespace.as_deref() {

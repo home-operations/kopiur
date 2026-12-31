@@ -61,19 +61,32 @@ pub fn repository_warnings(
     mover_defaults: Option<&MoverDefaults>,
 ) -> Vec<String> {
     let mut warnings = Vec::new();
-    let inline_nfs = matches!(
-        backend,
-        Backend::Filesystem(fs) if matches!(fs.volume, Some(RepoVolume::Nfs(_)))
-    );
-    if inline_nfs && !nfs_write_identity_configured(mover_defaults) {
-        warnings.push(NFS_FSGROUP_WARNING.to_string());
-    }
-    if let Backend::S3(s3) = backend
-        && let Some(tls) = &s3.tls
-        && tls.ca_bundle_ref.is_some()
-        && tls.insecure_skip_verify
-    {
-        warnings.push(S3_TLS_SKIP_VERIFY_WARNING.to_string());
+    match backend {
+        Backend::Filesystem(fs) => {
+            let inline_nfs = match &fs.volume {
+                Some(RepoVolume::Nfs(_)) => true,
+                Some(RepoVolume::Pvc(_)) | None => false,
+            };
+            if inline_nfs && !nfs_write_identity_configured(mover_defaults) {
+                warnings.push(NFS_FSGROUP_WARNING.to_string());
+            }
+        }
+        Backend::S3(s3) => {
+            if s3
+                .tls
+                .as_ref()
+                .is_some_and(|t| t.ca_bundle_ref.is_some() && t.insecure_skip_verify)
+            {
+                warnings.push(S3_TLS_SKIP_VERIFY_WARNING.to_string());
+            }
+        }
+        Backend::Azure(_)
+        | Backend::Gcs(_)
+        | Backend::B2(_)
+        | Backend::Sftp(_)
+        | Backend::WebDav(_)
+        | Backend::Rclone(_)
+        | Backend::Gdrive(_) => {}
     }
     warnings
 }

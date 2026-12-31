@@ -11,7 +11,7 @@ use kopiur_api::{
     SnapshotReplication,
 };
 
-use kopiur_api::backend::{BackendAuth, FilesystemBackend, S3Backend};
+use kopiur_api::backend::{BackendAuth, DirectBackend, FilesystemBackend, S3Backend};
 use kopiur_api::common::{SecretKeyRef, SecretRef};
 mod labeled_owner;
 mod references;

@@ -12,7 +12,7 @@ use crate::metrics::ReplicationRunTrigger;
 use crate::naming::suffixed_job_name;
 use crate::replication_run::run_job_annotations;
 use chrono::{DateTime, Utc};
-use kopiur_api::RepositoryReplication;
+use kopiur_api::{Backend, RepositoryReplication};
 use std::collections::BTreeMap;
 
 use super::build_replication_work_spec;
@@ -32,13 +32,14 @@ pub(super) async fn spawn_replication_job(
     slot: DateTime<Utc>,
     trigger: ReplicationRunTrigger,
 ) -> Result<()> {
-    // The DESTINATION is an inline `Backend` on this CR (no Repository object
+    let destination = Backend::from(repl.spec.destination.clone());
+    // The DESTINATION is an inline backend on this CR (no Repository object
     // behind it), so its `tls.caBundleRef` resolves relative to the
     // RepositoryReplication's own namespace — the source's bundle was already
     // resolved by `resolve_repository_ref` and rides `repo.ca_bundle_pem`.
     let dest_ca_bundle_pem = io::resolve_backend_ca(
         &ctx.client,
-        &repl.spec.destination,
+        &destination,
         Some(namespace),
         ctx.operator_namespace.as_deref(),
     )
@@ -74,7 +75,7 @@ pub(super) async fn spawn_replication_job(
     // the webhook guarantees differs from the source repo's path, so the two mounts
     // never collide). Object-store destinations reach the backend over the network.
     let dest_volume = io::filesystem_repo_volume(
-        &repl.spec.destination,
+        &destination,
         kopiur_mover::workspec::RepositoryAccess::ReadWrite,
     );
     let owner = io::owner_ref_for(repl, "RepositoryReplication")?;
@@ -86,8 +87,7 @@ pub(super) async fn spawn_replication_job(
     // namespace-local and replication does not project credentials).
     // (c) no self-mirror: admission skips this when the source did not exist yet
     // at apply time (#677), so it is re-checked here against the live source.
-    if !kopiur_api::validate::replication_destination_differs(&repo.backend, &repl.spec.destination)
-    {
+    if !kopiur_api::validate::replication_destination_differs(&repo.backend, &destination) {
         return Err(Error::Validation(
             kopiur_api::ReplicationError::ReplicationDestinationSameAsSource {
                 backend: repl.spec.destination.kind_str().to_string(),
@@ -97,15 +97,14 @@ pub(super) async fn spawn_replication_job(
     }
     if let Err(e) = kopiur_api::validate::validate_replication_auth(
         &repo.backend,
-        &repl.spec.destination,
+        &destination,
         kopiur_api::validate::AuthPairKind::Replication,
     ) {
         return Err(Error::Validation(e.to_string()));
     }
-    if let Some(path) = kopiur_api::validate::replication_filesystem_mount_collision(
-        &repo.backend,
-        &repl.spec.destination,
-    ) {
+    if let Some(path) =
+        kopiur_api::validate::replication_filesystem_mount_collision(&repo.backend, &destination)
+    {
         return Err(Error::Validation(
             kopiur_api::ReplicationError::ReplicationMountPathCollision { path }.to_string(),
         ));
@@ -122,7 +121,7 @@ pub(super) async fn spawn_replication_job(
     let mover_identity = io::ensure_mover_identity(
         &ctx.client,
         namespace,
-        &[&repo.backend, &repl.spec.destination],
+        &[&repo.backend, &destination],
         ctx.mover_service_account.as_deref(),
         ctx.mover_role_kind.as_str(),
         &ctx.mover_clusterrole,
@@ -151,7 +150,7 @@ pub(super) async fn spawn_replication_job(
     // touches TWO backends. Verify the destination Secret is present before launching
     // a Job that would otherwise hang on a missing-Secret `envFrom` (a workload-
     // identity or filesystem destination carries no such Secret and is skipped).
-    let dest_secret = io::backend_auth_secret_ref(&repl.spec.destination);
+    let dest_secret = repl.spec.destination.auth_secret_ref();
     if let Some(secret) = dest_secret {
         let dest_names = [secret.name.clone()];
         let creds_ctx = io::CredsContext {
