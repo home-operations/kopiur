@@ -88,10 +88,9 @@ async fn reconcile_inner(repo: &ClusterRepository, ctx: &Context) -> Result<Acti
     // renaming a finalizer strands the old string on every existing object,
     // where nothing would ever remove it.
     let server_enabled = repo.spec.server.is_some();
-    let seed_job_may_be_in_flight = kopiur_api::seed::seed_armed(
-        repo.spec.seed.as_ref(),
-        repo.status.as_ref().and_then(|s| s.unique_id.as_deref()),
-    );
+    let pinned_unique_id = repo.pinned_unique_id();
+    let seed_job_may_be_in_flight =
+        kopiur_api::seed::seed_armed(repo.spec.seed.as_ref(), pinned_unique_id.as_deref());
     let hold_cleanup_finalizer = server_enabled || seed_job_may_be_in_flight;
     if hold_cleanup_finalizer && io::ensure_finalizer(&api, repo, SERVER_CLEANUP_FINALIZER).await? {
         return Ok(Action::requeue(Duration::from_secs(2)));
@@ -172,7 +171,7 @@ async fn reconcile_inner(repo: &ClusterRepository, ctx: &Context) -> Result<Acti
         &name,
         None,
         repo.status.as_ref().and_then(|s| s.phase.as_ref()) == Some(&RepositoryPhase::Ready),
-        repo.status.as_ref().and_then(|s| s.unique_id.as_deref()),
+        pinned_unique_id.as_deref(),
         repo.reinit_ack_raw(),
         &health::reinit_ack_arming(
             repo.status

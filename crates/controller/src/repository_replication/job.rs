@@ -163,7 +163,8 @@ pub(super) async fn spawn_replication_job(
     }
     // Source Secrets load verbatim (kopia reads the plain names at connect and
     // persists them); the destination Secret rides under `KOPIUR_DEST_`.
-    let creds_secrets = replication_creds_env_from(creds.names, &repo.encryption, dest_secret);
+    let creds_secrets =
+        replication_creds_env_from(creds.names, repo.direct()?.encryption(), dest_secret);
 
     let resolved_mover = kopiur_api::common::resolve_mover_spec(
         repo.mover_defaults.as_ref(),
@@ -232,7 +233,7 @@ pub(super) fn replication_creds_env_from(
     source_encryption: &kopiur_api::common::Encryption,
     dest_secret: Option<&kopiur_api::common::SecretRef>,
 ) -> Vec<jobs::CredsEnvFrom> {
-    let mut creds = io::repo_creds(source_names, source_encryption);
+    let mut creds = io::storage_creds(source_names, source_encryption);
     if let Some(secret) = dest_secret {
         creds.push(jobs::CredsEnvFrom::prefixed(
             secret.name.clone(),

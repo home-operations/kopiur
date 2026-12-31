@@ -30,7 +30,10 @@ pub(crate) fn selector_source() -> Value {
 
 /// `Repository billing/nas` on direct storage.
 pub(crate) fn direct_repo() -> ResolvedRepository {
-    repo(json!({ "s3": { "bucket": "b" } }))
+    let mut repo = repo(json!({ "s3": { "bucket": "b" } }));
+    let password = json!({ "passwordSecretRef": { "name": "pw" } });
+    repo.encryption = Some(serde_json::from_value(password).expect("encryption fixture"));
+    repo
 }
 
 /// `Repository billing/nas` behind a kopia server, logging in as
@@ -62,8 +65,7 @@ fn repo(backend: Value) -> ResolvedRepository {
     ResolvedRepository {
         kind: RepositoryKind::Repository,
         backend: serde_json::from_value(backend).expect("backend fixture"),
-        encryption: serde_json::from_value(json!({ "passwordSecretRef": { "name": "pw" } }))
-            .expect("encryption fixture"),
+        encryption: None,
         repo_namespace: Some("billing".into()),
         mover_defaults: None,
         identity_defaults: None,

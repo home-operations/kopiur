@@ -55,15 +55,6 @@ pub(super) async fn drive_direct_target(
     // OPENS the window is exactly the pass that must not measure it from creation.
     let wait_window = ensure_wait_anchor(restore, api, namespace, name).await?;
 
-    let on_missing = effective_on_missing(
-        restore
-            .spec
-            .policy
-            .as_ref()
-            .and_then(|p| p.on_missing_snapshot),
-        &restore.spec.source,
-    );
-
     // ADR §4.6: the resolution is pinned ONCE and never re-resolved — a restore must
     // not silently retarget when newer snapshots appear mid-flight. The pinned decision
     // is a snapshot id OR a deliberate "no snapshot, deploy-or-restore" (`Resolution`);
@@ -176,7 +167,7 @@ pub(super) async fn drive_direct_target(
                         return Ok(Action::requeue(std::time::Duration::from_secs(requeue)));
                     }
                     // Window closed (or none configured): honor the closed enum exhaustively.
-                    match on_missing {
+                    match on_missing_for(ctx, restore, namespace, &mut cache).await? {
                         OnMissingSnapshot::Fail => {
                             let msg = "no snapshot matched the restore source before waitTimeout \
                                        expired. Fix: correct spec.source (or create the \

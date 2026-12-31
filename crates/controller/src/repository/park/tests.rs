@@ -29,11 +29,18 @@ fn cases() -> Vec<Case> {
     let invalid = REPOSITORY_ACCESS_INVALID_REASON;
     vec![
         (
-            "a well-formed server",
+            "a server at a URL nobody acknowledged",
             json!({ "backend": server(), "encryption": null }),
-            json!(""),
-            KOPIA_SERVER_UNSUPPORTED_REASON,
-            "not supported by this version",
+            json!("kopia-server:https://old:51515"),
+            invalid,
+            "allow-server-url-change: https://kopia:51515",
+        ),
+        (
+            "a server with a pin nobody can read",
+            json!({ "backend": server(), "encryption": null }),
+            json!("kopia-server:"),
+            invalid,
+            "does not hold a readable server URL",
         ),
         (
             "storage without a password",
@@ -185,6 +192,32 @@ async fn deletion_releases_the_finalizer_only_when_the_spec_is_readable() {
         lines.iter().any(|l| l.contains("/namespaces/logins/jobs/")),
         "{lines:?}"
     );
+}
+
+#[test]
+fn a_kopia_server_is_not_parked() {
+    let spec = json!({ "backend": server(), "encryption": null });
+    let acknowledged = |mut meta: kube::api::ObjectMeta| {
+        let key = kopiur_api::consts::ALLOW_SERVER_URL_CHANGE_ANNOTATION;
+        meta.annotations = Some([(key.into(), "https://kopia:51515".into())].into());
+        meta
+    };
+    for (id, acked) in [
+        ("", false),
+        ("kopia-server:https://kopia:51515", false),
+        ("kopia-server:https://old:51515", true),
+        ("kopia-server:", true),
+    ] {
+        let status = json!({ "uniqueId": id });
+        let mut repo = fixtures::namespaced(spec.clone(), status.clone());
+        let mut cluster = fixtures::cluster(spec.clone(), status);
+        if acked {
+            repo.metadata = acknowledged(repo.metadata);
+            cluster.metadata = acknowledged(cluster.metadata);
+        }
+        assert_eq!(park_verdict(repo.any()), None, "{id}");
+        assert_eq!(park_verdict(cluster.any()), None, "{id}");
+    }
 }
 
 #[test]

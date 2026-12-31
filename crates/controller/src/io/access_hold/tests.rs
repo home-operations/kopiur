@@ -121,3 +121,5 @@ async fn a_policy_without_sources_never_reaches_the_mapping() {
         .unwrap_err();
     assert!(err.to_string().contains("at least one source"), "{err}");
 }
+
+mod server;

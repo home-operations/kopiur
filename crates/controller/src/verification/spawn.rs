@@ -230,7 +230,7 @@ pub(super) async fn prepare_verify_job(
     )
     .await?;
     let projected = creds.projected;
-    let creds_secrets = io::repo_creds(creds.names, &repo.encryption);
+    let creds_secrets = io::repo_creds(creds.names, &repo.route()?.credentials());
 
     // The verify mover inherits the repository's moverDefaults (security context,
     // placement, resources, TTL, cache) merged under the recipe's mover (ADR-0004

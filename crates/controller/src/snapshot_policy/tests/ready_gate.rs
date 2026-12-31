@@ -46,7 +46,7 @@ fn policy_ready_conditions_write_and_clear_the_registered_gate() {
     // Reconciling=True carry the same reason — one truth.
     let held = HeldRepositories {
         not_ready: vec!["Repository/apps/repo-b".to_string()],
-        suspended: vec![],
+        ..HeldRepositories::default()
     };
     let msg = policy_repo_gate_message(&held);
     let blocked = policy_ready_conditions(

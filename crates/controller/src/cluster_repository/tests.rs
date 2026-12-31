@@ -21,10 +21,18 @@ use crate::repository::catalog_scan::unplaced_warning_message;
 // required` on every reconcile, contradicting the field's own documentation; it now
 // defaults to the operator's namespace, exactly like spec.maintenance.namespace.
 
+/// Direct storage's password reference, naming `namespace`.
+fn named(namespace: Option<&str>) -> PasswordLocation<'_> {
+    PasswordLocation {
+        namespace,
+        field: "encryption.passwordSecretRef",
+    }
+}
+
 #[test]
 fn explicit_secret_namespace_wins_over_the_operator_namespace() {
     assert_eq!(
-        cluster_secret_namespace(Some("vault"), Some("kopiur-system")).unwrap(),
+        cluster_secret_namespace(named(Some("vault")), Some("kopiur-system")).unwrap(),
         "vault"
     );
 }
@@ -32,14 +40,14 @@ fn explicit_secret_namespace_wins_over_the_operator_namespace() {
 #[test]
 fn absent_secret_namespace_defaults_to_the_operator_namespace() {
     assert_eq!(
-        cluster_secret_namespace(None, Some("kopiur-system")).unwrap(),
+        cluster_secret_namespace(named(None), Some("kopiur-system")).unwrap(),
         "kopiur-system"
     );
 }
 
 #[test]
 fn absent_secret_namespace_without_an_operator_namespace_is_an_actionable_error() {
-    let err = cluster_secret_namespace(None, None).expect_err("must not guess a namespace");
+    let err = cluster_secret_namespace(named(None), None).expect_err("must not guess a namespace");
     let msg = err.to_string();
     // Both fixes, so an off-chart install knows either lever will do.
     assert!(
@@ -48,6 +56,32 @@ fn absent_secret_namespace_without_an_operator_namespace_is_an_actionable_error(
     );
     assert!(msg.contains("KOPIUR_NAMESPACE"), "{msg}");
     assert!(matches!(err, Error::Validation(_)), "{err:?}");
+}
+
+/// The message has to name a field that exists on the repository it is about.
+#[test]
+fn a_kopia_servers_password_is_the_logins() {
+    let repo = |backend: serde_json::Value| {
+        let spec = serde_json::json!({ "backend": backend, "allowedNamespaces": { "all": true } });
+        kopiur_api::ClusterRepository::new("nas", serde_json::from_value(spec).unwrap())
+    };
+    let server = |namespace: Option<&str>| {
+        repo(serde_json::json!({ "kopiaServer": {
+            "url": "https://kopia:51515",
+            "login": { "username": "u", "hostname": "h",
+                       "passwordSecretRef": { "name": "login", "namespace": namespace } } } }))
+    };
+    let pinned = server(Some("vault"));
+    let ns = cluster_secret_namespace(password_location(&pinned), Some("kopiur-system"));
+    assert_eq!(ns.unwrap(), "vault");
+    let absent = server(None);
+    let err = cluster_secret_namespace(password_location(&absent), None).unwrap_err();
+    let msg = err.to_string();
+    assert!(
+        msg.contains("backend.kopiaServer.login.passwordSecretRef.namespace"),
+        "{msg}"
+    );
+    assert!(!msg.contains("encryption"), "{msg}");
 }
 
 #[test]

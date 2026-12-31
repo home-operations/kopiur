@@ -264,3 +264,21 @@ fn ref_targets_equal_resolves_to() {
         }
     }
 }
+
+/// A new CA bundle must wake a repository on either kind of TLS trust.
+#[test]
+fn a_ca_bundle_is_a_referent_of_s3_and_of_a_kopia_server() {
+    use crate::watch::predicates::references_ca_bundle;
+    let bundle = serde_json::json!({ "configMapName": "ca" });
+    let backend = |v: serde_json::Value| serde_json::from_value::<Backend>(v).unwrap();
+    let s3 = backend(serde_json::json!({ "s3": {
+        "bucket": "b", "tls": { "caBundleRef": bundle } } }));
+    let server = backend(serde_json::json!({ "kopiaServer": {
+        "url": "https://kopia:51515",
+        "login": { "username": "u", "hostname": "h", "passwordSecretRef": { "name": "p" } },
+        "trust": { "caBundle": { "name": "ca" } } } }));
+    for backend in [s3, server] {
+        assert!(references_ca_bundle(&backend, "ca"));
+        assert!(!references_ca_bundle(&backend, "other"));
+    }
+}

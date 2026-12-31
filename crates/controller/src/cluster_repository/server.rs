@@ -12,11 +12,12 @@ use crate::server::{
     server_object_name, settle_server,
 };
 use kopiur_api::ClusterRepository;
+use kopiur_api::repository::RepositoryRoute;
 use kube::runtime::controller::Action;
 use kube::{Api, ResourceExt};
 use std::collections::BTreeMap;
 
-use super::{cluster_secret_namespace, credential_secret_namespace};
+use super::{cluster_secret_namespace, password_location};
 use crate::repository::shared::RepoObject;
 
 /// Apply / migrate / tear down the optional kopia web-UI server for a
@@ -29,6 +30,13 @@ pub(super) async fn reconcile_cluster_server(
     name: &str,
     api: &Api<ClusterRepository>,
 ) -> Result<()> {
+    let route = repo.any().route()?;
+    let storage = match &route {
+        RepositoryRoute::Direct(storage) => storage,
+        // `spec.server` is refused beside a kopia server, and the two cannot be swapped,
+        // so there is nothing to host and nothing to tear down.
+        RepositoryRoute::Server(_) => return Ok(()),
+    };
     let cluster_server = repo.spec.server.as_ref();
     let desired_ns = cluster_server.map(|s| s.namespace.clone());
     let observed_ns = repo
@@ -57,7 +65,7 @@ pub(super) async fn reconcile_cluster_server(
         client: &ctx.client,
         instance: name,
         backend: &repo.spec.backend,
-        encryption: io::direct_encryption(repo.any())?,
+        encryption: storage.encryption(),
         server: cluster_server.map(|s| &s.server),
         read_only_mode: !repo.spec.mode.allows_writes(),
         target_namespace: desired_ns,
@@ -141,10 +149,8 @@ pub(super) async fn handle_cluster_deletion(
     // Best-effort and separate from the Secret cleanup above: a Job that has
     // already finished (or was never created) is an ordinary miss, and cleanup
     // must not wedge a deletion.
-    match cluster_secret_namespace(
-        credential_secret_namespace(repo),
-        ctx.operator_namespace.as_deref(),
-    ) {
+    let password = password_location(repo);
+    match cluster_secret_namespace(password, ctx.operator_namespace.as_deref()) {
         Ok(job_ns) => {
             // Both the current name and a pre-#547 uncapped one still in flight.
             let (current, legacy) = crate::naming::discovery_job_names(name);
@@ -165,11 +171,11 @@ pub(super) async fn handle_cluster_deletion(
         // not wedge on cleanup — but it must be visible, because the leftover
         // pod is otherwise invisible from the (now-deleted) CR.
         Err(e) => tracing::warn!(
-            repo = %name, error = %e,
+            repo = %name, error = %e, field = %password.field,
             "cannot find the bootstrap Job's namespace while deleting the ClusterRepository; \
-             a running bootstrap or seeding Job may continue until its deadline. Fix: set \
-             encryption.passwordSecretRef.namespace or KOPIUR_NAMESPACE, then delete the \
-             `<name>-discovery` Job by hand."
+             a running bootstrap or seeding Job may continue until its deadline. Fix: set the \
+             namespace of the password reference (see `field`) or KOPIUR_NAMESPACE, then \
+             delete the `<name>-discovery` Job by hand."
         ),
     }
 

@@ -39,7 +39,9 @@ mod cache_claims;
 mod counts_toward_breaker;
 mod deletion_blockers_and_backfill;
 mod deletion_messages;
+mod deletion_world;
 mod effective_deletion_policy;
+mod golden_deletes;
 mod golden_direct;
 mod golden_pin;
 mod identity_and_origin;
@@ -65,6 +67,8 @@ mod recorded_meta_tests;
 mod recorded_names;
 mod repository_shaped_failure_gate;
 mod run_decisions;
+mod server_deletes;
+mod server_runs;
 mod snapdel_cache_and_throttle;
 mod snapdel_serialized_admission;
 mod staged_teardown_and_pin_jobs;
@@ -136,13 +140,13 @@ fn resolved_s3_repo() -> io::ResolvedRepository {
             auth: None,
             tls: None,
         }),
-        encryption: Encryption {
+        encryption: Some(Encryption {
             password_secret_ref: SecretKeyRef {
                 name: "creds".into(),
                 namespace: None,
                 key: Some("KOPIA_PASSWORD".into()),
             },
-        },
+        }),
         kind: kopiur_api::common::RepositoryKind::Repository,
         repo_namespace: Some("media-ns".into()),
         mover_defaults: None,

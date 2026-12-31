@@ -24,7 +24,7 @@ pub(crate) fn owner_stamp_plan<R: RepoObject>(
     job_ns: &str,
 ) -> (Option<String>, RestampPolicy, Vec<String>) {
     let cluster = repo.any().identity_cluster().filter(|c| !c.is_empty());
-    let maintenance_enabled = repo.spec_maintenance().is_none_or(|m| m.enabled);
+    let maintenance_enabled = repo.any().maintenance_enabled();
     let foreign_maintenance =
         io::maintenance_covered_by_foreign(ctx, R::KIND, R::KIND_STR, name, repo.referrer_ns());
     let suppress =

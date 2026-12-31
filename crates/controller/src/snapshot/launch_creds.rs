@@ -110,6 +110,6 @@ pub(super) async fn resolve_launch_creds(
         note,
     )
     .await?;
-    let creds_secrets = io::repo_creds(creds.names, &repo.encryption);
+    let creds_secrets = io::repo_creds(creds.names, &repo.route()?.credentials());
     Ok(creds_secrets)
 }

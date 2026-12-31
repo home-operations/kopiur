@@ -1,6 +1,7 @@
 //! The restore SOURCE: which mode it uses, what a missing snapshot means for it,
 //! and the source-path hints and no-snapshot wording the mover's outcome maps to.
 
+use kopiur_api::repository::CatalogVisibility;
 use kopiur_api::{OnMissingSnapshot, RestoreSource};
 
 /// Which source mode a restore uses, as a stable string (mirrors
@@ -17,10 +18,21 @@ pub fn source_mode(source: &RestoreSource) -> &'static str {
 /// The default `onMissingSnapshot` for a source mode when the spec doesn't set
 /// it (ADR §4.6 / SKILL "Restores fail closed"): `fromPolicy` defaults to
 /// `Continue` (deploy-or-restore), everything else fails closed (`Fail`).
-pub fn default_on_missing(source: &RestoreSource) -> OnMissingSnapshot {
-    match source {
-        RestoreSource::FromPolicy(_) => OnMissingSnapshot::Continue,
-        RestoreSource::SnapshotRef(_) | RestoreSource::Identity(_) => OnMissingSnapshot::Fail,
+///
+/// `Continue` is only a safe guess where "none found" means there is none. A kopia
+/// server leaves out what the login may not see without saying so, and an empty volume
+/// reported as `Completed` over a hidden backup is data loss to whoever reads it. So
+/// there `fromPolicy` fails too, unless the spec says `Continue`.
+pub fn default_on_missing(
+    source: &RestoreSource,
+    visibility: CatalogVisibility,
+) -> OnMissingSnapshot {
+    match (source, visibility) {
+        (RestoreSource::FromPolicy(_), CatalogVisibility::Full) => OnMissingSnapshot::Continue,
+        (RestoreSource::FromPolicy(_), CatalogVisibility::AclScoped)
+        | (RestoreSource::SnapshotRef(_) | RestoreSource::Identity(_), _) => {
+            OnMissingSnapshot::Fail
+        }
     }
 }
 
@@ -29,8 +41,9 @@ pub fn default_on_missing(source: &RestoreSource) -> OnMissingSnapshot {
 pub fn effective_on_missing(
     spec: Option<OnMissingSnapshot>,
     source: &RestoreSource,
+    visibility: CatalogVisibility,
 ) -> OnMissingSnapshot {
-    spec.unwrap_or_else(|| default_on_missing(source))
+    spec.unwrap_or_else(|| default_on_missing(source, visibility))
 }
 
 /// The `Ready`/`Resolved` message for a DIRECT-target restore whose per-PVC

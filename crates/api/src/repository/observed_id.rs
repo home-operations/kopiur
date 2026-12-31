@@ -67,9 +67,9 @@ impl ObservedRepositoryId {
     ///
     /// A `kopia-server:` value whose URL does not parse is
     /// [`Self::UnreadableServer`], not `None`: `None` means "never bootstrapped"
-    /// and permits a create. The pin only blocks that create. It does not stop a
-    /// successful non-probe bootstrap from replacing it, because the controller
-    /// writes the `uniqueId` it observed without comparing it to the old one.
+    /// and permits a create. Such a pin matches no URL, so the repository waits for
+    /// the same acknowledgement as one whose URL was changed
+    /// ([`validate_repository_pin`](crate::validate::validate_repository_pin)).
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.strip_prefix(SERVER_PREFIX) {
             Some(url) => Some(match ServerUrl::parse(url) {
@@ -77,6 +77,15 @@ impl ObservedRepositoryId {
                 Err(_) => Self::UnreadableServer(UnreadableServerPin(raw.to_string())),
             }),
             None => NonEmptyId::new(raw).map(Self::Direct),
+        }
+    }
+
+    /// Whether this is the kopia server at `url`. An unreadable pin is no server
+    /// anybody can name, so it is never this one.
+    pub fn is_server_at(&self, url: &ServerUrl) -> bool {
+        match self {
+            Self::Server(pinned) => pinned == url,
+            Self::Direct(_) | Self::UnreadableServer(_) => false,
         }
     }
 }

@@ -1,0 +1,318 @@
+{
+  "a new wave": {
+    "action": "Action { requeue_after: Some(15s) }",
+    "writes": [
+      {
+        "body": {
+          "apiVersion": "batch/v1",
+          "kind": "Job",
+          "metadata": {
+            "annotations": {
+              "kopiur.home-operations.com/delete-members": "uid-a,uid-b"
+            },
+            "labels": {
+              "app.kubernetes.io/managed-by": "kopiur",
+              "kopiur.home-operations.com/delete-repo": "nas-88e020a5",
+              "kopiur.home-operations.com/op": "snapshot-delete-batch"
+            },
+            "name": "snapdel-nas-88e020a5-uid-a-uid-b",
+            "namespace": "billing",
+            "ownerReferences": [
+              {
+                "apiVersion": "kopiur.home-operations.com/v1alpha1",
+                "blockOwnerDeletion": false,
+                "controller": true,
+                "kind": "Repository",
+                "name": "nas",
+                "uid": "uid-nas"
+              }
+            ]
+          },
+          "spec": {
+            "activeDeadlineSeconds": 1800,
+            "backoffLimit": 2,
+            "template": {
+              "metadata": {
+                "labels": {
+                  "app.kubernetes.io/managed-by": "kopiur",
+                  "kopiur.home-operations.com/delete-repo": "nas-88e020a5",
+                  "kopiur.home-operations.com/op": "snapshot-delete-batch"
+                }
+              },
+              "spec": {
+                "containers": [
+                  {
+                    "env": [
+                      {
+                        "name": "KOPIUR_WORK_SPEC",
+                        "value": "{\"version\":1,\"operation\":{\"snapshotDeleteBatch\":{\"items\":[{\"uid\":\"uid-a\",\"snapshotId\":\"k-a\",\"anchor\":{\"sourcePath\":\"/pvc/a\",\"startTime\":\"2026-05-01T00:00:00Z\",\"username\":\"pg\",\"hostname\":\"billing\"}},{\"uid\":\"uid-b\",\"snapshotId\":\"k-b\",\"anchor\":{\"sourcePath\":\"/pvc/b\",\"startTime\":\"2026-05-01T00:00:00Z\",\"username\":\"pg\",\"hostname\":\"billing\"}}]}},\"identity\":{\"username\":\"pg\",\"hostname\":\"billing\",\"sourcePath\":\"/pvc/a\"},\"repository\":{\"s3\":{\"bucket\":\"b\"}},\"targetRef\":{\"apiVersion\":\"kopiur.home-operations.com/v1alpha1\",\"kind\":\"SnapshotDeleteBatch\",\"name\":\"snapdel-nas-88e020a5-uid-a-uid-b\",\"namespace\":\"billing\"},\"hookPlan\":{\"pre\":[],\"post\":[]},\"options\":{\"progressIntervalSecs\":5},\"cache\":{}}"
+                      },
+                      {
+                        "name": "KOPIA_CACHE_DIRECTORY",
+                        "value": "/var/cache/kopia/cache"
+                      },
+                      {
+                        "name": "KOPIA_LOG_DIR",
+                        "value": "/var/cache/kopia/logs"
+                      },
+                      {
+                        "name": "KOPIA_CONFIG_PATH",
+                        "value": "/var/cache/kopia/repository.config"
+                      },
+                      {
+                        "name": "KOPIA_PASSWORD",
+                        "valueFrom": {
+                          "secretKeyRef": {
+                            "key": "pass",
+                            "name": "pw",
+                            "optional": false
+                          }
+                        }
+                      }
+                    ],
+                    "envFrom": [
+                      {
+                        "secretRef": {
+                          "name": "pw",
+                          "optional": false
+                        }
+                      }
+                    ],
+                    "image": "example.com/kopiur-mover:test",
+                    "name": "mover",
+                    "securityContext": {
+                      "allowPrivilegeEscalation": false,
+                      "capabilities": {
+                        "drop": ["ALL"]
+                      },
+                      "readOnlyRootFilesystem": false,
+                      "runAsNonRoot": true,
+                      "seccompProfile": {
+                        "type": "RuntimeDefault"
+                      }
+                    },
+                    "volumeMounts": [
+                      {
+                        "mountPath": "/var/cache/kopia",
+                        "name": "kopia-cache"
+                      }
+                    ]
+                  }
+                ],
+                "restartPolicy": "Never",
+                "securityContext": {
+                  "fsGroup": 65532,
+                  "fsGroupChangePolicy": "OnRootMismatch"
+                },
+                "volumes": [
+                  {
+                    "emptyDir": {},
+                    "name": "kopia-cache"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "request": "POST /apis/batch/v1/namespaces/billing/jobs"
+      },
+      {
+        "body": {
+          "status": {
+            "phase": "Deleting"
+          }
+        },
+        "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/snapshots/a/status"
+      }
+    ]
+  },
+  "a new wave, read-only": {
+    "action": "Action { requeue_after: Some(15s) }",
+    "writes": [
+      {
+        "body": {
+          "apiVersion": "batch/v1",
+          "kind": "Job",
+          "metadata": {
+            "annotations": {
+              "kopiur.home-operations.com/delete-members": "uid-a,uid-b"
+            },
+            "labels": {
+              "app.kubernetes.io/managed-by": "kopiur",
+              "kopiur.home-operations.com/delete-repo": "nas-88e020a5",
+              "kopiur.home-operations.com/op": "snapshot-delete-batch"
+            },
+            "name": "snapdel-nas-88e020a5-uid-a-uid-b",
+            "namespace": "billing",
+            "ownerReferences": [
+              {
+                "apiVersion": "kopiur.home-operations.com/v1alpha1",
+                "blockOwnerDeletion": false,
+                "controller": true,
+                "kind": "Repository",
+                "name": "nas",
+                "uid": "uid-nas"
+              }
+            ]
+          },
+          "spec": {
+            "activeDeadlineSeconds": 1800,
+            "backoffLimit": 2,
+            "template": {
+              "metadata": {
+                "labels": {
+                  "app.kubernetes.io/managed-by": "kopiur",
+                  "kopiur.home-operations.com/delete-repo": "nas-88e020a5",
+                  "kopiur.home-operations.com/op": "snapshot-delete-batch"
+                }
+              },
+              "spec": {
+                "containers": [
+                  {
+                    "env": [
+                      {
+                        "name": "KOPIUR_WORK_SPEC",
+                        "value": "{\"version\":1,\"operation\":{\"snapshotDeleteBatch\":{\"items\":[{\"uid\":\"uid-a\",\"snapshotId\":\"k-a\",\"anchor\":{\"sourcePath\":\"/pvc/a\",\"startTime\":\"2026-05-01T00:00:00Z\",\"username\":\"pg\",\"hostname\":\"billing\"}},{\"uid\":\"uid-b\",\"snapshotId\":\"k-b\",\"anchor\":{\"sourcePath\":\"/pvc/b\",\"startTime\":\"2026-05-01T00:00:00Z\",\"username\":\"pg\",\"hostname\":\"billing\"}}]}},\"identity\":{\"username\":\"pg\",\"hostname\":\"billing\",\"sourcePath\":\"/pvc/a\"},\"repository\":{\"s3\":{\"bucket\":\"b\"}},\"targetRef\":{\"apiVersion\":\"kopiur.home-operations.com/v1alpha1\",\"kind\":\"SnapshotDeleteBatch\",\"name\":\"snapdel-nas-88e020a5-uid-a-uid-b\",\"namespace\":\"billing\"},\"hookPlan\":{\"pre\":[],\"post\":[]},\"options\":{\"progressIntervalSecs\":5},\"cache\":{}}"
+                      },
+                      {
+                        "name": "KOPIA_CACHE_DIRECTORY",
+                        "value": "/var/cache/kopia/cache"
+                      },
+                      {
+                        "name": "KOPIA_LOG_DIR",
+                        "value": "/var/cache/kopia/logs"
+                      },
+                      {
+                        "name": "KOPIA_CONFIG_PATH",
+                        "value": "/var/cache/kopia/repository.config"
+                      },
+                      {
+                        "name": "KOPIA_PASSWORD",
+                        "valueFrom": {
+                          "secretKeyRef": {
+                            "key": "pass",
+                            "name": "pw",
+                            "optional": false
+                          }
+                        }
+                      }
+                    ],
+                    "envFrom": [
+                      {
+                        "secretRef": {
+                          "name": "pw",
+                          "optional": false
+                        }
+                      }
+                    ],
+                    "image": "example.com/kopiur-mover:test",
+                    "name": "mover",
+                    "securityContext": {
+                      "allowPrivilegeEscalation": false,
+                      "capabilities": {
+                        "drop": ["ALL"]
+                      },
+                      "readOnlyRootFilesystem": false,
+                      "runAsNonRoot": true,
+                      "seccompProfile": {
+                        "type": "RuntimeDefault"
+                      }
+                    },
+                    "volumeMounts": [
+                      {
+                        "mountPath": "/var/cache/kopia",
+                        "name": "kopia-cache"
+                      }
+                    ]
+                  }
+                ],
+                "restartPolicy": "Never",
+                "securityContext": {
+                  "fsGroup": 65532,
+                  "fsGroupChangePolicy": "OnRootMismatch"
+                },
+                "volumes": [
+                  {
+                    "emptyDir": {},
+                    "name": "kopia-cache"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "request": "POST /apis/batch/v1/namespaces/billing/jobs"
+      },
+      {
+        "body": {
+          "status": {
+            "phase": "Deleting"
+          }
+        },
+        "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/snapshots/a/status"
+      }
+    ]
+  },
+  "done": {
+    "action": "Action { requeue_after: None }",
+    "writes": [
+      {
+        "body": {
+          "metadata": {
+            "finalizers": []
+          }
+        },
+        "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/snapshots/a"
+      }
+    ]
+  },
+  "failed": {
+    "action": "Action { requeue_after: Some(60s) }",
+    "writes": [
+      {
+        "body": {
+          "propagationPolicy": "Background"
+        },
+        "request": "DELETE /apis/batch/v1/namespaces/billing/jobs/j"
+      },
+      {
+        "body": {
+          "status": {
+            "phase": "Deleting"
+          }
+        },
+        "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/snapshots/a/status"
+      }
+    ]
+  },
+  "namespace deleted, delete": {
+    "action": "Action { requeue_after: None }",
+    "writes": [
+      {
+        "body": {
+          "metadata": {
+            "finalizers": []
+          }
+        },
+        "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/snapshots/a"
+      }
+    ]
+  },
+  "namespace deleted, orphan": {
+    "action": "Action { requeue_after: None }",
+    "writes": [
+      {
+        "body": {
+          "metadata": {
+            "finalizers": []
+          }
+        },
+        "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/snapshots/a"
+      }
+    ]
+  },
+  "running": {
+    "action": "Action { requeue_after: Some(15s) }",
+    "writes": []
+  }
+}

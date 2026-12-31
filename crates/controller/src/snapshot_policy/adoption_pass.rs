@@ -52,19 +52,25 @@ async fn adoption_pass_for_target(
     t: &PolicyRepoTarget,
     shared: AdoptionShared<'_>,
 ) -> Result<Option<AdoptionOutcome>> {
-    use kopiur_api::common::{SnapshotAdoption, effective_adoption};
+    use kopiur_api::common::SnapshotAdoption;
 
     // 1. Gate: only when the effective adoption policy (policy → repo → default)
     //    is Adopt. An unresolved identity (nothing to match against) is inert.
-    if effective_adoption(config.spec.adoption, t.repo.catalog.as_ref()) != SnapshotAdoption::Adopt
-    {
-        return Ok(None);
+    let route = t.repo.route()?;
+    match crate::adoption::adoption_in(
+        config.spec.adoption,
+        t.repo.catalog.as_ref(),
+        &route,
+        t.repo.mode,
+    ) {
+        SnapshotAdoption::Adopt => {}
+        SnapshotAdoption::Ignore => return Ok(None),
     }
     let Some(policy_identity) = t.resolved.identity.as_ref() else {
         return Ok(None);
     };
     // Rows carry the name kopia recorded, which this repository may map.
-    let policy_identity = crate::adoption::PolicyIdentity::new(&t.repo.route()?, policy_identity)
+    let policy_identity = crate::adoption::PolicyIdentity::new(&route, policy_identity)
         .map_err(|e| Error::Validation(e.to_string()))?;
 
     // 2. LIST discovered candidates cluster-wide (inv. 1), scoped to THIS repo.

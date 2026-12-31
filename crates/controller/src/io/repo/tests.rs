@@ -390,3 +390,38 @@ async fn read_repo_credential_errors_are_typed_and_name_the_secret() {
         "{err:?}"
     );
 }
+
+/// The repository's bundle is read wherever the repository trusts one, and only there.
+#[tokio::test]
+async fn a_ca_bundle_is_read_for_s3_and_for_a_kopia_server() {
+    use serde_json::json;
+    let bundle = json!({ "configMapName": "ca" });
+    let login = json!({ "username": "u", "hostname": "h", "passwordSecretRef": { "name": "p" } });
+    let url = "https://kopia:51515";
+    let client = kopiur_testkit::json_client(
+        json!({ "apiVersion": "v1", "kind": "ConfigMap",
+                "metadata": { "name": "ca", "namespace": "media" },
+                "data": { "ca.crt": "-----BEGIN CERTIFICATE-----\n" } }),
+        "media",
+    );
+    for (backend, trusted) in [
+        (
+            json!({ "s3": { "bucket": "b", "tls": { "caBundleRef": bundle } } }),
+            true,
+        ),
+        (json!({ "s3": { "bucket": "b" } }), false),
+        (
+            json!({ "kopiaServer": { "url": url, "login": login,
+                                     "trust": { "caBundle": { "name": "ca" } } } }),
+            true,
+        ),
+        (
+            json!({ "kopiaServer": { "url": url, "login": login } }),
+            false,
+        ),
+    ] {
+        let parsed = serde_json::from_value(backend.clone()).unwrap();
+        let pem = resolve_backend_ca(&client, &parsed, Some("media"), None).await;
+        assert_eq!(pem.unwrap().is_some(), trusted, "{backend}");
+    }
+}

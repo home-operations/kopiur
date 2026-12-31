@@ -47,8 +47,9 @@ pub enum ServerAccessError {
     /// `status.uniqueId` pins the other way of reaching a repository.
     #[error(
         "spec.backend is {backend}, but status.uniqueId {pinned:?} says this object was set up \
-         against {expected}, so it may be a different repository. Fix: restore the previous \
-         spec.backend, or create a new Repository/ClusterRepository"
+         against {expected}, so it may be a different repository, and spec.backend cannot be \
+         changed back. Fix: create a Repository/ClusterRepository under another name for the \
+         new backend, or delete this one and create it again"
     )]
     PinMismatch {
         /// The current backend's `kind_str`.
@@ -68,6 +69,21 @@ pub enum ServerAccessError {
     )]
     UrlChangeNotAcknowledged {
         /// The new URL, normalized, so it carries no password.
+        url: String,
+    },
+
+    /// `status.uniqueId` is a server pin whose URL cannot be read.
+    #[error(
+        "status.uniqueId {pinned:?} does not hold a readable server URL, so there is no \
+         telling whether this object was set up against {url} \
+         (spec.backend.kopiaServer.url). Fix: if it is the same repository, set the \
+         annotation {annotation}: {url}",
+        annotation = crate::consts::ALLOW_SERVER_URL_CHANGE_ANNOTATION
+    )]
+    PinUnreadable {
+        /// The stored pin.
+        pinned: String,
+        /// The URL in the spec, normalized, so it carries no password.
         url: String,
     },
 

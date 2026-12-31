@@ -51,19 +51,44 @@ use std::collections::BTreeSet;
 
 use kube::ResourceExt;
 
-use kopiur_api::common::{DeletionPolicy, ResolvedIdentity, Retention, SnapshotAdoption};
+use kopiur_api::common::{
+    CatalogBounds, DeletionPolicy, RepositoryMode, ResolvedIdentity, Retention, SnapshotAdoption,
+    effective_adoption,
+};
 use kopiur_api::identity::{RecordedIdentity, SourcePath};
-use kopiur_api::repository::RepositoryRoute;
+use kopiur_api::repository::{OtherWriters, RepositoryRoute};
 use kopiur_api::retention::select_kept;
 use kopiur_api::snapshot::{SnapshotStats, SnapshotTiming};
 use kopiur_api::{HostClass, Origin, Snapshot, classify_hostname, identity_string};
 
 use crate::consts::{ORIGIN_LABEL, REPOSITORY_UID_LABEL};
+use crate::server_access::KopiaWrites;
 use crate::snapshot_policy::SnapshotRetentionView;
 
 mod build;
 
 pub use build::{adopted_cr_name, build_adopted_snapshot, effective_deletion_policy};
+
+/// Whether a policy adopts from the repository `route` reaches: its own setting, the
+/// repository's, or the default for a repository others may write to as well
+/// ([`effective_adoption`]).
+///
+/// Never from a read-only repository behind a kopia server. Retention governs an adopted
+/// snapshot and would ask for its deletion, which Kopiur has to refuse there
+/// ([`KopiaWrites`]), so the adopted object could never go.
+pub fn adoption_in(
+    policy: Option<SnapshotAdoption>,
+    catalog: Option<&CatalogBounds>,
+    route: &RepositoryRoute,
+    mode: RepositoryMode,
+) -> SnapshotAdoption {
+    match KopiaWrites::in_repository(route, mode) {
+        KopiaWrites::RefusedHere => SnapshotAdoption::Ignore,
+        KopiaWrites::UpToKopia => {
+            effective_adoption(policy, catalog, OtherWriters::for_route(route))
+        }
+    }
+}
 
 /// At most this many discovered snapshots are adopted per reconcile pass. This
 /// bound is what keeps the (unbatched) retention delete loop bounded per pass:

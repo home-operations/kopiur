@@ -94,7 +94,16 @@ pub(super) async fn resolve_claim_source(
                 RestoreSelection::Resolve(sel),
             )))
         }
-        None => Ok(no_snapshot_for_claim(restore, cc, window, resolved_pin)),
+        None => {
+            let on_missing = on_missing_for(ctx, restore, namespace, cache).await?;
+            Ok(no_snapshot_for_claim(
+                restore,
+                cc,
+                window,
+                on_missing,
+                resolved_pin,
+            ))
+        }
     }
 }
 
@@ -108,6 +117,7 @@ fn no_snapshot_for_claim(
     restore: &Restore,
     cc: &ClaimContext<'_>,
     window: WaitWindow,
+    on_missing: OnMissingSnapshot,
     resolved_pin: &mut Option<ResolvedRestore>,
 ) -> ClaimResolution {
     let wait_timeout = restore
@@ -129,14 +139,7 @@ fn no_snapshot_for_claim(
             after_patch: None,
         }));
     }
-    match effective_on_missing(
-        restore
-            .spec
-            .policy
-            .as_ref()
-            .and_then(|p| p.on_missing_snapshot),
-        &restore.spec.source,
-    ) {
+    match on_missing {
         OnMissingSnapshot::Fail => ClaimResolution::Parked(Box::new(ClaimOutcome {
             record: cc.record(
                 RestoreClaimPhase::Failed,

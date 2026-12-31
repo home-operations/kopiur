@@ -13,11 +13,13 @@ mod classify;
 mod fire;
 mod job;
 mod pending;
+mod server;
 
 pub use classify::*;
 pub use fire::*;
 pub use job::*;
 pub use pending::*;
+pub use server::*;
 
 /// The per-repository key + label helpers now live in [`crate::naming`] (the
 /// home of `short_hash`/`capped_name`), because the repo-pool concurrency

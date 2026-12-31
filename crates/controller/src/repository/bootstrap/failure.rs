@@ -52,7 +52,7 @@ pub(crate) async fn finalize_bootstrap_failure<R: RepoObject>(
     if probe_run {
         return finalize_probe_failure(s, job_name, &failure).await;
     }
-    let bootstrapped = repo.status_unique_id().is_some();
+    let bootstrapped = repo.any().bootstrapped();
     // Route precedence lives in ONE tested place (`BootstrapFailure::route`,
     // outage sensor first) — not in the ordering of `if` arms two hand-copied
     // reconcilers must keep in sync.

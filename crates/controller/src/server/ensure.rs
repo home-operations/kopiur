@@ -20,7 +20,7 @@ pub(super) async fn ensure_in(
 ) -> crate::error::Result<ServerStatusPin> {
     use crate::error::Error;
     use crate::io;
-    use kopiur_api::backend::{Backend, RepoVolume};
+    use kopiur_api::backend::{Backend, BackendRef, RepoVolume};
 
     let server = rc
         .server
@@ -85,7 +85,7 @@ pub(super) async fn ensure_in(
         | Backend::WebDav(_)
         | Backend::Rclone(_)
         | Backend::Gdrive(_) => None,
-        // Nothing to mount, and `backend_to_direct_connect` below refuses it.
+        // Nothing to mount, and it is refused below.
         Backend::KopiaServer(_) => None,
     };
 
@@ -141,7 +141,7 @@ pub(super) async fn ensure_in(
             );
         }
     }
-    let creds_secrets = io::repo_creds(
+    let creds_secrets = io::storage_creds(
         creds_plan
             .sources
             .iter()
@@ -176,7 +176,17 @@ pub(super) async fn ensure_in(
         rc.operator_namespace.as_deref(),
     )
     .await?;
-    let repository = kopiur_mover::repo_meta::backend_to_direct_connect(rc.backend, ca_bundle_pem)?;
+    let repository = match rc.backend.split() {
+        BackendRef::Direct(storage) => {
+            kopiur_mover::repo_meta::direct_to_repository_connect(&storage, ca_bundle_pem)
+        }
+        // Admission and the reconciler refuse `spec.server` beside a kopia server.
+        BackendRef::Server(_) => {
+            return Err(Error::Invariant(
+                "a web UI was requested for a repository behind a kopia server".into(),
+            ));
+        }
+    };
     let inputs = ServerBuildInputs {
         instance: rc.instance,
         namespace,

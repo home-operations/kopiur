@@ -31,7 +31,7 @@ use kopiur_api::common::{
 };
 use kopiur_api::maintenance::RepositoryMaintenanceSpec;
 use kopiur_api::repository::{
-    AnyRepository, BootstrapSpec, RepositoryHealthSpec, RepositoryParameters,
+    AnyRepository, BootstrapSpec, RepositoryHealthSpec, RepositoryParameters, RepositoryRoute,
 };
 use kopiur_api::{Repository, RepositoryPhase, validate};
 
@@ -170,7 +170,7 @@ async fn reconcile_inner(repo: &Repository, ctx: &Context) -> Result<Action> {
         &name,
         Some(&namespace),
         repo.status.as_ref().and_then(|s| s.phase.as_ref()) == Some(&RepositoryPhase::Ready),
-        repo.status.as_ref().and_then(|s| s.unique_id.as_deref()),
+        repo.pinned_unique_id().as_deref(),
         repo.reinit_ack_raw(),
         &health::reinit_ack_arming(
             repo.status
@@ -219,6 +219,13 @@ async fn reconcile_repository_server(
 ) -> Result<()> {
     use crate::server::{ServerReconcileCtx, reconcile_server, settle_server};
 
+    let route = repo.any().route()?;
+    let storage = match &route {
+        RepositoryRoute::Direct(storage) => storage,
+        // `spec.server` is refused beside a kopia server, and the two cannot be swapped,
+        // so there is nothing to host and nothing to tear down.
+        RepositoryRoute::Server(_) => return Ok(()),
+    };
     let desired_ns = repo.spec.server.as_ref().map(|_| namespace.to_string());
     let observed_ns = repo
         .status
@@ -231,7 +238,7 @@ async fn reconcile_repository_server(
         client: &ctx.client,
         instance: name,
         backend: &repo.spec.backend,
-        encryption: io::direct_encryption(repo.any())?,
+        encryption: storage.encryption(),
         server: repo.spec.server.as_ref(),
         read_only_mode: !repo.spec.mode.allows_writes(),
         target_namespace: desired_ns,
@@ -293,9 +300,6 @@ impl RepoObject for Repository {
     }
     fn spec_on_namespace_delete(&self) -> NamespaceDeletePolicy {
         self.spec.on_namespace_delete
-    }
-    fn status_unique_id(&self) -> Option<&str> {
-        self.status.as_ref().and_then(|s| s.unique_id.as_deref())
     }
     fn status_last_reverify_at(&self) -> Option<&str> {
         self.status

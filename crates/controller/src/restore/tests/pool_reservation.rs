@@ -21,13 +21,13 @@ fn pooled_repo(cap: Option<u32>) -> crate::io::ResolvedRepository {
             volume: None,
         }),
         mover_defaults: None,
-        encryption: Encryption {
+        encryption: Some(Encryption {
             password_secret_ref: SecretKeyRef {
                 name: "creds".into(),
                 namespace: None,
                 key: None,
             },
-        },
+        }),
         kind: RepositoryKind::Repository,
         repo_namespace: Some("backups".into()),
         identity_defaults: None,

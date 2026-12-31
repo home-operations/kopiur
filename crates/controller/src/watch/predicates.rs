@@ -3,6 +3,7 @@
 
 use kube::runtime::reflector::{ObjectRef, Store};
 
+use kopiur_api::backend::Backend;
 use kopiur_api::common::{PolicyRef, RepositoryKind, RepositoryRef};
 
 use kopiur_api::repository::AnyRepository;
@@ -27,6 +28,12 @@ pub(super) fn repo_references_secret<'a>(
             .iter()
             .any(|r| r.name == sec_name && r.namespace.as_deref() == Some(sec_ns))
     })
+}
+
+/// Whether `backend` is verified against a CA bundle in the ConfigMap `cm_name`. The
+/// reference has no namespace, so each caller applies its own rule for that.
+pub(super) fn references_ca_bundle(backend: &Backend, cm_name: &str) -> bool {
+    backend.ca_bundle().and_then(|ca| ca.config_map) == Some(cm_name)
 }
 
 /// Whether a consumer's [`RepositoryRef`] targets the namespaced `Repository`

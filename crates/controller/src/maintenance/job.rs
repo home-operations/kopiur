@@ -172,7 +172,7 @@ pub(super) async fn spawn_maintenance_job(
         ctx.metrics
             .inc_secrets_projected(namespace, creds.projected);
     }
-    let creds_secrets = io::repo_creds(creds.names, &repo.encryption);
+    let creds_secrets = io::repo_creds(creds.names, &repo.route()?.credentials());
 
     // Resolve the cache VOLUME; a persistent cache PVC is owned by this Maintenance.
     let resolved_volume = crate::cache::resolve_cache_volume(

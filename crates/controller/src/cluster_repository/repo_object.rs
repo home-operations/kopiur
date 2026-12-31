@@ -16,7 +16,7 @@ use kopiur_api::repository::{
 };
 use kube::Api;
 
-use super::{cluster_maintenance_placement, cluster_secret_namespace, credential_secret_namespace};
+use super::{cluster_maintenance_placement, cluster_secret_namespace, password_location};
 
 /// Count of namespaces a `List`/`All` gate resolves to (selector requires a live
 /// namespace list and is reported as 0 here without that lookup).
@@ -74,9 +74,6 @@ impl RepoObject for ClusterRepository {
     fn spec_on_namespace_delete(&self) -> NamespaceDeletePolicy {
         self.spec.on_namespace_delete
     }
-    fn status_unique_id(&self) -> Option<&str> {
-        self.status.as_ref().and_then(|s| s.unique_id.as_deref())
-    }
     fn status_last_reverify_at(&self) -> Option<&str> {
         self.status
             .as_ref()
@@ -86,10 +83,7 @@ impl RepoObject for ClusterRepository {
         Api::all(client.clone())
     }
     fn job_namespace(&self, ctx: &Context) -> Result<String> {
-        cluster_secret_namespace(
-            credential_secret_namespace(self),
-            ctx.operator_namespace.as_deref(),
-        )
+        cluster_secret_namespace(password_location(self), ctx.operator_namespace.as_deref())
     }
     fn seed_source_default_ns(&self, ctx: &Context, job_ns: &str) -> String {
         // No namespace of its own: the operator's, else the Job's.

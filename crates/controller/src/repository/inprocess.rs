@@ -35,6 +35,7 @@ use crate::health;
 use crate::io;
 
 pub(crate) mod owner;
+mod storage;
 
 #[cfg(test)]
 mod tests;
@@ -56,7 +57,8 @@ pub(crate) async fn reconcile_filesystem<R: RepoObject>(
     // anyway, and its `resourceVersion` drives the hard-stop below: a credential
     // fix after a terminal failure does NOT bump `metadata.generation`, so the
     // gate must also key on the Secret revision.
-    let creds = io::repo_credentials(io::direct_encryption(repo.any())?);
+    let route = repo.any().route()?;
+    let creds = io::repo_credentials(storage::opened_in_process(&route)?.encryption());
     let (password, cred_version) =
         io::read_repo_credential(&ctx.client, &secret_ns, &creds).await?;
 
@@ -72,8 +74,10 @@ pub(crate) async fn reconcile_filesystem<R: RepoObject>(
     // repository that is not currently `Ready`. Applying an annotation bumps
     // neither input above, so without this the user's deliberate re-initialize
     // would sit behind the 30-minute heartbeat.
-    let pinned_unique_id = repo.status_unique_id();
-    let create_gate = health::create_gate(
+    let pinned_unique_id = repo.pinned_unique_id();
+    let pinned_unique_id = pinned_unique_id.as_deref();
+    let create_gate = health::create_gate_for(
+        &route,
         repo.any().create_enabled(),
         pinned_unique_id,
         repo.reinit_ack_raw(),
@@ -323,7 +327,7 @@ async fn write_connect_failure<R: RepoObject>(
         R::KIND_STR,
         name,
         repo.referrer_ns(),
-        repo.status_unique_id(),
+        repo.pinned_unique_id().as_deref(),
     );
     // Reserve `Failed` (terminal, gated) for non-retryable classes; a retryable
     // backend blip is `Degraded` and keeps retrying on the 30 s transient

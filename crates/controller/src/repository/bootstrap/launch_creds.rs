@@ -40,13 +40,12 @@ pub(crate) async fn launch_credentials<R: RepoObject>(
         repo,
         name,
         job_ns,
-        backend,
         ..
     } = s;
-    let encryption = io::direct_encryption(repo.any())?;
-    let version =
-        io::secret_resource_version(&ctx.client, job_ns, &encryption.password_secret_ref.name)
-            .await?;
+    let route = repo.any().route()?;
+    let credentials = route.credentials();
+    let password = credentials.password();
+    let version = io::secret_resource_version(&ctx.client, job_ns, &password.name).await?;
     let names = match R::CREDS_STEP {
         // The bootstrap Job runs in the Repository's own namespace, where its
         // Secret already lives — so it never needs projection (projection is a
@@ -54,7 +53,7 @@ pub(crate) async fn launch_credentials<R: RepoObject>(
         // repository). `resolve_mover_creds` still reaps stale projected
         // `<name>-bootstrap-creds-N` copies an earlier version left behind.
         CredsStep::ResolveAndReapPrefix => {
-            let refs = io::mover_creds_secret_refs(backend, encryption, repo.referrer_ns());
+            let refs = credentials.secret_refs(repo.referrer_ns());
             let creds_names: Vec<String> = refs.iter().map(|r| r.name.clone()).collect();
             io::resolve_mover_creds(
                 &ctx.client,
@@ -68,7 +67,7 @@ pub(crate) async fn launch_credentials<R: RepoObject>(
                     secret_names: &creds_names,
                     repo_kind: R::KIND_STR,
                     repo_name: name,
-                    repo_secret_namespace: encryption.password_secret_ref.namespace.as_deref(),
+                    repo_secret_namespace: password.namespace.as_deref(),
                 },
             )
             .await?
@@ -78,7 +77,8 @@ pub(crate) async fn launch_credentials<R: RepoObject>(
         // presence check only. That matters more now that `job_ns` can be
         // DEFAULTED (#232): if the Secret lives somewhere else, say so.
         CredsStep::PresenceOnly => {
-            let creds_names = io::mover_creds_secrets(backend, encryption);
+            let refs = credentials.secret_refs(None);
+            let creds_names: Vec<String> = refs.into_iter().map(|r| r.name).collect();
             io::ensure_creds_present(
                 &ctx.client,
                 job_ns,
@@ -92,7 +92,7 @@ pub(crate) async fn launch_credentials<R: RepoObject>(
                     // `missing_creds_message` — the branch that exists precisely
                     // to say "your ClusterRepository keeps that Secret in X, but
                     // the Job runs in Y".
-                    repo_secret_namespace: encryption.password_secret_ref.namespace.as_deref(),
+                    repo_secret_namespace: password.namespace.as_deref(),
                 },
             )
             .await?;

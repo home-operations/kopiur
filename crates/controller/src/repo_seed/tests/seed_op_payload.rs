@@ -3,13 +3,13 @@ use super::*;
 fn resolved_source(backend: Backend, namespace: Option<&str>) -> ResolvedRepository {
     ResolvedRepository {
         backend,
-        encryption: Encryption {
+        encryption: Some(Encryption {
             password_secret_ref: kopiur_api::common::SecretKeyRef {
                 name: "src-pw".into(),
                 namespace: namespace.map(str::to_string),
                 key: None,
             },
-        },
+        }),
         kind: match namespace {
             Some(_) => kopiur_api::common::RepositoryKind::Repository,
             None => kopiur_api::common::RepositoryKind::ClusterRepository,

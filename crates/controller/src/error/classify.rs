@@ -14,11 +14,12 @@ impl Error {
         let kube = match self {
             Error::Kube(e) => e,
             Error::ChildRejected { source, .. } => source.as_ref(),
+            Error::SnapshotCleanupBlocked { source, .. } => return source.api_code(),
             Error::Kopia(_)
             | Error::Validation(_)
             | Error::Route(_)
+            | Error::RepositoryParked(_)
             | Error::ServerRepositoryRefused(_)
-            | Error::KopiaServerUnsupported(_)
             | Error::MissingDependency(_)
             | Error::MissingCaBundle(_)
             | Error::BlockedOnGrant(_)
@@ -51,12 +52,13 @@ impl Error {
                 Some(status) => matches!(status.code, 409 | 429 | 500..=599),
                 None => kube_error_is_transport(e),
             },
+            Error::SnapshotCleanupBlocked { source, .. } => source.apply_retry_may_succeed(),
             Error::ChildRejected { .. }
             | Error::Kopia(_)
             | Error::Validation(_)
             | Error::Route(_)
+            | Error::RepositoryParked(_)
             | Error::ServerRepositoryRefused(_)
-            | Error::KopiaServerUnsupported(_)
             | Error::MissingDependency(_)
             | Error::MissingCaBundle(_)
             | Error::BlockedOnGrant(_)
@@ -86,11 +88,12 @@ impl Error {
     pub fn event_publish_futile(&self) -> bool {
         match self {
             Error::Kube(e) => kube_error_is_transport(e),
+            Error::SnapshotCleanupBlocked { source, .. } => source.event_publish_futile(),
             Error::Kopia(_)
             | Error::Validation(_)
             | Error::Route(_)
+            | Error::RepositoryParked(_)
             | Error::ServerRepositoryRefused(_)
-            | Error::KopiaServerUnsupported(_)
             | Error::MissingDependency(_)
             | Error::MissingCaBundle(_)
             | Error::BlockedOnGrant(_)
@@ -105,6 +108,43 @@ impl Error {
             | Error::WebhookCert(_)
             | Error::CatalogExpiryIncomplete { .. }
             | Error::ChildRejected { .. } => false,
+        }
+    }
+
+    /// `(reason, message)` for a condition, when this error says that a repository
+    /// cannot be used as it is stored, or not by this object. An edit fixes it and
+    /// nothing else does, so whoever refers to the repository has to say so on its own
+    /// status. Everything else has its own reporting.
+    pub fn repository_unusable(&self) -> Option<(&'static str, String)> {
+        use crate::consts::{KOPIA_SERVER_REFUSED_REASON, REPOSITORY_ACCESS_INVALID_REASON};
+        match self {
+            Error::Route(_) | Error::RepositoryParked(_) => Some((
+                REPOSITORY_ACCESS_INVALID_REASON,
+                format!("the repository cannot be used: {self}"),
+            )),
+            Error::ServerRepositoryRefused(_) => {
+                Some((KOPIA_SERVER_REFUSED_REASON, self.to_string()))
+            }
+            Error::SnapshotCleanupBlocked { source, .. } => source
+                .repository_unusable()
+                .map(|(reason, _)| (reason, self.to_string())),
+            Error::Kube(_)
+            | Error::Kopia(_)
+            | Error::Validation(_)
+            | Error::MissingDependency(_)
+            | Error::MissingCaBundle(_)
+            | Error::BlockedOnGrant(_)
+            | Error::MissingRecordedIdentity(_)
+            | Error::MissingSourcePvc(_)
+            | Error::InheritSourceMissing(_)
+            | Error::Serialization(_)
+            | Error::BuildJob(_)
+            | Error::InvalidSchedule(_)
+            | Error::Invariant(_)
+            | Error::WebhookSetup(_)
+            | Error::WebhookCert(_)
+            | Error::CatalogExpiryIncomplete { .. }
+            | Error::ChildRejected { .. } => None,
         }
     }
 }

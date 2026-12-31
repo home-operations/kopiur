@@ -248,7 +248,12 @@ async fn arm_migrate_seed(
             secret_names: &creds.names,
             repo_kind: rref.kind.kind_str(),
             repo_name: &rref.name,
-            repo_secret_namespace: source.encryption.password_secret_ref.namespace.as_deref(),
+            repo_secret_namespace: source
+                .direct()?
+                .encryption()
+                .password_secret_ref
+                .namespace
+                .as_deref(),
         },
     )
     .await?;
@@ -306,7 +311,8 @@ fn seed_password_env(resolved_names: &[String], source: &ResolvedRepository) -> 
     let name = resolved_names.first().cloned().ok_or_else(|| {
         Error::Invariant("no seed source credential Secret was resolved (a kopiur bug)".into())
     })?;
-    let key = kopiur_api::creds::password_secret_key(&source.encryption);
+    let storage = source.direct()?;
+    let key = kopiur_api::creds::password_secret_key(storage.encryption());
     Ok(kopiur_mover::jobs::secret_key_env(
         kopiur_api::creds::SEED_KOPIA_PASSWORD_ENV,
         &name,

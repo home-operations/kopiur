@@ -126,13 +126,13 @@ fn sample_repo() -> ResolvedRepository {
             path: "/repo".into(),
             volume: None,
         }),
-        encryption: Encryption {
+        encryption: Some(Encryption {
             password_secret_ref: SecretKeyRef {
                 name: "s".into(),
                 namespace: None,
                 key: None,
             },
-        },
+        }),
         kind: kopiur_api::common::RepositoryKind::Repository,
         repo_namespace: Some("ns".into()),
         mover_defaults: None,

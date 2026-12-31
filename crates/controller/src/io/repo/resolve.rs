@@ -10,9 +10,8 @@ use kopiur_api::common::{
     CatalogBounds, DeletionProtectionSpec, Encryption, IdentityDefaults, NamespaceDeletePolicy,
     RepositoryKind, RepositoryMode, RepositoryRef, ScheduleDefaults,
 };
-use kopiur_api::repository::{AnyRepository, RepositoryRoute};
-use kopiur_api::{ClusterRepository, Repository, RouteError};
-use kopiur_mover::repo_meta::KopiaServerUnsupported;
+use kopiur_api::repository::{AnyRepository, DirectAccess, RepositoryRoute};
+use kopiur_api::{ClusterRepository, Repository, validate};
 
 /// The repository surface a backup/restore/maintenance run needs, resolved from
 /// either a namespaced [`Repository`] or a cluster-scoped [`ClusterRepository`].
@@ -31,8 +30,10 @@ pub struct ResolvedRepository {
     pub kind: RepositoryKind,
     /// The repository's storage backend (normalized from either CRD).
     pub backend: Backend,
-    /// The repository's encryption/password configuration.
-    pub encryption: Encryption,
+    /// `spec.encryption`: the password kopia decrypts the storage with. Absent for a
+    /// repository behind a kopia server. For the password a mover needs, whichever it
+    /// is, ask [`Self::route`] for its credentials.
+    pub encryption: Option<Encryption>,
     /// The repository's own namespace (`Some` for a namespaced [`Repository`],
     /// `None` for a cluster-scoped [`ClusterRepository`]). Used as the *source*
     /// namespace fallback when a credential Secret reference omits one.
@@ -122,8 +123,22 @@ impl ResolvedRepository {
     pub fn route(&self) -> Result<RepositoryRoute> {
         Ok(RepositoryRoute::resolve(
             self.backend.split(),
-            Some(&self.encryption),
+            self.encryption.as_ref(),
         )?)
+    }
+
+    /// The storage behind this repository, for work that cannot go through a kopia
+    /// server. Whoever needs it resolves with
+    /// [`resolve_storage_repository_cached`](crate::io::resolve_storage_repository_cached),
+    /// which refuses a server and tells the user, so a server here is a bug.
+    pub fn direct(&self) -> Result<DirectAccess> {
+        match self.route()? {
+            RepositoryRoute::Direct(direct) => Ok(direct),
+            RepositoryRoute::Server(server) => Err(Error::Invariant(format!(
+                "work that needs the storage was given the kopia server {}",
+                server.url()
+            ))),
+        }
     }
 
     /// The **normalized** [`RepositoryRef`] naming the repository this actually
@@ -263,18 +278,20 @@ pub async fn resolve_repository_ref(
     }
 }
 
-/// The repository password reference of a repository kopia opens itself. A
-/// repository behind a kopia server has none, and is
-/// [`Error::KopiaServerUnsupported`] until movers can log in to one.
-pub(crate) fn direct_encryption(repo: AnyRepository<'_>) -> Result<&Encryption> {
-    let backend = repo.spec_backend();
-    match (backend.kopia_server(), repo.encryption()) {
-        (Some(_), _) => Err(KopiaServerUnsupported.into()),
-        (None, Some(encryption)) => Ok(encryption),
-        (None, None) => Err(RouteError::MissingEncryption {
-            backend: backend.kind_str(),
-        }
-        .into()),
+/// Whether anything may be started against `repo` as it is stored: its spec says how to
+/// reach it, and `status.uniqueId` agrees.
+///
+/// The repository's own reconciler parks a repository that fails this, but leaves its
+/// phase alone, so it can still say `Ready`. Every consumer therefore checks here, where
+/// each of them resolves its repository.
+fn check_access(repo: AnyRepository<'_>) -> Result<()> {
+    repo.route()?;
+    match validate::validate_repository_access(repo)
+        .into_iter()
+        .next()
+    {
+        None => Ok(()),
+        Some(e) => Err(Error::RepositoryParked(e)),
     }
 }
 
@@ -288,14 +305,14 @@ pub(crate) fn resolved_from_namespaced(
     namespace: String,
     ca_bundle_pem: Option<String>,
 ) -> Result<ResolvedRepository> {
-    let encryption = direct_encryption(AnyRepository::from(&repo))?.clone();
+    check_access(AnyRepository::from(&repo))?;
     let owner_ref = crate::io::owner_ref_for(&repo, "Repository")?;
     let mass_deletion_ack = mass_deletion_ack(&repo);
     Ok(ResolvedRepository {
         kind: RepositoryKind::Repository,
         repo_namespace: Some(namespace),
         backend: repo.spec.backend,
-        encryption,
+        encryption: repo.spec.encryption,
         mover_defaults: repo.spec.mover_defaults,
         identity_defaults: repo.spec.identity_defaults,
         schedule_defaults: repo.spec.schedule_defaults,
@@ -322,14 +339,14 @@ pub(crate) fn resolved_from_cluster(
     repo: ClusterRepository,
     ca_bundle_pem: Option<String>,
 ) -> Result<ResolvedRepository> {
-    let encryption = direct_encryption(AnyRepository::from(&repo))?.clone();
+    check_access(AnyRepository::from(&repo))?;
     let owner_ref = crate::io::owner_ref_for(&repo, "ClusterRepository")?;
     let mass_deletion_ack = mass_deletion_ack(&repo);
     Ok(ResolvedRepository {
         kind: RepositoryKind::ClusterRepository,
         repo_namespace: None,
         backend: repo.spec.backend,
-        encryption,
+        encryption: repo.spec.encryption,
         mover_defaults: repo.spec.mover_defaults,
         identity_defaults: repo.spec.identity_defaults,
         schedule_defaults: repo.spec.schedule_defaults,

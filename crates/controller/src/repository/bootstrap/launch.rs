@@ -16,6 +16,7 @@ use kopiur_api::common::CatalogBounds;
 use super::BootstrapScope;
 use super::finalize::finalize_bootstrap;
 use super::launch_job::{LaunchPlan, launch_job};
+use super::server::{FreshConnect, live_password_version, password_outdated};
 use crate::catalog;
 use crate::context::Context;
 use crate::error::Result;
@@ -53,6 +54,7 @@ pub(crate) async fn bootstrap_via_mover<R: RepoObject>(
         api,
         backend,
     };
+    let route = repo.any().route()?;
     let job_name = io::discovery_job_name_in_use(&ctx.client, job_ns, name).await?;
     let job_api: Api<Job> = Api::namespaced(ctx.client.clone(), job_ns);
 
@@ -90,7 +92,7 @@ pub(crate) async fn bootstrap_via_mover<R: RepoObject>(
     // default `Degrade` opens the circuit breaker to `Degraded`, pausing
     // backups/maintenance/replication until a connect succeeds (see
     // `finalize_probe_failure`).
-    let bootstrapped_before = repo.status_unique_id().is_some();
+    let bootstrapped_before = repo.any().bootstrapped();
     // #380: `spec.seed` is armed ONLY while this repository has never been
     // initialized (`status.uniqueId` unset) — so every routine connect, every
     // health probe and every catalog re-scan of a live repository carries no
@@ -102,8 +104,10 @@ pub(crate) async fn bootstrap_via_mover<R: RepoObject>(
     // of new input (spec edit, credential edit, ack) and, unlike the other two,
     // changes no field the reconciler already watches for staleness: annotating
     // bumps neither `metadata.generation` nor the Secret's `resourceVersion`.
-    let pinned_unique_id = repo.status_unique_id();
-    let create_gate = health::create_gate(
+    let pinned_unique_id = repo.pinned_unique_id();
+    let pinned_unique_id = pinned_unique_id.as_deref();
+    let create_gate = health::create_gate_for(
+        &route,
         repo.any().create_enabled(),
         pinned_unique_id,
         repo.reinit_ack_raw(),
@@ -182,6 +186,16 @@ pub(crate) async fn bootstrap_via_mover<R: RepoObject>(
         chrono::Utc::now(),
     );
     let spec_changed = repo.meta().generation != repo.any().observed_generation();
+    // Behind a kopia server: an acknowledged URL and a changed login are news too, and
+    // neither shows in the generation. Strict like a spec change, so that a refusal is
+    // reported for what it is and a success may record the new URL.
+    let live_password = live_password_version(ctx, repo, &route, job_ns).await?;
+    let fresh = FreshConnect::decide(
+        &route,
+        repo.any().observed_id().as_ref(),
+        repo.any().resolved_credential_version(),
+        live_password.as_deref(),
+    );
     // This finished Job IS the probe's own result (we launched it and stamped
     // `probeAttemptAt`): interpret it gently (the sensor path — `Ready` under Alert
     // or below the threshold, the breaker's `Degraded` past it) and consume it
@@ -193,13 +207,17 @@ pub(crate) async fn bootstrap_via_mover<R: RepoObject>(
     // in its StayReady arm), silently resurrecting a terminally-`Failed` repository.
     // `!reverify`/`!spec_changed`: those are real re-bootstraps of new config and keep
     // the strict `Failed`-on-error semantics; they are never downgraded to an alert.
-    let probe_run = probe.awaits_result() && !spec_changed && !reverify;
+    let probe_run = probe.awaits_result() && !spec_changed && !reverify && !fresh.needed();
     // The LAUNCH-side twin of `probe_run`: this launch is a probe-style re-run, so
     // (a) don't flip the phase to `Initializing` (that would fail the
     // `repository_ready` gate and pause backups) and (b) stamp `probeAttemptAt` so the
     // result is recognised as a probe when it lands.
-    let probe_style_launch =
-        probe_enabled && bootstrapped_before && already_ready && !reverify && !spec_changed;
+    let probe_style_launch = probe_enabled
+        && bootstrapped_before
+        && already_ready
+        && !reverify
+        && !spec_changed
+        && !fresh.needed();
 
     if let Some(job) = job_api.get_opt(&job_name).await? {
         // A terminal Job launched for an OLDER generation is stale evidence:
@@ -212,21 +230,24 @@ pub(crate) async fn bootstrap_via_mover<R: RepoObject>(
         // generation (not `observedGeneration`) is what keeps this
         // livelock-free: the replacement Job carries the current generation,
         // so its own result — success OR failure — is always consumed.
+        let stamped_password =
+            io::bootstrap_job_credential_version(job.metadata.annotations.as_ref());
         if crate::snapshot::job_terminal_state(&job).is_some()
-            && super::stale_bootstrap_job(
-                job.metadata
-                    .annotations
-                    .as_ref()
-                    .and_then(|a| a.get(crate::consts::BOOTSTRAP_GENERATION_ANNOTATION))
-                    .map(String::as_str),
-                repo.meta().generation,
-                job.metadata
-                    .annotations
-                    .as_ref()
-                    .and_then(|a| a.get(crate::consts::BOOTSTRAP_REINIT_ACK_ANNOTATION))
-                    .map(String::as_str),
-                launch_reinit_ack,
-            )
+            && (password_outdated(&route, stamped_password, live_password.as_deref())
+                || super::stale_bootstrap_job(
+                    job.metadata
+                        .annotations
+                        .as_ref()
+                        .and_then(|a| a.get(crate::consts::BOOTSTRAP_GENERATION_ANNOTATION))
+                        .map(String::as_str),
+                    repo.meta().generation,
+                    job.metadata
+                        .annotations
+                        .as_ref()
+                        .and_then(|a| a.get(crate::consts::BOOTSTRAP_REINIT_ACK_ANNOTATION))
+                        .map(String::as_str),
+                    launch_reinit_ack,
+                ))
         {
             tracing::info!(
                 repo = %name,
@@ -237,8 +258,8 @@ pub(crate) async fn bootstrap_via_mover<R: RepoObject>(
                     .and_then(|a| a.get(crate::consts::BOOTSTRAP_REINIT_ACK_ANNOTATION)),
                 live_ack = ?launch_reinit_ack,
                 repo_kind = R::KIND_STR,
-                "replacing a stale finished bootstrap Job (older generation or new \
-                 allow-reinitialize ack)"
+                "replacing a stale finished bootstrap Job (older generation, new \
+                 allow-reinitialize ack, or changed kopia server password)"
             );
             io::delete_mover_run(&ctx.client, job_ns, &job_name).await?;
             return Ok(Action::requeue(Duration::from_secs(5)));
@@ -343,7 +364,7 @@ pub(crate) async fn bootstrap_via_mover<R: RepoObject>(
                     probe_run,
                     seed_armed,
                     &index_blob_observed_at,
-                    io::bootstrap_job_credential_version(job.metadata.annotations.as_ref()),
+                    stamped_password,
                 )
                 .await
             }
@@ -370,7 +391,7 @@ pub(crate) async fn bootstrap_via_mover<R: RepoObject>(
         kopiur_api::consts::DEFAULT_CATALOG_REFRESH_INTERVAL,
         chrono::Utc::now(),
     );
-    if !(reverify || probe.launches() || catalog_create_due) {
+    if !(reverify || probe.launches() || catalog_create_due || fresh.needed()) {
         // The STEADY STATE of a Ready mover-bootstrapped repo
         // (`bootstrap_create_due` is true for any non-Ready phase, so nothing
         // pre-bootstrap reaches here).
@@ -385,10 +406,12 @@ pub(crate) async fn bootstrap_via_mover<R: RepoObject>(
     // `bootstrap_create_due` is unconditionally true for any non-Ready phase —
     // so this launch-side gate is what makes `strict_retry_backoff` real. A
     // spec change bypasses it: the user changed config (e.g. fixed the
-    // endpoint) and expects an immediate retry.
+    // endpoint) and expects an immediate retry. A fresh connect that keeps failing while
+    // the phase stays `Ready` (`onFailure: Alert`) is held the same way: the first one
+    // has no streak and runs at once.
     if !spec_changed
         && let Some(remaining) = health::strict_retry_holdoff(
-            prior_phase == Some(&RepositoryPhase::Degraded),
+            prior_phase == Some(&RepositoryPhase::Degraded) || fresh.needed(),
             repo.any()
                 .health()
                 .and_then(|h| h.consecutive_probe_failures)

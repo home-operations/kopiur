@@ -16,7 +16,7 @@ use crate::io::{self, ResolvedRepository};
 
 use super::{
     BreakerState, DeletionFacts, DeletionPlan, OwnerState, breaker_state, counts_toward_breaker,
-    effective_on_schedule_delete, newest_pending_deletion, owner_state_from,
+    effective_on_schedule_delete, hint_deletion_blocker, newest_pending_deletion, owner_state_from,
     parse_mass_deletion_ack, pending_candidate_namespaces, pending_members, pinned_repo_key,
     plan_deletion, pruned_by, repo_mass_deletion_condition, resolve_repo_for_deletion,
     resolve_terminating_namespaces, schedule_owner_ref, unacked_breaker_count,
@@ -314,6 +314,24 @@ pub(super) async fn gather_deletion_facts(
         Some(resolve_repo_for_deletion(ctx, backup, namespace).await)
     } else {
         None
+    };
+    // A repository that cannot be used as it is stored still exists, and somebody will
+    // edit it. Reading that as "no policy" would release the finalizer of every Snapshot
+    // of a terminating namespace, so it holds them, unless the plan is the same under any
+    // policy.
+    let policy_decides = matches!(
+        plan_deletion(mk(
+            BreakerState::Allowed,
+            true,
+            Some(NamespaceDeletePolicy::Delete)
+        )),
+        DeletionPlan::DeleteSnapshot
+    );
+    let resolved = match resolved {
+        Some(Err(e)) if ns_terminating && policy_decides && e.repository_unusable().is_some() => {
+            return Err(hint_deletion_blocker(e, namespace, &backup.name_any()));
+        }
+        resolved => resolved,
     };
     let ns_policy = resolved
         .as_ref()

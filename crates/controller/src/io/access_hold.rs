@@ -1,9 +1,11 @@
-//! An object whose repository's spec does not say how to reach it, or under what
-//! name kopia records snapshots there ([`Error::Route`]), gets a condition and not
-//! only an Event.
+//! An object that cannot use its repository until somebody edits one of the two
+//! ([`Error::repository_unusable`]) gets a condition and not only an Event: the
+//! repository's spec does not say how to reach it or under what name kopia records
+//! snapshots there, its URL changed without an acknowledgement, or it is behind a
+//! kopia server that cannot do what the object asks for.
 //!
-//! Admission refuses such a repository, so this is for one stored without the
-//! webhook. It is often still marked `Ready`: the repository is parked with its
+//! Admission refuses most of these, so this is for objects stored without the
+//! webhook. The repository is often still marked `Ready`: it is parked with its
 //! phase untouched.
 
 use k8s_openapi::NamespaceResourceScope;
@@ -12,7 +14,9 @@ use kube::{Api, Resource, ResourceExt};
 use serde::de::DeserializeOwned;
 
 use super::{ReadyOutcome, rewrite_live_conditions, set_ready, upsert_condition};
-use crate::error::{Error, Result};
+#[cfg(doc)]
+use crate::error::Error;
+use crate::error::Result;
 
 /// The condition that reports the hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,13 +47,12 @@ where
         + DeserializeOwned
         + std::fmt::Debug,
 {
-    let (Err(Error::Route(err)), Some(namespace)) = (&result, obj.namespace()) else {
+    let unusable = result.as_ref().err().and_then(|e| e.repository_unusable());
+    let (Some((reason, message)), Some(namespace)) = (unusable, obj.namespace()) else {
         return result;
     };
     let api: Api<K> = Api::namespaced(client.clone(), &namespace);
     let (name, generation) = (obj.name_any(), obj.meta().generation);
-    let reason = crate::consts::REPOSITORY_ACCESS_INVALID_REASON;
-    let message = format!("the repository cannot be used: {err}");
     let written = rewrite_live_conditions(&api, &name, |live| {
         let next = match condition {
             HeldCondition::Ready => set_ready(

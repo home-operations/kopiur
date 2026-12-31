@@ -15,7 +15,7 @@ pub enum ServerDenial {
 
 impl ServerDenial {
     /// Read the stderr of a command that was denied.
-    pub(super) fn from_stderr(stderr: &str) -> Self {
+    pub fn from_stderr(stderr: &str) -> Self {
         // The login is checked while the session is set up, before any command runs.
         if stderr.contains("unable to initialize session") {
             ServerDenial::Login

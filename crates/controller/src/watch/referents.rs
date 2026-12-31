@@ -9,8 +9,6 @@ use kube::runtime::reflector::{ObjectRef, Store};
 
 use kopiur_api::{ClusterRepository, Repository, RepositoryReplication, Snapshot, SnapshotPolicy};
 
-use crate::io;
-
 use super::predicates::*;
 
 // Sibling items, in scope for intra-doc links only.
@@ -139,7 +137,7 @@ pub fn configmap_to_repositories(
         return Vec::new();
     };
     select(store, |r: &Repository| {
-        io::backend_tls_ca_configmap(&r.spec.backend) == Some(cm_name.as_str())
+        references_ca_bundle(&r.spec.backend, &cm_name)
             && r.namespace().as_deref() == Some(cm_ns.as_str())
     })
 }
@@ -175,6 +173,6 @@ pub fn configmap_to_cluster_repositories(
 ) -> Vec<ObjectRef<ClusterRepository>> {
     let cm_name = configmap.name_any();
     select(store, |r: &ClusterRepository| {
-        io::backend_tls_ca_configmap(&r.spec.backend) == Some(cm_name.as_str())
+        references_ca_bundle(&r.spec.backend, &cm_name)
     })
 }

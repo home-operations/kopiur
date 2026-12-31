@@ -32,6 +32,7 @@ pub mod repository_replication;
 pub mod restore;
 pub mod run_outcome;
 pub mod server;
+pub mod server_access;
 pub mod snapshot;
 pub mod snapshot_policy;
 pub mod snapshot_replication;

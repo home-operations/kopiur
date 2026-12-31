@@ -52,7 +52,8 @@ pub(crate) struct BootstrapWorkSpecInputs<'a> {
     pub foreign: ForeignSnapshots,
     /// `spec.mode` is `ReadOnly`.
     pub read_only: bool,
-    /// `spec.maintenance.enabled` (default on).
+    /// Whether the operator runs this repository's maintenance
+    /// ([`AnyRepository::maintenance_enabled`](kopiur_api::repository::AnyRepository::maintenance_enabled)).
     pub maintenance_enabled: bool,
     /// An externally-authored `Maintenance` already covers this repository.
     pub foreign_maintenance: bool,

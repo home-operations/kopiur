@@ -6,7 +6,7 @@ use crate::io::{self, ResolvedRepository};
 use crate::snapshot::backend_to_repository_connect;
 use kopiur_api::SnapshotReplication;
 use kopiur_api::snapshot_replication::{IdentityMatcher, PolicyCopyMode, Pruning};
-use kopiur_mover::repo_meta::backend_to_direct_connect;
+use kopiur_mover::repo_meta::direct_to_repository_connect;
 use kopiur_mover::workspec::{
     IdentityMatcherSpec, MirrorSourcePruningSpec, MoverOptions, MoverWorkSpec, NoPruningSpec,
     Operation, PolicyCopyModeSpec, PruningSpec, ReplicationRepositoryRef, ReplicationRetentionSpec,
@@ -53,7 +53,10 @@ pub fn build_snapshot_replication_work_spec(
     Ok(MoverWorkSpec {
         version: 1,
         operation: Operation::SnapshotReplicate(SnapshotReplicateOp {
-            destination: backend_to_direct_connect(&dest.backend, dest.ca_bundle_pem.clone())?,
+            destination: direct_to_repository_connect(
+                dest.direct()?.backend(),
+                dest.ca_bundle_pem.clone(),
+            ),
             destination_repository: ReplicationRepositoryRef {
                 kind: repl.spec.destination_ref.kind.kind_str().to_string(),
                 name: repl.spec.destination_ref.name.clone(),

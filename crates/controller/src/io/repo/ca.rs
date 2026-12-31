@@ -1,10 +1,11 @@
-//! The backend's `tls.caBundleRef`: resolving the PEM bundle a mover trusts.
+//! The CA bundle a backend refers to: S3's `tls.caBundleRef`, or a kopia server's
+//! `trust.caBundle`. Resolves the PEM bundle a mover trusts.
 
 use super::*;
 
 use kopiur_api::backend::Backend;
 
-/// Default key within a `tls.caBundleRef` ConfigMap when unset — re-exported
+/// Default key within a CA-bundle ConfigMap when unset — re-exported
 /// from [`kopiur_api::consts`] (shared with the kubectl-plugin's client-side
 /// resolver, which must agree on the default).
 pub use kopiur_api::consts::DEFAULT_CA_BUNDLE_KEY;
@@ -15,11 +16,11 @@ pub use kopiur_api::consts::DEFAULT_CA_BUNDLE_KEY;
 /// not later as an opaque work-spec-too-large build failure.
 pub const MAX_CA_BUNDLE_BYTES: usize = 64 * 1024;
 
-/// Resolve the PEM content of a backend's `tls.caBundleRef` ConfigMap, or
-/// `Ok(None)` when the backend declares none.
+/// Resolve the PEM content of the CA bundle a backend refers to
+/// ([`Backend::ca_bundle`]), or `Ok(None)` when it refers to none.
 ///
 /// **Namespace rule** (mirrors the `SecretKeyRef` convention documented on
-/// [`kopiur_api::common::SecretKeyRef`]): `ConfigMapKeyRef` carries no
+/// [`kopiur_api::common::SecretKeyRef`]): the reference carries no
 /// namespace, so a namespaced `Repository`'s bundle lives in the repository's
 /// own namespace (`referrer_ns`), and a `ClusterRepository`'s in the operator's
 /// namespace (`operator_ns`, from `KOPIUR_NAMESPACE`). The content — never a
@@ -37,35 +38,35 @@ pub async fn resolve_backend_ca(
     operator_ns: Option<&str>,
 ) -> Result<Option<String>> {
     use k8s_openapi::api::core::v1::ConfigMap;
-    let Some(key_ref) = kopiur_mover::repo_meta::backend_tls_ca_keyref(backend) else {
+    let Some(bundle) = backend.ca_bundle() else {
         return Ok(None);
     };
-    // An empty `caBundleRef: {}` is webhook-rejected (`validate_backend`), but
+    let field = bundle.field;
+    // A reference without a name is webhook-rejected (`validate_backend`), but
     // this runs defensively on possibly-pre-webhook objects: surface it, don't
     // silently skip TLS trust the user asked for.
-    let Some(cm_name) = key_ref.config_map_name.as_deref() else {
-        return Err(Error::Validation(
-            "tls.caBundleRef is set but names no ConfigMap. Fix: set \
-             tls.caBundleRef.configMapName, or remove the caBundleRef block"
-                .to_string(),
-        ));
+    let Some(cm_name) = bundle.config_map else {
+        return Err(Error::Validation(format!(
+            "{field} is set but names no ConfigMap. Fix: set {}, or remove {field}",
+            bundle.name_field
+        )));
     };
     let ns = match referrer_ns.or(operator_ns) {
         Some(ns) => ns.to_string(),
         None => {
             return Err(Error::Invariant(format!(
-                "cannot find tls.caBundleRef ConfigMap {cm_name:?}: a \
+                "cannot find {field} ConfigMap {cm_name:?}: a \
                  ClusterRepository's CA bundle lives in the operator's namespace, \
                  but KOPIUR_NAMESPACE is unset. Fix: set KOPIUR_NAMESPACE, or use a \
                  namespaced Repository"
             )));
         }
     };
-    let key = key_ref.key.as_deref().unwrap_or(DEFAULT_CA_BUNDLE_KEY);
+    let key = bundle.key;
     let api: Api<ConfigMap> = Api::namespaced(client.clone(), &ns);
     let cm = api.get_opt(cm_name).await?.ok_or_else(|| {
         Error::MissingCaBundle(format!(
-            "tls.caBundleRef ConfigMap {ns}/{cm_name} not found. Fix: create it with \
+            "{field} ConfigMap {ns}/{cm_name} not found. Fix: create it with \
              the PEM CA bundle under key {key:?}"
         ))
     })?;
@@ -92,21 +93,21 @@ pub async fn resolve_backend_ca(
             .cloned()
             .collect();
         return Err(Error::MissingCaBundle(format!(
-            "tls.caBundleRef ConfigMap {ns}/{cm_name} has no key {key:?} (found: \
+            "{field} ConfigMap {ns}/{cm_name} has no key {key:?} (found: \
              {available:?}). Fix: add the PEM CA bundle under that key, or set \
-             tls.caBundleRef.key"
+             {field}.key"
         )));
     };
     if !pem.contains("BEGIN CERTIFICATE") {
         return Err(Error::Validation(format!(
-            "tls.caBundleRef ConfigMap {ns}/{cm_name} key {key:?} is not a PEM \
+            "{field} ConfigMap {ns}/{cm_name} key {key:?} is not a PEM \
              certificate bundle (no \"BEGIN CERTIFICATE\" block). Fix: store the CA \
              chain PEM-encoded"
         )));
     }
     if pem.len() > MAX_CA_BUNDLE_BYTES {
         return Err(Error::Validation(format!(
-            "tls.caBundleRef ConfigMap {ns}/{cm_name} key {key:?} is {} bytes, \
+            "{field} ConfigMap {ns}/{cm_name} key {key:?} is {} bytes, \
              over the {MAX_CA_BUNDLE_BYTES}-byte limit. Fix: keep only the CA chain \
              this endpoint needs",
             pem.len()

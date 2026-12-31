@@ -90,7 +90,7 @@ pub(super) async fn resolve_succeeded_snapshot(
     let Some(connect) = in_process_lookup_connect(&repo.backend) else {
         return Ok(None);
     };
-    let creds = io::repo_credentials(&repo.encryption);
+    let creds = io::repo_credentials(repo.direct()?.encryption());
     let password = io::read_repo_password(&ctx.client, namespace, &creds).await?;
     let client = ctx
         .kopia

@@ -49,17 +49,32 @@ pub enum Error {
     #[error(transparent)]
     Route(#[from] kopiur_api::RouteError),
 
-    /// This object can never use the repository it names, because that one is
-    /// behind a kopia server ([`kopiur_api::StorageOnlyConsumer`]). Structural:
-    /// one of the two has to be edited.
+    /// The repository's spec is readable, but does not agree with what the
+    /// repository was set up against (`status.uniqueId`), or asks a kopia server
+    /// for something it cannot do. Structural for the same reason as
+    /// [`Error::Route`]. The repository's own reconciler parks it with the same
+    /// message.
+    #[error("{0}")]
+    RepositoryParked(kopiur_api::ValidationError),
+
+    /// This object cannot use the repository it names, because that one is
+    /// behind a kopia server ([`kopiur_api::StorageOnlyConsumer`], or a policy
+    /// setting such a repository cannot honor). Structural: one of the two has to
+    /// be edited.
     #[error("{0}")]
     ServerRepositoryRefused(kopiur_api::ValidationError),
 
-    /// The repository is reached through a kopia server, which this code cannot
-    /// use yet. Structural for the same reason as [`Error::Route`]. Never a
-    /// [`Error::MissingDependency`]: the repository exists.
-    #[error(transparent)]
-    KopiaServerUnsupported(#[from] kopiur_mover::repo_meta::KopiaServerUnsupported),
+    /// A deleted `Snapshot` cannot be cleaned up because of `source`, so its
+    /// finalizer stays. Everything about retrying is `source`'s; this only adds the
+    /// way out to its message, for the errors that carry a typed cause.
+    #[error("{hint}")]
+    SnapshotCleanupBlocked {
+        /// Why the cleanup cannot run.
+        #[source]
+        source: Box<Error>,
+        /// The whole message: `source`'s, then how to give the snapshot up.
+        hint: String,
+    },
 
     /// A required referenced object (Repository, SnapshotPolicy, …) was not
     /// found. Transient: it may appear shortly (GitOps apply ordering).
@@ -308,10 +323,11 @@ impl Error {
                     ErrorClass::Terminal
                 }
             }
+            Error::SnapshotCleanupBlocked { source, .. } => source.class(),
             Error::Validation(_)
             | Error::Route(_)
+            | Error::RepositoryParked(_)
             | Error::ServerRepositoryRefused(_)
-            | Error::KopiaServerUnsupported(_)
             | Error::BlockedOnGrant(_)
             | Error::MissingRecordedIdentity(_)
             | Error::MissingSourcePvc(_)

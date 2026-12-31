@@ -41,26 +41,68 @@ fn reference(kind: &str) -> RepositoryRef {
     serde_json::from_value(json!({ "kind": kind, "name": "nas" })).unwrap()
 }
 
+/// A context whose API server holds a server repository pinned to `unique_id`.
+fn pinned(kind: &str, unique_id: &str, annotations: Value) -> Context {
+    let mut spec = json!({ "backend": server("PerPolicy") });
+    spec["allowedNamespaces"] = json!({ "all": true });
+    Context::test_context(kopiur_testkit::json_client(
+        json!({ "apiVersion": "kopiur.home-operations.com/v1alpha1", "kind": kind,
+                "metadata": { "name": "nas", "namespace": "media", "uid": "u",
+                              "annotations": annotations },
+                "spec": spec, "status": { "phase": "Ready", "uniqueId": unique_id } }),
+        "media",
+    ))
+}
+
+async fn both_resolvers(ctx: &Context, kind: &str) -> [Result<ResolvedRepository>; 2] {
+    let rref = reference(kind);
+    [
+        resolve_repository_ref_cached(ctx, &rref, "media").await,
+        crate::io::resolve_repository_ref(&ctx.client, &rref, "media", None).await,
+    ]
+}
+
 #[tokio::test]
-async fn a_server_repository_does_not_resolve_and_is_not_reported_missing() {
+async fn a_server_repository_resolves_with_its_logins_credentials() {
     for kind in KINDS {
-        let ctx = ctx(kind, json!({ "backend": server("PerPolicy") }));
-        let rref = reference(kind);
-        for result in [
-            resolve_repository_ref_cached(&ctx, &rref, "media").await,
-            crate::io::resolve_repository_ref(&ctx.client, &rref, "media", None).await,
-        ] {
-            let err = result.expect_err("a server cannot be used yet");
-            assert!(matches!(err, Error::KopiaServerUnsupported(_)), "{err:?}");
-            assert_eq!(err.class(), ErrorClass::Structural);
-            let (reason, _) = unresolved_repository_report(&err, "source repository").unwrap();
-            assert_eq!(reason, crate::consts::KOPIA_SERVER_UNSUPPORTED_REASON);
+        for id in ["", "kopia-server:https://kopia:51515"] {
+            for repo in both_resolvers(&pinned(kind, id, json!({})), kind).await {
+                let repo = repo.expect("a server repository can be used");
+                assert_eq!(repo.encryption, None);
+                let route = repo.route().unwrap();
+                assert_eq!(route.credentials().password().name, "login");
+                // Work that needs the storage never gets one.
+                assert!(matches!(repo.direct(), Err(Error::Invariant(_))));
+            }
         }
         let unreadable = self::ctx(kind, json!({ "backend": { "s3": { "bucket": "b" } } }));
-        let err = resolve_repository_ref_cached(&unreadable, &rref, "media")
-            .await
-            .expect_err("no password");
-        assert!(matches!(err, Error::Route(_)), "{err:?}");
+        for repo in both_resolvers(&unreadable, kind).await {
+            assert!(matches!(repo, Err(Error::Route(_))), "{repo:?}");
+        }
+    }
+}
+
+/// The repository's own reconciler parks it, but it stays `Ready`. So whoever resolves it
+/// has to refuse as well, or a backup would connect to the new URL.
+#[tokio::test]
+async fn nobody_gets_a_repository_whose_url_changed_unacknowledged() {
+    let key = kopiur_api::consts::ALLOW_SERVER_URL_CHANGE_ANNOTATION;
+    for kind in KINDS {
+        for id in ["kopia-server:https://old:51515", "kopia-server:", "9f3a"] {
+            for repo in both_resolvers(&pinned(kind, id, json!({})), kind).await {
+                let err = repo.expect_err("parked");
+                assert!(matches!(err, Error::RepositoryParked(_)), "{err:?}");
+                assert_eq!(err.class(), ErrorClass::Structural);
+                let (reason, _) = unresolved_repository_report(&err, "source").unwrap();
+                assert_eq!(reason, crate::consts::REPOSITORY_ACCESS_INVALID_REASON);
+            }
+        }
+        let acked = json!({ key: "https://kopia:51515" });
+        for repo in
+            both_resolvers(&pinned(kind, "kopia-server:https://old:51515", acked), kind).await
+        {
+            repo.expect("acknowledged");
+        }
     }
 }
 
@@ -105,7 +147,7 @@ async fn the_shared_identity_limit_is_checked_again() {
             .await
             .expect_err("Login shares one identity");
         assert!(
-            matches!(&err, Error::Validation(m) if m.contains("maxParallelSnapshots")),
+            matches!(&err, Error::ServerRepositoryRefused(m) if m.to_string().contains("maxParallelSnapshots")),
             "{err}"
         );
         let per_policy = ctx(kind, json!({ "backend": server("PerPolicy") }));

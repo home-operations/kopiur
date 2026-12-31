@@ -110,5 +110,6 @@ mod candidates;
 mod golden_direct;
 mod identity_matching;
 mod recorded_names;
+mod repository_access;
 mod retention_gating;
 mod stream_identity;

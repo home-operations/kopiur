@@ -27,6 +27,7 @@ use kube::Api;
 use kube::runtime::reflector::ObjectRef;
 
 use kopiur_api::common::RepositoryRef;
+use kopiur_api::repository::AnyRepository;
 use kopiur_api::{ClusterRepository, Repository, SnapshotPolicy};
 
 use crate::context::Context;
@@ -204,13 +205,9 @@ pub fn unresolved_repository_report(err: &Error, role: &str) -> Option<(&'static
             Some((crate::consts::KOPIA_SERVER_REFUSED_REASON, e.to_string()))
         }
         // Both describe the referenced repository and clear only with an edit of it.
-        Error::Route(e) => Some((
+        Error::Route(_) | Error::RepositoryParked(_) => Some((
             crate::consts::REPOSITORY_ACCESS_INVALID_REASON,
-            format!("{role}: {e}"),
-        )),
-        Error::KopiaServerUnsupported(e) => Some((
-            crate::consts::KOPIA_SERVER_UNSUPPORTED_REASON,
-            format!("{role}: {e}"),
+            format!("{role}: {err}"),
         )),
         Error::Kube(_)
         | Error::Kopia(_)
@@ -225,6 +222,7 @@ pub fn unresolved_repository_report(err: &Error, role: &str) -> Option<(&'static
         | Error::WebhookSetup(_)
         | Error::WebhookCert(_)
         | Error::CatalogExpiryIncomplete { .. }
+        | Error::SnapshotCleanupBlocked { .. }
         | Error::ChildRejected { .. } => None,
     }
 }
@@ -333,7 +331,7 @@ pub async fn repository_maintainable_cached(
                 repo.spec.suspend,
                 crate::health::maintenance_may_proceed(
                     status.and_then(|s| s.phase.as_ref()),
-                    status.and_then(|s| s.unique_id.as_deref()),
+                    AnyRepository::from(&*repo).bootstrapped(),
                     status.map(|s| s.conditions.as_slice()).unwrap_or(&[]),
                 ),
             ))
@@ -347,7 +345,7 @@ pub async fn repository_maintainable_cached(
                 repo.spec.suspend,
                 crate::health::maintenance_may_proceed(
                     status.and_then(|s| s.phase.as_ref()),
-                    status.and_then(|s| s.unique_id.as_deref()),
+                    AnyRepository::from(&*repo).bootstrapped(),
                     status.map(|s| s.conditions.as_slice()).unwrap_or(&[]),
                 ),
             ))

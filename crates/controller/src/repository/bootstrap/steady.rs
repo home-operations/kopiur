@@ -73,7 +73,7 @@ pub(crate) async fn steady_state_pass<R: RepoObject>(s: BootstrapScope<'_, R>) -
             recorded_version: fresh_any.and_then(|f| f.resolved_credential_version()),
         },
         job_ns,
-        &io::direct_encryption(repo.any())?.password_secret_ref.name,
+        &repo.any().route()?.credentials().password().name,
     )
     .await
     {

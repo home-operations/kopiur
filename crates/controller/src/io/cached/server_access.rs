@@ -21,9 +21,6 @@ pub async fn resolve_storage_repository_cached(
             Ok(()) => Ok(repo),
             Err(e) => Err(Error::ServerRepositoryRefused(e)),
         },
-        Err(Error::KopiaServerUnsupported(_)) => Err(Error::ServerRepositoryRefused(
-            validate::storage_consumer_error(consumer, repo_ref),
-        )),
         Err(e) => Err(e),
     }
 }
@@ -54,7 +51,7 @@ pub async fn ensure_policy_fits_repository(
     };
     match backend {
         Some(backend) => validate::validate_policy_for_repository(spec, repo_ref, &backend)
-            .map_err(|e| Error::Validation(e.to_string())),
+            .map_err(Error::ServerRepositoryRefused),
         None => Ok(()),
     }
 }

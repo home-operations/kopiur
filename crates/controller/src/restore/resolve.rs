@@ -250,14 +250,7 @@ pub(super) async fn resolve_snapshot(
     // ABSOLUTE deadline anchored at `wait_anchor` — the instant the window OPENED
     // (`ensure_wait_anchor`), so the in-Job wait matches the snapshotRef path and is
     // stable across pod retries — polled by the mover until that wall-clock instant.
-    let on_missing = effective_on_missing(
-        restore
-            .spec
-            .policy
-            .as_ref()
-            .and_then(|p| p.on_missing_snapshot),
-        &restore.spec.source,
-    );
+    let on_missing = on_missing_for(ctx, restore, namespace, cache).await?;
     let wait_deadline = wait_deadline_rfc3339(
         wait_anchor,
         restore

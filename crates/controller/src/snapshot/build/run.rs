@@ -156,9 +156,12 @@ pub(in crate::snapshot) fn build_backup_run(
         },
     };
 
+    let route = repo.route()?;
+    let credentials = route.credentials();
+    let secrets = credentials.secret_refs(None);
     let creds_secrets = io::repo_creds(
-        io::mover_creds_secrets(&repo.backend, &repo.encryption),
-        &repo.encryption,
+        secrets.into_iter().map(|secret| secret.name).collect(),
+        &credentials,
     );
 
     // Effective kopia cache budgets: the repository's cacheDefaults overlaid by this

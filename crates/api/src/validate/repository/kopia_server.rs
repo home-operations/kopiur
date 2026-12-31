@@ -40,7 +40,7 @@ pub fn validate_repository_access(repo: AnyRepository<'_>) -> Vec<ValidationErro
         errs.extend(validate_backend(view.backend).err());
     }
     errs.extend(access_errors(&view));
-    errs.extend(validate_pin(view.backend, repo.observed_id()).err());
+    errs.extend(validate_repository_pin(repo).err());
     errs
 }
 
@@ -87,9 +87,21 @@ fn asks_for_index_blob_warning(health: Option<&RepositoryHealthSpec>) -> bool {
         .is_some_and(|n| n != 0 && n != DEFAULT_INDEX_BLOB_WARN_THRESHOLD)
 }
 
-/// `status.uniqueId` must be of the kind `spec.backend` produces. Which server or
-/// which storage it names is not compared here.
-fn validate_pin(backend: &Backend, pinned: Option<ObservedRepositoryId>) -> ValidationResult {
+/// `status.uniqueId` must name what `spec.backend` reaches: the same kind, and for a
+/// kopia server the same URL, unless the
+/// [`ALLOW_SERVER_URL_CHANGE_ANNOTATION`] names the new one. Which storage a direct
+/// pin names is not compared here.
+///
+/// Admission runs [`validate_server_url_change`] on the edit itself. This is the same
+/// rule for an object that is already stored, so that nothing connects to an
+/// unacknowledged URL on a cluster without the webhook. Everything that is about to
+/// use a repository has to ask, not only the repository's own reconciler: a parked
+/// repository keeps its `Ready` phase.
+///
+/// A malformed `spec.backend.kopiaServer.url` is reported by [`validate_backend`],
+/// not here.
+pub fn validate_repository_pin(repo: AnyRepository<'_>) -> ValidationResult {
+    let backend = repo.spec_backend();
     let mismatch = |pinned: ObservedRepositoryId, expected| {
         Err(ServerAccessError::PinMismatch {
             backend: backend.kind_str(),
@@ -98,24 +110,54 @@ fn validate_pin(backend: &Backend, pinned: Option<ObservedRepositoryId>) -> Vali
         }
         .into())
     };
-    match (backend.kopia_server(), pinned) {
-        (_, None)
-        | (None, Some(ObservedRepositoryId::Direct(_)))
-        | (
-            Some(_),
-            Some(ObservedRepositoryId::Server(_) | ObservedRepositoryId::UnreadableServer(_)),
-        ) => Ok(()),
-        (Some(_), Some(pinned @ ObservedRepositoryId::Direct(_))) => {
+    match (backend.split(), repo.observed_id()) {
+        (_, None) | (BackendRef::Direct(_), Some(ObservedRepositoryId::Direct(_))) => Ok(()),
+        (BackendRef::Server(_), Some(pinned @ ObservedRepositoryId::Direct(_))) => {
             mismatch(pinned, "direct storage")
         }
         (
-            None,
+            BackendRef::Direct(_),
             Some(
                 pinned @ (ObservedRepositoryId::Server(_)
                 | ObservedRepositoryId::UnreadableServer(_)),
             ),
         ) => mismatch(pinned, "a kopia server"),
+        (
+            BackendRef::Server(server),
+            Some(
+                pinned @ (ObservedRepositoryId::Server(_)
+                | ObservedRepositoryId::UnreadableServer(_)),
+            ),
+        ) => {
+            let Ok(url) = ServerUrl::parse(&server.url) else {
+                return Ok(());
+            };
+            validate_server_pin(&pinned, &url, repo.meta().annotations.as_ref())
+        }
     }
+}
+
+/// [`validate_repository_pin`] for a server at `url`. A pin nobody can read matches no
+/// URL, so it needs the acknowledgement like a changed one.
+fn validate_server_pin(
+    pinned: &ObservedRepositoryId,
+    url: &ServerUrl,
+    annotations: Option<&BTreeMap<String, String>>,
+) -> ValidationResult {
+    if pinned.is_server_at(url) || server_url_change_acknowledged(annotations, url) {
+        return Ok(());
+    }
+    let url = url.to_string();
+    Err(match pinned {
+        ObservedRepositoryId::UnreadableServer(pin) => ServerAccessError::PinUnreadable {
+            pinned: pin.as_str().to_string(),
+            url,
+        },
+        ObservedRepositoryId::Direct(_) | ObservedRepositoryId::Server(_) => {
+            ServerAccessError::UrlChangeNotAcknowledged { url }
+        }
+    }
+    .into())
 }
 
 /// An UPDATE may not move between direct storage and a kopia server. The CRD
@@ -157,11 +199,9 @@ pub fn validate_server_url_change(
     if ServerUrl::parse(&old.url).is_ok_and(|old| old == url) {
         return Ok(());
     }
-    let same_repository = match old_unique_id.and_then(ObservedRepositoryId::parse) {
-        None => true,
-        Some(ObservedRepositoryId::Server(pinned)) => pinned == url,
-        Some(ObservedRepositoryId::Direct(_) | ObservedRepositoryId::UnreadableServer(_)) => false,
-    };
+    let same_repository = old_unique_id
+        .and_then(ObservedRepositoryId::parse)
+        .is_none_or(|pinned| pinned.is_server_at(&url));
     if same_repository || server_url_change_acknowledged(annotations, &url) {
         return Ok(());
     }

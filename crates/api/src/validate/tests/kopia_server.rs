@@ -1,14 +1,11 @@
-use std::collections::BTreeMap;
-
 use super::*;
 use crate::backend::Backend;
-use crate::consts::ALLOW_SERVER_URL_CHANGE_ANNOTATION;
 use crate::error::{RouteError, ServerAccessError, StorageOnlyConsumer, StorageOnlyField};
 use crate::repository::{AnyRepository, Repository};
 use crate::testutil::from_yaml;
 use crate::{ClusterRepository, message_shape_issue};
 
-const SERVER: &str = "backend: { kopiaServer: { url: \"https://kopia:51515\", login: \
+pub(super) const SERVER: &str = "backend: { kopiaServer: { url: \"https://kopia:51515\", login: \
      { username: kopiur, hostname: cluster-a, passwordSecretRef: { name: login } } } }\n";
 const DIRECT: &str = "backend: { s3: { bucket: b } }\n";
 const ENCRYPTION: &str = "encryption: { passwordSecretRef: { name: pw } }\n";
@@ -68,7 +65,7 @@ fn field_yaml(field: StorageOnlyField) -> &'static str {
     }
 }
 
-fn assert_well_formed(e: &ValidationError) {
+pub(super) fn assert_well_formed(e: &ValidationError) {
     let msg = e.to_string();
     assert_eq!(message_shape_issue(&msg), None, "{msg}");
     assert!(msg.contains("Fix: "), "{msg}");
@@ -242,133 +239,25 @@ fn a_pin_of_the_other_kind_stops_the_reconcilers() {
                 ),
                 "{e:?}"
             );
-            assert!(e.to_string().contains(pin), "{e}");
+            let msg = e.to_string();
+            assert!(msg.contains(pin), "{e}");
             assert_well_formed(e);
+            // The CRD and the webhook refuse the way back, so it is no advice.
+            assert!(!msg.contains("restore the previous"), "{e}");
+            assert!(msg.contains("create it again"), "{e}");
         }
     }
     for (body, pin) in [
         (direct.as_str(), "9f3a"),
         (direct.as_str(), ""),
         (SERVER, "kopia-server:https://kopia:51515"),
-        (SERVER, "kopia-server:"),
         (SERVER, ""),
     ] {
         assert_eq!(reconciled(body, Some(pin)), [vec![], vec![]], "{pin}");
     }
 }
 
-#[test]
-fn a_new_url_needs_an_acknowledgement_naming_it() {
-    let at = |url: &str| -> Backend {
-        from_yaml(&format!(
-            "kopiaServer: {{ url: \"{url}\", login: {{ username: u, hostname: h, \
-             passwordSecretRef: {{ name: l }} }} }}"
-        ))
-    };
-    let (old, new) = (at("https://old:51515"), at("https://new:51515"));
-    let pin = Some("kopia-server:https://old:51515");
-    let ack = |value: &str| {
-        BTreeMap::from([(
-            ALLOW_SERVER_URL_CHANGE_ANNOTATION.to_string(),
-            value.to_string(),
-        )])
-    };
-    let refused: ValidationError = ServerAccessError::UrlChangeNotAcknowledged {
-        url: "https://new:51515".into(),
-    }
-    .into();
-    assert_well_formed(&refused);
-    assert!(
-        refused
-            .to_string()
-            .contains("kopiur.home-operations.com/allow-server-url-change: https://new:51515"),
-        "{refused}"
-    );
-
-    for annotations in [
-        None,
-        Some(ack("true")),
-        Some(ack("https://old:51515")),
-        Some(ack("")),
-    ] {
-        assert_eq!(
-            validate_server_url_change(&old, &new, pin, annotations.as_ref()),
-            Err(refused.clone()),
-            "{annotations:?}"
-        );
-    }
-    // A pin nobody can read still means the repository was in use.
-    for pin in ["kopia-server:", "9f3a"] {
-        assert_eq!(
-            validate_server_url_change(&old, &new, Some(pin), None),
-            Err(refused.clone())
-        );
-    }
-    for value in ["https://new:51515", "https://NEW:51515/"] {
-        let ok = validate_server_url_change(&old, &new, pin, Some(&ack(value)));
-        assert_eq!(ok, Ok(()), "{value}");
-    }
-}
-
-#[test]
-fn a_url_edit_that_changes_no_repository_needs_no_acknowledgement() {
-    let at = |url: &str| -> Backend {
-        from_yaml(&format!(
-            "kopiaServer: {{ url: \"{url}\", login: {{ username: u, hostname: h, \
-             passwordSecretRef: {{ name: l }} }} }}"
-        ))
-    };
-    let pin = Some("kopia-server:https://a:443");
-    let s3: Backend = from_yaml("s3: { bucket: b }");
-    let other: Backend = from_yaml("s3: { bucket: c }");
-    for (why, old, new, pin) in [
-        (
-            "another spelling",
-            at("https://a"),
-            at("https://A:443/"),
-            pin,
-        ),
-        ("never connected", at("https://a"), at("https://b"), None),
-        (
-            "never connected",
-            at("https://a"),
-            at("https://b"),
-            Some(""),
-        ),
-        (
-            "back to the pinned URL",
-            at("https://b"),
-            at("https://a"),
-            pin,
-        ),
-        (
-            "the URL itself is untouched",
-            at("https://b"),
-            at("https://b"),
-            pin,
-        ),
-        (
-            "an unreadable URL, untouched",
-            at("http://b"),
-            at("http://b"),
-            pin,
-        ),
-        (
-            "refused by validate_backend",
-            at("https://a"),
-            at("http://b"),
-            pin,
-        ),
-        ("not a server", s3, other, Some("9f3a")),
-    ] {
-        assert_eq!(
-            validate_server_url_change(&old, &new, pin, None),
-            Ok(()),
-            "{why}"
-        );
-    }
-}
-
+/// The stored object, not the edit: a cluster without the webhook never saw one.
 #[test]
 fn consumers_that_need_the_storage_refuse_a_server() {
     let refs: [RepositoryRef; 2] = [

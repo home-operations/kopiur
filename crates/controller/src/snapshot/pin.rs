@@ -16,6 +16,7 @@ use crate::context::Context;
 use crate::error::Result;
 use crate::io;
 use crate::jobs::{self, JobLimits, MoverJobInputs};
+use crate::server_access::KopiaWrites;
 
 use super::{
     FoundPinJob, PinAction, TERMINAL_SNAPSHOT_STEADY_REQUEUE, existing_conditions, find_pin_job,
@@ -23,6 +24,10 @@ use super::{
     pin_job_target, repo_job_identity, repository_connect, resolve_identity_for,
     resolve_recipe_cached, run_labels, snapshot_anchor,
 };
+
+/// How long a pin that a read-only repository refuses waits. Nothing but an edit of the
+/// repository changes it.
+const READ_ONLY_PIN_REQUEUE: Duration = Duration::from_secs(600);
 
 /// #689: whether a pin/unpin mover must wait because its repository is
 /// suspended (a suspended repository runs no new mover work). Only
@@ -46,6 +51,37 @@ pub(super) async fn pin_held_by_suspended_repository(
         }
         io::RepositoryAvailability::Available | io::RepositoryAvailability::NotReady => Ok(false),
     }
+}
+
+/// A read-only repository behind a kopia server: nothing is started, because the server
+/// would carry the change out ([`KopiaWrites::RefusedHere`]). Says so on `Pinned`, which
+/// keeps the observed state.
+async fn hold_pin_read_only(
+    backup: &Snapshot,
+    api: &Api<Snapshot>,
+    name: &str,
+    repo_ref: &kopiur_api::common::RepositoryRef,
+    observed: Option<bool>,
+) -> Result<Action> {
+    let message = format!(
+        "{} `{}` is mode: ReadOnly, so spec.pin is not applied. Fix: set spec.mode: ReadWrite on \
+         it, or change spec.pin back",
+        repo_ref.kind.kind_str(),
+        repo_ref.name
+    );
+    io::rewrite_live_conditions(api, name, |live| {
+        let next = io::upsert_condition(
+            live,
+            crate::consts::PINNED_CONDITION,
+            observed.unwrap_or(false),
+            crate::consts::REPOSITORY_READ_ONLY_REASON,
+            &message,
+            backup.meta().generation,
+        );
+        (next != live).then_some(next)
+    })
+    .await?;
+    Ok(Action::requeue(READ_ONLY_PIN_REQUEUE))
 }
 
 /// Reconcile kopia's snapshot-pin state with `Snapshot.spec.pin` (ADR-0005 §13(c)),
@@ -109,6 +145,13 @@ pub(super) async fn reconcile_pin(
     if pin_held_by_suspended_repository(ctx, repo_ref, namespace, name).await? {
         return Ok(Action::requeue(Duration::from_secs(60)));
     }
+    let route = repo.route()?;
+    match KopiaWrites::in_repository(&route, repo.mode) {
+        KopiaWrites::UpToKopia => {}
+        KopiaWrites::RefusedHere => {
+            return hold_pin_read_only(backup, api, name, repo_ref, observed).await;
+        }
+    }
     let identity = mover_identity(resolve_identity_for(
         &config,
         namespace,
@@ -139,7 +182,7 @@ pub(super) async fn reconcile_pin(
     if creds.projected > 0 {
         ctx.metrics.inc_secrets_projected(&job_ns, creds.projected);
     }
-    let creds_secrets = io::repo_creds(creds.names, &repo.encryption);
+    let creds_secrets = io::repo_creds(creds.names, &route.credentials());
     let work_spec = MoverWorkSpec {
         version: 1,
         operation: Operation::SnapshotPin(SnapshotPinOp {

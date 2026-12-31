@@ -43,6 +43,7 @@ mod recorded_verdict;
 mod repository_volume_and_artifacts;
 mod restore_flags;
 mod retry_edge_cases;
+mod server_missing_snapshot;
 mod single_claim_mirror;
 mod stream_identity;
 mod suspension_holds;

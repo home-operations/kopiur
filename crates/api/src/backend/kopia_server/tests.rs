@@ -243,6 +243,23 @@ fn a_repository_backend_selects_a_server_and_owns_no_storage() {
     assert_eq!(backend.workload_identity(), None);
     assert_eq!(backend.tls_ca_bundle_ref(), None);
 
+    // Its CA bundle is its own.
+    let ca = backend.ca_bundle().expect("a CA bundle");
+    assert_eq!((ca.config_map, ca.key), (Some("ca"), "ca.crt"));
+    assert_eq!(ca.field, "spec.backend.kopiaServer.trust.caBundle");
+    for trust in ["systemRoots: {}", "fingerprint: { sha256: ab }"] {
+        let other: Backend = from_yaml(&format!(
+            "kopiaServer: {{ url: \"https://kopia\", trust: {{ {trust} }}, login: {{ username: u, \
+             hostname: h, passwordSecretRef: {{ name: l }} }} }}"
+        ));
+        assert_eq!(other.ca_bundle(), None, "{trust}");
+    }
+    let s3: Backend =
+        from_yaml("s3: { bucket: b, tls: { caBundleRef: { configMapName: s3-ca, key: k } } }");
+    let ca = s3.ca_bundle().expect("a CA bundle");
+    assert_eq!((ca.config_map, ca.key), (Some("s3-ca"), "k"));
+    assert_eq!(ca.field, "tls.caBundleRef");
+
     let s3: Backend = from_yaml("s3: { bucket: b }");
     assert_eq!(s3.kopia_server(), None);
 }

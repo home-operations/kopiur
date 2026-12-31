@@ -10,10 +10,12 @@ use kube::runtime::controller::Action;
 use kopiur_api::RepositoryPhase;
 use kopiur_api::backend::Backend;
 use kopiur_api::common::CatalogBounds;
+use kopiur_api::repository::{CatalogVisibility, RepositoryRoute};
 use kopiur_mover::bootstrap::BootstrapResult;
 
 use super::BootstrapScope;
 use super::failure::finalize_bootstrap_failure;
+use super::server::next_unique_id;
 use crate::catalog;
 use crate::error::Result;
 use crate::health;
@@ -66,6 +68,7 @@ pub(crate) async fn finalize_bootstrap<R: RepoObject>(
         api,
         backend,
     } = s;
+    let route = repo.any().route()?;
     let result = status::read_bootstrap_result(ctx, job_ns, job_name).await?;
 
     // Classify the (result, job state) pair as a typed outcome (ADR §5.5): a
@@ -113,8 +116,8 @@ pub(crate) async fn finalize_bootstrap<R: RepoObject>(
         index_blob_event,
     } = success_patch(
         repo,
+        &route,
         backend,
-        name,
         &result,
         job_cred_version,
         index_blob_observed_at,
@@ -251,7 +254,7 @@ pub(crate) async fn finalize_bootstrap<R: RepoObject>(
             name,
             &result.snapshots,
             snapshot_count,
-            &catalog::coverage_for(&result),
+            &catalog::coverage_for(CatalogVisibility::for_route(&route), &result),
             result.foreign_suffix_dropped,
             result.logical_bytes,
         )
@@ -310,8 +313,8 @@ pub(crate) struct SuccessPatch {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn success_patch<R: RepoObject>(
     repo: &R,
+    route: &RepositoryRoute,
     backend: &Backend,
-    name: &str,
     result: &BootstrapResult,
     job_cred_version: Option<&str>,
     index_blob_observed_at: &str,
@@ -339,7 +342,7 @@ pub(crate) fn success_patch<R: RepoObject>(
     let mut status_patch = serde_json::json!({
         "phase": "Ready",
         "backend": backend.kind_str(),
-        "uniqueId": result.unique_id,
+        "uniqueId": next_unique_id(repo.any(), route, result.unique_id.as_deref(), probe_run),
         // Track the generation this result was taken for — the recycle gate
         // compares it so a spec edit re-runs the bootstrap instead of
         // re-reporting the old repository's identity forever.
@@ -425,18 +428,6 @@ pub(crate) fn success_patch<R: RepoObject>(
         // Explicit-null patch so the merge clears the failure counters (a `None`
         // would be elided and leave the prior streak, re-firing on the next failure).
         status_patch["health"] = fold.health_patch;
-    }
-    // Part A invariant: a probe NEVER rebinds identity. Keep the pinned
-    // `uniqueId` so a backend re-initialized at the old location by another party
-    // (same password) can't silently overwrite `status.uniqueId` on connect.
-    if probe_run && let Some(pinned) = repo.status_unique_id() {
-        if result.unique_id.as_deref() != Some(pinned) {
-            tracing::warn!(
-                repo = %name, pinned, observed = ?result.unique_id,
-                "health probe found a different repository at the backend; keeping the recorded uniqueId"
-            );
-        }
-        status_patch["uniqueId"] = serde_json::Value::String(pinned.to_string());
     }
     SuccessPatch {
         status_patch,

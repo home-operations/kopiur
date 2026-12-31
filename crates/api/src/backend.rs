@@ -8,6 +8,7 @@
 //! (bucket names, credential reachability) but cannot receive a multi-variant value.
 
 use crate::common::{ConfigMapKeyRef, SecretRef, TlsConfig};
+use crate::consts::DEFAULT_CA_BUNDLE_KEY;
 use crate::creds::WorkloadIdentityCloud;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -207,6 +208,42 @@ impl Backend {
     pub fn tls_ca_bundle_ref(&self) -> Option<&ConfigMapKeyRef> {
         self.direct_parts()?.tls_ca_bundle_ref()
     }
+
+    /// The ConfigMap holding the CA bundle this backend is verified against, whichever
+    /// field names it. The bundle is in the repository's own namespace, or the
+    /// operator's for a `ClusterRepository`.
+    pub fn ca_bundle(&self) -> Option<CaBundleRef<'_>> {
+        match self.split() {
+            BackendRef::Direct(_) => self.tls_ca_bundle_ref().map(|r| CaBundleRef {
+                field: "tls.caBundleRef",
+                name_field: "tls.caBundleRef.configMapName",
+                config_map: r.config_map_name.as_deref(),
+                key: r.key.as_deref().unwrap_or(DEFAULT_CA_BUNDLE_KEY),
+            }),
+            BackendRef::Server(server) => match &server.trust {
+                ServerTrust::CaBundle(ca) => Some(CaBundleRef {
+                    field: "spec.backend.kopiaServer.trust.caBundle",
+                    name_field: "spec.backend.kopiaServer.trust.caBundle.name",
+                    config_map: Some(ca.name.as_str()).filter(|n| !n.trim().is_empty()),
+                    key: ca.key.as_deref().unwrap_or(DEFAULT_CA_BUNDLE_KEY),
+                }),
+                ServerTrust::Fingerprint(_) | ServerTrust::SystemRoots(_) => None,
+            },
+        }
+    }
+}
+
+/// Where a backend's CA bundle is, from [`Backend::ca_bundle`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CaBundleRef<'a> {
+    /// The field that refers to it, for messages.
+    pub field: &'static str,
+    /// The field that names the ConfigMap, for messages.
+    pub name_field: &'static str,
+    /// The ConfigMap's name; `None` when the reference leaves it out.
+    pub config_map: Option<&'a str>,
+    /// The key holding the PEM bundle.
+    pub key: &'a str,
 }
 
 /// S3 / S3-compatible object-store backend.

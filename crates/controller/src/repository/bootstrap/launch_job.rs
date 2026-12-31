@@ -14,6 +14,7 @@ use kopiur_api::common::CatalogBounds;
 
 use super::BootstrapScope;
 use super::launch_creds::creds_then_identity;
+use super::server::StorageSettings;
 use super::work_spec::{BootstrapWorkSpecInputs, bootstrap_work_spec};
 use crate::error::Result;
 use crate::health;
@@ -79,10 +80,11 @@ pub(crate) async fn launch_job<R: RepoObject>(
     // externally-authored Maintenance already covers (its own ownership.owner
     // has no relation to ours) — see `io::bootstrap_maintenance_owner_plan`.
     let read_only = !repo.any().mode().allows_writes();
-    let maintenance_enabled = repo.spec_maintenance().is_none_or(|m| m.enabled);
+    let route = repo.any().route()?;
+    let settings = StorageSettings::of(repo, &route);
     let foreign_maintenance =
         io::maintenance_covered_by_foreign(ctx, R::KIND, R::KIND_STR, name, repo.referrer_ns());
-    // A namespaced Repository's `tls.caBundleRef` ConfigMap lives in the
+    // A namespaced Repository's CA bundle ConfigMap lives in the
     // repository's own namespace; a cluster-scoped one's in the operator's
     // (see `io::resolve_backend_ca`).
     let ca_bundle_pem = io::resolve_backend_ca(
@@ -142,18 +144,18 @@ pub(crate) async fn launch_job<R: RepoObject>(
             // skips the O(snapshots) listing. A scan-token/refresh/spec-driven
             // launch — even one that coincides with a due probe — runs in full.
             probe_only: plan.probe_style_launch && !plan.catalog_create_due,
-            create: repo.spec_create(),
+            create: settings.create,
             throttle: repo_seed::seed_bootstrap_throttle(
                 plan.seed_plan.armed,
                 repo.any().spec_seed(),
-                repo.spec_mover_defaults(),
+                settings.mover_defaults,
             ),
             cluster,
             foreign,
             read_only,
-            maintenance_enabled,
+            maintenance_enabled: settings.maintenance,
             foreign_maintenance,
-            parameters: repo.spec_parameters(),
+            parameters: settings.parameters,
             ca_bundle_pem,
             seed: seed.as_ref().map(|s| s.op.clone()),
         },
@@ -171,7 +173,7 @@ pub(crate) async fn launch_job<R: RepoObject>(
     // ambient ones. Appended without deduping, for the same reason replication
     // loads a shared Secret twice: the mover reads the two copies under
     // different env-var names.
-    let mut creds_secrets = io::repo_creds(creds.names, io::direct_encryption(repo.any())?);
+    let mut creds_secrets = io::repo_creds(creds.names, &route.credentials());
     if let Some(s) = seed.as_ref() {
         creds_secrets.extend(s.creds.iter().cloned());
         if s.projected > 0 {

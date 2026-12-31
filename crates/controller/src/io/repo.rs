@@ -106,8 +106,7 @@ pub use kopiur_api::creds::{CredsSecretRef, mover_creds_secret_refs, mover_creds
 // so the kubectl-plugin browse spawner can use them without a controller
 // dependency. Re-exported so controller call sites keep their `io::*` paths.
 pub use kopiur_mover::repo_meta::{
-    backend_tls_ca_configmap, filesystem_repo_mount_source, filesystem_repo_path,
-    filesystem_repo_volume,
+    filesystem_repo_mount_source, filesystem_repo_path, filesystem_repo_volume,
 };
 
 #[cfg(test)]

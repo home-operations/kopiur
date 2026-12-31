@@ -417,3 +417,18 @@ pub const SEED_FAILURE_REASONS: &[&str] = &[
     SEED_LEFT_EMPTY_REASON,
     SEED_MOVER_TOO_OLD_REASON,
 ];
+
+/// Condition on a `Snapshot` that is being deleted and whose kopia snapshot is behind
+/// a kopia server: whether that snapshot is gone. `True` means it is, and the
+/// finalizer is about to go; `False` means the finalizer stays until a human acts, and
+/// the message says how; `Unknown` means the last attempt failed and is repeated.
+pub const KOPIA_SNAPSHOT_DELETED_CONDITION: &str = "KopiaSnapshotDeleted";
+/// `reason` for [`KOPIA_SNAPSHOT_DELETED_CONDITION`] = `False`: the snapshot exists, and
+/// the server's access rules do not let the login delete it.
+pub const KOPIA_SERVER_REFUSED_DELETE_REASON: &str = "KopiaServerRefusedDelete";
+/// `reason` for [`KOPIA_SNAPSHOT_DELETED_CONDITION`] = `False`: the server shows the login
+/// nothing of the snapshot's identity, so it may be gone or only hidden.
+pub const KOPIA_SNAPSHOT_NOT_VISIBLE_REASON: &str = "KopiaSnapshotNotVisible";
+/// `reason` for [`KOPIA_SNAPSHOT_DELETED_CONDITION`] = `False`: nothing shows that the
+/// snapshot was taken in the repository object that has this name now.
+pub const SNAPSHOT_REPOSITORY_UNKNOWN_REASON: &str = "SnapshotRepositoryUnknown";

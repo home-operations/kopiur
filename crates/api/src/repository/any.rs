@@ -214,6 +214,12 @@ impl<'a> AnyRepository<'a> {
         .and_then(ObservedRepositoryId::parse)
     }
 
+    /// Whether this object was ever set up against a repository. The one answer to
+    /// that question: an absent and an empty `status.uniqueId` both mean it was not.
+    pub fn bootstrapped(self) -> bool {
+        self.observed_id().is_some()
+    }
+
     /// `status.conditions`; empty when no status was written.
     pub fn conditions(self) -> &'a [Condition] {
         either!(self, |r| r

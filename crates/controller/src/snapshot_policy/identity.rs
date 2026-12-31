@@ -7,7 +7,9 @@ use kube::ResourceExt;
 use kopiur_api::SnapshotPolicy;
 use kopiur_api::identity::RecordedLookup;
 
-use super::readiness::PolicyRepoTarget;
+use kopiur_api::common::RepositoryRef;
+
+use super::readiness::{PolicyRepoTarget, UnusableRepository};
 use crate::error::{Error, Result};
 use crate::io::ResolvedRepository;
 
@@ -162,6 +164,32 @@ pub(super) fn resolved_policy_mirror(
             })
             .collect(),
     }
+}
+
+/// **Pure.** `mirror` with the `stored` entry of every member in `unusable` put back, in
+/// spec order. Without it, a fan-out whose one repository is misconfigured for an hour
+/// would lose that member's identity baseline, and the admission fork guard with it.
+pub(super) fn keep_unresolved_members(
+    mut mirror: kopiur_api::snapshot_policy::ResolvedPolicy,
+    stored: Option<&kopiur_api::snapshot_policy::ResolvedPolicy>,
+    spec_order: &[&RepositoryRef],
+    unusable: &[UnusableRepository],
+) -> kopiur_api::snapshot_policy::ResolvedPolicy {
+    let (Some(stored), false) = (stored, unusable.is_empty()) else {
+        return mirror;
+    };
+    if mirror.repositories.is_empty() {
+        mirror.sources = stored.sources.clone();
+    }
+    let kept = stored
+        .repositories
+        .iter()
+        .filter(|entry| unusable.iter().any(|u| u.rref == entry.repository));
+    mirror.repositories.extend(kept.cloned());
+    mirror
+        .repositories
+        .sort_by_key(|entry| spec_order.iter().position(|r| **r == entry.repository));
+    mirror
 }
 
 /// Resolve the config's identity + per-source paths into a `ResolvedPolicy`

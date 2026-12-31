@@ -43,8 +43,10 @@ pub(crate) async fn recycle_bootstrap_outage<R: RepoObject>(
     let kind = health::probe_failure_kind(failure);
     let now = chrono::Utc::now().to_rfc3339();
     let existing = repo.conditions();
-    let threshold = kopiur_api::repository::RepositoryHealthProbeSpec::effective_failure_threshold(
-        repo.spec_health(),
+    let threshold = kind.failure_threshold(
+        kopiur_api::repository::RepositoryHealthProbeSpec::effective_failure_threshold(
+            repo.spec_health(),
+        ),
     );
     // A strict connect failure is a SENSOR TICK, not an automatic phase flip:
     // the unified sensor folds BackendReachable + the streak, and the SAME
@@ -186,8 +188,10 @@ pub(crate) async fn finalize_probe_failure<R: RepoObject>(
     let kind = health::probe_failure_kind(failure);
     let existing = repo.conditions();
     let now = chrono::Utc::now().to_rfc3339();
-    let threshold = kopiur_api::repository::RepositoryHealthProbeSpec::effective_failure_threshold(
-        repo.spec_health(),
+    let threshold = kind.failure_threshold(
+        kopiur_api::repository::RepositoryHealthProbeSpec::effective_failure_threshold(
+            repo.spec_health(),
+        ),
     );
     let upd = health::reconcile_probe_failure(
         &existing,

@@ -84,7 +84,8 @@ fn snapdel_repo(cache: serde_json::Value) -> (RepositoryRef, io::ResolvedReposit
     let mut repo = resolved_s3_repo();
     repo.kind = RepositoryKind::ClusterRepository;
     repo.repo_namespace = None;
-    repo.encryption.password_secret_ref.namespace = Some("kopiur-system".into());
+    let password = repo.encryption.as_mut().expect("direct storage");
+    password.password_secret_ref.namespace = Some("kopiur-system".into());
     repo.owner_ref = OwnerReference {
         api_version: crate::consts::API_VERSION.into(),
         kind: "ClusterRepository".into(),
@@ -158,7 +159,7 @@ async fn a_persistent_repo_cache_gives_snapdel_a_dedicated_owned_pvc() {
     let members = [snapdel_member()];
     let job_name = batch_job_name(&repo_ref, &members);
 
-    let job = build_batch_job(
+    let (job, report) = build_batch_job(
         &ctx,
         "kopiur-system",
         &job_name,
@@ -170,6 +171,7 @@ async fn a_persistent_repo_cache_gives_snapdel_a_dedicated_owned_pvc() {
     )
     .await
     .expect("the batch Job builds");
+    assert_eq!(report, None, "direct storage settles a batch as a whole");
 
     let claim = crate::naming::snapdel_cache_pvc_name(&repo_ref);
     // The Job mounts the dedicated warm cache, not an emptyDir...
@@ -218,7 +220,7 @@ async fn parallel_snapdel_jobs_never_share_a_persistent_cache_claim() {
     });
     let members = [snapdel_member()];
     let job_name = batch_job_name(&repo_ref, &members);
-    let job = build_batch_job(
+    let (job, report) = build_batch_job(
         &ctx,
         "kopiur-system",
         &job_name,
@@ -230,6 +232,7 @@ async fn parallel_snapdel_jobs_never_share_a_persistent_cache_claim() {
     )
     .await
     .expect("the batch Job builds");
+    assert_eq!(report, None, "direct storage settles a batch as a whole");
 
     assert_eq!(job_cache_claim(&job), None, "no shared RWO claim");
     let pod = job.spec.unwrap().template.spec.unwrap();
@@ -269,7 +272,7 @@ async fn a_snapdel_batch_job_honors_the_repository_throttle() {
     let members = [snapdel_member()];
     let job_name = batch_job_name(&repo_ref, &members);
 
-    let job = build_batch_job(
+    let (job, report) = build_batch_job(
         &ctx,
         "kopiur-system",
         &job_name,
@@ -281,6 +284,7 @@ async fn a_snapdel_batch_job_honors_the_repository_throttle() {
     )
     .await
     .expect("the batch Job builds");
+    assert_eq!(report, None, "direct storage settles a batch as a whole");
 
     let want = io::throttle_spec(repo.mover_defaults.as_ref());
     assert_ne!(want, kopiur_mover::workspec::ThrottleSpec::default());

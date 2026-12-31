@@ -36,3 +36,27 @@ fn a_server_user_needs_one_secret() {
     };
     assert_eq!(names(&creds, None), [("login".to_string(), None)]);
 }
+
+#[test]
+fn each_password_knows_its_field_and_key() {
+    let keyless: SecretKeyRef = from_yaml("{ name: pw }");
+    let keyed: SecretKeyRef = from_yaml("{ name: login, key: pass }");
+    let login = ServerLogin::new("u", "h").unwrap();
+    let direct = RepositoryCredentials::EncryptionPassword {
+        password: &keyless,
+        storage: None,
+    };
+    let server = RepositoryCredentials::ServerUser {
+        login: &login,
+        password: &keyed,
+    };
+    assert_eq!(direct.password(), &keyless);
+    assert_eq!(direct.password_key(), "KOPIA_PASSWORD");
+    assert_eq!(direct.password_field(), "spec.encryption.passwordSecretRef");
+    assert_eq!(server.password(), &keyed);
+    assert_eq!(server.password_key(), "pass");
+    assert_eq!(
+        server.password_field(),
+        "spec.backend.kopiaServer.login.passwordSecretRef"
+    );
+}

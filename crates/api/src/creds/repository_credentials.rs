@@ -1,6 +1,6 @@
 //! [`RepositoryCredentials`]: which Secrets open a repository, and what each is for.
 
-use super::CredsSecretRef;
+use super::{CredsSecretRef, KOPIA_PASSWORD_ENV};
 use crate::backend::ServerLogin;
 use crate::common::{SecretKeyRef, SecretRef};
 
@@ -26,7 +26,30 @@ pub enum RepositoryCredentials<'a> {
     },
 }
 
-impl RepositoryCredentials<'_> {
+impl<'a> RepositoryCredentials<'a> {
+    /// The password's Secret, whichever password it is. Both reach kopia as
+    /// `KOPIA_PASSWORD`.
+    pub fn password(&self) -> &'a SecretKeyRef {
+        match self {
+            Self::EncryptionPassword { password, .. } | Self::ServerUser { password, .. } => {
+                password
+            }
+        }
+    }
+
+    /// The path of [`Self::password`] in the repository's spec, for messages.
+    pub fn password_field(&self) -> &'static str {
+        match self {
+            Self::EncryptionPassword { .. } => "spec.encryption.passwordSecretRef",
+            Self::ServerUser { .. } => "spec.backend.kopiaServer.login.passwordSecretRef",
+        }
+    }
+
+    /// The key of the password in its Secret, defaulting to [`KOPIA_PASSWORD_ENV`].
+    pub fn password_key(&self) -> &'a str {
+        self.password().key.as_deref().unwrap_or(KOPIA_PASSWORD_ENV)
+    }
+
     /// The distinct Secrets a mover Job needs, password first, each with the
     /// namespace it is read from. `repo_namespace` fills in a reference that names
     /// none; pass `None` for a `ClusterRepository`.
