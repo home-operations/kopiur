@@ -17,7 +17,8 @@ use crate::workspec::{PruningSpec, ReplicationRepositoryRef, ReplicationSourceRe
 
 use super::{
     COPY_SYNC_CONCURRENCY, CopyCorrespondence, CopyRow, CopyRows, FIELD_MANAGER, SnapKey,
-    build_copy_snapshot, mirror_prune_names, owned_copy_rows, retention_prune_names, split_stale,
+    all_present, build_copy_snapshot, mirror_prune_names, owned_copy_rows, retention_prune_names,
+    split_stale,
 };
 
 /// Outcome counters of a copy-CR reconciliation wave.
@@ -39,16 +40,23 @@ fn tolerable(err: &kube::Error) -> bool {
     matches!(err, kube::Error::Api(e) if e.code == 404 || e.code == 409)
 }
 
+/// One `Snapshot` CR, as far as "who has this manifest" is concerned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ManifestRow {
+    pub(super) name: String,
+    pub(super) origin: Option<Origin>,
+    /// Whether `status.snapshot` is recorded.
+    pub(super) has_snapshot: bool,
+}
+
 /// Index Snapshot CRs by the manifest ids they claim. **Pure.** A row is found
 /// under its snapshot-id label and under the id its status records: a pin
 /// rewrites the manifest id and only the status follows, so going by the label
 /// alone would give a pinned copy a second, unpinned CR that retention may prune
 /// together with the snapshot both of them claim.
-pub(super) fn rows_by_manifest(
-    rows: &[Snapshot],
-) -> BTreeMap<String, Vec<(String, Option<Origin>)>> {
+pub(super) fn rows_by_manifest(rows: &[Snapshot]) -> BTreeMap<String, Vec<ManifestRow>> {
     use kube::ResourceExt;
-    let mut by_id: BTreeMap<String, Vec<(String, Option<Origin>)>> = BTreeMap::new();
+    let mut by_id: BTreeMap<String, Vec<ManifestRow>> = BTreeMap::new();
     for snap in rows {
         let labels = snap.labels();
         let origin = labels.get(ORIGIN_LABEL).and_then(|v| Origin::parse(v));
@@ -63,10 +71,11 @@ pub(super) fn rows_by_manifest(
             .chain(recorded)
             .collect();
         for id in ids {
-            by_id
-                .entry(id.clone())
-                .or_default()
-                .push((snap.name_any(), origin));
+            by_id.entry(id.clone()).or_default().push(ManifestRow {
+                name: snap.name_any(),
+                origin,
+                has_snapshot: recorded.is_some(),
+            });
         }
     }
     by_id
@@ -122,15 +131,21 @@ pub async fn reconcile_copy_crs(
         let rows = by_id.get(&item.dest_entry.id);
         // An unparseable origin label (a NEWER operator's value) is treated as
         // non-discovered: conservatively neither replaced nor deleted.
+        //
+        // This replication's own CR for the id without a recorded snapshot is
+        // one whose status write failed: it owns nothing until that is redone.
+        let own_name = super::copy_cr_name(repl_name, &item.dest_entry.id);
         let replicated_exists = rows.is_some_and(|v| {
-            v.iter()
-                .any(|(_, origin)| !matches!(origin, Some(Origin::Discovered)))
+            v.iter().any(|r| {
+                !matches!(r.origin, Some(Origin::Discovered))
+                    && (r.has_snapshot || r.name != own_name)
+            })
         });
         let dups: Vec<String> = rows
             .map(|v| {
                 v.iter()
-                    .filter(|(_, o)| matches!(o, Some(Origin::Discovered)))
-                    .map(|(n, _)| n.clone())
+                    .filter(|r| matches!(r.origin, Some(Origin::Discovered)))
+                    .map(|r| r.name.clone())
                     .collect()
             })
             .unwrap_or_default();
@@ -223,8 +238,8 @@ pub struct PruneOutcome {
 /// replications can share it). Together they make any other row unreachable
 /// to this prune.
 ///
-/// **Stale rows** (snapshot not in `dest_listing`, see [`split_stale`]) go first, whatever the mode, and
-/// only the rest is counted by it. They are stamped `pruned-by:
+/// **Stale rows** (snapshot not in `dest_listing`, see [`split_stale`]) go
+/// first, whatever the mode, and only the rest is counted by it. They are stamped `pruned-by:
 /// replication-missing-copy`, which releases the CR without contacting the
 /// repository. That stamp matters: a plain delete would run the finalizer's
 /// stale-id self-heal, which finds the re-copied snapshot by identity and start
@@ -242,10 +257,15 @@ pub async fn prune_copy_crs(
     source_keys: &BTreeSet<SnapKey>,
     dest_listing: &[SnapshotListEntry],
 ) -> Result<PruneOutcome, kube::Error> {
-    let rows = split_stale(
-        list_copy_rows(api, repl_name, dest_repo_uid).await?,
-        dest_listing,
-    );
+    let rows = list_copy_rows(api, repl_name, dest_repo_uid).await?;
+    // Only a row with an unknown id needs to know what the other CRs of this
+    // repository own, so the steady state does without the bigger LIST.
+    let owned = if all_present(&rows, dest_listing) {
+        BTreeSet::new()
+    } else {
+        owned_ids(api, dest_repo_uid).await?
+    };
+    let rows = split_stale(rows, dest_listing, &owned);
     warn_stale(&rows);
     let stale: Vec<String> = rows.stale.iter().map(|r| r.name.clone()).collect();
     let (stale_removed, stale_failed) = prune_each(api, &stale, Some(PrunedBy::MissingCopy)).await;
@@ -264,6 +284,23 @@ pub async fn prune_copy_crs(
         stale_removed,
         failed: stale_failed + prune_failed,
     })
+}
+
+/// Every manifest id a non-`discovered` `Snapshot` CR records for this
+/// repository, whichever replication or policy it belongs to.
+async fn owned_ids(
+    api: &kube::Api<Snapshot>,
+    dest_repo_uid: &str,
+) -> Result<BTreeSet<String>, kube::Error> {
+    let lp = ListParams::default().labels(&format!("{REPOSITORY_UID_LABEL}={dest_repo_uid}"));
+    Ok(rows_by_manifest(&api.list(&lp).await?.items)
+        .into_iter()
+        .filter(|(_, rows)| {
+            rows.iter()
+                .any(|r| !matches!(r.origin, Some(Origin::Discovered)))
+        })
+        .map(|(id, _)| id)
+        .collect())
 }
 
 /// Say which copies were lost: something other than Kopiur deleted them.

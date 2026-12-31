@@ -1,4 +1,4 @@
-//! A delete must never heal onto a snapshot another CR owns (#935).
+//! A delete names the ids other CRs own, so its heal leaves them alone (#935).
 
 use super::*;
 use kopiur_api::common::ResolvedIdentity;
@@ -36,8 +36,8 @@ fn copy(name: &str, id: &str, origin: Origin, deleting: bool) -> Snapshot {
     s
 }
 
-/// The heal anchor of the member named `old`, with `others` in the store.
-fn old_anchor_start(old: Snapshot, others: Vec<Snapshot>) -> Option<String> {
+/// The ids the member named `old` must not heal onto, with `others` in the store.
+fn owned_elsewhere(old: Snapshot, others: Vec<Snapshot>) -> Vec<String> {
     let store: Vec<Arc<Snapshot>> = std::iter::once(old).chain(others).map(Arc::new).collect();
     let members = pending_members(
         &store,
@@ -48,7 +48,8 @@ fn old_anchor_start(old: Snapshot, others: Vec<Snapshot>) -> Option<String> {
     );
     let m = members.iter().find(|m| m.name == "old").expect("member");
     assert_eq!(m.snapshot_id, "gone", "its own id is still deleted");
-    m.anchor.start_time.clone()
+    assert_eq!(m.anchor.start_time.as_deref(), Some(START), "heal stays on");
+    m.owned_elsewhere.clone()
 }
 
 fn old() -> Snapshot {
@@ -58,15 +59,15 @@ fn old() -> Snapshot {
 /// The reported loop: a run re-copied a lost snapshot, retention then deletes
 /// the older CR. Healing it would delete the new copy.
 #[test]
-fn heal_is_off_when_another_cr_owns_the_recopied_snapshot() {
+fn another_cr_owning_the_recopied_snapshot_is_named() {
     for origin in [
         Origin::Replicated,
         Origin::Adopted,
         Origin::Scheduled,
         Origin::Manual,
     ] {
-        let start = old_anchor_start(old(), vec![copy("new", "recopied", origin, false)]);
-        assert_eq!(start, None, "{origin:?}");
+        let owned = owned_elsewhere(old(), vec![copy("new", "recopied", origin, false)]);
+        assert_eq!(owned, ["recopied"], "{origin:?}");
     }
     // The owner written with another RFC3339 spelling of the same instant.
     let mut new = copy("new", "recopied", Origin::Replicated, false);
@@ -74,25 +75,25 @@ fn heal_is_off_when_another_cr_owns_the_recopied_snapshot() {
         start_time: Some("2026-01-01T01:00:00+01:00".into()),
         ..Default::default()
     });
-    assert_eq!(old_anchor_start(old(), vec![new]), None);
+    assert_eq!(owned_elsewhere(old(), vec![new]), ["recopied"]);
 }
 
 /// A row whose origin label a newer operator wrote may own data too.
 #[test]
-fn heal_is_off_for_an_owner_with_an_unreadable_origin() {
+fn an_owner_with_an_unreadable_origin_is_named() {
     let mut unknown = copy("new", "recopied", Origin::Replicated, false);
     unknown.status.as_mut().unwrap().origin = None;
     unknown.metadata.labels = Some(BTreeMap::from([(
         crate::consts::ORIGIN_LABEL.to_string(),
         "from-the-future".to_string(),
     )]));
-    assert_eq!(old_anchor_start(old(), vec![unknown]), None);
+    assert_eq!(owned_elsewhere(old(), vec![unknown]), ["recopied"]);
 }
 
 /// An anchor from before identities were recorded heals on the path alone, so an
 /// owner under any identity at that path has to stop it.
 #[test]
-fn heal_without_an_identity_is_off_for_any_owner_of_the_path() {
+fn without_an_identity_any_owner_of_the_path_is_named() {
     let store = [Arc::new(copy("new", "recopied", Origin::Replicated, false))];
     let mut m = member("old", 1_700_000_000);
     m.anchor = SnapshotAnchor {
@@ -102,22 +103,22 @@ fn heal_without_an_identity_is_off_for_any_owner_of_the_path() {
         hostname: None,
     };
     let mut members = [m];
-    crate::snapshot::batch::claims::close_heal_on_owned(&mut members, &store, KEY);
-    assert_eq!(members[0].anchor.start_time, None);
+    crate::snapshot::batch::claims::note_other_owners(&mut members, &store, KEY);
+    assert_eq!(members[0].owned_elsewhere, ["recopied"]);
 }
 
 /// What the heal exists for: the pin rewrote this CR's own id, and nothing else
 /// claims the result.
 #[test]
-fn heal_stays_on_when_no_other_cr_owns_the_snapshot() {
-    let on = Some(START.to_string());
-    assert_eq!(old_anchor_start(old(), vec![]), on);
+fn unrelated_rows_are_not_owners() {
+    let none: [&str; 0] = [];
+    assert_eq!(owned_elsewhere(old(), vec![]), none);
     // A catalog scan lists the rewritten id as a discovered row.
     let discovered = copy("scan", "rewritten", Origin::Discovered, false);
-    assert_eq!(old_anchor_start(old(), vec![discovered]), on);
+    assert_eq!(owned_elsewhere(old(), vec![discovered]), none);
     // Another CR pinned to the very same (gone) id.
     let twin = copy("twin", "gone", Origin::Replicated, false);
-    assert_eq!(old_anchor_start(old(), vec![twin]), on);
+    assert_eq!(owned_elsewhere(old(), vec![twin]), none);
     // Another start time, another identity, another repository.
     let mut later = copy("later", "x", Origin::Replicated, false);
     later.status.as_mut().unwrap().timing = Some(kopiur_api::SnapshotTiming {
@@ -144,7 +145,7 @@ fn heal_stays_on_when_no_other_cr_owns_the_snapshot() {
         .unwrap()
         .repository = Some(repo(RepositoryKind::Repository, Some("backups"), "second"));
     assert_eq!(
-        old_anchor_start(old(), vec![later, other_user, other_repo]),
-        on
+        owned_elsewhere(old(), vec![later, other_user, other_repo]),
+        none
     );
 }

@@ -1523,6 +1523,16 @@ spec:
                     minimum: 0.0
                     nullable: true
                     type: integer
+                  damagedCopies:
+                    description: |-
+                      Copies in the destination that lack files because kopia could not read
+                      them from the source. kopia keeps such a copy and never makes it again by
+                      itself. The mover log names them. Check the source with `kopia snapshot
+                      verify`, then delete the copy's `Snapshot` to have it copied again.
+                    format: uint32
+                    minimum: 0.0
+                    nullable: true
+                    type: integer
                   failed:
                     description: |-
                       Selected snapshots that failed to copy (kopia migrate exits 0 on

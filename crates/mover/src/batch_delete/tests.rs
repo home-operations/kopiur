@@ -13,6 +13,7 @@ fn item(id: &str, anchor: SnapshotAnchor) -> SnapshotDeleteItem {
     SnapshotDeleteItem {
         snapshot_id: id.into(),
         anchor,
+        owned_elsewhere: Vec::new(),
     }
 }
 
@@ -23,6 +24,31 @@ fn anchored(path: &str, start: Option<&str>) -> SnapshotAnchor {
         username: Some("mydb".into()),
         hostname: Some("prod".into()),
     }
+}
+
+/// #935: `lost` is gone and was copied again as `recopied`, which has its own
+/// `Snapshot`. Deleting the old one must not take the new copy with it.
+#[test]
+fn heal_never_resolves_to_a_snapshot_another_cr_owns() {
+    let listing = vec![entry("recopied", "/p", START)];
+    let mut lost = item("lost", anchored("/p", Some(START)));
+    lost.owned_elsewhere = vec!["recopied".into()];
+    let plan = plan_batch_delete(&[lost], &listing);
+    assert!(plan.ids.is_empty(), "{plan:?}");
+    assert_eq!(plan.already_absent, [0]);
+}
+
+/// Two CRs whose ids are BOTH outdated name each other. Neither id exists, so
+/// neither may stop the heal, or the live snapshot would be left without owner.
+#[test]
+fn an_outdated_owner_does_not_block_the_heal() {
+    let listing = vec![entry("live", "/p", START)];
+    let mut a = item("old-a", anchored("/p", Some(START)));
+    a.owned_elsewhere = vec!["old-b".into()];
+    let mut b = item("old-b", anchored("/p", Some(START)));
+    b.owned_elsewhere = vec!["old-a".into()];
+    let plan = plan_batch_delete(&[a, b], &listing);
+    assert_eq!(plan.ids, ["live"], "{plan:?}");
 }
 
 #[test]

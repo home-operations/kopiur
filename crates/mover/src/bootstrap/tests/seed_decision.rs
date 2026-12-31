@@ -432,7 +432,7 @@ fn every_seed_failure_message_says_what_why_and_how_to_fix_it() {
         2,
         5,
         "mydb@prod:/pvc@t",
-        "kopia reported 1 problem(s), listed in the pod logs. The first: BLOB not found",
+        "kopia reported 1 problem(s), see the pod logs. One of them: BLOB not found",
     )
     .failure
     .unwrap()

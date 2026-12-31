@@ -106,6 +106,7 @@ fn batch(ids: &[&str]) -> SnapshotDeleteBatchOp {
             .map(|id| SnapshotDeleteItem {
                 snapshot_id: (*id).into(),
                 anchor: SnapshotAnchor::default(),
+                owned_elsewhere: Vec::new(),
             })
             .collect(),
     }

@@ -157,9 +157,16 @@ fn log_batch_plan(op: &SnapshotDeleteBatchOp, plan: &BatchDeletePlan) {
         if !anchor_self_heal_allowed(&item.anchor) && !item.anchor.source_path.is_empty() {
             info!(
                 snapshot_id = %item.snapshot_id,
-                "the snapshot id is gone and no start time was given to look up a changed one, \
-                 because none was recorded or another Snapshot owns the current id; nothing to \
-                 delete",
+                "anchor has no parseable start_time; not looking up a changed snapshot id, \
+                 to avoid deleting an unrelated snapshot",
+            );
+        }
+        if !item.owned_elsewhere.is_empty() {
+            info!(
+                snapshot_id = %item.snapshot_id,
+                owned_elsewhere = ?item.owned_elsewhere,
+                "snapshot is already gone; a current copy of it belongs to another Snapshot and \
+                 is kept",
             );
         }
     }

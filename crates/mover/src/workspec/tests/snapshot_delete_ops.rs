@@ -88,10 +88,12 @@ fn snapshot_delete_batch_roundtrip() {
                         username: Some("mydb".into()),
                         hostname: Some("prod".into()),
                     },
+                    owned_elsewhere: vec!["b1".into()],
                 },
                 SnapshotDeleteItem {
                     snapshot_id: "a2".into(),
                     anchor: SnapshotAnchor::default(),
+                    owned_elsewhere: Vec::new(),
                 },
             ],
         }),
@@ -116,7 +118,9 @@ fn snapshot_delete_batch_roundtrip() {
     assert_eq!(items[0]["snapshotId"], "a1");
     assert_eq!(items[0]["anchor"]["startTime"], "2026-06-19T05:54:19Z");
     assert_eq!(items[0]["anchor"]["username"], "mydb");
+    assert_eq!(items[0]["ownedElsewhere"], serde_json::json!(["b1"]));
     assert_eq!(items[1]["snapshotId"], "a2");
+    assert!(items[1].get("ownedElsewhere").is_none(), "empty is elided");
 }
 
 #[test]
@@ -126,6 +130,7 @@ fn snapshot_delete_batch_item_omits_empty_anchor() {
     let item = SnapshotDeleteItem {
         snapshot_id: "a1".into(),
         anchor: SnapshotAnchor::default(),
+        owned_elsewhere: Vec::new(),
     };
     let v = serde_json::to_value(&item).unwrap();
     assert_eq!(v["snapshotId"], "a1");
@@ -140,6 +145,7 @@ fn snapshot_delete_batch_item_omits_empty_anchor() {
             source_path: "/pvc/db".into(),
             ..Default::default()
         },
+        owned_elsewhere: Vec::new(),
     };
     let v2 = serde_json::to_value(&with_anchor).unwrap();
     assert_eq!(v2["anchor"]["sourcePath"], "/pvc/db");

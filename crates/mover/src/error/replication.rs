@@ -11,23 +11,27 @@ pub const MISSING_SAMPLE_CAP: usize = 10;
 const PROBLEM_QUOTE_BYTES: usize = 300;
 
 /// One sentence on what a migrate that left snapshots missing reported, without
-/// its final period. It quotes the first problem, so `kubectl describe` already
-/// says why; the mover logs every one at warn (#934). It also says when kopia
-/// reported nothing, so nobody searches the log for an error that is not there.
+/// its final period. It quotes one problem, so `kubectl describe` already says
+/// why, and prefers the line about a source that was given up on over one about
+/// a single file (#934). It also says when kopia reported nothing, so nobody
+/// searches the log for an error that is not there. The same problems always
+/// give the same text.
 pub fn migrate_problems(report: &kopiur_kopia::MigrateReport) -> String {
-    let Some(first) = report.problems.first() else {
+    let given_up = |p: &&String| p.starts_with("unable to migrate");
+    let Some(quote) = report
+        .problems
+        .iter()
+        .find(given_up)
+        .or_else(|| report.problems.first())
+    else {
         return "kopia reported no error, so they were probably deleted from one of the \
                 repositories during the run"
             .to_string();
     };
-    let quoted = kopiur_api::recorded::truncate_utf8(first, PROBLEM_QUOTE_BYTES);
-    let cut = if quoted.len() < first.len() {
-        "…"
-    } else {
-        ""
-    };
-    let count = report.problem_count;
-    format!("kopia reported {count} problem(s), listed in the pod logs. The first: {quoted}{cut}")
+    let cut = kopiur_api::recorded::truncate_utf8(quote, PROBLEM_QUOTE_BYTES);
+    let dots = if cut.len() < quote.len() { "…" } else { "" };
+    let count = report.problems.len();
+    format!("kopia reported {count} problem(s), see the pod logs. One of them: {cut}{dots}")
 }
 
 /// A replication run the mover failed outside a kopia invocation. Wrapped

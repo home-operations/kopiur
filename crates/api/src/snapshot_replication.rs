@@ -373,6 +373,12 @@ pub struct SnapshotReplicationRunStats {
     /// retention there. They are copied again while the source still has them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stale_copies_removed: Option<u32>,
+    /// Copies in the destination that lack files because kopia could not read
+    /// them from the source. kopia keeps such a copy and never makes it again by
+    /// itself. The mover log names them. Check the source with `kopia snapshot
+    /// verify`, then delete the copy's `Snapshot` to have it copied again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub damaged_copies: Option<u32>,
     /// Incomplete source manifests of selected identities — checkpoints an
     /// interrupted `kopia snapshot create` left behind — that this run did not
     /// replicate. kopia can never migrate a checkpoint as a complete snapshot,

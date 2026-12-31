@@ -111,6 +111,7 @@ fn snapdel_member() -> PendingMember {
         uid: "0b0f6a3e-4c1d-4b7a-9f2e-5d8c7a6b5e4f".into(),
         snapshot_id: "k0123456789abcdef".into(),
         anchor: kopiur_mover::workspec::SnapshotAnchor::default(),
+        owned_elsewhere: Vec::new(),
         external: false,
         deletion_timestamp: chrono::DateTime::from_timestamp(1, 0).unwrap(),
         pinned: true,

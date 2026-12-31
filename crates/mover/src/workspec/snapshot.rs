@@ -277,6 +277,13 @@ pub struct SnapshotDeleteItem {
     /// only.
     #[serde(default, skip_serializing_if = "SnapshotAnchor::is_empty")]
     pub anchor: SnapshotAnchor,
+    /// Ids that OTHER `Snapshot`s record for the snapshot `anchor` describes. The
+    /// self-heal must not resolve to one of them: it would delete a snapshot that
+    /// has an owner, e.g. the new copy of one that was lost (#935). Only an id
+    /// that really is in the repository matters, which is why the mover decides
+    /// and the controller just names them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owned_elsewhere: Vec<String>,
 }
 
 /// Payload for a snapshot-pin reconcile run (ADR-0005 §13(c)).

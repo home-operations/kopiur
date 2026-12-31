@@ -190,6 +190,60 @@ pub fn missing_after_migrate(
     expected.difference(&have).cloned().collect()
 }
 
+/// The copies that lack files the source snapshot has. **Pure.**
+///
+/// When kopia cannot read some of a source's files, `snapshot migrate` still
+/// saves the copy without them, exits 0, and calls it "already migrated" from
+/// then on, so neither the post-verify nor a later run notices. A healthy copy
+/// reads its source without an error. It is compared with the source's own count
+/// because a destination seeded blob by blob holds the source's manifests as
+/// they are, including those of backups that skipped files.
+pub fn damaged_copies<'a>(
+    source: &[SnapshotListEntry],
+    selected: &BTreeSet<IdentityTriple>,
+    dest: &'a [SnapshotListEntry],
+) -> Vec<&'a SnapshotListEntry> {
+    let on_source: BTreeMap<SnapKey, u64> = complete(source)
+        .map(|e| ((entry_triple(e), e.start_time), e.unreadable_entries()))
+        .collect();
+    complete(dest)
+        .filter(|e| selected.contains(&entry_triple(e)))
+        .filter(|e| {
+            on_source
+                .get(&(entry_triple(e), e.start_time))
+                .is_some_and(|known| e.unreadable_entries() > *known)
+        })
+        .collect()
+}
+
+/// Name (up to 10) damaged copies in the log, with the fix. Every run repeats
+/// this: the damage does not go away by itself.
+pub fn warn_damaged(damaged: &[&SnapshotListEntry]) {
+    if damaged.is_empty() {
+        return;
+    }
+    let sample = damaged
+        .iter()
+        .take(10)
+        .map(|e| {
+            format!(
+                "{}@{} (id {}, {} unreadable)",
+                e.source.identity(),
+                e.start_time.to_rfc3339(),
+                e.id,
+                e.unreadable_entries()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    tracing::warn!(
+        count = damaged.len(),
+        %sample,
+        "copies are missing files that kopia could not read from the source. Fix: check the \
+         source with `kopia snapshot verify`, then delete these copies so that they are made again"
+    );
+}
+
 /// A capped, human-readable `identity@startTime` sample list for the
 /// [`crate::error::ReplicationError::MigrateIncomplete`] message.
 pub fn missing_sample(missing: &[SnapKey], cap: usize) -> String {

@@ -127,6 +127,7 @@ fn member(uid: &str, secs: i64) -> PendingMember {
         uid: uid.into(),
         snapshot_id: format!("k-{uid}"),
         anchor: SnapshotAnchor::default(),
+        owned_elsewhere: Vec::new(),
         external: true,
         deletion_timestamp: chrono::DateTime::from_timestamp(secs, 0).unwrap(),
         // Defaults for the pre-existing (non-fire-eligibility) tests: a

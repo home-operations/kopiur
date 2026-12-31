@@ -55,6 +55,18 @@ fn success_message_names_removed_stale_copies_only_when_there_are_some() {
 }
 
 #[test]
+fn success_message_names_damaged_copies() {
+    let mut stats = SnapshotReplicationRunStats::default();
+    assert!(!snapshot_replicate_success_message(&stats).contains("missing files"));
+    stats.damaged_copies = 1;
+    let msg = snapshot_replicate_success_message(&stats);
+    assert!(msg.contains("1 copy is missing files"), "{msg}");
+    stats.damaged_copies = 2;
+    let msg = snapshot_replicate_success_message(&stats);
+    assert!(msg.contains("2 copies are missing files"), "{msg}");
+}
+
+#[test]
 fn snapshot_replicate_ok_body_carries_last_run_and_ready_true() {
     let stats = SnapshotReplicationRunStats {
         identities_selected: 3,
@@ -63,6 +75,7 @@ fn snapshot_replicate_ok_body_carries_last_run_and_ready_true() {
         failed: 0,
         pruned: 1,
         stale_copies_removed: 4,
+        damaged_copies: 2,
         incomplete_skipped: 1,
     };
     let body = snapshot_replicate_ok_body(
@@ -81,6 +94,7 @@ fn snapshot_replicate_ok_body_carries_last_run_and_ready_true() {
     assert_eq!(body["status"]["lastRun"]["failed"], 0);
     assert_eq!(body["status"]["lastRun"]["pruned"], 1);
     assert_eq!(body["status"]["lastRun"]["staleCopiesRemoved"], 4);
+    assert_eq!(body["status"]["lastRun"]["damagedCopies"], 2);
     assert_eq!(body["status"]["lastRun"]["incompleteSkipped"], 1);
     let cond = &body["status"]["conditions"][0];
     assert_eq!(cond["type"], "Ready");
@@ -135,6 +149,7 @@ fn snapshot_replicate_failed_body_is_ready_false_with_optional_stats() {
         failed: 3,
         pruned: 0,
         stale_copies_removed: 0,
+        damaged_copies: 0,
         incomplete_skipped: 0,
     };
     let body = snapshot_replicate_failed_body("3 missing", Some(&stats));

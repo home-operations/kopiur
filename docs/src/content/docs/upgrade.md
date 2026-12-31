@@ -18,7 +18,7 @@ If your replication was affected, expect the first run after the upgrade to:
 
 You do not need to delete those old `Snapshot` objects yourself. See [Only `spec.pruning` deletes copies](/snapshot-replication/#only-specpruning-deletes-copies).
 
-An incomplete replication or seed now says why: the message quotes the first problem kopia reported, and the mover log lists them at the default log level.
+An incomplete replication or seed now says why: the message quotes a problem kopia reported, and the mover log lists them (the first 200 at the default log level). The new `status.lastRun.damagedCopies` counts copies that lack files because kopia could not read them from the source. Earlier versions did not report those.
 
 ## After 0.11.7: a failed backup leaves no partial snapshot behind (cleanup of old ones is up to you)
 

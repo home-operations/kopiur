@@ -1,7 +1,7 @@
 //! Replication verbs: blob-level `kopia repository sync-to` and snapshot-level
 //! `kopia snapshot migrate`, with their option types and pure argv builders.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::output::{StderrLog, is_problem_line, non_zero_exit};
 use super::{ConnectSpec, KopiaClient, push_tristate};
@@ -40,27 +40,22 @@ pub struct SnapshotMigrateOptions {
 /// What a `kopia snapshot migrate` that exited 0 reported on stderr.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MigrateReport {
-    /// The distinct problem lines, in order, capped at a readable few.
-    pub problems: Vec<String>,
-    /// How many problem lines there were, repeats included.
-    pub problem_count: usize,
+    /// The distinct problem lines. Sorted, because kopia works in parallel and
+    /// prints them in a different order each time, while a status message built
+    /// from them has to be the same for the same failure.
+    pub problems: BTreeSet<String>,
 }
 
 impl MigrateReport {
-    /// Most distinct problem lines kept; every one is in the log.
-    const MAX_PROBLEMS: usize = 10;
-
     fn from_stderr(stderr: &str) -> Self {
-        let mut report = Self::default();
-        for line in stderr.lines().map(str::trim).filter(|l| is_problem_line(l)) {
-            report.problem_count += 1;
-            if report.problems.len() < Self::MAX_PROBLEMS
-                && !report.problems.iter().any(|p| p == line)
-            {
-                report.problems.push(line.to_string());
-            }
+        Self {
+            problems: stderr
+                .lines()
+                .map(str::trim)
+                .filter(|l| is_problem_line(l))
+                .map(str::to_string)
+                .collect(),
         }
-        report
     }
 }
 

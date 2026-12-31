@@ -22,9 +22,9 @@ async fn migrate_reports_kopias_problem_lines_on_exit_zero() {
 {
 echo 'migrating snapshot of app@error-prone:/failed at 2026-01-01 00:00:01 UTC'
 echo 'already migrated app@error-prone:/failed at 2026-01-01 00:00:02 UTC'
-echo 'Error when processing "f4": unable to open file: BLOB not found'
-echo 'Error when processing "f4": unable to open file: BLOB not found'
 echo 'unable to migrate source: error migrating snapshot u@h:/data'
+echo 'Error when processing "f4": unable to open file: BLOB not found'
+echo 'Error when processing "f4": unable to open file: BLOB not found'
 printf '\r\n'
 echo 'Migration finished.'
 } 1>&2
@@ -36,14 +36,13 @@ exit 0
         .snapshot_migrate(&migrate_opts())
         .await
         .expect("exit 0");
-    assert_eq!(report.problem_count, 3);
     assert_eq!(
-        report.problems,
-        vec![
-            r#"Error when processing "f4": unable to open file: BLOB not found"#.to_string(),
-            "unable to migrate source: error migrating snapshot u@h:/data".to_string(),
+        report.problems.into_iter().collect::<Vec<_>>(),
+        [
+            r#"Error when processing "f4": unable to open file: BLOB not found"#,
+            "unable to migrate source: error migrating snapshot u@h:/data",
         ],
-        "distinct, in order"
+        "each once, sorted"
     );
 }
 

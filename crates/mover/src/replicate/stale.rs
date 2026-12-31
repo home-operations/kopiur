@@ -24,19 +24,36 @@ pub struct CopyRows {
     pub stale_pinned: Vec<CopyRow>,
 }
 
-/// Split `rows` against a listing of the destination. **Pure.**
+/// Whether every row's recorded id is in the listing, i.e. there is nothing to
+/// split. **Pure.**
+pub fn all_present(rows: &[CopyRow], listing: &[SnapshotListEntry]) -> bool {
+    let present: BTreeSet<&str> = listing.iter().map(|e| e.id.as_str()).collect();
+    rows.iter()
+        .all(|r| present.contains(r.snapshot_id.as_str()))
+}
+
+/// Split `rows` against a listing of the destination. **Pure.** `owned` are the
+/// ids any `Snapshot` CR of the repository records; `rows` need not be repeated
+/// there.
 ///
 /// A missing id alone does not make a row stale: kopia gives a snapshot a new id
 /// on every pin and manifest edit, and the row may not have caught up. If the
-/// listing has a snapshot with the row's identity and start time that no other
-/// row records, it IS this row's snapshot. The row stays live, and pruning it
+/// listing has a snapshot with the row's identity and start time that no CR
+/// records, it IS this row's snapshot. The row stays live, and pruning it
 /// deletes the snapshot through the finalizer's own re-resolution of the id.
 /// Calling it stale would leave a snapshot nobody owns.
-pub fn split_stale(rows: Vec<CopyRow>, listing: &[SnapshotListEntry]) -> CopyRows {
+pub fn split_stale(
+    rows: Vec<CopyRow>,
+    listing: &[SnapshotListEntry],
+    owned: &BTreeSet<String>,
+) -> CopyRows {
     let present: BTreeSet<&str> = listing.iter().map(|e| e.id.as_str()).collect();
     let recorded: BTreeSet<String> = rows.iter().map(|r| r.snapshot_id.clone()).collect();
     let mut unrecorded: BTreeMap<SnapKey, usize> = BTreeMap::new();
-    for e in listing.iter().filter(|e| !recorded.contains(&e.id)) {
+    for e in listing
+        .iter()
+        .filter(|e| !recorded.contains(&e.id) && !owned.contains(&e.id))
+    {
         *unrecorded
             .entry((entry_triple(e), e.start_time))
             .or_default() += 1;

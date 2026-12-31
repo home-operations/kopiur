@@ -133,10 +133,13 @@ async fn a_migrate_that_cannot_read_the_source_reports_why() {
         })
         .await
         .expect("kopia exits 0 all the same");
-    assert!(report.problem_count >= 1);
     assert!(
-        report.problems[0].contains("BLOB not found"),
+        report.problems.iter().any(|p| p.contains("BLOB not found")),
         "{:?}",
         report.problems
     );
+    // The copy without that file is saved as if it were complete.
+    let copies = dest.snapshot_list_all().await.unwrap();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(copies[0].unreadable_entries(), 1, "{copies:?}");
 }

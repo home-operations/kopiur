@@ -167,7 +167,8 @@ pub fn plan_batch_delete(
 }
 
 /// The live manifest a stale recorded id was rewritten to, if the self-heal
-/// gate is open and the anchor re-resolves UNIQUELY to a different id.
+/// gate is open and the anchor re-resolves UNIQUELY to a different id that no
+/// other `Snapshot` owns ([`SnapshotDeleteItem::owned_elsewhere`]).
 fn self_heal_target(
     item: &SnapshotDeleteItem,
     by_path: &BTreeMap<&str, Vec<SnapshotListEntry>>,
@@ -189,6 +190,7 @@ fn self_heal_target(
         anchor.identity_filter(),
     )
     .map(|e| e.id.clone())
+    .filter(|live| !item.owned_elsewhere.contains(live))
 }
 
 #[cfg(test)]

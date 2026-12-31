@@ -65,6 +65,8 @@ pub struct SnapshotReplicationRunStats {
     /// How many copy CRs were removed because their snapshot is gone from the
     /// destination (issue #935).
     pub stale_copies_removed: usize,
+    /// How many copies lack files kopia could not read from the source.
+    pub damaged_copies: usize,
     /// How many INCOMPLETE source manifests (checkpoints an interrupted
     /// `kopia snapshot create` left behind) of selected identities this run
     /// deliberately did not replicate (issue #477).
@@ -92,6 +94,18 @@ pub fn snapshot_replicate_success_message(stats: &SnapshotReplicationRunStats) -
             "; removed {} copy Snapshot(s) whose kopia snapshot was deleted by something other \
              than Kopiur (names in the mover log)",
             stats.stale_copies_removed
+        ));
+    }
+    if stats.damaged_copies > 0 {
+        msg.push_str(&format!(
+            "; {} cop{} missing files that kopia could not read from the source (names and fix \
+             in the mover log)",
+            stats.damaged_copies,
+            if stats.damaged_copies == 1 {
+                "y is"
+            } else {
+                "ies are"
+            },
         ));
     }
     push_incomplete_skipped(&mut msg, stats);

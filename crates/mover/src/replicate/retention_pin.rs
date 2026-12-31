@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use kopiur_kopia::{KopiaClient, KopiaError, PolicyEntry};
 use serde_json::Value;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::error::{KopiaOp, MoverError};
 use crate::workspec::{KOPIA_KEEP_MAX, PolicyCopyModeSpec, retention_pin_policy};
@@ -73,6 +73,13 @@ pub async fn prepare_destination_policies(
     let targets = retention_pin_targets(&defined, selected);
     if targets.is_empty() {
         return Ok(());
+    }
+    for (user, host, path) in selected.iter().filter(|i| !can_hold_policy(&i.2)) {
+        warn!(
+            identity = %format!("{user}@{host}:{path}"),
+            "kopia allows no policy on a path that ends in a slash; its retention is turned off \
+             for every source of this user and host in the destination instead"
+        );
     }
     dest.policy_set_many(&targets, &retention_pin_policy())
         .await
@@ -201,11 +208,15 @@ pub fn retention_pin_targets(
 /// to `user@host`.
 fn pin_target(identity: &IdentityTriple) -> String {
     let (user, host, path) = identity;
-    if path != "/" && path.ends_with(['/', '\\']) {
-        format!("{user}@{host}")
-    } else {
+    if can_hold_policy(path) {
         triple_spec(identity)
+    } else {
+        format!("{user}@{host}")
     }
+}
+
+fn can_hold_policy(path: &str) -> bool {
+    path == "/" || !path.ends_with(['/', '\\'])
 }
 
 /// Whether kopia already keeps everything for this identity: it is pinned at its

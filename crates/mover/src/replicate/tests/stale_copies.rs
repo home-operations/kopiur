@@ -51,7 +51,11 @@ fn a_stale_row_never_takes_a_retention_slot_from_a_real_copy() {
         row("older", "live-2", 2, false),
         row("pinned-lost", "gone-3", 1, true),
     ];
-    let split = split_stale(rows, &[held("live-2", 2), held("live-3", 3)]);
+    let split = split_stale(
+        rows,
+        &[held("live-2", 2), held("live-3", 3)],
+        &BTreeSet::new(),
+    );
     assert_eq!(names(&split.stale), ["lost-1", "lost-2"]);
     assert_eq!(names(&split.stale_pinned), ["pinned-lost"]);
     assert_eq!(names(&split.live), ["recopied", "older"]);
@@ -65,6 +69,7 @@ fn a_row_whose_snapshot_only_changed_its_id_stays_live() {
     let split = split_stale(
         vec![row("renamed", "old-id", 3, false)],
         &[held("new-id", 3)],
+        &BTreeSet::new(),
     );
     assert_eq!(names(&split.live), ["renamed"]);
 
@@ -74,9 +79,20 @@ fn a_row_whose_snapshot_only_changed_its_id_stays_live() {
         row("b", "old-b", 3, false),
         row("other-day", "old-c", 4, false),
     ];
-    let split = split_stale(two, &[held("new-id", 3)]);
+    let split = split_stale(two, &[held("new-id", 3)], &BTreeSet::new());
     assert_eq!(names(&split.live), ["a"]);
     assert_eq!(names(&split.stale), ["b", "other-day"]);
+}
+
+/// Another replication into the same repository already copied it again.
+#[test]
+fn a_snapshot_another_cr_owns_does_not_keep_a_row_alive() {
+    let split = split_stale(
+        vec![row("mine", "gone", 3, false)],
+        &[held("theirs", 3)],
+        &BTreeSet::from(["theirs".to_string()]),
+    );
+    assert_eq!(names(&split.stale), ["mine"]);
 }
 
 /// Why pruning may run although some copies did not arrive: what retention
@@ -153,11 +169,8 @@ fn a_repinned_copy_is_found_under_its_new_id() {
         copy_cr("b", "x", "x", 2),
     ]);
     for id in ["old", "new"] {
-        assert_eq!(
-            index[id],
-            [("pinned".to_string(), Some(Origin::Replicated))],
-            "{id}"
-        );
+        assert_eq!(index[id].len(), 1, "{id}");
+        assert_eq!(index[id][0].name, "pinned", "{id}");
     }
     assert_eq!(index["x"].len(), 1, "one entry, not one per source");
 }
@@ -258,4 +271,57 @@ async fn stale_copies_are_removed_without_a_pruning_mode() {
 async fn failed_stale_removals_are_counted() {
     let (outcome, _) = prune_writes(PruningSpec::None(NoPruningSpec {}), true).await;
     assert_eq!((outcome.stale_removed, outcome.failed), (0, 1));
+}
+
+/// The CR was applied but its status write never landed. It has the label, so it
+/// used to count as done forever, owning nothing and invisible to retention.
+#[tokio::test]
+async fn a_copy_without_a_status_is_written_again() {
+    let name = copy_cr_name("repl", "k1");
+    for (has_status, want) in [(true, 0), (false, 2)] {
+        let mut cr = copy_cr(&name, "k1", "k1", 1);
+        if !has_status {
+            cr.status = None;
+        }
+        let list = serde_json::json!({
+            "apiVersion": "v1", "kind": "List", "metadata": {}, "items": [cr.clone()],
+        });
+        let writes = Arc::new(Mutex::new(0));
+        let count = writes.clone();
+        let client = kopiur_testkit::routed_client("ns", move |req| match req.method.as_str() {
+            "GET" => (StatusCode::OK, list.clone()),
+            _ => {
+                *count.lock().unwrap() += 1;
+                (StatusCode::OK, serde_json::to_value(&cr).unwrap())
+            }
+        });
+        let outcome = reconcile_copy_crs(
+            &kube::Api::<Snapshot>::namespaced(client, "ns"),
+            "repl",
+            "ns",
+            &ReplicationRepositoryRef {
+                kind: "Repository".into(),
+                name: "dst".into(),
+                namespace: None,
+                uid: "dest-uid".into(),
+            },
+            &ReplicationSourceRef {
+                kind: "Repository".into(),
+                name: "src".into(),
+                namespace: None,
+            },
+            &[CopyCorrespondence {
+                dest_entry: held("k1", 1),
+                source_manifest_id: "s1".into(),
+            }],
+        )
+        .await
+        .expect("reconcile");
+        assert_eq!((outcome.ensured, outcome.failed), (1, 0));
+        assert_eq!(
+            *writes.lock().unwrap(),
+            want,
+            "status present: {has_status}"
+        );
+    }
 }

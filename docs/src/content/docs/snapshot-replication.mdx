@@ -27,7 +27,7 @@ If all you want is a passive, identical off-site mirror of one repository, with 
 - On each cron slot the controller launches a **mover Job** named `<name>-srepl-<unix>`. It uses the same scheduling machinery `Maintenance` uses: croner, deterministic jitter, and one run at a time. The mover connects to the **source read-only**, connects to the destination normally, and runs `kopia snapshot migrate`.
 - **Identity is preserved.** A copied snapshot keeps its `username@hostname:path`, its start and end times, and its description. At the destination it looks exactly like the snapshot it is a copy of.
 - **Runs are idempotent and incremental.** kopia keys migration on `(identity, startTime)`. A snapshot already present at the destination is skipped, and counted in `status.lastRun.alreadyPresent`. Unchanged content is deduplicated against what the destination already stores. Re-running is always safe.
-- **Every run is verified afterwards.** `kopia snapshot migrate` exits 0 even when individual sources failed to migrate. So the mover re-lists the destination itself, and **fails the run loudly** if any selected snapshot did not arrive. The `Ready` message then quotes the first problem kopia reported, and the mover log lists them all. A green `Succeeded` phase means the copies are really there.
+- **Every run is verified afterwards.** `kopia snapshot migrate` exits 0 even when individual sources failed to migrate. So the mover re-lists the destination itself, and **fails the run loudly** if any selected snapshot did not arrive. The `Ready` message then quotes a problem kopia reported, and the mover log lists them (the first 200 at the default log level). A green `Succeeded` phase means the copies are really there.
 - **Each copy becomes a `Snapshot` CR** with `origin: replicated`, in the replication's namespace, pinned to the destination repository through `spec.repository`, with `deletionPolicy: Delete`. The copies are therefore first-class: visible to `kubectl get snapshots`, restorable, and deletable through the CR like any other snapshot. The destination's catalog scan recognizes replicated rows and does **not** duplicate them as `discovered`.
 - The copy CRs carry **no ownerReference** back to the `SnapshotReplication`, so deleting the replication CR never deletes the copies. Only `spec.pruning`, or deleting the copy `Snapshot` CRs yourself, removes replicated data.
 
@@ -47,11 +47,17 @@ nas-primary-to-offsite   nas-primary   offsite-s3    0 6 * * *   Succeeded   2m 
 $ kubectl -n billing get snapshots -l kopiur.home-operations.com/origin=replicated
 ```
 
-`status.lastRun` carries the per-run counters: `identitiesSelected`, `snapshotsCopied`, `alreadyPresent`, `failed`, `pruned`, `staleCopiesRemoved`, and `incompleteSkipped`.
+`status.lastRun` carries the per-run counters: `identitiesSelected`, `snapshotsCopied`, `alreadyPresent`, `failed`, `pruned`, `staleCopiesRemoved`, `damagedCopies`, and `incompleteSkipped`.
 
 :::note[Incomplete source snapshots are skipped, not failed]
 
 An interrupted `kopia snapshot create` (a killed pod, a cancelled manual run) leaves an **incomplete checkpoint** manifest in the source repository. kopia can never migrate a checkpoint as a real snapshot, so replication skips it rather than failing the run over it. The count is in `status.lastRun.incompleteSkipped`, the `Ready` message says so, and the mover log names each skipped id. Once you have confirmed the upload is abandoned, remove it from the source repository with `kopia snapshot delete <id> --delete`.
+
+:::
+
+:::caution[`damagedCopies` above zero: some copies lack files]
+
+If kopia cannot read some of a snapshot's files from the source repository, it still saves the copy without them and never makes it again by itself. The run succeeds, because a partial copy is better than none, but the `Ready` message says so on every run and the mover log names the copies. Check the source with `kopia snapshot verify`. Once it is healthy again, delete the copy's `Snapshot` object, and the next run copies it anew.
 
 :::
 
@@ -247,7 +253,7 @@ So a _bulk_ disappearance at the source, whether ransomware emptying it or a fat
 
 kopia has a retention policy of its own, and it applies the destination's while it copies. With kopia's defaults (keep the latest 10, 48 hourly, 7 daily, and so on), one slow snapshot was enough to delete copies made earlier.
 
-So before each run, Kopiur turns kopia's retention off for every identity it is about to copy. It sets kopia's six `keep-*` values to their maximum in the destination's policy for exactly that `username@hostname:path`. Other sources keep the retention they have, even those of the same user, and so does the destination's global policy. You do not need to edit it by hand.
+So before each run, Kopiur turns kopia's retention off for every identity it is about to copy. It sets kopia's six `keep-*` values to their maximum in the destination's policy for exactly that `username@hostname:path`. Other sources keep the retention they have, even those of the same user, and so does the destination's global policy. You do not need to edit it by hand. The one exception is a source path that ends in a slash: kopia allows no policy there, so Kopiur has to set the values for the whole `username@hostname`, and says so in the mover log.
 
 If Kopiur cannot write that setting, the run fails before it copies anything.
 

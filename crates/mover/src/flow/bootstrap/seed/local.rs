@@ -125,6 +125,9 @@ fn seed_migrate_verify(
             &kopiur_mover::error::migrate_problems(report),
         )));
     }
+    // Not a failure: a partial snapshot beats none when the source is lost, and
+    // a retry would find it "already migrated". But it must not pass in silence.
+    srepl::warn_damaged(&srepl::damaged_copies(source_list, selected, local_after));
     // CUMULATIVE, not copied-by-this-run: this counts what is PRESENT after the
     // migrate. On a first seed the repository was empty beforehand, so the two
     // readings coincide. On a RESUME the destination already held the previous

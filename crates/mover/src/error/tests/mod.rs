@@ -293,14 +293,17 @@ fn migrate_incomplete_names_counts_sample_and_the_exit_zero_caveat() {
         expected: 12,
         sample: "a@h:/p@2026-08-01T00:00:00Z, b@h:/q@2026-08-02T00:00:00Z".into(),
         reported: migrate_problems(&kopiur_kopia::MigrateReport {
-            problems: vec!["unable to migrate source: BLOB not found".into()],
-            problem_count: 7,
+            problems: [
+                "Error when processing \"f\": BLOB not found".into(),
+                "unable to migrate source: BLOB not found".into(),
+            ]
+            .into(),
         }),
     });
     let msg = err.to_string();
     assert!(msg.contains("3 of 12"), "{msg}");
-    // why: kopia's first problem is quoted, and the rest are in the pod logs.
-    assert!(msg.contains("7 problem(s)"), "{msg}");
+    // why: the source kopia gave up on is quoted, not just one of its files.
+    assert!(msg.contains("2 problem(s)"), "{msg}");
     assert!(
         msg.contains("unable to migrate source: BLOB not found"),
         "{msg}"
@@ -325,8 +328,7 @@ fn migrate_problems_says_when_kopia_reported_nothing() {
 #[test]
 fn migrate_problems_cuts_a_long_line() {
     let msg = migrate_problems(&kopiur_kopia::MigrateReport {
-        problems: vec!["é".repeat(5000)],
-        problem_count: 1,
+        problems: ["é".repeat(5000)].into(),
     });
     assert!(msg.len() < 500, "{} bytes", msg.len());
     assert!(msg.ends_with('…'), "{msg}");

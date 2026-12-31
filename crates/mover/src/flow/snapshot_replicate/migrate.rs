@@ -161,6 +161,8 @@ pub(crate) async fn srepl_migrate_and_verify(
     };
     let missing =
         srepl::missing_after_migrate(&source_list, &selected, &dest_after, op.latest_only);
+    let damaged = srepl::damaged_copies(&source_list, &selected, &dest_after);
+    srepl::warn_damaged(&damaged);
     let expected = srepl::expected_keys(&source_list, &selected, op.latest_only);
     let dest_after_keys = srepl::dest_keys(&dest_after, &selected);
     let stats = SnapshotReplicationRunStats {
@@ -170,6 +172,7 @@ pub(crate) async fn srepl_migrate_and_verify(
         failed: missing.len(),
         pruned: 0,
         stale_copies_removed: 0,
+        damaged_copies: damaged.len(),
         incomplete_skipped: incomplete_skipped.len(),
     };
     let expected_len = expected.len();
