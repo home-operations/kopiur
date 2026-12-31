@@ -74,3 +74,21 @@ tests:
           content:
             name: MY_WEBHOOK_EXTRA
             value: hi
+
+  - it: appends observability.otlp.extraEnv after the OTLP env
+    set:
+      observability.otlp.enabled: true
+      observability.otlp.extraEnv:
+        - name: OTEL_TRACES_SAMPLER
+          value: always_on
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_PROTOCOL
+            value: grpc
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_TRACES_SAMPLER
+            value: always_on

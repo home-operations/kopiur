@@ -309,7 +309,7 @@ Usage: {{- include "kopiur.otlpEnv" . | nindent 12 }}
   value: "true"
 {{- end }}
 {{- with .Values.observability.otlp.extraEnv }}
-{{- toYaml . }}
+{{ toYaml . }}
 {{- end }}
 {{- end }}
 {{- end }}
