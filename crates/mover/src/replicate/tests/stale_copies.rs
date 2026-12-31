@@ -23,8 +23,14 @@ fn row(name: &str, id: &str, day: u32, pinned: bool) -> CopyRow {
     }
 }
 
-fn ids(ids: &[&str]) -> BTreeSet<String> {
-    ids.iter().map(|s| s.to_string()).collect()
+/// The destination holds `id`, started on `day`, for the rows' identity.
+fn held(id: &str, day: u32) -> SnapshotListEntry {
+    let at = format!("2026-01-{day:02}T00:00:00Z");
+    entry(id, "u", "h", "/data", &at, &at)
+}
+
+fn names(rows: &[CopyRow]) -> Vec<&str> {
+    rows.iter().map(|r| r.name.as_str()).collect()
 }
 
 fn keep_latest(n: u32) -> Retention {
@@ -45,12 +51,32 @@ fn a_stale_row_never_takes_a_retention_slot_from_a_real_copy() {
         row("older", "live-2", 2, false),
         row("pinned-lost", "gone-3", 1, true),
     ];
-    let split = split_stale(rows, &ids(&["live-2", "live-3"]));
-    let names = |rows: &[CopyRow]| rows.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+    let split = split_stale(rows, &[held("live-2", 2), held("live-3", 3)]);
     assert_eq!(names(&split.stale), ["lost-1", "lost-2"]);
     assert_eq!(names(&split.stale_pinned), ["pinned-lost"]);
     assert_eq!(names(&split.live), ["recopied", "older"]);
     assert!(retention_prune_names(&split.live, &keep_latest(2)).is_empty());
+}
+
+/// kopia changed the snapshot's id (a pin does) and the row still has the old
+/// one. Dropping the row would leave a snapshot nobody owns.
+#[test]
+fn a_row_whose_snapshot_only_changed_its_id_stays_live() {
+    let split = split_stale(
+        vec![row("renamed", "old-id", 3, false)],
+        &[held("new-id", 3)],
+    );
+    assert_eq!(names(&split.live), ["renamed"]);
+
+    // One snapshot, two outdated rows: it belongs to one of them.
+    let two = vec![
+        row("a", "old-a", 3, false),
+        row("b", "old-b", 3, false),
+        row("other-day", "old-c", 4, false),
+    ];
+    let split = split_stale(two, &[held("new-id", 3)]);
+    assert_eq!(names(&split.live), ["a"]);
+    assert_eq!(names(&split.stale), ["b", "other-day"]);
 }
 
 /// Why pruning may run although some copies did not arrive: what retention
@@ -138,12 +164,17 @@ fn a_repinned_copy_is_found_under_its_new_id() {
 
 /// Every write `prune_copy_crs` makes, as `METHOD name stamp`.
 async fn prune_writes(pruning: PruningSpec, fail_deletes: bool) -> (PruneOutcome, Vec<String>) {
+    // Kopiur's own delete of this one is half done: neither stale nor a copy.
+    let mut leaving = copy_cr("leaving", "gone-too", "gone-too", 2);
+    leaving.metadata.deletion_timestamp =
+        Some(serde_json::from_value(serde_json::json!("2026-01-05T00:00:00Z")).expect("timestamp"));
     let list = serde_json::json!({
         "apiVersion": "v1", "kind": "List", "metadata": {},
         "items": [
             copy_cr("lost", "gone", "gone", 3),
             copy_cr("new", "live-3", "live-3", 3),
             copy_cr("old", "live-1", "live-1", 1),
+            leaving,
         ],
     });
     let writes = Arc::new(Mutex::new(Vec::new()));
@@ -177,7 +208,7 @@ async fn prune_writes(pruning: PruningSpec, fail_deletes: bool) -> (PruneOutcome
         "dest-uid",
         &pruning,
         &BTreeSet::new(),
-        &ids(&["live-1", "live-3"]),
+        &[held("live-1", 1), held("live-3", 3)],
     )
     .await
     .expect("prune");

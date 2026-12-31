@@ -50,22 +50,23 @@ pub(super) fn close_heal_on_owned(
         let Some(start) = m.anchor.start_instant() else {
             continue;
         };
+        let owns = |(snap, id): &&(&Snapshot, &str)| {
+            *id != m.snapshot_id
+                && snap.metadata.uid.as_deref() != Some(m.uid.as_str())
+                && start_of(snap) == Some(start)
+        };
         // Same rule as the heal: without an identity it matches on path alone, so
         // any owner of that path and time counts.
-        let owned_elsewhere = by_identity
-            .iter()
-            .filter(|((user, host, path), _)| {
-                *path == m.anchor.source_path
-                    && m.anchor
-                        .identity_filter()
-                        .is_none_or(|(u, h)| u == *user && h == *host)
-            })
-            .flat_map(|(_, rows)| rows)
-            .any(|(snap, id)| {
-                *id != m.snapshot_id
-                    && snap.metadata.uid.as_deref() != Some(m.uid.as_str())
-                    && start_of(snap) == Some(start)
-            });
+        let path = m.anchor.source_path.as_str();
+        let owned_elsewhere = match m.anchor.identity_filter() {
+            Some((user, host)) => by_identity
+                .get(&(user, host, path))
+                .is_some_and(|rows| rows.iter().any(|r| owns(&r))),
+            None => by_identity
+                .iter()
+                .filter(|((_, _, p), _)| *p == path)
+                .any(|(_, rows)| rows.iter().any(|r| owns(&r))),
+        };
         if owned_elsewhere {
             tracing::debug!(
                 namespace = %m.namespace,

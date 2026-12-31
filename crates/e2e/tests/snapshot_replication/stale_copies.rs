@@ -80,9 +80,9 @@ async fn assert_retention_pinned(client: &Client, identity: &serde_json::Value) 
         .find(|p| {
             p["target"]["userName"] == identity["username"]
                 && p["target"]["host"] == identity["hostname"]
-                && p["target"]["path"] == ""
+                && p["target"]["path"] == identity["sourcePath"]
         })
-        .unwrap_or_else(|| panic!("no policy at user@host of {identity}: {policies:#?}"));
+        .unwrap_or_else(|| panic!("no policy at the path of {identity}: {policies:#?}"));
     for keep in [
         "keepLatest",
         "keepHourly",

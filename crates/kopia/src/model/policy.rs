@@ -14,6 +14,9 @@ pub struct PolicyEntry {
     /// The retention values DEFINED at this target, not the effective ones.
     #[serde(default)]
     pub retention: PolicyRetention,
+    /// The policy inherits nothing from less specific scopes.
+    #[serde(default, rename = "noParent")]
+    pub no_parent: bool,
 }
 
 impl PolicyEntry {

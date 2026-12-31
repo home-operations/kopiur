@@ -9,6 +9,7 @@ use kopiur_api::consts::{
     SNAPSHOT_REPLICATION_LABEL,
 };
 use kopiur_api::snapshot::{Origin, PrunedBy, Snapshot, SnapshotStatus};
+use kopiur_kopia::SnapshotListEntry;
 use kube::api::{DeleteParams, ListParams, Patch, PatchParams};
 use tracing::{info, warn};
 
@@ -222,7 +223,7 @@ pub struct PruneOutcome {
 /// replications can share it). Together they make any other row unreachable
 /// to this prune.
 ///
-/// **Stale rows** (snapshot not in `present`) go first, whatever the mode, and
+/// **Stale rows** (snapshot not in `dest_listing`, see [`split_stale`]) go first, whatever the mode, and
 /// only the rest is counted by it. They are stamped `pruned-by:
 /// replication-missing-copy`, which releases the CR without contacting the
 /// repository. That stamp matters: a plain delete would run the finalizer's
@@ -239,11 +240,11 @@ pub async fn prune_copy_crs(
     dest_repo_uid: &str,
     pruning: &PruningSpec,
     source_keys: &BTreeSet<SnapKey>,
-    present: &BTreeSet<String>,
+    dest_listing: &[SnapshotListEntry],
 ) -> Result<PruneOutcome, kube::Error> {
     let rows = split_stale(
         list_copy_rows(api, repl_name, dest_repo_uid).await?,
-        present,
+        dest_listing,
     );
     warn_stale(&rows);
     let stale: Vec<String> = rows.stale.iter().map(|r| r.name.clone()).collect();
@@ -328,13 +329,19 @@ pub(super) fn copy_rows_selector(repl_name: &str, dest_repo_uid: &str) -> String
 
 /// LIST the three-label candidate set and extract the prune-relevant rows of
 /// the copies this replication owns ([`owned_copy_rows`]).
+///
+/// Rows already being deleted are left out. Their snapshot may be gone while the
+/// finalizer is still there, which would read as a copy lost to someone else,
+/// and one that is on its way out should not hold a retention slot.
 async fn list_copy_rows(
     api: &kube::Api<Snapshot>,
     repl_name: &str,
     dest_repo_uid: &str,
 ) -> Result<Vec<CopyRow>, kube::Error> {
     let selector = copy_rows_selector(repl_name, dest_repo_uid);
-    let list = api.list(&ListParams::default().labels(&selector)).await?;
+    let mut list = api.list(&ListParams::default().labels(&selector)).await?;
+    list.items
+        .retain(|s| s.metadata.deletion_timestamp.is_none());
     Ok(owned_copy_rows(&list.items, repl_name))
 }
 

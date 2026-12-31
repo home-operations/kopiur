@@ -13,6 +13,7 @@ fn policy(user: &str, host: &str, path: &str, retention: PolicyRetention) -> Pol
             path: path.into(),
         },
         retention,
+        no_parent: false,
     }
 }
 
@@ -45,30 +46,41 @@ fn selected(ids: &[(&str, &str, &str)]) -> BTreeSet<IdentityTriple> {
 }
 
 /// The reported setup: only the default global policy, so nothing protects the
-/// copies. Two paths of one identity share one target.
+/// copies. Every selected path gets its own pin, and nothing else does.
 #[test]
-fn an_unpinned_identity_is_pinned_once_per_user_and_host() {
-    let ids = selected(&[
-        ("app", "ns", "/pvc/a"),
-        ("app", "ns", "/pvc/b"),
-        ("db", "ns", "/pvc/a"),
-    ]);
+fn each_unpinned_identity_is_pinned_at_its_own_path() {
+    let ids = selected(&[("app", "ns", "/pvc/a"), ("app", "ns", "/pvc/b")]);
     assert_eq!(
         retention_pin_targets(&[global()], &ids),
-        ["app@ns", "db@ns"]
+        ["app@ns:/pvc/a", "app@ns:/pvc/b"]
     );
 }
 
+/// `root@nas:/photos` is someone else's, kept in check by kopia's retention at
+/// `root@nas`. Replicating `/docs` must not turn that off.
 #[test]
-fn a_pinned_identity_is_left_alone() {
+fn another_source_of_the_same_user_keeps_its_retention() {
+    let ids = selected(&[("root", "nas", "/docs")]);
+    let defined = [global(), policy("root", "nas", "", keep_latest(7))];
+    assert_eq!(retention_pin_targets(&defined, &ids), ["root@nas:/docs"]);
+}
+
+#[test]
+fn an_identity_pinned_at_its_path_or_by_a_backup_is_left_alone() {
     let ids = selected(&[("app", "ns", "/pvc/a")]);
-    let defined = [
+    let at_path = [
+        global(),
+        policy("app", "ns", "", keep_latest(3)),
+        policy("app", "ns", "/pvc/a", pinned()),
+    ];
+    assert!(retention_pin_targets(&at_path, &ids).is_empty());
+    let by_backup = [
         global(),
         policy("app", "ns", "", pinned()),
         // The policy a backup writes at its path carries no keep value.
         policy("app", "ns", "/pvc/a", PolicyRetention::default()),
     ];
-    assert!(retention_pin_targets(&defined, &ids).is_empty());
+    assert!(retention_pin_targets(&by_backup, &ids).is_empty());
 }
 
 #[test]
@@ -77,8 +89,10 @@ fn a_partial_pin_is_not_a_pin() {
     let mut partial = pinned();
     partial.keep_annual = None;
     for retention in [partial, keep_latest(5), PolicyRetention::default()] {
-        let defined = [policy("app", "ns", "", retention)];
-        assert_eq!(retention_pin_targets(&defined, &ids), ["app@ns"]);
+        for scope in ["", "/pvc/a"] {
+            let defined = [policy("app", "ns", scope, retention)];
+            assert_eq!(retention_pin_targets(&defined, &ids), ["app@ns:/pvc/a"]);
+        }
     }
 }
 
@@ -86,32 +100,37 @@ fn a_partial_pin_is_not_a_pin() {
 #[test]
 fn every_duplicate_manifest_must_be_pinned() {
     let ids = selected(&[("app", "ns", "/pvc/a")]);
-    let defined = [
-        policy("app", "ns", "", pinned()),
-        policy("app", "ns", "", keep_latest(3)),
-    ];
-    assert_eq!(retention_pin_targets(&defined, &ids), ["app@ns"]);
+    for scope in ["", "/pvc/a"] {
+        let defined = [
+            policy("app", "ns", scope, pinned()),
+            policy("app", "ns", scope, keep_latest(3)),
+        ];
+        assert_eq!(retention_pin_targets(&defined, &ids), ["app@ns:/pvc/a"]);
+    }
 }
 
+/// A policy between `user@host` and the path wins over the backup's pin.
 #[test]
-fn a_path_or_parent_policy_with_its_own_retention_is_pinned_too() {
+fn a_more_specific_policy_reopens_a_backup_pin() {
     let ids = selected(&[("app", "ns", "/pvc/a")]);
-    let defined = [
-        policy("app", "ns", "", pinned()),
-        policy("app", "ns", "/", keep_latest(1)),
-        policy("app", "ns", "/pvc", keep_latest(2)),
-        policy("app", "ns", "/pvc/a", keep_latest(3)),
-        // None of these apply to the selected identity.
-        policy("app", "ns", "/pvc/ab", keep_latest(4)),
-        policy("app", "ns", "/pvc/a/child", keep_latest(5)),
-        policy("other", "ns", "/pvc/a", keep_latest(6)),
-        policy("app", "elsewhere", "/pvc/a", keep_latest(7)),
-        policy("", "ns", "", keep_latest(8)),
-    ];
-    assert_eq!(
-        retention_pin_targets(&defined, &ids),
-        ["app@ns:/", "app@ns:/pvc", "app@ns:/pvc/a"]
-    );
+    let needs_pin = |p: PolicyEntry| {
+        !retention_pin_targets(&[policy("app", "ns", "", pinned()), p], &ids).is_empty()
+    };
+    for covering in ["/", "/pvc", "/pvc/a"] {
+        assert!(needs_pin(policy("app", "ns", covering, keep_latest(1))));
+        let mut orphan = policy("app", "ns", covering, PolicyRetention::default());
+        orphan.no_parent = true;
+        assert!(needs_pin(orphan), "noParent at {covering}");
+    }
+    for (user, host, path) in [
+        ("app", "ns", "/pvc/ab"),
+        ("app", "ns", "/pvc/a/child"),
+        ("other", "ns", "/pvc/a"),
+        ("app", "elsewhere", "/pvc/a"),
+        ("", "ns", ""),
+    ] {
+        assert!(!needs_pin(policy(user, host, path, keep_latest(1))));
+    }
     let windows = selected(&[("app", "pc", r"C:\data\x")]);
     let defined = [
         policy("app", "pc", "", pinned()),
@@ -119,41 +138,121 @@ fn a_path_or_parent_policy_with_its_own_retention_is_pinned_too() {
     ];
     assert_eq!(
         retention_pin_targets(&defined, &windows),
-        [r"app@pc:C:\data"]
+        [r"app@pc:C:\data\x"]
     );
 }
 
-fn exported() -> BTreeMap<String, serde_json::Value> {
+/// kopia refuses a policy on such a path, which would fail every run.
+#[test]
+fn a_path_with_a_trailing_slash_is_pinned_at_the_identity() {
+    let ids = selected(&[("app", "ns", "/data/"), ("app", "root", "/")]);
+    assert_eq!(retention_pin_targets(&[], &ids), ["app@ns", "app@root:/"]);
+    let after = [
+        policy("app", "ns", "", pinned()),
+        policy("app", "root", "/", pinned()),
+    ];
+    assert!(retention_pin_targets(&after, &ids).is_empty());
+}
+
+type Policies = BTreeMap<String, serde_json::Value>;
+
+/// A policy the way kopia prints it: every section is there, unset ones empty.
+fn body(ignore: &str, keep_latest: Option<i64>) -> serde_json::Value {
+    let mut b = serde_json::json!({
+        "retention": {}, "files": {}, "upload": {}, "logging": { "directories": {} },
+    });
+    if !ignore.is_empty() {
+        b["files"]["ignore"] = serde_json::json!([ignore]);
+    }
+    if let Some(n) = keep_latest {
+        b["retention"]["keepLatest"] = n.into();
+    }
+    b
+}
+
+fn exported() -> Policies {
     ["(global)", "app@ns", "app@ns:/pvc/a", "db@ns:/pvc/a"]
         .into_iter()
-        .map(|k| (k.to_string(), serde_json::json!({ "from": k })))
+        .map(|k| (k.to_string(), body("from-source", Some(2))))
         .collect()
 }
 
-fn copied(mode: PolicyCopyModeSpec, scope: PolicyCopyScope) -> Vec<String> {
-    let defined = [
-        global(),
-        policy("app", "ns", "/pvc/a", PolicyRetention::default()),
-    ];
+fn copied(dest: &Policies, mode: PolicyCopyModeSpec, scope: PolicyCopyScope) -> Policies {
     let ids = selected(&[("app", "ns", "/pvc/a"), ("db", "ns", "/pvc/a")]);
-    policies_to_copy(exported(), &defined, mode, scope, &ids)
-        .into_keys()
-        .collect()
+    policies_to_copy(exported(), dest, mode, scope, &ids)
 }
 
-/// The same policies `snapshot migrate --policies` would have copied.
+/// The same targets `snapshot migrate --policies` would have copied.
 #[test]
-fn copy_modes_match_what_kopia_migrates() {
-    use PolicyCopyModeSpec::{Copy, CopyOverwrite, None};
+fn copy_modes_cover_what_kopia_migrates() {
+    use PolicyCopyModeSpec::{Copy, CopyOverwrite, None as NoCopy};
     use PolicyCopyScope::{AllPolicies, SelectedIdentities};
+    let dest = Policies::from([
+        ("(global)".to_string(), body("dest", Some(10))),
+        ("app@ns:/pvc/a".to_string(), body("dest", None)),
+    ]);
+    let targets = |mode, scope| copied(&dest, mode, scope).into_keys().collect::<Vec<_>>();
     for scope in [AllPolicies, SelectedIdentities] {
-        assert!(copied(None, scope).is_empty());
+        assert!(targets(NoCopy, scope).is_empty());
     }
-    assert_eq!(copied(Copy, AllPolicies), ["app@ns", "db@ns:/pvc/a"]);
-    assert_eq!(copied(Copy, SelectedIdentities), ["db@ns:/pvc/a"]);
-    assert_eq!(copied(CopyOverwrite, AllPolicies).len(), 4);
+    assert_eq!(targets(Copy, AllPolicies), ["app@ns", "db@ns:/pvc/a"]);
+    assert_eq!(targets(Copy, SelectedIdentities), ["db@ns:/pvc/a"]);
+    assert_eq!(targets(CopyOverwrite, AllPolicies).len(), 4);
     assert_eq!(
-        copied(CopyOverwrite, SelectedIdentities),
+        targets(CopyOverwrite, SelectedIdentities),
         ["app@ns:/pvc/a", "db@ns:/pvc/a"]
+    );
+}
+
+/// The import itself must never lower a pin: a run that dies right after it
+/// would leave the copies unprotected.
+#[test]
+fn copied_policies_keep_the_destinations_retention() {
+    let dest = Policies::from([
+        ("(global)".to_string(), body("dest", Some(10))),
+        ("app@ns:/pvc/a".to_string(), body("", Some(KOPIA_KEEP_MAX))),
+    ]);
+    let out = copied(
+        &dest,
+        PolicyCopyModeSpec::CopyOverwrite,
+        PolicyCopyScope::AllPolicies,
+    );
+    let source = |keep| body("from-source", keep);
+    assert_eq!(out["(global)"], source(Some(10)));
+    assert_eq!(out["app@ns:/pvc/a"], source(Some(KOPIA_KEEP_MAX)));
+    assert_eq!(out["app@ns"], source(None), "none there, none copied");
+    assert_eq!(out["db@ns:/pvc/a"], source(None));
+
+    // The next run finds exactly that and writes nothing.
+    let again = copied(
+        &out,
+        PolicyCopyModeSpec::CopyOverwrite,
+        PolicyCopyScope::AllPolicies,
+    );
+    assert!(again.is_empty(), "{again:?}");
+}
+
+/// Switching from `none` to `copy`: the pins Kopiur wrote are not a policy of
+/// the destination's own.
+#[test]
+fn copy_does_not_mistake_a_pin_for_an_existing_policy() {
+    let dest = Policies::from([
+        ("app@ns:/pvc/a".to_string(), body("", Some(KOPIA_KEEP_MAX))),
+        (
+            "db@ns:/pvc/a".to_string(),
+            body("dest", Some(KOPIA_KEEP_MAX)),
+        ),
+    ]);
+    let out = copied(
+        &dest,
+        PolicyCopyModeSpec::Copy,
+        PolicyCopyScope::SelectedIdentities,
+    );
+    assert_eq!(
+        out,
+        Policies::from([(
+            "app@ns:/pvc/a".to_string(),
+            body("from-source", Some(KOPIA_KEEP_MAX))
+        )])
     );
 }

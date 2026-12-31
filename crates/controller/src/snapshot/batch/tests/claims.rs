@@ -89,6 +89,23 @@ fn heal_is_off_for_an_owner_with_an_unreadable_origin() {
     assert_eq!(old_anchor_start(old(), vec![unknown]), None);
 }
 
+/// An anchor from before identities were recorded heals on the path alone, so an
+/// owner under any identity at that path has to stop it.
+#[test]
+fn heal_without_an_identity_is_off_for_any_owner_of_the_path() {
+    let store = [Arc::new(copy("new", "recopied", Origin::Replicated, false))];
+    let mut m = member("old", 1_700_000_000);
+    m.anchor = SnapshotAnchor {
+        source_path: "/data".into(),
+        start_time: Some(START.into()),
+        username: None,
+        hostname: None,
+    };
+    let mut members = [m];
+    crate::snapshot::batch::claims::close_heal_on_owned(&mut members, &store, KEY);
+    assert_eq!(members[0].anchor.start_time, None);
+}
+
 /// What the heal exists for: the pin rewrote this CR's own id, and nothing else
 /// claims the result.
 #[test]

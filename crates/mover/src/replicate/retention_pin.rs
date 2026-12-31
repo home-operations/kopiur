@@ -6,23 +6,43 @@
 //! the policy in effect in the DESTINATION. With kopia's defaults (keep-latest
 //! 10, …) one slow snapshot is enough to lose copies made earlier. Kopiur's own
 //! retention runs over `Snapshot` CRs and must be the only one that deletes, so
-//! the six `keep-*` values are pinned to [`KOPIA_KEEP_MAX`] first, the same pin
-//! a backup writes before `snapshot create`.
+//! the six `keep-*` values are pinned to [`KOPIA_KEEP_MAX`] first.
 //!
-//! Copied policies (`policies: copy`/`copyOverwrite`) can bring retention along.
-//! kopia copies them inside the migrate itself, which leaves no moment to pin
-//! afterwards, so Kopiur copies them here, then pins, then migrates with
-//! `--no-policies`.
+//! The pin goes on the exact `user@host:path` of each copied identity. That is
+//! kopia's most specific scope, so no other policy can override it, and it
+//! leaves the user's other sources in the destination alone: they may belong to
+//! someone who relies on kopia's retention for them. (A backup pins `user@host`
+//! instead, because Kopiur owns that whole identity.)
+//!
+//! kopia copies policies inside the migrate itself, which leaves no moment to
+//! pin afterwards. So for `policies: copy`/`copyOverwrite` Kopiur copies them
+//! here, and always migrates with `--no-policies`. A copied policy never brings
+//! a `keep-*` value along, so there is no moment at which an imported retention
+//! is in effect either.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use kopiur_kopia::{KopiaClient, KopiaError, PolicyEntry};
+use serde_json::Value;
 use tracing::info;
 
 use crate::error::{KopiaOp, MoverError};
 use crate::workspec::{KOPIA_KEEP_MAX, PolicyCopyModeSpec, retention_pin_policy};
 
 use super::{IdentityTriple, triple_spec};
+
+/// The retention values in a policy's JSON, under its `retention` object.
+const KEEP_KEYS: [&str; 6] = [
+    "keepLatest",
+    "keepHourly",
+    "keepDaily",
+    "keepWeekly",
+    "keepMonthly",
+    "keepAnnual",
+];
+
+/// Defined policies as `kopia policy export` prints them, by target.
+type Policies = BTreeMap<String, Value>;
 
 /// Which source policies a copy mode covers, mirroring what `snapshot migrate`
 /// does with `--all` and with `--sources`.
@@ -43,24 +63,13 @@ pub async fn prepare_destination_policies(
     scope: PolicyCopyScope,
     selected: &BTreeSet<IdentityTriple>,
 ) -> Result<(), MoverError> {
-    let mut defined = list_policies(dest).await?;
     if mode != PolicyCopyModeSpec::None {
-        let exported = source
-            .policy_export()
-            .await
-            .map_err(op(KopiaOp::SourcePolicyExport))?;
-        let copies = policies_to_copy(exported, &defined, mode, scope, selected);
-        if !copies.is_empty() {
-            dest.policy_import(&copies)
-                .await
-                .map_err(op(KopiaOp::DestPolicyImport))?;
-            info!(
-                copied = copies.len(),
-                "copied kopia policies to the destination"
-            );
-            defined = list_policies(dest).await?;
-        }
+        copy_policies(source, dest, mode, scope, selected).await?;
     }
+    let defined = dest
+        .policy_list()
+        .await
+        .map_err(op(KopiaOp::DestPolicyList))?;
     let targets = retention_pin_targets(&defined, selected);
     if targets.is_empty() {
         return Ok(());
@@ -75,32 +84,58 @@ pub async fn prepare_destination_policies(
     Ok(())
 }
 
+async fn copy_policies(
+    source: &KopiaClient,
+    dest: &KopiaClient,
+    mode: PolicyCopyModeSpec,
+    scope: PolicyCopyScope,
+    selected: &BTreeSet<IdentityTriple>,
+) -> Result<(), MoverError> {
+    let exported = source
+        .policy_export()
+        .await
+        .map_err(op(KopiaOp::SourcePolicyExport))?;
+    let existing = dest
+        .policy_export()
+        .await
+        .map_err(op(KopiaOp::DestPolicyList))?;
+    let copies = policies_to_copy(exported, &existing, mode, scope, selected);
+    if copies.is_empty() {
+        return Ok(());
+    }
+    dest.policy_import(&copies)
+        .await
+        .map_err(op(KopiaOp::DestPolicyImport))?;
+    info!(
+        copied = copies.len(),
+        "copied kopia policies to the destination"
+    );
+    Ok(())
+}
+
 fn op(op: KopiaOp) -> impl Fn(KopiaError) -> MoverError {
     move |source| MoverError::Kopia { op, source }
 }
 
-async fn list_policies(dest: &KopiaClient) -> Result<Vec<PolicyEntry>, MoverError> {
-    dest.policy_list()
-        .await
-        .map_err(op(KopiaOp::DestPolicyList))
-}
-
-/// The source policies to store in the destination. **Pure.** `copy` keeps a
-/// policy the destination already defines at the same target, `copyOverwrite`
-/// replaces it.
+/// The policies to store in the destination, in full. **Pure.**
+///
+/// - `copy` skips a target where the destination has settings of its own,
+///   `copyOverwrite` replaces them. A policy that holds nothing but retention
+///   does not count as such: it is usually Kopiur's own pin, and skipping it
+///   would mean that switching from `none` to `copy` never copies anything.
+/// - The `keep-*` values are never copied. Each target keeps the ones the
+///   destination has there, pinned or not.
+/// - A policy that would not change is left out, so a steady-state run writes
+///   nothing.
 pub fn policies_to_copy(
-    exported: BTreeMap<String, serde_json::Value>,
-    defined_on_dest: &[PolicyEntry],
+    source: Policies,
+    dest: &Policies,
     mode: PolicyCopyModeSpec,
     scope: PolicyCopyScope,
     selected: &BTreeSet<IdentityTriple>,
-) -> BTreeMap<String, serde_json::Value> {
-    let existing: BTreeSet<String> = defined_on_dest
-        .iter()
-        .map(PolicyEntry::target_spec)
-        .collect();
+) -> Policies {
     let selected: BTreeSet<String> = selected.iter().map(triple_spec).collect();
-    exported
+    source
         .into_iter()
         .filter(|(target, _)| match scope {
             PolicyCopyScope::AllPolicies => true,
@@ -108,55 +143,103 @@ pub fn policies_to_copy(
         })
         .filter(|(target, _)| match mode {
             PolicyCopyModeSpec::None => false,
-            PolicyCopyModeSpec::Copy => !existing.contains(target),
+            PolicyCopyModeSpec::Copy => !dest.get(target).is_some_and(has_own_settings),
             PolicyCopyModeSpec::CopyOverwrite => true,
         })
+        .map(|(target, policy)| {
+            let policy = with_retention_of(policy, dest.get(&target));
+            (target, policy)
+        })
+        .filter(|(target, policy)| dest.get(target) != Some(policy))
         .collect()
+}
+
+/// `policy` with its `keep-*` values replaced by the ones `dest` has, if any.
+fn with_retention_of(mut policy: Value, dest: Option<&Value>) -> Value {
+    if let Some(retention) = policy.get_mut("retention").and_then(Value::as_object_mut) {
+        retention.retain(|key, _| !KEEP_KEYS.contains(&key.as_str()));
+    }
+    let kept = dest.and_then(|d| d.get("retention")?.as_object());
+    for (key, value) in kept.into_iter().flatten() {
+        if KEEP_KEYS.contains(&key.as_str()) {
+            policy["retention"][key] = value.clone();
+        }
+    }
+    policy
+}
+
+/// Whether a policy sets anything besides `keep-*` values. kopia prints every
+/// section it has, so an unset one is an empty object.
+fn has_own_settings(policy: &Value) -> bool {
+    fn sets_anything(v: &Value) -> bool {
+        match v {
+            Value::Object(fields) => fields.values().any(sets_anything),
+            Value::Null => false,
+            Value::Array(_) | Value::Bool(_) | Value::Number(_) | Value::String(_) => true,
+        }
+    }
+    sets_anything(&with_retention_of(policy.clone(), None))
 }
 
 /// The policy targets that need the retention pin so that no snapshot of a
 /// `selected` identity can expire. **Pure.** Empty once everything is pinned, so
 /// a steady-state run writes nothing.
-///
-/// - `user@host` of every selected identity, unless all six values are pinned
-///   there already. Paths, hosts and the global policy inherit or lose to it.
-/// - A more specific policy, at the identity's path or a parent directory, that
-///   defines a `keep-*` value of its own: it would win over the pin above.
 pub fn retention_pin_targets(
     defined: &[PolicyEntry],
     selected: &BTreeSet<IdentityTriple>,
 ) -> Vec<String> {
-    let mut targets = BTreeSet::new();
-    for (user, host, path) in selected {
-        let own = |p: &&PolicyEntry| p.target.user_name == *user && p.target.host == *host;
-        // kopia can hold several manifests for one target (two clients writing at
-        // once), and which one it applies is not ours to guess: all must be pinned.
-        let mut at_identity = defined
-            .iter()
-            .filter(own)
-            .filter(|p| p.target.path.is_empty())
-            .peekable();
-        let pinned = at_identity.peek().is_some()
-            && at_identity.all(|p| p.retention.all().iter().all(|v| *v == Some(KOPIA_KEEP_MAX)));
-        if !pinned {
-            targets.insert(format!("{user}@{host}"));
-        }
-        targets.extend(
-            defined
-                .iter()
-                .filter(own)
-                .filter(|p| covers_path(&p.target.path, path))
-                .filter(|p| {
-                    p.retention
-                        .all()
-                        .iter()
-                        .flatten()
-                        .any(|v| *v != KOPIA_KEEP_MAX)
-                })
-                .map(PolicyEntry::target_spec),
-        );
-    }
+    let targets: BTreeSet<String> = selected
+        .iter()
+        .filter(|identity| !is_pinned(defined, identity))
+        .map(pin_target)
+        .collect();
     targets.into_iter().collect()
+}
+
+/// The scope to pin for one identity: its exact path. kopia refuses a policy on
+/// a path with a trailing slash, though a snapshot can have one; those fall back
+/// to `user@host`.
+fn pin_target(identity: &IdentityTriple) -> String {
+    let (user, host, path) = identity;
+    if path != "/" && path.ends_with(['/', '\\']) {
+        format!("{user}@{host}")
+    } else {
+        triple_spec(identity)
+    }
+}
+
+/// Whether kopia already keeps everything for this identity: it is pinned at its
+/// own path, or at `user@host` (what a Kopiur backup writes) with nothing more
+/// specific in between that could override it.
+fn is_pinned(defined: &[PolicyEntry], (user, host, path): &IdentityTriple) -> bool {
+    let own: Vec<&PolicyEntry> = defined
+        .iter()
+        .filter(|p| p.target.user_name == *user && p.target.host == *host)
+        .collect();
+    // kopia can hold several manifests for one target (two clients writing at
+    // once), and which one it applies is not ours to guess: all must be pinned.
+    let pinned_at = |scope: &str| {
+        let at: Vec<_> = own.iter().filter(|p| p.target.path == scope).collect();
+        !at.is_empty() && at.iter().all(|p| all_pinned(p))
+    };
+    let overridden = || {
+        own.iter()
+            .filter(|p| covers_path(&p.target.path, path))
+            .any(|p| p.no_parent || sets_other_retention(p))
+    };
+    pinned_at(path) || (pinned_at("") && !overridden())
+}
+
+fn all_pinned(p: &PolicyEntry) -> bool {
+    p.retention.all().iter().all(|v| *v == Some(KOPIA_KEEP_MAX))
+}
+
+fn sets_other_retention(p: &PolicyEntry) -> bool {
+    p.retention
+        .all()
+        .iter()
+        .flatten()
+        .any(|v| *v != KOPIA_KEEP_MAX)
 }
 
 /// Whether a policy at `policy_path` applies to a source at `path`: the same

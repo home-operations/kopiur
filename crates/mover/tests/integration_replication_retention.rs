@@ -173,20 +173,21 @@ async fn the_pin_keeps_every_copy_and_is_written_once() {
     let policies = dest.policy_list().await.unwrap();
     let pinned = policies
         .iter()
-        .find(|p| p.target_spec() == "app@ns")
-        .expect("pin at user@host");
+        .find(|p| p.target_spec() == IDENTITY)
+        .expect("pin at the copied path");
     assert_eq!(pinned.retention.all(), [Some(KOPIA_KEEP_MAX); 6]);
-    // `none` brought no source policy along.
-    assert!(policies.iter().all(|p| p.target_spec() != IDENTITY));
+    // `none` brought no source policy along, and nothing else was touched.
+    assert_eq!(policies.len(), 2, "the pin and the global policy");
+    let export = dest.policy_export().await.unwrap();
+    assert!(export[IDENTITY]["files"].get("ignore").is_none());
 
     // A second run finds the pin and writes nothing.
-    let export = dest.policy_export().await.unwrap();
     prepare(&source, &dest, PolicyCopyModeSpec::None).await;
     assert_eq!(dest.policy_export().await.unwrap(), export);
 }
 
-/// Copied policies bring `keep-latest 2` along, at the identity and at the path.
-/// They must not take effect, while their other settings must.
+/// The source's policies say `keep-latest 2`, at the identity and at the path.
+/// That must not come along, while their other settings must.
 #[tokio::test]
 #[cfg_attr(not(feature = "integration"), ignore)]
 async fn copied_policies_never_bring_retention() {
@@ -209,6 +210,11 @@ async fn copied_policies_never_bring_retention() {
         assert_eq!(
             export[IDENTITY]["files"]["ignore"],
             serde_json::json!(["*.tmp"]),
+            "{mode:?}"
+        );
+        assert_eq!(
+            export["app@ns"]["retention"],
+            serde_json::json!({}),
             "{mode:?}"
         );
     }

@@ -43,7 +43,7 @@ pub use select::{
     expected_keys, incomplete_skipped, matcher_matches, missing_after_migrate, missing_sample,
     select_identities, triple_spec,
 };
-pub use stale::{CopyRows, manifest_ids, split_stale};
+pub use stale::{CopyRows, split_stale};
 pub use sync::{CopySyncOutcome, PruneOutcome, prune_copy_crs, reconcile_copy_crs};
 
 #[cfg(test)]

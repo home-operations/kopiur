@@ -388,7 +388,7 @@ A finished run's mover **Job**, and its pod logs as above, sticks around until i
 
 ### Partial snapshots left behind by failed backups
 
-When a file is unreadable, kopia saves the snapshot first and reports the failure after. Kopiur deletes that partial snapshot, so a failed attempt leaves nothing behind. If the cleanup itself fails, the mover log names the snapshot and the command to delete it.
+When a file is unreadable, kopia saves the snapshot first and reports the failure after. Kopiur deletes that partial snapshot, so a failed attempt leaves nothing behind. The data kopia already uploaded is reused by the next attempt, but until a source has one good snapshot, each attempt reads all of its files again. On a large volume, fix the unreadable files first. If the cleanup itself fails, the mover log names the snapshot and the command to delete it.
 
 **0.11.7 and earlier did not clean up.** Each failed attempt could leave one partial snapshot that no `Snapshot` object records, so retention never removes it. To find them, connect the kopia CLI to the repository and list the snapshots with failed files:
 

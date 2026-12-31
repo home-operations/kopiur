@@ -157,8 +157,9 @@ fn log_batch_plan(op: &SnapshotDeleteBatchOp, plan: &BatchDeletePlan) {
         if !anchor_self_heal_allowed(&item.anchor) && !item.anchor.source_path.is_empty() {
             info!(
                 snapshot_id = %item.snapshot_id,
-                "anchor has no parseable start_time; not looking up a changed snapshot id, \
-                 to avoid deleting an unrelated snapshot",
+                "the snapshot id is gone and no start time was given to look up a changed one, \
+                 because none was recorded or another Snapshot owns the current id; nothing to \
+                 delete",
             );
         }
     }

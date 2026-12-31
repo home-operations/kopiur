@@ -244,18 +244,22 @@ pub(crate) async fn srepl_sync_and_prune(
         &op.destination_repository.uid,
         &op.pruning,
         &srepl::all_keys(&run.source_list),
-        &srepl::manifest_ids(&run.dest_after),
+        &run.dest_after,
     )
     .await;
-    if let Ok(o) = &prune {
-        run.stats.pruned = o.pruned;
-        run.stats.stale_copies_removed = o.stale_removed;
-        info!(
-            pruned = o.pruned,
-            stale_removed = o.stale_removed,
-            failed = o.failed,
-            "pruned replicated copy Snapshot CRs"
-        );
+    match &prune {
+        Ok(o) => {
+            run.stats.pruned = o.pruned;
+            run.stats.stale_copies_removed = o.stale_removed;
+            info!(
+                pruned = o.pruned,
+                stale_removed = o.stale_removed,
+                failed = o.failed,
+                "pruned replicated copy Snapshot CRs"
+            );
+        }
+        // Logged here because a run that is incomplete as well reports that.
+        Err(e) => warn!(error = %e, "could not list the copy Snapshot CRs to prune"),
     }
 
     match run_failure(run, sync, prune) {

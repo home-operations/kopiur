@@ -6,34 +6,57 @@
 //! the retention count that a real copy should have, and it is never pruned for
 //! what it is.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use kopiur_kopia::SnapshotListEntry;
 
-use super::CopyRow;
-
-/// The manifest ids present in a destination listing.
-pub fn manifest_ids(listing: &[SnapshotListEntry]) -> BTreeSet<String> {
-    listing.iter().map(|e| e.id.clone()).collect()
-}
+use super::{CopyRow, SnapKey, entry_triple};
 
 /// A replication's copy rows, split by whether their snapshot still exists.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CopyRows {
-    /// Rows backed by a manifest. The only rows a pruning mode may count.
+    /// Rows backed by a snapshot. The only rows a pruning mode may count.
     pub live: Vec<CopyRow>,
-    /// Rows whose manifest is gone, to be removed without touching the
+    /// Rows whose snapshot is gone, to be removed without touching the
     /// repository.
     pub stale: Vec<CopyRow>,
     /// Gone too, but pinned: Kopiur never removes a pinned row by itself.
     pub stale_pinned: Vec<CopyRow>,
 }
 
-/// Split `rows` against the manifest ids `present` in the destination. **Pure.**
-pub fn split_stale(rows: Vec<CopyRow>, present: &BTreeSet<String>) -> CopyRows {
+/// Split `rows` against a listing of the destination. **Pure.**
+///
+/// A missing id alone does not make a row stale: kopia gives a snapshot a new id
+/// on every pin and manifest edit, and the row may not have caught up. If the
+/// listing has a snapshot with the row's identity and start time that no other
+/// row records, it IS this row's snapshot. The row stays live, and pruning it
+/// deletes the snapshot through the finalizer's own re-resolution of the id.
+/// Calling it stale would leave a snapshot nobody owns.
+pub fn split_stale(rows: Vec<CopyRow>, listing: &[SnapshotListEntry]) -> CopyRows {
+    let present: BTreeSet<&str> = listing.iter().map(|e| e.id.as_str()).collect();
+    let recorded: BTreeSet<String> = rows.iter().map(|r| r.snapshot_id.clone()).collect();
+    let mut unrecorded: BTreeMap<SnapKey, usize> = BTreeMap::new();
+    for e in listing.iter().filter(|e| !recorded.contains(&e.id)) {
+        *unrecorded
+            .entry((entry_triple(e), e.start_time))
+            .or_default() += 1;
+    }
+    // Each unrecorded snapshot can belong to one row only.
+    let mut claim = |row: &CopyRow| {
+        let Some(start) = row.start_time else {
+            return false;
+        };
+        match unrecorded.get_mut(&(row.identity.clone(), start)) {
+            Some(left) if *left > 0 => {
+                *left -= 1;
+                true
+            }
+            Some(_) | None => false,
+        }
+    };
     let mut out = CopyRows::default();
     for row in rows {
-        if present.contains(&row.snapshot_id) {
+        if present.contains(row.snapshot_id.as_str()) || claim(&row) {
             out.live.push(row);
         } else if row.pinned {
             out.stale_pinned.push(row);
