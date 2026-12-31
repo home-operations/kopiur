@@ -101,7 +101,16 @@ async fn nobody_gets_a_repository_whose_url_changed_unacknowledged() {
         for repo in
             both_resolvers(&pinned(kind, "kopia-server:https://old:51515", acked), kind).await
         {
-            repo.expect("acknowledged");
+            // Nobody has seen that server yet: the repository's own connect goes first,
+            // and pins the URL when it works.
+            let err = repo.expect_err("not connected yet");
+            assert!(matches!(err, Error::RepositoryParked(_)), "{err:?}");
+            assert!(err.to_string().contains("https://kopia:51515"), "{err}");
+        }
+        let acked = json!({ key: "https://kopia:51515" });
+        let connected = pinned(kind, "kopia-server:https://kopia:51515", acked);
+        for repo in both_resolvers(&connected, kind).await {
+            repo.expect("connected and pinned");
         }
     }
 }

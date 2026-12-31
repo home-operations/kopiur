@@ -160,6 +160,26 @@ fn validate_server_pin(
     .into())
 }
 
+/// A repository in use whose kopia server URL changed must have connected to the new one
+/// before anything else does: `status.uniqueId` moves with the first connect that works.
+///
+/// For whoever uses the repository, on top of [`validate_repository_pin`]. The
+/// repository's own reconciler does not ask, since it makes that connect.
+pub fn validate_server_connected(repo: AnyRepository<'_>) -> ValidationResult {
+    let (BackendRef::Server(server), Some(pinned)) =
+        (repo.spec_backend().split(), repo.observed_id())
+    else {
+        return Ok(());
+    };
+    match ServerUrl::parse(&server.url) {
+        Ok(url) if !pinned.is_server_at(&url) => Err(ServerAccessError::UrlNotConnectedYet {
+            url: url.to_string(),
+        }
+        .into()),
+        Ok(_) | Err(_) => Ok(()),
+    }
+}
+
 /// An UPDATE may not move between direct storage and a kopia server. The CRD
 /// carries the same rule in CEL, for clusters that run without the webhook.
 pub(super) fn validate_access_kind_unchanged(old: &Backend, new: &Backend) -> ValidationResult {

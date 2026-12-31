@@ -393,6 +393,23 @@ async fn a_run_without_a_report_makes_the_repository_check() {
     assert!(asked["metadata"]["annotations"][key].is_string(), "{asked}");
 }
 
+/// The new URL is acknowledged but was never connected to. A delete there could hit a
+/// server that holds something else, and its "not found" would prove nothing.
+#[tokio::test]
+async fn nothing_is_deleted_through_a_url_before_its_first_connect() {
+    let key = kopiur_api::consts::ALLOW_SERVER_URL_CHANGE_ANNOTATION;
+    for terminating in [false, true] {
+        let mut moved = world(vec![ours("a")]);
+        moved.repository = repository(server_spec(json!({})), "kopia-server:https://old:51515");
+        moved.repository["metadata"]["annotations"] = json!({ key: "https://kopia:51515" });
+        moved.terminating = terminating;
+        let pass = moved.reconcile("a").await;
+        assert!(pass.work_spec().is_none(), "{:?}", pass.lines());
+        assert!(!pass.released("a"));
+        pass.result.expect_err("it waits for the repository");
+    }
+}
+
 /// A repository nobody can use as it is stored releases nothing: not one Snapshot, and
 /// not a whole terminating namespace. And it says so, with the way out.
 #[tokio::test]

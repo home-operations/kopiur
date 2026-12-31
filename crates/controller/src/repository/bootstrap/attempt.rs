@@ -145,13 +145,23 @@ impl EarlyConnect {
         now: DateTime<Utc>,
     ) -> Self {
         let last_failed = health.and_then(|h| h.last_failed_connect.as_ref());
+        // A person changes a URL, once, and everything else waits for it. The wait is for
+        // Secrets that something rewrites all the time.
+        let first_try_of_url = match fresh {
+            FreshConnect::UrlAcknowledged => {
+                let tried = last_failed.and_then(|l| l.url.as_deref());
+                tried != live.and_then(|l| l.url.as_deref())
+            }
+            FreshConnect::NotNeeded | FreshConnect::PasswordChanged => false,
+        };
         Self {
             wanted: match last_failed {
                 // What it used was not enough; anything else is worth a try.
                 Some(_) => inputs_changed(last_failed, live),
                 None => fresh.needed(),
             },
-            wait: early_connect_wait(health.and_then(|h| h.last_early_connect_at.as_deref()), now),
+            wait: early_connect_wait(health.and_then(|h| h.last_early_connect_at.as_deref()), now)
+                .filter(|_| !first_try_of_url),
         }
     }
 }

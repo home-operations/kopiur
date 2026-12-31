@@ -72,6 +72,17 @@ pub enum ServerAccessError {
         url: String,
     },
 
+    /// The change of URL is acknowledged, but the repository has not connected there yet.
+    #[error(
+        "spec.backend.kopiaServer.url now points at {url}, and no connect to that server has \
+         worked yet, so nothing else is started against it. Fix: usually nothing, this goes on \
+         after the repository's own check; if that fails, the repository's conditions say why"
+    )]
+    UrlNotConnectedYet {
+        /// The new URL, normalized, so it carries no password.
+        url: String,
+    },
+
     /// `status.uniqueId` is a server pin whose URL cannot be read.
     #[error(
         "status.uniqueId {pinned:?} does not hold a readable server URL, so there is no \

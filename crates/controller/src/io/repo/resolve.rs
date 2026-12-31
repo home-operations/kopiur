@@ -291,12 +291,16 @@ pub async fn resolve_repository_ref(
 /// phase alone, so it can still say `Ready`. Every consumer therefore checks here, where
 /// each of them resolves its repository.
 ///
+/// An acknowledged new URL of a kopia server is not enough: the repository's own connect
+/// there goes first, so that a backup, a restore or a delete never is the first to try.
+///
 /// The resolvers ask before they read the CA bundle as well: a `ConfigMap` that is not
 /// there is worth waiting for, and would hide that this repository needs an edit.
 pub(crate) fn check_access(repo: AnyRepository<'_>) -> Result<()> {
     repo.route()?;
     match validate::validate_repository_access(repo)
         .into_iter()
+        .chain(validate::validate_server_connected(repo).err())
         .next()
     {
         None => Ok(()),

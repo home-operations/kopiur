@@ -172,3 +172,33 @@ fn a_url_edit_that_changes_no_repository_needs_no_acknowledgement() {
         );
     }
 }
+
+/// The acknowledgement lets the repository connect. Everybody else waits until it has.
+#[test]
+fn a_new_url_is_for_the_repository_alone_until_it_has_connected() {
+    let repo = |pinned: &str, backend: serde_json::Value| -> crate::Repository {
+        serde_json::from_value(serde_json::json!({
+            "apiVersion": "kopiur.home-operations.com/v1alpha1", "kind": "Repository",
+            "metadata": { "name": "nas", "namespace": "media" },
+            "spec": { "backend": backend }, "status": { "uniqueId": pinned } }))
+        .unwrap()
+    };
+    let server = serde_json::json!({ "kopiaServer": { "url": "https://kopia:51515",
+        "login": { "username": "u", "hostname": "h", "passwordSecretRef": { "name": "p" } } } });
+    let s3 = serde_json::json!({ "s3": { "bucket": "b" } });
+    for (pinned, backend, connected) in [
+        ("kopia-server:https://old:51515", &server, false),
+        ("kopia-server:", &server, false),
+        ("kopia-server:https://kopia:51515", &server, true),
+        // Never connected at all: its phase says so.
+        ("", &server, true),
+        ("9f3a", &s3, true),
+    ] {
+        let repo = repo(pinned, backend.clone());
+        let result = crate::validate::validate_server_connected((&repo).into());
+        assert_eq!(result.is_ok(), connected, "{pinned:?}");
+        if let Err(e) = result {
+            assert_eq!(crate::message_shape_issue(&e.to_string()), None, "{e}");
+        }
+    }
+}

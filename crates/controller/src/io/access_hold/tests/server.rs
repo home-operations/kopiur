@@ -81,3 +81,36 @@ async fn a_policy_and_a_backup_say_why_the_repository_is_unusable() {
         assert!(!writes.iter().any(|(_, path, _)| path.contains("/jobs")));
     }
 }
+
+/// The change of URL is acknowledged, and the repository still says `Ready`: its first
+/// connect to the new server has not even started. Nothing may go there before that.
+#[tokio::test]
+async fn nothing_starts_against_a_url_before_its_first_connect() {
+    let mut objects = world("kopia-server:https://old:51515", "PerPolicy", json!({}));
+    let key = kopiur_api::consts::ALLOW_SERVER_URL_CHANGE_ANNOTATION;
+    objects[0].1["metadata"]["annotations"] = json!({ key: URL });
+    let run = snapshot(json!({}), json!({}));
+    let restore = json!({
+        "apiVersion": "kopiur.home-operations.com/v1alpha1", "kind": "Restore",
+        "metadata": { "name": "r", "namespace": "billing", "uid": "uid-r" },
+        "spec": { "source": { "fromPolicy": { "name": "pg" } },
+                  "target": { "pvcRef": { "name": "data" } } },
+    });
+    objects.push(("snapshots", run.clone()));
+    objects.push(("restores", restore.clone()));
+
+    let (ctx, writes) = recording_context(objects.clone());
+    let run = Arc::new(serde_json::from_value(run).unwrap());
+    let backup = crate::snapshot::reconcile(run, Arc::new(ctx)).await;
+    backup.expect_err("a backup waits");
+    assert_says(&writes, REPOSITORY_ACCESS_INVALID_REASON, "no connect");
+    let (ctx, more) = recording_context(objects);
+    let restore = Arc::new(serde_json::from_value(restore).unwrap());
+    let restore = crate::restore::reconcile(restore, Arc::new(ctx)).await;
+    restore.expect_err("a restore waits");
+    assert_says(&more, REPOSITORY_ACCESS_INVALID_REASON, "no connect");
+    for writes in [writes, more] {
+        let writes = writes.lock().unwrap();
+        assert!(!writes.iter().any(|(_, path, _)| path.contains("/jobs")));
+    }
+}

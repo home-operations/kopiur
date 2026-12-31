@@ -98,6 +98,38 @@ async fn a_long_streak_does_not_delay_an_acknowledged_url() {
     }
 }
 
+/// A changed Secret was followed a moment ago, and now the URL is acknowledged. While that
+/// waited, the repository would stay `Ready` with a server nobody has connected to.
+#[tokio::test]
+async fn an_acknowledged_url_does_not_wait_for_an_earlier_early_connect() {
+    let key = kopiur_api::consts::ALLOW_SERVER_URL_CHANGE_ANNOTATION;
+    let old = json!({ "url": "https://old:51515", "credentialVersion": "1" });
+    let same = json!({ "url": URL, "credentialVersion": "1" });
+    for (phase, failed_with, starts) in [
+        ("Ready", None, true),
+        ("Ready", Some(&old), true),
+        ("Degraded", Some(&old), true),
+        ("Ready", Some(&same), false),
+        ("Degraded", Some(&same), false),
+    ] {
+        let mut state = failing(phase, json!({}));
+        state["health"]["lastFailedConnect"] = json!(failed_with);
+        state["health"]["lastEarlyConnectAt"] = json!(chrono::Utc::now().to_rfc3339());
+        state["uniqueId"] = json!("kopia-server:https://old:51515");
+        let mut repo = fixtures::namespaced(server_spec(), state);
+        repo.metadata.annotations = Some([(key.into(), URL.into())].into());
+        // The Secret changed again as well, which is no way around the wait.
+        for secret in ["1", "2"] {
+            let writes = pass(&repo, no_job(secret)).await;
+            let what = format!("{phase} {failed_with:?} {secret}: {writes:?}");
+            assert_eq!(launched(&writes).is_some(), starts, "{what}");
+            if starts && phase == "Ready" {
+                assert_eq!(status(&writes)["phase"], "Initializing", "{what}");
+            }
+        }
+    }
+}
+
 fn with_ca_bundle() -> Value {
     let mut spec = server_spec();
     spec["backend"]["kopiaServer"]["trust"] = json!({ "caBundle": { "name": "ca" } });
