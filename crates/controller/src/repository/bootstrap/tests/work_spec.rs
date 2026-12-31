@@ -42,7 +42,8 @@ fn the_bootstrap_work_spec_threads_probe_only() {
                 ca_bundle_pem: None,
                 seed: None,
             },
-        );
+        )
+        .unwrap();
         match spec.operation {
             Operation::BootstrapRepository(op) => op,
             other => panic!("expected BootstrapRepository, got {other:?}"),
@@ -84,7 +85,8 @@ fn the_bootstrap_work_spec_carries_the_seed_payload_only_when_one_is_armed() {
                 ca_bundle_pem: None,
                 seed,
             },
-        );
+        )
+        .unwrap();
         match spec.operation {
             Operation::BootstrapRepository(op) => op,
             other => panic!("expected BootstrapRepository, got {other:?}"),
@@ -164,7 +166,8 @@ fn bootstrap_work_spec_arms_the_prefilter_only_under_cluster_mode_and_ignore() {
                 ca_bundle_pem: None,
                 seed: None,
             },
-        );
+        )
+        .unwrap();
         match spec.operation {
             Operation::BootstrapRepository(op) => op.catalog_foreign_prefilter_cluster,
             other => panic!("expected BootstrapRepository, got {other:?}"),
@@ -218,7 +221,8 @@ fn bootstrap_work_spec_maintenance_owner_gating_matrix() {
                 ca_bundle_pem: None,
                 seed: None,
             },
-        );
+        )
+        .unwrap();
         match spec.operation {
             Operation::BootstrapRepository(op) => op,
             other => panic!("expected BootstrapRepository, got {other:?}"),

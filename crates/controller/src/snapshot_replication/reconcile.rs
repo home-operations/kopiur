@@ -11,7 +11,7 @@ use crate::replication_run::{
     replication_repository_hold, suspended,
 };
 use k8s_openapi::api::batch::v1::Job;
-use kopiur_api::{SnapshotReplication, validate};
+use kopiur_api::{SnapshotReplication, StorageOnlyConsumer, validate};
 use kube::runtime::controller::Action;
 use kube::{Api, ResourceExt};
 
@@ -234,9 +234,18 @@ async fn resolve_endpoints(
     namespace: &str,
 ) -> Result<(ResolvedRepository, ResolvedRepository)> {
     let mut out = Vec::with_capacity(2);
-    for rref in [&repl.spec.source_ref, &repl.spec.destination_ref] {
+    for (consumer, rref) in [
+        (
+            StorageOnlyConsumer::SnapshotReplicationSource,
+            &repl.spec.source_ref,
+        ),
+        (
+            StorageOnlyConsumer::SnapshotReplicationDestination,
+            &repl.spec.destination_ref,
+        ),
+    ] {
         io::ensure_consumer_tenancy(ctx, rref, namespace).await?;
-        out.push(io::resolve_repository_ref_cached(ctx, rref, namespace).await?);
+        out.push(io::resolve_storage_repository_cached(ctx, consumer, rref, namespace).await?);
     }
     let dest = out
         .pop()

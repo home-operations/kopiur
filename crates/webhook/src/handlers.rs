@@ -20,7 +20,8 @@
 //! the referent are deferred to the controller, which re-enforces tenancy.
 //!
 //! Module map: `decode` / `response` (shared request/response plumbing),
-//! `tenancy_gate` (the consumer-side tenancy adapter), and one module per
+//! `tenancy_gate` (the consumer-side tenancy adapter), `server_access` (checks
+//! against a repository behind a kopia server), and one module per
 //! admitted kind family — `snapshot_policy`, `snapshot`, `snapshot_schedule`,
 //! `restore`, `maintenance`, `replication`, `repository`.
 
@@ -30,6 +31,7 @@ mod replication;
 mod repository;
 mod response;
 mod restore;
+mod server_access;
 mod snapshot;
 mod snapshot_policy;
 mod snapshot_schedule;

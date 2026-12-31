@@ -53,7 +53,8 @@ pub(super) fn validate_blob_retention(
         | Backend::Sftp(_)
         | Backend::WebDav(_)
         | Backend::Rclone(_)
-        | Backend::Gdrive(_) => false,
+        | Backend::Gdrive(_)
+        | Backend::KopiaServer(_) => false,
     };
     if !supported {
         errs.push(ValidationError::InvalidFieldValue {

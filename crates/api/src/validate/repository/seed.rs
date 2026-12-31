@@ -2,7 +2,9 @@
 
 use crate::backend::{Backend, DirectBackend};
 use crate::common::{CreateBehavior, RepositoryKind, RepositoryMode, RepositoryRef};
-use crate::error::{SeedError, ValidationError, ValidationResult};
+use crate::error::{
+    SeedError, ServerAccessError, StorageOnlyField, ValidationError, ValidationResult,
+};
 use crate::seed::{SeedSource, SeedSpec, SeedSyncOptions};
 use crate::validate::*;
 
@@ -18,6 +20,7 @@ use crate::validate::*;
 ///
 /// The rules, and why each exists:
 ///
+/// * A repository behind a kopia server cannot be seeded at all.
 /// * A seed runs in a mover Job, so neither the repository nor a filesystem
 ///   seed source may be a **bare path** — nothing would be mounted at it.
 /// * `mode: ReadOnly` and seeding are contradictory.
@@ -42,6 +45,10 @@ pub fn validate_repository_seed(
     let Some(seed) = seed else {
         return Vec::new();
     };
+    if repo_backend.kopia_server().is_some() {
+        let field = StorageOnlyField::Seed;
+        return vec![ServerAccessError::FieldNeedsStorage { field }.into()];
+    }
     let mut errs = Vec::new();
     if let Some(fs) = repo_backend.in_process_filesystem() {
         errs.push(ValidationError::Seed(

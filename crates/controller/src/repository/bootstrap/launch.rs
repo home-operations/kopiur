@@ -104,7 +104,7 @@ pub(crate) async fn bootstrap_via_mover<R: RepoObject>(
     // bumps neither `metadata.generation` nor the Secret's `resourceVersion`.
     let pinned_unique_id = repo.status_unique_id();
     let create_gate = health::create_gate(
-        kopiur_api::common::create_enabled(repo.spec_create()),
+        repo.any().create_enabled(),
         pinned_unique_id,
         repo.reinit_ack_raw(),
     );

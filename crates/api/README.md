@@ -38,16 +38,16 @@ this property in every change (prefer an `enum` + exhaustive `match` over
 
 ## Key types
 
-| Type                                   | Purpose                                                                                           |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| [`Repository`] / [`ClusterRepository`] | The kopia repository as a first-class resource (namespaced / cluster-scoped).                     |
-| [`Backend`]                            | The storage backend union (`s3`, `azure`, `gcs`, `b2`, `filesystem`, `sftp`, `webDav`, `rclone`). |
-| [`SnapshotPolicy`]                     | The backup _recipe_ (sources, retention, hooks).                                                  |
-| [`Snapshot`]                           | A single backup _invocation_, owning its snapshot via finalizer.                                  |
-| [`SnapshotSchedule`]                   | The _schedule_ that emits `Snapshot`s on a cron.                                                  |
-| [`Restore`]                            | A restore request ([`RestoreSource`] / [`RestoreTarget`]).                                        |
-| [`Maintenance`]                        | `kopia maintenance` as a first-class, default-managed concern.                                    |
-| [`DeletionPolicy`]                     | `Delete` / `Retain` / `Orphan` — ties snapshot lifecycle to the CR.                               |
+| Type                                   | Purpose                                                                                                                                                  |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`Repository`] / [`ClusterRepository`] | The kopia repository as a first-class resource (namespaced / cluster-scoped).                                                                            |
+| [`Backend`]                            | The storage backend union (`s3`, `azure`, `gcs`, `b2`, `filesystem`, `sftp`, `webDav`, `rclone`, `gdrive`), or an existing kopia server (`kopiaServer`). |
+| [`SnapshotPolicy`]                     | The backup _recipe_ (sources, retention, hooks).                                                                                                         |
+| [`Snapshot`]                           | A single backup _invocation_, owning its snapshot via finalizer.                                                                                         |
+| [`SnapshotSchedule`]                   | The _schedule_ that emits `Snapshot`s on a cron.                                                                                                         |
+| [`Restore`]                            | A restore request ([`RestoreSource`] / [`RestoreTarget`]).                                                                                               |
+| [`Maintenance`]                        | `kopia maintenance` as a first-class, default-managed concern.                                                                                           |
+| [`DeletionPolicy`]                     | `Delete` / `Retain` / `Orphan` — ties snapshot lifecycle to the CR.                                                                                      |
 
 Shared pure logic (no controller deps):
 
@@ -95,6 +95,7 @@ let summary = match &backend {
     Backend::WebDav(_) => "webdav".into(),
     Backend::Rclone(_) => "rclone".into(),
     Backend::Gdrive(_) => "gdrive".into(),
+    Backend::KopiaServer(server) => server.url.clone(),
 };
 assert_eq!(summary, "s3://my-backups");
 

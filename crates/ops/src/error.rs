@@ -8,12 +8,14 @@ mod kind;
 mod kube_text;
 mod missing_secret;
 mod projection;
+mod unopenable;
 
 pub use classify::{KIND_NOT_FOUND_NEEDLE, classify_kube, scope_suffix};
 pub use kind::OpsErrorKind;
 pub use kube_text::short_kube_error;
 pub use missing_secret::MissingSessionSecret;
 pub use projection::ProjectionBlock;
+pub use unopenable::UnopenableRepository;
 
 /// Everything a kopiur operation can fail with. Exhaustive — a new failure mode
 /// is a new variant, never a stringly-typed catch-all.
@@ -291,6 +293,10 @@ pub enum OpsError {
         /// The Snapshot name.
         snapshot: String,
     },
+
+    /// The snapshot's repository cannot be opened for a session.
+    #[error(transparent)]
+    RepositoryUnopenable(#[from] UnopenableRepository),
 
     /// The repository's credential Secret lives outside the namespace the
     /// session pod would run in (a pod cannot `envFrom` across namespaces), and

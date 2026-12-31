@@ -37,7 +37,7 @@ fn both_repository_kinds_route_direct() {
             panic!("expected a direct route, got {route:?}")
         };
         assert_eq!(Backend::from(access.backend().clone()), *any.spec_backend());
-        assert_eq!(access.encryption(), any.encryption());
+        assert_eq!(Some(access.encryption()), any.encryption());
         assert_eq!(OtherWriters::for_route(&route), OtherWriters::None);
         assert_eq!(
             CatalogVisibility::for_route(&route),

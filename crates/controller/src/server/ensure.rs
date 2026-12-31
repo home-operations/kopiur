@@ -77,7 +77,16 @@ pub(super) async fn ensure_in(
                 ));
             }
         },
-        _ => None,
+        Backend::S3(_)
+        | Backend::Azure(_)
+        | Backend::Gcs(_)
+        | Backend::B2(_)
+        | Backend::Sftp(_)
+        | Backend::WebDav(_)
+        | Backend::Rclone(_)
+        | Backend::Gdrive(_) => None,
+        // Nothing to mount, and `backend_to_repository_connect` below refuses it.
+        Backend::KopiaServer(_) => None,
     };
 
     // Credential Secrets the Deployment env-injects (KOPIA_PASSWORD + backend
@@ -167,7 +176,7 @@ pub(super) async fn ensure_in(
         rc.operator_namespace.as_deref(),
     )
     .await?;
-    let repository = crate::snapshot::backend_to_repository_connect(rc.backend, ca_bundle_pem);
+    let repository = crate::snapshot::backend_to_repository_connect(rc.backend, ca_bundle_pem)?;
     let inputs = ServerBuildInputs {
         instance: rc.instance,
         namespace,

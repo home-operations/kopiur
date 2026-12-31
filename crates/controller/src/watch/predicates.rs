@@ -3,28 +3,30 @@
 
 use kube::runtime::reflector::{ObjectRef, Store};
 
-use kopiur_api::backend::Backend;
-use kopiur_api::common::{Encryption, PolicyRef, RepositoryKind, RepositoryRef};
+use kopiur_api::common::{PolicyRef, RepositoryKind, RepositoryRef};
 
-use crate::io;
+use kopiur_api::repository::AnyRepository;
 
 // --- predicates -------------------------------------------------------------
 
-/// Does a repository with `backend`/`encryption` (whose own namespace is
-/// `repo_ns`, `None` for cluster-scoped) reference the Secret `(sec_ns, sec_name)`?
-/// Covers the encryption-password Secret and the backend `auth`/rclone-config
-/// Secret, with the same namespace-defaulting the mover uses
-/// ([`io::mover_creds_secret_refs`]).
-pub(super) fn repo_references_secret(
-    backend: &Backend,
-    encryption: &Encryption,
-    repo_ns: Option<&str>,
+/// Does `repo` reference the Secret `(sec_ns, sec_name)`? Covers the repository
+/// password and the backend `auth`/rclone-config Secret, or a kopia server's login
+/// password, with the same namespace-defaulting the mover uses
+/// ([`RepositoryCredentials::secret_refs`](kopiur_api::creds::RepositoryCredentials::secret_refs)).
+/// A repository whose spec is unreadable references none: no Secret can fix it.
+pub(super) fn repo_references_secret<'a>(
+    repo: impl Into<AnyRepository<'a>>,
     sec_ns: &str,
     sec_name: &str,
 ) -> bool {
-    io::mover_creds_secret_refs(backend, encryption, repo_ns)
-        .iter()
-        .any(|r| r.name == sec_name && r.namespace.as_deref() == Some(sec_ns))
+    let repo = repo.into();
+    repo.route().is_ok_and(|route| {
+        route
+            .credentials()
+            .secret_refs(repo.namespace())
+            .iter()
+            .any(|r| r.name == sec_name && r.namespace.as_deref() == Some(sec_ns))
+    })
 }
 
 /// Whether a consumer's [`RepositoryRef`] targets the namespaced `Repository`

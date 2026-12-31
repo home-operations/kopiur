@@ -76,6 +76,54 @@ fn enc(name: &str, ns: Option<&str>) -> Encryption {
     }
 }
 
+/// [`repo_references_secret`] for a `Repository` in `repo_ns`, or for a
+/// `ClusterRepository` when it is `None`.
+fn references_secret(
+    backend: &Backend,
+    encryption: &Encryption,
+    repo_ns: Option<&str>,
+    sec_ns: &str,
+    sec_name: &str,
+) -> bool {
+    let spec = serde_json::json!({
+        "backend": backend, "encryption": encryption, "allowedNamespaces": { "all": true },
+    });
+    match repo_ns {
+        Some(ns) => {
+            let mut repo = Repository::new("r", serde_json::from_value(spec).unwrap());
+            repo.metadata.namespace = Some(ns.into());
+            repo_references_secret(&repo, sec_ns, sec_name)
+        }
+        None => {
+            let repo = ClusterRepository::new("r", serde_json::from_value(spec).unwrap());
+            repo_references_secret(&repo, sec_ns, sec_name)
+        }
+    }
+}
+
+/// Rotating a kopia server login must wake its repository, on both kinds.
+#[test]
+fn a_kopia_server_login_secret_is_a_referent() {
+    let server = |namespace: Option<&str>| {
+        serde_json::json!({
+            "backend": { "kopiaServer": {
+                "url": "https://kopia:51515",
+                "login": { "username": "u", "hostname": "h",
+                           "passwordSecretRef": { "name": "login", "namespace": namespace } },
+            } },
+            "allowedNamespaces": { "all": true },
+        })
+    };
+    let mut repo = Repository::new("r", serde_json::from_value(server(None)).unwrap());
+    repo.metadata.namespace = Some("billing".into());
+    assert!(repo_references_secret(&repo, "billing", "login"));
+    assert!(!repo_references_secret(&repo, "other", "login"));
+    let spec = serde_json::from_value(server(Some("kopia-system"))).unwrap();
+    let cluster = ClusterRepository::new("r", spec);
+    assert!(repo_references_secret(&cluster, "kopia-system", "login"));
+    assert!(!repo_references_secret(&cluster, "billing", "login"));
+}
+
 #[test]
 fn repo_references_secret_covers_password_and_backend_auth() {
     // Namespaced repo: password Secret defaults to the repo's namespace.
@@ -84,7 +132,7 @@ fn repo_references_secret_covers_password_and_backend_auth() {
         volume: None,
     });
     let e = enc("kopia-creds", None);
-    assert!(repo_references_secret(
+    assert!(references_secret(
         &fs,
         &e,
         Some("billing"),
@@ -92,14 +140,14 @@ fn repo_references_secret_covers_password_and_backend_auth() {
         "kopia-creds"
     ));
     // Wrong namespace / wrong name → no match.
-    assert!(!repo_references_secret(
+    assert!(!references_secret(
         &fs,
         &e,
         Some("billing"),
         "other",
         "kopia-creds"
     ));
-    assert!(!repo_references_secret(
+    assert!(!references_secret(
         &fs,
         &e,
         Some("billing"),
@@ -123,21 +171,21 @@ fn repo_references_secret_covers_password_and_backend_auth() {
         }),
         tls: None,
     });
-    assert!(repo_references_secret(
+    assert!(references_secret(
         &s3,
         &e,
         Some("billing"),
         "billing",
         "kopia-creds"
     ));
-    assert!(repo_references_secret(
+    assert!(references_secret(
         &s3,
         &e,
         Some("billing"),
         "billing",
         "s3-creds"
     ));
-    assert!(!repo_references_secret(
+    assert!(!references_secret(
         &s3,
         &e,
         Some("billing"),
@@ -154,14 +202,14 @@ fn cluster_repo_references_secret_requires_explicit_namespace() {
         volume: None,
     });
     let e = enc("kopia-creds", Some("kopia-system"));
-    assert!(repo_references_secret(
+    assert!(references_secret(
         &fs,
         &e,
         None,
         "kopia-system",
         "kopia-creds"
     ));
-    assert!(!repo_references_secret(
+    assert!(!references_secret(
         &fs,
         &e,
         None,
@@ -170,7 +218,7 @@ fn cluster_repo_references_secret_requires_explicit_namespace() {
     ));
     // A ref with no namespace and no repo namespace cannot resolve → never matches.
     let e_no_ns = enc("kopia-creds", None);
-    assert!(!repo_references_secret(
+    assert!(!references_secret(
         &fs,
         &e_no_ns,
         None,

@@ -79,15 +79,7 @@ pub fn secret_to_snapshot_replications(
     let hit: Vec<(String, String)> = repo_store
         .state()
         .iter()
-        .filter(|r| {
-            repo_references_secret(
-                &r.spec.backend,
-                &r.spec.encryption,
-                r.namespace().as_deref(),
-                &sec_ns,
-                &sec_name,
-            )
-        })
+        .filter(|r| repo_references_secret(&***r, &sec_ns, &sec_name))
         .filter_map(|r| r.namespace().map(|ns| (ns, r.name_any())))
         .collect();
     if hit.is_empty() {
@@ -113,15 +105,7 @@ pub fn secret_to_snapshot_replications_via_cluster(
     let hit: Vec<String> = crepo_store
         .state()
         .iter()
-        .filter(|r| {
-            repo_references_secret(
-                &r.spec.backend,
-                &r.spec.encryption,
-                None,
-                &sec_ns,
-                &sec_name,
-            )
-        })
+        .filter(|r| repo_references_secret(&***r, &sec_ns, &sec_name))
         .map(|r| r.name_any())
         .collect();
     if hit.is_empty() {

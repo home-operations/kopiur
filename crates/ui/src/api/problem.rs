@@ -366,6 +366,7 @@ fn ui_fix(error: &OpsError) -> Option<&'static str> {
         | OpsError::Serialization { .. }
         | OpsError::SnapshotNotBrowsable { .. }
         | OpsError::RepositoryUnderivable { .. }
+        | OpsError::RepositoryUnopenable(_)
         | OpsError::ClusterRepoSecretNamespaceMissing { .. }
         | OpsError::SessionPodFailed { .. }
         | OpsError::SessionCredsMissing { .. }
@@ -409,6 +410,7 @@ fn kube_reason(error: &OpsError) -> Option<String> {
         | OpsError::Serialization { .. }
         | OpsError::SnapshotNotBrowsable { .. }
         | OpsError::RepositoryUnderivable { .. }
+        | OpsError::RepositoryUnopenable(_)
         | OpsError::CredsOutsideSessionNamespace { .. }
         | OpsError::ClusterRepoSecretNamespaceMissing { .. }
         | OpsError::SessionPodFailed { .. }

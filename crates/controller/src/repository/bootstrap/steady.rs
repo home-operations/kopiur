@@ -3,8 +3,6 @@
 
 use kube::runtime::controller::Action;
 
-use kopiur_api::repository::resolve_index_blob_warn_threshold;
-
 use super::BootstrapScope;
 use crate::error::Result;
 use crate::health;
@@ -57,7 +55,7 @@ pub(crate) async fn steady_state_pass<R: RepoObject>(s: BootstrapScope<'_, R>) -
         io::observed_index_blobs(ctx, R::KIND, name, repo.referrer_ns())
             .as_ref()
             .map(|(count, observed_at)| (*count, observed_at.as_str())),
-        resolve_index_blob_warn_threshold(repo.spec_health()),
+        repo.any().index_blob_warn_threshold(),
         repo.meta().generation,
     );
     let mut status_patch = fold.status_patch();
@@ -75,7 +73,7 @@ pub(crate) async fn steady_state_pass<R: RepoObject>(s: BootstrapScope<'_, R>) -
             recorded_version: fresh_any.and_then(|f| f.resolved_credential_version()),
         },
         job_ns,
-        &repo.any().encryption().password_secret_ref.name,
+        &io::direct_encryption(repo.any())?.password_secret_ref.name,
     )
     .await
     {

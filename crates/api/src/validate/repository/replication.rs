@@ -306,9 +306,18 @@ pub fn replication_filesystem_mount_collision(
 /// into an identical string. Auth/TLS are deliberately excluded: the same bucket
 /// reached with different credentials is still the same storage.
 fn backend_target_key(backend: &crate::backend::Backend) -> String {
-    use crate::backend::{DirectParts, RepoVolume};
+    use crate::backend::{BackendParts, DirectParts, RepoVolume, ServerUrl};
     let kind = backend.kind_str();
-    let target = match backend.parts() {
+    let direct = match backend.parts() {
+        BackendParts::Direct(direct) => direct,
+        // Normalized, so two spellings of one server are one target.
+        BackendParts::Server(server) => {
+            let url = ServerUrl::parse(&server.url)
+                .map_or_else(|_| server.url.clone(), |url| url.to_string());
+            return format!("{kind}:url={url}");
+        }
+    };
+    let target = match direct {
         DirectParts::Filesystem(f) => {
             // `path` is a mount path INSIDE the mover pod and is commonly the
             // same default (`/repo`) across repositories, so the backing volume

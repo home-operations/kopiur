@@ -31,6 +31,20 @@ pub(crate) fn cluster_maintenance_placement_in(
         .or_else(|| operator_namespace.map(str::to_string))
 }
 
+/// The namespace the repository's password reference names, if any: the
+/// repository password's for direct storage, the login's for a kopia server.
+pub(super) fn credential_secret_namespace(repo: &ClusterRepository) -> Option<&str> {
+    let password = match repo.spec.backend.kopia_server() {
+        Some(server) => Some(&server.login.password_secret_ref),
+        None => repo
+            .spec
+            .encryption
+            .as_ref()
+            .map(|e| &e.password_secret_ref),
+    };
+    password.and_then(|p| p.namespace.as_deref())
+}
+
 /// Which namespace a cluster-scoped repository reads its credential `Secret` from (and
 /// therefore runs its bootstrap `Job` in): the reference's explicit `namespace` if set,
 /// else the operator's own namespace (`KOPIUR_NAMESPACE`).

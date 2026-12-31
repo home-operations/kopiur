@@ -3,12 +3,13 @@
 
 use kopiur_api::common::{MoverDefaults, Throttle};
 use kopiur_api::seed::{SeedMode, SeedSource, SeedSpec, SeedStatus};
-use kopiur_mover::repo_meta::backend_to_repository_connect;
+use kopiur_mover::repo_meta::{backend_to_repository_connect, direct_to_repository_connect};
 use kopiur_mover::workspec::{
     SeedConnectSource, SeedMigrateSpec, SeedOpSpec, SeedRepositoryConnect, SeedSyncSpec,
 };
 
 use super::context::SeedSourceRepository;
+use crate::error::Result;
 use crate::io::{self};
 use crate::jobs::JobLimits;
 
@@ -83,7 +84,7 @@ pub(crate) fn seed_op_for(
     blob_ca_bundle_pem: Option<String>,
     source: Option<&SeedSourceRepository<'_>>,
     resume: bool,
-) -> Option<SeedOpSpec> {
+) -> Result<Option<SeedOpSpec>> {
     // Resolved together with the source it belongs to, so the two can never
     // describe different repositories: kopia's limits are per CONNECTION, and
     // the replica's cap comes from the REPLICA's own `moverDefaults.throttle`
@@ -92,8 +93,8 @@ pub(crate) fn seed_op_for(
     // own speed flags instead, so it carries none.
     let (from, replica_throttle) = match (&seed.from, source) {
         (SeedSource::Backend(backend), _) => (
-            SeedConnectSource::Backend(Box::new(backend_to_repository_connect(
-                &kopiur_api::Backend::from(backend.as_ref().clone()),
+            SeedConnectSource::Backend(Box::new(direct_to_repository_connect(
+                backend,
                 blob_ca_bundle_pem,
             ))),
             Default::default(),
@@ -106,13 +107,13 @@ pub(crate) fn seed_op_for(
                 connect: backend_to_repository_connect(
                     &src.repo.backend,
                     src.repo.ca_bundle_pem.clone(),
-                ),
+                )?,
             })),
             io::merged_throttle(src.repo.mover_defaults.as_ref(), seed_source_throttle(seed)),
         ),
-        (SeedSource::Repository(_), None) => return None,
+        (SeedSource::Repository(_), None) => return Ok(None),
     };
-    Some(SeedOpSpec {
+    Ok(Some(SeedOpSpec {
         from,
         // ONE renderer for the source string. The controller resolves a migrate
         // reference's namespace before this point, so a mover-side rendering
@@ -133,7 +134,7 @@ pub(crate) fn seed_op_for(
         allow_empty_source: seed.allow_empty_source,
         resume,
         replica_throttle,
-    })
+    }))
 }
 
 /// **Pure.** The bootstrap Job's limits when a seed is armed: the deadline from

@@ -10,7 +10,9 @@ use kopiur_api::common::{
     CatalogBounds, DeletionProtectionSpec, Encryption, IdentityDefaults, NamespaceDeletePolicy,
     RepositoryKind, RepositoryMode, RepositoryRef, ScheduleDefaults,
 };
-use kopiur_api::{ClusterRepository, Repository};
+use kopiur_api::repository::AnyRepository;
+use kopiur_api::{ClusterRepository, Repository, RouteError};
+use kopiur_mover::repo_meta::KopiaServerUnsupported;
 
 /// The repository surface a backup/restore/maintenance run needs, resolved from
 /// either a namespaced [`Repository`] or a cluster-scoped [`ClusterRepository`].
@@ -252,6 +254,21 @@ pub async fn resolve_repository_ref(
     }
 }
 
+/// The repository password reference of a repository kopia opens itself. A
+/// repository behind a kopia server has none, and is
+/// [`Error::KopiaServerUnsupported`] until movers can log in to one.
+pub(crate) fn direct_encryption(repo: AnyRepository<'_>) -> Result<&Encryption> {
+    let backend = repo.spec_backend();
+    match (backend.kopia_server(), repo.encryption()) {
+        (Some(_), _) => Err(KopiaServerUnsupported.into()),
+        (None, Some(encryption)) => Ok(encryption),
+        (None, None) => Err(RouteError::MissingEncryption {
+            backend: backend.kind_str(),
+        }
+        .into()),
+    }
+}
+
 /// **Pure projection.** Normalize a fetched namespaced [`Repository`] (+ its
 /// already-resolved CA bundle PEM) into the [`ResolvedRepository`] surface.
 /// Shared by the live resolver ([`resolve_repository_ref`]) and the
@@ -262,13 +279,14 @@ pub(crate) fn resolved_from_namespaced(
     namespace: String,
     ca_bundle_pem: Option<String>,
 ) -> Result<ResolvedRepository> {
+    let encryption = direct_encryption(AnyRepository::from(&repo))?.clone();
     let owner_ref = crate::io::owner_ref_for(&repo, "Repository")?;
     let mass_deletion_ack = mass_deletion_ack(&repo);
     Ok(ResolvedRepository {
         kind: RepositoryKind::Repository,
         repo_namespace: Some(namespace),
         backend: repo.spec.backend,
-        encryption: repo.spec.encryption,
+        encryption,
         mover_defaults: repo.spec.mover_defaults,
         identity_defaults: repo.spec.identity_defaults,
         schedule_defaults: repo.spec.schedule_defaults,
@@ -295,13 +313,14 @@ pub(crate) fn resolved_from_cluster(
     repo: ClusterRepository,
     ca_bundle_pem: Option<String>,
 ) -> Result<ResolvedRepository> {
+    let encryption = direct_encryption(AnyRepository::from(&repo))?.clone();
     let owner_ref = crate::io::owner_ref_for(&repo, "ClusterRepository")?;
     let mass_deletion_ack = mass_deletion_ack(&repo);
     Ok(ResolvedRepository {
         kind: RepositoryKind::ClusterRepository,
         repo_namespace: None,
         backend: repo.spec.backend,
-        encryption: repo.spec.encryption,
+        encryption,
         mover_defaults: repo.spec.mover_defaults,
         identity_defaults: repo.spec.identity_defaults,
         schedule_defaults: repo.spec.schedule_defaults,

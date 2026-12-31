@@ -249,6 +249,7 @@ fn jobs_client(
 mod due_slots;
 mod foreign_job;
 mod full_heals_quick;
+mod kopia_server;
 mod label_values;
 mod manual_runs;
 mod rejected_child;

@@ -16,7 +16,8 @@ use kube::runtime::controller::Action;
 use kube::{Api, ResourceExt};
 use std::collections::BTreeMap;
 
-use super::cluster_secret_namespace;
+use super::{cluster_secret_namespace, credential_secret_namespace};
+use crate::repository::shared::RepoObject;
 
 /// Apply / migrate / tear down the optional kopia web-UI server for a
 /// `ClusterRepository`. Children live in `spec.server.namespace` (cluster-scoped
@@ -56,7 +57,7 @@ pub(super) async fn reconcile_cluster_server(
         client: &ctx.client,
         instance: name,
         backend: &repo.spec.backend,
-        encryption: &repo.spec.encryption,
+        encryption: io::direct_encryption(repo.any())?,
         server: cluster_server.map(|s| &s.server),
         read_only_mode: !repo.spec.mode.allows_writes(),
         target_namespace: desired_ns,
@@ -141,9 +142,7 @@ pub(super) async fn handle_cluster_deletion(
     // already finished (or was never created) is an ordinary miss, and cleanup
     // must not wedge a deletion.
     match cluster_secret_namespace(
-        io::repo_credentials(&repo.spec.encryption)
-            .namespace
-            .as_deref(),
+        credential_secret_namespace(repo),
         ctx.operator_namespace.as_deref(),
     ) {
         Ok(job_ns) => {

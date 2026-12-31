@@ -1,21 +1,41 @@
 //! `ClusterRepository` / `Repository` admission: create-time immutability,
-//! seed rules, seed-source tenancy, and the identityDefaults edit guard.
+//! server URL changes, seed rules, seed-source tenancy, and the identityDefaults edit guard.
 
 use kopiur_api as api;
 
+use api::backend::Backend;
 use api::cluster_repository::ClusterRepositorySpec;
 use api::common::RepositoryKind;
+use api::error::{StorageOnlyConsumer, ValidationError};
 use api::repository::RepositorySpec;
 
 use super::decode::{
     decode_object_spec, decode_old_spec, object_name, object_namespace, raw_object,
 };
 use super::response::with_warnings;
+use super::server_access::refuse_server_repositories;
 use super::tenancy_gate::{DenialPrefix, apply_tenancy, tenancy_for};
 use crate::error::{AdmissionError, AdmissionResult};
 use kube::Client;
 use kube::core::DynamicObject;
 use kube::core::admission::{AdmissionRequest, AdmissionResponse, Operation};
+
+/// The kopia server URL edit guard, against the pin in the stored object's
+/// status. Shared by both kinds, like the validator it calls.
+fn server_url_change(
+    req: &AdmissionRequest<DynamicObject>,
+    obj: &DynamicObject,
+    old: &Backend,
+    new: &Backend,
+) -> Option<ValidationError> {
+    let old_unique_id = req
+        .old_object
+        .as_ref()
+        .and_then(|o| o.data.pointer("/status/uniqueId"))
+        .and_then(|id| id.as_str());
+    let annotations = obj.metadata.annotations.as_ref();
+    api::validate::validate_server_url_change(old, new, old_unique_id, annotations).err()
+}
 
 // --- ClusterRepository ------------------------------------------------------
 
@@ -46,6 +66,7 @@ pub(super) async fn handle_cluster_repository(
         errs.extend(api::validate::validate_cluster_repository_immutability(
             old, &spec,
         ));
+        errs.extend(server_url_change(req, obj, &old.backend, &spec.backend));
     }
     // #380: a migrate-mode seed must not name the ClusterRepository being
     // defined. Needs the object's own name, which the spec does not carry.
@@ -70,6 +91,11 @@ pub(super) async fn handle_cluster_repository(
 
     let mut warnings =
         api::validate::repository_warnings(&spec.backend, spec.mover_defaults.as_ref());
+
+    if let Some(source) = spec.seed.as_ref().and_then(api::seed::seed_repository_ref) {
+        refuse_server_repositories(req, &[(StorageOnlyConsumer::SeedSource, source)], client)
+            .await?;
+    }
 
     // identityDefaults edit guard (silent fleet-wide re-identification): editing
     // identityDefaults on a live ClusterRepository re-resolves every consumer
@@ -123,6 +149,7 @@ pub(super) async fn handle_repository(
     // the password Secret reference is mutable (a rename with identical content passes).
     if let Some(old) = &old_spec {
         errs.extend(api::validate::validate_repository_immutability(old, &spec));
+        errs.extend(server_url_change(req, obj, &old.backend, &spec.backend));
     }
     // #380: the two `spec.seed` rules that need this request's own identity —
     // the seeding Job runs in this namespace and reads its blob-source Secret
@@ -165,6 +192,8 @@ pub(super) async fn handle_repository(
             DenialPrefix::Field,
             &mut warnings,
         )?;
+        refuse_server_repositories(req, &[(StorageOnlyConsumer::SeedSource, source)], client)
+            .await?;
     }
 
     // identityDefaults edit guard (silent re-identification): same rule as

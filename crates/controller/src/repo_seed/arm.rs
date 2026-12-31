@@ -5,6 +5,7 @@
 use k8s_openapi::api::core::v1::EnvVar;
 use kube::api::Api;
 
+use kopiur_api::StorageOnlyConsumer;
 use kopiur_api::backend::Backend;
 use kopiur_api::common::RepositoryRef;
 use kopiur_api::seed::{SeedMode, SeedSource, SeedSpec};
@@ -122,7 +123,7 @@ async fn arm_blob_seed(
             kopiur_api::creds::SEED_ENV_PREFIX,
         ));
     }
-    let Some(op) = seed_op_for(seed, ca_bundle_pem, None, resume) else {
+    let Some(op) = seed_op_for(seed, ca_bundle_pem, None, resume)? else {
         return Err(Error::Invariant(
             "blob seed produced no mover payload (a kopiur bug)".into(),
         ));
@@ -168,8 +169,17 @@ async fn arm_migrate_seed(
             Err(e) => return Err(e),
         }
     }
-    let source = match io::resolve_repository_ref_cached(ctx, rref, sctx.source_default_ns).await {
+    let consumer = StorageOnlyConsumer::SeedSource;
+    let source_ns = sctx.source_default_ns;
+    let source = match io::resolve_storage_repository_cached(ctx, consumer, rref, source_ns).await {
         Ok(s) => s,
+        // Behind a kopia server. Parked like any other unusable source, so the
+        // reason shows on the repository's status.
+        Err(Error::ServerRepositoryRefused(why)) => {
+            return Ok(SeedArming::Park(SeedPark::source_not_usable(
+                why.to_string(),
+            )));
+        }
         Err(Error::MissingDependency(_)) => {
             return Ok(SeedArming::Park(SeedPark::source_not_usable(
                 waiting_for_seed_source_message(source_description, "it does not exist (yet)"),
@@ -248,7 +258,7 @@ async fn arm_migrate_seed(
         name: &rref.name,
         repo: &source,
     };
-    let Some(op) = seed_op_for(seed, None, Some(&source_repo), resume) else {
+    let Some(op) = seed_op_for(seed, None, Some(&source_repo), resume)? else {
         return Err(Error::Invariant(
             "migrate seed produced no mover payload (a kopiur bug)".into(),
         ));

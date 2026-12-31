@@ -7,7 +7,7 @@ use crate::error::{Error, Result, error_policy_for};
 use crate::health;
 use crate::io;
 use crate::repository::shared::RepoObject;
-use crate::repository::{bootstrap, inprocess, status};
+use crate::repository::{bootstrap, inprocess, park, status};
 use kopiur_api::common::PhaseLabel;
 use kopiur_api::{ClusterRepository, RepositoryPhase, validate};
 use kube::runtime::controller::Action;
@@ -42,6 +42,16 @@ pub async fn reconcile(repo: Arc<ClusterRepository>, ctx: Arc<Context>) -> Resul
 }
 
 async fn reconcile_inner(repo: &ClusterRepository, ctx: &Context) -> Result<Action> {
+    // Before anything that could create the repository, touch its Maintenance or
+    // release its finalizer. A repository that is being deleted still cleans up
+    // after itself, unless its spec no longer says where its Jobs ran.
+    if let Some(verdict) = park::park_verdict(repo.any()) {
+        let api = repo.api(&ctx.client);
+        if repo.metadata.deletion_timestamp.is_some() && repo.any().route().is_ok() {
+            return handle_cluster_deletion(ctx, repo, &repo.name_any(), &api).await;
+        }
+        return park::park(ctx, repo, &api, &verdict).await;
+    }
     let errs = validate::validate_cluster_repository(&repo.spec);
     if let Some(first) = errs.into_iter().next() {
         return Err(Error::Validation(first.to_string()));

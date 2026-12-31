@@ -20,7 +20,6 @@ use kube::runtime::controller::Action;
 use kopiur_api::RepositoryPhase;
 use kopiur_api::backend::FilesystemBackend;
 use kopiur_api::common::CatalogBounds;
-use kopiur_api::repository::resolve_index_blob_warn_threshold;
 use kopiur_kopia::{
     CacheTuning, ConnectSpec, CreateOptions, DirectClient, KopiaClient, KopiaError,
 };
@@ -57,7 +56,7 @@ pub(crate) async fn reconcile_filesystem<R: RepoObject>(
     // anyway, and its `resourceVersion` drives the hard-stop below: a credential
     // fix after a terminal failure does NOT bump `metadata.generation`, so the
     // gate must also key on the Secret revision.
-    let creds = io::repo_credentials(repo.any().encryption());
+    let creds = io::repo_credentials(io::direct_encryption(repo.any())?);
     let (password, cred_version) =
         io::read_repo_credential(&ctx.client, &secret_ns, &creds).await?;
 
@@ -75,7 +74,7 @@ pub(crate) async fn reconcile_filesystem<R: RepoObject>(
     // would sit behind the 30-minute heartbeat.
     let pinned_unique_id = repo.status_unique_id();
     let create_gate = health::create_gate(
-        kopiur_api::common::create_enabled(repo.spec_create()),
+        repo.any().create_enabled(),
         pinned_unique_id,
         repo.reinit_ack_raw(),
     );
@@ -433,7 +432,7 @@ pub(crate) fn ready_patch<R: RepoObject>(
         status_patch[key] = value;
     }
     if let Some(count) = index_blob_count {
-        let threshold = resolve_index_blob_warn_threshold(repo.spec_health());
+        let threshold = repo.any().index_blob_warn_threshold();
         let upd = health::reconcile_index_blob_health(
             &conditions,
             count,

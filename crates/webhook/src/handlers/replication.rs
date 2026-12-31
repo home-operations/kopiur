@@ -4,12 +4,13 @@
 use kopiur_api as api;
 
 use api::common::{RepositoryKind, RepositoryRef};
-use api::error::{ReplicationError, ScheduleError};
+use api::error::{ReplicationError, ScheduleError, StorageOnlyConsumer};
 use api::repository_replication::RepositoryReplicationSpec;
 use api::snapshot_replication::SnapshotReplicationSpec;
 
 use super::decode::{decode_object_spec, decode_old_spec, raw_object};
 use super::response::with_warnings;
+use super::server_access::refuse_server_repositories;
 use super::tenancy_gate::{DenialPrefix, apply_tenancy, note_missing, tenancy_for};
 use crate::error::{AdmissionError, AdmissionResult};
 use crate::referent::{self, Referent};
@@ -89,6 +90,11 @@ pub(super) async fn handle_repository_replication(
     // client / unresolvable source skips these checks (the structural validations
     // above already ran); a source that does not exist yet is admitted with a
     // warning and the controller/mover re-validate once it does (#677).
+    let reference = (
+        StorageOnlyConsumer::RepositoryReplicationSource,
+        &spec.source_ref,
+    );
+    refuse_server_repositories(req, &[reference], client).await?;
     if let Some(client) = client {
         let source =
             resolve_source_backend(client, &spec.source_ref, req.namespace.as_deref()).await;
@@ -163,6 +169,18 @@ pub(super) async fn handle_snapshot_replication(
             &mut warnings,
         )?;
     }
+
+    let references = [
+        (
+            StorageOnlyConsumer::SnapshotReplicationSource,
+            &spec.source_ref,
+        ),
+        (
+            StorageOnlyConsumer::SnapshotReplicationDestination,
+            &spec.destination_ref,
+        ),
+    ];
+    refuse_server_repositories(req, &references, client).await?;
 
     // Client-dependent checks are best-effort — no client (unit tests, a webhook
     // running without one) or an unresolvable repo skips them rather than

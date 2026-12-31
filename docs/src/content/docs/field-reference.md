@@ -31,13 +31,13 @@ This page is **generated** from the `kopiur-api` CRD schemas by `cargo xtask gen
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `backend` | [union](#repository-specbackend) | **required** | Exactly one storage backend. |
-| `encryption` | [object](#repository-specencryption) | **required** | Repository password (a Secret reference). |
+| `backend` | [union](#repository-specbackend) | **required** | Where the repository is: exactly one storage backend, or an existing kopia server. |
 | `bootstrap` | [object](#repository-specbootstrap) | — | Tuning for the bootstrap/discovery mover Job (`&lt;name&gt;-discovery`) that connects/creates an object-store repository the operator cannot reach in-process (and re-runs for catalog re-scans). |
 | `catalog` | [object](#repository-speccatalog) | — | Bounds materialization of `origin: discovered` `Snapshot` CRs from the kopia catalog. |
 | `concurrency` | [object](#repository-specconcurrency) | — | Concurrency limits for mover Jobs against this repository (absent = unlimited). |
 | `create` | [object](#repository-speccreate) | — | What to do when the repository does not yet exist (absent means it must already exist). |
 | `deletionProtection` | [object](#repository-specdeletionprotection) | — | Mass-deletion circuit breaker for this repository's Snapshots. |
+| `encryption` | [object](#repository-specencryption) | — | Repository password (a Secret reference). Required for direct storage; must be left out with `backend.kopiaServer`, where only the server knows the password. |
 | `health` | [object](#repository-spechealth) | — | Repository health thresholds (tunes the index-blob-count warning). |
 | `identityDefaults` | [object](#repository-specidentitydefaults) | — | Identity defaults (CEL `*Expr`) applied when consumers don't override. Set `cluster` when this repository's backend is shared across clusters (e.g. one bucket backed up from more than one Kubernetes cluster) — the default kopia identity hostname then becomes `&lt;namespace&gt;.&lt;cluster&gt;` instead of bare `&lt;namespace&gt;`, so same-named namespaces on different clusters never collide. Same semantics as `ClusterRepository`'s field of the same name (ADR-0004 §5); a consumer's explicit `spec.identity` still wins over anything here. |
 | `maintenance` | [object](#repository-specmaintenance) | — | Maintenance control; when absent or enabled the reconciler creates and owns a `Maintenance` CR. |
@@ -56,10 +56,12 @@ This page is **generated** from the `kopiur-api` CRD schemas by `cargo xtask gen
 - create.hash is immutable after creation
 - create.encryption is immutable after creation
 - create.ecc is immutable after creation
+- spec.encryption.passwordSecretRef is required unless spec.backend is kopiaServer
+- spec.backend cannot change between direct storage and kopiaServer; create a new repository instead
 
 #### Repository `spec.backend`
 
-Externally tagged — set **exactly one** of: `azure` · `b2` · `filesystem` · `gcs` · `gdrive` · `rclone` · `s3` · `sftp` · `webDav`.
+Externally tagged — set **exactly one** of: `azure` · `b2` · `filesystem` · `gcs` · `gdrive` · `kopiaServer` · `rclone` · `s3` · `sftp` · `webDav`.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -68,6 +70,7 @@ Externally tagged — set **exactly one** of: `azure` · `b2` · `filesystem` ·
 | `filesystem` | [object](#repository-specbackendfilesystem) | — | A local filesystem path, backed by a PVC the operator mounts into the mover. |
 | `gcs` | [object](#repository-specbackendgcs) | — | Google Cloud Storage. |
 | `gdrive` | [object](#repository-specbackendgdrive) | — | Google Drive via kopia's native `gdrive` provider (service-account JSON). kopia marks this provider experimental / not maintained, and a native gdrive repository is not interchangeable with an rclone-backed Drive remote. |
+| `kopiaServer` | [object](#repository-specbackendkopiaserver) | — | An existing kopia repository server, which owns the storage and holds the repository password. `spec.encryption` and everything that needs direct access to the storage (`spec.create`, `spec.maintenance`, …) must be left out. Not `spec.server`, which hosts a web UI for this repository. |
 | `rclone` | [object](#repository-specbackendrclone) | — | Any rclone remote (kopia shells out to `rclone`), broadening reach to providers without a native kopia backend. |
 | `s3` | [object](#repository-specbackends3) | — | Amazon S3 or any S3-compatible object store (MinIO, RustFS, Ceph RGW, …). |
 | `sftp` | [object](#repository-specbackendsftp) | — | SFTP server. |
@@ -194,6 +197,54 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc`.
 | `name` | string | **required** | Name of the `Secret`. |
 | `namespace` | string | — | Namespace of the `Secret`; absent = same namespace as the referrer. A `ClusterRepository` is cluster-scoped and has no namespace of its own, so when IT reads the `Secret` (to connect, to bootstrap, or to run its repository server) an absent namespace means the operator's namespace (`KOPIUR_NAMESPACE`). A workload mover (Snapshot/Restore/Maintenance) still needs the `Secret` in its OWN namespace — `envFrom` is namespace-local — so put it there, or use `credentialProjection`, which needs this namespace set EXPLICITLY to know what to copy. Set it whenever anything other than the operator itself reads the `Secret`. |
 
+##### Repository `spec.backend.kopiaServer`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `login` | [object](#repository-specbackendkopiaserverlogin) | **required** | The kopia user to log in as. |
+| `url` | string | **required** | The server's address, as `https://host:port`. The port defaults to 443; kopia's own server listens on 51515 unless told otherwise. |
+| `snapshotIdentity` | enum: PerPolicy \| Login | `PerPolicy` | Which identity snapshots are recorded under; defaults to `PerPolicy`. |
+| `trust` | [union](#repository-specbackendkopiaservertrust) | `{"systemRoots":{}}` | How to verify the server's certificate; defaults to the system's root CAs. |
+
+###### Repository `spec.backend.kopiaServer.login`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `hostname` | string | **required** | The part after the `@`: lowercase letters, digits, `.`, `_` and `-`. |
+| `passwordSecretRef` | [object](#repository-specbackendkopiaserverloginpasswordsecretref) | **required** | The user's password; `key` defaults to `KOPIA_PASSWORD`. This is not the repository password, which only the server knows. |
+| `username` | string | **required** | The part before the `@`: lowercase letters, digits, `.`, `_` and `-`. |
+
+###### Repository `spec.backend.kopiaServer.login.passwordSecretRef`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `name` | string | **required** | Name of the `Secret`. |
+| `key` | string | — | Which key inside the `Secret` to read. |
+| `namespace` | string | — | Namespace of the `Secret`; absent = same namespace as the referrer. A `ClusterRepository` is cluster-scoped and has no namespace of its own, so when IT reads the `Secret` (to connect, to bootstrap, or to run its repository server) an absent namespace means the operator's namespace (`KOPIUR_NAMESPACE`). A workload mover (Snapshot/Restore/Maintenance) still needs the `Secret` in its OWN namespace — `envFrom` is namespace-local — so put it there, or use `credentialProjection`, which needs this namespace set EXPLICITLY to know what to copy. Set it whenever anything other than the operator itself reads the `Secret`. |
+
+###### Repository `spec.backend.kopiaServer.trust`
+
+Externally tagged — set **exactly one** of: `caBundle` · `fingerprint` · `systemRoots`.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `caBundle` | [object](#repository-specbackendkopiaservertrustcabundle) | — | Verify against a PEM CA bundle in a `ConfigMap`. |
+| `fingerprint` | [object](#repository-specbackendkopiaservertrustfingerprint) | — | Accept exactly one certificate, by its fingerprint. The usual choice for the self-signed certificate kopia generates. |
+| `systemRoots` | object | — | Verify against the root CAs shipped with the mover image. |
+
+###### Repository `spec.backend.kopiaServer.trust.caBundle`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `name` | string | **required** | Name of the `ConfigMap`. |
+| `key` | string | — | Key holding the PEM bundle; defaults to `ca.crt`. |
+
+###### Repository `spec.backend.kopiaServer.trust.fingerprint`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `sha256` | string | **required** | SHA-256 of the certificate as 64 hex digits, with or without colons. |
+
 ##### Repository `spec.backend.rclone`
 
 | Field | Type | Default | Description |
@@ -298,20 +349,6 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc`.
 | `name` | string | **required** | Name of the `Secret`. |
 | `namespace` | string | — | Namespace of the `Secret`; absent = same namespace as the referrer. A `ClusterRepository` is cluster-scoped and has no namespace of its own, so when IT reads the `Secret` (to connect, to bootstrap, or to run its repository server) an absent namespace means the operator's namespace (`KOPIUR_NAMESPACE`). A workload mover (Snapshot/Restore/Maintenance) still needs the `Secret` in its OWN namespace — `envFrom` is namespace-local — so put it there, or use `credentialProjection`, which needs this namespace set EXPLICITLY to know what to copy. Set it whenever anything other than the operator itself reads the `Secret`. |
 
-#### Repository `spec.encryption`
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `passwordSecretRef` | [object](#repository-specencryptionpasswordsecretref) | **required** | Repository password, always a Secret reference (never inline). |
-
-##### Repository `spec.encryption.passwordSecretRef`
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `name` | string | **required** | Name of the `Secret`. |
-| `key` | string | — | Which key inside the `Secret` to read. |
-| `namespace` | string | — | Namespace of the `Secret`; absent = same namespace as the referrer. A `ClusterRepository` is cluster-scoped and has no namespace of its own, so when IT reads the `Secret` (to connect, to bootstrap, or to run its repository server) an absent namespace means the operator's namespace (`KOPIUR_NAMESPACE`). A workload mover (Snapshot/Restore/Maintenance) still needs the `Secret` in its OWN namespace — `envFrom` is namespace-local — so put it there, or use `credentialProjection`, which needs this namespace set EXPLICITLY to know what to copy. Set it whenever anything other than the operator itself reads the `Secret`. |
-
 #### Repository `spec.bootstrap`
 
 | Field | Type | Default | Description |
@@ -374,6 +411,20 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc`.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `threshold` | integer | `10`<br><sub>min 0</sub> | Pending EXTERNAL destructive Snapshot deletions (deletionTimestamp set, effective deletionPolicy Delete, not operator-pruned) that trip the breaker for this repository: at or above this, those deletions are HELD (finalizers wait) until acknowledged via the `kopiur.home-operations.com/allow-mass-deletion` annotation. `0` disables the breaker. Default 10. |
+
+#### Repository `spec.encryption`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `passwordSecretRef` | [object](#repository-specencryptionpasswordsecretref) | **required** | Repository password, always a Secret reference (never inline). |
+
+##### Repository `spec.encryption.passwordSecretRef`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `name` | string | **required** | Name of the `Secret`. |
+| `key` | string | — | Which key inside the `Secret` to read. |
+| `namespace` | string | — | Namespace of the `Secret`; absent = same namespace as the referrer. A `ClusterRepository` is cluster-scoped and has no namespace of its own, so when IT reads the `Secret` (to connect, to bootstrap, or to run its repository server) an absent namespace means the operator's namespace (`KOPIUR_NAMESPACE`). A workload mover (Snapshot/Restore/Maintenance) still needs the `Secret` in its OWN namespace — `envFrom` is namespace-local — so put it there, or use `credentialProjection`, which needs this namespace set EXPLICITLY to know what to copy. Set it whenever anything other than the operator itself reads the `Secret`. |
 
 #### Repository `spec.health`
 
@@ -1129,14 +1180,14 @@ Externally tagged — set **exactly one** of: `generate` · `insecure` · `secre
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `allowedNamespaces` | [union](#clusterrepository-specallowednamespaces) | **required** | Which namespaces are permitted to reference this repository. |
-| `backend` | [union](#clusterrepository-specbackend) | **required** | Exactly one storage backend. |
-| `encryption` | [object](#clusterrepository-specencryption) | **required** | Repository password (a Secret reference that must carry an explicit `namespace`). |
+| `backend` | [union](#clusterrepository-specbackend) | **required** | Where the repository is: exactly one storage backend, or an existing kopia server. |
 | `bootstrap` | [object](#clusterrepository-specbootstrap) | — | Tuning for the bootstrap/discovery mover Job (`&lt;name&gt;-discovery`) that connects/creates an object-store repository the operator cannot reach in-process (and re-runs for catalog re-scans). |
 | `catalog` | [object](#clusterrepository-speccatalog) | — | Bounds materialization of `origin: discovered` `Snapshot` CRs from the kopia catalog. |
 | `concurrency` | [object](#clusterrepository-specconcurrency) | — | Concurrency limits for mover Jobs against this repository (absent = unlimited). |
 | `create` | [object](#clusterrepository-speccreate) | — | What to do when the repository does not yet exist (absent means it must already exist). |
 | `credentialProjection` | [object](#clusterrepository-speccredentialprojection) | — | Repository-owner gate for projecting credential Secrets into a foreign consumer namespace. |
 | `deletionProtection` | [object](#clusterrepository-specdeletionprotection) | — | Mass-deletion circuit breaker for this repository's Snapshots. |
+| `encryption` | [object](#clusterrepository-specencryption) | — | Repository password (a Secret reference that must carry an explicit `namespace`). Required for direct storage; must be left out with `backend.kopiaServer`, where only the server knows the password. |
 | `execution` | [object](#clusterrepository-specexecution) | — | Where the backup movers of this repository's consumers run (absent = each consumer's own namespace). **Experimental**: `mode: Central` depends on the alpha Kubernetes `CrossNamespaceVolumeDataSource` feature. |
 | `health` | [object](#clusterrepository-spechealth) | — | Repository health thresholds (tunes the index-blob-count warning). |
 | `identityDefaults` | [object](#clusterrepository-specidentitydefaults) | — | Identity defaults (CEL `*Expr`) applied when consumers don't override. |
@@ -1156,6 +1207,8 @@ Externally tagged — set **exactly one** of: `generate` · `insecure` · `secre
 - create.hash is immutable after creation
 - create.encryption is immutable after creation
 - create.ecc is immutable after creation
+- spec.encryption.passwordSecretRef is required unless spec.backend is kopiaServer
+- spec.backend cannot change between direct storage and kopiaServer; create a new repository instead
 
 #### ClusterRepository `spec.allowedNamespaces`
 
@@ -1169,7 +1222,7 @@ Externally tagged — set **exactly one** of: `all` · `list` · `selector`.
 
 #### ClusterRepository `spec.backend`
 
-Externally tagged — set **exactly one** of: `azure` · `b2` · `filesystem` · `gcs` · `gdrive` · `rclone` · `s3` · `sftp` · `webDav`.
+Externally tagged — set **exactly one** of: `azure` · `b2` · `filesystem` · `gcs` · `gdrive` · `kopiaServer` · `rclone` · `s3` · `sftp` · `webDav`.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -1178,6 +1231,7 @@ Externally tagged — set **exactly one** of: `azure` · `b2` · `filesystem` ·
 | `filesystem` | [object](#clusterrepository-specbackendfilesystem) | — | A local filesystem path, backed by a PVC the operator mounts into the mover. |
 | `gcs` | [object](#clusterrepository-specbackendgcs) | — | Google Cloud Storage. |
 | `gdrive` | [object](#clusterrepository-specbackendgdrive) | — | Google Drive via kopia's native `gdrive` provider (service-account JSON). kopia marks this provider experimental / not maintained, and a native gdrive repository is not interchangeable with an rclone-backed Drive remote. |
+| `kopiaServer` | [object](#clusterrepository-specbackendkopiaserver) | — | An existing kopia repository server, which owns the storage and holds the repository password. `spec.encryption` and everything that needs direct access to the storage (`spec.create`, `spec.maintenance`, …) must be left out. Not `spec.server`, which hosts a web UI for this repository. |
 | `rclone` | [object](#clusterrepository-specbackendrclone) | — | Any rclone remote (kopia shells out to `rclone`), broadening reach to providers without a native kopia backend. |
 | `s3` | [object](#clusterrepository-specbackends3) | — | Amazon S3 or any S3-compatible object store (MinIO, RustFS, Ceph RGW, …). |
 | `sftp` | [object](#clusterrepository-specbackendsftp) | — | SFTP server. |
@@ -1304,6 +1358,54 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc`.
 | `name` | string | **required** | Name of the `Secret`. |
 | `namespace` | string | — | Namespace of the `Secret`; absent = same namespace as the referrer. A `ClusterRepository` is cluster-scoped and has no namespace of its own, so when IT reads the `Secret` (to connect, to bootstrap, or to run its repository server) an absent namespace means the operator's namespace (`KOPIUR_NAMESPACE`). A workload mover (Snapshot/Restore/Maintenance) still needs the `Secret` in its OWN namespace — `envFrom` is namespace-local — so put it there, or use `credentialProjection`, which needs this namespace set EXPLICITLY to know what to copy. Set it whenever anything other than the operator itself reads the `Secret`. |
 
+##### ClusterRepository `spec.backend.kopiaServer`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `login` | [object](#clusterrepository-specbackendkopiaserverlogin) | **required** | The kopia user to log in as. |
+| `url` | string | **required** | The server's address, as `https://host:port`. The port defaults to 443; kopia's own server listens on 51515 unless told otherwise. |
+| `snapshotIdentity` | enum: PerPolicy \| Login | `PerPolicy` | Which identity snapshots are recorded under; defaults to `PerPolicy`. |
+| `trust` | [union](#clusterrepository-specbackendkopiaservertrust) | `{"systemRoots":{}}` | How to verify the server's certificate; defaults to the system's root CAs. |
+
+###### ClusterRepository `spec.backend.kopiaServer.login`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `hostname` | string | **required** | The part after the `@`: lowercase letters, digits, `.`, `_` and `-`. |
+| `passwordSecretRef` | [object](#clusterrepository-specbackendkopiaserverloginpasswordsecretref) | **required** | The user's password; `key` defaults to `KOPIA_PASSWORD`. This is not the repository password, which only the server knows. |
+| `username` | string | **required** | The part before the `@`: lowercase letters, digits, `.`, `_` and `-`. |
+
+###### ClusterRepository `spec.backend.kopiaServer.login.passwordSecretRef`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `name` | string | **required** | Name of the `Secret`. |
+| `key` | string | — | Which key inside the `Secret` to read. |
+| `namespace` | string | — | Namespace of the `Secret`; absent = same namespace as the referrer. A `ClusterRepository` is cluster-scoped and has no namespace of its own, so when IT reads the `Secret` (to connect, to bootstrap, or to run its repository server) an absent namespace means the operator's namespace (`KOPIUR_NAMESPACE`). A workload mover (Snapshot/Restore/Maintenance) still needs the `Secret` in its OWN namespace — `envFrom` is namespace-local — so put it there, or use `credentialProjection`, which needs this namespace set EXPLICITLY to know what to copy. Set it whenever anything other than the operator itself reads the `Secret`. |
+
+###### ClusterRepository `spec.backend.kopiaServer.trust`
+
+Externally tagged — set **exactly one** of: `caBundle` · `fingerprint` · `systemRoots`.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `caBundle` | [object](#clusterrepository-specbackendkopiaservertrustcabundle) | — | Verify against a PEM CA bundle in a `ConfigMap`. |
+| `fingerprint` | [object](#clusterrepository-specbackendkopiaservertrustfingerprint) | — | Accept exactly one certificate, by its fingerprint. The usual choice for the self-signed certificate kopia generates. |
+| `systemRoots` | object | — | Verify against the root CAs shipped with the mover image. |
+
+###### ClusterRepository `spec.backend.kopiaServer.trust.caBundle`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `name` | string | **required** | Name of the `ConfigMap`. |
+| `key` | string | — | Key holding the PEM bundle; defaults to `ca.crt`. |
+
+###### ClusterRepository `spec.backend.kopiaServer.trust.fingerprint`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `sha256` | string | **required** | SHA-256 of the certificate as 64 hex digits, with or without colons. |
+
 ##### ClusterRepository `spec.backend.rclone`
 
 | Field | Type | Default | Description |
@@ -1408,20 +1510,6 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc`.
 | `name` | string | **required** | Name of the `Secret`. |
 | `namespace` | string | — | Namespace of the `Secret`; absent = same namespace as the referrer. A `ClusterRepository` is cluster-scoped and has no namespace of its own, so when IT reads the `Secret` (to connect, to bootstrap, or to run its repository server) an absent namespace means the operator's namespace (`KOPIUR_NAMESPACE`). A workload mover (Snapshot/Restore/Maintenance) still needs the `Secret` in its OWN namespace — `envFrom` is namespace-local — so put it there, or use `credentialProjection`, which needs this namespace set EXPLICITLY to know what to copy. Set it whenever anything other than the operator itself reads the `Secret`. |
 
-#### ClusterRepository `spec.encryption`
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `passwordSecretRef` | [object](#clusterrepository-specencryptionpasswordsecretref) | **required** | Repository password, always a Secret reference (never inline). |
-
-##### ClusterRepository `spec.encryption.passwordSecretRef`
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `name` | string | **required** | Name of the `Secret`. |
-| `key` | string | — | Which key inside the `Secret` to read. |
-| `namespace` | string | — | Namespace of the `Secret`; absent = same namespace as the referrer. A `ClusterRepository` is cluster-scoped and has no namespace of its own, so when IT reads the `Secret` (to connect, to bootstrap, or to run its repository server) an absent namespace means the operator's namespace (`KOPIUR_NAMESPACE`). A workload mover (Snapshot/Restore/Maintenance) still needs the `Secret` in its OWN namespace — `envFrom` is namespace-local — so put it there, or use `credentialProjection`, which needs this namespace set EXPLICITLY to know what to copy. Set it whenever anything other than the operator itself reads the `Secret`. |
-
 #### ClusterRepository `spec.bootstrap`
 
 | Field | Type | Default | Description |
@@ -1490,6 +1578,20 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc`.
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `threshold` | integer | `10`<br><sub>min 0</sub> | Pending EXTERNAL destructive Snapshot deletions (deletionTimestamp set, effective deletionPolicy Delete, not operator-pruned) that trip the breaker for this repository: at or above this, those deletions are HELD (finalizers wait) until acknowledged via the `kopiur.home-operations.com/allow-mass-deletion` annotation. `0` disables the breaker. Default 10. |
+
+#### ClusterRepository `spec.encryption`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `passwordSecretRef` | [object](#clusterrepository-specencryptionpasswordsecretref) | **required** | Repository password, always a Secret reference (never inline). |
+
+##### ClusterRepository `spec.encryption.passwordSecretRef`
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `name` | string | **required** | Name of the `Secret`. |
+| `key` | string | — | Which key inside the `Secret` to read. |
+| `namespace` | string | — | Namespace of the `Secret`; absent = same namespace as the referrer. A `ClusterRepository` is cluster-scoped and has no namespace of its own, so when IT reads the `Secret` (to connect, to bootstrap, or to run its repository server) an absent namespace means the operator's namespace (`KOPIUR_NAMESPACE`). A workload mover (Snapshot/Restore/Maintenance) still needs the `Secret` in its OWN namespace — `envFrom` is namespace-local — so put it there, or use `credentialProjection`, which needs this namespace set EXPLICITLY to know what to copy. Set it whenever anything other than the operator itself reads the `Secret`. |
 
 #### ClusterRepository `spec.execution`
 

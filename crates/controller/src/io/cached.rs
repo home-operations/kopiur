@@ -38,10 +38,12 @@ use super::repo::{
 };
 
 mod kernel;
+mod server_access;
 mod snapshots;
 mod tenancy;
 pub(crate) use kernel::fetch_cached;
 pub use kernel::read_from_store;
+pub use server_access::{ensure_policy_fits_repository, resolve_storage_repository_cached};
 pub(crate) use snapshots::{ChildOwner, confirm_row_live, namespace_snapshots, snapshot_children};
 pub use snapshots::{live_row_actionable, snapshot_matches};
 pub use tenancy::{consumer_tenancy_refusal, ensure_consumer_tenancy};
@@ -197,6 +199,18 @@ pub fn unresolved_repository_report(err: &Error, role: &str) -> Option<(&'static
         Error::MissingCaBundle(why) => Some((
             crate::consts::MISSING_CA_BUNDLE_REASON,
             format!("{role}: {why}"),
+        )),
+        Error::ServerRepositoryRefused(e) => {
+            Some((crate::consts::KOPIA_SERVER_REFUSED_REASON, e.to_string()))
+        }
+        // Both describe the referenced repository and clear only with an edit of it.
+        Error::Route(e) => Some((
+            crate::consts::REPOSITORY_ACCESS_INVALID_REASON,
+            format!("{role}: {e}"),
+        )),
+        Error::KopiaServerUnsupported(e) => Some((
+            crate::consts::KOPIA_SERVER_UNSUPPORTED_REASON,
+            format!("{role}: {e}"),
         )),
         Error::Kube(_)
         | Error::Kopia(_)

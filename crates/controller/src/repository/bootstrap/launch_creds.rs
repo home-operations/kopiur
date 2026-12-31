@@ -43,7 +43,7 @@ pub(crate) async fn launch_credentials<R: RepoObject>(
         backend,
         ..
     } = s;
-    let encryption = repo.any().encryption();
+    let encryption = io::direct_encryption(repo.any())?;
     let version =
         io::secret_resource_version(&ctx.client, job_ns, &encryption.password_secret_ref.name)
             .await?;

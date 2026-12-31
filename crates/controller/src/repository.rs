@@ -44,6 +44,7 @@ use crate::io;
 pub(crate) mod bootstrap;
 pub(crate) mod catalog_scan;
 pub(crate) mod inprocess;
+pub(crate) mod park;
 pub(crate) mod shared;
 pub(crate) mod status;
 
@@ -80,6 +81,12 @@ pub async fn reconcile(repo: Arc<Repository>, ctx: Arc<Context>) -> Result<Actio
 async fn reconcile_inner(repo: &Repository, ctx: &Context) -> Result<Action> {
     if let Err(e) = validate::validate_repository_no_inline_retention(&repo.spec) {
         return Err(Error::Validation(e.to_string()));
+    }
+    // Before anything that could create the repository, touch its Maintenance or
+    // start its web UI.
+    if let Some(verdict) = park::park_verdict(repo.any()) {
+        let api = repo.api(&ctx.client);
+        return park::park(ctx, repo, &api, &verdict).await;
     }
     // #380: defensive re-validation of `spec.seed`, at the TOP so it also
     // covers the in-process bare-path filesystem arm below — which never
@@ -224,7 +231,7 @@ async fn reconcile_repository_server(
         client: &ctx.client,
         instance: name,
         backend: &repo.spec.backend,
-        encryption: &repo.spec.encryption,
+        encryption: io::direct_encryption(repo.any())?,
         server: repo.spec.server.as_ref(),
         read_only_mode: !repo.spec.mode.allows_writes(),
         target_namespace: desired_ns,
@@ -334,4 +341,4 @@ pub fn error_policy(obj: Arc<Repository>, err: &Error, ctx: Arc<Context>) -> Act
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

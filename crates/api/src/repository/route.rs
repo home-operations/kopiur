@@ -28,8 +28,9 @@ pub enum RepositoryRoute {
 impl RepositoryRoute {
     /// Decide the route from `spec.backend` and `spec.encryption`.
     ///
-    /// Does not refuse an `encryption` block beside a server, which is unused
-    /// there; rejecting it belongs to the spec validators.
+    /// Ignores an `encryption` block beside a server, which is unused there;
+    /// [`validate_repository_access`](crate::validate::validate_repository_access)
+    /// refuses it.
     pub fn resolve(
         backend: BackendRef<'_>,
         encryption: Option<&Encryption>,

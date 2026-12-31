@@ -314,7 +314,7 @@ fn work_spec_pins_the_ttl_and_read_only_browse_operation() {
         ca_bundle_pem: None,
         projection: Default::default(),
     };
-    let ws = session_work_spec(&target, Duration::from_secs(1800));
+    let ws = session_work_spec(&target, Duration::from_secs(1800)).unwrap();
     match &ws.operation {
         Operation::BrowseSession(op) => assert_eq!(op.ttl_seconds, 1800),
         other => panic!("expected BrowseSession, got {other:?}"),

@@ -16,6 +16,9 @@ impl Error {
             Error::ChildRejected { source, .. } => source.as_ref(),
             Error::Kopia(_)
             | Error::Validation(_)
+            | Error::Route(_)
+            | Error::ServerRepositoryRefused(_)
+            | Error::KopiaServerUnsupported(_)
             | Error::MissingDependency(_)
             | Error::MissingCaBundle(_)
             | Error::BlockedOnGrant(_)
@@ -51,6 +54,9 @@ impl Error {
             Error::ChildRejected { .. }
             | Error::Kopia(_)
             | Error::Validation(_)
+            | Error::Route(_)
+            | Error::ServerRepositoryRefused(_)
+            | Error::KopiaServerUnsupported(_)
             | Error::MissingDependency(_)
             | Error::MissingCaBundle(_)
             | Error::BlockedOnGrant(_)
@@ -82,6 +88,9 @@ impl Error {
             Error::Kube(e) => kube_error_is_transport(e),
             Error::Kopia(_)
             | Error::Validation(_)
+            | Error::Route(_)
+            | Error::ServerRepositoryRefused(_)
+            | Error::KopiaServerUnsupported(_)
             | Error::MissingDependency(_)
             | Error::MissingCaBundle(_)
             | Error::BlockedOnGrant(_)

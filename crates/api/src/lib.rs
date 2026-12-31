@@ -108,8 +108,8 @@ pub use snapshot_schedule::{
 pub use duration::{parse_go_duration, render_go_duration, resolve_timeout};
 pub use error::{
     ExprError, IdentityError, KopiaServerError, PolicyError, ReplicationError, RepositoryError,
-    RestoreError, RouteError, ScheduleError, SeedError, SnapshotError, ValidationError,
-    ValidationResult,
+    RestoreError, RouteError, ScheduleError, SeedError, ServerAccessError, SnapshotError,
+    StorageOnlyConsumer, StorageOnlyField, ValidationError, ValidationResult,
 };
 pub use gates::{GateScope, GateSeverity, STRUCTURAL_GATES, StructuralGate};
 pub use identity::{

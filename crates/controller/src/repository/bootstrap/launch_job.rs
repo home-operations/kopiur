@@ -157,7 +157,7 @@ pub(crate) async fn launch_job<R: RepoObject>(
             ca_bundle_pem,
             seed: seed.as_ref().map(|s| s.op.clone()),
         },
-    );
+    )?;
     // #476 e2e hook: an internal annotation may SHRINK the catalog window.
     super::apply_catalog_window_override(&mut work_spec, repo.annotations());
 
@@ -171,7 +171,7 @@ pub(crate) async fn launch_job<R: RepoObject>(
     // ambient ones. Appended without deduping, for the same reason replication
     // loads a shared Secret twice: the mover reads the two copies under
     // different env-var names.
-    let mut creds_secrets = io::repo_creds(creds.names, repo.any().encryption());
+    let mut creds_secrets = io::repo_creds(creds.names, io::direct_encryption(repo.any())?);
     if let Some(s) = seed.as_ref() {
         creds_secrets.extend(s.creds.iter().cloned());
         if s.projected > 0 {

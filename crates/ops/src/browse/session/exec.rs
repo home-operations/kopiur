@@ -23,7 +23,7 @@ use super::{
 };
 use crate::browse::resolve::{BrowseTarget, SessionCreds, session_creds};
 use crate::ctx::OpsCtx;
-use crate::error::{OpsError, classify_kube};
+use crate::error::{OpsError, UnopenableRepository, classify_kube};
 
 /// A live, Ready session pod the closed [`SessionCmd`] surface can be exec'd
 /// into.
@@ -230,7 +230,7 @@ pub(super) async fn create_session_job(
     let creds = session_creds(target, &name)?;
     let creds_secrets = session_env_from(&creds, &target.repo.encryption);
     let projection = session_projection_metadata(&creds, &target.snapshot);
-    let work_spec = session_work_spec(target, ttl);
+    let work_spec = session_work_spec(target, ttl).map_err(UnopenableRepository::from)?;
     let mover = resolve_mover_image(ctx, image).await?;
     let pull_secrets = session_pull_secrets(&mover);
 

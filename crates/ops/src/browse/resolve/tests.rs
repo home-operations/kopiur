@@ -356,3 +356,45 @@ fn a_known_operator_namespace_bypasses_the_cluster_lookup() {
         None
     );
 }
+
+#[test]
+fn a_session_needs_a_repository_kopia_opens_itself() {
+    let repo = |spec: serde_json::Value| -> Repository {
+        serde_json::from_value(serde_json::json!({
+            "apiVersion": kopiur_api::consts::API_VERSION,
+            "kind": "Repository",
+            "metadata": { "name": "nas", "namespace": "media" },
+            "spec": spec,
+        }))
+        .unwrap()
+    };
+    let encryption = serde_json::json!({ "passwordSecretRef": { "name": "pw" } });
+    let direct = repo(serde_json::json!({
+        "backend": { "s3": { "bucket": "b" } }, "encryption": encryption,
+    }));
+    let opened = direct_encryption(AnyRepository::from(&direct)).unwrap();
+    assert_eq!(opened.password_secret_ref.name, "pw");
+
+    let server = repo(serde_json::json!({ "backend": { "kopiaServer": {
+        "url": "https://kopia:51515",
+        "login": { "username": "u", "hostname": "h", "passwordSecretRef": { "name": "login" } },
+    } } }));
+    let err = direct_encryption(AnyRepository::from(&server)).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            OpsError::RepositoryUnopenable(UnopenableRepository::KopiaServer(_))
+        ),
+        "{err:?}"
+    );
+    assert_eq!(err.kind(), crate::error::OpsErrorKind::Invalid);
+
+    let unreadable = repo(serde_json::json!({ "backend": { "s3": { "bucket": "b" } } }));
+    let msg = direct_encryption(AnyRepository::from(&unreadable))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        msg.contains("\"nas\"") && msg.contains("Fix: set spec.encryption"),
+        "{msg}"
+    );
+}

@@ -123,3 +123,30 @@ fn a_boolean_never_swallows_the_next_token() {
     assert_eq!(v.len(), 1);
     assert_eq!(v[0].arg, "/x");
 }
+
+/// Every backend maps to its own kopia subcommand, and only `from-config` has no
+/// backend behind it.
+#[test]
+fn every_backend_has_its_own_storage_subcommand() {
+    use crate::backend::Backend;
+    use crate::kopia_flags::StorageBackend;
+    let mapped: Vec<StorageBackend> = [
+        "filesystem: { path: /repo }",
+        "s3: { bucket: b }",
+        "azure: { container: c }",
+        "gcs: { bucket: b }",
+        "b2: { bucket: b }",
+        "sftp: { host: h, path: /p }",
+        "webDav: { url: \"https://dav\" }",
+        "rclone: { remotePath: \"r:p\" }",
+        "gdrive: { folderId: f }",
+        "kopiaServer: { url: \"https://kopia\", login: { username: u, hostname: h, \
+         passwordSecretRef: { name: l } } }",
+    ]
+    .iter()
+    .map(|yaml| StorageBackend::for_backend(&crate::testutil::from_yaml::<Backend>(yaml)))
+    .collect();
+    let mut expected = StorageBackend::ALL.to_vec();
+    expected.retain(|b| *b != StorageBackend::FromConfig);
+    assert_eq!(mapped, expected);
+}

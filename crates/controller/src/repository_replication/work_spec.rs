@@ -5,6 +5,7 @@ use crate::error::Result;
 use crate::io::{self, ResolvedRepository};
 use crate::snapshot::backend_to_repository_connect;
 use kopiur_api::RepositoryReplication;
+use kopiur_mover::repo_meta::direct_to_repository_connect;
 use kopiur_mover::workspec::{
     MoverOptions, MoverWorkSpec, Operation, ReplicateOp, ResolvedIdentity, TargetRef,
 };
@@ -34,10 +35,7 @@ pub fn build_replication_work_spec(
     Ok(MoverWorkSpec {
         version: 1,
         operation: Operation::Replicate(ReplicateOp {
-            destination: backend_to_repository_connect(
-                &kopiur_api::Backend::from(repl.spec.destination.clone()),
-                dest_ca_bundle_pem,
-            ),
+            destination: direct_to_repository_connect(&repl.spec.destination, dest_ca_bundle_pem),
             // Additive sync by default (never prune the destination automatically).
             delete_extra: sync.delete_extra,
             parallel: sync.parallel,
@@ -53,7 +51,7 @@ pub fn build_replication_work_spec(
             hostname: namespace.to_string(),
             source_path: String::new(),
         },
-        repository: backend_to_repository_connect(&repo.backend, repo.ca_bundle_pem.clone()),
+        repository: backend_to_repository_connect(&repo.backend, repo.ca_bundle_pem.clone())?,
         target_ref: TargetRef {
             api_version: API_VERSION.to_string(),
             kind: "RepositoryReplication".to_string(),

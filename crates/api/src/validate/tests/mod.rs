@@ -31,6 +31,7 @@ mod failure_policy_health;
 mod hooks;
 mod identity;
 mod jitter_bounds;
+mod kopia_server;
 mod message_shape;
 mod mover_inherit;
 mod pod_metadata;

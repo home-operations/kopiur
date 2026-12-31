@@ -222,3 +222,27 @@ fn every_message_is_well_formed_and_names_its_field() {
         assert!(msg.contains("Fix: "), "{msg}");
     }
 }
+
+#[test]
+fn a_repository_backend_selects_a_server_and_owns_no_storage() {
+    use crate::backend::{Backend, BackendRef};
+    let backend: Backend = from_yaml(
+        "kopiaServer: { url: \"https://kopia:51515\", trust: { caBundle: { name: ca } }, login: \
+         { username: kopiur, hostname: cluster-a, passwordSecretRef: { name: login } } }",
+    );
+    let Backend::KopiaServer(server) = &backend else {
+        panic!("{backend:?}")
+    };
+    assert_eq!(backend.kind_str(), "KopiaServer");
+    assert_eq!(backend.kopia_server(), Some(server));
+    assert_eq!(backend.split(), BackendRef::Server(server));
+    // Nothing that belongs to storage kopia opens itself.
+    assert_eq!(backend.filesystem(), None);
+    assert!(!backend.connects_in_process());
+    assert_eq!(backend.auth_secret_ref(), None);
+    assert_eq!(backend.workload_identity(), None);
+    assert_eq!(backend.tls_ca_bundle_ref(), None);
+
+    let s3: Backend = from_yaml("s3: { bucket: b }");
+    assert_eq!(s3.kopia_server(), None);
+}

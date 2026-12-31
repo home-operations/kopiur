@@ -1,4 +1,4 @@
-//! [`DirectParts`]: one borrowed view shared by [`Backend`] and [`DirectBackend`].
+//! [`DirectParts`]: one borrowed view of the storage settings, shared by [`Backend`] and [`DirectBackend`].
 //!
 //! The two enums carry the same storage backends, so every "what does this
 //! backend have" question is answered here once and both delegate. Each match is
@@ -7,6 +7,15 @@
 use super::*;
 use crate::common::ConfigMapKeyRef;
 use crate::creds::WorkloadIdentityCloud;
+
+/// The borrowed settings of any [`Backend`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum BackendParts<'a> {
+    /// kopia opens the storage itself.
+    Direct(DirectParts<'a>),
+    /// See [`Backend::KopiaServer`].
+    Server(&'a KopiaServerBackend),
+}
 
 /// The borrowed settings of a storage backend kopia opens itself.
 #[derive(Clone, Copy, Debug)]

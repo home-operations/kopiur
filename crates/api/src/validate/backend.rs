@@ -119,9 +119,16 @@ pub fn validate_backend_tls(tls: &crate::common::TlsConfig, context: &str) -> Va
 /// Validate backend *content* the structural schema can't express: the
 /// inline-NFS volume on a `Filesystem` backend, the `secretRef` XOR
 /// `workloadIdentity` rule on the cloud-IAM backends, Azure's
-/// workload-identity prerequisites, and the S3 `tls` block's consistency.
+/// workload-identity prerequisites, the S3 `tls` block's consistency, and every
+/// value of a `kopiaServer` block.
 pub fn validate_backend(backend: &crate::backend::Backend) -> ValidationResult {
-    validate_direct_parts(backend.parts())
+    use crate::backend::BackendParts;
+    match backend.parts() {
+        BackendParts::Direct(direct) => validate_direct_parts(direct),
+        BackendParts::Server(server) => crate::repository::ServerAccess::parse(server)
+            .map(|_| ())
+            .map_err(|e| crate::error::RouteError::from(e).into()),
+    }
 }
 
 /// [`validate_backend`] for a field that only accepts storage kopia opens itself.
@@ -368,6 +375,7 @@ pub fn validate_replication_auth(
     destination: &crate::backend::Backend,
     kind: AuthPairKind,
 ) -> ValidationResult {
+    use crate::backend::BackendParts;
     let src_wi = source.workload_identity();
     let dst_wi = destination.workload_identity();
     match (src_wi, dst_wi) {
@@ -399,7 +407,11 @@ pub fn validate_replication_auth(
             };
             // The static side's keys sit in the one pod's environment, where the
             // same cloud's ambient credential chain would find them first.
-            let conflicts = static_side.parts().ambient_key_cloud() == Some(wi_cloud);
+            let conflicts = match static_side.parts() {
+                BackendParts::Direct(direct) => direct.ambient_key_cloud() == Some(wi_cloud),
+                // A server login is one password, which no cloud credential chain reads.
+                BackendParts::Server(_) => false,
+            };
             if conflicts {
                 Err(ValidationError::InvalidFieldValue {
                     field: kind.auth_field().to_string(),

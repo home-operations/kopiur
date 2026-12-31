@@ -43,6 +43,24 @@ pub enum Error {
     #[error("validation error: {0}")]
     Validation(String),
 
+    /// A repository spec does not say how to reach the repository. Structural:
+    /// only an edit fixes it, and until then nothing may be created, unmanaged or
+    /// released on its account.
+    #[error(transparent)]
+    Route(#[from] kopiur_api::RouteError),
+
+    /// This object can never use the repository it names, because that one is
+    /// behind a kopia server ([`kopiur_api::StorageOnlyConsumer`]). Structural:
+    /// one of the two has to be edited.
+    #[error("{0}")]
+    ServerRepositoryRefused(kopiur_api::ValidationError),
+
+    /// The repository is reached through a kopia server, which this code cannot
+    /// use yet. Structural for the same reason as [`Error::Route`]. Never a
+    /// [`Error::MissingDependency`]: the repository exists.
+    #[error(transparent)]
+    KopiaServerUnsupported(#[from] kopiur_mover::repo_meta::KopiaServerUnsupported),
+
     /// A required referenced object (Repository, SnapshotPolicy, …) was not
     /// found. Transient: it may appear shortly (GitOps apply ordering).
     #[error("missing dependency: {0}")]
@@ -281,6 +299,9 @@ impl Error {
                 }
             }
             Error::Validation(_)
+            | Error::Route(_)
+            | Error::ServerRepositoryRefused(_)
+            | Error::KopiaServerUnsupported(_)
             | Error::BlockedOnGrant(_)
             | Error::MissingRecordedIdentity(_)
             | Error::MissingSourcePvc(_)

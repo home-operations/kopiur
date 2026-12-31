@@ -8,6 +8,7 @@ use kopiur_mover::workspec::{
 
 use super::{blob_retention_for, epoch_parameters_for};
 use crate::consts::API_VERSION;
+use crate::error::Result;
 use crate::io;
 use crate::snapshot::backend_to_repository_connect;
 
@@ -94,7 +95,7 @@ pub(crate) struct BootstrapWorkSpecInputs<'a> {
 pub(crate) fn bootstrap_work_spec(
     backend: &Backend,
     inputs: BootstrapWorkSpecInputs<'_>,
-) -> MoverWorkSpec {
+) -> Result<MoverWorkSpec> {
     let BootstrapWorkSpecInputs {
         kind,
         name,
@@ -132,7 +133,7 @@ pub(crate) fn bootstrap_work_spec(
         RepositoryKind::Repository => (job_ns, "Repository"),
         RepositoryKind::ClusterRepository => (name, "ClusterRepository"),
     };
-    MoverWorkSpec {
+    Ok(MoverWorkSpec {
         version: 1,
         operation: Operation::BootstrapRepository(BootstrapRepositoryOp {
             auto_create,
@@ -176,7 +177,7 @@ pub(crate) fn bootstrap_work_spec(
             hostname: hostname.to_string(),
             source_path: String::new(),
         },
-        repository: backend_to_repository_connect(backend, ca_bundle_pem),
+        repository: backend_to_repository_connect(backend, ca_bundle_pem)?,
         target_ref: TargetRef {
             api_version: API_VERSION.to_string(),
             kind: target_kind.to_string(),
@@ -193,5 +194,5 @@ pub(crate) fn bootstrap_work_spec(
         // and, on a seeding bootstrap, on the seed's own local connect, which
         // is the only cap `kopia snapshot migrate` can honor on the write side.
         throttle,
-    }
+    })
 }

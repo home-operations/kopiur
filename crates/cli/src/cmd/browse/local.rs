@@ -199,6 +199,8 @@ impl LocalSession {
         // on this machine too — no OS trust-store edits, any platform.
         let mut connect =
             backend_to_repository_connect(&target.repo.backend, target.ca_bundle_pem.clone())
+                .map_err(kopiur_ops::error::UnopenableRepository::from)
+                .map_err(kopiur_ops::OpsError::from)?
                 .to_connect_spec();
         kopiur_mover::credentials::materialize_with(&mut connect, &workdir.join("creds"), &|key| {
             env.get(key).cloned()

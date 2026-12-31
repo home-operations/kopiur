@@ -86,7 +86,8 @@ pub fn repository_warnings(
         | Backend::Sftp(_)
         | Backend::WebDav(_)
         | Backend::Rclone(_)
-        | Backend::Gdrive(_) => {}
+        | Backend::Gdrive(_)
+        | Backend::KopiaServer(_) => {}
     }
     warnings
 }

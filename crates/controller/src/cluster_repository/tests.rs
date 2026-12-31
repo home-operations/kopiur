@@ -95,7 +95,8 @@ fn the_cluster_bootstrap_work_spec_carries_the_seed_payload_only_when_armed() {
                 ca_bundle_pem: None,
                 seed,
             },
-        );
+        )
+        .unwrap();
         match spec.operation {
             Operation::BootstrapRepository(op) => op,
             other => panic!("expected BootstrapRepository, got {other:?}"),
@@ -172,7 +173,8 @@ fn cluster_bootstrap_work_spec_maintenance_owner_gating() {
                 ca_bundle_pem: None,
                 seed: None,
             },
-        );
+        )
+        .unwrap();
         match spec.operation {
             Operation::BootstrapRepository(op) => op,
             other => panic!("expected BootstrapRepository, got {other:?}"),

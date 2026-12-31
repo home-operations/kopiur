@@ -245,14 +245,10 @@ pub(in crate::kopia_flags) const STORAGE_FROM_CONFIG: &[FlagSpec] = &[
 ];
 
 pub(in crate::kopia_flags) const STORAGE_SERVER: &[FlagSpec] = &[
-    owned(
-        "url",
-        V,
-        "browse sessions connect to the repository server Kopiur runs for spec.server",
-    ),
-    owned(
+    modeled("url", V, "Repository:spec.backend.kopiaServer.url"),
+    modeled(
         "server-cert-fingerprint",
         V,
-        "pinned by Kopiur for the repository server it runs",
+        "Repository:spec.backend.kopiaServer.trust.fingerprint.sha256",
     ),
 ];

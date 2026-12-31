@@ -205,6 +205,33 @@ pub(super) async fn set_ready_if_changed(
     .await
 }
 
+/// Say on `Ready` that the repository is behind a kopia server, whose
+/// maintenance this object can never run. Stalled: only an edit clears it.
+pub(super) async fn report_server_repository(
+    api: &Api<Maintenance>,
+    name: &str,
+    maint: &Maintenance,
+    why: &str,
+) -> Result<()> {
+    let existing = maint.status.as_ref().map(|s| s.conditions.as_slice());
+    let generation = maint.metadata.generation;
+    let conditions = io::set_ready(
+        existing.unwrap_or_default(),
+        generation,
+        io::ReadyOutcome::Stalled,
+        crate::consts::KOPIA_SERVER_REFUSED_REASON,
+        why,
+    );
+    io::patch_status_if_changed(
+        api,
+        name,
+        serde_json::to_value(&maint.status).ok().as_ref(),
+        serde_json::json!({ "observedGeneration": generation, "conditions": conditions }),
+    )
+    .await?;
+    Ok(())
+}
+
 /// Re-run [`set_ready_if_changed`] right AFTER this pass recorded a run outcome,
 /// so `LastRunSucceeded` (and, under `readiness.mode: RunOutcome`, `Ready`)
 /// reflect it now instead of on the next reconcile. The base is the LIVE

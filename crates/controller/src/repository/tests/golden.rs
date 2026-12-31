@@ -60,7 +60,8 @@ fn golden_repository_bootstrap_work_spec() {
             ca_bundle_pem: Some("PEM".into()),
             seed: None,
         },
-    );
+    )
+    .unwrap();
     assert_eq!(wire(&spec), golden_repository());
 }
 
@@ -89,7 +90,8 @@ fn golden_cluster_repository_bootstrap_work_spec() {
             ca_bundle_pem: Some("PEM".into()),
             seed: None,
         },
-    );
+    )
+    .unwrap();
     assert_eq!(wire(&spec), golden_cluster());
 }
 

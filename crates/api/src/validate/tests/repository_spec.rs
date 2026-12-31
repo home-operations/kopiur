@@ -11,13 +11,13 @@ fn repo_spec_with_maintenance(m: Option<RepositoryMaintenanceSpec>) -> Repositor
             path: "/repo".into(),
             volume: None,
         }),
-        encryption: Encryption {
+        encryption: Some(Encryption {
             password_secret_ref: SecretKeyRef {
                 name: "s".into(),
                 namespace: None,
                 key: None,
             },
-        },
+        }),
         create: None,
         seed: None,
         bootstrap: None,
@@ -113,13 +113,13 @@ fn cluster_repository_rejects_all_false() {
             path: "/r".into(),
             volume: None,
         }),
-        encryption: Encryption {
+        encryption: Some(Encryption {
             password_secret_ref: SecretKeyRef {
                 name: "s".into(),
                 namespace: Some("kopia-system".into()),
                 key: None,
             },
-        },
+        }),
         create: None,
         seed: None,
         bootstrap: None,
@@ -153,13 +153,13 @@ fn cluster_repository_rejects_bad_identity_expr() {
             path: "/r".into(),
             volume: None,
         }),
-        encryption: Encryption {
+        encryption: Some(Encryption {
             password_secret_ref: SecretKeyRef {
                 name: "s".into(),
                 namespace: Some("kopia-system".into()),
                 key: None,
             },
-        },
+        }),
         create: None,
         seed: None,
         bootstrap: None,

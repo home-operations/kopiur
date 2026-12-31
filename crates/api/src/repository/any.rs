@@ -13,11 +13,13 @@ use kube::ResourceExt;
 
 use super::{
     CatalogStatus, ObservedRepositoryId, Repository, RepositoryHealthStatus, RepositoryPhase,
-    RepositoryRoute, StorageStats,
+    RepositoryRoute, StorageStats, resolve_index_blob_warn_threshold,
 };
 use crate::ClusterRepository;
 use crate::backend::Backend;
-use crate::common::{Encryption, RepositoryKind, RepositoryMode, RepositoryRef, repo_key};
+use crate::common::{
+    Encryption, RepositoryKind, RepositoryMode, RepositoryRef, create_enabled, repo_key,
+};
 use crate::error::RouteError;
 use crate::seed::{SeedSpec, SeedStatus};
 use crate::server::ServerStatus;
@@ -127,15 +129,43 @@ impl<'a> AnyRepository<'a> {
         either!(self, |r| &r.spec.backend)
     }
 
-    /// `spec.encryption`.
-    pub fn encryption(self) -> &'a Encryption {
-        either!(self, |r| &r.spec.encryption)
+    /// `spec.encryption`; absent when the repository is reached through a server.
+    pub fn encryption(self) -> Option<&'a Encryption> {
+        either!(self, |r| r.spec.encryption.as_ref())
     }
 
     /// How kopia reaches this repository. An error means the spec is unreadable:
     /// park the repository, and never read it as a server.
     pub fn route(self) -> Result<RepositoryRoute, RouteError> {
-        RepositoryRoute::resolve(self.spec_backend().split(), Some(self.encryption()))
+        RepositoryRoute::resolve(self.spec_backend().split(), self.encryption())
+    }
+
+    /// Whether a missing repository may be created. An absent `spec.create`
+    /// means yes for direct storage and no for a kopia server.
+    pub fn create_enabled(self) -> bool {
+        match self.spec_backend().kopia_server() {
+            Some(_) => false,
+            None => create_enabled(either!(self, |r| r.spec.create.as_ref())),
+        }
+    }
+
+    /// Whether the operator should run maintenance. An absent `spec.maintenance`
+    /// means yes for direct storage and no for a kopia server, whose maintenance
+    /// belongs to whoever runs it.
+    pub fn maintenance_enabled(self) -> bool {
+        match self.spec_backend().kopia_server() {
+            Some(_) => false,
+            None => either!(self, |r| r.spec.maintenance.as_ref()).is_none_or(|m| m.enabled),
+        }
+    }
+
+    /// The index-blob count that raises a warning, `0` for never. Always `0` for a
+    /// kopia server, which does not show its index blobs.
+    pub fn index_blob_warn_threshold(self) -> i64 {
+        match self.spec_backend().kopia_server() {
+            Some(_) => 0,
+            None => resolve_index_blob_warn_threshold(either!(self, |r| r.spec.health.as_ref())),
+        }
     }
 
     /// `spec.mode`.

@@ -72,14 +72,25 @@ pub use status::{
     {"rule": "!has(self.create) || !has(oldSelf.create) || (has(self.create.splitter) == has(oldSelf.create.splitter) && (!has(self.create.splitter) || self.create.splitter == oldSelf.create.splitter))", "message": "create.splitter is immutable after creation"},
     {"rule": "!has(self.create) || !has(oldSelf.create) || (has(self.create.hash) == has(oldSelf.create.hash) && (!has(self.create.hash) || self.create.hash == oldSelf.create.hash))", "message": "create.hash is immutable after creation"},
     {"rule": "!has(self.create) || !has(oldSelf.create) || (has(self.create.encryption) == has(oldSelf.create.encryption) && (!has(self.create.encryption) || self.create.encryption == oldSelf.create.encryption))", "message": "create.encryption is immutable after creation"},
-    {"rule": "!has(self.create) || !has(oldSelf.create) || (has(self.create.ecc) == has(oldSelf.create.ecc) && (!has(self.create.ecc) || self.create.ecc == oldSelf.create.ecc))", "message": "create.ecc is immutable after creation"}
+    {"rule": "!has(self.create) || !has(oldSelf.create) || (has(self.create.ecc) == has(oldSelf.create.ecc) && (!has(self.create.ecc) || self.create.ecc == oldSelf.create.ecc))", "message": "create.ecc is immutable after creation"},
+    // How the repository is reached. `encryption` stopped being a required field so
+    // that a kopia server can leave it out; the first rule keeps it required for
+    // direct storage. The second protects `status.uniqueId`: a server and a storage
+    // backend never pin the same thing. `backend` is required, so only its
+    // `kopiaServer` key needs a guard.
+    {"rule": "has(self.backend.kopiaServer) || has(self.encryption)", "message": "spec.encryption.passwordSecretRef is required unless spec.backend is kopiaServer"},
+    {"rule": "has(self.backend.kopiaServer) == has(oldSelf.backend.kopiaServer)", "message": "spec.backend cannot change between direct storage and kopiaServer; create a new repository instead"}
 ]))]
 #[serde(rename_all = "camelCase")]
 pub struct RepositorySpec {
-    /// Exactly one storage backend.
+    /// Where the repository is: exactly one storage backend, or an existing kopia
+    /// server.
     pub backend: Backend,
     /// Repository password (a Secret reference).
-    pub encryption: Encryption,
+    /// Required for direct storage; must be left out with `backend.kopiaServer`,
+    /// where only the server knows the password.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encryption: Option<Encryption>,
     /// What to do when the repository does not yet exist (absent means it must already exist).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub create: Option<CreateBehavior>,

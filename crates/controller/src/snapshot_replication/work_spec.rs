@@ -52,7 +52,7 @@ pub fn build_snapshot_replication_work_spec(
     Ok(MoverWorkSpec {
         version: 1,
         operation: Operation::SnapshotReplicate(SnapshotReplicateOp {
-            destination: backend_to_repository_connect(&dest.backend, dest.ca_bundle_pem.clone()),
+            destination: backend_to_repository_connect(&dest.backend, dest.ca_bundle_pem.clone())?,
             destination_repository: ReplicationRepositoryRef {
                 kind: repl.spec.destination_ref.kind.kind_str().to_string(),
                 name: repl.spec.destination_ref.name.clone(),
@@ -79,7 +79,7 @@ pub fn build_snapshot_replication_work_spec(
             hostname: namespace.to_string(),
             source_path: String::new(),
         },
-        repository: backend_to_repository_connect(&source.backend, source.ca_bundle_pem.clone()),
+        repository: backend_to_repository_connect(&source.backend, source.ca_bundle_pem.clone())?,
         target_ref: TargetRef {
             api_version: API_VERSION.to_string(),
             kind: "SnapshotReplication".to_string(),

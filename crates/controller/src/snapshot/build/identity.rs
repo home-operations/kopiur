@@ -116,7 +116,7 @@ pub(in crate::snapshot) fn repository_connect(
     Ok(backend_to_repository_connect(
         &repo.backend,
         repo.ca_bundle_pem.clone(),
-    ))
+    )?)
 }
 
 // The pure `Backend -> RepositoryConnect` translation (and its exhaustive

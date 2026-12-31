@@ -65,6 +65,10 @@ pub(crate) fn reconcile_failure_event(err: &Error, uid: u32) -> FailureEvent {
             FIX_SPEC_ACTION,
             format!("{err}. Fix the field named above and re-apply."),
         ),
+        // Their messages already end in the fix.
+        Error::Route(_) | Error::ServerRepositoryRefused(_) | Error::KopiaServerUnsupported(_) => {
+            (INVALID_SPEC_REASON, FIX_SPEC_ACTION, err.to_string())
+        }
         // Same user contract as Validation: the run cannot start until the
         // recipe shrinks (or, for the never-in-practice serialize arm, until
         // the version skew is fixed) — the message carries the what/why/fix.

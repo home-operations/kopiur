@@ -73,7 +73,7 @@ fn s3_workload_identity_maps_to_ambient_credentials() {
             service_account_name: "backup-mover".into(),
         }),
     }));
-    match backend_to_repository_connect(&wi, None) {
+    match backend_to_repository_connect(&wi, None).unwrap() {
         RepositoryConnect::S3 {
             ambient_credentials,
             ..
@@ -91,7 +91,7 @@ fn s3_workload_identity_maps_to_ambient_credentials() {
             workload_identity: None,
         })),
     ] {
-        match backend_to_repository_connect(&backend, None) {
+        match backend_to_repository_connect(&backend, None).unwrap() {
             RepositoryConnect::S3 {
                 ambient_credentials,
                 ..
@@ -165,7 +165,7 @@ fn every_backend_maps_to_a_repository_connect() {
     // whose discriminant matches the backend kind.
     for backend in cases {
         let rc = backend_to_repository_connect(&backend, None);
-        let spec = rc.to_connect_spec();
+        let spec = rc.unwrap().to_connect_spec();
         let want = match backend.kind_str() {
             "WebDav" => "webdav",
             other => &other.to_ascii_lowercase(),
@@ -217,4 +217,25 @@ fn filesystem_repo_volume_read_only_follows_access() {
         filesystem_repo_volume(&s3, RepositoryAccess::ReadOnly),
         None
     );
+}
+
+#[test]
+fn a_kopia_server_is_refused_with_a_typed_error_and_mounts_nothing() {
+    let server: Backend = serde_json::from_value(serde_json::json!({ "kopiaServer": {
+        "url": "https://kopia:51515",
+        "login": { "username": "u", "hostname": "h", "passwordSecretRef": { "name": "login" } },
+    } }))
+    .unwrap();
+    let refused = backend_to_repository_connect(&server, None).unwrap_err();
+    assert_eq!(refused, KopiaServerUnsupported);
+    let msg = refused.to_string();
+    assert_eq!(kopiur_api::message_shape_issue(&msg), None, "{msg}");
+    assert!(
+        msg.contains("spec.backend.kopiaServer") && msg.contains("Fix: "),
+        "{msg}"
+    );
+    assert_eq!(filesystem_repo_path(&server), None);
+    assert!(filesystem_repo_mount_source(&server).is_none());
+    assert!(filesystem_repo_volume(&server, RepositoryAccess::ReadWrite).is_none());
+    assert_eq!(backend_tls_ca_configmap(&server), None);
 }

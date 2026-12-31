@@ -100,11 +100,11 @@ allow:
     reason: >-
       Consumed by kopiur_api::identity::resolve_identity (identity.rs), same CEL
       resolver as hostnameExpr.
-  - path: "*.health.indexBlobWarnThreshold"
+  - path: "*.s3.tls.caBundleRef"
     reason: >-
-      Consumed by kopiur_api::repository::resolve_index_blob_warn_threshold,
-      called from controller/src/repository/ (bootstrap finalize + steady state,
-      inprocess), shared by both repository kinds.
+      Consumed by Backend::tls_ca_bundle_ref and DirectBackend::tls_ca_bundle_ref
+      (api/src/backend/parts.rs), called through mover/src/repo_meta.rs by the
+      controller's io/repo/ca.rs and the CA ConfigMap watches.
   - path: "*.cache.contentCacheSize"
     reason: >-
       Consumed by kopiur_api::common::resolve_cache_budgets
@@ -168,6 +168,30 @@ allow:
     reason: >-
       Consumed by kopiur_api::creds::backend_auth_secret_ref, same uniform
       backend-credential resolution as gdrive.
+
+  # ==========================================================================
+  # (a2) `backend.kopiaServer` settings that are parsed and validated, but not
+  #      used: every reconciler still parks a repository behind a kopia server
+  #      (controller/src/repository/park.rs), so none of them is silently
+  #      ignored. Each entry goes stale, and must be deleted, when the mover and
+  #      the reconcilers learn to connect to one.
+  # ==========================================================================
+  - path: "*.kopiaServer.snapshotIdentity"
+    reason: >-
+      Read by kopiur_api::validate::validate_policy_for_repository and
+      ServerAccess::parse (api/src/repository/route.rs). No snapshot is recorded
+      through a server yet.
+  - path: "*.kopiaServer.trust"
+    reason: >-
+      Parsed by TrustAnchor::parse (api/src/backend/kopia_server/parsed.rs). No
+      mover connects to a server yet.
+  - path: "*.kopiaServer.trust.fingerprint.sha256"
+    reason: >-
+      Parsed by CertFingerprint::parse, through TrustAnchor::parse. No mover
+      connects to a server yet.
+  - path: "*.kopiaServer.trust.systemRoots"
+    reason: >-
+      The default TrustAnchor, chosen by TrustAnchor::parse. It has no settings.
 
   # ==========================================================================
   # (b) Admission-only acknowledgment gates. Having no runtime reader IS the

@@ -16,7 +16,7 @@ use kopiur_api::repository::{
 };
 use kube::Api;
 
-use super::{cluster_maintenance_placement, cluster_secret_namespace};
+use super::{cluster_maintenance_placement, cluster_secret_namespace, credential_secret_namespace};
 
 /// Count of namespaces a `List`/`All` gate resolves to (selector requires a live
 /// namespace list and is reported as 0 here without that lookup).
@@ -87,11 +87,7 @@ impl RepoObject for ClusterRepository {
     }
     fn job_namespace(&self, ctx: &Context) -> Result<String> {
         cluster_secret_namespace(
-            self.spec
-                .encryption
-                .password_secret_ref
-                .namespace
-                .as_deref(),
+            credential_secret_namespace(self),
             ctx.operator_namespace.as_deref(),
         )
     }

@@ -94,6 +94,13 @@ pub enum Refusal {
         /// The snapshot's name.
         snapshot: String,
     },
+    /// The `ClusterRepository` names no credentials a session can use.
+    RepositoryUnusable {
+        /// Its name.
+        repository: String,
+        /// What is wrong with it, and the fix.
+        why: String,
+    },
     /// The namespace is not one the `ClusterRepository` admits.
     NamespaceNotAllowed {
         /// The Job's namespace.
@@ -139,6 +146,9 @@ impl Refusal {
                  spec.credentialProjection.enabled: true on its SnapshotPolicy, and browse a \
                  snapshot it takes after that"
             ),
+            Refusal::RepositoryUnusable { repository, why } => {
+                format!("ClusterRepository {repository} cannot be browsed: {why}")
+            }
             Refusal::NamespaceNotAllowed {
                 namespace,
                 repository,
@@ -224,11 +234,17 @@ pub fn session_gates(
             repository,
         });
     }
-    Ok(mover_creds_secret_refs(
-        &repo.spec.backend,
-        &repo.spec.encryption,
-        None,
-    ))
+    match io::direct_encryption(repo.into()) {
+        Ok(encryption) => Ok(mover_creds_secret_refs(
+            &repo.spec.backend,
+            encryption,
+            None,
+        )),
+        Err(e) => Err(Refusal::RepositoryUnusable {
+            repository,
+            why: e.to_string(),
+        }),
+    }
 }
 
 /// **Pure.** Whether a session Job is past needing credentials: finished, or

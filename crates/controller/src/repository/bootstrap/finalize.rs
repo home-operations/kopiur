@@ -10,7 +10,6 @@ use kube::runtime::controller::Action;
 use kopiur_api::RepositoryPhase;
 use kopiur_api::backend::Backend;
 use kopiur_api::common::CatalogBounds;
-use kopiur_api::repository::resolve_index_blob_warn_threshold;
 use kopiur_mover::bootstrap::BootstrapResult;
 
 use super::BootstrapScope;
@@ -335,7 +334,7 @@ pub(crate) fn success_patch<R: RepoObject>(
     // the observed count on storageStats. `index_blob_count` is best-effort in the
     // mover — `None` means the count couldn't be read this run, so leave the prior
     // condition/count untouched. The Warning event fires only on the transition.
-    let threshold = resolve_index_blob_warn_threshold(repo.spec_health());
+    let threshold = repo.any().index_blob_warn_threshold();
     let mut index_blob_event = None;
     let mut status_patch = serde_json::json!({
         "phase": "Ready",

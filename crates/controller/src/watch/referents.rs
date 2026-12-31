@@ -53,13 +53,7 @@ pub fn secret_to_repositories(
         return Vec::new();
     };
     select(store, |r: &Repository| {
-        repo_references_secret(
-            &r.spec.backend,
-            &r.spec.encryption,
-            r.namespace().as_deref(),
-            &sec_ns,
-            &sec_name,
-        )
+        repo_references_secret(r, &sec_ns, &sec_name)
     })
 }
 
@@ -73,13 +67,7 @@ pub fn secret_to_cluster_repositories(
     };
     select(store, |r: &ClusterRepository| {
         // Cluster-scoped: refs pin their own namespace (repo_ns = None).
-        repo_references_secret(
-            &r.spec.backend,
-            &r.spec.encryption,
-            None,
-            &sec_ns,
-            &sec_name,
-        )
+        repo_references_secret(r, &sec_ns, &sec_name)
     })
 }
 

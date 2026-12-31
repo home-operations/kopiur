@@ -156,6 +156,8 @@ pub(super) async fn resolve_policy_targets(
         // ClusterRepository did not exist yet, so it is enforced here, before
         // any work against the repository.
         io::ensure_consumer_tenancy(pass.ctx, rref, &pass.namespace).await?;
+        io::ensure_policy_fits_repository(pass.ctx, &pass.config.spec, rref, &pass.namespace)
+            .await?;
         let repo = io::resolve_repository_ref_cached(pass.ctx, rref, &pass.namespace).await?;
         let resolved = resolve_config_identity(
             pass.config,

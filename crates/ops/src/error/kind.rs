@@ -55,6 +55,7 @@ impl OpsError {
             | OpsError::NotADirectory { .. }
             | OpsError::NotAFile { .. }
             | OpsError::SnapshotNotBrowsable { .. }
+            | OpsError::RepositoryUnopenable(_)
             | OpsError::RepositoryUnderivable { .. } => OpsErrorKind::Invalid,
             OpsError::WaitTimeout { .. } | OpsError::SessionNotReady { .. } => {
                 OpsErrorKind::Timeout

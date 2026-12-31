@@ -4,7 +4,7 @@
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::Secret;
 use kopiur_api::common::RepositoryKind;
-use kopiur_api::creds::mover_creds_secret_refs;
+use kopiur_api::creds::{CredsSecretRef, mover_creds_secret_refs};
 use kube::api::{Api, ListParams};
 
 use super::{
@@ -260,8 +260,24 @@ pub fn credential_targets(
 ) -> Vec<CredentialTarget> {
     let repository = connect_evidence(repo);
     let loaded_from = connect_namespace(repo, operator_namespace);
-    mover_creds_secret_refs(&repo.backend, &repo.encryption, None)
-        .into_iter()
+    // Without a password reference the spec itself is broken, which the
+    // repository's own `Ready` condition reports.
+    let refs = match repo.backend.kopia_server() {
+        Some(server) => {
+            let password = &server.login.password_secret_ref;
+            vec![CredsSecretRef {
+                name: password.name.clone(),
+                namespace: password.namespace.clone(),
+            }]
+        }
+        None => repo
+            .encryption
+            .as_ref()
+            .map_or_else(Vec::new, |encryption| {
+                mover_creds_secret_refs(&repo.backend, encryption, None)
+            }),
+    };
+    refs.into_iter()
         .enumerate()
         .map(|(idx, cred)| {
             let role = if idx == 0 {
@@ -300,7 +316,9 @@ pub(super) async fn operator_namespace(
     }
     let needed = repos.iter().any(|repo| {
         repo.kind == RepositoryKind::ClusterRepository
-            && repo.encryption.password_secret_ref.namespace.is_none()
+            && repo
+                .password_secret_ref()
+                .is_some_and(|p| p.namespace.is_none())
     });
     if !needed {
         return None;

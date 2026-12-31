@@ -11,12 +11,14 @@ pub use creds::*;
 
 use kopiur_api::backend::Backend;
 use kopiur_api::common::{Encryption, MoverDefaults, RepositoryKind};
+use kopiur_api::repository::{AnyRepository, RepositoryRoute};
 use kopiur_api::{ClusterRepository, Repository, Snapshot};
+use kopiur_mover::repo_meta::KopiaServerUnsupported;
 use kube::Api;
 use kube::ResourceExt;
 
 use crate::ctx::OpsCtx;
-use crate::error::{OpsError, classify_kube};
+use crate::error::{OpsError, UnopenableRepository, classify_kube};
 
 /// Everything the browse data-plane needs about one repository: identity (for
 /// the session Job's name/labels/owner), backend + encryption (for the work
@@ -210,7 +212,7 @@ pub async fn resolve_with(
                 namespace: Some(repo_ns),
                 execution: kopiur_api::ExecutionMode::InNamespace,
                 backend: r.spec.backend.clone(),
-                encryption: r.spec.encryption.clone(),
+                encryption: direct_encryption(AnyRepository::from(&r))?,
                 mover_defaults: r.spec.mover_defaults.clone(),
             };
             // A namespaced Repository never projects: its Secrets sit beside it.
@@ -245,7 +247,7 @@ pub async fn resolve_with(
                     .map(|e| e.mode)
                     .unwrap_or_default(),
                 backend: r.spec.backend.clone(),
-                encryption: r.spec.encryption.clone(),
+                encryption: direct_encryption(AnyRepository::from(&r))?,
                 mover_defaults: r.spec.mover_defaults.clone(),
             };
             (handle, allowed)
@@ -270,6 +272,23 @@ pub async fn resolve_with(
             opted_in: snapshot_opted_in(&snap),
         },
     })
+}
+
+/// The repository password reference a session opens the storage with. A
+/// repository behind a kopia server has none, and sessions cannot log in to one
+/// yet.
+fn direct_encryption(repo: AnyRepository<'_>) -> Result<Encryption, OpsError> {
+    match repo.route() {
+        Ok(RepositoryRoute::Direct(direct)) => Ok(direct.encryption().clone()),
+        Ok(RepositoryRoute::Server(_)) => {
+            Err(UnopenableRepository::from(KopiaServerUnsupported).into())
+        }
+        Err(source) => Err(UnopenableRepository::Spec {
+            repository: repo.name_any(),
+            source,
+        }
+        .into()),
+    }
 }
 
 /// The namespace a browse session of `repo` runs in.
@@ -335,7 +354,7 @@ pub async fn resolve_repo(
                 namespace: Some(ns),
                 execution: kopiur_api::ExecutionMode::InNamespace,
                 backend: r.spec.backend.clone(),
-                encryption: r.spec.encryption.clone(),
+                encryption: direct_encryption(AnyRepository::from(&r))?,
                 mover_defaults: r.spec.mover_defaults.clone(),
             })
         }
@@ -363,7 +382,7 @@ pub async fn resolve_repo(
                     .map(|e| e.mode)
                     .unwrap_or_default(),
                 backend: r.spec.backend.clone(),
-                encryption: r.spec.encryption.clone(),
+                encryption: direct_encryption(AnyRepository::from(&r))?,
                 mover_defaults: r.spec.mover_defaults.clone(),
             })
         }
