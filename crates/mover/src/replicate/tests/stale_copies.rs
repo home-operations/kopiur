@@ -176,7 +176,11 @@ fn a_repinned_copy_is_found_under_its_new_id() {
 }
 
 /// Every write `prune_copy_crs` makes, as `METHOD name stamp`.
-async fn prune_writes(pruning: PruningSpec, fail_deletes: bool) -> (PruneOutcome, Vec<String>) {
+async fn prune_writes(
+    pruning: PruningSpec,
+    lost: LostCopies,
+    fail_deletes: bool,
+) -> (PruneOutcome, Vec<String>) {
     // Kopiur's own delete of this one is half done: neither stale nor a copy.
     let mut leaving = copy_cr("leaving", "gone-too", "gone-too", 2);
     leaving.metadata.deletion_timestamp =
@@ -222,6 +226,7 @@ async fn prune_writes(pruning: PruningSpec, fail_deletes: bool) -> (PruneOutcome
         &pruning,
         &BTreeSet::new(),
         &[held("live-1", 1), held("live-3", 3)],
+        lost,
     )
     .await
     .expect("prune");
@@ -237,7 +242,7 @@ async fn stale_and_pruned_copies_carry_different_stamps() {
         keep_latest: Some(1),
         ..Default::default()
     });
-    let (outcome, writes) = prune_writes(retention, false).await;
+    let (outcome, writes) = prune_writes(retention, LostCopies::Remove, false).await;
     assert_eq!(
         outcome,
         PruneOutcome {
@@ -262,66 +267,107 @@ async fn stale_and_pruned_copies_carry_different_stamps() {
 /// `pruning: none` keeps every copy, but a CR without a snapshot is not one.
 #[tokio::test]
 async fn stale_copies_are_removed_without_a_pruning_mode() {
-    let (outcome, writes) = prune_writes(PruningSpec::None(NoPruningSpec {}), false).await;
+    let (outcome, writes) = prune_writes(
+        PruningSpec::None(NoPruningSpec {}),
+        LostCopies::Remove,
+        false,
+    )
+    .await;
     assert_eq!((outcome.pruned, outcome.stale_removed), (0, 1));
     assert_eq!(writes.len(), 2, "{writes:?}");
 }
 
 #[tokio::test]
 async fn failed_stale_removals_are_counted() {
-    let (outcome, _) = prune_writes(PruningSpec::None(NoPruningSpec {}), true).await;
+    let (outcome, _) = prune_writes(
+        PruningSpec::None(NoPruningSpec {}),
+        LostCopies::Remove,
+        true,
+    )
+    .await;
     assert_eq!((outcome.stale_removed, outcome.failed), (0, 1));
+}
+
+/// Connected to a repository nobody recorded, a missing snapshot proves nothing.
+/// The row is neither removed nor given a retention slot.
+#[tokio::test]
+async fn nothing_is_removed_as_lost_from_an_unconfirmed_destination() {
+    let retention = PruningSpec::Retention(ReplicationRetentionSpec {
+        keep_latest: Some(1),
+        ..Default::default()
+    });
+    let (outcome, writes) = prune_writes(retention, LostCopies::Keep, false).await;
+    assert_eq!((outcome.pruned, outcome.stale_removed), (1, 0));
+    assert!(writes.iter().all(|w| w.contains(" old ")), "{writes:?}");
+}
+
+/// Reconcile one copy, manifest `k1` of day 1, against `existing`. Returns the
+/// bodies of the writes to `Snapshot`s.
+async fn reconcile_one(existing: Vec<Snapshot>) -> Vec<serde_json::Value> {
+    let list = serde_json::json!({
+        "apiVersion": "v1", "kind": "List", "metadata": {}, "items": existing,
+    });
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let log = writes.clone();
+    let client = kopiur_testkit::routed_client("ns", move |req| match req.method.as_str() {
+        "GET" => (StatusCode::OK, list.clone()),
+        _ => {
+            log.lock().unwrap().push(req.body.clone());
+            let any = copy_cr("any", "x", "x", 1);
+            (StatusCode::OK, serde_json::to_value(any).unwrap())
+        }
+    });
+    let outcome = reconcile_copy_crs(
+        &kube::Api::<Snapshot>::namespaced(client, "ns"),
+        "repl",
+        "ns",
+        &ReplicationRepositoryRef {
+            kind: "Repository".into(),
+            name: "dst".into(),
+            namespace: None,
+            uid: "dest-uid".into(),
+            unique_id: None,
+        },
+        &ReplicationSourceRef {
+            kind: "Repository".into(),
+            name: "src".into(),
+            namespace: None,
+        },
+        &[CopyCorrespondence {
+            dest_entry: held("k1", 1),
+            source_manifest_id: "s1".into(),
+        }],
+    )
+    .await
+    .expect("reconcile");
+    assert_eq!((outcome.ensured, outcome.failed), (1, 0));
+    std::mem::take(&mut *writes.lock().unwrap())
 }
 
 /// The CR was applied but its status write never landed. It has the label, so it
 /// used to count as done forever, owning nothing and invisible to retention.
 #[tokio::test]
 async fn a_copy_without_a_status_is_written_again() {
-    let name = copy_cr_name("repl", "k1");
-    for (has_status, want) in [(true, 0), (false, 2)] {
-        let mut cr = copy_cr(&name, "k1", "k1", 1);
-        if !has_status {
-            cr.status = None;
-        }
-        let list = serde_json::json!({
-            "apiVersion": "v1", "kind": "List", "metadata": {}, "items": [cr.clone()],
-        });
-        let writes = Arc::new(Mutex::new(0));
-        let count = writes.clone();
-        let client = kopiur_testkit::routed_client("ns", move |req| match req.method.as_str() {
-            "GET" => (StatusCode::OK, list.clone()),
-            _ => {
-                *count.lock().unwrap() += 1;
-                (StatusCode::OK, serde_json::to_value(&cr).unwrap())
-            }
-        });
-        let outcome = reconcile_copy_crs(
-            &kube::Api::<Snapshot>::namespaced(client, "ns"),
-            "repl",
-            "ns",
-            &ReplicationRepositoryRef {
-                kind: "Repository".into(),
-                name: "dst".into(),
-                namespace: None,
-                uid: "dest-uid".into(),
-            },
-            &ReplicationSourceRef {
-                kind: "Repository".into(),
-                name: "src".into(),
-                namespace: None,
-            },
-            &[CopyCorrespondence {
-                dest_entry: held("k1", 1),
-                source_manifest_id: "s1".into(),
-            }],
-        )
-        .await
-        .expect("reconcile");
-        assert_eq!((outcome.ensured, outcome.failed), (1, 0));
-        assert_eq!(
-            *writes.lock().unwrap(),
-            want,
-            "status present: {has_status}"
-        );
-    }
+    let done = copy_cr(&copy_cr_name("repl", "k1"), "k1", "k1", 1);
+    let mut half = done.clone();
+    half.status = None;
+    assert!(reconcile_one(vec![done]).await.is_empty());
+    let writes = reconcile_one(vec![half]).await;
+    assert_eq!(writes.len(), 2, "the CR and its status: {writes:?}");
+    assert_eq!(writes[1]["status"]["snapshot"]["kopiaSnapshotID"], "k1");
+}
+
+/// A pinned copy was lost and made again. The pin protects the snapshot, so the
+/// new CR has to have it, or retention may delete the new copy at once.
+#[tokio::test]
+async fn a_copy_made_again_inherits_the_pin() {
+    let pin_of = |day, pin| async move {
+        let mut old = copy_cr("old", "gone", "gone", day);
+        old.spec.pin = pin;
+        let writes = reconcile_one(vec![old]).await;
+        writes[0]["spec"]["pin"].as_bool().unwrap_or(false)
+    };
+    assert!(pin_of(1, true).await);
+    assert!(!pin_of(1, false).await);
+    assert!(!pin_of(2, true).await, "another snapshot's pin");
 }

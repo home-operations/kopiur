@@ -1083,6 +1083,7 @@ Externally tagged — set **exactly one** of: `generate` · `insecure` · `secre
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
+| `damagedCopies` | integer | — | Copied snapshots that lack files because kopia could not read them from the source. Migrate mode only, and unset when there are none. The seeding Job's log names them. |
 | `mode` | enum: blob \| migrate | — | Which copy mechanism a seed ran. Mirrors the `SeedSource` variant, named after the operation rather than the input so status, metrics (`kopiur_repository_seed_total{mode}`) and docs share one vocabulary. |
 | `seededAt` | string | — | RFC 3339 timestamp the seed completed. Set once: a repository is seeded exactly once, at its first bootstrap. |
 | `snapshotCount` | integer | — | Snapshots observed at the SOURCE when the seed ran. Zero is only ever recorded when `allowEmptySource` permitted it. |
@@ -2207,6 +2208,7 @@ Externally tagged — set **exactly one** of: `generate` · `insecure` · `secre
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
+| `damagedCopies` | integer | — | Copied snapshots that lack files because kopia could not read them from the source. Migrate mode only, and unset when there are none. The seeding Job's log names them. |
 | `mode` | enum: blob \| migrate | — | Which copy mechanism a seed ran. Mirrors the `SeedSource` variant, named after the operation rather than the input so status, metrics (`kopiur_repository_seed_total{mode}`) and docs share one vocabulary. |
 | `seededAt` | string | — | RFC 3339 timestamp the seed completed. Set once: a repository is seeded exactly once, at its first bootstrap. |
 | `snapshotCount` | integer | — | Snapshots observed at the SOURCE when the seed ran. Zero is only ever recorded when `allowEmptySource` permitted it. |

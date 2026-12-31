@@ -148,6 +148,11 @@ pub struct ReplicationRepositoryRef {
     /// The repository CR's `metadata.uid` — the value the copy CRs'
     /// `REPOSITORY_UID_LABEL` carries (deletion batching / breaker keying).
     pub uid: String,
+    /// The kopia repository id the operator recorded for it (`status.uniqueId`).
+    /// The mover treats a copy as lost only when it is connected to exactly this
+    /// repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unique_id: Option<String>,
 }
 
 /// The SOURCE repository CR reference on the wire — like

@@ -103,6 +103,7 @@ fn re_folding_a_finished_seed_is_a_byte_stable_no_op() {
             source: Some("Repository/e2e-seed-mig-src".into()),
             snapshot_count: Some(1),
             snapshots_copied: Some(1),
+            damaged_copies: None,
         }),
         ..Default::default()
     };
@@ -171,4 +172,24 @@ fn merging_the_seed_fold_never_drops_a_key_already_in_the_patch() {
     let mut patch = serde_json::json!({ "phase": "Ready" });
     merge_seed_status(&mut patch, &serde_json::json!({}));
     assert!(patch.get("seed").is_none());
+}
+
+/// kopia saves a copy it could not read completely and exits 0. After a recovery
+/// that has to be on the repository, not only in the log of a Job that is gone.
+#[test]
+fn a_seed_with_damaged_copies_says_so() {
+    let outcome = |damaged| {
+        SeedOutcome::performed(SeedModeSpec::Migrate, "Repository/a".into(), 5, Some(5))
+            .with_damaged_copies(damaged)
+    };
+    let fold = seed_success_fold(&outcome(2), None, "2026-01-01T00:00:00Z");
+    assert_eq!(fold.status["seed"]["damagedCopies"], 2);
+    assert!(
+        fold.message.contains("2 of them lack files"),
+        "{}",
+        fold.message
+    );
+    let healthy = seed_success_fold(&outcome(0), None, "2026-01-01T00:00:00Z");
+    assert!(healthy.status["seed"].get("damagedCopies").is_none());
+    assert!(!healthy.message.contains("lack files"));
 }

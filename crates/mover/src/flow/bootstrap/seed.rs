@@ -174,19 +174,22 @@ async fn run_seed_migrate(
     .await?;
 
     let migrate = seed.migrate.unwrap_or_default();
-    let snapshots_copied =
+    let copied =
         seed_migrate_and_verify(&source.client, &local_client, paths, migrate, &source_list)
             .await?;
     info!(
         snapshot_count = source_list.len(),
-        snapshots_copied, "seeded this repository from the source repository"
+        snapshots_copied = copied.present,
+        damaged = copied.damaged,
+        "seeded this repository from the source repository"
     );
     Ok(SeedOutcome::performed(
         workspec::SeedModeSpec::Migrate,
         seed.source_description.clone(),
         source_list.len() as i64,
-        Some(snapshots_copied),
-    ))
+        Some(copied.present),
+    )
+    .with_damaged_copies(copied.damaged))
 }
 
 /// Run the seed the work spec armed, dispatching on its source. Exhaustive over

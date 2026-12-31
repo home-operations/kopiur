@@ -22,6 +22,8 @@ pub(crate) struct SreplRunData {
     pub(crate) missing: Vec<srepl::SnapKey>,
     pub(crate) expected_len: usize,
     pub(crate) report: kopiur_kopia::MigrateReport,
+    /// What to do with copy CRs whose snapshot is not in `dest_after`.
+    pub(crate) lost: srepl::LostCopies,
     pub(crate) stats: SnapshotReplicationRunStats,
 }
 
@@ -53,6 +55,36 @@ fn warn_incomplete_skipped(skipped: &[&kopiur_kopia::SnapshotListEntry]) {
          abandoned, remove each with `kopia snapshot delete <id> --delete` on the source \
          repository"
     );
+}
+
+/// Whether copy CRs may be removed because their snapshot is gone: only if this
+/// is the very repository the operator recorded. Connected to another one, say
+/// through a wrong prefix or mount, every copy looks lost, and removing the CRs
+/// would leave the real copies without owner once the destination is back.
+async fn lost_copies_action(op: &SnapshotReplicateOp, dest: &KopiaClient) -> srepl::LostCopies {
+    let recorded = op.destination_repository.unique_id.as_deref();
+    match (recorded, dest.repository_status().await) {
+        (Some(recorded), Ok(status)) if status.unique_id_hex == recorded => {
+            srepl::LostCopies::Remove
+        }
+        (recorded, Ok(status)) => {
+            warn!(
+                recorded = recorded.unwrap_or("none"),
+                connected = %status.unique_id_hex,
+                "the destination is not the repository recorded in its status.uniqueId; keeping \
+                 copy Snapshots even if their kopia snapshot is missing"
+            );
+            srepl::LostCopies::Keep
+        }
+        (_, Err(error)) => {
+            warn!(
+                %error,
+                "could not confirm which repository the destination is; keeping copy Snapshots \
+                 even if their kopia snapshot is missing"
+            );
+            srepl::LostCopies::Keep
+        }
+    }
 }
 
 /// Steps 5–7 of the replicate flow: enumerate the source (`snapshot list
@@ -183,6 +215,7 @@ pub(crate) async fn srepl_migrate_and_verify(
         missing,
         expected_len,
         report,
+        lost: lost_copies_action(op, dest_client).await,
         stats,
     }))
 }
@@ -248,6 +281,7 @@ pub(crate) async fn srepl_sync_and_prune(
         &op.pruning,
         &srepl::all_keys(&run.source_list),
         &run.dest_after,
+        run.lost,
     )
     .await;
     match &prune {

@@ -28,9 +28,10 @@ impl KopiaClient {
     /// leaves out keep their stored value. No targets is a no-op.
     pub async fn policy_set_many(
         &self,
-        targets: &[String],
+        targets: impl IntoIterator<Item = &String>,
         policy: &PolicyArgs,
     ) -> Result<(), KopiaError> {
+        let targets: Vec<String> = targets.into_iter().cloned().collect();
         for chunk in targets.chunks(POLICY_SET_CHUNK) {
             self.run_ok(&policy_set_many_args(chunk, policy)).await?;
         }
@@ -62,9 +63,24 @@ impl KopiaClient {
         let args = ["policy", "import"].map(String::from);
         let out = self
             .run_with_stdin(&args, None, async |stdin| {
-                // A write error means kopia exited before reading it all, so its
-                // own exit code and stderr are the diagnosis, not the broken pipe.
-                let _ = stdin.write_all(&body).await;
+                // The runner bounds kopia only after this returns, and a body
+                // larger than the pipe buffer waits for kopia to read it, which
+                // it does not do until the repository is open.
+                let budget = self
+                    .default_timeout
+                    .unwrap_or(super::DEFAULT_STDIN_FINALIZE_TIMEOUT);
+                match tokio::time::timeout(budget, stdin.write_all(&body)).await {
+                    // A write error means kopia exited before reading it all, so
+                    // its own exit code and stderr are the diagnosis, not the
+                    // broken pipe.
+                    Ok(Ok(()) | Err(_)) => {}
+                    Err(_) => {
+                        return Err(KopiaError::Timeout {
+                            args: args.join(" "),
+                            seconds: budget.as_secs(),
+                        });
+                    }
+                }
                 Ok(StdinOutcome::Commit {
                     bytes: body.len() as u64,
                 })

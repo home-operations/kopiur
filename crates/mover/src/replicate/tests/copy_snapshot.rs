@@ -42,6 +42,7 @@ fn dest_repo() -> ReplicationRepositoryRef {
         name: "offsite".into(),
         namespace: None,
         uid: "dest-uid-1".into(),
+        unique_id: None,
     }
 }
 

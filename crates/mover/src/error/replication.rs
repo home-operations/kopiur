@@ -53,6 +53,24 @@ pub enum ReplicationError {
         env_key: &'static str,
     },
 
+    /// kopia's own retention is still in effect for some identities after the pin
+    /// was written, so a migrate could delete copies while it runs (#935).
+    #[error(
+        "nothing was copied, because kopia's own retention could not be turned off for {count} \
+         identit(ies) in the destination and could delete copies: {sample}. Fix: turn it off in \
+         the destination's global policy with `kopia policy set --global \
+         --keep-latest={max} --keep-hourly={max} --keep-daily={max} --keep-weekly={max} \
+         --keep-monthly={max} --keep-annual={max}`, and remove `keep-*` values from more specific \
+         policies of these identities",
+        max = crate::workspec::KOPIA_KEEP_MAX
+    )]
+    RetentionNotPinned {
+        /// How many identities are still exposed.
+        count: usize,
+        /// Up to [`MISSING_SAMPLE_CAP`] of them.
+        sample: String,
+    },
+
     /// `kopia snapshot migrate` exited 0 but the post-verify listing found
     /// expected `(identity, startTime)` pairs missing on the destination.
     /// kopia's per-source migration goroutines only LOG their errors, so exit

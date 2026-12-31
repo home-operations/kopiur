@@ -36,6 +36,7 @@ fn heal_never_resolves_to_a_snapshot_another_cr_owns() {
     let plan = plan_batch_delete(&[lost], &listing);
     assert!(plan.ids.is_empty(), "{plan:?}");
     assert_eq!(plan.already_absent, [0]);
+    assert_eq!(plan.owned_elsewhere[0].live, "recopied");
 }
 
 /// Two CRs whose ids are BOTH outdated name each other. Neither id exists, so
@@ -49,6 +50,7 @@ fn an_outdated_owner_does_not_block_the_heal() {
     b.owned_elsewhere = vec!["old-a".into()];
     let plan = plan_batch_delete(&[a, b], &listing);
     assert_eq!(plan.ids, ["live"], "{plan:?}");
+    assert!(plan.owned_elsewhere.is_empty(), "nothing to report as kept");
 }
 
 #[test]

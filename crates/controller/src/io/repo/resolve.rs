@@ -112,6 +112,10 @@ pub struct ResolvedRepository {
     /// projection ([`kopiur_mover::repo_meta::backend_to_repository_connect`])
     /// requires the value as a parameter, and this field is the single source.
     pub ca_bundle_pem: Option<String>,
+    /// The kopia repository id the operator recorded (`status.uniqueId`), so a
+    /// mover can tell whether it is really connected to that repository. `None`
+    /// before the first bootstrap.
+    pub unique_id: Option<String>,
 }
 
 impl ResolvedRepository {
@@ -264,6 +268,7 @@ pub(crate) fn resolved_from_namespaced(
 ) -> Result<ResolvedRepository> {
     let owner_ref = crate::io::owner_ref_for(&repo, "Repository")?;
     let mass_deletion_ack = mass_deletion_ack(&repo);
+    let unique_id = repo.status.as_ref().and_then(|s| s.unique_id.clone());
     Ok(ResolvedRepository {
         kind: RepositoryKind::Repository,
         repo_namespace: Some(namespace),
@@ -285,6 +290,7 @@ pub(crate) fn resolved_from_namespaced(
         mass_deletion_ack,
         catalog: repo.spec.catalog,
         ca_bundle_pem,
+        unique_id,
     })
 }
 
@@ -297,6 +303,7 @@ pub(crate) fn resolved_from_cluster(
 ) -> Result<ResolvedRepository> {
     let owner_ref = crate::io::owner_ref_for(&repo, "ClusterRepository")?;
     let mass_deletion_ack = mass_deletion_ack(&repo);
+    let unique_id = repo.status.as_ref().and_then(|s| s.unique_id.clone());
     Ok(ResolvedRepository {
         kind: RepositoryKind::ClusterRepository,
         repo_namespace: None,
@@ -319,6 +326,7 @@ pub(crate) fn resolved_from_cluster(
         mass_deletion_ack,
         catalog: repo.spec.catalog,
         ca_bundle_pem,
+        unique_id,
     })
 }
 

@@ -161,13 +161,13 @@ fn log_batch_plan(op: &SnapshotDeleteBatchOp, plan: &BatchDeletePlan) {
                  to avoid deleting an unrelated snapshot",
             );
         }
-        if !item.owned_elsewhere.is_empty() {
-            info!(
-                snapshot_id = %item.snapshot_id,
-                owned_elsewhere = ?item.owned_elsewhere,
-                "snapshot is already gone; a current copy of it belongs to another Snapshot and \
-                 is kept",
-            );
-        }
+    }
+    for h in &plan.owned_elsewhere {
+        info!(
+            recorded = %h.recorded,
+            live = %h.live,
+            "recorded snapshot is gone; the current copy of it belongs to another Snapshot and is \
+             kept",
+        );
     }
 }

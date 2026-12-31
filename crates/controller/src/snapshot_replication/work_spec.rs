@@ -58,6 +58,7 @@ pub fn build_snapshot_replication_work_spec(
                 name: repl.spec.destination_ref.name.clone(),
                 namespace: dest.repo_namespace.clone(),
                 uid: dest.owner_ref.uid.clone(),
+                unique_id: dest.unique_id.clone(),
             },
             source_repository: ReplicationSourceRef {
                 kind: repl.spec.source_ref.kind.kind_str().to_string(),

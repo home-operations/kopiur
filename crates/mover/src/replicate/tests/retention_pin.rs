@@ -45,13 +45,17 @@ fn selected(ids: &[(&str, &str, &str)]) -> BTreeSet<IdentityTriple> {
     ids.iter().map(|(u, h, p)| t(u, h, p)).collect()
 }
 
+fn pin_targets(defined: &[PolicyEntry], ids: &BTreeSet<IdentityTriple>) -> Vec<String> {
+    plan_pins(defined, ids).targets.into_iter().collect()
+}
+
 /// The reported setup: only the default global policy, so nothing protects the
 /// copies. Every selected path gets its own pin, and nothing else does.
 #[test]
 fn each_unpinned_identity_is_pinned_at_its_own_path() {
     let ids = selected(&[("app", "ns", "/pvc/a"), ("app", "ns", "/pvc/b")]);
     assert_eq!(
-        retention_pin_targets(&[global()], &ids),
+        pin_targets(&[global()], &ids),
         ["app@ns:/pvc/a", "app@ns:/pvc/b"]
     );
 }
@@ -62,7 +66,7 @@ fn each_unpinned_identity_is_pinned_at_its_own_path() {
 fn another_source_of_the_same_user_keeps_its_retention() {
     let ids = selected(&[("root", "nas", "/docs")]);
     let defined = [global(), policy("root", "nas", "", keep_latest(7))];
-    assert_eq!(retention_pin_targets(&defined, &ids), ["root@nas:/docs"]);
+    assert_eq!(pin_targets(&defined, &ids), ["root@nas:/docs"]);
 }
 
 #[test]
@@ -73,14 +77,14 @@ fn an_identity_pinned_at_its_path_or_by_a_backup_is_left_alone() {
         policy("app", "ns", "", keep_latest(3)),
         policy("app", "ns", "/pvc/a", pinned()),
     ];
-    assert!(retention_pin_targets(&at_path, &ids).is_empty());
+    assert!(pin_targets(&at_path, &ids).is_empty());
     let by_backup = [
         global(),
         policy("app", "ns", "", pinned()),
         // The policy a backup writes at its path carries no keep value.
         policy("app", "ns", "/pvc/a", PolicyRetention::default()),
     ];
-    assert!(retention_pin_targets(&by_backup, &ids).is_empty());
+    assert!(pin_targets(&by_backup, &ids).is_empty());
 }
 
 #[test]
@@ -91,7 +95,7 @@ fn a_partial_pin_is_not_a_pin() {
     for retention in [partial, keep_latest(5), PolicyRetention::default()] {
         for scope in ["", "/pvc/a"] {
             let defined = [policy("app", "ns", scope, retention)];
-            assert_eq!(retention_pin_targets(&defined, &ids), ["app@ns:/pvc/a"]);
+            assert_eq!(pin_targets(&defined, &ids), ["app@ns:/pvc/a"]);
         }
     }
 }
@@ -105,7 +109,32 @@ fn every_duplicate_manifest_must_be_pinned() {
             policy("app", "ns", scope, pinned()),
             policy("app", "ns", scope, keep_latest(3)),
         ];
-        assert_eq!(retention_pin_targets(&defined, &ids), ["app@ns:/pvc/a"]);
+        assert_eq!(pin_targets(&defined, &ids), ["app@ns:/pvc/a"]);
+    }
+}
+
+/// The six values can come from different scopes, each from the most specific one
+/// that sets it, down to a global policy someone pinned by hand.
+#[test]
+fn retention_is_judged_as_kopia_merges_it() {
+    let ids = selected(&[("app", "ns", "/pvc/a")]);
+    let max = Some(KOPIA_KEEP_MAX);
+    let latest = PolicyRetention {
+        keep_latest: max,
+        ..Default::default()
+    };
+    let rest = PolicyRetention {
+        keep_latest: Some(3),
+        ..pinned()
+    };
+    let split = [
+        policy("app", "ns", "/pvc", latest),
+        policy("app", "ns", "", rest),
+        global(),
+    ];
+    assert!(plan_pins(&split, &ids).is_empty());
+    for (user, host) in [("", ""), ("", "ns")] {
+        assert!(plan_pins(&[policy(user, host, "", pinned())], &ids).is_empty());
     }
 }
 
@@ -113,9 +142,8 @@ fn every_duplicate_manifest_must_be_pinned() {
 #[test]
 fn a_more_specific_policy_reopens_a_backup_pin() {
     let ids = selected(&[("app", "ns", "/pvc/a")]);
-    let needs_pin = |p: PolicyEntry| {
-        !retention_pin_targets(&[policy("app", "ns", "", pinned()), p], &ids).is_empty()
-    };
+    let needs_pin =
+        |p: PolicyEntry| !plan_pins(&[policy("app", "ns", "", pinned()), p], &ids).is_empty();
     for covering in ["/", "/pvc", "/pvc/a"] {
         assert!(needs_pin(policy("app", "ns", covering, keep_latest(1))));
         let mut orphan = policy("app", "ns", covering, PolicyRetention::default());
@@ -132,26 +160,52 @@ fn a_more_specific_policy_reopens_a_backup_pin() {
         assert!(!needs_pin(policy(user, host, path, keep_latest(1))));
     }
     let windows = selected(&[("app", "pc", r"C:\data\x")]);
-    let defined = [
-        policy("app", "pc", "", pinned()),
-        policy("app", "pc", r"C:\data", keep_latest(1)),
-    ];
-    assert_eq!(
-        retention_pin_targets(&defined, &windows),
-        [r"app@pc:C:\data\x"]
-    );
+    for covering in [r"C:\", r"C:\data"] {
+        let defined = [
+            policy("app", "pc", "", pinned()),
+            policy("app", "pc", covering, keep_latest(1)),
+        ];
+        assert_eq!(pin_targets(&defined, &windows), [r"app@pc:C:\data\x"]);
+    }
 }
 
-/// kopia refuses a policy on such a path, which would fail every run.
+/// kopia reads a target from one string, and stores a misread one without an
+/// error. These need a wider target, or none exists.
 #[test]
-fn a_path_with_a_trailing_slash_is_pinned_at_the_identity() {
-    let ids = selected(&[("app", "ns", "/data/"), ("app", "root", "/")]);
-    assert_eq!(retention_pin_targets(&[], &ids), ["app@ns", "app@root:/"]);
+fn an_identity_kopia_cannot_name_gets_the_next_wider_target() {
+    for (user, host, path, target) in [
+        ("app", "ns", "/", Some("app@ns:/")),
+        ("app", "ns", "/data/", Some("app@ns")),
+        ("app", "", "/data", Some("app@:/data")),
+        ("jon@example.com", "h", "/p", Some("@h")),
+        ("DOM:jon", "h", "/p", Some("@h")),
+        ("", "h", "/p", Some("@h")),
+        ("app", "fe80::1", "/p", None),
+        ("", "", "/p", None),
+    ] {
+        let plan = plan_pins(&[], &selected(&[(user, host, path)]));
+        let exact = format!("{user}@{host}:{path}");
+        let targets: Vec<_> = plan.targets.iter().map(String::as_str).collect();
+        assert_eq!(targets, target.into_iter().collect::<Vec<_>>(), "{exact}");
+        assert_eq!(plan.unreachable.len(), usize::from(target.is_none()));
+        assert!(!plan.is_empty(), "{exact}: a run must not go on in silence");
+        let widened = target.is_some_and(|t| t != exact);
+        assert_eq!(plan.widened.len(), usize::from(widened), "{exact}");
+    }
+}
+
+/// kopia's parent of `/data/` is `/`: a policy at `/data` does not apply there,
+/// so it must not make every run write the pin again.
+#[test]
+fn a_wider_pin_is_recognised_on_the_next_run() {
+    let ids = selected(&[("app", "ns", "/data/"), ("jon@example.com", "h", "/p")]);
     let after = [
+        global(),
         policy("app", "ns", "", pinned()),
-        policy("app", "root", "/", pinned()),
+        policy("app", "ns", "/data", keep_latest(3)),
+        policy("", "h", "", pinned()),
     ];
-    assert!(retention_pin_targets(&after, &ids).is_empty());
+    assert!(plan_pins(&after, &ids).is_empty());
 }
 
 type Policies = BTreeMap<String, serde_json::Value>;

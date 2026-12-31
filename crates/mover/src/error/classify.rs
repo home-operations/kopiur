@@ -108,6 +108,7 @@ impl ReplicationError {
     pub fn kopia_class(&self) -> KopiaErrorClass {
         match self {
             ReplicationError::DestPasswordMissing { .. }
+            | ReplicationError::RetentionNotPinned { .. }
             | ReplicationError::MigrateIncomplete { .. }
             | ReplicationError::CopyCrSyncIncomplete { .. }
             | ReplicationError::ReplicationCrList { .. }

@@ -86,15 +86,36 @@ async fn policy_set_many_names_every_target_in_one_call() {
     };
     let client = s.client();
     client
-        .policy_set_many(&["u@h".into(), "x@h".into()], &policy)
+        .policy_set_many(&["u@h".to_string(), "x@h".to_string()], &policy)
         .await
         .expect("both targets on one argv");
     // No target would make kopia fail, and there is nothing to do.
     argv_gate_shim("never matched")
         .client()
-        .policy_set_many(&[], &policy)
+        .policy_set_many(std::iter::empty(), &policy)
         .await
         .expect("empty is a no-op that runs nothing");
+}
+
+/// kopia reads stdin only once the repository is open. One that hangs before
+/// that must not hang the run with it.
+#[tokio::test]
+async fn policy_import_times_out_when_kopia_never_reads() {
+    let s = shim("#!/bin/sh\nexec sleep 30\n");
+    let client = KopiaClient::builder()
+        .binary(s.path())
+        .default_timeout(std::time::Duration::from_millis(300))
+        .build();
+    // More than a pipe buffer holds.
+    let policies = BTreeMap::from([("u@h:/p".to_string(), "x".repeat(1 << 20).into())]);
+    let err = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        client.policy_import(&policies),
+    )
+    .await
+    .expect("bounded")
+    .expect_err("times out");
+    assert!(matches!(err, KopiaError::Timeout { .. }), "{err:?}");
 }
 
 /// Exported policies go back in unchanged, over stdin.

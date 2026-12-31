@@ -28,6 +28,7 @@ fn sample_repo() -> ResolvedRepository {
         mass_deletion_ack: None,
         catalog: None,
         ca_bundle_pem: None,
+        unique_id: None,
     }
 }
 

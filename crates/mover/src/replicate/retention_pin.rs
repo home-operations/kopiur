@@ -12,7 +12,9 @@
 //! kopia's most specific scope, so no other policy can override it, and it
 //! leaves the user's other sources in the destination alone: they may belong to
 //! someone who relies on kopia's retention for them. (A backup pins `user@host`
-//! instead, because Kopiur owns that whole identity.)
+//! instead, because Kopiur owns that whole identity.) Where kopia cannot store
+//! that scope the pin goes one wider, and if an identity is still exposed after
+//! that, the run stops before it copies anything.
 //!
 //! kopia copies policies inside the migrate itself, which leaves no moment to
 //! pin afterwards. So for `policies: copy`/`copyOverwrite` Kopiur copies them
@@ -26,7 +28,7 @@ use kopiur_kopia::{KopiaClient, KopiaError, PolicyEntry};
 use serde_json::Value;
 use tracing::{info, warn};
 
-use crate::error::{KopiaOp, MoverError};
+use crate::error::{KopiaOp, MoverError, ReplicationError};
 use crate::workspec::{KOPIA_KEEP_MAX, PolicyCopyModeSpec, retention_pin_policy};
 
 use super::{IdentityTriple, triple_spec};
@@ -66,29 +68,53 @@ pub async fn prepare_destination_policies(
     if mode != PolicyCopyModeSpec::None {
         copy_policies(source, dest, mode, scope, selected).await?;
     }
-    let defined = dest
-        .policy_list()
-        .await
-        .map_err(op(KopiaOp::DestPolicyList))?;
-    let targets = retention_pin_targets(&defined, selected);
-    if targets.is_empty() {
+    let plan = plan_pins(&list_policies(dest).await?, selected);
+    if plan.is_empty() {
         return Ok(());
     }
-    for (user, host, path) in selected.iter().filter(|i| !can_hold_policy(&i.2)) {
+    for (identity, target) in &plan.widened {
         warn!(
-            identity = %format!("{user}@{host}:{path}"),
-            "kopia allows no policy on a path that ends in a slash; its retention is turned off \
-             for every source of this user and host in the destination instead"
+            %identity,
+            %target,
+            "kopia cannot hold a policy for exactly this source; turning its retention off for \
+             the wider target in the destination instead"
         );
     }
-    dest.policy_set_many(&targets, &retention_pin_policy())
+    dest.policy_set_many(&plan.targets, &retention_pin_policy())
         .await
         .map_err(op(KopiaOp::DestRetentionPin))?;
+    // Read back rather than trust the exit code: kopia parses each target from
+    // one string and stores a misread one without complaint.
+    let exposed: Vec<String> = {
+        let defined = list_policies(dest).await?;
+        selected
+            .iter()
+            .filter(|identity| !keeps_everything(&defined, identity))
+            .map(triple_spec)
+            .collect()
+    };
+    if !exposed.is_empty() {
+        return Err(ReplicationError::RetentionNotPinned {
+            count: exposed.len(),
+            sample: exposed
+                .into_iter()
+                .take(crate::error::MISSING_SAMPLE_CAP)
+                .collect::<Vec<_>>()
+                .join(", "),
+        }
+        .into());
+    }
     info!(
-        targets = targets.len(),
+        targets = plan.targets.len(),
         "turned off kopia's own retention for the copied identities"
     );
     Ok(())
+}
+
+async fn list_policies(dest: &KopiaClient) -> Result<Vec<PolicyEntry>, MoverError> {
+    dest.policy_list()
+        .await
+        .map_err(op(KopiaOp::DestPolicyList))
 }
 
 async fn copy_policies(
@@ -188,81 +214,142 @@ fn has_own_settings(policy: &Value) -> bool {
     sets_anything(&with_retention_of(policy.clone(), None))
 }
 
-/// The policy targets that need the retention pin so that no snapshot of a
-/// `selected` identity can expire. **Pure.** Empty once everything is pinned, so
-/// a steady-state run writes nothing.
-pub fn retention_pin_targets(
-    defined: &[PolicyEntry],
-    selected: &BTreeSet<IdentityTriple>,
-) -> Vec<String> {
-    let targets: BTreeSet<String> = selected
-        .iter()
-        .filter(|identity| !is_pinned(defined, identity))
-        .map(pin_target)
-        .collect();
-    targets.into_iter().collect()
+/// Where to write the retention pin so that no snapshot of the selected
+/// identities can expire.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PinPlan {
+    /// The policy targets to pin.
+    pub targets: BTreeSet<String>,
+    /// Identities whose target covers more than themselves, with that target.
+    pub widened: Vec<(String, String)>,
+    /// Identities no kopia policy target can name. They are left to the check
+    /// after the write, which then fails the run.
+    pub unreachable: Vec<String>,
 }
 
-/// The scope to pin for one identity: its exact path. kopia refuses a policy on
-/// a path with a trailing slash, though a snapshot can have one; those fall back
-/// to `user@host`.
-fn pin_target(identity: &IdentityTriple) -> String {
-    let (user, host, path) = identity;
-    if can_hold_policy(path) {
-        triple_spec(identity)
+impl PinPlan {
+    /// Nothing to do: every identity is safe already.
+    pub fn is_empty(&self) -> bool {
+        self.targets.is_empty() && self.unreachable.is_empty()
+    }
+}
+
+/// Plan the pins for the `selected` identities that kopia would still expire
+/// snapshots of. **Pure.** Empty once everything is pinned, so a steady-state run
+/// writes nothing.
+pub fn plan_pins(defined: &[PolicyEntry], selected: &BTreeSet<IdentityTriple>) -> PinPlan {
+    let mut plan = PinPlan::default();
+    for identity in selected.iter().filter(|i| !keeps_everything(defined, i)) {
+        let exact = triple_spec(identity);
+        match pin_target(identity) {
+            Some(target) => {
+                if target != exact {
+                    plan.widened.push((exact, target.clone()));
+                }
+                plan.targets.insert(target);
+            }
+            None => plan.unreachable.push(exact),
+        }
+    }
+    plan
+}
+
+/// The narrowest policy target kopia can store for one identity, or `None`.
+///
+/// kopia takes a target as one string and splits it at the first `@` and `:`, so
+/// a username such as `jon@example.com` ends up as user `jon` on another host.
+/// It also refuses a policy on a path with a trailing slash. Such sources can
+/// exist, because a snapshot's identity is not parsed that way.
+fn pin_target((user, host, path): &IdentityTriple) -> Option<String> {
+    let plain_user = !user.contains(['@', ':']);
+    let plain_host = !host.contains(':');
+    let plain_path = path == "/" || !path.ends_with(['/', '\\']);
+    if !user.is_empty() && !path.is_empty() && plain_user && plain_host && plain_path {
+        Some(format!("{user}@{host}:{path}"))
+    } else if host.is_empty() || !plain_host {
+        None
+    } else if plain_user {
+        Some(format!("{user}@{host}"))
     } else {
-        format!("{user}@{host}")
+        Some(format!("@{host}"))
     }
 }
 
-fn can_hold_policy(path: &str) -> bool {
-    path == "/" || !path.ends_with(['/', '\\'])
+/// Whether kopia's retention, as it is in effect for this identity, never
+/// deletes a snapshot. **Pure.** Merges the scopes the way kopia does: each
+/// `keep-*` value comes from the most specific policy that sets it.
+fn keeps_everything(defined: &[PolicyEntry], (user, host, path): &IdentityTriple) -> bool {
+    let scopes = path_scopes(path)
+        .into_iter()
+        .map(|p| (user.as_str(), host.as_str(), p))
+        .chain([
+            (user.as_str(), host.as_str(), String::new()),
+            ("", host.as_str(), String::new()),
+            ("", "", String::new()),
+        ]);
+    let mut settled = [false; 6];
+    for (user, host, path) in scopes {
+        // kopia can hold several manifests for one target (two clients writing
+        // at once), and which one it applies is not ours to guess: every one has
+        // to agree.
+        let here: Vec<&PolicyEntry> = defined
+            .iter()
+            .filter(|p| {
+                p.target.user_name == user && p.target.host == host && p.target.path == path
+            })
+            .collect();
+        if here.is_empty() {
+            continue;
+        }
+        for (i, settled) in settled.iter_mut().enumerate().filter(|(_, s)| !**s) {
+            let values = || here.iter().map(|p| p.retention.all()[i]);
+            if values().flatten().any(|v| v != KOPIA_KEEP_MAX) {
+                return false;
+            }
+            *settled = values().all(|v| v.is_some());
+        }
+        if settled.iter().all(|s| *s) {
+            return true;
+        }
+        if here.iter().any(|p| p.no_parent) {
+            return false;
+        }
+    }
+    // Whatever is still open gets kopia's own default.
+    false
 }
 
-/// Whether kopia already keeps everything for this identity: it is pinned at its
-/// own path, or at `user@host` (what a Kopiur backup writes) with nothing more
-/// specific in between that could override it.
-fn is_pinned(defined: &[PolicyEntry], (user, host, path): &IdentityTriple) -> bool {
-    let own: Vec<&PolicyEntry> = defined
-        .iter()
-        .filter(|p| p.target.user_name == *user && p.target.host == *host)
-        .collect();
-    // kopia can hold several manifests for one target (two clients writing at
-    // once), and which one it applies is not ours to guess: all must be pinned.
-    let pinned_at = |scope: &str| {
-        let at: Vec<_> = own.iter().filter(|p| p.target.path == scope).collect();
-        !at.is_empty() && at.iter().all(|p| all_pinned(p))
+/// The paths whose policies apply to a source at `path`, most specific first:
+/// the path itself and every parent directory, as kopia walks them. A trailing
+/// slash belongs to the path, so the parent of `/data/` is `/`, not `/data`.
+/// Accepts both separators and drive letters, since a repository can hold
+/// snapshots taken on Windows.
+fn path_scopes(path: &str) -> Vec<String> {
+    let mut scopes = Vec::new();
+    let mut current = path.to_string();
+    while !current.is_empty() {
+        let parent = parent_path(&current);
+        let done = parent == current;
+        scopes.push(std::mem::replace(&mut current, parent));
+        if done {
+            break;
+        }
+    }
+    scopes
+}
+
+fn parent_path(path: &str) -> String {
+    let has_drive =
+        path.as_bytes().get(1) == Some(&b':') && path.as_bytes()[0].is_ascii_alphabetic();
+    let (drive, rest) = path.split_at(if has_drive { 2 } else { 0 });
+    let separators = ['/', '\\'];
+    let trimmed = match rest.len() {
+        0 | 1 => rest,
+        _ => rest.strip_suffix(separators).unwrap_or(rest),
     };
-    let overridden = || {
-        own.iter()
-            .filter(|p| covers_path(&p.target.path, path))
-            .any(|p| p.no_parent || sets_other_retention(p))
-    };
-    pinned_at(path) || (pinned_at("") && !overridden())
-}
-
-fn all_pinned(p: &PolicyEntry) -> bool {
-    p.retention.all().iter().all(|v| *v == Some(KOPIA_KEEP_MAX))
-}
-
-fn sets_other_retention(p: &PolicyEntry) -> bool {
-    p.retention
-        .all()
-        .iter()
-        .flatten()
-        .any(|v| *v != KOPIA_KEEP_MAX)
-}
-
-/// Whether a policy at `policy_path` applies to a source at `path`: the same
-/// path or a parent directory. Accepts both separators, since a repository can
-/// hold snapshots taken on Windows.
-fn covers_path(policy_path: &str, path: &str) -> bool {
-    if policy_path.is_empty() {
-        return false;
+    match trimmed.rfind(separators) {
+        None => path.to_string(),
+        Some(0) => format!("{drive}{}", &trimmed[..1]),
+        Some(last) => format!("{drive}{}", &trimmed[..last]),
     }
-    if policy_path == path {
-        return true;
-    }
-    path.strip_prefix(policy_path.trim_end_matches(['/', '\\']))
-        .is_some_and(|rest| rest.starts_with(['/', '\\']))
 }

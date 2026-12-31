@@ -12,6 +12,15 @@ use kopiur_kopia::SnapshotListEntry;
 
 use super::{CopyRow, SnapKey, entry_triple};
 
+/// What a run does with a copy CR whose snapshot the destination does not hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LostCopies {
+    /// Remove it.
+    Remove,
+    /// Leave it, uncounted: the destination may not be the right repository.
+    Keep,
+}
+
 /// A replication's copy rows, split by whether their snapshot still exists.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CopyRows {

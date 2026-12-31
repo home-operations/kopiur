@@ -19,6 +19,7 @@ fn copy_of(repl_name: &str, id: &str) -> Snapshot {
         name: "offsite".into(),
         namespace: None,
         uid: "dest-uid-1".into(),
+        unique_id: None,
     };
     let source = ReplicationSourceRef {
         kind: "Repository".into(),

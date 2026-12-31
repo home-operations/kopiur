@@ -16,9 +16,9 @@ use tracing::{info, warn};
 use crate::workspec::{PruningSpec, ReplicationRepositoryRef, ReplicationSourceRef};
 
 use super::{
-    COPY_SYNC_CONCURRENCY, CopyCorrespondence, CopyRow, CopyRows, FIELD_MANAGER, SnapKey,
-    all_present, build_copy_snapshot, mirror_prune_names, owned_copy_rows, retention_prune_names,
-    split_stale,
+    COPY_SYNC_CONCURRENCY, CopyCorrespondence, CopyRow, CopyRows, FIELD_MANAGER, LostCopies,
+    SnapKey, all_present, build_copy_snapshot, mirror_prune_names, owned_copy_rows,
+    retention_prune_names, split_stale,
 };
 
 /// Outcome counters of a copy-CR reconciliation wave.
@@ -81,6 +81,26 @@ pub(super) fn rows_by_manifest(rows: &[Snapshot]) -> BTreeMap<String, Vec<Manife
     by_id
 }
 
+/// The snapshots this replication's pinned copy CRs stand for, by identity and
+/// start time. **Pure.** A copy made again after the pinned one was lost has to
+/// be pinned too, or the same run's retention could delete it.
+fn pinned_copies(rows: &[Snapshot], repl_name: &str) -> BTreeSet<SnapKey> {
+    let copies: Vec<Snapshot> = rows
+        .iter()
+        .filter(|s| {
+            use kube::ResourceExt;
+            s.spec.pin
+                && s.labels().get(ORIGIN_LABEL).and_then(|v| Origin::parse(v))
+                    == Some(Origin::Replicated)
+        })
+        .cloned()
+        .collect();
+    owned_copy_rows(&copies, repl_name)
+        .into_iter()
+        .filter_map(|r| Some((r.identity, r.start_time?)))
+        .collect()
+}
+
 /// Reconcile the dest-side copy `Snapshot` CRs for the FULL correspondence
 /// set, with bounded concurrency ([`COPY_SYNC_CONCURRENCY`]).
 ///
@@ -104,7 +124,9 @@ pub async fn reconcile_copy_crs(
     // repo's uid label. This is what "already has a non-discovered CR" and
     // "discovered duplicate" are decided from.
     let lp = ListParams::default().labels(&format!("{REPOSITORY_UID_LABEL}={}", dest_repo.uid));
-    let by_id = rows_by_manifest(&api.list(&lp).await?.items);
+    let existing = api.list(&lp).await?.items;
+    let by_id = rows_by_manifest(&existing);
+    let pinned = pinned_copies(&existing, repl_name);
 
     let mut join: tokio::task::JoinSet<Result<(), kube::Error>> = tokio::task::JoinSet::new();
     let mut outcome = CopySyncOutcome {
@@ -159,7 +181,7 @@ pub async fn reconcile_copy_crs(
             settle(res, &mut outcome);
         }
         let api = api.clone();
-        let (snap, status) = build_copy_snapshot(
+        let (mut snap, status) = build_copy_snapshot(
             repl_name,
             namespace,
             dest_repo,
@@ -167,6 +189,11 @@ pub async fn reconcile_copy_crs(
             &item.dest_entry,
             &item.source_manifest_id,
         );
+        // The user's protection is for the snapshot, not for one kopia id of it.
+        snap.spec.pin = pinned.contains(&(
+            super::entry_triple(&item.dest_entry),
+            item.dest_entry.start_time,
+        ));
         join.spawn(async move {
             sync_one(&api, replicated_exists, snap, status, &dups).await?;
             Ok(())
@@ -256,6 +283,7 @@ pub async fn prune_copy_crs(
     pruning: &PruningSpec,
     source_keys: &BTreeSet<SnapKey>,
     dest_listing: &[SnapshotListEntry],
+    lost: LostCopies,
 ) -> Result<PruneOutcome, kube::Error> {
     let rows = list_copy_rows(api, repl_name, dest_repo_uid).await?;
     // Only a row with an unknown id needs to know what the other CRs of this
@@ -266,8 +294,13 @@ pub async fn prune_copy_crs(
         owned_ids(api, dest_repo_uid).await?
     };
     let rows = split_stale(rows, dest_listing, &owned);
-    warn_stale(&rows);
-    let stale: Vec<String> = rows.stale.iter().map(|r| r.name.clone()).collect();
+    let stale: Vec<String> = match lost {
+        LostCopies::Remove => {
+            warn_stale(&rows);
+            rows.stale.iter().map(|r| r.name.clone()).collect()
+        }
+        LostCopies::Keep => Vec::new(),
+    };
     let (stale_removed, stale_failed) = prune_each(api, &stale, Some(PrunedBy::MissingCopy)).await;
 
     let (names, stamp) = match pruning {

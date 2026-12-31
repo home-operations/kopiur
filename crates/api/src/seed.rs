@@ -331,6 +331,11 @@ pub struct SeedStatus {
     /// mirror is also what this repository ends up holding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshots_copied: Option<i64>,
+    /// Copied snapshots that lack files because kopia could not read them from
+    /// the source. Migrate mode only, and unset when there are none. The seeding
+    /// Job's log names them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub damaged_copies: Option<i64>,
 }
 
 /// The `activeDeadlineSeconds` a **seeding** bootstrap Job gets: the

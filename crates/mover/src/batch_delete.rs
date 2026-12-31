@@ -108,6 +108,9 @@ pub struct BatchDeletePlan {
     pub already_absent: Vec<usize>,
     /// Stale recorded ids healed to a live manifest, for the operator log.
     pub healed: Vec<HealedId>,
+    /// Stale recorded ids whose live manifest was left alone because another
+    /// `Snapshot` owns it, for the operator log.
+    pub owned_elsewhere: Vec<HealedId>,
 }
 
 impl BatchDeletePlan {
@@ -151,13 +154,18 @@ pub fn plan_batch_delete(
             targeted = true;
         }
         if let Some(live) = self_heal_target(item, &by_path) {
-            plan.target(&mut index, &live, member);
-            plan.healed.push(HealedId {
+            let healed = HealedId {
                 member,
                 recorded: item.snapshot_id.clone(),
                 live,
-            });
-            targeted = true;
+            };
+            if item.owned_elsewhere.contains(&healed.live) {
+                plan.owned_elsewhere.push(healed);
+            } else {
+                plan.target(&mut index, &healed.live, member);
+                plan.healed.push(healed);
+                targeted = true;
+            }
         }
         if !targeted {
             plan.already_absent.push(member);
@@ -167,8 +175,8 @@ pub fn plan_batch_delete(
 }
 
 /// The live manifest a stale recorded id was rewritten to, if the self-heal
-/// gate is open and the anchor re-resolves UNIQUELY to a different id that no
-/// other `Snapshot` owns ([`SnapshotDeleteItem::owned_elsewhere`]).
+/// gate is open and the anchor re-resolves UNIQUELY to a different id. The caller
+/// still has to check who owns it ([`SnapshotDeleteItem::owned_elsewhere`]).
 fn self_heal_target(
     item: &SnapshotDeleteItem,
     by_path: &BTreeMap<&str, Vec<SnapshotListEntry>>,
@@ -190,7 +198,6 @@ fn self_heal_target(
         anchor.identity_filter(),
     )
     .map(|e| e.id.clone())
-    .filter(|live| !item.owned_elsewhere.contains(live))
 }
 
 #[cfg(test)]

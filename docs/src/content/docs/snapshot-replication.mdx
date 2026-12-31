@@ -63,7 +63,7 @@ If kopia cannot read some of a snapshot's files from the source repository, it s
 
 :::note[`staleCopiesRemoved` above zero: something else deletes your copies]
 
-A copy's `Snapshot` object can outlive its kopia snapshot, for example when another kopia client applies its own retention to the destination. Each run removes such objects without touching the repository, and names them in the mover log. While the source still has the snapshot, it is copied again, under a new object. A copy you pinned (`spec.pin: true`) is never removed this way. The mover log warns about it instead.
+A copy's `Snapshot` object can outlive its kopia snapshot, for example when another kopia client applies its own retention to the destination. Each run removes such objects without touching the repository, and names them in the mover log. While the source still has the snapshot, it is copied again, under a new object. A copy you pinned (`spec.pin: true`) is never removed this way. The mover log warns about it instead, and the new copy is pinned too. Nothing is removed while the destination is not the repository recorded in its `status.uniqueId`, for example because of a wrong mount.
 
 If the count keeps coming back, look for another tool that writes to the destination or runs `kopia snapshot expire` there.
 
@@ -253,9 +253,9 @@ So a _bulk_ disappearance at the source, whether ransomware emptying it or a fat
 
 kopia has a retention policy of its own, and it applies the destination's while it copies. With kopia's defaults (keep the latest 10, 48 hourly, 7 daily, and so on), one slow snapshot was enough to delete copies made earlier.
 
-So before each run, Kopiur turns kopia's retention off for every identity it is about to copy. It sets kopia's six `keep-*` values to their maximum in the destination's policy for exactly that `username@hostname:path`. Other sources keep the retention they have, even those of the same user, and so does the destination's global policy. You do not need to edit it by hand. The one exception is a source path that ends in a slash: kopia allows no policy there, so Kopiur has to set the values for the whole `username@hostname`, and says so in the mover log.
+So before each run, Kopiur turns kopia's retention off for every identity it is about to copy. It sets kopia's six `keep-*` values to their maximum in the destination's policy for exactly that `username@hostname:path`. Other sources keep the retention they have, even those of the same user, and so does the destination's global policy. You do not need to edit it by hand. kopia cannot store a policy for every source, though. If the path ends in a slash, Kopiur has to set the values for the whole `username@hostname`, and if the username contains `@` or `:`, for the whole host. The mover log says when that happens.
 
-If Kopiur cannot write that setting, the run fails before it copies anything.
+If kopia's retention is still on for an identity after that, the run fails before it copies anything, and the message says what to do.
 
 ## Operational notes
 

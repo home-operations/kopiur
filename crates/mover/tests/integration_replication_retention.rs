@@ -186,6 +186,41 @@ async fn the_pin_keeps_every_copy_and_is_written_once() {
     assert_eq!(dest.policy_export().await.unwrap(), export);
 }
 
+/// kopia misreads this username in every policy target that names it, so the pin
+/// has to go to the host. What kopia itself reports as effective decides.
+#[tokio::test]
+#[cfg_attr(not(feature = "integration"), ignore)]
+async fn a_username_kopia_cannot_parse_is_still_pinned() {
+    let (src, dst) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let source = create_repo(src.path(), "source-pass").await;
+    let dest = create_repo(dst.path(), "dest-pass").await;
+    let selected = BTreeSet::from([("jon@example.com".into(), "h".into(), "/p".into())]);
+    prepare_destination_policies(
+        &source,
+        &dest,
+        PolicyCopyModeSpec::None,
+        PolicyCopyScope::AllPolicies,
+        &selected,
+    )
+    .await
+    .expect("pinned at the host");
+    let effective = dest.policy_show("x@h:/p").await.unwrap();
+    assert_eq!(effective["retention"]["keepLatest"], KOPIA_KEEP_MAX);
+
+    // No target can name a host with a colon: refuse rather than copy.
+    let unreachable = BTreeSet::from([("app".into(), "fe80::1".into(), "/p".into())]);
+    let err = prepare_destination_policies(
+        &source,
+        &dest,
+        PolicyCopyModeSpec::None,
+        PolicyCopyScope::AllPolicies,
+        &unreachable,
+    )
+    .await
+    .expect_err("still exposed");
+    assert!(err.to_string().contains("app@fe80::1:/p"), "{err}");
+}
+
 /// The source's policies say `keep-latest 2`, at the identity and at the path.
 /// That must not come along, while their other settings must.
 #[tokio::test]

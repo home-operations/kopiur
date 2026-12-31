@@ -16,7 +16,7 @@ use crate::status::FailureBlock;
 
 /// How many leaf failures exist across [`MoverError`] and its nested enums.
 /// Bump it together with the new row (and the [`leaf_name`] arm).
-const LEAF_COUNT: usize = 37;
+const LEAF_COUNT: usize = 38;
 
 /// The leaf variant's name, through the nesting. Exhaustive at BOTH levels — no
 /// `_ =>` — so it is the compile-time witness that the table names every leaf.
@@ -59,6 +59,7 @@ fn leaf_name(e: &MoverError) -> &'static str {
         MoverError::ResultConfigMapPatch { .. } => "ResultConfigMapPatch",
         MoverError::Replication(r) => match r {
             ReplicationError::DestPasswordMissing { .. } => "DestPasswordMissing",
+            ReplicationError::RetentionNotPinned { .. } => "RetentionNotPinned",
             ReplicationError::MigrateIncomplete { .. } => "MigrateIncomplete",
             ReplicationError::CopyCrSyncIncomplete { .. } => "CopyCrSyncIncomplete",
             ReplicationError::ReplicationCrList { .. } => "ReplicationCrList",
@@ -168,6 +169,10 @@ fn replication_leaves() -> Vec<fn() -> ReplicationError> {
     vec![
         || ReplicationError::DestPasswordMissing {
             env_key: crate::env::DEST_KOPIA_PASSWORD,
+        },
+        || ReplicationError::RetentionNotPinned {
+            count: 1,
+            sample: "a@b@h:/p".into(),
         },
         || ReplicationError::MigrateIncomplete {
             missing: 1,

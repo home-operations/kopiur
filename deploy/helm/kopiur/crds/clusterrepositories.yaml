@@ -4850,6 +4850,14 @@ spec:
                   was never seeded.
                 nullable: true
                 properties:
+                  damagedCopies:
+                    description: |-
+                      Copied snapshots that lack files because kopia could not read them from
+                      the source. Migrate mode only, and unset when there are none. The seeding
+                      Job's log names them.
+                    format: int64
+                    nullable: true
+                    type: integer
                   mode:
                     description: |-
                       Which copy mechanism a seed ran. Mirrors the `SeedSource` variant, named

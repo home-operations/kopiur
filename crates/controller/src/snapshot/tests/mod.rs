@@ -155,6 +155,7 @@ fn resolved_s3_repo() -> io::ResolvedRepository {
         mass_deletion_ack: None,
         catalog: None,
         ca_bundle_pem: None,
+        unique_id: None,
     }
 }
 
