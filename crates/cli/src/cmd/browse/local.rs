@@ -2,7 +2,8 @@
 //! machine. The repository credentials are fetched from the cluster (which
 //! needs `get secrets` RBAC the in-cluster session deliberately does not),
 //! staged into a private temp dir, and a read-only `kopia repository connect`
-//! is made from the workstation — so the backend must be reachable from here.
+//! is made from the workstation — so the backend, or the kopia server in front of
+//! it, must be reachable from here.
 //! Reads then go through the same closed [`SessionCmd`] surface as the
 //! in-cluster transport.
 
@@ -13,13 +14,15 @@ use k8s_openapi::api::core::v1::Secret;
 use kube::api::Api;
 
 use kopiur_api::backend::Backend;
-use kopiur_api::creds::mover_creds_secret_refs;
-use kopiur_kopia::{CacheTuning, DirectReadClient, KopiaClient, SessionCmd};
-use kopiur_mover::repo_meta::backend_to_direct_connect;
+use kopiur_kopia::SessionCmd;
 
-use super::resolve::BrowseTarget;
+use super::resolve::{BrowseTarget, secret_namespace_field};
 use crate::context::KubeCtx;
 use crate::error::{CliError, classify_kube};
+
+mod connection;
+
+use connection::Connection;
 
 /// Env var overriding the local kopia binary (the same name the mover reads,
 /// so one setting covers both worlds).
@@ -27,7 +30,7 @@ const KOPIA_BINARY_ENV: &str = kopiur_mover::env::KOPIA_BINARY;
 
 /// A read-only local kopia connection.
 pub struct LocalSession {
-    kopia: DirectReadClient,
+    kopia: Connection,
     _workdir: PrivateWorkdir,
 }
 
@@ -84,9 +87,9 @@ pub fn secret_env(secret: &Secret) -> BTreeMap<String, String> {
     out
 }
 
-/// Expose a repository password stored under a custom
-/// `encryption.passwordSecretRef.key` as `KOPIA_PASSWORD`, the name kopia
-/// reads. `key` is [`kopiur_api::creds::remapped_password_key`]: `None` means
+/// Expose a password stored under a custom `passwordSecretRef.key` as
+/// `KOPIA_PASSWORD`, the name kopia reads. `key` is
+/// [`RepoHandle::remapped_password_key`](super::resolve::RepoHandle::remapped_password_key): `None` means
 /// the Secret already uses `KOPIA_PASSWORD` and nothing changes. Mirrors the
 /// explicit env var a mover pod carries, which wins over any `KOPIA_PASSWORD`
 /// key loaded from the Secrets themselves (#725).
@@ -141,11 +144,11 @@ impl LocalSession {
         // Fetch every credential Secret the repository's movers would load.
         // `--local` may read across namespaces (it is the caller's RBAC, not a
         // pod's envFrom).
-        let refs = mover_creds_secret_refs(
-            &target.repo.backend,
-            &target.repo.encryption,
-            target.repo.namespace.as_deref(),
-        );
+        let refs = target
+            .repo
+            .route
+            .credentials()
+            .secret_refs(target.repo.namespace.as_deref());
         let mut env = BTreeMap::new();
         // The password Secret is always the first reference.
         let mut password_secret = BTreeMap::new();
@@ -154,6 +157,7 @@ impl LocalSession {
                 Some(ns) => ns.to_string(),
                 None => {
                     return Err(kopiur_ops::OpsError::ClusterRepoSecretNamespaceMissing {
+                        field: secret_namespace_field(&target.repo.route),
                         secret: r.name,
                         repository: target.repo.name.clone(),
                     }
@@ -178,7 +182,7 @@ impl LocalSession {
         apply_password_key(
             &mut env,
             &password_secret,
-            kopiur_api::creds::remapped_password_key(&target.repo.encryption),
+            target.repo.remapped_password_key(),
         );
 
         // Private working dir: kopia config/cache/logs + staged file creds.
@@ -191,43 +195,6 @@ impl LocalSession {
                 .unwrap_or_default()
         ));
         create_private_dir(&workdir)?;
-
-        // SFTP/GCS/rclone file credentials: the exact mover materialization,
-        // fed from the Secret map instead of the process env.
-        // The resolved `tls.caBundleRef` PEM rides the connect spec as a kopia
-        // flag (`--root-ca-pem-base64`), so a private-CA S3 endpoint verifies
-        // on this machine too — no OS trust-store edits, any platform.
-        let mut connect =
-            backend_to_direct_connect(&target.repo.backend, target.ca_bundle_pem.clone())
-                .map_err(kopiur_ops::error::UnopenableRepository::from)
-                .map_err(kopiur_ops::OpsError::from)?
-                .to_connect_spec();
-        kopiur_mover::credentials::materialize_with(&mut connect, &workdir.join("creds"), &|key| {
-            env.get(key).cloned()
-        })
-        .map_err(|e| CliError::LocalIo {
-            what: format!("staging file-based credentials under {}", workdir.display()),
-            source: std::io::Error::other(e.to_string()),
-        })?;
-
-        let mut builder = KopiaClient::builder()
-            .binary(&bin)
-            .env(
-                kopiur_kopia::env::CONFIG_PATH_ENV,
-                workdir.join("repository.config").display().to_string(),
-            )
-            .env(
-                kopiur_kopia::env::CACHE_DIRECTORY_ENV,
-                workdir.join("cache").display().to_string(),
-            )
-            .env(
-                kopiur_kopia::env::LOG_DIR_ENV,
-                workdir.join("logs").display().to_string(),
-            );
-        for (k, v) in &env {
-            builder = builder.env(k, v);
-        }
-        let client = builder.build();
         // From here on a failure removes the directory again.
         let workdir = PrivateWorkdir(workdir);
 
@@ -235,13 +202,7 @@ impl LocalSession {
             "connecting to repository {} read-only with the local kopia…",
             target.repo.name
         );
-        let kopia = client
-            .repository_connect_readonly(&connect, CacheTuning::default())
-            .await
-            .map_err(|source| CliError::LocalKopia {
-                what: format!("read-only connect to repository {}", target.repo.name),
-                source: Box::new(source),
-            })?;
+        let kopia = Connection::open(&bin, target, &env, &workdir.0).await?;
         Ok(LocalSession {
             kopia,
             _workdir: workdir,
@@ -264,7 +225,7 @@ impl LocalSession {
         sink: &mut (dyn tokio::io::AsyncWrite + Unpin + Send),
     ) -> Result<u64, CliError> {
         self.kopia
-            .stream_session_cmd(&cmd, sink)
+            .stream(&cmd, sink)
             .await
             .map_err(|source| CliError::LocalKopia {
                 // argv[0] is the binary.

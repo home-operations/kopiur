@@ -51,7 +51,8 @@ use kube::{Api, ResourceExt};
 
 use kopiur_api::common::RepositoryKind;
 use kopiur_api::consts::{SESSION_CREDS_REFUSED_ANNOTATION, SESSION_SNAPSHOT_ANNOTATION};
-use kopiur_api::creds::{CredsSecretRef, mover_creds_secret_refs};
+use kopiur_api::creds::CredsSecretRef;
+use kopiur_api::repository::AnyRepository;
 use kopiur_api::{ClusterRepository, Snapshot, validate};
 
 use crate::context::Context;
@@ -234,12 +235,9 @@ pub fn session_gates(
             repository,
         });
     }
-    match io::direct_encryption(repo.into()) {
-        Ok(encryption) => Ok(mover_creds_secret_refs(
-            &repo.spec.backend,
-            encryption,
-            None,
-        )),
+    match AnyRepository::from(repo).route() {
+        // `None`: a `ClusterRepository` has no namespace to default to.
+        Ok(route) => Ok(route.credentials().secret_refs(None)),
         Err(e) => Err(Refusal::RepositoryUnusable {
             repository,
             why: e.to_string(),

@@ -10,7 +10,7 @@ import { unknownVariant } from "../../../util/assertNever";
 import { humanBytes, relativeTime } from "../../../util/format";
 import { countFact } from "../../countFact";
 import { cardFacts } from "../../objectCard";
-import { repositoryVerdict } from "../../repository";
+import { repositoryVerdict, storageFact } from "../../repository";
 import { RepositoryActions } from "../../RepositoryActions";
 import type { TopologyModel } from "../../topology/model";
 import { Chain, type ChainItem } from "../Chain";
@@ -123,10 +123,13 @@ export function repositoryView(
             label: "Snapshots",
             value: countFact(summary.snapshotCount),
           },
-          { label: "Stored", value: humanBytes(summary.totalSizeBytes) },
+          {
+            label: "Stored",
+            value: storageFact(summary.access, humanBytes(summary.totalSizeBytes)),
+          },
           {
             label: "Index blobs",
-            value: countFact(summary.indexBlobCount),
+            value: storageFact(summary.access, countFact(summary.indexBlobCount)),
           },
           {
             label: "Last observed",
@@ -162,7 +165,11 @@ export function repositoryView(
         label: "Maintenance",
         render: () => (
           <DrawerSection title="Maintenance" icon={Wrench}>
-            <MaintenanceCoverage maintenance={detail.maintenance} now={now} />
+            <MaintenanceCoverage
+              maintenance={detail.maintenance}
+              access={summary.access}
+              now={now}
+            />
           </DrawerSection>
         ),
       },

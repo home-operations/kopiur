@@ -5,57 +5,20 @@
 
 mod ca;
 mod creds;
+mod handle;
 
 pub use ca::*;
 pub use creds::*;
+pub use handle::*;
 
-use kopiur_api::backend::Backend;
-use kopiur_api::common::{Encryption, MoverDefaults, RepositoryKind};
-use kopiur_api::repository::{AnyRepository, RepositoryRoute};
-use kopiur_api::{ClusterRepository, Repository, Snapshot};
-use kopiur_mover::repo_meta::KopiaServerUnsupported;
+use kopiur_api::Snapshot;
+use kopiur_api::common::RepositoryKind;
+use kopiur_api::repository::AnyRepository;
 use kube::Api;
 use kube::ResourceExt;
 
 use crate::ctx::OpsCtx;
-use crate::error::{OpsError, UnopenableRepository, classify_kube};
-
-/// Everything the browse data-plane needs about one repository: identity (for
-/// the session Job's name/labels/owner), backend + encryption (for the work
-/// spec and credentials), and which namespace the repository itself lives in
-/// (`None` for the cluster-scoped kind).
-pub struct RepoHandle {
-    /// Which repository CRD kind this is.
-    pub kind: RepositoryKind,
-    /// The repository object's name.
-    pub name: String,
-    /// Its UID (the session Job's ownerReference, so cluster GC reaps sessions
-    /// with the repository).
-    pub uid: String,
-    /// The repository's own namespace (`None` for `ClusterRepository`).
-    pub namespace: Option<String>,
-    /// Where the repository's movers run (`ClusterRepository.spec.execution`).
-    /// Always `InNamespace` for a namespaced `Repository`, which has no such
-    /// field.
-    pub execution: kopiur_api::ExecutionMode,
-    /// The storage backend.
-    pub backend: Backend,
-    /// The encryption (password Secret) settings.
-    pub encryption: Encryption,
-    /// The repository's `moverDefaults`. A browse session deliberately applies
-    /// none of the placement/resource/security layers (it is an interactive
-    /// read-only pod on the hardened baseline), and it takes only
-    /// **`podAnnotations`** from this — a mesh sidecar that never exits would
-    /// keep the session Job alive past its TTL.
-    ///
-    /// `podLabels` are deliberately NOT applied, and the asymmetry is the
-    /// point: the canonical `podLabels` value is a Kueue
-    /// `kueue.x-k8s.io/queue-name`, which would park a human's interactive
-    /// browse session behind the nightly backup queue — the same reason
-    /// `kopiur_controller::pool` keeps `BrowseSession` out of the repository
-    /// concurrency pool.
-    pub mover_defaults: Option<MoverDefaults>,
-}
+use crate::error::{OpsError, classify_kube};
 
 /// A fully-resolved browse target: the kopia snapshot id plus its repository.
 pub struct BrowseTarget {
@@ -71,8 +34,8 @@ pub struct BrowseTarget {
     pub kopia_snapshot_id: String,
     /// The repository holding the snapshot.
     pub repo: RepoHandle,
-    /// The RESOLVED PEM content of the backend's `tls.caBundleRef` ConfigMap
-    /// (`None` when the backend declares none). Resolved once at target
+    /// The RESOLVED PEM content of the CA bundle the backend refers to
+    /// (`None` when it declares none). Resolved once at target
     /// resolution ([`resolve_ca_bundle`]) and carried here so both transports'
     /// work-spec builders stay pure.
     pub ca_bundle_pem: Option<String>,
@@ -194,69 +157,34 @@ pub async fn resolve_with(
                     session_namespace: ns,
                 });
             }
-            let api: Api<Repository> = Api::namespaced(ctx.client.clone(), &repo_ns);
-            let r = api.get(&rref.name).await.map_err(|e| {
-                classify_kube(
-                    "get",
-                    "Repository",
-                    "repositories",
-                    Some(&repo_ns),
-                    Some(&rref.name),
-                    e,
-                )
-            })?;
-            let handle = RepoHandle {
-                kind: RepositoryKind::Repository,
-                name: r.name_any(),
-                uid: r.uid().unwrap_or_default(),
-                namespace: Some(repo_ns),
-                execution: kopiur_api::ExecutionMode::InNamespace,
-                backend: r.spec.backend.clone(),
-                encryption: direct_encryption(AnyRepository::from(&r))?,
-                mover_defaults: r.spec.mover_defaults.clone(),
-            };
+            let r = get_repository(ctx, &repo_ns, &rref.name).await?;
+            let handle = RepoHandle::open(AnyRepository::from(&r))?;
             // A namespaced Repository never projects: its Secrets sit beside it.
             (handle, false)
         }
         RepositoryKind::ClusterRepository => {
-            let api: Api<ClusterRepository> = Api::all(ctx.client.clone());
-            let r = api.get(&rref.name).await.map_err(|e| {
-                classify_kube(
-                    "get",
-                    "ClusterRepository",
-                    "clusterrepositories",
-                    None,
-                    Some(&rref.name),
-                    e,
-                )
-            })?;
+            let r = get_cluster_repository(ctx, &rref.name).await?;
             let allowed = r
                 .spec
                 .credential_projection
                 .as_ref()
                 .is_some_and(|p| p.allowed);
-            let handle = RepoHandle {
-                kind: RepositoryKind::ClusterRepository,
-                name: r.name_any(),
-                uid: r.uid().unwrap_or_default(),
-                namespace: None,
-                execution: r
-                    .spec
-                    .execution
-                    .as_ref()
-                    .map(|e| e.mode)
-                    .unwrap_or_default(),
-                backend: r.spec.backend.clone(),
-                encryption: direct_encryption(AnyRepository::from(&r))?,
-                mover_defaults: r.spec.mover_defaults.clone(),
-            };
+            let handle = RepoHandle::open(AnyRepository::from(&r))?;
             (handle, allowed)
         }
     };
 
     let ca_bundle_pem = resolve_ca_bundle(ctx, &repo, operator_namespace).await?;
     let session_namespace = match transport {
-        SessionTransport::Pod => session_namespace_for(ctx, &repo, &ns, operator_namespace).await?,
+        SessionTransport::Pod => {
+            let site = RepoSite {
+                kind: repo.kind,
+                name: repo.name.clone(),
+                namespace: repo.namespace.clone(),
+                execution: repo.execution,
+            };
+            session_namespace_for(ctx, &site, &ns, operator_namespace).await?
+        }
         // Never used: there is no session.
         SessionTransport::Local => ns.clone(),
     };
@@ -274,23 +202,6 @@ pub async fn resolve_with(
     })
 }
 
-/// The repository password reference a session opens the storage with. A
-/// repository behind a kopia server has none, and sessions cannot log in to one
-/// yet.
-fn direct_encryption(repo: AnyRepository<'_>) -> Result<Encryption, OpsError> {
-    match repo.route() {
-        Ok(RepositoryRoute::Direct(direct)) => Ok(direct.encryption().clone()),
-        Ok(RepositoryRoute::Server(_)) => {
-            Err(UnopenableRepository::from(KopiaServerUnsupported).into())
-        }
-        Err(source) => Err(UnopenableRepository::Spec {
-            repository: repo.name_any(),
-            source,
-        }
-        .into()),
-    }
-}
-
 /// The namespace a browse session of `repo` runs in.
 ///
 /// A session pod reads only the repository, so it does not have to run beside
@@ -302,11 +213,11 @@ fn direct_encryption(repo: AnyRepository<'_>) -> Result<Encryption, OpsError> {
 /// namespace. Every other repository's session runs in `snapshot_namespace`.
 pub async fn session_namespace_for(
     ctx: &OpsCtx,
-    repo: &RepoHandle,
+    repo: &RepoSite,
     snapshot_namespace: &str,
     operator_namespace: &OperatorNamespace,
 ) -> Result<String, OpsError> {
-    match central_session(repo) {
+    match repo.is_central() {
         false => Ok(snapshot_namespace.to_string()),
         true => match known_operator_namespace(operator_namespace) {
             Some(ns) => Ok(ns.to_string()),
@@ -316,75 +227,26 @@ pub async fn session_namespace_for(
 }
 
 /// **Pure.** Whether `repo`'s browse sessions run in the operator namespace.
-/// Exhaustive over the repository kind and the execution mode.
 pub fn central_session(repo: &RepoHandle) -> bool {
-    match (repo.kind, repo.execution) {
-        (RepositoryKind::ClusterRepository, kopiur_api::ExecutionMode::Central) => true,
-        (RepositoryKind::ClusterRepository, kopiur_api::ExecutionMode::InNamespace)
-        | (RepositoryKind::Repository, _) => false,
-    }
+    is_central(repo.kind, repo.execution)
 }
 
-/// Fetch just the [`RepoHandle`] for an explicitly-named repository (the
+/// Fetch where an explicitly-named repository's sessions run (the
 /// `session end --repository` path). A namespaced `Repository` is looked up in
 /// the context's namespace.
 pub async fn resolve_repo(
     ctx: &OpsCtx,
     kind: RepositoryKind,
     name: &str,
-) -> Result<RepoHandle, OpsError> {
+) -> Result<RepoSite, OpsError> {
     match kind {
         RepositoryKind::Repository => {
-            let ns = ctx.namespace.clone();
-            let api: Api<Repository> = Api::namespaced(ctx.client.clone(), &ns);
-            let r = api.get(name).await.map_err(|e| {
-                classify_kube(
-                    "get",
-                    "Repository",
-                    "repositories",
-                    Some(&ns),
-                    Some(name),
-                    e,
-                )
-            })?;
-            Ok(RepoHandle {
-                kind,
-                name: r.name_any(),
-                uid: r.uid().unwrap_or_default(),
-                namespace: Some(ns),
-                execution: kopiur_api::ExecutionMode::InNamespace,
-                backend: r.spec.backend.clone(),
-                encryption: direct_encryption(AnyRepository::from(&r))?,
-                mover_defaults: r.spec.mover_defaults.clone(),
-            })
+            let r = get_repository(ctx, &ctx.namespace, name).await?;
+            Ok(RepoSite::of(AnyRepository::from(&r)))
         }
         RepositoryKind::ClusterRepository => {
-            let api: Api<ClusterRepository> = Api::all(ctx.client.clone());
-            let r = api.get(name).await.map_err(|e| {
-                classify_kube(
-                    "get",
-                    "ClusterRepository",
-                    "clusterrepositories",
-                    None,
-                    Some(name),
-                    e,
-                )
-            })?;
-            Ok(RepoHandle {
-                kind,
-                name: r.name_any(),
-                uid: r.uid().unwrap_or_default(),
-                namespace: None,
-                execution: r
-                    .spec
-                    .execution
-                    .as_ref()
-                    .map(|e| e.mode)
-                    .unwrap_or_default(),
-                backend: r.spec.backend.clone(),
-                encryption: direct_encryption(AnyRepository::from(&r))?,
-                mover_defaults: r.spec.mover_defaults.clone(),
-            })
+            let r = get_cluster_repository(ctx, name).await?;
+            Ok(RepoSite::of(AnyRepository::from(&r)))
         }
     }
 }

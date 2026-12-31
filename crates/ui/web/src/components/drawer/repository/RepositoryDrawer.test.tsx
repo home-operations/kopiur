@@ -49,7 +49,7 @@ describe("Repository drawer", () => {
     mountApp(NAS);
     const verdict = await screen.findByRole("status", { name: "Repository verdict" });
     expect(verdict).toHaveTextContent("Degraded");
-    expect(verdict).toHaveTextContent("repository server");
+    expect(verdict).toHaveTextContent("reached directly by every mover");
     const gates = screen.getByRole("region", { name: "Gates holding this repository" });
     expect(gates).toHaveTextContent("PrivilegedMoverNotPermitted");
     expect(gates).toHaveTextContent("has not opted in to privileged movers");

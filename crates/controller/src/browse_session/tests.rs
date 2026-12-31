@@ -251,3 +251,53 @@ fn a_finished_or_deleted_session_needs_nothing() {
         Some(serde_json::from_value(serde_json::json!("2026-10-11T12:00:00Z")).unwrap());
     assert!(job_is_done(&deleting));
 }
+
+#[test]
+fn a_kopia_servers_login_secret_is_copied_like_a_repository_password() {
+    let server = |login: serde_json::Value| -> ClusterRepository {
+        typed(serde_json::json!({
+            "apiVersion": "kopiur.home-operations.com/v1alpha1",
+            "kind": "ClusterRepository",
+            "metadata": { "name": "rustfs", "uid": REPO_UID },
+            "spec": {
+                "backend": { "kopiaServer": { "url": "https://kopia:51515", "login": login } },
+                "credentialProjection": { "allowed": true },
+                "allowedNamespaces": all()
+            }
+        }))
+    };
+    let gates = |r: &ClusterRepository| {
+        session_gates(
+            &job(annotated(), REPO_UID),
+            "vaultwarden",
+            &snapshot(opted_in()),
+            r,
+            Some(&BTreeMap::new()),
+        )
+    };
+    let password = serde_json::json!({ "name": "kopia-login", "namespace": "kopiur" });
+    let refs = gates(&server(serde_json::json!({
+        "username": "kopiur", "hostname": "home", "passwordSecretRef": password
+    })));
+    assert_eq!(
+        refs,
+        Ok(vec![CredsSecretRef {
+            name: "kopia-login".into(),
+            namespace: Some("kopiur".into()),
+        }])
+    );
+    // A login kopia would refuse is said, and nothing is copied for it.
+    let refused = gates(&server(serde_json::json!({
+        "username": "Not Allowed", "hostname": "home", "passwordSecretRef": password
+    })))
+    .unwrap_err();
+    assert!(
+        matches!(refused, Refusal::RepositoryUnusable { .. }),
+        "{refused:?}"
+    );
+    assert!(
+        refused.message().contains("username"),
+        "{}",
+        refused.message()
+    );
+}

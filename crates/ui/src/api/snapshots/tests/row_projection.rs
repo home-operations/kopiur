@@ -28,7 +28,7 @@ status:
     repository: { kind: Repository, name: nas, namespace: media }
 "#,
     );
-    let row = view_row(&snap);
+    let row = view_row(&snap, &Default::default());
     assert_eq!(row.namespace, "media");
     assert_eq!(row.name, "nightly-1");
     assert_eq!(row.phase, Some(SnapshotPhaseView::Succeeded));
@@ -63,7 +63,10 @@ spec:
 status: { phase: Discovered, origin: adopted }
 "#,
     );
-    assert_eq!(view_row(&both).policy.as_deref(), Some("as-written"));
+    assert_eq!(
+        view_row(&both, &Default::default()).policy.as_deref(),
+        Some("as-written")
+    );
 
     let label_only = snapshot(
         r#"
@@ -78,7 +81,7 @@ status: { phase: Discovered, origin: adopted }
 "#,
     );
     assert_eq!(
-        view_row(&label_only).policy.as_deref(),
+        view_row(&label_only, &Default::default()).policy.as_deref(),
         Some("nightly"),
         "an adopted row with no spec reference is named by its label"
     );
@@ -92,7 +95,7 @@ spec: {}
 status: { phase: Discovered, origin: discovered }
 "#,
     );
-    assert_eq!(view_row(&neither).policy, None);
+    assert_eq!(view_row(&neither, &Default::default()).policy, None);
 }
 
 #[test]
@@ -115,7 +118,9 @@ status: { phase: Discovered, origin: discovered }
 "#,
     );
     assert_eq!(
-        view_row(&discovered).repository.as_deref(),
+        view_row(&discovered, &Default::default())
+            .repository
+            .as_deref(),
         Some("Repository/media/nas"),
         "a discovered row has neither pin, so the ownerReference answers"
     );
@@ -241,7 +246,7 @@ status:
     op: "repository connect"
 "#,
     );
-    let detail = view_detail(&leaky, &[], None, &[], Utc::now());
+    let detail = view_detail(&leaky, &[], None, &[], Utc::now(), &Default::default());
     let joined = detail.log_tail.join("\n");
     assert!(
         !joined.contains("wJalrXUtnFEMI"),
@@ -287,7 +292,7 @@ status:
       - { pvc: "media/config" }
 "#,
     );
-    let detail = view_detail(&snap, &[], None, &[], Utc::now());
+    let detail = view_detail(&snap, &[], None, &[], Utc::now(), &Default::default());
     assert_eq!(detail.sources, vec!["/data", "media/config"]);
     assert_eq!(detail.duration_seconds, Some(240));
     assert!(detail.browsable);

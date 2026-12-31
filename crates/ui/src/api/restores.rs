@@ -27,6 +27,7 @@ use kopiur_api::consts::READY_CONDITION;
 use kopiur_api::restore::{ResolutionOutcome, ResolvedRestore};
 use kopiur_api::{Restore, RestorePhase, RestoreSource, Snapshot};
 use kopiur_ops::conditions::{failing_since, transition_time};
+use kopiur_ops::snapshots::{LoginRepositories, absolute, may_be_under_login};
 use kopiur_ops::{OpsError, OpsErrorKind};
 use kopiur_ui_model::views::{
     RestoreClaimView, RestoreDetail, RestoreRetryView, RestoreRow, RestoreSourceView,
@@ -34,6 +35,7 @@ use kopiur_ui_model::views::{
 };
 
 use crate::AppState;
+use crate::api::login_repositories;
 use crate::api::problem::{ApiError, not_found};
 use crate::api::repository_refs::listed_or_refused;
 use crate::api::snapshots::failure_view;
@@ -215,13 +217,22 @@ pub fn ended_at(r: &Restore) -> Option<DateTime<Utc>> {
     }
 }
 
-/// **Pure.** Everything the detail screen shows.
-pub fn view_detail(r: &Restore, source: Option<&Snapshot>) -> RestoreDetail {
+/// **Pure.** Everything the detail screen shows. `logins` are the repositories that
+/// record snapshots under a shared login, of those [`repository_to_check`] asked for.
+pub fn view_detail(
+    r: &Restore,
+    source: Option<&Snapshot>,
+    logins: &LoginRepositories,
+) -> RestoreDetail {
     let status = r.status.as_ref();
     RestoreDetail {
         row: restore_row(r, source),
         source: status.and_then(|s| s.resolved.as_ref()).map(|resolved| {
             let owner_ns = r.metadata.namespace.as_deref().unwrap_or_default();
+            let shown = resolved
+                .identity
+                .as_ref()
+                .map(|id| logins.show(resolved.repository.as_ref(), owner_ns, id));
             RestoreSourceView {
                 resolution: resolved.resolution.as_ref().map(resolution_label),
                 // An absent ref namespace resolves against the Restore's own,
@@ -232,10 +243,8 @@ pub fn view_detail(r: &Restore, source: Option<&Snapshot>) -> RestoreDetail {
                     name: s.name.clone(),
                 }),
                 pinned_at: resolved.pinned_at.clone(),
-                identity: resolved
-                    .identity
-                    .as_ref()
-                    .map(kopiur_api::identity::identity_string),
+                identity: shown.as_ref().map(|s| s.identity.clone()),
+                recorded_identity: shown.and_then(|s| s.recorded),
             }
         }),
         selected_paths: r
@@ -258,6 +267,20 @@ pub fn view_detail(r: &Restore, source: Option<&Snapshot>) -> RestoreDetail {
             .map(|t| t.lines().map(redact_text).collect())
             .unwrap_or_default(),
     }
+}
+
+/// **Pure.** The repository that decides how the identity a restore reads is worded,
+/// if its path could name a policy at all.
+fn repository_to_check(r: &Restore) -> BTreeMap<String, RepositoryRef> {
+    let owner_ns = r.metadata.namespace.as_deref().unwrap_or_default();
+    r.status
+        .as_ref()
+        .and_then(|s| s.resolved.as_ref())
+        .filter(|res| res.identity.as_ref().is_some_and(may_be_under_login))
+        .and_then(|res| res.repository.as_ref())
+        .map(|repository| absolute(repository, owner_ns))
+        .into_iter()
+        .collect()
 }
 
 /// **Pure.** The retry record of a direct restore that has failed to reach its
@@ -422,7 +445,9 @@ async fn detail(
             )
         })?;
     let source = source_snapshot(&app.source, &id, &client, &restore).await?;
-    Ok(Json(view_detail(&restore, source.as_deref())))
+    let wanted = repository_to_check(&restore);
+    let logins = login_repositories::load(&app.source, &id, &client, &wanted).await;
+    Ok(Json(view_detail(&restore, source.as_deref(), &logins)))
 }
 
 #[cfg(test)]

@@ -358,8 +358,8 @@ fn a_known_operator_namespace_bypasses_the_cluster_lookup() {
 }
 
 #[test]
-fn a_session_needs_a_repository_kopia_opens_itself() {
-    let repo = |spec: serde_json::Value| -> Repository {
+fn a_session_opens_with_the_password_of_its_route() {
+    let repo = |spec: serde_json::Value| -> kopiur_api::Repository {
         serde_json::from_value(serde_json::json!({
             "apiVersion": kopiur_api::consts::API_VERSION,
             "kind": "Repository",
@@ -368,31 +368,29 @@ fn a_session_needs_a_repository_kopia_opens_itself() {
         }))
         .unwrap()
     };
-    let encryption = serde_json::json!({ "passwordSecretRef": { "name": "pw" } });
     let direct = repo(serde_json::json!({
-        "backend": { "s3": { "bucket": "b" } }, "encryption": encryption,
+        "backend": { "s3": { "bucket": "b" } },
+        "encryption": { "passwordSecretRef": { "name": "pw", "key": "KOPIA_PASSWORD" } },
     }));
-    let opened = direct_encryption(AnyRepository::from(&direct)).unwrap();
-    assert_eq!(opened.password_secret_ref.name, "pw");
+    let opened = RepoHandle::open(AnyRepository::from(&direct)).unwrap();
+    assert_eq!(opened.route.credentials().password().name, "pw");
+    assert_eq!(opened.remapped_password_key(), None);
 
     let server = repo(serde_json::json!({ "backend": { "kopiaServer": {
         "url": "https://kopia:51515",
-        "login": { "username": "u", "hostname": "h", "passwordSecretRef": { "name": "login" } },
+        "login": { "username": "u", "hostname": "h",
+                   "passwordSecretRef": { "name": "login", "key": "pass" } },
     } } }));
-    let err = direct_encryption(AnyRepository::from(&server)).unwrap_err();
-    assert!(
-        matches!(
-            err,
-            OpsError::RepositoryUnopenable(UnopenableRepository::KopiaServer(_))
-        ),
-        "{err:?}"
-    );
-    assert_eq!(err.kind(), crate::error::OpsErrorKind::Invalid);
+    let opened = RepoHandle::open(AnyRepository::from(&server)).unwrap();
+    assert_eq!(opened.route.credentials().password().name, "login");
+    assert_eq!(opened.remapped_password_key(), Some("pass"));
 
     let unreadable = repo(serde_json::json!({ "backend": { "s3": { "bucket": "b" } } }));
-    let msg = direct_encryption(AnyRepository::from(&unreadable))
-        .unwrap_err()
-        .to_string();
+    let err = RepoHandle::open(AnyRepository::from(&unreadable))
+        .err()
+        .expect("no password");
+    assert_eq!(err.kind(), crate::error::OpsErrorKind::Invalid);
+    let msg = err.to_string();
     assert!(
         msg.contains("\"nas\"") && msg.contains("Fix: set spec.encryption"),
         "{msg}"

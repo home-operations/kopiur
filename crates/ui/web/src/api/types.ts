@@ -59,6 +59,7 @@ export type { ReplicationPhaseView } from "./types/ReplicationPhaseView";
 export type { ReplicationRunBody } from "./types/ReplicationRunBody";
 export type { ReplicationsView } from "./types/ReplicationsView";
 export type { RepoVerificationView } from "./types/RepoVerificationView";
+export type { RepositoryAccessView } from "./types/RepositoryAccessView";
 export type { RepositoryDetail } from "./types/RepositoryDetail";
 export type { RepositoryGraph } from "./types/RepositoryGraph";
 export type { AdmittedNamespacesView } from "./types/AdmittedNamespacesView";

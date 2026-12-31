@@ -10,6 +10,8 @@ mod path_store;
 
 use std::collections::BTreeMap;
 
+use kopiur_api::backend::ServerUrl;
+
 use super::creds::KopiaScheme;
 use crate::translate::{Disposition, FieldNote};
 use crate::volsync_types::MoverVolume;
@@ -194,6 +196,26 @@ fn unsupported_scheme(url: &str) -> String {
     )
 }
 
+/// The error for a URL that names a kopia repository server. Kopiur can use one, but
+/// not from what the fork's Secret holds: it has no login, and no way to verify the
+/// certificate.
+///
+/// The URL is only repeated when it is a valid server address, because an invalid one
+/// may hold a password.
+fn kopia_server(url: &str) -> String {
+    let server = match ServerUrl::parse(url) {
+        Ok(address) => format!("{:?} is a kopia repository server", address.as_str()),
+        Err(why) => format!(
+            "this is a kopia repository server, at an address kopiur does not accept ({why})"
+        ),
+    };
+    format!(
+        "KOPIA_REPOSITORY: {server}. Kopiur can use one, but the Secret does not say which user \
+         to log in as or how to verify the server's certificate; write the kopiur Repository \
+         by hand, with spec.backend.kopiaServer (url, trust, login) and without spec.encryption"
+    )
+}
+
 /// Parse a fork `KOPIA_REPOSITORY` URL (+ the Secret's backend env keys) into a
 /// kopiur Backend plan. The fork's URL forms are kopia-native (`s3://bucket`),
 /// NOT restic's (`s3:endpoint/bucket`) — see the fork's `mover-kopia/entry.sh`.
@@ -207,7 +229,11 @@ pub fn backend_from_kopia_repository(
         .iter()
         .find_map(|(prefix, handler)| url.strip_prefix(prefix).map(|rest| (rest, *handler)))
     else {
-        return Err(unsupported_scheme(url));
+        // `http` too: kopia speaks only TLS to a server, and says so better here.
+        return Err(match url.split_once("://") {
+            Some(("https" | "http", _)) => kopia_server(url),
+            Some(_) | None => unsupported_scheme(url),
+        });
     };
     let mut ctx = SchemeCtx::new(input);
     let (backend, scheme, mut derived) = handler(&mut ctx, rest)?;

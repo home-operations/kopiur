@@ -18,8 +18,15 @@
  * unknown rather than under healthy.
  */
 
-import type { CatalogCoverageView, RepositoryPhaseView, RepositorySummary } from "../api/types";
+import type {
+  CatalogCoverageView,
+  RepositoryAccessView,
+  RepositoryPhaseView,
+  RepositorySummary,
+} from "../api/types";
 import { unknownVariant } from "../util/assertNever";
+import type { Absence } from "./StatStrip";
+import { NOT_REPORTED } from "./unwired";
 import { EMPTY_CELL } from "../util/format";
 import { HEALTH_ORDER, type HealthKey, type Lamp, healthLamp } from "./health";
 
@@ -73,9 +80,11 @@ export function repositoryPhaseLabel(phase: RepositoryPhaseView | null | undefin
  * (#476). A `complete` or unreported scan needs none — the count is the whole
  * repository — so this returns `null` and the count stands alone. Otherwise the
  * count is only the newest window, and saying so is the point of the field.
+ * What a partial listing leaves out depends on how the repository is reached.
  */
 export function catalogCoverageNote(
   coverage: CatalogCoverageView | null | undefined,
+  access: RepositoryAccessView,
 ): string | null {
   if (coverage === null || coverage === undefined) {
     return null;
@@ -87,7 +96,7 @@ export function catalogCoverageNote(
       case "capped":
         return "newest window only";
       case "partial":
-        return "newest window only; deleted snapshots are not expired";
+        return partialNote(access);
       default:
         return unknownVariant(coverage, "CatalogCoverageView");
     }
@@ -95,15 +104,125 @@ export function catalogCoverageNote(
   return coverage.unknown.raw;
 }
 
+/** How a repository is reached, as everything on screen reads it. */
+type Access =
+  | { kind: "direct" }
+  | { kind: "hostsWebUi" }
+  | { kind: "kopiaServer"; server: KopiaServer }
+  /** Missing, or a variant this bundle does not know: never taken for direct storage. */
+  | { kind: "unknown"; label: string };
+
+/** The kopia server in front of a repository, as far as its spec is readable. */
+interface KopiaServer {
+  url?: string | null;
+  login?: string | null;
+}
+
 /**
- * How clients reach the repository — deliberately not `mode`.
+ * The one reading of the wire value; everything below switches on its result, so
+ * a new variant does not compile until each of them has an answer for it.
  *
- * `serverBacked` and `mode` are independent (the summary's own doc says so):
- * a read-only repository can be fronted by a kopia repository server or
- * talked to directly, and a UI that conflated them could not say which.
+ * The type says the field is always there. While a new version rolls out, an old
+ * pod can still answer a new page without it.
  */
-export function accessLabel(summary: RepositorySummary): string {
-  return summary.serverBacked ? "Repository server" : "Direct to backend";
+export function readAccess(access: RepositoryAccessView | undefined): Access {
+  if (access === undefined) {
+    return { kind: "unknown", label: NOT_REPORTED };
+  }
+  if (typeof access === "string") {
+    switch (access) {
+      case "direct":
+      case "hostsWebUi":
+        return { kind: access };
+      default:
+        return { kind: "unknown", label: unknownVariant(access, "RepositoryAccessView") };
+    }
+  }
+  if ("kopiaServer" in access) {
+    return { kind: "kopiaServer", server: access.kopiaServer };
+  }
+  return { kind: "unknown", label: unknownVariant(access, "RepositoryAccessView") };
+}
+
+/**
+ * How kopiur reaches the repository — deliberately not `mode`.
+ *
+ * `access` and `mode` are independent (the summary's own doc says so): a
+ * read-only repository can be behind a kopia server or opened directly, and a
+ * UI that conflated them could not say which.
+ */
+export function accessLabel(view: RepositoryAccessView): string {
+  const access = readAccess(view);
+  switch (access.kind) {
+    case "direct":
+      return "Direct to backend";
+    case "hostsWebUi":
+      return "Direct, hosts a web UI";
+    case "kopiaServer":
+      return "Through a kopia server";
+    case "unknown":
+      return access.label;
+  }
+}
+
+/** The kopia server kopiur logs in to for this repository; `null` when none is known. */
+export function kopiaServer(view: RepositoryAccessView): KopiaServer | null {
+  const access = readAccess(view);
+  return access.kind === "kopiaServer" ? access.server : null;
+}
+
+/**
+ * A number about the repository's storage, or why there is none.
+ *
+ * Only a kopia server sees the storage behind it. What the operator adds up
+ * there is the size of the snapshots its login is shown, which would read as
+ * the size of the repository.
+ */
+export function storageFact<T>(view: RepositoryAccessView, value: T): T | Absence {
+  const access = readAccess(view);
+  switch (access.kind) {
+    case "direct":
+    case "hostsWebUi":
+      return value;
+    case "kopiaServer":
+      return { absent: "quiet", text: "not visible" };
+    case "unknown":
+      return { absent: "quiet", text: NOT_REPORTED };
+  }
+}
+
+/** Whether {@link storageFact} shows the number, for whatever else would reveal it. */
+export function storageVisible(view: RepositoryAccessView): boolean {
+  return storageFact(view, null) === null;
+}
+
+/** How movers reach it, as a clause of the verdict. */
+function accessClause(view: RepositoryAccessView): string {
+  const access = readAccess(view);
+  switch (access.kind) {
+    case "direct":
+    case "hostsWebUi":
+      return "reached directly by every mover";
+    case "kopiaServer":
+      return "reached through a kopia server";
+    case "unknown":
+      return `access ${access.label}`;
+  }
+}
+
+/** Why a partial listing falls short of the repository. */
+function partialNote(view: RepositoryAccessView): string {
+  const access = readAccess(view);
+  switch (access.kind) {
+    case "direct":
+    case "hostsWebUi":
+      return "newest window only; deleted snapshots are not expired";
+    case "kopiaServer":
+      // The listing can be cut short as well, and the wire does not say which it was.
+      return "at most what the server shows this login, and possibly only the newest; deleted snapshots are not expired";
+    case "unknown":
+      return "possibly not all of them; deleted snapshots are not expired";
+  }
 }
 
 /** The rows whose lamp is `health`; every row when no lamp is asked for. */
@@ -155,9 +274,7 @@ export function repositoryVerdict(summary: RepositorySummary): RepositoryVerdict
     summary.phase === null || summary.phase === undefined
       ? "the operator has written no phase yet"
       : `phase ${repositoryPhaseLabel(summary.phase)}`;
-  const access = summary.serverBacked
-    ? "reached through a repository server"
-    : "reached directly by every mover";
+  const access = accessClause(summary.access);
   const clause = summary.suspended
     ? `it is suspended, so it is taking no new backups (${phase})`
     : `${phase}, ${modeClause(summary.mode)}, ${access}`;

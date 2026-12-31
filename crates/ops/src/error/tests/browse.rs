@@ -62,6 +62,7 @@ fn cross_namespace_creds_offer_three_outs() {
 #[test]
 fn cluster_repo_secret_without_namespace_names_the_field() {
     let msg = OpsError::ClusterRepoSecretNamespaceMissing {
+        field: "secretRef.namespace",
         secret: "creds".into(),
         repository: "nas".into(),
     }
@@ -94,6 +95,7 @@ fn operator_namespace_unresolvable_names_the_configmap_and_the_discovery_rule() 
 #[test]
 fn ca_bundle_unresolvable_names_the_cause_and_the_fix() {
     let msg = OpsError::CaBundleUnresolvable {
+        field: "tls.caBundleRef",
         repository: "nas".into(),
         detail: "ConfigMap team-a/internal-ca has no key \"ca.crt\"".into(),
         fix: "add the PEM CA bundle under that key".into(),

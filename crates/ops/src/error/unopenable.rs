@@ -1,13 +1,14 @@
 //! [`UnopenableRepository`]: a repository a browse session cannot open.
 
-use kopiur_mover::repo_meta::KopiaServerUnsupported;
+use kopiur_mover::repo_meta::ConnectError;
 
 /// Why the snapshot's repository cannot be opened for a session.
 #[derive(Debug, thiserror::Error)]
 pub enum UnopenableRepository {
-    /// It is behind a kopia server, which a session cannot log in to yet.
+    /// Its spec reads fine, but no session can be started from it: the CA bundle of
+    /// its kopia server is unusable.
     #[error(transparent)]
-    KopiaServer(#[from] KopiaServerUnsupported),
+    Connect(#[from] ConnectError),
     /// Its spec does not say how to open it.
     #[error("repository {repository:?} cannot be opened: {source}")]
     Spec {

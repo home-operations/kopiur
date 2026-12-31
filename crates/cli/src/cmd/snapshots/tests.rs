@@ -50,7 +50,7 @@ status:
 fn row_renders_the_succeeded_snapshot() {
     let snap: Snapshot = from_yaml(SUCCEEDED_SNAPSHOT);
     let now = Utc.with_ymd_and_hms(2026, 6, 11, 12, 0, 0).unwrap();
-    let cells = row(&snap, now, false, false);
+    let cells = row(&snap, now, false, false, &Default::default());
     assert_eq!(
         cells,
         vec![
@@ -71,7 +71,7 @@ fn row_renders_the_succeeded_snapshot() {
 fn wide_row_appends_identity_deletion_policy_pin_recorded_and_description() {
     let snap: Snapshot = from_yaml(SUCCEEDED_SNAPSHOT);
     let now = Utc.with_ymd_and_hms(2026, 6, 11, 12, 0, 0).unwrap();
-    let cells = row(&snap, now, true, true);
+    let cells = row(&snap, now, true, true, &Default::default());
     // -A inserts NAMESPACE after NAME.
     assert_eq!(cells[1], "media");
     let tail = &cells[cells.len() - 6..];
@@ -94,7 +94,7 @@ fn wide_row_renders_recorded_identity_and_description() {
     status.snapshot.as_mut().unwrap().description =
         Some("pre-upgrade snapshot with a description far past the forty character cap".into());
     let now = Utc.with_ymd_and_hms(2026, 6, 11, 12, 0, 0).unwrap();
-    let cells = row(&snap, now, false, true);
+    let cells = row(&snap, now, false, true, &Default::default());
     let tail = &cells[cells.len() - 3..];
     // uid recorded, gid image-determined → `3001:-`; description truncated
     // with an ellipsis (the full value stays available via -o yaml).
@@ -140,11 +140,11 @@ status:
 "#,
     );
     let now = Utc.with_ymd_and_hms(2026, 6, 11, 12, 0, 0).unwrap();
-    let cells = row(&snap, now, false, true);
+    let cells = row(&snap, now, false, true, &Default::default());
     // Namespace-qualified (OPS-14): an absent ref namespace is the Snapshot's.
     assert_eq!(cells.last().unwrap(), "Repository/media/nas-src:src999");
     // Narrow (non-wide) rows still render the origin column as replicated.
-    let narrow = row(&snap, now, false, false);
+    let narrow = row(&snap, now, false, false, &Default::default());
     assert!(narrow.contains(&"replicated".to_string()), "{narrow:?}");
 }
 
@@ -167,7 +167,7 @@ status:
 "#,
     );
     let now = Utc.with_ymd_and_hms(2026, 6, 11, 12, 0, 0).unwrap();
-    let cells = row(&snap, now, false, false);
+    let cells = row(&snap, now, false, false, &Default::default());
     assert_eq!(
         cells,
         vec![
@@ -192,10 +192,18 @@ fn empty_table_says_no_snapshots_with_scope() {
         &Scope::Namespace("media".into()),
         OutputFormat::Table,
         now,
+        &Default::default(),
     )
     .unwrap();
     assert_eq!(out, "No snapshots found in namespace media.\n");
-    let out = render_list(&[], &Scope::All, OutputFormat::Table, now).unwrap();
+    let out = render_list(
+        &[],
+        &Scope::All,
+        OutputFormat::Table,
+        now,
+        &Default::default(),
+    )
+    .unwrap();
     assert_eq!(out, "No snapshots found.\n");
 }
 
@@ -208,6 +216,7 @@ fn name_output_matches_kubectl_o_name() {
         &Scope::Namespace("media".into()),
         OutputFormat::Name,
         now,
+        &Default::default(),
     )
     .unwrap();
     assert_eq!(
@@ -220,7 +229,14 @@ fn name_output_matches_kubectl_o_name() {
 fn json_output_is_a_v1_list_of_verbatim_objects() {
     let snap: Snapshot = from_yaml(SUCCEEDED_SNAPSHOT);
     let now = Utc::now();
-    let out = render_list(&[snap], &Scope::All, OutputFormat::Json, now).unwrap();
+    let out = render_list(
+        &[snap],
+        &Scope::All,
+        OutputFormat::Json,
+        now,
+        &Default::default(),
+    )
+    .unwrap();
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["kind"], "List");
     assert_eq!(v["items"][0]["kind"], "Snapshot");
@@ -254,7 +270,51 @@ status:
 "#,
     );
     let now = Utc.with_ymd_and_hms(2026, 6, 11, 12, 0, 0).unwrap();
-    let cells = row(&snap, now, false, true);
+    let cells = row(&snap, now, false, true, &Default::default());
     assert_eq!(cells[6], "7", "files cell: {cells:?}");
     assert_eq!(cells[9], "cfg@media", "identity cell: {cells:?}");
+}
+
+/// Behind a kopia server that records everything under one login, the row names the
+/// policy, and keeps the name `restore --identity` takes.
+#[test]
+fn wide_row_names_the_policy_behind_a_shared_login() {
+    let snap: Snapshot = from_yaml(
+        &SUCCEEDED_SNAPSHOT
+            .replace("username: nightly", "username: kopiur")
+            .replace("hostname: media", "hostname: home")
+            .replace(
+                "sourcePath: /pvc/data",
+                "sourcePath: /media/nightly/pvc/data",
+            ),
+    );
+    let repo: kopiur_api::Repository = from_yaml(
+        r#"
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Repository
+metadata: { name: nas, namespace: media }
+spec:
+  backend:
+    kopiaServer:
+      url: https://kopia:51515
+      login: { username: kopiur, hostname: home, passwordSecretRef: { name: login } }
+      snapshotIdentity: Login
+"#,
+    );
+    let mut logins = LoginRepositories::default();
+    logins.add((&repo).into());
+    let now = Utc.with_ymd_and_hms(2026, 6, 11, 4, 0, 0).unwrap();
+    let identity = headers(false, true)
+        .iter()
+        .position(|h| *h == "IDENTITY")
+        .unwrap();
+    assert_eq!(
+        row(&snap, now, false, true, &logins)[identity],
+        "nightly@media:/pvc/data (recorded as kopiur@home:/media/nightly/pvc/data)"
+    );
+    // Without the repository, what is recorded is still true.
+    assert_eq!(
+        row(&snap, now, false, true, &Default::default())[identity],
+        "kopiur@home:/media/nightly/pvc/data"
+    );
 }

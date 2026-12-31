@@ -86,7 +86,7 @@ fn a_repository_row_carries_its_stats_and_health() {
     assert_eq!(row.health, Health::Healthy);
     assert_eq!(row.backend.as_deref(), Some("S3"));
     assert_eq!(row.mode, "ReadWrite", "spec.mode, defaulted");
-    assert!(!row.server_backed, "no repository server is configured");
+    assert_eq!(row.access, RepositoryAccessView::Direct);
     assert!(!row.suspended);
     assert_eq!(row.snapshot_count, Some(412));
     assert_eq!(row.total_size_bytes, Some(987_654_321));
@@ -184,8 +184,8 @@ spec:
 
 #[test]
 fn the_access_path_and_the_access_rights_are_separate_fields() {
-    // A read-ONLY repository fronted by a server: the pairing that a single
-    // `mode` field could not express, and the reason `server_backed` exists.
+    // A read-ONLY repository that also hosts a web UI: the pairing that a single
+    // `mode` field could not express, and the reason `access` exists.
     let served: Repository = from_yaml(
         r#"
 apiVersion: kopiur.home-operations.com/v1alpha1
@@ -203,7 +203,7 @@ status:
     );
     let row = view_repository(&served);
     assert_eq!(row.mode, "ReadOnly");
-    assert!(row.server_backed);
+    assert_eq!(row.access, RepositoryAccessView::HostsWebUi);
     assert_eq!(
         row.server_endpoint.as_deref(),
         Some("kopiur-served.media.svc:51515")

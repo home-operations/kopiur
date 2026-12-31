@@ -165,6 +165,9 @@ fn maint_list(items: Vec<serde_json::Value>) -> (http::StatusCode, serde_json::V
 async fn maintenance_run_repository_lists_all_namespaces_with_namespaced_fallback_on_forbidden() {
     const ALL: &str = "/apis/kopiur.home-operations.com/v1alpha1/maintenances";
     const NS: &str = "/apis/kopiur.home-operations.com/v1alpha1/namespaces/media/maintenances";
+    // A caller who may not read it still gets the run: the refusal is a courtesy.
+    const REPO: &str =
+        "/apis/kopiur.home-operations.com/v1alpha1/namespaces/media/repositories/nas";
     let target = MaintenanceTarget::ByRepository {
         kind: RepositoryKind::Repository,
         name: "nas".into(),
@@ -173,22 +176,24 @@ async fn maintenance_run_repository_lists_all_namespaces_with_namespaced_fallbac
     // Cluster-wide list allowed: the explicit cross-namespace Maintenance in
     // `ops` is found; the same-name one in `backup` (no ref ns) is not.
     let log = crate::testutil::RequestLog::default();
-    let client = crate::testutil::mock_client(log.clone(), |_m, path| {
-        assert_eq!(path, ALL, "unexpected request to {path}");
-        maint_list(vec![
+    let client = crate::testutil::mock_client(log.clone(), |_m, path| match path {
+        REPO => crate::testutil::forbidden_status("repositories is forbidden"),
+        ALL => maint_list(vec![
             maint_json("ops-nas", "ops", Some("media")),
             maint_json("backup-nas", "backup", None),
-        ])
+        ]),
+        other => panic!("unexpected request to {other}"),
     });
     let found = resolve(&run_ctx(client), &target).await.expect("found");
     assert_eq!(found.maintenance.name_any(), "ops-nas");
     assert_eq!(found.search, CandidateSearch::AllNamespaces);
     assert_eq!(found.search.incomplete_warning(), None);
-    assert_eq!(log.lock().unwrap().len(), 1);
+    assert_eq!(log.lock().unwrap().len(), 2, "the repository, one list");
 
     // Cluster-wide list Forbidden: fall back to `-n media`.
     let log = crate::testutil::RequestLog::default();
     let client = crate::testutil::mock_client(log.clone(), |_m, path| match path {
+        REPO => crate::testutil::forbidden_status("repositories is forbidden"),
         ALL => crate::testutil::forbidden_status("maintenances is forbidden"),
         NS => maint_list(vec![maint_json("local", "media", None)]),
         other => panic!("unexpected request to {other}"),
@@ -211,9 +216,9 @@ async fn maintenance_run_repository_lists_all_namespaces_with_namespaced_fallbac
     );
     assert!(warning.contains("Repository/nas"), "{warning}");
     let seen = log.lock().unwrap().clone();
-    assert_eq!(seen.len(), 2, "{seen:?}");
-    assert!(seen[0].starts_with(&format!("GET {ALL}")), "{seen:?}");
-    assert!(seen[1].starts_with(&format!("GET {NS}")), "{seen:?}");
+    assert_eq!(seen.len(), 3, "{seen:?}");
+    assert!(seen[1].starts_with(&format!("GET {ALL}")), "{seen:?}");
+    assert!(seen[2].starts_with(&format!("GET {NS}")), "{seen:?}");
 
     // Fallback with no covering Maintenance: NotFound names the blind spot.
     let client = crate::testutil::mock_client(Default::default(), |_m, path| match path {
@@ -331,4 +336,99 @@ fn the_logs_hint_for_a_long_name_selects_the_bounded_label_value() {
         kopiur_api::naming::label_value(&long)
     );
     assert!(detail.contains(&want), "{detail}");
+}
+
+/// Nothing covers a repository behind a kopia server, and nothing should. "Not found"
+/// would send its reader off to create a Maintenance, which is refused there.
+#[tokio::test]
+async fn a_run_on_a_kopia_server_says_who_runs_maintenance() {
+    const ALL: &str = "/apis/kopiur.home-operations.com/v1alpha1/maintenances";
+    const REPO: &str =
+        "/apis/kopiur.home-operations.com/v1alpha1/namespaces/media/repositories/nas";
+    let run = |backend: serde_json::Value| async move {
+        let client = crate::testutil::mock_client(Default::default(), move |_m, path| match path {
+            ALL => maint_list(vec![]),
+            REPO => (
+                http::StatusCode::OK,
+                serde_json::json!({
+                    "apiVersion": kopiur_api::consts::API_VERSION,
+                    "kind": "Repository",
+                    "metadata": { "name": "nas", "namespace": "media" },
+                    "spec": { "backend": backend },
+                }),
+            ),
+            other => panic!("unexpected request to {other}"),
+        });
+        let target = MaintenanceTarget::ByRepository {
+            kind: RepositoryKind::Repository,
+            name: "nas".into(),
+        };
+        resolve(&run_ctx(client), &target).await.err().unwrap()
+    };
+    let err = run(serde_json::json!({ "kopiaServer": {
+        "url": "https://kopia:51515",
+        "login": { "username": "u", "hostname": "h", "passwordSecretRef": { "name": "p" } },
+    } }))
+    .await;
+    assert!(matches!(err, OpsError::ServerRunsMaintenance(_)), "{err:?}");
+    let msg = err.to_string();
+    assert!(msg.contains("Repository/nas"), "{msg}");
+    assert!(msg.contains("whoever runs that server"), "{msg}");
+    assert!(msg.contains("Fix: "), "{msg}");
+
+    let err = run(serde_json::json!({ "s3": { "bucket": "b" } })).await;
+    assert!(matches!(err, OpsError::NotFound { .. }), "{err:?}");
+}
+
+/// A Maintenance somebody wrote by hand for such a repository is refused by the
+/// operator, which would leave a request for a run unanswered. So none is stamped,
+/// whether the run names the repository or the Maintenance, here a cross-namespace one.
+#[tokio::test]
+async fn a_maintenance_for_a_kopia_server_is_never_asked_to_run() {
+    const API: &str = "/apis/kopiur.home-operations.com/v1alpha1";
+    let resolved = |target: MaintenanceTarget, ref_ns: &'static str, backend: serde_json::Value| async move {
+        let client = crate::testutil::mock_client(Default::default(), move |method, path| {
+            assert_eq!(method, http::Method::GET, "nothing is written: {path}");
+            let covering = maint_json("by-hand", "media", Some(ref_ns));
+            match path.strip_prefix(API).unwrap() {
+                "/maintenances" => maint_list(vec![covering]),
+                "/namespaces/media/maintenances/by-hand" => (http::StatusCode::OK, covering),
+                p if p == format!("/namespaces/{ref_ns}/repositories/nas") => (
+                    http::StatusCode::OK,
+                    serde_json::json!({
+                        "apiVersion": kopiur_api::consts::API_VERSION,
+                        "kind": "Repository",
+                        "metadata": { "name": "nas", "namespace": ref_ns },
+                        "spec": { "backend": backend },
+                    }),
+                ),
+                other => panic!("unexpected request to {other}"),
+            }
+        });
+        resolve(&run_ctx(client), &target).await
+    };
+    let by_repository = || MaintenanceTarget::ByRepository {
+        kind: RepositoryKind::Repository,
+        name: "nas".into(),
+    };
+    let named = || MaintenanceTarget::Named("by-hand".into());
+    let server = serde_json::json!({ "kopiaServer": {
+        "url": "https://kopia:51515",
+        "login": { "username": "u", "hostname": "h", "passwordSecretRef": { "name": "p" } },
+    } });
+    for (target, ref_ns) in [
+        (by_repository(), "media"),
+        (named(), "media"),
+        (named(), "infra"),
+    ] {
+        let got = resolved(target, ref_ns, server.clone()).await;
+        let err = got.map(|r| r.maintenance.name_any()).unwrap_err();
+        assert!(matches!(err, OpsError::ServerRunsMaintenance(_)), "{err:?}");
+        assert!(err.to_string().contains("Repository/nas"), "{err}");
+    }
+    let direct = serde_json::json!({ "s3": { "bucket": "b" } });
+    for target in [by_repository(), named()] {
+        let found = resolved(target, "media", direct.clone()).await.unwrap();
+        assert_eq!(found.maintenance.name_any(), "by-hand");
+    }
 }

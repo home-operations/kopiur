@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 
 use super::extractor_rejection_tests::{get_from, wired_state_at};
 
+mod kopia_server;
+
 /// What the stand-in answers: one object, the items of a list, a refusal, or a
 /// failure of its own.
 #[derive(Clone)]

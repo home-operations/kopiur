@@ -5,8 +5,15 @@ import { EMPTY_CELL, humanBytes, humanCount } from "../util/format";
 import { ColumnLedger } from "./ColumnLedger";
 import { ObjectCell } from "./ObjectCell";
 import { HealthBadge } from "./HealthBadge";
-import { accessLabel, repositoryPhaseLabel } from "./repository";
+import {
+  accessLabel,
+  kopiaServer,
+  repositoryPhaseLabel,
+  storageFact,
+  storageVisible,
+} from "./repository";
 import { NotReported } from "./NotReported";
+import { ValueOrAbsence } from "./StatStrip";
 import { RelativeTime } from "./RelativeTime";
 import { admitsShort, admitsText } from "./admits";
 import { KIND_META } from "./kind";
@@ -84,9 +91,9 @@ function repositorySortValue(repository: RepositorySummary, id: RepositoryColumn
     case "snapshots":
       return repository.snapshotCount ?? null;
     case "size":
-      return repository.totalSizeBytes ?? null;
+      return storageVisible(repository.access) ? (repository.totalSizeBytes ?? null) : null;
     case "indexBlobs":
-      return repository.indexBlobCount ?? null;
+      return storageVisible(repository.access) ? (repository.indexBlobCount ?? null) : null;
     case "lastObserved":
       return timeValue(repository.lastObservedAt);
     case "access":
@@ -140,30 +147,39 @@ function repositoryCell(repository: RepositorySummary, id: RepositoryColumn, now
     }
     case "phase":
       return repositoryPhaseLabel(repository.phase);
-    case "access":
+    case "access": {
+      // The kopia server in front of it, or the web UI kopiur hosts for it.
+      const address = kopiaServer(repository.access)?.url ?? repository.serverEndpoint;
       return (
         <div className="repo-table__access">
           <span>{repository.mode}</span>
           {/* Direct to the backend is how nearly every repository is reached:
-              only the other way is worth a word on the row. */}
-          {repository.serverBacked ? (
-            <span className="table__note">{accessLabel(repository)}</span>
+              only another way is worth a word on the row. */}
+          {repository.access !== "direct" ? (
+            <span className="table__note">{accessLabel(repository.access)}</span>
           ) : null}
-          {repository.serverEndpoint !== null &&
-          repository.serverEndpoint !== undefined &&
-          repository.serverEndpoint.length > 0 ? (
-            <span className="table__note mono">{repository.serverEndpoint}</span>
+          {address !== null && address !== undefined && address.length > 0 ? (
+            <span className="table__note mono">{address}</span>
           ) : null}
         </div>
       );
+    }
     case "backend":
       return repository.backend ?? EMPTY_CELL;
     case "snapshots":
       return humanCount(repository.snapshotCount);
     case "size":
-      return humanBytes(repository.totalSizeBytes);
+      return (
+        <ValueOrAbsence
+          value={storageFact(repository.access, humanBytes(repository.totalSizeBytes))}
+        />
+      );
     case "indexBlobs":
-      return humanCount(repository.indexBlobCount);
+      return (
+        <ValueOrAbsence
+          value={storageFact(repository.access, humanCount(repository.indexBlobCount))}
+        />
+      );
     case "lastObserved":
       // No controller writes this today (see `unwired.tsx`), so in practice
       // it is always the "not reported" cell. It is still read first: the day

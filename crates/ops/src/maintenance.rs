@@ -9,14 +9,16 @@
 //! so every front end requests runs identically.
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use kopiur_api::common::RepositoryKind;
+use kopiur_api::common::{RepositoryKind, RepositoryRef};
 use kopiur_api::consts::{RUN_MODE_ANNOTATION, RUN_REQUESTED_ANNOTATION};
+use kopiur_api::repository::AnyRepository;
 use kopiur_api::{Maintenance, ManualRunMode, ManualRunPhase};
 use kube::ResourceExt;
 use kube::api::{Api, ListParams, Patch};
 
+use crate::browse::resolve::{get_cluster_repository, get_repository};
 use crate::ctx::{OpsCtx, merge_patch_params};
-use crate::error::{OpsError, classify_kube, scope_suffix};
+use crate::error::{OpsError, ServerRunsMaintenance, classify_kube, scope_suffix};
 
 /// Does this Maintenance cover the wanted repository `(kind, name, repo_ns)`?
 /// `repo_ns` is the repository's own namespace (`None` for a
@@ -188,6 +190,9 @@ pub struct Resolved {
 /// names the candidates rather than firing a run at a guess. A single match
 /// from a namespace-only fallback is returned with
 /// [`CandidateSearch::NamespaceOnly`], so the caller warns before acting.
+///
+/// Refused when the repository is behind a kopia server, even if a Maintenance names
+/// it: the operator refuses that Maintenance, so a request on it is never answered.
 pub async fn resolve(ctx: &OpsCtx, target: &MaintenanceTarget) -> Result<Resolved, OpsError> {
     let ns = ctx.namespace.as_str();
     let api: Api<Maintenance> = Api::namespaced(ctx.client.clone(), ns);
@@ -203,6 +208,8 @@ pub async fn resolve(ctx: &OpsCtx, target: &MaintenanceTarget) -> Result<Resolve
                     e,
                 )
             })?;
+            let owner_ns = maintenance.metadata.namespace.as_deref().unwrap_or(ns);
+            refuse_kopia_server(ctx, &maintenance.spec.repository, owner_ns).await?;
             return Ok(Resolved {
                 maintenance,
                 search: CandidateSearch::Named,
@@ -210,6 +217,12 @@ pub async fn resolve(ctx: &OpsCtx, target: &MaintenanceTarget) -> Result<Resolve
         }
         MaintenanceTarget::ByRepository { kind, name } => (*kind, name.as_str()),
     };
+    let wanted = RepositoryRef {
+        kind,
+        name: repo.to_string(),
+        namespace: None,
+    };
+    refuse_kopia_server(ctx, &wanted, ns).await?;
     // A Maintenance may live in ANY namespace: a ClusterRepository's managed
     // one usually sits in the OPERATOR namespace, and a Repository can be
     // covered by a Maintenance elsewhere that names `spec.repository.namespace`
@@ -265,6 +278,35 @@ pub async fn resolve(ctx: &OpsCtx, target: &MaintenanceTarget) -> Result<Resolve
                 .join(", "),
         }),
     }
+}
+
+/// Refuse a run on the repository `wanted` names, a reference on an object in
+/// `owner_ns`, when it is behind a kopia server. One that cannot be read passes: the
+/// caller may run maintenance without being allowed to read repositories.
+async fn refuse_kopia_server(
+    ctx: &OpsCtx,
+    wanted: &RepositoryRef,
+    owner_ns: &str,
+) -> Result<(), ServerRunsMaintenance> {
+    let is_server = |repo: AnyRepository<'_>| repo.spec_backend().kopia_server().is_some();
+    let name = wanted.name.as_str();
+    let behind_server = match wanted.kind {
+        RepositoryKind::Repository => {
+            let namespace = wanted.namespace.as_deref().unwrap_or(owner_ns);
+            get_repository(ctx, namespace, name)
+                .await
+                .is_ok_and(|r| is_server((&r).into()))
+        }
+        RepositoryKind::ClusterRepository => get_cluster_repository(ctx, name)
+            .await
+            .is_ok_and(|r| is_server((&r).into())),
+    };
+    if behind_server {
+        return Err(ServerRunsMaintenance {
+            repository: format!("{}/{name}", wanted.kind.kind_str()),
+        });
+    }
+    Ok(())
 }
 
 /// List every Maintenance that could cover a `kind` repository: cluster-wide,

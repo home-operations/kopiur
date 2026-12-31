@@ -20,7 +20,7 @@ export const detail: RepositoryDetail = {
     health: "degraded",
     backend: "S3",
     mode: "ReadWrite",
-    serverBacked: true,
+    access: "hostsWebUi",
     suspended: false,
     snapshotCount: 412,
     totalSizeBytes: 987654321,

@@ -31,6 +31,7 @@ pub mod events;
 pub mod gates;
 pub mod graph;
 mod kind_path;
+mod login_repositories;
 pub mod maintenance;
 pub mod me;
 pub mod namespaces;

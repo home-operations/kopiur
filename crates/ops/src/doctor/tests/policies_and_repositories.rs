@@ -195,3 +195,25 @@ fn a_failing_repository_still_lists_its_warn_level_findings() {
         "a Fail must not swallow the warn-level lines: {what}"
     );
 }
+
+#[test]
+fn a_kopia_server_repository_without_maintenance_is_healthy() {
+    let repo: Repository = serde_json::from_value(serde_json::json!({
+        "apiVersion": kopiur_api::consts::API_VERSION,
+        "kind": "Repository",
+        "metadata": { "name": "nas", "namespace": "media" },
+        "spec": { "backend": { "kopiaServer": {
+            "url": "https://kopia:51515",
+            "login": { "username": "u", "hostname": "h", "passwordSecretRef": { "name": "p" } },
+        } } },
+        "status": { "phase": "Ready", "conditions": [condition(
+            kopiur_api::consts::MAINTENANCE_CONFIGURED_CONDITION,
+            "False",
+            kopiur_api::consts::MAINTENANCE_MANAGED_BY_SERVER_REASON,
+            "the server's owner runs maintenance",
+        )] },
+    }))
+    .expect("repository fixture");
+    let outcome = check_repos_ready(&[summarize_repository(&repo)]);
+    assert!(matches!(outcome, Outcome::Pass), "{outcome:?}");
+}

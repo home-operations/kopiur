@@ -14,7 +14,7 @@ use kopiur_api::consts::{
 };
 use kopiur_api::naming::fnv1a;
 use kopiur_mover::jobs::{self};
-use kopiur_mover::repo_meta::{KopiaServerUnsupported, backend_to_direct_connect};
+use kopiur_mover::repo_meta::{ConnectError, backend_to_repository_connect};
 use kopiur_mover::workspec::{
     BrowseSessionOp, MoverWorkSpec, Operation, ResolvedIdentity, TargetRef,
 };
@@ -125,7 +125,7 @@ pub fn job_is_terminal(job: &Job) -> bool {
 pub fn session_work_spec(
     target: &BrowseTarget,
     ttl: Duration,
-) -> Result<MoverWorkSpec, KopiaServerUnsupported> {
+) -> Result<MoverWorkSpec, ConnectError> {
     Ok(MoverWorkSpec {
         version: 1,
         operation: Operation::BrowseSession(BrowseSessionOp {
@@ -136,8 +136,11 @@ pub fn session_work_spec(
             hostname: target.namespace.clone(),
             source_path: String::new(),
         },
-        repository: backend_to_direct_connect(&target.repo.backend, target.ca_bundle_pem.clone())?
-            .into(),
+        repository: backend_to_repository_connect(
+            &target.repo.backend,
+            target.repo.mode,
+            target.ca_bundle_pem.clone(),
+        )?,
         target_ref: TargetRef {
             api_version: kopiur_api::consts::API_VERSION.into(),
             kind: target.repo.kind.kind_str().into(),

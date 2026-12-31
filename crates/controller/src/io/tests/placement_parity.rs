@@ -10,6 +10,7 @@ use super::*;
 use kopiur_api::ExecutionMode;
 use kopiur_api::common::{RepositoryKind, SecretKeyRef};
 use kopiur_api::creds::{CredsPlacement, creds_placement, mover_creds_secret_refs};
+use kopiur_api::repository::RepositoryRoute;
 use kopiur_ops::browse::resolve::{
     BrowseTarget, RepoHandle, SessionCreds, SessionProjection, central_session, session_creds,
 };
@@ -106,8 +107,10 @@ fn session_placement(
         uid: "uid-repo".into(),
         namespace: repo_namespace(kind).map(str::to_string),
         execution,
+        route: RepositoryRoute::resolve(backend().split(), Some(&encryption(secret_ns)))
+            .expect("direct storage"),
         backend: backend(),
-        encryption: encryption(secret_ns),
+        mode: Default::default(),
         mover_defaults: None,
     };
     let session_namespace = match central_session(&repo) {

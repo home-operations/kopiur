@@ -84,7 +84,7 @@ const repository = (namespace: string, name: string): RepositorySummary => ({
   namespace,
   health: "healthy",
   mode: "ReadWrite",
-  serverBacked: false,
+  access: "direct",
   suspended: false,
 });
 

@@ -197,15 +197,23 @@ impl ExecSession {
 
 /// The session pod's `envFrom` entries for `creds` (password-first, as
 /// [`session_creds`] returns them), keyed so a password stored under a custom
-/// `passwordSecretRef.key` still reaches kopia as `KOPIA_PASSWORD` (#725). Pure.
+/// `passwordSecretRef.key` still reaches kopia as `KOPIA_PASSWORD` (#725).
+/// `password_key` is [`RepoHandle::remapped_password_key`]. Pure.
+///
+/// [`RepoHandle::remapped_password_key`]: crate::browse::resolve::RepoHandle::remapped_password_key
 pub(super) fn session_env_from(
     creds: &[SessionCreds],
-    encryption: &kopiur_api::common::Encryption,
+    password_key: Option<&str>,
 ) -> Vec<jobs::CredsEnvFrom> {
-    jobs::repo_creds(
-        creds.iter().map(|c| c.env_from_name().to_string()),
-        encryption,
-    )
+    creds
+        .iter()
+        .enumerate()
+        .map(|(idx, c)| {
+            // Only the first Secret holds the password.
+            let key = password_key.filter(|_| idx == 0);
+            jobs::CredsEnvFrom::plain(c.env_from_name()).with_password_key(key)
+        })
+        .collect()
 }
 
 /// Create the session Job (the work spec rides its pod env — the session is
@@ -228,7 +236,7 @@ pub(super) async fn create_session_job(
     // verbatim: from the namespace (as the repository references them, or the
     // user's self-managed ones), or from the operator's copies.
     let creds = session_creds(target, &name)?;
-    let creds_secrets = session_env_from(&creds, &target.repo.encryption);
+    let creds_secrets = session_env_from(&creds, target.repo.remapped_password_key());
     let projection = session_projection_metadata(&creds, &target.snapshot);
     let work_spec = session_work_spec(target, ttl).map_err(UnopenableRepository::from)?;
     let mover = resolve_mover_image(ctx, image).await?;

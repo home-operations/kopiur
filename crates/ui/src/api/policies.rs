@@ -14,13 +14,14 @@ use kopiur_api::common::{effective_policy_readiness, repo_key};
 use kopiur_api::gates::GateScope;
 use kopiur_api::snapshot_policy::{SourceShape, is_multi_repo, repository_refs, source_shape};
 use kopiur_api::{Snapshot, SnapshotPolicy, SnapshotSchedule};
-use kopiur_ops::snapshots::newest_first;
+use kopiur_ops::snapshots::{LoginRepositories, absolute, newest_first, repositories_to_check};
 use kopiur_ui_model::views::{
     PolicyDetail, PolicyRow, RepoVerificationView, RetentionView, SnapshotRow,
 };
 
 use crate::AppState;
 use crate::api::graph::policy_health;
+use crate::api::login_repositories;
 use crate::api::problem::{ApiError, not_found};
 use crate::api::repository_refs::{ListedRepositories, load_for_policies};
 use crate::api::run_outcome::{
@@ -178,6 +179,7 @@ pub fn view_detail(
     listed: &ListedRepositories,
     schedules: &[Arc<SnapshotSchedule>],
     snapshots: &[Arc<Snapshot>],
+    logins: &LoginRepositories,
 ) -> PolicyDetail {
     let name = policy.metadata.name.clone().unwrap_or_default();
     let conditions = policy
@@ -193,14 +195,25 @@ pub fn view_detail(
         .collect();
     recent.sort_by(|a, b| newest_first(a, b));
 
+    let identity = policy
+        .status
+        .as_ref()
+        .and_then(|s| s.resolved.as_ref())
+        .and_then(|r| r.identity.as_ref());
+    let mut repositories = repository_refs(&policy.spec);
+    let recorded_identity = match (repositories.next(), repositories.next(), identity) {
+        (Some(only), None, Some(id)) => {
+            let owner_ns = policy.metadata.namespace.as_deref().unwrap_or_default();
+            logins.recorded_name(only, owner_ns, id)
+        }
+        // Several repositories can record it under several names.
+        (Some(_) | None, _, _) => None,
+    };
+
     PolicyDetail {
         row: view_row_of(policy, listed),
-        identity: policy
-            .status
-            .as_ref()
-            .and_then(|s| s.resolved.as_ref())
-            .and_then(|r| r.identity.as_ref())
-            .map(kopiur_api::identity::identity_string),
+        identity: identity.map(kopiur_api::identity::identity_string),
+        recorded_identity,
         sources: sources_view(policy),
         retention: policy.spec.retention.as_ref().map(retention_view),
         verification: verification_view(policy),
@@ -212,7 +225,7 @@ pub fn view_detail(
         recent_snapshots: recent
             .iter()
             .take(RECENT_SNAPSHOTS)
-            .map(|s| view_row(s))
+            .map(|s| view_row(s, logins))
             .collect::<Vec<SnapshotRow>>(),
         gates: gate_hits(conditions, GateScope::covers_snapshot_policy),
         conditions: conditions_view(conditions),
@@ -273,7 +286,12 @@ async fn detail(
         std::slice::from_ref(&policy),
     )
     .await?;
-    Ok(Json(view_detail(&policy, &listed, &schedules, &snapshots)))
+    let mut wanted = repositories_to_check(snapshots.iter().map(|s| &**s));
+    wanted.extend(repository_refs(&policy.spec).map(|r| absolute(r, &namespace)));
+    let logins = login_repositories::load(&app.source, &id, &client, &wanted).await;
+    Ok(Json(view_detail(
+        &policy, &listed, &schedules, &snapshots, &logins,
+    )))
 }
 
 /// Whether a policy's repository set contains `key`. Exposed for the repository

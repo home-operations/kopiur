@@ -97,6 +97,23 @@ pub enum CliError {
         source: Box<kopiur_kopia::KopiaError>,
     },
 
+    /// `--local` could not log in to the repository's kopia server.
+    #[error(
+        "--local could not log in to {url}, the kopia server of repository {repository:?}: \
+         {source}. {advice}"
+    )]
+    LocalServer {
+        /// The repository name.
+        repository: String,
+        /// The server's address.
+        url: String,
+        /// Why it fails here, where that is not obvious, and the fix.
+        advice: String,
+        /// The kopia client error.
+        #[source]
+        source: Box<kopiur_kopia::KopiaError>,
+    },
+
     /// `--local` cannot mount a cluster-volume filesystem repository.
     #[error(
         "--local cannot read repository {repository:?}: it is on a cluster volume \

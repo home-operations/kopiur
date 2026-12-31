@@ -153,7 +153,7 @@ describe("RepositoryField", () => {
       namespace: "media",
       health: "healthy",
       mode: "direct",
-      serverBacked: false,
+      access: "direct",
       suspended: false,
     },
     {
@@ -162,7 +162,7 @@ describe("RepositoryField", () => {
       name: "shared",
       health: "healthy",
       mode: "direct",
-      serverBacked: false,
+      access: "direct",
       suspended: false,
     },
   ]);

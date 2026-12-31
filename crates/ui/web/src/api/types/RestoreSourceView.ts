@@ -24,6 +24,13 @@ snapshot?: SnapshotRefView | null,
  */
 pinnedAt?: string | null,
 /**
- * The resolved kopia identity (`user@host:/path`) the data is read from.
+ * The resolved kopia identity (`user@host:/path`) the data is read from, as the
+ * policy that wrote it calls itself where that is known.
  */
-identity?: string | null, };
+identity?: string | null,
+/**
+ * The identity kopia recorded, only when it is not [`Self::identity`]: behind a
+ * kopia server with `snapshotIdentity: Login`. It is what kopia's own tools and a
+ * restore by identity take.
+ */
+recordedIdentity?: string | null, };

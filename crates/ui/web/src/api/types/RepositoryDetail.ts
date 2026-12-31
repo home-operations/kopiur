@@ -34,7 +34,7 @@ catalog?: CatalogView | null,
  */
 health?: HealthProbeView | null,
 /**
- * Repository-server state, when running in server mode.
+ * The web UI kopiur hosts for this repository, once it runs.
  */
 server?: ServerView | null,
 /**

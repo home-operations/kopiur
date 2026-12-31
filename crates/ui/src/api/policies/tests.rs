@@ -210,7 +210,13 @@ status:
         })
         .collect();
 
-    let detail = view_detail(&policy, &all_listed(), &schedules, &snapshots);
+    let detail = view_detail(
+        &policy,
+        &all_listed(),
+        &schedules,
+        &snapshots,
+        &Default::default(),
+    );
     let schedule_names: Vec<&str> = detail.schedules.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(
         schedule_names,
@@ -344,7 +350,7 @@ status:
         run("with-ref", &label, Some(&long)),
         run("other-policy", "nightly", Some("nightly")),
     ];
-    let detail = view_detail(&policy, &all_listed(), &[], &snapshots);
+    let detail = view_detail(&policy, &all_listed(), &[], &snapshots, &Default::default());
     let mut names: Vec<&str> = detail
         .recent_snapshots
         .iter()

@@ -29,7 +29,7 @@ function summary(over: Partial<RepositorySummary>): RepositorySummary {
     health: "healthy",
     backend: "Filesystem",
     mode: "ReadWrite",
-    serverBacked: false,
+    access: "direct",
     suspended: false,
     ...over,
   };

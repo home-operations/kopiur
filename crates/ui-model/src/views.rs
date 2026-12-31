@@ -46,8 +46,8 @@ pub use refs::{
 };
 pub use replication::{ReplicationsView, RepositoryReplicationRow, SnapshotReplicationRow};
 pub use repository::{
-    AdmittedNamespacesView, CatalogCoverageView, CatalogView, HealthProbeView, RepositoryDetail,
-    RepositorySummary, SeedView, ServerView,
+    AdmittedNamespacesView, CatalogCoverageView, CatalogView, HealthProbeView,
+    RepositoryAccessView, RepositoryDetail, RepositorySummary, SeedView, ServerView,
 };
 pub use restore::{
     RestoreClaimView, RestoreDetail, RestoreRetryView, RestoreRow, RestoreSourceView,

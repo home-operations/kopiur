@@ -19,6 +19,7 @@ use crate::ctx::OpsCtx;
 use crate::error::OpsError;
 
 mod join;
+mod kopia_server;
 mod lookup;
 mod wait;
 
@@ -27,12 +28,6 @@ mod wait;
 /// follows the name the pod loads — here the operator's projected copy.
 #[test]
 fn session_env_from_keys_a_custom_password_key() {
-    let enc = |key: Option<&str>| -> kopiur_api::common::Encryption {
-        serde_json::from_value(serde_json::json!({
-            "passwordSecretRef": { "name": "creds", "key": key }
-        }))
-        .unwrap()
-    };
     let creds = vec![
         SessionCreds::Projected {
             source_namespace: "kopiur".into(),
@@ -41,7 +36,7 @@ fn session_env_from_keys_a_custom_password_key() {
         },
         SessionCreds::Direct("s3-keys".into()),
     ];
-    let out = session_env_from(&creds, &enc(Some("KOPIUR_PASSWORD")));
+    let out = session_env_from(&creds, Some("KOPIUR_PASSWORD"));
     assert_eq!(
         out,
         vec![
@@ -51,7 +46,7 @@ fn session_env_from_keys_a_custom_password_key() {
         ]
     );
     // The default key needs no explicit env var.
-    assert!(jobs::creds_password_env(&session_env_from(&creds, &enc(None))).is_empty());
+    assert!(jobs::creds_password_env(&session_env_from(&creds, None)).is_empty());
 }
 
 #[test]
@@ -285,32 +280,22 @@ fn a_session_loading_a_copy_is_marked_for_the_operator() {
 
 #[test]
 fn work_spec_pins_the_ttl_and_read_only_browse_operation() {
-    use kopiur_api::backend::{Backend, FilesystemBackend};
-    use kopiur_api::common::{Encryption, SecretKeyRef};
+    let repo: kopiur_api::Repository = serde_json::from_value(serde_json::json!({
+        "apiVersion": kopiur_api::consts::API_VERSION,
+        "kind": "Repository",
+        "metadata": { "name": "nas", "namespace": "media", "uid": "u1" },
+        "spec": {
+            "backend": { "filesystem": { "path": "/repo" } },
+            "encryption": { "passwordSecretRef": { "name": "creds" } },
+        },
+    }))
+    .unwrap();
     let target = BrowseTarget {
         snapshot: "db-1".into(),
         namespace: "media".into(),
         session_namespace: "media".into(),
         kopia_snapshot_id: "kdead".into(),
-        repo: RepoHandle {
-            kind: RepositoryKind::Repository,
-            name: "nas".into(),
-            uid: "u1".into(),
-            namespace: Some("media".into()),
-            execution: kopiur_api::ExecutionMode::InNamespace,
-            backend: Backend::Filesystem(FilesystemBackend {
-                path: "/repo".into(),
-                volume: None,
-            }),
-            encryption: Encryption {
-                password_secret_ref: SecretKeyRef {
-                    name: "creds".into(),
-                    namespace: None,
-                    key: None,
-                },
-            },
-            mover_defaults: None,
-        },
+        repo: RepoHandle::open((&repo).into()).unwrap(),
         ca_bundle_pem: None,
         projection: Default::default(),
     };

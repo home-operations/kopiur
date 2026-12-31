@@ -9,8 +9,8 @@ use chrono::{DateTime, Utc};
 use kopiur_api::common::{PhaseLabel, repo_key};
 use kopiur_api::{Origin, Snapshot, SnapshotPhase, SnapshotStats};
 use kopiur_ops::snapshots::{
-    RepoFilter, SnapshotListFilter, label_selector, list_snapshots, matches_repository, meta_time,
-    resolve_repo_filter_for,
+    LoginRepositories, RepoFilter, SnapshotListFilter, label_selector, list_snapshots,
+    load_login_repositories, matches_repository, meta_time, resolve_repo_filter_for,
 };
 use kube::ResourceExt;
 
@@ -101,6 +101,21 @@ fn copied_from_cell(status: Option<&kopiur_api::SnapshotStatus>, snapshot_ns: &s
     }
 }
 
+/// The identity the policy goes by, with the recorded one behind it where that
+/// differs: `restore --identity` takes the recorded one.
+fn identity_cell(snap: &Snapshot, logins: &LoginRepositories) -> String {
+    let Some(info) = snap.status.as_ref().and_then(|s| s.snapshot.as_ref()) else {
+        return EMPTY_CELL.into();
+    };
+    let owner_ns = snap.metadata.namespace.as_deref().unwrap_or_default();
+    let repository = kopiur_api::snapshot::repository_ref_for(snap);
+    let shown = logins.show(repository.as_ref(), owner_ns, &info.identity);
+    match shown.recorded {
+        Some(recorded) => format!("{} (recorded as {recorded})", shown.identity),
+        None => shown.identity,
+    }
+}
+
 fn origin_cell(origin: Option<Origin>) -> String {
     match origin {
         Some(Origin::Scheduled) => "scheduled".into(),
@@ -117,7 +132,13 @@ fn phase_cell(phase: Option<&SnapshotPhase>) -> String {
 }
 
 /// One table row for a Snapshot. Pure; `now` is injected for a deterministic AGE.
-pub fn row(snap: &Snapshot, now: DateTime<Utc>, all_namespaces: bool, wide: bool) -> Vec<String> {
+pub fn row(
+    snap: &Snapshot,
+    now: DateTime<Utc>,
+    all_namespaces: bool,
+    wide: bool,
+    logins: &LoginRepositories,
+) -> Vec<String> {
     let status = snap.status.as_ref();
     // Shared with the web UI so one row cannot name two different policies
     // depending on which front end drew it.
@@ -165,10 +186,6 @@ pub fn row(snap: &Snapshot, now: DateTime<Utc>, all_namespaces: bool, wide: bool
         age,
     ]);
     if wide {
-        let identity = status
-            .and_then(|s| s.snapshot.as_ref())
-            .map(|i| kopiur_api::identity::identity_string(&i.identity))
-            .unwrap_or_else(|| EMPTY_CELL.into());
         let deletion = snap
             .spec
             .deletion_policy
@@ -185,7 +202,7 @@ pub fn row(snap: &Snapshot, now: DateTime<Utc>, all_namespaces: bool, wide: bool
             .and_then(|s| s.pinned)
             .map_or_else(|| EMPTY_CELL.into(), |p| p.to_string());
         cells.extend([
-            identity,
+            identity_cell(snap, logins),
             deletion,
             pinned,
             recorded_cell(status),
@@ -241,7 +258,14 @@ pub async fn list(
         })
         .collect();
 
-    render_list(&snaps, &ctx.scope, output, now)
+    // Only the wide table shows an identity.
+    let logins = match output {
+        OutputFormat::Wide => load_login_repositories(ctx, &snaps).await,
+        OutputFormat::Table | OutputFormat::Yaml | OutputFormat::Json | OutputFormat::Name => {
+            LoginRepositories::default()
+        }
+    };
+    render_list(&snaps, &ctx.scope, output, now, &logins)
 }
 
 /// The snapshots wrapped as a `v1/List`, like `kubectl get -o yaml|json`.
@@ -259,6 +283,7 @@ pub fn render_list(
     scope: &Scope,
     output: OutputFormat,
     now: DateTime<Utc>,
+    logins: &LoginRepositories,
 ) -> Result<String, CliError> {
     let all_namespaces = matches!(scope, Scope::All);
     match output {
@@ -272,7 +297,7 @@ pub fn render_list(
             let wide = matches!(output, OutputFormat::Wide);
             let mut table = Table::new(headers(all_namespaces, wide));
             for snap in snaps {
-                table.push(row(snap, now, all_namespaces, wide));
+                table.push(row(snap, now, all_namespaces, wide, logins));
             }
             Ok(table.render())
         }

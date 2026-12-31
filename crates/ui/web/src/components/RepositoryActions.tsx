@@ -8,7 +8,7 @@ import { useRefusal } from "./actions/reason";
 import { RunDialog } from "./actions/RunDialog";
 import { suspendable, suspendReviewNamespace } from "./actions/suspendable";
 import { SuspendToggle } from "./actions/SuspendToggle";
-import { repositorySuspendKind } from "./repository";
+import { kopiaServer, repositorySuspendKind } from "./repository";
 
 /**
  * The three things an operator does to a repository from this screen:
@@ -43,8 +43,13 @@ type ActionId = "suspend" | "maintenance" | "scan";
 const SUSPEND_CONSEQUENCE =
   "no new work runs against it: backups, restores, maintenance, replication, seeding and verification are all held until it is resumed";
 
+/** The same behind a kopia server, where the rest does not run in the first place. */
+const SUSPEND_CONSEQUENCE_BEHIND_SERVER =
+  "no new work runs against it: backups, restores and verification are all held until it is resumed";
+
 export function RepositoryActions({ detail }: RepositoryActionsProps) {
   const { summary, maintenance } = detail;
+  const behindServer = kopiaServer(summary.access) !== null;
   const scan = useScanCatalog();
   const [open, setOpen] = useState<ActionId | null>(null);
   const openChange = (id: ActionId) => (next: boolean) => {
@@ -69,11 +74,11 @@ export function RepositoryActions({ detail }: RepositoryActionsProps) {
         name={summary.name}
         namespace={ownNamespace}
         suspended={summary.suspended}
-        consequence={SUSPEND_CONSEQUENCE}
+        consequence={behindServer ? SUSPEND_CONSEQUENCE_BEHIND_SERVER : SUSPEND_CONSEQUENCE}
         open={open === "suspend"}
         onOpenChange={openChange("suspend")}
       />
-      {maintenance !== null && maintenance !== undefined ? (
+      {!behindServer && maintenance !== null && maintenance !== undefined ? (
         <RunDialog
           target={{
             kind: "maintenance",
@@ -93,7 +98,11 @@ export function RepositoryActions({ detail }: RepositoryActionsProps) {
         <ActionPanel
           label="Run maintenance"
           icon={Wrench}
-          disabledReason={`No Maintenance resource governs ${summary.name}. Check that its spec.maintenance is not disabled.`}
+          disabledReason={
+            behindServer
+              ? `${summary.name} is behind a kopia server, whose owner runs maintenance.`
+              : `No Maintenance resource governs ${summary.name}. Check that its spec.maintenance is not disabled.`
+          }
           confirmLabel="Request the run"
           running={false}
           onConfirm={() => undefined}
@@ -118,7 +127,8 @@ export function RepositoryActions({ detail }: RepositoryActionsProps) {
         onOpenChange={openChange("scan")}
       >
         <p>
-          A scan adds every snapshot in the kopia repository as a{" "}
+          A scan adds every snapshot{" "}
+          {behindServer ? "the kopia server shows this login" : "in the kopia repository"} as a{" "}
           <span className="mono">Snapshot</span> resource, including ones from another cluster.
           Discovered snapshots use <span className="mono">deletionPolicy: Retain</span>, so kopiur
           never deletes them.

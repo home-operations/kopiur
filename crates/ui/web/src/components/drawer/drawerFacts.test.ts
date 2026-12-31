@@ -17,7 +17,7 @@ describe("drawerFacts", () => {
       health: "healthy" as const,
       backend: "S3",
       mode: "ReadWrite",
-      serverBacked: false,
+      access: "direct" as const,
       suspended: false,
       admits: "all" as const,
     };
@@ -26,6 +26,25 @@ describe("drawerFacts", () => {
     expect(fact(card, "Admits")).toBe("admits all namespaces");
     expect(fact({ kind: "repository", row: { ...row, admits: null } }, "Admits")).toBeUndefined();
     expect(drawerFacts(card).related).toEqual([]);
+  });
+
+  it("names the kopia server a repository is behind, and the login", () => {
+    const row = {
+      kind: "Repository",
+      kindPath: "repository",
+      name: "nas",
+      namespace: "media",
+      health: "healthy" as const,
+      backend: "KopiaServer",
+      mode: "ReadWrite",
+      access: { kopiaServer: { url: "https://kopia:51515", login: "kopiur@home" } },
+      suspended: false,
+    };
+    const card: CardRow = { kind: "repository", row };
+    expect(fact(card, "Server")).toBe("https://kopia:51515");
+    expect(fact(card, "Login")).toBe("kopiur@home");
+    const direct: CardRow = { kind: "repository", row: { ...row, access: "direct" } };
+    expect(fact(direct, "Login")).toBeUndefined();
   });
 
   it("relates a policy to the repositories it writes into", () => {
