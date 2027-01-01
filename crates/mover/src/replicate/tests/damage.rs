@@ -242,6 +242,35 @@ async fn damage_is_counted_once_and_only_while_the_copy_exists() {
     assert_eq!(ids(&damage_left(&found, &pruned)), ["d2"]);
 }
 
+/// A pin during the run gave the copy a new id, which its CR has by now. It is one copy,
+/// whether it is kept or pruned.
+#[test]
+fn damage_is_counted_once_when_the_id_changes_during_the_run() {
+    let source = [held("s1", 1, 0), held("s2", 2, 0)];
+    let selected = select_identities(&[], &[], &source);
+    let found = damaged_copies(
+        &source,
+        &selected,
+        &[held("old-id", 1, 3), held("d2", 2, 1)],
+    );
+    assert_eq!(ids(&found), ["old-id", "d2"]);
+
+    let rows = [copy_cr("new-id", 1, Some(3)), copy_cr("d2", 2, Some(1))];
+    let rows = owned_copy_rows(&rows, "repl");
+    let kept = PruneOutcome {
+        kept_rows: rows.clone(),
+        ..Default::default()
+    };
+    assert_eq!(damage_left(&found, &kept).len(), 2);
+
+    let pruned = PruneOutcome {
+        deleted_rows: rows[..1].to_vec(),
+        kept_rows: rows[1..].to_vec(),
+        ..Default::default()
+    };
+    assert_eq!(ids(&damage_left(&found, &pruned)), ["d2"]);
+}
+
 /// A delete that failed leaves the copy where it is, so it still counts.
 #[tokio::test]
 async fn damage_is_still_counted_when_the_delete_fails() {

@@ -91,25 +91,46 @@ pub fn damaged_copies(
         .collect()
 }
 
+/// What makes two findings the same copy: identity and start time. Not the id, which a pin
+/// or unpin changes, also during a run. Only a CR without a start time has just its id.
+type CopyKey<'a> = (&'a IdentityTriple, Result<DateTime<Utc>, &'a str>);
+
+fn copy_key<'a>(
+    identity: &'a IdentityTriple,
+    start_time: Option<DateTime<Utc>>,
+    id: &'a str,
+) -> CopyKey<'a> {
+    (identity, start_time.ok_or(id))
+}
+
+fn row_key(row: &CopyRow) -> CopyKey<'_> {
+    copy_key(&row.identity, row.start_time, &row.snapshot_id)
+}
+
 /// The damaged copies there are after pruning: the ones this run `found` by comparing and
 /// has not pruned, then the ones remembered on their CR. **Pure.**
 pub fn damage_left(found: &[DamagedCopy], pruned: &PruneOutcome) -> Vec<DamagedCopy> {
-    let gone: BTreeSet<&str> = pruned
+    let kept: BTreeSet<CopyKey> = pruned.kept_rows.iter().map(row_key).collect();
+    let gone: BTreeSet<CopyKey> = pruned
         .deleted_rows
         .iter()
-        .map(|r| r.snapshot_id.as_str())
+        .map(row_key)
+        .filter(|key| !kept.contains(key))
         .collect();
     let mut left: Vec<DamagedCopy> = found
         .iter()
-        .filter(|d| !gone.contains(d.id.as_str()))
+        .filter(|d| !gone.contains(&copy_key(&d.identity, d.start_time, &d.id)))
         .cloned()
         .collect();
-    let counted: BTreeSet<&str> = found.iter().map(|d| d.id.as_str()).collect();
+    let counted: BTreeSet<CopyKey> = found
+        .iter()
+        .map(|d| copy_key(&d.identity, d.start_time, &d.id))
+        .collect();
     left.extend(
         pruned
             .kept_rows
             .iter()
-            .filter(|r| r.unreadable > 0 && !counted.contains(r.snapshot_id.as_str()))
+            .filter(|r| r.unreadable > 0 && !counted.contains(&row_key(r)))
             .map(DamagedCopy::from),
     );
     left
