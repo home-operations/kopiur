@@ -301,6 +301,11 @@ pub struct CopiedFrom {
     /// the key (together with the identity triple) both idempotent re-migration
     /// and `pruning: mirrorSource` correlate source and destination rows on.
     pub start_time: String,
+    /// How many files and directories this copy lacks because kopia could not read
+    /// them from the source. Found by comparing with the original, and kept here for
+    /// when the source no longer has it. Absent on a complete copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreadable_entries: Option<u32>,
 }
 
 /// One resolved source backed up by a run — a concrete PVC and its kopia path.

@@ -55,6 +55,7 @@ fn row(name: &str, identity: IdentityTriple, start: &str, end: &str, pinned: boo
         start_time: Some(ts(start)),
         end_time: Some(ts(end)),
         pinned,
+        unreadable: 0,
     }
 }
 

@@ -72,6 +72,7 @@ fn built_copy() -> (kopiur_api::snapshot::Snapshot, SnapshotStatus) {
         &source_repo(),
         &e,
         "srcid9",
+        0,
     )
 }
 
@@ -143,7 +144,7 @@ fn build_copy_snapshot_truncates_a_foreign_description() {
         "2026-08-01T02:05:00Z",
     );
     e.description = "☃".repeat(1000); // 3000 bytes of snowmen
-    let (_, status) = build_copy_snapshot("r", "ns", &dest_repo(), &source_repo(), &e, "src");
+    let (_, status) = build_copy_snapshot("r", "ns", &dest_repo(), &source_repo(), &e, "src", 0);
     let desc = status
         .snapshot
         .as_ref()
@@ -156,7 +157,7 @@ fn build_copy_snapshot_truncates_a_foreign_description() {
 
     // Empty description is elided, not Some("").
     e.description = String::new();
-    let (_, status) = build_copy_snapshot("r", "ns", &dest_repo(), &source_repo(), &e, "src");
+    let (_, status) = build_copy_snapshot("r", "ns", &dest_repo(), &source_repo(), &e, "src", 0);
     assert!(status.snapshot.as_ref().unwrap().description.is_none());
 }
 
@@ -173,7 +174,7 @@ fn copy_row_extracts_identity_timing_and_pin() {
         "2026-08-01T02:05:00Z",
     );
     let (mut snap, status) =
-        build_copy_snapshot("r", "ns", &dest_repo(), &source_repo(), &e, "src");
+        build_copy_snapshot("r", "ns", &dest_repo(), &source_repo(), &e, "src", 0);
     snap.status = Some(status);
     let row = copy_row_from_snapshot(&snap).expect("row");
     assert_eq!(row.identity, t("mydb", "prod", "/pvc/mydb"));
@@ -212,8 +213,15 @@ fn a_100_char_replication_name_stamps_a_valid_label_its_prune_selects() {
         "2026-08-01T02:00:00Z",
         "2026-08-01T02:05:00Z",
     );
-    let (snap, _) =
-        build_copy_snapshot(&long, "backups", &dest_repo(), &source_repo(), &e, "srcid9");
+    let (snap, _) = build_copy_snapshot(
+        &long,
+        "backups",
+        &dest_repo(),
+        &source_repo(),
+        &e,
+        "srcid9",
+        0,
+    );
     let labels = snap.metadata.labels.as_ref().expect("labels");
     kopiur_testkit::assert_label_values_fit(labels);
     let stamped = &labels[SNAPSHOT_REPLICATION_LABEL];

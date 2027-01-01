@@ -20,6 +20,7 @@ fn row(name: &str, id: &str, day: u32, pinned: bool) -> CopyRow {
         start_time: Some(at),
         end_time: Some(at),
         pinned,
+        unreadable: 0,
     }
 }
 
@@ -244,12 +245,8 @@ async fn stale_and_pruned_copies_carry_different_stamps() {
     });
     let (outcome, writes) = prune_writes(retention, LostCopies::Remove, false).await;
     assert_eq!(
-        outcome,
-        PruneOutcome {
-            pruned: 1,
-            stale_removed: 1,
-            failed: 0
-        }
+        (outcome.pruned, outcome.stale_removed, outcome.failed),
+        (1, 1, 0)
     );
     let missing = PrunedBy::MissingCopy.annotation_value();
     let retention = PrunedBy::ReplicationRetention.annotation_value();
@@ -313,7 +310,10 @@ async fn a_row_is_kept_while_the_new_copy_has_no_status() {
     )
     .await
     .expect("prune");
-    assert_eq!(outcome, PruneOutcome::default());
+    assert_eq!(
+        (outcome.pruned, outcome.stale_removed, outcome.failed),
+        (0, 0, 0)
+    );
 }
 
 /// Connected to a repository nobody recorded, a missing snapshot proves nothing.
@@ -364,6 +364,7 @@ async fn reconcile_one(existing: Vec<Snapshot>) -> Vec<serde_json::Value> {
         &[CopyCorrespondence {
             dest_entry: held("k1", 1),
             source_manifest_id: "s1".into(),
+            unreadable: 0,
         }],
     )
     .await

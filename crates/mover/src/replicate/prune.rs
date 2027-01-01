@@ -28,6 +28,8 @@ pub struct CopyRow {
     pub end_time: Option<DateTime<Utc>>,
     /// `spec.pin`: pinned rows are exempt from EVERY mover-initiated prune.
     pub pinned: bool,
+    /// `status.copiedFrom.unreadableEntries`: what the copy is known to lack.
+    pub unreadable: u32,
 }
 
 /// Extract a [`CopyRow`] from a listed copy CR. `None` when the row carries no
@@ -54,6 +56,11 @@ pub fn copy_row_from_snapshot(snap: &Snapshot) -> Option<CopyRow> {
         start_time: timing.and_then(|t| parse(&t.start_time)),
         end_time: timing.and_then(|t| parse(&t.end_time)),
         pinned: snap.spec.pin,
+        unreadable: status
+            .copied_from
+            .as_ref()
+            .and_then(|c| c.unreadable_entries)
+            .unwrap_or(0),
     })
 }
 

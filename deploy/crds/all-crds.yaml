@@ -14171,6 +14171,15 @@ spec:
                       the key (together with the identity triple) both idempotent re-migration
                       and `pruning: mirrorSource` correlate source and destination rows on.
                     type: string
+                  unreadableEntries:
+                    description: |-
+                      How many files and directories this copy lacks because kopia could not read
+                      them from the source. Found by comparing with the original, and kept here for
+                      when the source no longer has it. Absent on a complete copy.
+                    format: uint32
+                    minimum: 0.0
+                    nullable: true
+                    type: integer
                 required:
                 - repository
                 - sourceManifestId
@@ -22102,7 +22111,9 @@ spec:
                       them from the source. kopia keeps such a copy and never makes it again by
                       itself. The mover log names them. Check the source with `kopia snapshot
                       verify`. Once it is healthy, deleting a copy's `Snapshot` has it copied
-                      again, except with `selection.latestOnly`, which only copies the newest.
+                      again, if the source still has the original and, with
+                      `selection.latestOnly`, if it is the newest. A copy stays counted after the
+                      source has dropped the original (`Snapshot` `status.copiedFrom.unreadableEntries`).
                     format: uint32
                     minimum: 0.0
                     nullable: true

@@ -15,6 +15,7 @@ use tracing::{info, warn};
 
 use crate::workspec::{PruningSpec, ReplicationRepositoryRef, ReplicationSourceRef};
 
+use super::damage::damage_to_record;
 use super::{
     COPY_SYNC_CONCURRENCY, CopyCorrespondence, CopyRow, CopyRows, FIELD_MANAGER, LostCopies,
     SnapKey, all_present, build_copy_snapshot, mirror_prune_names, owned_copy_rows,
@@ -132,6 +133,7 @@ pub async fn reconcile_copy_crs(
     let existing = api.list(&lp).await?.items;
     let by_id = rows_by_manifest(&existing);
     let pinned = pinned_copies(&existing, repl_name);
+    let mut damage = damage_to_record(&existing, repl_name, correspondence);
 
     let mut join: tokio::task::JoinSet<Result<(), kube::Error>> = tokio::task::JoinSet::new();
     let mut outcome = CopySyncOutcome {
@@ -176,7 +178,8 @@ pub async fn reconcile_copy_crs(
                     .collect()
             })
             .unwrap_or_default();
-        if replicated_exists && dups.is_empty() {
+        let damage = damage.remove(&item.dest_entry.id);
+        if replicated_exists && dups.is_empty() && damage.is_none() {
             outcome.ensured += 1;
             continue;
         }
@@ -193,6 +196,7 @@ pub async fn reconcile_copy_crs(
             source_repo,
             &item.dest_entry,
             &item.source_manifest_id,
+            item.unreadable,
         );
         // The user's protection is for the snapshot, not for one kopia id of it,
         // and writing a half-made CR again must not take back its pin.
@@ -203,6 +207,9 @@ pub async fn reconcile_copy_crs(
             .is_some_and(|v| v.iter().any(|r| r.pinned && r.name == own_name));
         join.spawn(async move {
             sync_one(&api, replicated_exists, snap, status, &dups).await?;
+            if let Some((name, unreadable)) = damage {
+                record_damage(&api, &name, unreadable).await?;
+            }
             Ok(())
         });
     }
@@ -251,8 +258,27 @@ async fn sync_one(
     Ok(())
 }
 
+/// Write on an existing copy CR how many entries its snapshot lacks. 404/409-tolerant.
+async fn record_damage(
+    api: &kube::Api<Snapshot>,
+    name: &str,
+    unreadable: u32,
+) -> Result<(), kube::Error> {
+    let body = serde_json::json!({ "status": { "copiedFrom": {
+        "unreadableEntries": (unreadable > 0).then_some(unreadable),
+    } } });
+    match api
+        .patch_status(name, &PatchParams::default(), &Patch::Merge(&body))
+        .await
+    {
+        Ok(_) => Ok(()),
+        Err(e) if tolerable(&e) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 /// What [`prune_copy_crs`] did.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PruneOutcome {
     /// Copies the pruning mode deleted.
     pub pruned: usize,
@@ -261,6 +287,10 @@ pub struct PruneOutcome {
     pub stale_removed: usize,
     /// Deletes that failed; the next run retries them.
     pub failed: usize,
+    /// The copies the pruning mode keeps, without the stale ones.
+    pub kept_rows: Vec<CopyRow>,
+    /// The copies it picked for deletion, those that failed included.
+    pub deleted_rows: Vec<CopyRow>,
 }
 
 /// Remove stale copy CRs, then execute the carried pruning mode.
@@ -319,10 +349,17 @@ pub async fn prune_copy_crs(
         PruningSpec::MirrorSource(_) => (mirror_prune_names(&rows.live, source_keys), None),
     };
     let (pruned, prune_failed) = prune_each(api, &names, stamp).await;
+    // Both prune selections return the names sorted.
+    let (deleted_rows, kept_rows) = rows
+        .live
+        .into_iter()
+        .partition(|r| names.binary_search(&r.name).is_ok());
     Ok(PruneOutcome {
         pruned,
         stale_removed,
         failed: stale_failed + prune_failed,
+        kept_rows,
+        deleted_rows,
     })
 }
 
@@ -411,7 +448,7 @@ pub(super) fn copy_rows_selector(repl_name: &str, dest_repo_uid: &str) -> String
 /// Rows already being deleted are left out. Their snapshot may be gone while the
 /// finalizer is still there, which would read as a copy lost to someone else,
 /// and one that is on its way out should not hold a retention slot.
-async fn list_copy_rows(
+pub(super) async fn list_copy_rows(
     api: &kube::Api<Snapshot>,
     repl_name: &str,
     dest_repo_uid: &str,

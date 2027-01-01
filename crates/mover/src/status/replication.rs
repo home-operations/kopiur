@@ -100,6 +100,7 @@ pub fn snapshot_replicate_success_message(stats: &SnapshotReplicationRunStats) -
 /// replicate" would hide the abandoned upload (#477).
 pub fn snapshot_replicate_no_match_message(stats: &SnapshotReplicationRunStats) -> String {
     let mut msg = "no source identities matched the selection; nothing to replicate".to_string();
+    push_copy_problems(&mut msg, stats);
     push_incomplete_skipped(&mut msg, stats);
     msg
 }

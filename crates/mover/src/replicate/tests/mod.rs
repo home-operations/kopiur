@@ -18,6 +18,7 @@ use crate::workspec::{IdentityMatcherSpec, ReplicationRepositoryRef, Replication
 
 mod copy_ownership;
 mod copy_snapshot;
+mod damage;
 mod expected_and_missing;
 mod identity_selection;
 mod prune_and_correspondence;

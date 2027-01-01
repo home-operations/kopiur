@@ -21,6 +21,7 @@ pub const FIELD_MANAGER: &str = "kopiur.home-operations.com/snapshot-replication
 pub const COPY_SYNC_CONCURRENCY: usize = 8;
 
 mod copy;
+mod damage;
 mod prune;
 mod retention_pin;
 mod select;
@@ -31,6 +32,7 @@ pub use copy::{
     CopyCorrespondence, build_copy_snapshot, copy_cr_name, correspondence_set, dest_repository_ref,
     source_repository_ref,
 };
+pub use damage::{DamagedCopy, damage_left, damaged_copies, remembered_damage, warn_damaged};
 pub use prune::{
     CopyRow, copy_owned_by, copy_row_from_snapshot, mirror_prune_names, owned_copy_rows,
     retention_prune_names,
@@ -39,9 +41,9 @@ pub use retention_pin::{
     PinPlan, PolicyCopyScope, plan_pins, policies_to_copy, prepare_destination_policies,
 };
 pub use select::{
-    IdentityTriple, SnapKey, all_keys, component_glob_matches, damaged_copies, dest_keys,
-    entry_triple, expected_keys, incomplete_skipped, matcher_matches, missing_after_migrate,
-    missing_sample, select_identities, triple_spec, warn_damaged,
+    IdentityTriple, SnapKey, all_keys, component_glob_matches, dest_keys, entry_triple,
+    expected_keys, incomplete_skipped, matcher_matches, missing_after_migrate, missing_sample,
+    select_identities, triple_spec,
 };
 pub use stale::{CopyRows, LostCopies, all_present, split_stale};
 pub use sync::{CopySyncOutcome, PruneOutcome, prune_copy_crs, reconcile_copy_crs};

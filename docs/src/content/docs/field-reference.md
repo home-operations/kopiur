@@ -3012,6 +3012,7 @@ Externally tagged — set **exactly one** of: `pvc`.
 | `repository` | [object](#snapshot-statuscopiedfromrepository) | **required** | The SOURCE repository the snapshot was migrated from (the `SnapshotReplication`'s `sourceRef`, resolved at run time). |
 | `sourceManifestId` | string | **required** | The kopia manifest id the snapshot had in the SOURCE repository. Migrate assigns a NEW manifest id on the destination (`status.snapshot.kopiaSnapshotID`); this is the old one, kept for cross-repository correlation. |
 | `startTime` | string | **required** | The snapshot's RFC3339 `startTime` — preserved verbatim by migrate and the key (together with the identity triple) both idempotent re-migration and `pruning: mirrorSource` correlate source and destination rows on. |
+| `unreadableEntries` | integer | —<br><sub>min 0</sub> | How many files and directories this copy lacks because kopia could not read them from the source. Found by comparing with the original, and kept here for when the source no longer has it. Absent on a complete copy. |
 
 ##### Snapshot `status.copiedFrom.repository`
 
@@ -4495,7 +4496,7 @@ Externally tagged — set **exactly one** of: `mirrorSource` · `none` · `reten
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `alreadyPresent` | integer | —<br><sub>min 0</sub> | Selected snapshots that were already present at the destination (skipped). |
-| `damagedCopies` | integer | —<br><sub>min 0</sub> | Copies in the destination that lack files because kopia could not read them from the source. kopia keeps such a copy and never makes it again by itself. The mover log names them. Check the source with `kopia snapshot verify`. Once it is healthy, deleting a copy's `Snapshot` has it copied again, except with `selection.latestOnly`, which only copies the newest. |
+| `damagedCopies` | integer | —<br><sub>min 0</sub> | Copies in the destination that lack files because kopia could not read them from the source. kopia keeps such a copy and never makes it again by itself. The mover log names them. Check the source with `kopia snapshot verify`. Once it is healthy, deleting a copy's `Snapshot` has it copied again, if the source still has the original and, with `selection.latestOnly`, if it is the newest. A copy stays counted after the source has dropped the original (`Snapshot` `status.copiedFrom.unreadableEntries`). |
 | `failed` | integer | —<br><sub>min 0</sub> | Selected snapshots that failed to copy (kopia migrate exits 0 on per-source failures; the mover's post-verify counts them here). |
 | `identitiesSelected` | integer | —<br><sub>min 0</sub> | Source identities the selector matched this run. |
 | `incompleteSkipped` | integer | —<br><sub>min 0</sub> | Incomplete source manifests of selected identities — checkpoints an interrupted `kopia snapshot create` left behind — that this run did not replicate. kopia can never migrate a checkpoint as a complete snapshot, so they are skipped rather than failing the post-verify. Non-zero usually means an abandoned manual backup worth cleaning up with `kopia snapshot delete &lt;id&gt; --delete` (the mover log names the ids). |

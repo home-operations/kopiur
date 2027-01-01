@@ -136,7 +136,7 @@ fn a_copy_with_unreadable_files_is_damaged() {
     assert!(damaged_copies(&source, &selected, &dest).is_empty());
     dest[1].stats.error_count = 3;
     dest[2].stats.ignored_error_count = 1;
-    let ids = |d: Vec<&SnapshotListEntry>| d.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+    let ids = |d: Vec<DamagedCopy>| d.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
     assert_eq!(ids(damaged_copies(&source, &selected, &dest)), ["s2", "s3"]);
     assert!(missing_after_migrate(&source, &selected, &dest, false).is_empty());
 

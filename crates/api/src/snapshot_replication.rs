@@ -377,7 +377,9 @@ pub struct SnapshotReplicationRunStats {
     /// them from the source. kopia keeps such a copy and never makes it again by
     /// itself. The mover log names them. Check the source with `kopia snapshot
     /// verify`. Once it is healthy, deleting a copy's `Snapshot` has it copied
-    /// again, except with `selection.latestOnly`, which only copies the newest.
+    /// again, if the source still has the original and, with
+    /// `selection.latestOnly`, if it is the newest. A copy stays counted after the
+    /// source has dropped the original (`Snapshot` `status.copiedFrom.unreadableEntries`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub damaged_copies: Option<u32>,
     /// Incomplete source manifests of selected identities — checkpoints an

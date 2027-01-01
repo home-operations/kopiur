@@ -64,6 +64,9 @@ fn success_message_names_damaged_copies() {
     stats.damaged_copies = 2;
     let msg = snapshot_replicate_success_message(&stats);
     assert!(msg.contains("2 copies are missing files"), "{msg}");
+    // Also when nothing matched: the copies of earlier runs are still there.
+    let msg = snapshot_replicate_no_match_message(&stats);
+    assert!(msg.contains("2 copies are missing files"), "{msg}");
 }
 
 #[test]

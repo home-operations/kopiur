@@ -1526,7 +1526,9 @@ spec:
                       them from the source. kopia keeps such a copy and never makes it again by
                       itself. The mover log names them. Check the source with `kopia snapshot
                       verify`. Once it is healthy, deleting a copy's `Snapshot` has it copied
-                      again, except with `selection.latestOnly`, which only copies the newest.
+                      again, if the source still has the original and, with
+                      `selection.latestOnly`, if it is the newest. A copy stays counted after the
+                      source has dropped the original (`Snapshot` `status.copiedFrom.unreadableEntries`).
                     format: uint32
                     minimum: 0.0
                     nullable: true

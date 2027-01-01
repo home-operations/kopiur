@@ -22,6 +22,8 @@ pub(crate) struct SreplRunData {
     pub(crate) missing: Vec<srepl::SnapKey>,
     pub(crate) expected_len: usize,
     pub(crate) report: kopiur_kopia::MigrateReport,
+    /// The damaged copies whose original the source still has.
+    pub(crate) damaged: Vec<srepl::DamagedCopy>,
     /// What to do with copy CRs whose snapshot is not in `dest_after`.
     pub(crate) lost: srepl::LostCopies,
     pub(crate) stats: SnapshotReplicationRunStats,
@@ -87,6 +89,55 @@ async fn lost_copies_action(op: &SnapshotReplicateOp, dest: &KopiaClient) -> sre
     }
 }
 
+/// PATCH the ok body of a run that found nothing to copy.
+///
+/// Copies of earlier runs are still there, and what they lack they still lack, so the
+/// damage their CRs remember is counted here too.
+async fn report_no_match(
+    spec: &MoverWorkSpec,
+    op: &SnapshotReplicateOp,
+    dest: &[kopiur_kopia::SnapshotListEntry],
+    incomplete_skipped: usize,
+) -> Result<()> {
+    let damaged = match remembered_damage(spec, op, dest).await {
+        Ok(d) => d,
+        Err(e) => return srepl_terminal(&spec.target_ref, e, None).await,
+    };
+    srepl::warn_damaged(&damaged);
+    let stats = SnapshotReplicationRunStats {
+        damaged_copies: damaged.len(),
+        incomplete_skipped,
+        ..Default::default()
+    };
+    let message = snapshot_replicate_no_match_message(&stats);
+    patch_target_status(
+        &spec.target_ref,
+        &snapshot_replicate_ok_body(
+            op.destination.kind_str(),
+            &chrono::Utc::now(),
+            &stats,
+            "NoIdentitiesMatched",
+            &message,
+        ),
+    )
+    .await;
+    info!("{message}");
+    Ok(())
+}
+
+/// The damaged copies that this replication's copy CRs remember.
+async fn remembered_damage(
+    spec: &MoverWorkSpec,
+    op: &SnapshotReplicateOp,
+    dest: &[kopiur_kopia::SnapshotListEntry],
+) -> Result<Vec<srepl::DamagedCopy>> {
+    let api = kube::Api::namespaced(kube_client().await?, &spec.target_ref.namespace);
+    let uid = &op.destination_repository.uid;
+    srepl::remembered_damage(&api, &spec.target_ref.name, uid, dest)
+        .await
+        .map_err(|e| cr_list_error("counting damaged copies", e))
+}
+
 /// Steps 5–7 of the replicate flow: enumerate the source (`snapshot list
 /// --all` — foreign identities too; incomplete checkpoints ARE listed — kopia's
 /// `--incomplete` filters only text output — so the kernels exclude them and
@@ -117,26 +168,6 @@ pub(crate) async fn srepl_migrate_and_verify(
     let selected = srepl::select_identities(&op.include, &op.exclude, &source_list);
     let incomplete_skipped = srepl::incomplete_skipped(&op.include, &op.exclude, &source_list);
     warn_incomplete_skipped(&incomplete_skipped);
-    if selected.is_empty() {
-        let stats = SnapshotReplicationRunStats {
-            incomplete_skipped: incomplete_skipped.len(),
-            ..Default::default()
-        };
-        let message = snapshot_replicate_no_match_message(&stats);
-        patch_target_status(
-            &spec.target_ref,
-            &snapshot_replicate_ok_body(
-                op.destination.kind_str(),
-                &chrono::Utc::now(),
-                &stats,
-                "NoIdentitiesMatched",
-                &message,
-            ),
-        )
-        .await;
-        info!("{message}");
-        return Ok(None);
-    }
     let dest_before = match dest_client.snapshot_list_all().await {
         Ok(l) => l,
         Err(e) => {
@@ -144,6 +175,10 @@ pub(crate) async fn srepl_migrate_and_verify(
             unreachable!("srepl_terminal_kopia always errors");
         }
     };
+    if selected.is_empty() {
+        report_no_match(spec, op, &dest_before, incomplete_skipped.len()).await?;
+        return Ok(None);
+    }
     let dest_before_keys = srepl::dest_keys(&dest_before, &selected);
 
     let (sources, scope) = if op.include.is_empty() && op.exclude.is_empty() {
@@ -194,7 +229,6 @@ pub(crate) async fn srepl_migrate_and_verify(
     let missing =
         srepl::missing_after_migrate(&source_list, &selected, &dest_after, op.latest_only);
     let damaged = srepl::damaged_copies(&source_list, &selected, &dest_after);
-    srepl::warn_damaged(&damaged);
     let expected = srepl::expected_keys(&source_list, &selected, op.latest_only);
     let dest_after_keys = srepl::dest_keys(&dest_after, &selected);
     let stats = SnapshotReplicationRunStats {
@@ -215,6 +249,7 @@ pub(crate) async fn srepl_migrate_and_verify(
         missing,
         expected_len,
         report,
+        damaged,
         lost: lost_copies_action(op, dest_client).await,
         stats,
     }))
@@ -243,6 +278,8 @@ pub(crate) async fn srepl_sync_and_prune(
     op: &SnapshotReplicateOp,
     run: &mut SreplRunData,
 ) -> Result<()> {
+    // Said now as well, for a run that fails before it gets to the remembered ones.
+    srepl::warn_damaged(&run.damaged);
     let kube_client = match kube_client().await {
         Ok(c) => c,
         Err(err) => return srepl_terminal(&spec.target_ref, err, Some(&run.stats)).await,
@@ -288,6 +325,13 @@ pub(crate) async fn srepl_sync_and_prune(
         Ok(o) => {
             run.stats.pruned = o.pruned;
             run.stats.stale_copies_removed = o.stale_removed;
+            let damaged = srepl::damage_left(&run.damaged, o);
+            run.stats.damaged_copies = damaged.len();
+            let remembered: Vec<_> = damaged
+                .into_iter()
+                .filter(|d| !run.damaged.contains(d))
+                .collect();
+            srepl::warn_damaged(&remembered);
             info!(
                 pruned = o.pruned,
                 stale_removed = o.stale_removed,
