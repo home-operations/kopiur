@@ -50,7 +50,8 @@ async fn a_held_maintenance_still_records_a_slot_whose_job_finished() {
     let earlier = (now - chrono::Duration::hours(3)).to_rfc3339();
     let status = MaintenanceStatus {
         quick: Some(handled_at(&earlier)),
-        full: Some(run_at(&(now - chrono::Duration::hours(1)).to_rfc3339())),
+        // Handled just now, so the yearly slot is not due on January 1st either.
+        full: Some(run_at(&now.to_rfc3339())),
         ..Default::default()
     };
     // Quick hourly → its slot is due; full yearly → not due.
