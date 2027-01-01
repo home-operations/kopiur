@@ -33,8 +33,10 @@ struct Target {
     source: Option<Source>,
     /// The members it serves.
     members: Vec<usize>,
-    /// An earlier attempt saw it in the listing, so "missing" means deleted.
-    was_listed: bool,
+    /// It was in a listing, and then a delete of it was started whose answer is not
+    /// known, in this attempt or an earlier one. If it is missing later, that delete is
+    /// why.
+    attempted: bool,
     /// What became of it, once known.
     outcome: Option<DeleteOutcome>,
 }
@@ -58,14 +60,22 @@ enum Failure {
     /// The access rules protect one of them.
     Denied,
     /// The server is out of reach, refuses the login or is not the one that is trusted.
-    /// Every further call would fail
-    /// the same way.
+    /// Every further call would fail the same way.
     Lost(DeleteOutcome),
     /// Anything else.
     Other(DeleteOutcome),
 }
 
 impl Failure {
+    /// Whether kopia certainly stopped before it committed. It commits once, after every
+    /// snapshot of the call was accepted.
+    fn deleted_nothing(&self) -> bool {
+        match self {
+            Failure::Missing | Failure::Denied => true,
+            Failure::Lost(_) | Failure::Other(_) => false,
+        }
+    }
+
     fn of(err: &KopiaError) -> Self {
         if is_missing(err) {
             return Failure::Missing;
@@ -108,7 +118,7 @@ impl<'a> ServerBatch<'a> {
                 id: id.clone(),
                 source: sources.get(id.as_str()).cloned(),
                 members: members.clone(),
-                was_listed: false,
+                attempted: false,
                 outcome: None,
             })
             .collect();
@@ -126,9 +136,10 @@ impl<'a> ServerBatch<'a> {
             if source.as_ref().is_some_and(|s| visible.contains(s)) {
                 continue;
             }
-            // The recorded ID, unless the earlier attempt found what it stands for.
-            let was_listed = earlier.map_or(&[][..], |m| &m.listed);
-            let ids = match was_listed {
+            // The recorded ID, unless the earlier attempt went on to delete what it found
+            // that to stand for.
+            let attempted = earlier.map_or(&[][..], |m| &m.attempted);
+            let ids = match attempted {
                 [] => std::slice::from_ref(&item.snapshot_id),
                 ids => ids,
             };
@@ -136,7 +147,7 @@ impl<'a> ServerBatch<'a> {
                 id: id.clone(),
                 source: source.clone(),
                 members: vec![member],
-                was_listed: !was_listed.is_empty(),
+                attempted: !attempted.is_empty(),
                 outcome: None,
             }));
         }
@@ -152,17 +163,20 @@ impl<'a> ServerBatch<'a> {
         }
     }
 
-    /// Delete what can be deleted, publishing what is settled after every step: the Job
-    /// can end at any time. The first report says what is about to be deleted. Without it
-    /// a snapshot whose deletion goes unreported could not be told from a hidden one, so
-    /// nothing is deleted when it cannot be written.
+    /// Delete what can be deleted, publishing what is known as it goes: the Job can end
+    /// at any time.
+    ///
+    /// Every delete of a listed snapshot is announced first, and not started when the
+    /// announcement cannot be written. Otherwise a snapshot that was deleted without a
+    /// report could later not be told from a hidden one.
     pub(crate) async fn run<R: Route>(
         mut self,
         client: &WriteSession<R>,
         publish: &impl AsyncFn(&BatchDeleteResult, Write) -> Result<()>,
     ) -> Result<BatchDeleteResult> {
         publish(&self.result(), Write::Lasting).await?;
-        let mut lost = self.delete_listed(client, publish).await;
+        let mut lost = self.delete_listed(client, publish).await?;
+        self.report(publish).await;
         if lost.is_none() {
             lost = self.ask_for_unlisted(client, publish).await;
         }
@@ -181,7 +195,7 @@ impl<'a> ServerBatch<'a> {
         &mut self,
         client: &WriteSession<R>,
         publish: &impl AsyncFn(&BatchDeleteResult, Write) -> Result<()>,
-    ) -> Option<DeleteOutcome> {
+    ) -> Result<Option<DeleteOutcome>> {
         let count = self.listed.len();
         let mut todo: Vec<Range<usize>> = (0..count)
             .step_by(SNAPSHOT_DELETE_CHUNK)
@@ -189,14 +203,24 @@ impl<'a> ServerBatch<'a> {
             .rev()
             .collect();
         while let Some(range) = todo.pop() {
+            for target in &mut self.listed[range.clone()] {
+                target.attempted = true;
+            }
+            // Also says what the calls before this one settled.
+            publish(&self.result(), Write::Lasting).await?;
+
             let part = &mut self.listed[range.clone()];
             let ids: Vec<String> = part.iter().map(|t| t.id.clone()).collect();
             let settled = match client.snapshot_delete_many(&ids).await {
                 Ok(()) => Some(DeleteOutcome::Deleted),
                 Err(e) => {
                     warn!(ids = ids.len(), error = %e, "snapshot delete failed; nothing was deleted");
-                    match Failure::of(&e) {
-                        Failure::Lost(outcome) => return Some(outcome),
+                    let failure = Failure::of(&e);
+                    if failure.deleted_nothing() {
+                        part.iter_mut().for_each(|t| t.attempted = false);
+                    }
+                    match failure {
+                        Failure::Lost(outcome) => return Ok(Some(outcome)),
                         Failure::Denied if one_source(part) => Some(DeleteOutcome::Refused),
                         Failure::Missing if part.len() == 1 => Some(DeleteOutcome::Gone),
                         Failure::Other(outcome) if part.len() == 1 => Some(outcome),
@@ -209,7 +233,6 @@ impl<'a> ServerBatch<'a> {
                     info!(ids = ids.len(), ?outcome, "settled part of the batch");
                     part.iter_mut()
                         .for_each(|t| t.outcome = Some(outcome.clone()));
-                    self.report(publish).await;
                 }
                 None => {
                     let middle = range.start + split_point(part);
@@ -218,11 +241,14 @@ impl<'a> ServerBatch<'a> {
                 }
             }
         }
-        None
+        Ok(None)
     }
 
     /// Ask by ID about members the listing does not have. Once it is clear that the login
     /// does not see a source, the rest of that source is not asked about.
+    ///
+    /// These calls are not announced: nothing shows that such an ID still stands for a
+    /// snapshot, so its being missing later would not mean that it was deleted here.
     async fn ask_for_unlisted<R: Route>(
         &mut self,
         client: &WriteSession<R>,
@@ -232,7 +258,7 @@ impl<'a> ServerBatch<'a> {
         for i in 0..self.unlisted.len() {
             let target = &self.unlisted[i];
             let hidden = target.source.as_ref().is_some_and(|s| unseen.contains(s));
-            if hidden && !target.was_listed {
+            if hidden && !target.attempted {
                 self.unlisted[i].outcome = Some(DeleteOutcome::Hidden);
                 continue;
             }
@@ -245,8 +271,8 @@ impl<'a> ServerBatch<'a> {
                 Err(Failure::Denied) => DeleteOutcome::Refused,
                 // A pin gives a snapshot a new ID. If the recorded one is the old one,
                 // the server hides the snapshot by not listing it, and "missing" is true
-                // of the ID only. An ID that was listed before is not an old one.
-                Err(Failure::Missing) if target.was_listed || self.is_own(target) => {
+                // of the ID only. Unless a delete of this very ID was under way.
+                Err(Failure::Missing) if target.attempted || self.is_own(target) => {
                     DeleteOutcome::Gone
                 }
                 Err(Failure::Missing) => DeleteOutcome::Hidden,
@@ -257,6 +283,9 @@ impl<'a> ServerBatch<'a> {
                 (&outcome, &target.source)
             {
                 unseen.insert(source.clone());
+            }
+            if outcome == DeleteOutcome::Refused {
+                self.unlisted[i].attempted = false;
             }
             self.unlisted[i].outcome = Some(outcome);
             self.report(publish).await;
@@ -285,9 +314,8 @@ impl<'a> ServerBatch<'a> {
     /// Every member's outcome as known now.
     fn result(&self) -> BatchDeleteResult {
         let mut outcomes = self.known.clone();
-        let mut listed = vec![Vec::new(); self.items.len()];
-        let targets = self.listed.iter().map(|t| (t, true));
-        for (target, seen) in targets.chain(self.unlisted.iter().map(|t| (t, t.was_listed))) {
+        let mut attempted = vec![Some(Vec::new()); self.items.len()];
+        for target in self.listed.iter().chain(&self.unlisted) {
             let outcome = target
                 .outcome
                 .as_ref()
@@ -295,16 +323,20 @@ impl<'a> ServerBatch<'a> {
             for &member in &target.members {
                 // A healed member can need two deletes; the less settled one counts.
                 outcomes[member] = outcomes[member].clone().max(outcome.clone());
-                if seen {
-                    listed[member].push(target.id.clone());
+                if outcome.is_settled() {
+                    continue;
+                }
+                // And it is only as far as the one that was not started.
+                if !target.attempted {
+                    attempted[member] = None;
+                } else if let Some(ids) = &mut attempted[member] {
+                    ids.push(target.id.clone());
                 }
             }
         }
         let mut result = BatchDeleteResult::new(self.items, outcomes);
-        for (member, listed) in result.members.iter_mut().zip(listed) {
-            if !member.outcome.is_settled() {
-                member.listed = listed;
-            }
+        for (member, attempted) in result.members.iter_mut().zip(attempted) {
+            member.attempted = attempted.unwrap_or_default();
         }
         result
     }

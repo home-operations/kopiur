@@ -288,10 +288,9 @@ async fn what_is_settled_is_published_on_the_way() {
         of(&published[0]),
         [none.clone(), none.clone(), none.clone()]
     );
-    assert_eq!(
-        of(&published[1]),
-        [DeleteOutcome::Deleted, none.clone(), none]
-    );
+    // Announced with the next delete.
+    let one = [DeleteOutcome::Deleted, none.clone(), none];
+    assert!(published.iter().any(|r| of(r) == one), "{published:#?}");
     assert_eq!(published.last(), Some(&result));
     assert!(matches!(
         published[0].verdict(),
@@ -389,23 +388,105 @@ async fn nothing_is_deleted_when_the_first_report_fails() {
     assert_eq!(deletes(&kopia), Vec::<String>::new());
 }
 
-/// The first attempt ended right after deleting a snapshot it had healed the ID of. The
-/// second sees nothing of that source any more.
+/// An earlier attempt's result for one member, `stale`, whose outcome is not known.
+fn unfinished(extra: Value) -> BatchDeleteResult {
+    let mut member = json!({
+        "uid": "u-stale", "snapshotId": "stale", "outcome": "notAttempted",
+    });
+    member
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    serde_json::from_value(json!({ "members": [member] })).unwrap()
+}
+
+/// The first attempt ended before it deleted anything. Since then another client pinned
+/// the snapshot, which gave it a new ID, and the server's rules hide it. Having been
+/// listed once says nothing about that.
 #[tokio::test]
-async fn an_id_that_was_listed_before_and_is_missing_now_was_deleted() {
+async fn an_id_that_was_only_listed_before_is_not_taken_for_deleted() {
+    for prior in [
+        unfinished(json!({})),
+        // What a mover reported before attempts were recorded.
+        unfinished(json!({ "listed": ["missing-live"] })),
+    ] {
+        let kopia = server(&[]);
+        let mut item = app("stale", "/data");
+        item["snapshotId"] = json!("missing-recorded");
+        let mut prior = prior;
+        prior.members[0].snapshot_id = "missing-recorded".into();
+        let (result, _) = delete_after(&kopia, &[item], Some(prior)).await;
+        assert_eq!(result.outcome_of("u-stale"), Some(&DeleteOutcome::Hidden));
+    }
+}
+
+/// The first attempt ended somewhere in its first delete, of a snapshot it had healed the
+/// ID of. The second sees nothing of that source any more.
+#[tokio::test]
+async fn an_id_whose_delete_was_started_and_is_missing_now_was_deleted() {
     let mut healed = app("stale", "/data");
     healed["anchor"]["startTime"] = json!(START);
     let items = [healed, app("never-listed", "/data")];
-    let kopia = server(&[entry("missing-live", "/data")]);
-    let (_, published) = delete_after(&kopia, &items[..1], None).await;
-    let before = published[0].clone();
-    assert_eq!(before.members[0].outcome, DeleteOutcome::NotAttempted);
-    assert_eq!(before.members[0].listed, ["missing-live"]);
+    let kopia = server(&[entry("live", "/data")]);
+    let (result, published) = delete_after(&kopia, &items[..1], None).await;
+    let attempted = |r: &BatchDeleteResult| r.members[0].attempted.clone();
+    assert!(attempted(&published[0]).is_empty(), "nothing started yet");
+    assert_eq!(published[1].members[0].outcome, DeleteOutcome::NotAttempted);
+    assert_eq!(attempted(&published[1]), ["live"]);
+    assert!(attempted(&result).is_empty(), "settled");
 
+    let prior = unfinished(json!({ "attempted": ["missing-live"] }));
     let kopia = server(&[]);
-    let (result, published) = delete_after(&kopia, &items, Some(before)).await;
+    let (result, published) = delete_after(&kopia, &items, Some(prior)).await;
     assert_eq!(result.outcome_of("u-stale"), Some(&DeleteOutcome::Gone));
-    assert!(result.members[0].listed.is_empty(), "settled");
     // Said again, in case this attempt ends early too.
-    assert_eq!(published[0].members[0].listed, ["missing-live"]);
+    assert_eq!(attempted(&published[0]), ["missing-live"]);
+}
+
+/// kopia said no, so nothing was deleted. Left as started, a snapshot that is hidden
+/// later would be taken for deleted.
+#[tokio::test]
+async fn a_refused_delete_does_not_count_as_started() {
+    let kopia = server(&[entry("protected", "/a"), entry("b", "/b")]);
+    let items = [app("protected", "/a"), app("b", "/b")];
+    let (_, published) = delete_after(&kopia, &items, None).await;
+    // Everything was started at once, then each alone.
+    let attempted: Vec<Vec<&str>> = published
+        .iter()
+        .map(|r| {
+            r.members
+                .iter()
+                .flat_map(|m| m.attempted.iter().map(String::as_str))
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        attempted[..4],
+        [vec![], vec!["protected", "b"], vec!["protected"], vec!["b"]]
+    );
+    assert!(attempted[4..].iter().all(Vec::is_empty), "{attempted:?}");
+}
+
+/// A member that needs two deletes is not done when only one of them was started.
+#[tokio::test]
+async fn a_member_counts_as_started_with_its_last_delete() {
+    let mut both = app("recorded", "/a");
+    both["anchor"]["startTime"] = json!(START);
+    both["anchor"]["sourcePath"] = json!("/b");
+    let mut items = vec![both];
+    // Fills the first call, so that the two IDs go into different ones.
+    let filler: Vec<String> = (0..499).map(|i| format!("k{i}")).collect();
+    items.extend(filler.iter().map(|id| app(id, "/a")));
+    let mut listed: Vec<String> = filler.iter().map(|id| entry(id, "/a")).collect();
+    listed.push(entry("recorded", "/a"));
+    listed.push(entry("live", "/b"));
+    let kopia = server(&listed);
+    let (_, published) = delete_after(&kopia, &items, None).await;
+    assert_eq!(deletes(&kopia).len(), 2);
+    assert!(published[1].members[0].attempted.is_empty(), "one of two");
+    assert_eq!(
+        published[2].members[0].attempted,
+        ["live"],
+        "the other is deleted"
+    );
 }

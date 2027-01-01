@@ -27,9 +27,8 @@ fn member(uid: &str, id: &str, (username, hostname, path): (&str, &str, &str)) -
 }
 
 /// Delete two of the login's own snapshots, someone else's and a missing one, twice, and
-/// check that exactly someone else's is left and reported. `visible` says whether the
-/// login gets to see that one.
-fn delete_all(server: &Server, visible: bool) {
+/// check that exactly someone else's is left and reported.
+fn delete_all(server: &Server) {
     let repository = server.repository(Trust::Fingerprint, "Login");
     let theirs = server.snapshot_of_someone_else();
     let first = own_snapshot(server, &repository, "/ns/a/data");
@@ -44,10 +43,7 @@ fn delete_all(server: &Server, visible: bool) {
         repository,
         ("kopiur", "home", "/ns/a/data"),
     );
-    let mut refused = json!({ "uid": "2", "snapshotId": theirs, "outcome": "refused" });
-    if visible {
-        refused["listed"] = json!([theirs]);
-    }
+    let refused = json!({ "uid": "2", "snapshotId": theirs, "outcome": "refused" });
     // The second attempt finds the first one's result, like a retried pod does.
     for _ in 0..2 {
         server.mover_fails(&spec);
@@ -69,7 +65,7 @@ fn delete_all(server: &Server, visible: bool) {
 
 #[test]
 fn a_hidden_snapshot_is_reported_as_refused() {
-    delete_all(&Server::start(&[]), false);
+    delete_all(&Server::start(&[]));
 }
 
 /// Listed, so it goes into kopia's one batch, and undoes it.
@@ -79,7 +75,7 @@ fn a_readable_snapshot_does_not_keep_the_others_from_being_deleted() {
         access: "READ",
         target: "type=snapshot",
     };
-    delete_all(&Server::start(&[read]), true);
+    delete_all(&Server::start(&[read]));
 }
 
 /// A pin gave the snapshot a new ID, and the server hides it. kopia truthfully says that
@@ -132,25 +128,49 @@ fn last_snapshot_of_a_policy(server: &Server) -> Value {
     )
 }
 
-/// The Job ends between a delete and the report of it. Nothing of the identity is left
-/// to see then, which otherwise looks like an identity that is hidden.
+/// Let the Job reach its API server for `writes` writes only, run `batch`, and return
+/// what it left behind.
+fn run_until(server: &Server, batch: &Value, writes: usize) -> Value {
+    server.kube.refuse(Some(Refusal {
+        method: "PATCH",
+        after: writes,
+        times: usize::MAX,
+    }));
+    server.mover(batch);
+    server.kube.refuse(None);
+    let left = server.kube.result()["members"][0].clone();
+    assert_eq!(left["outcome"], "notAttempted", "{left:#}");
+    left
+}
+
+/// The Job ends just after its first delete, before it can report it. Nothing of the
+/// identity is left to see then, which otherwise looks like an identity that is hidden.
 #[test]
 fn a_delete_that_was_never_reported_is_found_out_on_the_retry() {
     let server = Server::start(&PER_POLICY);
     let batch = last_snapshot_of_a_policy(&server);
-    server.kube.refuse(Some(Refusal {
-        method: "PATCH",
-        after: 1,
-        times: usize::MAX,
-    }));
-    server.mover(&batch);
+    let id = batch["operation"]["snapshotDeleteBatch"]["items"][0]["snapshotId"].clone();
+    let left = run_until(&server, &batch, 2);
+    assert_eq!(left["attempted"], json!([id]));
     assert_eq!(server.snapshots(), []);
-    let left = server.kube.result();
-    assert_eq!(left["members"][0]["outcome"], "notAttempted", "{left:#}");
 
-    server.kube.refuse(None);
     server.mover_ok(&batch);
     assert_eq!(server.kube.result()["members"][0]["outcome"], "gone");
+}
+
+/// The Job ends just before its first delete. It has to have said what it is about to
+/// delete, so it does not delete.
+#[test]
+fn nothing_is_deleted_without_saying_so_first() {
+    let server = Server::start(&PER_POLICY);
+    let batch = last_snapshot_of_a_policy(&server);
+    let left = run_until(&server, &batch, 1);
+    assert_eq!(left.get("attempted"), None, "{left:#}");
+    assert_eq!(server.snapshots().len(), 1);
+
+    server.mover_ok(&batch);
+    assert_eq!(server.kube.result()["members"][0]["outcome"], "deleted");
+    assert_eq!(server.snapshots(), []);
 }
 
 /// Going on without the earlier result would overwrite the only record of what it

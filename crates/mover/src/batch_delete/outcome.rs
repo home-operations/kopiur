@@ -10,8 +10,8 @@ use crate::workspec::SnapshotDeleteItem;
 ///
 /// Written to the run's result `ConfigMap` under
 /// [`RESULT_CONFIGMAP_KEY`](crate::bootstrap::RESULT_CONFIGMAP_KEY) when the Job names
-/// one. Through a kopia server it is written before the first delete and again as members
-/// settle, so a run that is killed leaves what it got done; the rest reads
+/// one. Through a kopia server it is written before each delete, so a run that is killed
+/// leaves what it got done and what it was doing; the rest reads
 /// [`NotAttempted`](DeleteOutcome::NotAttempted). Without a result (a mover from before
 /// it existed, a run that never got as far as deleting, a `ConfigMap` that could not be
 /// written) only the Job's own success says anything, about all members at once:
@@ -50,11 +50,13 @@ pub struct MemberResult {
     pub snapshot_id: String,
     /// What became of it.
     pub outcome: DeleteOutcome,
-    /// The IDs a listing through a kopia server showed for an unsettled member, before
-    /// anything was deleted. For the next attempt of the Job: if one of them is missing
-    /// then, it was deleted and only the report of it was lost.
+    /// Through a kopia server: the IDs of this unsettled member whose delete was started,
+    /// without an answer so far. Written before the delete. For the next attempt of the
+    /// Job: an ID in here that is missing then was deleted, and only the report of it was
+    /// lost. Left out, also by movers from before it existed, when that is not known for
+    /// everything the member needs deleted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub listed: Vec<String>,
+    pub attempted: Vec<String>,
 }
 
 /// What became of one member's snapshot.
@@ -109,7 +111,7 @@ impl BatchDeleteResult {
                     uid: item.uid.clone(),
                     snapshot_id: item.snapshot_id.clone(),
                     outcome,
-                    listed: Vec::new(),
+                    attempted: Vec::new(),
                 })
                 .collect(),
         }

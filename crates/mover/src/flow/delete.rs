@@ -84,8 +84,8 @@ pub(crate) enum BatchScope<'a> {
 /// Fanning out one more repository open per member against a repository that just
 /// failed to open is the thundering herd this replaces.
 ///
-/// `publish` gets the result, on a server also every intermediate one. There the first,
-/// before anything is deleted, has to get through.
+/// `publish` gets the result, on a server also every intermediate one. There each
+/// delete is announced in one, which has to get through.
 pub(crate) async fn delete_batch<R: Route>(
     client: &WriteSession<R>,
     op: &SnapshotDeleteBatchOp,
