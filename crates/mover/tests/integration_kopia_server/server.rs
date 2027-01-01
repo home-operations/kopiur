@@ -206,7 +206,7 @@ impl Server {
     pub fn mover_with_password(&self, spec: &Value, password: &str) -> Output {
         let home = self.dir.path().join("mover");
         std::fs::create_dir_all(&home).expect("create home");
-        let mut mover = command(env!("CARGO_BIN_EXE_kopiur-mover"), &home, password);
+        let mut mover = command(&mover_binary(), &home, password);
         mover
             .env("KOPIUR_WORK_SPEC", spec.to_string())
             .env("KOPIUR_RESULT_CONFIGMAP", "result")
@@ -271,6 +271,16 @@ pub fn text(out: &Output) -> String {
 
 fn under(dir: &Path, name: &str) -> String {
     dir.join(name).display().to_string()
+}
+
+/// The mover binary under test.
+///
+/// CI builds the tests on one machine and runs them from a nextest archive on another,
+/// where the path cargo compiled in does not exist. nextest says at run time where it
+/// put the binary; plain `cargo test` does not, and has it where it was built.
+fn mover_binary() -> String {
+    std::env::var("NEXTEST_BIN_EXE_kopiur-mover")
+        .unwrap_or_else(|_| env!("CARGO_BIN_EXE_kopiur-mover").to_string())
 }
 
 /// `program` with nothing from the developer's environment but `PATH`, so no real kopia
