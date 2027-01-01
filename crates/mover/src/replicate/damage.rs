@@ -17,8 +17,8 @@ use kopiur_api::snapshot::{Origin, Snapshot};
 use kopiur_kopia::SnapshotListEntry;
 use kube::ResourceExt;
 
+use super::prune_run::list_copy_rows;
 use super::select::complete;
-use super::sync::list_copy_rows;
 use super::{
     CopyCorrespondence, CopyRow, IdentityTriple, PruneOutcome, SnapKey, copy_owned_by,
     entry_triple, split_stale, triple_spec,

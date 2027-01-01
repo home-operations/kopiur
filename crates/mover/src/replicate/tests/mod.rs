@@ -22,6 +22,7 @@ mod damage;
 mod expected_and_missing;
 mod identity_selection;
 mod prune_and_correspondence;
+mod prune_run;
 mod retention_pin;
 mod stale_copies;
 

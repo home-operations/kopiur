@@ -2,8 +2,7 @@
 //! run `snapshot migrate`, and the mandatory post-verify.
 
 use kopiur_kopia::{
-    ConnectSpec, DirectClient, DirectReadClient, KopiaClient, MigrateSources,
-    SnapshotMigrateOptions,
+    ConnectSpec, DirectClient, DirectReadClient, KopiaClient, SnapshotMigrateOptions,
 };
 use tracing::{error, info};
 
@@ -185,10 +184,10 @@ pub(crate) async fn seed_migrate_and_verify(
     let report = match local_client
         .snapshot_migrate(&SnapshotMigrateOptions {
             source_config_path: paths.source_config.clone(),
-            // A seed copies the WHOLE source: unlike a SnapshotReplication it
-            // has no identity selection, because recovering a subset of a
-            // disaster-recovery mirror is not a thing anyone asks for.
-            sources: MigrateSources::All,
+            // A seed copies the WHOLE source, as listed: unlike a
+            // SnapshotReplication it has no identity selection, because recovering
+            // a subset of a disaster-recovery mirror is not a thing anyone asks for.
+            sources: srepl::sources_to_migrate(&selected),
             latest_only: migrate.latest_only,
             parallel: migrate.parallel,
         })

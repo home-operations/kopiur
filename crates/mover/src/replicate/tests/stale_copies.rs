@@ -5,10 +5,8 @@ use super::*;
 use std::sync::{Arc, Mutex};
 
 use crate::replicate::sync::rows_by_manifest;
-use crate::workspec::{NoPruningSpec, PruningSpec, ReplicationRetentionSpec};
 use http::StatusCode;
-use kopiur_api::consts::PRUNED_BY_ANNOTATION;
-use kopiur_api::snapshot::{PrunedBy, Snapshot};
+use kopiur_api::snapshot::Snapshot;
 
 /// Row `name` recording manifest `id`, one day per `day`.
 fn row(name: &str, id: &str, day: u32, pinned: bool) -> CopyRow {
@@ -25,7 +23,7 @@ fn row(name: &str, id: &str, day: u32, pinned: bool) -> CopyRow {
 }
 
 /// The destination holds `id`, started on `day`, for the rows' identity.
-fn held(id: &str, day: u32) -> SnapshotListEntry {
+pub(super) fn held(id: &str, day: u32) -> SnapshotListEntry {
     let at = format!("2026-01-{day:02}T00:00:00Z");
     entry(id, "u", "h", "/data", &at, &at)
 }
@@ -134,7 +132,7 @@ fn pruning_a_partial_set_never_deletes_more_than_pruning_the_full_one() {
     }
 }
 
-fn copy_cr(name: &str, label_id: &str, status_id: &str, day: u32) -> Snapshot {
+pub(super) fn copy_cr(name: &str, label_id: &str, status_id: &str, day: u32) -> Snapshot {
     let time = format!("2026-01-{day:02}T00:00:00Z");
     serde_json::from_value(serde_json::json!({
         "apiVersion": "kopiur.home-operations.com/v1alpha1",
@@ -174,159 +172,6 @@ fn a_repinned_copy_is_found_under_its_new_id() {
         assert_eq!(index[id][0].name, "pinned", "{id}");
     }
     assert_eq!(index["x"].len(), 1, "one entry, not one per source");
-}
-
-/// Every write `prune_copy_crs` makes, as `METHOD name stamp`.
-async fn prune_writes(
-    pruning: PruningSpec,
-    lost: LostCopies,
-    fail_deletes: bool,
-) -> (PruneOutcome, Vec<String>) {
-    // Kopiur's own delete of this one is half done: neither stale nor a copy.
-    let mut leaving = copy_cr("leaving", "gone-too", "gone-too", 2);
-    leaving.metadata.deletion_timestamp =
-        Some(serde_json::from_value(serde_json::json!("2026-01-05T00:00:00Z")).expect("timestamp"));
-    let list = serde_json::json!({
-        "apiVersion": "v1", "kind": "List", "metadata": {},
-        "items": [
-            copy_cr("lost", "gone", "gone", 3),
-            copy_cr("new", "live-3", "live-3", 3),
-            copy_cr("old", "live-1", "live-1", 1),
-            leaving,
-        ],
-    });
-    let writes = Arc::new(Mutex::new(Vec::new()));
-    let log = writes.clone();
-    let client = kopiur_testkit::routed_client("ns", move |req| {
-        let name = req.path.rsplit('/').next().unwrap_or_default().to_string();
-        match req.method.as_str() {
-            "GET" => (StatusCode::OK, list.clone()),
-            method => {
-                let stamp = req.body["metadata"]["annotations"][PRUNED_BY_ANNOTATION]
-                    .as_str()
-                    .unwrap_or_default();
-                log.lock().unwrap().push(format!("{method} {name} {stamp}"));
-                if fail_deletes && method == "DELETE" {
-                    return (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        kopiur_testkit::status_body(500, "InternalError", "no"),
-                    );
-                }
-                (
-                    StatusCode::OK,
-                    serde_json::to_value(copy_cr(&name, "x", "x", 1)).unwrap(),
-                )
-            }
-        }
-    });
-    let api = kube::Api::<Snapshot>::namespaced(client, "ns");
-    let outcome = prune_copy_crs(
-        &api,
-        "repl",
-        "dest-uid",
-        &pruning,
-        &BTreeSet::new(),
-        &[held("live-1", 1), held("live-3", 3)],
-        lost,
-    )
-    .await
-    .expect("prune");
-    let writes = writes.lock().unwrap().clone();
-    (outcome, writes)
-}
-
-/// The stale CR goes under its own stamp, which keeps its finalizer out of the
-/// repository; the real prune keeps the retention stamp.
-#[tokio::test]
-async fn stale_and_pruned_copies_carry_different_stamps() {
-    let retention = PruningSpec::Retention(ReplicationRetentionSpec {
-        keep_latest: Some(1),
-        ..Default::default()
-    });
-    let (outcome, writes) = prune_writes(retention, LostCopies::Remove, false).await;
-    assert_eq!(
-        (outcome.pruned, outcome.stale_removed, outcome.failed),
-        (1, 1, 0)
-    );
-    let missing = PrunedBy::MissingCopy.annotation_value();
-    let retention = PrunedBy::ReplicationRetention.annotation_value();
-    assert_eq!(
-        writes,
-        [
-            format!("PATCH lost {missing}"),
-            "DELETE lost ".to_string(),
-            format!("PATCH old {retention}"),
-            "DELETE old ".to_string(),
-        ]
-    );
-}
-
-/// `pruning: none` keeps every copy, but a CR without a snapshot is not one.
-#[tokio::test]
-async fn stale_copies_are_removed_without_a_pruning_mode() {
-    let (outcome, writes) = prune_writes(
-        PruningSpec::None(NoPruningSpec {}),
-        LostCopies::Remove,
-        false,
-    )
-    .await;
-    assert_eq!((outcome.pruned, outcome.stale_removed), (0, 1));
-    assert_eq!(writes.len(), 2, "{writes:?}");
-}
-
-#[tokio::test]
-async fn failed_stale_removals_are_counted() {
-    let (outcome, _) = prune_writes(
-        PruningSpec::None(NoPruningSpec {}),
-        LostCopies::Remove,
-        true,
-    )
-    .await;
-    assert_eq!((outcome.stale_removed, outcome.failed), (0, 1));
-}
-
-/// The new copy's CR exists but its status write failed, so it owns nothing yet.
-/// Dropping the old CR for it could leave the snapshot without any owner.
-#[tokio::test]
-async fn a_row_is_kept_while_the_new_copy_has_no_status() {
-    let mut half = copy_cr("new", "live-3", "live-3", 3);
-    half.status = None;
-    let list = serde_json::json!({
-        "apiVersion": "v1", "kind": "List", "metadata": {},
-        "items": [copy_cr("lost", "gone", "gone", 3), half],
-    });
-    let client = kopiur_testkit::routed_client("ns", move |req| {
-        assert_eq!(req.method, "GET", "nothing is written");
-        (StatusCode::OK, list.clone())
-    });
-    let outcome = prune_copy_crs(
-        &kube::Api::<Snapshot>::namespaced(client, "ns"),
-        "repl",
-        "dest-uid",
-        &PruningSpec::None(NoPruningSpec {}),
-        &BTreeSet::new(),
-        &[held("live-3", 3)],
-        LostCopies::Remove,
-    )
-    .await
-    .expect("prune");
-    assert_eq!(
-        (outcome.pruned, outcome.stale_removed, outcome.failed),
-        (0, 0, 0)
-    );
-}
-
-/// Connected to a repository nobody recorded, a missing snapshot proves nothing.
-/// The row is neither removed nor given a retention slot.
-#[tokio::test]
-async fn nothing_is_removed_as_lost_from_an_unconfirmed_destination() {
-    let retention = PruningSpec::Retention(ReplicationRetentionSpec {
-        keep_latest: Some(1),
-        ..Default::default()
-    });
-    let (outcome, writes) = prune_writes(retention, LostCopies::Keep, false).await;
-    assert_eq!((outcome.pruned, outcome.stale_removed), (1, 0));
-    assert!(writes.iter().all(|w| w.contains(" old ")), "{writes:?}");
 }
 
 /// Reconcile one copy, manifest `k1` of day 1, against `existing`. Returns the

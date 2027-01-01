@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::workspec::{KOPIA_KEEP_MAX, PolicyCopyModeSpec};
+use kopiur_kopia::MigrateSources;
 use kopiur_kopia::{PolicyEntry, PolicyRetention, SnapshotSource};
 
 fn policy(user: &str, host: &str, path: &str, retention: PolicyRetention) -> PolicyEntry {
@@ -339,4 +340,36 @@ fn only_policies_kopia_imports_as_written_are_copied() {
     ] {
         assert!(!imports_as_written(refused), "{refused}");
     }
+}
+
+/// With `--all` kopia lists the source again, and copies an identity that appeared since
+/// the run pinned the ones it knew of.
+#[test]
+fn a_migrate_names_exactly_the_identities_that_were_pinned() {
+    let two = BTreeSet::from([t("app", "ns", "/pvc/a"), t("app", "ns", "/pvc/b")]);
+    assert_eq!(
+        sources_to_migrate(&two),
+        MigrateSources::List(vec!["app@ns:/pvc/a".into(), "app@ns:/pvc/b".into()])
+    );
+
+    // kopia would read these as another source, and copy nothing for them.
+    for odd in [
+        t("jon@example.com", "laptop", "/home"),
+        t("app", "ns:1", "/data"),
+        t("app", "ns", "/data/"),
+        t("app", "ns", "relative"),
+        t("", "ns", "/data"),
+    ] {
+        let mut with_odd = two.clone();
+        with_odd.insert(odd.clone());
+        assert_eq!(
+            sources_to_migrate(&with_odd),
+            MigrateSources::All,
+            "{odd:?}"
+        );
+    }
+    // `--sources` needs a value, and a command line has a limit.
+    assert_eq!(sources_to_migrate(&BTreeSet::new()), MigrateSources::All);
+    let many = (0..40_000).map(|i| t("app", "ns", &format!("/a/path/of/some/length/{i}")));
+    assert_eq!(sources_to_migrate(&many.collect()), MigrateSources::All);
 }

@@ -24,7 +24,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kopiur_kopia::{DirectClient, DirectReadClient, KopiaError, PolicyEntry};
+use kopiur_kopia::{DirectClient, DirectReadClient, KopiaError, MigrateSources, PolicyEntry};
 use serde_json::Value;
 use tracing::{info, warn};
 
@@ -54,6 +54,45 @@ pub enum PolicyCopyScope {
     AllPolicies,
     /// Only the policies defined at exactly the selected identities.
     SelectedIdentities,
+}
+
+/// The longest list of identities passed on kopia's command line, in bytes. Linux takes
+/// about 2 MiB for arguments and environment together.
+const MAX_SOURCES_LEN: usize = 1 << 20;
+
+/// What to tell `snapshot migrate` to copy: exactly the `selected` identities, which are
+/// the ones [`prepare_destination_policies`] pinned. **Pure.**
+///
+/// Not `--all`, although the selection may hold everything the source listing showed:
+/// kopia lists the source again, and a backup of a new identity that finished in between
+/// would be copied unpinned.
+///
+/// `--all` remains for what the command line cannot carry: an identity kopia would read
+/// as another one (see [`pin_target`]), or too many of them. A new identity can slip in
+/// then. The next run pins it, and copies again what kopia deleted.
+pub fn sources_to_migrate(selected: &BTreeSet<IdentityTriple>) -> MigrateSources {
+    let named: Option<Vec<String>> = selected
+        .iter()
+        .map(|identity| {
+            let exact = triple_spec(identity);
+            let readable =
+                pin_target(identity).as_ref() == Some(&exact) && is_absolute(&identity.2);
+            readable.then_some(exact)
+        })
+        .collect();
+    match named {
+        Some(specs)
+            if !specs.is_empty()
+                && specs
+                    .iter()
+                    .map(|s| s.len() + "--sources  ".len())
+                    .sum::<usize>()
+                    <= MAX_SOURCES_LEN =>
+        {
+            MigrateSources::List(specs)
+        }
+        Some(_) | None => MigrateSources::All,
+    }
 }
 
 /// Copy policies per `mode`, then pin retention for every `selected` identity.

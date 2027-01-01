@@ -23,6 +23,7 @@ pub const COPY_SYNC_CONCURRENCY: usize = 8;
 mod copy;
 mod damage;
 mod prune;
+mod prune_run;
 mod retention_pin;
 mod select;
 mod stale;
@@ -37,8 +38,10 @@ pub use prune::{
     CopyRow, copy_owned_by, copy_row_from_snapshot, mirror_prune_names, owned_copy_rows,
     retention_prune_names,
 };
+pub use prune_run::{PruneOutcome, PruneRun, prune_copy_crs};
 pub use retention_pin::{
     PinPlan, PolicyCopyScope, plan_pins, policies_to_copy, prepare_destination_policies,
+    sources_to_migrate,
 };
 pub use select::{
     IdentityTriple, SnapKey, all_keys, component_glob_matches, dest_keys, entry_triple,
@@ -46,7 +49,7 @@ pub use select::{
     select_identities, triple_spec,
 };
 pub use stale::{CopyRows, LostCopies, all_present, split_stale};
-pub use sync::{CopySyncOutcome, PruneOutcome, prune_copy_crs, reconcile_copy_crs};
+pub use sync::{CopySyncOutcome, reconcile_copy_crs};
 
 #[cfg(test)]
 mod tests;

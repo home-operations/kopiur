@@ -181,12 +181,15 @@ async fn prune(
     let (api, _) = api(rows);
     prune_copy_crs(
         &api,
-        "repl",
-        "dest-uid",
-        &pruning,
-        &BTreeSet::new(),
-        dest,
-        LostCopies::Remove,
+        &PruneRun {
+            repl_name: "repl",
+            dest_repo_uid: "dest-uid",
+            pruning: &pruning,
+            source_keys: &BTreeSet::new(),
+            dest_listing: dest,
+            lost: LostCopies::Remove,
+        },
+        async || Ok(dest.to_vec()),
     )
     .await
     .expect("prune")
@@ -257,17 +260,21 @@ async fn damage_is_still_counted_when_the_delete_fails() {
             (StatusCode::OK, serde_json::to_value(any).unwrap())
         }
     });
+    let dest = [held("d1", 1, 3), held("d2", 2, 0)];
     let pruned = prune_copy_crs(
         &kube::Api::<Snapshot>::namespaced(client, "ns"),
-        "repl",
-        "dest-uid",
-        &PruningSpec::Retention(ReplicationRetentionSpec {
-            keep_latest: Some(1),
-            ..Default::default()
-        }),
-        &BTreeSet::new(),
-        &[held("d1", 1, 3), held("d2", 2, 0)],
-        LostCopies::Remove,
+        &PruneRun {
+            repl_name: "repl",
+            dest_repo_uid: "dest-uid",
+            pruning: &PruningSpec::Retention(ReplicationRetentionSpec {
+                keep_latest: Some(1),
+                ..Default::default()
+            }),
+            source_keys: &BTreeSet::new(),
+            dest_listing: &dest,
+            lost: LostCopies::Remove,
+        },
+        async || Ok(dest.to_vec()),
     )
     .await
     .expect("prune");

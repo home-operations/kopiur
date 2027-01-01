@@ -182,7 +182,10 @@ pub(crate) async fn srepl_migrate_and_verify(
     let dest_before_keys = srepl::dest_keys(&dest_before, &selected);
 
     let (sources, scope) = if op.include.is_empty() && op.exclude.is_empty() {
-        (MigrateSources::All, srepl::PolicyCopyScope::AllPolicies)
+        (
+            srepl::sources_to_migrate(&selected),
+            srepl::PolicyCopyScope::AllPolicies,
+        )
     } else {
         (
             MigrateSources::List(selected.iter().map(srepl::triple_spec).collect()),
@@ -276,6 +279,7 @@ pub(crate) async fn srepl_migrate_and_verify(
 pub(crate) async fn srepl_sync_and_prune(
     spec: &MoverWorkSpec,
     op: &SnapshotReplicateOp,
+    dest_client: &DirectClient,
     run: &mut SreplRunData,
 ) -> Result<()> {
     // Said now as well, for a run that fails before it gets to the remembered ones.
@@ -313,12 +317,15 @@ pub(crate) async fn srepl_sync_and_prune(
 
     let prune = srepl::prune_copy_crs(
         &api,
-        &spec.target_ref.name,
-        &op.destination_repository.uid,
-        &op.pruning,
-        &srepl::all_keys(&run.source_list),
-        &run.dest_after,
-        run.lost,
+        &srepl::PruneRun {
+            repl_name: &spec.target_ref.name,
+            dest_repo_uid: &op.destination_repository.uid,
+            pruning: &op.pruning,
+            source_keys: &srepl::all_keys(&run.source_list),
+            dest_listing: &run.dest_after,
+            lost: run.lost,
+        },
+        async || dest_client.snapshot_list_all().await,
     )
     .await;
     match &prune {

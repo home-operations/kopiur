@@ -269,7 +269,7 @@ pub(crate) async fn run_snapshot_replicate_flow(
 
     // 8+9. Copy-CR reconciliation + pruning (extracted; PATCHes terminal
     // bodies itself — the flow just propagates).
-    srepl_sync_and_prune(spec, op, &mut run).await?;
+    srepl_sync_and_prune(spec, op, &dest_client, &mut run).await?;
     let stats = &run.stats;
 
     // 10. Terminal success PATCH. observedGeneration stays 0 — the controller

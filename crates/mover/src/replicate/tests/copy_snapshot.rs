@@ -227,7 +227,7 @@ fn a_100_char_replication_name_stamps_a_valid_label_its_prune_selects() {
     let stamped = &labels[SNAPSHOT_REPLICATION_LABEL];
     assert_eq!(*stamped, kopiur_api::naming::label_value(&long));
     // The prune LIST selects on exactly what the copy carries.
-    let selector = super::super::sync::copy_rows_selector(&long, "dest-uid-1");
+    let selector = super::super::prune_run::copy_rows_selector(&long, "dest-uid-1");
     assert!(
         selector.starts_with(&format!("{SNAPSHOT_REPLICATION_LABEL}={stamped},")),
         "{selector}"
