@@ -24,10 +24,15 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use kopiur_api::repository::CatalogVisibility;
 use kopiur_kopia::SnapshotListEntry;
+
+pub use outcome::{BatchDeleteResult, DeleteOutcome, MemberResult};
 
 use crate::resolve::match_current_manifest;
 use crate::workspec::{SnapshotAnchor, SnapshotDeleteItem};
+
+mod outcome;
 
 /// Whether the stale-id self-heal may re-resolve a live manifest for this
 /// anchor — the ONE gate every heal site uses (batch plan, single delete, and
@@ -53,9 +58,22 @@ pub enum HealRefusal {
     /// The gate was open, but no single live snapshot matched the anchor, so the
     /// snapshot is genuinely gone.
     NoMatch,
+    /// [`Self::NoMatch`] through a kopia server, which leaves out of a listing what the
+    /// login may not see. So the snapshot may be there.
+    NoVisibleMatch,
     /// The gate was open, but the re-resolving `snapshot list` itself failed (the
     /// kopia error text), so nothing is known about the current id.
     ListFailed(String),
+}
+
+impl HealRefusal {
+    /// The refusal for "nothing in the listing matches", given what a listing shows.
+    pub fn no_match(visibility: CatalogVisibility) -> Self {
+        match visibility {
+            CatalogVisibility::Full => HealRefusal::NoMatch,
+            CatalogVisibility::AclScoped => HealRefusal::NoVisibleMatch,
+        }
+    }
 }
 
 impl std::fmt::Display for HealRefusal {
@@ -69,6 +87,10 @@ impl std::fmt::Display for HealRefusal {
             HealRefusal::NoMatch => f.write_str(
                 "It was deleted or expired, or its id changed and no single snapshot with the \
                  recorded source path and start time could be found",
+            )?,
+            HealRefusal::NoVisibleMatch => f.write_str(
+                "It was deleted or expired, its id changed, or the kopia server hides it because \
+                 this login lacks an access rule",
             )?,
             HealRefusal::ListFailed(err) => write!(
                 f,
@@ -104,7 +126,8 @@ pub struct BatchDeletePlan {
     /// For each id in [`Self::ids`] (same position), the members it serves.
     /// Deduplicated: several `Snapshot` CRs can pin one kopia manifest.
     pub members_of: Vec<Vec<usize>>,
-    /// Members with nothing left to delete. Already done, which is success.
+    /// Members the listing does not have. Already done, which is success, when the
+    /// listing shows everything. Through a kopia server it may only be hidden.
     pub already_absent: Vec<usize>,
     /// Stale recorded ids healed to a live manifest, for the operator log.
     pub healed: Vec<HealedId>,
@@ -129,7 +152,7 @@ impl BatchDeletePlan {
 
 /// Plan a batch against `listing`, a raw `snapshot list --all --json` that
 /// includes incomplete manifests (see
-/// [`kopiur_kopia::KopiaClient::snapshot_list_all_with_incomplete`]). A
+/// [`kopiur_kopia::DirectReadClient::snapshot_list_all_with_incomplete`]). A
 /// checkpoint a `Snapshot` points at is still a manifest id to delete. Only the
 /// self-heal matcher is restricted to complete snapshots.
 pub fn plan_batch_delete(

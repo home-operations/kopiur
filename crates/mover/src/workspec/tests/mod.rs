@@ -6,12 +6,14 @@ mod blob_retention;
 mod bootstrap_ops;
 mod connect_backends;
 mod epoch_drift;
+mod golden_direct;
 mod maintenance_ops;
 mod operation_shape;
 mod policy_args;
 mod replicate_ops;
 mod restore_ops;
 mod seed_ops;
+mod server_connect;
 mod snapshot_delete_ops;
 mod snapshot_ops;
 mod verify_ops;
@@ -41,7 +43,7 @@ fn roundtrip(spec: &MoverWorkSpec) -> MoverWorkSpec {
 
 fn sample_snapshot_replicate_op() -> SnapshotReplicateOp {
     SnapshotReplicateOp {
-        destination: RepositoryConnect::S3 {
+        destination: DirectConnect::S3 {
             bucket: "offsite".into(),
             endpoint: Some("https://minio.remote".into()),
             prefix: Some("copies/".into()),

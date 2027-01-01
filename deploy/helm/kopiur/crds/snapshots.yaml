@@ -1769,17 +1769,19 @@ spec:
                     nullable: true
                     type: string
                   identity:
-                    description: The `username@hostname:path` identity recorded for this snapshot.
+                    description: |-
+                      The `username@hostname:path` identity recorded for this snapshot, as `kopia
+                      snapshot list` shows it.
                     properties:
                       hostname:
-                        description: The final `hostname` kopia records, fixed at admission.
+                        description: The `hostname` part of `username@hostname:path`.
                         type: string
                       sourcePath:
-                        description: The resolved snapshot source path, when applicable (`username@hostname:path`).
+                        description: The source path, when applicable (`username@hostname:path`).
                         nullable: true
                         type: string
                       username:
-                        description: The final `username` kopia records, fixed at admission.
+                        description: The `username` part of `username@hostname:path`.
                         type: string
                     required:
                     - hostname

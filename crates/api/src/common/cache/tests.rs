@@ -80,30 +80,46 @@ fn effective_adoption_precedence_matrix() {
         ..Default::default()
     };
     let repo_unset = CatalogBounds::default();
+    let adoption =
+        |policy, repo: Option<&CatalogBounds>| effective_adoption(policy, repo, OtherWriters::None);
 
     // Policy wins over repo, either direction.
     assert_eq!(
-        effective_adoption(Some(SnapshotAdoption::Ignore), Some(&repo_adopt)),
+        adoption(Some(SnapshotAdoption::Ignore), Some(&repo_adopt)),
         SnapshotAdoption::Ignore
     );
     assert_eq!(
-        effective_adoption(Some(SnapshotAdoption::Adopt), Some(&repo_ignore)),
+        adoption(Some(SnapshotAdoption::Adopt), Some(&repo_ignore)),
         SnapshotAdoption::Adopt
     );
     // Policy absent ⇒ repo value.
-    assert_eq!(
-        effective_adoption(None, Some(&repo_ignore)),
-        SnapshotAdoption::Ignore
-    );
-    assert_eq!(
-        effective_adoption(None, Some(&repo_adopt)),
-        SnapshotAdoption::Adopt
-    );
+    assert_eq!(adoption(None, Some(&repo_ignore)), SnapshotAdoption::Ignore);
+    assert_eq!(adoption(None, Some(&repo_adopt)), SnapshotAdoption::Adopt);
     // Both absent (or repo catalog present but field unset) ⇒ Adopt.
-    assert_eq!(effective_adoption(None, None), SnapshotAdoption::Adopt);
+    assert_eq!(adoption(None, None), SnapshotAdoption::Adopt);
+    assert_eq!(adoption(None, Some(&repo_unset)), SnapshotAdoption::Adopt);
+}
+
+#[test]
+fn where_others_may_write_only_an_explicit_setting_adopts() {
+    let bounds = |adoption| CatalogBounds {
+        adoption,
+        ..Default::default()
+    };
+    let shared = |policy, repo: Option<&CatalogBounds>| {
+        effective_adoption(policy, repo, OtherWriters::Possible)
+    };
+    assert_eq!(shared(None, None), SnapshotAdoption::Ignore);
+    assert_eq!(shared(None, Some(&bounds(None))), SnapshotAdoption::Ignore);
+    let adopt = bounds(Some(SnapshotAdoption::Adopt));
+    assert_eq!(shared(None, Some(&adopt)), SnapshotAdoption::Adopt);
     assert_eq!(
-        effective_adoption(None, Some(&repo_unset)),
+        shared(Some(SnapshotAdoption::Adopt), None),
         SnapshotAdoption::Adopt
+    );
+    assert_eq!(
+        shared(Some(SnapshotAdoption::Ignore), Some(&adopt)),
+        SnapshotAdoption::Ignore
     );
 }
 

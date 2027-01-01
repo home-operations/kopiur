@@ -26,7 +26,7 @@ fn bootstrap_repository_roundtrip_and_wire_shape() {
             max_returned_snapshots: None,
         }),
         identity: sample_identity(),
-        repository: RepositoryConnect::S3 {
+        repository: DirectConnect::S3 {
             bucket: "b".into(),
             endpoint: Some("minio:9000".into()),
             prefix: None,
@@ -35,7 +35,8 @@ fn bootstrap_repository_roundtrip_and_wire_shape() {
             disable_tls_verification: false,
             ambient_credentials: false,
             ca_bundle_pem: None,
-        },
+        }
+        .into(),
         target_ref: TargetRef {
             kind: "Repository".into(),
             ..sample_target()

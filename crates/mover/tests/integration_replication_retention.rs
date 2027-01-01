@@ -19,8 +19,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use kopiur_kopia::{
-    ConnectOptions, ConnectSpec, KopiaClient, KopiaClientBuilder, MigrateSources, PolicyArgs,
-    SnapshotCreateOptions, SnapshotMigrateOptions,
+    ConnectOptions, ConnectSpec, DirectClient, DirectReadClient, KopiaClient, KopiaClientBuilder,
+    MigrateSources, PolicyArgs, SnapshotCreateOptions, SnapshotMigrateOptions,
 };
 use kopiur_mover::replicate::{
     IdentityTriple, PolicyCopyScope, prepare_destination_policies, select_identities,
@@ -46,14 +46,13 @@ fn config(dir: &Path) -> String {
     dir.join("repository.config").display().to_string()
 }
 
-async fn create_repo(dir: &Path, password: &str) -> KopiaClient {
+async fn create_repo(dir: &Path, password: &str) -> DirectClient {
     let client = builder(dir, password).build();
     std::fs::create_dir_all(dir.join("repo")).unwrap();
     client
         .repository_create(&repo(dir), Default::default(), &Default::default())
         .await
-        .expect("repository create");
-    client
+        .expect("repository create")
 }
 
 fn repo(dir: &Path) -> ConnectSpec {
@@ -64,7 +63,7 @@ fn repo(dir: &Path) -> ConnectSpec {
 
 /// A source with [`SNAPSHOTS`] snapshots one second apart, whose policies would
 /// expire nearly all of them, reconnected the way the mover connects a source.
-async fn source(dir: &Path) -> KopiaClient {
+async fn source(dir: &Path) -> DirectReadClient {
     let client = create_repo(dir, "source-pass").await;
     let data = dir.join("data");
     std::fs::create_dir_all(&data).unwrap();
@@ -105,21 +104,20 @@ async fn source(dir: &Path) -> KopiaClient {
     for target in ["app@ns", IDENTITY] {
         client.policy_set(target, &destructive).await.unwrap();
     }
-    client
-        .repository_connect_with(
+    builder(dir, "source-pass")
+        .build()
+        .repository_connect_readonly_with(
             &repo(dir),
             Default::default(),
             ConnectOptions {
-                readonly: true,
                 persist_credentials: true,
             },
         )
         .await
-        .expect("read-only source connect");
-    client
+        .expect("read-only source connect")
 }
 
-async fn migrate(source_dir: &Path, dest: &KopiaClient) {
+async fn migrate(source_dir: &Path, dest: &DirectClient) {
     let report = dest
         .snapshot_migrate(&SnapshotMigrateOptions {
             source_config_path: config(source_dir),
@@ -133,12 +131,12 @@ async fn migrate(source_dir: &Path, dest: &KopiaClient) {
 }
 
 /// What a checkpoint does to the copies, then how many are left.
-async fn copies_after_retention(dest: &KopiaClient) -> usize {
+async fn copies_after_retention(dest: &DirectClient) -> usize {
     dest.snapshot_expire(true).await.expect("expire");
     dest.snapshot_list_all().await.expect("list").len()
 }
 
-async fn prepare(source: &KopiaClient, dest: &KopiaClient, mode: PolicyCopyModeSpec) {
+async fn prepare(source: &DirectReadClient, dest: &DirectClient, mode: PolicyCopyModeSpec) {
     let list = source.snapshot_list_all().await.expect("source list");
     let selected: BTreeSet<IdentityTriple> = select_identities(&[], &[], &list);
     assert_eq!(selected.len(), 1);

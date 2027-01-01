@@ -1,3 +1,4 @@
+use crate::repository::OtherWriters;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -207,7 +208,8 @@ pub enum ForeignSnapshots {
 /// catalog forever as an immortal `discovered` row.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, JsonSchema)]
 pub enum SnapshotAdoption {
-    /// Automatically adopt an identity-matching discovered snapshot (the default).
+    /// Automatically adopt an identity-matching discovered snapshot (the default,
+    /// except with `backend.kopiaServer`).
     #[default]
     Adopt,
     /// Leave identity-matching discovered snapshots alone; they stay `discovered`.
@@ -247,7 +249,9 @@ pub struct CatalogBounds {
     /// Whether a discovered snapshot matching a live `SnapshotPolicy`'s resolved
     /// identity is automatically adopted. Per-policy `SnapshotPolicySpec.adoption`
     /// overrides this when set; absent here resolves to
-    /// [`SnapshotAdoption::Adopt`] (see [`effective_adoption`]). NOT context-free
+    /// [`SnapshotAdoption::Adopt`], or to [`SnapshotAdoption::Ignore`] with
+    /// `backend.kopiaServer`, where others may write too (see
+    /// [`effective_adoption`]). NOT context-free
     /// (it is the middle link of a policy → repo → constant inheritance chain),
     /// so this field carries no schema default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -287,16 +291,22 @@ impl CatalogBounds {
 
 /// The effective adoption policy for a `SnapshotPolicy`: its own
 /// `spec.adoption` wins; else the target repository's `catalog.adoption`; else
-/// [`SnapshotAdoption::Adopt`]. Neither link is context-free (the repository
-/// link resolves per-repo, the policy link per-policy), so neither field
-/// carries a schema default — every read goes through this resolver.
+/// [`SnapshotAdoption::Adopt`], or [`SnapshotAdoption::Ignore`] where others may
+/// write too, because an adopted snapshot can be pruned and it may be theirs.
+/// Neither link is context-free (the repository link resolves per-repo, the
+/// policy link per-policy), so neither field carries a schema default — every
+/// read goes through this resolver.
 pub fn effective_adoption(
     policy: Option<SnapshotAdoption>,
     repo_catalog: Option<&CatalogBounds>,
+    other_writers: OtherWriters,
 ) -> SnapshotAdoption {
     policy
         .or_else(|| repo_catalog.and_then(|c| c.adoption))
-        .unwrap_or_default()
+        .unwrap_or(match other_writers {
+            OtherWriters::None => SnapshotAdoption::Adopt,
+            OtherWriters::Possible => SnapshotAdoption::Ignore,
+        })
 }
 
 /// schemars default for [`CatalogBounds::refresh_interval`] — the string form of

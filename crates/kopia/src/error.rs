@@ -8,7 +8,10 @@
 use crate::humanize::{exit_code_desc, humanize_tail};
 
 mod class;
+mod server_class;
+mod server_denial;
 pub use class::{KopiaErrorClass, notfound_is_uninitialized, snapshot_skipped_unchanged};
+pub use server_denial::ServerDenial;
 
 /// How many trailing lines of stderr we retain on a failed invocation. Kopia
 /// can print a lot of progress to stderr; the tail is where the actual error
@@ -222,6 +225,16 @@ impl KopiaError {
             KopiaError::StdinProducerFailed { .. }
             | KopiaError::StdinProducerWroteNothing { .. } => KopiaErrorClass::Unknown,
         }
+    }
+
+    /// Which of a repository server's two checks refused this command, for an error of
+    /// class [`KopiaErrorClass::ServerAccessDenied`]. The two need different fixes; see
+    /// [`ServerDenial::message`].
+    pub fn server_denial(&self) -> Option<ServerDenial> {
+        if self.class() != KopiaErrorClass::ServerAccessDenied {
+            return None;
+        }
+        self.stderr_tail().map(ServerDenial::from_stderr)
     }
 
     /// The trailing stderr lines, if this error captured any.

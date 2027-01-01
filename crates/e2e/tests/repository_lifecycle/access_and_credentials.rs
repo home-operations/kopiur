@@ -335,7 +335,11 @@ async fn custom_password_secret_key_bootstraps_and_backs_up() {
     // The overlay must have landed, or this would quietly test the default key.
     let landed = repos.get(REPO).await.expect("get repo");
     assert_eq!(
-        landed.spec.encryption.password_secret_ref.key.as_deref(),
+        landed
+            .spec
+            .encryption
+            .as_ref()
+            .and_then(|e| e.password_secret_ref.key.as_deref()),
         Some(KEY),
         "the repository must reference the custom password key"
     );

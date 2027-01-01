@@ -73,6 +73,9 @@ pub struct FromPolicy {
     /// `sourcePathOverride`, or a cross-namespace `target.pvcRef` whose derived
     /// `/pvc/<namespace>/<name>` names a namespace the repository never saw.
     ///
+    /// Write the path as the policy names it (`/pvc/<name>`), also when a kopia
+    /// server records it inside a longer one (`snapshotIdentity: Login`).
+    ///
     /// Mirrors `IdentitySource::source_path`: it selects which kopia source to
     /// READ, it does not change where the data is written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -88,7 +91,8 @@ fn default_offset() -> i64 {
     0
 }
 
-/// The `identity` source: a raw kopia `username@hostname:path` identity; requires `spec.repository`.
+/// The `identity` source: a raw kopia `username@hostname:path` identity, exactly as
+/// `kopia snapshot list` shows it; requires `spec.repository`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct IdentitySource {
@@ -97,6 +101,9 @@ pub struct IdentitySource {
     /// The kopia `hostname` to match.
     pub hostname: String,
     /// The kopia source path to match; absent matches any path for the identity.
+    /// Required, with the full recorded path, when the repository is behind a kopia
+    /// server with `snapshotIdentity: Login`: there every policy has the same
+    /// `username@hostname`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_path: Option<String>,
     /// Pin an exact kopia snapshot by ID.

@@ -15,6 +15,12 @@
 //! identity — nothing is independently retained). This closes that hole, mirroring
 //! [`crate::identity_fork`]'s per-policy guard but fleet-wide.
 //!
+//! A repository behind a kopia server has a second such edit: `snapshotIdentity`,
+//! or the `login` while `snapshotIdentity` is `Login`, renames the kopia source
+//! every policy is recorded under. No policy is exempt from that one, not even a
+//! fully pinned one, because the login replaces the whole `username@hostname`.
+//! [`check_recorded_names_change`] guards it with the same acknowledgement.
+//!
 //! ## Pure core + thin IO (mirrors [`crate::identity_fork`] / [`crate::identity_collision`])
 //!
 //! - The decision is the pure, unit-tested
@@ -42,6 +48,7 @@ use std::collections::BTreeMap;
 
 use kopiur_api as api;
 
+use api::backend::Backend;
 use api::common::{Identity, IdentityDefaults, RepositoryKind, RepositoryRef};
 use api::error::ValidationError;
 use api::snapshot_policy::SnapshotPolicy;
@@ -72,9 +79,18 @@ fn is_affected(
     !fully_pinned
 }
 
+/// Which policies with snapshot history an edit re-identifies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// An `identityDefaults` edit: those that resolve through the defaults.
+    DefaultsUsers,
+    /// A change of the recorded name: all of them.
+    Everyone,
+}
+
 /// The `namespace/name` of every consumer `SnapshotPolicy` referencing the
-/// repository keyed by `self_key` that already has snapshot history and isn't
-/// fully pinned (see [`is_affected`]). Fails open (empty vec, with a
+/// repository keyed by `self_key` that already has snapshot history and that an
+/// edit of this `reach` re-identifies (see [`is_affected`]). Fails open (empty vec, with a
 /// `tracing::warn!`) when the list call fails — including a 403 under a
 /// namespaced Role install, or a transient apiserver blip — a repository
 /// apply must not wedge on a best-effort guard.
@@ -89,7 +105,7 @@ fn is_affected(
 /// miss a legitimate consumer in another namespace. `is_affected`'s
 /// `repo_key` comparison — not the LIST scope — is what confines the match to
 /// the repository actually being edited.
-async fn affected_consumers(client: &Client, self_key: &str) -> Vec<String> {
+async fn affected_consumers(client: &Client, self_key: &str, reach: Reach) -> Vec<String> {
     let api: Api<SnapshotPolicy> = Api::all(client.clone());
     let policies = match api.list(&Default::default()).await {
         Ok(list) => list,
@@ -97,7 +113,7 @@ async fn affected_consumers(client: &Client, self_key: &str) -> Vec<String> {
             tracing::warn!(
                 repo = self_key,
                 %error,
-                "could not list SnapshotPolicies for the identityDefaults check; allowing"
+                "could not list SnapshotPolicies for the identity change check; allowing"
             );
             return Vec::new();
         }
@@ -114,10 +130,14 @@ async fn affected_consumers(client: &Client, self_key: &str) -> Vec<String> {
             // multi-repo policy is a consumer of the edited repository when
             // ANY of its refs matches (plan B5's repo-edit guard semantics;
             // single-repo behavior is unchanged).
+            let pinned = match reach {
+                Reach::DefaultsUsers => p.spec.identity.as_ref(),
+                Reach::Everyone => None,
+            };
             api::repository_refs(&p.spec)
                 .any(|r| {
                     let key = crate::identity_collision::repo_key(r, &ns);
-                    is_affected(&key, self_key, has_history, p.spec.identity.as_ref())
+                    is_affected(&key, self_key, has_history, pinned)
                 })
                 .then(|| format!("{ns}/{}", p.name_any()))
         })
@@ -170,7 +190,7 @@ pub async fn check_repository_identity_change(
         );
         return IdentityChangeOutcome::default();
     };
-    let consumers = affected_consumers(client, self_key).await;
+    let consumers = affected_consumers(client, self_key, Reach::DefaultsUsers).await;
     let acked = acknowledged(new_annotations);
     let error = api::validate::detect_repository_identity_change(
         old_defaults,
@@ -181,25 +201,61 @@ pub async fn check_repository_identity_change(
     IdentityChangeOutcome { error, consumers }
 }
 
-/// The admission-handler form of [`check_repository_identity_change`], shared
-/// by the `Repository` and `ClusterRepository` UPDATE paths: builds the edited
-/// repository's own key from `kind`/`name`/`namespace` (`""` for a
-/// `ClusterRepository`), runs the guard, and maps the outcome to
-/// - `Err(AdmissionError::Invalid)` when an unacknowledged change would
-///   re-identify consumers with history;
-/// - `Ok(Some(warning))` when the change was acknowledged (non-empty consumers
-///   with no error implies the ack annotation was present), naming what was
-///   just re-identified;
-/// - `Ok(None)` otherwise (no change, no affected consumer, or degraded to allow).
+/// Check whether an UPDATE changes the name kopia records this repository's
+/// policies under (`backend.kopiaServer.snapshotIdentity` or `login`, see
+/// [`api::validate::recorded_names_change`]). Same LIST, same acknowledgement and
+/// same fail-open posture as [`check_repository_identity_change`]; the LIST only
+/// happens when the names do change.
+pub async fn check_recorded_names_change(
+    client: Option<&Client>,
+    self_key: &str,
+    old: &Backend,
+    new: &Backend,
+    new_annotations: Option<&BTreeMap<String, String>>,
+) -> IdentityChangeOutcome {
+    if !api::validate::recorded_names_change(old, new) {
+        return IdentityChangeOutcome::default();
+    }
+    let Some(client) = client else {
+        tracing::warn!(
+            repo = self_key,
+            "no Kubernetes client for the snapshotIdentity/login check; allowing"
+        );
+        return IdentityChangeOutcome::default();
+    };
+    let consumers = affected_consumers(client, self_key, Reach::Everyone).await;
+    let acked = acknowledged(new_annotations);
+    let error = api::validate::detect_recorded_names_change(old, new, acked, &consumers);
+    IdentityChangeOutcome { error, consumers }
+}
+
+/// The parts of a repository spec that decide its policies' kopia identities.
+#[derive(Clone, Copy)]
+pub(crate) struct IdentityInputs<'a> {
+    pub(crate) defaults: Option<&'a IdentityDefaults>,
+    pub(crate) backend: &'a Backend,
+}
+
+/// The admission-handler form of [`check_repository_identity_change`] and
+/// [`check_recorded_names_change`], shared by the `Repository` and
+/// `ClusterRepository` UPDATE paths: builds the edited repository's own key from
+/// `kind`/`name`/`namespace` (`""` for a `ClusterRepository`), runs both guards,
+/// and maps the outcomes to
+/// - `Err(AdmissionError::Invalid)`, with every denial, when an unacknowledged
+///   change would re-identify consumers with history;
+/// - one warning per change that was acknowledged (non-empty consumers with no
+///   error implies the ack annotation was present), naming what was just
+///   re-identified;
+/// - no warning otherwise (no change, no affected consumer, or degraded to allow).
 pub(crate) async fn guard_repository_identity_edit(
     client: Option<&Client>,
     kind: RepositoryKind,
     name: &str,
     namespace: &str,
-    old: Option<&IdentityDefaults>,
-    new: Option<&IdentityDefaults>,
+    old: IdentityInputs<'_>,
+    new: IdentityInputs<'_>,
     annotations: Option<&BTreeMap<String, String>>,
-) -> Result<Option<String>, AdmissionError> {
+) -> Result<Vec<String>, AdmissionError> {
     let self_key = crate::identity_collision::repo_key(
         &RepositoryRef {
             kind,
@@ -208,16 +264,37 @@ pub(crate) async fn guard_repository_identity_edit(
         },
         namespace,
     );
-    let outcome = check_repository_identity_change(client, &self_key, old, new, annotations).await;
-    if let Some(err) = outcome.error {
-        return Err(AdmissionError::Invalid(vec![err]));
+    let defaults = check_repository_identity_change(
+        client,
+        &self_key,
+        old.defaults,
+        new.defaults,
+        annotations,
+    )
+    .await;
+    let recorded =
+        check_recorded_names_change(client, &self_key, old.backend, new.backend, annotations).await;
+
+    let mut errs = Vec::new();
+    let mut warnings = Vec::new();
+    for (what, outcome) in [
+        ("identityDefaults", defaults),
+        ("kopiaServer snapshotIdentity/login", recorded),
+    ] {
+        match outcome.error {
+            Some(err) => errs.push(err),
+            None if outcome.consumers.is_empty() => {}
+            None => warnings.push(format!(
+                "{what} change acknowledged: this re-identifies {}",
+                api::error::describe_identity_change_consumers(&outcome.consumers)
+            )),
+        }
     }
-    Ok((!outcome.consumers.is_empty()).then(|| {
-        format!(
-            "identityDefaults change acknowledged: this re-identifies {}",
-            api::error::describe_identity_change_consumers(&outcome.consumers)
-        )
-    }))
+    if errs.is_empty() {
+        Ok(warnings)
+    } else {
+        Err(AdmissionError::Invalid(errs))
+    }
 }
 
 #[cfg(test)]

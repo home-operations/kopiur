@@ -32,7 +32,7 @@ exit 0
 "#,
     );
     let report = s
-        .client()
+        .session()
         .snapshot_migrate(&migrate_opts())
         .await
         .expect("exit 0");
@@ -50,7 +50,7 @@ exit 0
 async fn a_clean_migrate_reports_no_problems() {
     let s = shim("#!/bin/sh\necho 'Migration finished.' 1>&2\nexit 0\n");
     let report = s
-        .client()
+        .session()
         .snapshot_migrate(&migrate_opts())
         .await
         .expect("exit 0");
@@ -70,7 +70,7 @@ cat <<'JSON'
 JSON
 "#,
     );
-    let list = s.client().policy_list().await.expect("policy list");
+    let list = s.session().policy_list().await.expect("policy list");
     let targets: Vec<String> = list.iter().map(|p| p.target_spec()).collect();
     assert_eq!(targets, ["(global)", "u@h", "u@h:/p"]);
     assert_eq!(list[1].retention.keep_latest, Some(2_147_483_647));
@@ -84,14 +84,14 @@ async fn policy_set_many_names_every_target_in_one_call() {
         keep_latest: Some(5),
         ..Default::default()
     };
-    let client = s.client();
+    let client = s.session();
     client
         .policy_set_many(&["u@h".to_string(), "x@h".to_string()], &policy)
         .await
         .expect("both targets on one argv");
     // No target would make kopia fail, and there is nothing to do.
     argv_gate_shim("never matched")
-        .client()
+        .session()
         .policy_set_many(std::iter::empty(), &policy)
         .await
         .expect("empty is a no-op that runs nothing");
@@ -106,6 +106,7 @@ async fn policy_import_times_out_when_kopia_never_reads() {
         .binary(s.path())
         .default_timeout(std::time::Duration::from_millis(300))
         .build();
+    let client = DirectClient::assume_connected(&client);
     // More than a pipe buffer holds.
     let policies = BTreeMap::from([("u@h:/p".to_string(), "x".repeat(1 << 20).into())]);
     let err = tokio::time::timeout(
@@ -136,7 +137,7 @@ esac
             got.display()
         ),
     );
-    let client = s.client();
+    let client = s.session();
     let exported = client.policy_export().await.expect("export");
     client.policy_import(&exported).await.expect("import");
     let fed: BTreeMap<String, serde_json::Value> =

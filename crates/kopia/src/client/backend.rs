@@ -38,8 +38,6 @@ impl ConnectSpec {
             ConnectSpec::WebDav { .. } => "webdav",
             ConnectSpec::Rclone { .. } => "rclone",
             ConnectSpec::Gdrive { .. } => "gdrive",
-            ConnectSpec::FromConfig { .. } => "from-config",
-            ConnectSpec::Server { .. } => "server",
         }
     }
 
@@ -80,9 +78,7 @@ impl ConnectSpec {
             | ConnectSpec::Gcs { .. }
             | ConnectSpec::Sftp { .. }
             | ConnectSpec::Rclone { .. }
-            | ConnectSpec::Gdrive { .. }
-            | ConnectSpec::FromConfig { .. }
-            | ConnectSpec::Server { .. } => &[],
+            | ConnectSpec::Gdrive { .. } => &[],
         }
     }
 
@@ -221,17 +217,6 @@ impl ConnectSpec {
             } => {
                 let mut a = vec!["gdrive".into(), "--folder-id".into(), folder_id.clone()];
                 opt(&mut a, "--credentials-file", credentials_file);
-                a
-            }
-            ConnectSpec::FromConfig { file, token } => {
-                let mut a = vec!["from-config".into()];
-                opt(&mut a, "--file", file);
-                opt(&mut a, "--token", token);
-                a
-            }
-            ConnectSpec::Server { url, fingerprint } => {
-                let mut a = vec!["server".into(), "--url".into(), url.clone()];
-                opt(&mut a, "--server-cert-fingerprint", fingerprint);
                 a
             }
         }

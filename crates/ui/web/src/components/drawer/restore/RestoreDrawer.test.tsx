@@ -92,6 +92,16 @@ describe("Restore drawer", () => {
     expect(region).toHaveTextContent("Resolved once at creation");
   });
 
+  it("keeps the name kopia recorded beside the policy's own", async () => {
+    const recordedIdentity = "kopiur@home:/media/nightly/data";
+    mockApi({
+      [PATH]: jsonResponse({ ...detail, source: { ...detail.source, recordedIdentity } }),
+    });
+    mountApp(OPEN);
+    const region = within(await openTab("Overview")).getByRole("region", { name: "What it reads" });
+    expect(region).toHaveTextContent(`Recorded as${recordedIdentity}`);
+  });
+
   it("says it restores the whole snapshot when no paths are selected", async () => {
     mockApi({ [PATH]: jsonResponse(detail) });
     mountApp(OPEN);

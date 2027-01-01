@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -48,6 +48,25 @@ describe("Snapshot drawer", () => {
     expect(run).toHaveTextContent("New bytes");
     expect(run).toHaveTextContent("not reported");
     expect(run).not.toHaveTextContent("New bytes0 B");
+  });
+
+  it("keeps the name kopia recorded, only where it is not the policy's own", async () => {
+    const recordedIdentity = "kopiur@home:/media/nightly/data";
+    for (const over of [{ recordedIdentity }, {}]) {
+      mockApi({ [PATH]: jsonResponse(detail({ row: row(over) })) });
+      mountApp(OPEN);
+      const storage = within(await openTab("Overview")).getByRole("region", {
+        name: "In the repository",
+      });
+      expect(storage).toHaveTextContent("kopia identitykopiur@media:/data");
+      const recorded = within(storage).queryByText("Recorded as");
+      if ("recordedIdentity" in over) {
+        expect(recorded?.nextSibling).toHaveTextContent(recordedIdentity);
+      } else {
+        expect(recorded).toBeNull();
+      }
+      cleanup();
+    }
   });
 
   it("never renders an absent deletion policy as a default", async () => {

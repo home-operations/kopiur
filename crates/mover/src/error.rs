@@ -8,7 +8,7 @@
 //! `status.failure.message` always says *what* failed, not just *that* kopia exited non-zero.
 //!
 //! Failures that belong to one flow are grouped into nested domain enums — [`SpecError`],
-//! [`RestoreError`], [`VerifyError`], [`ReplicationError`] — each wrapped by a
+//! [`RestoreError`], [`VerifyError`], [`ReplicationError`], [`ServerRunError`] — each wrapped by a
 //! `#[error(transparent)]` + `#[from]` variant of [`MoverError`], so the message and `source()`
 //! chain are the inner variant's own, and a flow builds its error with `.into()` / `?`.
 //! Classification ([`MoverError::kopia_class`]) is exhaustive at both levels.
@@ -20,6 +20,7 @@ use kopiur_kopia::{KopiaError, KopiaErrorClass};
 pub use op::KopiaOp;
 pub use replication::{MISSING_SAMPLE_CAP, ReplicationError, migrate_problems};
 pub use restore::RestoreError;
+pub use server::{CaBundleError, ServerRunError};
 pub use spec::SpecError;
 pub use verify::VerifyError;
 
@@ -27,6 +28,7 @@ mod classify;
 mod op;
 mod replication;
 mod restore;
+mod server;
 mod spec;
 mod verify;
 
@@ -228,10 +230,33 @@ pub enum MoverError {
         source: Box<kube::Error>,
     },
 
+    /// What an earlier attempt of this batch delete reported could not be read. The run
+    /// stops before it deletes anything: it would replace the only record of what is
+    /// already deleted.
+    #[error(
+        "could not read the earlier result in ConfigMap {namespace}/{configmap}, so nothing was \
+         deleted: {source}. Fix: grant the mover Role `get` on ConfigMaps; if the API server was \
+         away, the next attempt continues"
+    )]
+    ResultConfigMapRead {
+        /// The ConfigMap name.
+        configmap: String,
+        /// The ConfigMap namespace.
+        namespace: String,
+        /// The kube error, or why the content is not a result.
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+
     /// A replication run failed outside a kopia invocation (see
     /// [`ReplicationError`]). Transparent: the message is the inner variant's.
     #[error(transparent)]
     Replication(#[from] ReplicationError),
+
+    /// A run through a kopia server was refused or could not be set up (see
+    /// [`ServerRunError`]). Transparent: the message is the inner variant's.
+    #[error(transparent)]
+    Server(#[from] ServerRunError),
 
     /// A migrate-mode `spec.seed`'s SOURCE kopia password env var is unset
     /// (issue #380). The controller injects it via a `secretKeyRef` under a

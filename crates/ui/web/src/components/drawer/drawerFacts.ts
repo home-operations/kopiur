@@ -5,7 +5,7 @@ import type { InspectTarget } from "../inspect";
 import { parseRef } from "../kind";
 import type { CardRow } from "../objectCard";
 import { replicationStateLabel } from "../replication";
-import { repositoryPhaseLabel } from "../repository";
+import { kopiaServer, repositoryPhaseLabel } from "../repository";
 import { restorePhaseLabel } from "../restore";
 import {
   type RunOutcomeRow,
@@ -122,8 +122,13 @@ export function drawerFacts(card: CardRow): DrawerFacts {
       const r = card.row;
       b.fact("Backend", text(r.backend))
         .fact("Mode", r.mode)
-        .fact("Phase", text(repositoryPhaseLabel(r.phase)))
-        .fact("Server", text(r.serverEndpoint), true);
+        .fact("Phase", text(repositoryPhaseLabel(r.phase)));
+      const server = kopiaServer(r.access);
+      if (server === null) {
+        b.fact("Server", text(r.serverEndpoint), true);
+      } else {
+        b.fact("Server", text(server.url), true).fact("Login", text(server.login), true);
+      }
       if (r.admits !== null && r.admits !== undefined) b.fact("Admits", admitsText(r.admits));
       return b.done();
     }

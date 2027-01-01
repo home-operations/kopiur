@@ -65,7 +65,7 @@ fn exports_every_wire_type_as_typescript() {
         .filter(|n| n.ends_with(".ts"))
         .count();
     assert_eq!(
-        exported, 92,
+        exported, 93,
         "expected one .ts file per wire type; add the new type's root to \
              `export_all` and bump this count deliberately. 64 -> 65 when \
              `GateSeverityView` replaced `GateHit.severity`/`GateDescriptor.severity`'s \
@@ -108,6 +108,8 @@ fn exports_every_wire_type_as_typescript() {
              view did not list is not drawn as one that does not exist; 91 -> 92 for \
              `DoctorOtherObjectView`, so a doctor finding on a kind this build \
              does not know reaches the console instead of living only in the \
-             check's one sentence"
+             check's one sentence; 92 -> 93 for `RepositoryAccessView`, which \
+             replaced a `serverBacked` flag that could not tell hosting a web UI \
+             from being behind somebody else's kopia server"
     );
 }

@@ -214,6 +214,17 @@ pub const ALLOW_MASS_DELETION_ANNOTATION: &str = "kopiur.home-operations.com/all
 /// raises one Warning event naming the expected value.
 pub const ALLOW_REINITIALIZE_ANNOTATION: &str = "kopiur.home-operations.com/allow-reinitialize";
 
+/// Acknowledges that a new `spec.backend.kopiaServer.url` reaches the SAME kopia
+/// repository as the old one. Value: the new URL. kopia servers do not reveal
+/// which repository they hold, so without it a changed URL is refused on a
+/// repository that has already connected.
+///
+/// Like [`ALLOW_REINITIALIZE_ANNOTATION`] it expires on its own: it names one
+/// URL, so a copy left in a GitOps manifest cannot approve a later change. kopiur
+/// never writes or removes it.
+pub const ALLOW_SERVER_URL_CHANGE_ANNOTATION: &str =
+    "kopiur.home-operations.com/allow-server-url-change";
+
 /// Annotation stamped on a `Repository`/`ClusterRepository` (writer: the policy
 /// reconciler, M6) to REQUEST an on-demand catalog scan — e.g. after adopting a
 /// delete-then-recreated repository, so its discovered snapshots materialize

@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use kopiur_kopia::{
-    ConnectOptions, ConnectSpec, KopiaClient, KopiaError, MigrateSources, PolicyArgs,
+    ConnectOptions, ConnectSpec, DirectClient, KopiaClient, KopiaError, MigrateSources, PolicyArgs,
     SnapshotMigrateOptions,
 };
 
@@ -36,14 +36,12 @@ fn repo(dir: &Path) -> ConnectSpec {
     }
 }
 
-async fn create_repo(dir: &Path) -> KopiaClient {
+async fn create_repo(dir: &Path) -> DirectClient {
     std::fs::create_dir_all(dir.join("repo")).unwrap();
-    let client = client(dir);
-    client
+    client(dir)
         .repository_create(&repo(dir), Default::default(), &Default::default())
         .await
-        .expect("repository create");
-    client
+        .expect("repository create")
 }
 
 /// A socket kopia is told not to ignore is a fatal file error for any user, root
@@ -94,7 +92,7 @@ async fn a_failed_create_leaves_no_snapshot() {
     assert_eq!(left, [healthy.id], "only the healthy snapshot is left");
 }
 
-/// The wording [`KopiaClient::snapshot_migrate`] filters for comes from kopia, so
+/// The wording [`DirectClient::snapshot_migrate`] filters for comes from kopia, so
 /// this pins it to the real binary.
 #[tokio::test]
 #[cfg_attr(not(feature = "integration"), ignore)]
@@ -108,12 +106,11 @@ async fn a_migrate_that_cannot_read_the_source_reports_why() {
         .snapshot_create(data.to_str().unwrap(), &BTreeMap::new(), Some("u@h:/data"))
         .await
         .expect("source snapshot");
-    source
-        .repository_connect_with(
+    client(src.path())
+        .repository_connect_readonly_with(
             &repo(src.path()),
             Default::default(),
             ConnectOptions {
-                readonly: true,
                 persist_credentials: true,
             },
         )

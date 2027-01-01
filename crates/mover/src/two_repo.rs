@@ -5,7 +5,7 @@
 //! password was persisted beside its config before `kopia snapshot migrate`
 //! reopens it.
 
-use kopiur_kopia::KopiaClientBuilder;
+use kopiur_kopia::{DirectReadClient, KopiaClientBuilder};
 use tracing::error;
 
 use crate::bootstrap::BootstrapResult;
@@ -49,21 +49,18 @@ pub fn required_env_password(
 /// `KOPIA_PASSWORD` WINS over the persisted password on a normal open, while
 /// migrate's source open reads the PERSISTED password FIRST, so the only probe
 /// that proves the migrate will authenticate is `repository status` with
-/// `KOPIA_PASSWORD` removed. `builder` must be the SAME one the source connect
-/// used (same config and storage credentials); only the password differs.
+/// `KOPIA_PASSWORD` removed. It runs on the source's own session, so the config and
+/// storage credentials are the connect's; only the password differs.
 ///
 /// On failure returns the typed error plus the actionable what/why/fix message
 /// each caller reports (the seed result body, the replication status PATCH),
 /// boxed because the pair is large (`clippy::result_large_err`).
 pub async fn probe_persisted_password(
-    builder: KopiaClientBuilder,
+    source: &DirectReadClient,
     config_path: &str,
     op: KopiaOp,
 ) -> std::result::Result<(), Box<(MoverError, String)>> {
-    let probe = builder
-        .env_remove(kopiur_api::creds::KOPIA_PASSWORD_ENV)
-        .build();
-    let source = match probe.repository_status().await {
+    let source = match source.repository_status_with_persisted_password().await {
         Ok(_) => return Ok(()),
         Err(source) => source,
     };

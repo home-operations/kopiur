@@ -10,6 +10,7 @@ use kube::Api;
 use kube::runtime::controller::Action;
 
 use kopiur_api::Origin;
+use kopiur_api::repository::RepositoryRoute;
 
 use kopiur_mover::workspec::MoverWorkSpec;
 
@@ -20,7 +21,7 @@ use crate::jobs::{self, MoverJobInputs, VolumeMountSpec};
 use super::{
     Admitted, LaunchMover, Pass, STALE_PIN_REQUEUE, Step, absent_claim_error, backup_cache_claim,
     backup_job_labels, cache_volume_spec, capture_job, clear_source_pvc_gate_if_parked,
-    fold_slot_heal, handle_missing_source_pvc, job_limits, resolved_run_status,
+    fold_slot_heal, handle_missing_source_pvc, job_limits, record_repository, resolved_run_status,
 };
 
 /// Everything the launch pipeline assembled for the mover Job.
@@ -121,6 +122,10 @@ pub(super) async fn create_mover_job(
     let mut job = jobs::build_job(&inputs)?;
     if let Some(action) = guard_central_job(pass, site, job_namespace, &mut job).await? {
         return Ok(action);
+    }
+    match repo.route()? {
+        RepositoryRoute::Direct(_) => {}
+        RepositoryRoute::Server(_) => record_repository(&pass.api, backup, repo).await?,
     }
     io::apply_mover_objects(&ctx.client, job_namespace, &job_name, None, &job).await?;
     // The Job exists: keep its pool slot reserved until a LIST shows it.

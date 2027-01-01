@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{PolicyCopyModeSpec, RepositoryAccess, RepositoryConnect, ThrottleSpec};
+use super::{DirectConnect, PolicyCopyModeSpec, RepositoryAccess, ThrottleSpec};
 
 /// The seeding payload carried on [`BootstrapRepositoryOp::seed`](super::BootstrapRepositoryOp::seed) — a **wire
 /// mirror** of `kopiur_api::seed::SeedSpec` (the [`ReplicateOp`](super::ReplicateOp) rule: plain
@@ -141,7 +141,7 @@ impl SeedOpSpec {
 /// (`{ "backend": { "s3": {...} } }` / `{ "repository": {...} }`), mirroring
 /// the CRD's `SeedSource` one-of. Never `#[serde(tag)]`.
 ///
-/// Boxed variants: a [`RepositoryConnect`] is far larger than the reference
+/// Boxed variants: a [`DirectConnect`] is far larger than the reference
 /// beside it, and an unboxed variant would inflate every
 /// [`BootstrapRepositoryOp`](super::BootstrapRepositoryOp) — including the overwhelming majority that carry
 /// no seed at all.
@@ -152,7 +152,7 @@ pub enum SeedConnectSource {
     /// kopia repository. Copied with `kopia repository sync-to`, so the seeded
     /// repository inherits the mirror's format and password — the mover uses
     /// THIS repository's own `KOPIA_PASSWORD` for both sides.
-    Backend(Box<RepositoryConnect>),
+    Backend(Box<DirectConnect>),
     /// Migrate mode: another repository CR, opened read-only. Copied with
     /// `kopia snapshot migrate`, which preserves each snapshot's
     /// `username@hostname:path` identity and times.
@@ -170,7 +170,7 @@ impl SeedConnectSource {
     }
 
     /// The backend to open as the seed source, for either mode. Exhaustive.
-    pub fn connect(&self) -> &RepositoryConnect {
+    pub fn connect(&self) -> &DirectConnect {
         match self {
             SeedConnectSource::Backend(b) => b,
             SeedConnectSource::Repository(r) => &r.connect,
@@ -198,7 +198,7 @@ pub struct SeedRepositoryConnect {
     /// `KOPIUR_SEED_`-prefixed and its kopia password on
     /// `KOPIUR_SEED_KOPIA_PASSWORD`, so neither can collide with THIS
     /// repository's identically-named ambient ones.
-    pub connect: RepositoryConnect,
+    pub connect: DirectConnect,
 }
 
 /// Which copy mechanism a seed ran. The wire strings are the same two

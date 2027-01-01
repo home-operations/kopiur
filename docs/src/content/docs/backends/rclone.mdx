@@ -119,7 +119,7 @@ Two separate knobs help. **`backend.rclone.startupTimeout`** is kopia's wait for
 
 ## As a `ClusterRepository`
 
-The same `backend.rclone` stanza works on a cluster-scoped [`ClusterRepository`](/repositories/#clusterrepository-a-shared-repository), with two requirements. The `configSecretRef`, and the `encryption.passwordSecretRef`, must carry an explicit `namespace:`. And the Secret must exist in the namespaces the movers run in. See [Movers](/movers/).
+The same `backend.rclone` stanza works on a cluster-scoped [`ClusterRepository`](/repositories/#clusterrepository-a-shared-repository), with two differences. A `configSecretRef` or `encryption.passwordSecretRef` without `namespace:` means the operator's namespace, so better name one. And the Secret must exist in the namespaces the movers run in. See [Movers](/movers/).
 
 ## Try it end-to-end
 

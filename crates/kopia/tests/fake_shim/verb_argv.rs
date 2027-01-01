@@ -49,8 +49,8 @@ async fn restore_with_options_passes_flags() {
     let s = argv_gate_shim(
         "snapshot restore snap1 /target --no-ignore-permission-errors --write-files-atomically",
     );
-    let client = s.client();
-    client
+    let session = s.session();
+    session
         .snapshot_restore_with(
             "snap1",
             "/target",
@@ -67,8 +67,8 @@ async fn restore_with_options_passes_flags() {
 #[tokio::test]
 async fn snapshot_verify_passes_flags() {
     let s = argv_gate_shim("snapshot verify --verify-files-percent 5 --max-errors 0");
-    let client = s.client();
-    client
+    let session = s.session();
+    session
         .snapshot_verify(&VerifyOptions {
             sources: vec![],
             verify_files_percent: Some(5),
@@ -91,8 +91,8 @@ async fn snapshot_verify_passes_parallelism_flags() {
     let s = argv_gate_shim(
         "snapshot verify --max-errors 1 --parallel 2 --file-parallelism 4 --file-queue-length 100",
     );
-    let client = s.client();
-    client
+    let session = s.session();
+    session
         .snapshot_verify(&VerifyOptions {
             sources: vec![],
             verify_files_percent: None,
@@ -113,8 +113,8 @@ async fn snapshot_verify_scopes_to_sources() {
     let s = argv_gate_shim(
         "snapshot verify --sources app-config@app:/pvc/app-config --verify-files-percent 100",
     );
-    let client = s.client();
-    client
+    let session = s.session();
+    session
         .snapshot_verify(&VerifyOptions {
             sources: vec!["app-config@app:/pvc/app-config".into()],
             verify_files_percent: Some(100),
@@ -131,24 +131,24 @@ async fn snapshot_verify_scopes_to_sources() {
 async fn snapshot_pin_unpin_expire_estimate_validate() {
     // Each gates on its own argv; run them against fresh shims.
     let pin = argv_gate_shim("snapshot pin s1 --add protected");
-    pin.client().snapshot_pin("s1", "protected").await.unwrap();
+    pin.session().snapshot_pin("s1", "protected").await.unwrap();
 
     let unpin = argv_gate_shim("snapshot pin s1 --remove protected");
     unpin
-        .client()
+        .session()
         .snapshot_unpin("s1", "protected")
         .await
         .unwrap();
 
     let expire = argv_gate_shim("snapshot expire --all --delete");
-    expire.client().snapshot_expire(true).await.unwrap();
+    expire.session().snapshot_expire(true).await.unwrap();
 
     let estimate = argv_gate_shim("snapshot estimate /data");
-    estimate.client().snapshot_estimate("/data").await.unwrap();
+    estimate.session().snapshot_estimate("/data").await.unwrap();
 
     let validate = argv_gate_shim("repository validate-provider");
     validate
-        .client()
+        .session()
         .repository_validate_provider()
         .await
         .unwrap();
@@ -157,8 +157,8 @@ async fn snapshot_pin_unpin_expire_estimate_validate() {
 #[tokio::test]
 async fn policy_set_passes_flags() {
     let s = argv_gate_shim("policy set user@host:/d --compression zstd --add-ignore *.tmp");
-    let client = s.client();
-    client
+    let session = s.session();
+    session
         .policy_set(
             "user@host:/d",
             &PolicyArgs {
@@ -207,7 +207,7 @@ fn recorded_calls(log: &std::path::Path) -> Vec<String> {
 #[tokio::test]
 async fn policy_replace_deletes_then_sets() {
     let (s, log) = recording_shim("never-matches");
-    s.client()
+    s.session()
         .policy_replace(
             "u@h:/pvc/d",
             &PolicyArgs {
@@ -231,7 +231,7 @@ async fn policy_replace_deletes_then_sets() {
 #[tokio::test]
 async fn policy_replace_with_an_empty_spec_only_deletes() {
     let (s, log) = recording_shim("never-matches");
-    s.client()
+    s.session()
         .policy_replace("u@h:/pvc/d", &PolicyArgs::default())
         .await
         .expect("policy replace");
@@ -247,7 +247,7 @@ async fn policy_replace_with_an_empty_spec_only_deletes() {
 async fn policy_replace_stops_when_the_delete_fails() {
     let (s, log) = recording_shim("policy delete");
     let err = s
-        .client()
+        .session()
         .policy_replace(
             "u@h:/pvc/d",
             &PolicyArgs {
@@ -275,7 +275,7 @@ echo '{"compression":{"compressorName":"zstd"},"splitter":{"algorithm":"DYNAMIC-
 exit 0
 "#,
     );
-    let client = s.client();
-    let v = client.policy_show("user@host:/d").await.unwrap();
+    let session = s.session();
+    let v = session.policy_show("user@host:/d").await.unwrap();
     assert_eq!(v["compression"]["compressorName"], "zstd");
 }

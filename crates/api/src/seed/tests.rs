@@ -24,7 +24,7 @@ failurePolicy:
     assert_eq!(seed.from.mode(), SeedMode::Blob);
     assert_eq!(seed.from.describe(), "S3");
     match seed_backend(&seed) {
-        Some(Backend::S3(s3)) => assert_eq!(s3.bucket, "offsite-mirror"),
+        Some(DirectBackend::S3(s3)) => assert_eq!(s3.bucket, "offsite-mirror"),
         other => panic!("expected an s3 seed backend, got {other:?}"),
     }
     assert!(seed_repository_ref(&seed).is_none());
@@ -305,5 +305,32 @@ fn seed_of(from: SeedSource) -> SeedSpec {
         allow_empty_source: false,
         failure_policy: None,
         credential_projection: None,
+    }
+}
+
+/// A kopia server owns its storage, so a mirror cannot be read out of one.
+#[test]
+fn the_seed_backend_schema_has_no_kopia_server() {
+    use kube::core::CustomResourceExt;
+    for crd in [crate::Repository::crd(), crate::ClusterRepository::crd()] {
+        let crd = serde_json::to_value(crd).unwrap();
+        let backend = &crd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"]
+            ["properties"]["seed"]["properties"]["from"]["properties"]["backend"]["properties"];
+        let mut keys: Vec<_> = backend.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            [
+                "azure",
+                "b2",
+                "filesystem",
+                "gcs",
+                "gdrive",
+                "rclone",
+                "s3",
+                "sftp",
+                "webDav"
+            ]
+        );
     }
 }

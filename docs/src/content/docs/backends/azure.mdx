@@ -121,9 +121,9 @@ A mixed pair is rejected at admission. The replication pod's environment would c
 ## As a `ClusterRepository`
 
 The same `backend.azure` stanza works on a cluster-scoped
-[`ClusterRepository`](/repositories/#clusterrepository-a-shared-repository); every
-Secret reference must carry an explicit `namespace:` and the Secret must be
-present where the movers run. See [Movers](/movers/).
+[`ClusterRepository`](/repositories/#clusterrepository-a-shared-repository); a Secret
+reference without `namespace:` means the operator's namespace, so better name
+one, and the Secret must be present where the movers run. See [Movers](/movers/).
 
 ## Try it end-to-end
 

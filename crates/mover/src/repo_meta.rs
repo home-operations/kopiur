@@ -11,36 +11,35 @@
 //! Every mapping is exhaustive over [`Backend`] (ADR §5.5): a new backend
 //! variant cannot compile until each projection decides what it yields.
 
-use kopiur_api::backend::{Backend, RepoVolume};
+use kopiur_api::RouteError;
+use kopiur_api::backend::{Backend, BackendRef, DirectBackend, RepoVolume};
+use kopiur_api::common::RepositoryMode;
+use kopiur_api::repository::ServerAccess;
 
+use crate::error::CaBundleError;
 use crate::jobs::{MountSource, VolumeMountSpec};
-use crate::workspec::{RepositoryAccess, RepositoryConnect};
+use crate::workspec::{DirectConnect, RepositoryAccess, RepositoryConnect, ServerConnectSpec};
 
 /// The filesystem repo path for a `Filesystem` backend, or `None` for object
 /// stores. Used to decide whether to mount a repo PVC and run kopia in-process.
 pub fn filesystem_repo_path(backend: &Backend) -> Option<String> {
-    match backend {
-        Backend::Filesystem(f) => Some(f.path.clone()),
-        _ => None,
-    }
+    backend.filesystem().map(|f| f.path.clone())
 }
 
 /// The repo volume source for a `Filesystem` backend, if any — a PVC or an inline
 /// NFS export the mover mounts at [`filesystem_repo_path`]. `None` for object
 /// stores and for a bare-path filesystem repo (a `hostPath`/baked-in mount).
 pub fn filesystem_repo_mount_source(backend: &Backend) -> Option<MountSource> {
-    match backend {
-        Backend::Filesystem(f) => f.volume.as_ref().map(|v| match v {
-            RepoVolume::Pvc(p) => MountSource::Pvc {
-                claim_name: p.name.clone(),
-            },
-            RepoVolume::Nfs(n) => MountSource::Nfs {
-                server: n.server.clone(),
-                path: n.path.clone(),
-            },
-        }),
-        _ => None,
-    }
+    let volume = backend.filesystem()?.volume.as_ref()?;
+    Some(match volume {
+        RepoVolume::Pvc(p) => MountSource::Pvc {
+            claim_name: p.name.clone(),
+        },
+        RepoVolume::Nfs(n) => MountSource::Nfs {
+            server: n.server.clone(),
+            path: n.path.clone(),
+        },
+    })
 }
 
 /// The repository volume a mover Job mounts for a `Filesystem` backend with a
@@ -63,43 +62,22 @@ pub fn filesystem_repo_volume(
     backend: &Backend,
     access: RepositoryAccess,
 ) -> Option<VolumeMountSpec> {
-    match backend {
-        Backend::Filesystem(f) => {
-            filesystem_repo_mount_source(backend).map(|source| VolumeMountSpec {
-                source,
-                mount_path: f.path.clone(),
-                read_only: access.mounts_read_only(),
-            })
-        }
-        _ => None,
-    }
+    Some(VolumeMountSpec {
+        source: filesystem_repo_mount_source(backend)?,
+        mount_path: filesystem_repo_path(backend)?,
+        read_only: access.mounts_read_only(),
+    })
 }
 
-/// The TLS CA-bundle `ConfigMap` key reference an object-store backend declares,
-/// if any (currently only S3 exposes `tls.caBundleRef`). Exhaustive over
-/// [`Backend`] (ADR §5.5): a new backend that adds TLS must decide its CA source
-/// here. The controller's `resolve_backend_ca` reads the referenced content at
-/// Job-build time; [`backend_tls_ca_configmap`] projects just the name for the
-/// ConfigMap→repo watch.
-pub fn backend_tls_ca_keyref(backend: &Backend) -> Option<&kopiur_api::common::ConfigMapKeyRef> {
-    match backend {
-        Backend::S3(b) => b.tls.as_ref().and_then(|t| t.ca_bundle_ref.as_ref()),
-        Backend::Azure(_)
-        | Backend::Gcs(_)
-        | Backend::B2(_)
-        | Backend::Filesystem(_)
-        | Backend::Sftp(_)
-        | Backend::WebDav(_)
-        | Backend::Rclone(_)
-        | Backend::Gdrive(_) => None,
-    }
-}
-
-/// The TLS CA-bundle `ConfigMap` name an object-store backend references, if
-/// any. Used by the ConfigMap→repo watch so editing a CA bundle re-triggers a
-/// connect. Name-only projection of [`backend_tls_ca_keyref`].
-pub fn backend_tls_ca_configmap(backend: &Backend) -> Option<&str> {
-    backend_tls_ca_keyref(backend).and_then(|c| c.config_map_name.as_deref())
+/// Why a backend cannot be turned into a work spec's `repository`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ConnectError {
+    /// The spec does not say how to reach the repository.
+    #[error(transparent)]
+    Route(#[from] RouteError),
+    /// The content of a kopia server's CA bundle must not go into a work spec.
+    #[error(transparent)]
+    CaBundle(#[from] CaBundleError),
 }
 
 /// Pure `Backend -> RepositoryConnect` translation (no kube types), so it is
@@ -109,22 +87,46 @@ pub fn backend_tls_ca_configmap(backend: &Backend) -> Option<&str> {
 /// until it is wired through to the mover. Credentials never appear here; they
 /// flow to the mover Job as env vars from the referenced Secret (ADR §4.10).
 ///
-/// `ca_bundle_pem` is the RESOLVED content of the backend's `tls.caBundleRef`
-/// ConfigMap (a PEM CA bundle), or `None` when the backend declares none. The
-/// parameter exists so that no caller can compile without deciding where the
-/// CA comes from — the field was silently dropped for every mover before it
-/// was added (issue behind PR #364). Only S3 exposes `tls` today (see
-/// [`backend_tls_ca_configmap`], exhaustive); the value is ignored for every
-/// other backend.
+/// `ca_bundle_pem` is the RESOLVED content of the CA bundle the backend refers to
+/// (S3's `tls.caBundleRef`, a kopia server's `trust.caBundle`), or `None` when it
+/// declares none. The parameter exists so that no caller can compile without
+/// deciding where the CA comes from — the field was silently dropped for every
+/// mover before it was added (issue behind PR #364). It is ignored for every other
+/// backend.
+///
+/// `mode` is the repository's own `spec.mode`. A kopia server does not refuse
+/// writes on a read-only connection, so its connect carries the mode for the mover
+/// to do it. Direct storage does not need it: there kopia enforces the access the
+/// operation connects with.
+///
+/// Fails when the server block holds a malformed value, or its CA bundle is missing or
+/// holds anything but certificates.
 pub fn backend_to_repository_connect(
     backend: &Backend,
+    mode: RepositoryMode,
     ca_bundle_pem: Option<String>,
-) -> RepositoryConnect {
+) -> Result<RepositoryConnect, ConnectError> {
+    match backend.split() {
+        BackendRef::Direct(direct) => {
+            Ok(direct_to_repository_connect(&direct, ca_bundle_pem).into())
+        }
+        BackendRef::Server(server) => {
+            let access = ServerAccess::parse(server).map_err(RouteError::from)?;
+            Ok(ServerConnectSpec::new(&access, mode, ca_bundle_pem)?.into())
+        }
+    }
+}
+
+/// [`backend_to_repository_connect`] for a field that only accepts direct storage.
+pub fn direct_to_repository_connect(
+    backend: &DirectBackend,
+    ca_bundle_pem: Option<String>,
+) -> DirectConnect {
     match backend {
-        Backend::Filesystem(f) => RepositoryConnect::Filesystem {
+        DirectBackend::Filesystem(f) => DirectConnect::Filesystem {
             path: f.path.clone(),
         },
-        Backend::S3(s) => RepositoryConnect::S3 {
+        DirectBackend::S3(s) => DirectConnect::S3 {
             bucket: s.bucket.clone(),
             endpoint: s.endpoint.clone(),
             prefix: s.prefix.clone(),
@@ -144,32 +146,32 @@ pub fn backend_to_repository_connect(
                 .as_ref()
                 .is_some_and(|a| a.workload_identity.is_some()),
         },
-        Backend::Azure(a) => RepositoryConnect::Azure {
+        DirectBackend::Azure(a) => DirectConnect::Azure {
             container: a.container.clone(),
             storage_account: a.storage_account.clone(),
             prefix: a.prefix.clone(),
         },
-        Backend::Gcs(g) => RepositoryConnect::Gcs {
+        DirectBackend::Gcs(g) => DirectConnect::Gcs {
             bucket: g.bucket.clone(),
             prefix: g.prefix.clone(),
         },
-        Backend::B2(b) => RepositoryConnect::B2 {
+        DirectBackend::B2(b) => DirectConnect::B2 {
             bucket: b.bucket.clone(),
             prefix: b.prefix.clone(),
         },
-        Backend::Sftp(s) => RepositoryConnect::Sftp {
+        DirectBackend::Sftp(s) => DirectConnect::Sftp {
             host: s.host.clone(),
             path: s.path.clone(),
             port: s.port,
             username: s.username.clone(),
             keyfile: None,
         },
-        Backend::WebDav(w) => RepositoryConnect::WebDav { url: w.url.clone() },
-        Backend::Rclone(r) => RepositoryConnect::Rclone {
+        DirectBackend::WebDav(w) => DirectConnect::WebDav { url: w.url.clone() },
+        DirectBackend::Rclone(r) => DirectConnect::Rclone {
             remote_path: r.remote_path.clone(),
             startup_timeout: r.startup_timeout.clone(),
         },
-        Backend::Gdrive(g) => RepositoryConnect::Gdrive {
+        DirectBackend::Gdrive(g) => DirectConnect::Gdrive {
             folder_id: g.folder_id.clone(),
         },
     }

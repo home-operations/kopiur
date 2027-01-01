@@ -20,8 +20,7 @@ async fn sync_to_accepts_parallel_and_tristate_flags() {
 
     std::fs::write(source_dir.path().join("a.txt"), b"hello sync-to\n").unwrap();
 
-    let client = isolated_client(config_dir.path());
-    client
+    let client = isolated_client(config_dir.path())
         .repository_create(
             &ConnectSpec::Filesystem {
                 path: source_repo_dir.path().to_path_buf(),
@@ -65,8 +64,7 @@ async fn sync_to_accepts_parallel_and_tristate_flags() {
     // snapshot — proving the copy (not just a successful exit code) happened.
     let dest_config_dir = config_dir.path().join("dest");
     std::fs::create_dir_all(&dest_config_dir).unwrap();
-    let dest_client = isolated_client(&dest_config_dir);
-    dest_client
+    let dest_client = isolated_client(&dest_config_dir)
         .repository_connect(
             &ConnectSpec::Filesystem {
                 path: dest_repo_dir.path().to_path_buf(),
@@ -136,8 +134,7 @@ async fn sync_to_seeds_an_empty_backend_from_a_readonly_source_connect() {
 
     // (a) The "mirror": a repository with one snapshot, plus a maintenance
     // owner standing in for the now-dead source cluster's operator.
-    let admin = isolated_client(admin_config_dir.path());
-    admin
+    let admin = isolated_client(admin_config_dir.path())
         .repository_create(&source_spec, Default::default(), &Default::default())
         .await
         .expect("mirror repository create");
@@ -156,13 +153,11 @@ async fn sync_to_seeds_an_empty_backend_from_a_readonly_source_connect() {
 
     // (b) Re-open the mirror READ-ONLY under its own config, with credentials
     // persisted — the exact connect `seed_connect_source` performs.
-    let source_ro = isolated_client(ro_config_dir.path());
-    source_ro
-        .repository_connect_with(
+    let source_ro = isolated_client(ro_config_dir.path())
+        .repository_connect_readonly_with(
             &source_spec,
             Default::default(),
             ConnectOptions {
-                readonly: true,
                 persist_credentials: true,
             },
         )
@@ -190,8 +185,7 @@ async fn sync_to_seeds_an_empty_backend_from_a_readonly_source_connect() {
 
     // (d) The seeded backend is a working repository holding the mirror's
     // history — proving the copy happened, not merely that kopia exited 0.
-    let seeded = isolated_client(seeded_config_dir.path());
-    seeded
+    let seeded = isolated_client(seeded_config_dir.path())
         .repository_connect(
             &ConnectSpec::Filesystem {
                 path: seeded_repo_dir.path().to_path_buf(),
@@ -333,8 +327,7 @@ async fn sync_to_seeds_an_empty_backend_from_a_readonly_source_connect() {
     // sees BOTH the snapshot the first pass copied and the one only the resume
     // could have brought.
     let resumed_config_dir = tempfile::tempdir().unwrap();
-    let resumed = isolated_client(resumed_config_dir.path());
-    resumed
+    let resumed = isolated_client(resumed_config_dir.path())
         .repository_connect(
             &ConnectSpec::Filesystem {
                 path: seeded_repo_dir.path().to_path_buf(),

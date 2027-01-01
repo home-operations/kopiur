@@ -7,6 +7,7 @@
 //! focused on its decision logic. The decision logic itself lives in the
 //! per-reconciler pure functions (which remain unit-tested without a cluster).
 
+mod access_hold;
 mod apply;
 mod cached;
 mod central;
@@ -25,6 +26,7 @@ mod repo;
 mod server;
 mod staging;
 
+pub use access_hold::*;
 pub use apply::*;
 pub use cached::*;
 pub use central::*;

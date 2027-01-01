@@ -22,6 +22,18 @@ pub enum VerifyError {
         source_path: String,
     },
 
+    /// [`Self::VerifyNoSnapshot`] through a kopia server, which leaves out of a listing
+    /// what the login may not see.
+    #[error(
+        "verification found no snapshot for source path {source_path:?}: there is none yet, or \
+         the kopia server hides it from this login. Fix: run a backup; if there was one, on the \
+         server allow this login to read the snapshots of this identity"
+    )]
+    VerifyNoVisibleSnapshot {
+        /// The identity source path the lookup keyed on.
+        source_path: String,
+    },
+
     /// The deep-verify scratch path is not writable by the mover, so the
     /// scratch-restore would fail with a cryptic kopia `mkdir` error. Caught by a
     /// preflight probe before kopia runs (the non-root mover cannot create a dir

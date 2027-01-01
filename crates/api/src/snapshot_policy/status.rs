@@ -178,7 +178,10 @@ pub struct RepoVerification {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedPolicy {
-    /// The resolved `username@hostname` identity.
+    /// The resolved `username@hostname` identity the policy goes by. Through a kopia
+    /// server with `snapshotIdentity: Login`, kopia records the login instead and
+    /// keeps this identity in the path; `Snapshot.status.snapshot.identity` shows
+    /// that name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<ResolvedIdentity>,
     /// The concrete PVCs + source paths after selector expansion.
@@ -207,8 +210,8 @@ pub struct ResolvedPolicyRepository {
     /// The member repository this entry resolves for (by value, as listed in
     /// `spec.repositories`).
     pub repository: RepositoryRef,
-    /// The `username@hostname` identity resolved under this repository's
-    /// `identityDefaults`; absent when it could not be resolved (the guard
+    /// The `username@hostname` identity the policy goes by under this repository's
+    /// `identityDefaults` (not a kopia server login it may be recorded under); absent when it could not be resolved (the guard
     /// treats an absent baseline as "no baseline" and degrades to allow for
     /// that member only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -222,7 +225,8 @@ pub struct ResolvedPolicySource {
     /// `namespace/name` of the PVC, as kopia sees it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pvc: Option<String>,
-    /// The source path kopia records for this PVC.
+    /// The policy's source path for this PVC, which kopia records as it is, except
+    /// through a kopia server with `snapshotIdentity: Login`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_path: Option<String>,
 }

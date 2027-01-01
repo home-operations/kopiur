@@ -272,6 +272,8 @@ pub const REPO_SUBPATHS: &[&str] = &[
     // #933 partial snapshots of a failed backup (terminal_failure.rs): the
     // assertion is the exact set of manifests in the repository.
     "failpartial",
+    // The directly connected half of the fan-out policies (kopia_server/).
+    "kserver",
 ];
 /// The in-pod mount path for an isolated per-scenario repo: the PVC root is mounted
 /// here and `kopia --path` points here, so the kopia repo IS this dir (one repo per

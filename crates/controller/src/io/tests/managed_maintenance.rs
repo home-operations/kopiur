@@ -210,17 +210,60 @@ fn in_process_create_owner_target_covers_the_create_vs_connect_matrix() {
 #[test]
 fn maintenance_action_covers_the_matrix() {
     use MaintenanceAction::*;
+    use MaintenanceRunner::*;
     // enabled, no foreign, placement resolved -> manage.
-    assert_eq!(maintenance_action(true, false, false, true), Manage);
-    assert_eq!(maintenance_action(true, false, true, true), Manage);
+    assert_eq!(maintenance_action(Operator, false, false, true), Manage);
+    assert_eq!(maintenance_action(Operator, false, true, true), Manage);
     // enabled, no foreign, placement UNresolved -> unresolved.
-    assert_eq!(maintenance_action(true, false, false, false), Unresolved);
+    assert_eq!(
+        maintenance_action(Operator, false, false, false),
+        Unresolved
+    );
     // foreign present -> never manage; remove a stale managed one.
-    assert_eq!(maintenance_action(true, true, true, true), Unmanage);
-    assert_eq!(maintenance_action(true, true, false, true), Leave);
+    assert_eq!(maintenance_action(Operator, true, true, true), Unmanage);
+    assert_eq!(maintenance_action(Operator, true, false, true), Leave);
     // disabled -> remove managed if any, else leave (never warns/ignores foreign).
-    assert_eq!(maintenance_action(false, false, true, true), Unmanage);
-    assert_eq!(maintenance_action(false, false, false, true), Leave);
-    assert_eq!(maintenance_action(false, true, true, true), Unmanage);
-    assert_eq!(maintenance_action(false, true, false, true), Leave);
+    assert_eq!(maintenance_action(NotOperator, false, true, true), Unmanage);
+    assert_eq!(maintenance_action(NotOperator, false, false, true), Leave);
+    assert_eq!(maintenance_action(NotOperator, true, true, true), Unmanage);
+    assert_eq!(maintenance_action(NotOperator, true, false, true), Leave);
+    // Behind a kopia server nothing is managed, whatever else is there.
+    for (foreign, placed) in [(false, true), (false, false), (true, true), (true, false)] {
+        assert_eq!(maintenance_action(Server, foreign, true, placed), Unmanage);
+        assert_eq!(maintenance_action(Server, foreign, false, placed), Leave);
+    }
+}
+
+/// Who runs the maintenance is read through `maintenance_enabled()`, whose default is
+/// "nobody here" on a server, not off the raw field, whose default is "on".
+#[test]
+fn a_kopia_server_runs_its_own_maintenance() {
+    use crate::repository::tests::fixtures;
+    use kopiur_api::repository::AnyRepository;
+    use serde_json::json;
+    let server = json!({ "kopiaServer": { "url": "https://kopia", "login": {
+        "username": "u", "hostname": "h", "passwordSecretRef": { "name": "l" } } } });
+    let of = |spec| {
+        let repo = fixtures::namespaced(spec, json!({}));
+        MaintenanceRunner::of(AnyRepository::from(&repo))
+    };
+    assert_eq!(
+        of(json!({ "backend": server, "encryption": null })),
+        MaintenanceRunner::Server
+    );
+    assert_eq!(of(json!({})), MaintenanceRunner::Operator);
+    assert_eq!(
+        of(json!({ "maintenance": { "enabled": false } })),
+        MaintenanceRunner::NotOperator
+    );
+    // A spec nobody can read is not a server.
+    assert_eq!(
+        of(json!({ "encryption": null })),
+        MaintenanceRunner::Operator
+    );
+
+    let (status, reason, message, warn) =
+        maintenance_condition(&MaintenanceCoverage::ManagedByServer, "Repository", "nas");
+    assert_eq!((status, reason, warn), (false, "ManagedByServer", false));
+    assert!(message.contains("kopia maintenance info"), "{message}");
 }

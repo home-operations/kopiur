@@ -4,6 +4,9 @@
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
 
 use kopiur_api::repository::RepositoryHealthStatus;
+use kopiur_kopia::KopiaErrorClass;
+
+use super::{breaker_action, breaker_open_message, breaker_reason};
 
 use crate::consts::{
     BACKEND_REACHABLE_CONDITION, BACKEND_REACHABLE_REASON, BACKEND_UNREACHABLE_REASON,
@@ -30,6 +33,12 @@ pub enum ProbeFailureKind {
     /// maintenance keeps running: index compaction is the cure
     /// (`maintenance_may_proceed`), and the retry deadline escalates.
     TimedOut,
+    /// A kopia server refused the login. Not an outage: it answered, and only
+    /// another password or another account changes the answer.
+    LoginRefused,
+    /// A kopia server presents a certificate this repository does not trust. Not an
+    /// outage either, and possibly somebody else's server.
+    CertificateUntrusted,
 }
 
 impl ProbeFailureKind {
@@ -42,6 +51,21 @@ impl ProbeFailureKind {
             ProbeFailureKind::Vanished => "vanished",
             ProbeFailureKind::Unreachable => "unreachable",
             ProbeFailureKind::TimedOut => "timed_out",
+            ProbeFailureKind::LoginRefused => "login_refused",
+            ProbeFailureKind::CertificateUntrusted => "certificate_untrusted",
+        }
+    }
+
+    /// How many of these in a row count, given the configured `failureThreshold`.
+    /// The threshold is there for blips, and a server that answers with a refusal is
+    /// none: waiting for two more of them would only leave a `Ready` repository whose
+    /// every backup fails.
+    pub fn failure_threshold(self, configured: i64) -> i64 {
+        match self {
+            ProbeFailureKind::Vanished
+            | ProbeFailureKind::Unreachable
+            | ProbeFailureKind::TimedOut => configured,
+            ProbeFailureKind::LoginRefused | ProbeFailureKind::CertificateUntrusted => 1,
         }
     }
 }
@@ -53,8 +77,8 @@ impl ProbeFailureKind {
 /// (`RepositoryNotInitialized` and its #435 sibling
 /// `RepositoryReinitializeBlocked`) may read as *vanished*
 /// (a wrong "absent" here could, in a future auto-recreate, be catastrophic),
-/// only a Job-deadline kill reads as *timed out*, and everything else is the
-/// conservative *unreachable*.
+/// only a Job-deadline kill reads as *timed out*, a kopia server's own refusals
+/// keep their names, and everything else is the conservative *unreachable*.
 pub fn probe_failure_kind(failure: &crate::io::BootstrapFailure) -> ProbeFailureKind {
     use crate::io::BootstrapFailure;
     match failure {
@@ -64,8 +88,20 @@ pub fn probe_failure_kind(failure: &crate::io::BootstrapFailure) -> ProbeFailure
         // `RepositoryVanished` copy is exactly right for it.
         BootstrapFailure::RepositoryReinitializeBlocked { .. } => ProbeFailureKind::Vanished,
         BootstrapFailure::JobDeadlineExceeded { .. } => ProbeFailureKind::TimedOut,
-        BootstrapFailure::Backend { .. }
-        | BootstrapFailure::JobFailedWithoutResult { .. }
+        BootstrapFailure::Backend { class, .. } => match class {
+            KopiaErrorClass::ServerAccessDenied => ProbeFailureKind::LoginRefused,
+            KopiaErrorClass::ServerCertificateUntrusted => ProbeFailureKind::CertificateUntrusted,
+            KopiaErrorClass::RepositoryUnavailable
+            | KopiaErrorClass::AuthFailure
+            | KopiaErrorClass::AccessDenied
+            | KopiaErrorClass::PermissionDenied
+            | KopiaErrorClass::NotFound
+            | KopiaErrorClass::Locked
+            | KopiaErrorClass::SourceError
+            | KopiaErrorClass::UnsupportedOnServer
+            | KopiaErrorClass::Unknown => ProbeFailureKind::Unreachable,
+        },
+        BootstrapFailure::JobFailedWithoutResult { .. }
         | BootstrapFailure::Seed { .. }
         | BootstrapFailure::SeedMoverTooOld
         | BootstrapFailure::InternalInconsistency { .. } => ProbeFailureKind::Unreachable,
@@ -121,6 +157,8 @@ pub fn reconcile_probe_success(
             consecutive_probe_failures: None,
             first_failure_at: None,
             probe_attempt_at: None,
+            last_failed_connect: None,
+            last_early_connect_at: None,
         },
         event: None,
     }
@@ -311,6 +349,8 @@ pub fn failure_streak_health(
         consecutive_probe_failures: Some(prior_failures + 1),
         first_failure_at: Some(first_failure_at),
         probe_attempt_at: None,
+        last_failed_connect: None,
+        last_early_connect_at: None,
     }
 }
 
@@ -344,7 +384,7 @@ pub fn reconcile_probe_failure(
     let health = failure_streak_health(prior, now);
     let consecutive = health.consecutive_probe_failures.unwrap_or(1);
 
-    let threshold = failure_threshold.max(1);
+    let threshold = kind.failure_threshold(failure_threshold).max(1);
     if consecutive < threshold {
         // Debounce window: not yet confident. Leave conditions untouched (the prior
         // BackendReachable state stands) and emit no event.
@@ -386,6 +426,11 @@ pub fn reconcile_probe_failure(
                  spec.bootstrap.failurePolicy.activeDeadlineSeconds; maintenance keeps running \
                  and shortens connect time."
             ),
+        ),
+        ProbeFailureKind::LoginRefused | ProbeFailureKind::CertificateUntrusted => (
+            breaker_reason(kind),
+            breaker_action(kind),
+            breaker_open_message(kind).to_string(),
         ),
     };
 

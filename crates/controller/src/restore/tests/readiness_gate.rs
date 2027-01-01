@@ -1,4 +1,5 @@
 use super::*;
+use kopiur_api::repository::CatalogVisibility;
 
 // The repository-derivation tests moved to `kopiur_api::snapshot` with the
 // pure fn (`repository_ref_for`); the browse data-plane shares it.
@@ -48,24 +49,47 @@ fn from_config() -> RestoreSource {
 
 #[test]
 fn from_config_defaults_to_continue_others_fail() {
+    let full = CatalogVisibility::Full;
     assert_eq!(
-        default_on_missing(&from_config()),
+        default_on_missing(&from_config(), full),
         OnMissingSnapshot::Continue
     );
-    assert_eq!(default_on_missing(&snapshot_ref()), OnMissingSnapshot::Fail);
-    assert_eq!(default_on_missing(&identity()), OnMissingSnapshot::Fail);
+    assert_eq!(
+        default_on_missing(&snapshot_ref(), full),
+        OnMissingSnapshot::Fail
+    );
+    assert_eq!(
+        default_on_missing(&identity(), full),
+        OnMissingSnapshot::Fail
+    );
+}
+
+/// "None found" on a kopia server may mean "you may not see it", and an empty volume
+/// reported as `Completed` over a hidden backup is data loss.
+#[test]
+fn nothing_defaults_to_an_empty_volume_where_snapshots_can_be_hidden() {
+    let scoped = CatalogVisibility::AclScoped;
+    for source in [from_config(), snapshot_ref(), identity()] {
+        assert_eq!(default_on_missing(&source, scoped), OnMissingSnapshot::Fail);
+        // Whoever wants deploy-or-restore says so.
+        assert_eq!(
+            effective_on_missing(Some(OnMissingSnapshot::Continue), &source, scoped),
+            OnMissingSnapshot::Continue
+        );
+    }
 }
 
 #[test]
 fn explicit_on_missing_overrides_default() {
+    let full = CatalogVisibility::Full;
     // fromPolicy would default Continue, but an explicit Fail wins.
     assert_eq!(
-        effective_on_missing(Some(OnMissingSnapshot::Fail), &from_config()),
+        effective_on_missing(Some(OnMissingSnapshot::Fail), &from_config(), full),
         OnMissingSnapshot::Fail
     );
     // snapshotRef defaults Fail, explicit Continue wins.
     assert_eq!(
-        effective_on_missing(Some(OnMissingSnapshot::Continue), &snapshot_ref()),
+        effective_on_missing(Some(OnMissingSnapshot::Continue), &snapshot_ref(), full),
         OnMissingSnapshot::Continue
     );
 }

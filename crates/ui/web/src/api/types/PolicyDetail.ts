@@ -16,10 +16,15 @@ export type PolicyDetail = {
  */
 row: PolicyRow,
 /**
- * The resolved kopia identity (`user@host:/path`) snapshots are written
- * under.
+ * The resolved kopia identity (`user@host:/path`) the policy goes by.
  */
 identity?: string | null,
+/**
+ * The identity kopia records its snapshots under, only when it is not
+ * [`Self::identity`]: behind a kopia server with `snapshotIdentity: Login`. Absent
+ * when there is no single one, with several volumes or repositories.
+ */
+recordedIdentity?: string | null,
 /**
  * The source paths the policy backs up.
  */

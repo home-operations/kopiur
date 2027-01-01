@@ -7,9 +7,22 @@
 //! check becomes a compile-time invariant. The webhook still validates *content*
 //! (bucket names, credential reachability) but cannot receive a multi-variant value.
 
-use crate::common::{SecretRef, TlsConfig};
+use crate::common::{ConfigMapKeyRef, SecretRef, TlsConfig};
+use crate::consts::DEFAULT_CA_BUNDLE_KEY;
+use crate::creds::WorkloadIdentityCloud;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+mod direct;
+mod kopia_server;
+mod parts;
+
+pub use direct::{BackendRef, DirectBackend};
+pub use kopia_server::{
+    CaBundleTrust, CertFingerprint, FingerprintTrust, KopiaServerBackend, ServerLogin,
+    ServerLoginSpec, ServerTrust, ServerUrl, SnapshotIdentityMode, SystemRootsTrust, TrustAnchor,
+};
+pub(crate) use parts::{BackendParts, DirectParts};
 
 /// Credentials for a cloud object-store backend with an IAM plane (S3 / Azure / GCS).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
@@ -65,6 +78,11 @@ pub enum Backend {
     /// kopia marks this provider experimental / not maintained, and a native
     /// gdrive repository is not interchangeable with an rclone-backed Drive remote.
     Gdrive(GdriveBackend),
+    /// An existing kopia repository server, which owns the storage and holds the
+    /// repository password. `spec.encryption` and everything that needs direct
+    /// access to the storage (`spec.create`, `spec.maintenance`, …) must be left
+    /// out. Not `spec.server`, which hosts a web UI for this repository.
+    KopiaServer(KopiaServerBackend),
 }
 
 impl Backend {
@@ -91,16 +109,9 @@ impl Backend {
     /// assert_eq!(s3.kind_str(), "S3");
     /// ```
     pub fn kind_str(&self) -> &'static str {
-        match self {
-            Backend::S3(_) => "S3",
-            Backend::Azure(_) => "Azure",
-            Backend::Gcs(_) => "Gcs",
-            Backend::B2(_) => "B2",
-            Backend::Filesystem(_) => "Filesystem",
-            Backend::Sftp(_) => "Sftp",
-            Backend::WebDav(_) => "WebDav",
-            Backend::Rclone(_) => "Rclone",
-            Backend::Gdrive(_) => "Gdrive",
+        match self.parts() {
+            BackendParts::Direct(d) => d.kind_str(),
+            BackendParts::Server(_) => "KopiaServer",
         }
     }
 
@@ -110,8 +121,7 @@ impl Backend {
     /// `None` for a PVC/inline-NFS-backed filesystem — its path exists only
     /// inside a mover pod that mounts the volume, so an in-process connect there
     /// would hit the WRONG (or no) repository — and for every object store,
-    /// which the controller never reaches in-process. Exhaustive, so a new
-    /// backend must say which path it takes.
+    /// which the controller never reaches in-process.
     ///
     /// ```
     /// use kopiur_api::backend::{Backend, FilesystemBackend, PvcVolume, RepoVolume};
@@ -125,17 +135,7 @@ impl Backend {
     /// assert!(pvc.in_process_filesystem().is_none());
     /// ```
     pub fn in_process_filesystem(&self) -> Option<&FilesystemBackend> {
-        match self {
-            Backend::Filesystem(fs) => fs.volume.is_none().then_some(fs),
-            Backend::S3(_)
-            | Backend::Azure(_)
-            | Backend::Gcs(_)
-            | Backend::B2(_)
-            | Backend::Sftp(_)
-            | Backend::WebDav(_)
-            | Backend::Rclone(_)
-            | Backend::Gdrive(_) => None,
-        }
+        self.direct_parts()?.in_process_filesystem()
     }
 
     /// Whether the controller connects to this backend in-process rather than
@@ -143,6 +143,107 @@ impl Backend {
     pub fn connects_in_process(&self) -> bool {
         self.in_process_filesystem().is_some()
     }
+
+    /// Whether kopia opens the storage itself or logs in to a server.
+    /// Exhaustive, so a new backend must say which.
+    pub fn split(&self) -> BackendRef<'_> {
+        match self.parts() {
+            BackendParts::Direct(d) => BackendRef::Direct(d.to_owned_backend()),
+            BackendParts::Server(s) => BackendRef::Server(s),
+        }
+    }
+
+    /// The kopia server settings, or `None` when kopia opens the storage itself.
+    pub fn kopia_server(&self) -> Option<&KopiaServerBackend> {
+        match self.parts() {
+            BackendParts::Direct(_) => None,
+            BackendParts::Server(s) => Some(s),
+        }
+    }
+
+    /// The storage settings, or `None` for a kopia server, which has none of its
+    /// own: no storage credentials, no cloud identity, no object-store TLS.
+    fn direct_parts(&self) -> Option<DirectParts<'_>> {
+        match self.parts() {
+            BackendParts::Direct(d) => Some(d),
+            BackendParts::Server(_) => None,
+        }
+    }
+
+    /// The borrowed settings. The storage half is shared with [`DirectBackend`].
+    pub(crate) fn parts(&self) -> BackendParts<'_> {
+        BackendParts::Direct(match self {
+            Backend::S3(b) => DirectParts::S3(b),
+            Backend::Azure(b) => DirectParts::Azure(b),
+            Backend::Gcs(b) => DirectParts::Gcs(b),
+            Backend::B2(b) => DirectParts::B2(b),
+            Backend::Filesystem(b) => DirectParts::Filesystem(b),
+            Backend::Sftp(b) => DirectParts::Sftp(b),
+            Backend::WebDav(b) => DirectParts::WebDav(b),
+            Backend::Rclone(b) => DirectParts::Rclone(b),
+            Backend::Gdrive(b) => DirectParts::Gdrive(b),
+            Backend::KopiaServer(s) => return BackendParts::Server(s),
+        })
+    }
+
+    /// The filesystem settings, or `None` for every networked store and for a
+    /// kopia server.
+    pub fn filesystem(&self) -> Option<&FilesystemBackend> {
+        self.direct_parts()?.filesystem()
+    }
+
+    /// The Secret holding the storage credentials, if the backend names one.
+    /// Never the repository password, nor a kopia server login.
+    pub fn auth_secret_ref(&self) -> Option<&SecretRef> {
+        self.direct_parts()?.auth_secret_ref()
+    }
+
+    /// The workload-identity binding, if any, with its cloud.
+    pub fn workload_identity(&self) -> Option<(&WorkloadIdentity, WorkloadIdentityCloud)> {
+        self.direct_parts()?.workload_identity()
+    }
+
+    /// The `tls.caBundleRef` ConfigMap key, if the backend has one. Only S3 does; a
+    /// kopia server's CA bundle is its own `trust.caBundle`.
+    pub fn tls_ca_bundle_ref(&self) -> Option<&ConfigMapKeyRef> {
+        self.direct_parts()?.tls_ca_bundle_ref()
+    }
+
+    /// The ConfigMap holding the CA bundle this backend is verified against, whichever
+    /// field names it. The bundle is in the repository's own namespace, or the
+    /// operator's for a `ClusterRepository`.
+    pub fn ca_bundle(&self) -> Option<CaBundleRef<'_>> {
+        match self.split() {
+            BackendRef::Direct(_) => self.tls_ca_bundle_ref().map(|r| CaBundleRef {
+                field: "tls.caBundleRef",
+                name_field: "tls.caBundleRef.configMapName",
+                config_map: r.config_map_name.as_deref(),
+                key: r.key.as_deref().unwrap_or(DEFAULT_CA_BUNDLE_KEY),
+            }),
+            BackendRef::Server(server) => match &server.trust {
+                ServerTrust::CaBundle(ca) => Some(CaBundleRef {
+                    field: "spec.backend.kopiaServer.trust.caBundle",
+                    name_field: "spec.backend.kopiaServer.trust.caBundle.name",
+                    config_map: Some(ca.name.as_str()).filter(|n| !n.trim().is_empty()),
+                    key: ca.key.as_deref().unwrap_or(DEFAULT_CA_BUNDLE_KEY),
+                }),
+                ServerTrust::Fingerprint(_) | ServerTrust::SystemRoots(_) => None,
+            },
+        }
+    }
+}
+
+/// Where a backend's CA bundle is, from [`Backend::ca_bundle`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CaBundleRef<'a> {
+    /// The field that refers to it, for messages.
+    pub field: &'static str,
+    /// The field that names the ConfigMap, for messages.
+    pub name_field: &'static str,
+    /// The ConfigMap's name; `None` when the reference leaves it out.
+    pub config_map: Option<&'a str>,
+    /// The key holding the PEM bundle.
+    pub key: &'a str,
 }
 
 /// S3 / S3-compatible object-store backend.

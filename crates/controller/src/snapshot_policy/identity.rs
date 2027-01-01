@@ -5,9 +5,13 @@
 use kube::ResourceExt;
 
 use kopiur_api::SnapshotPolicy;
+use kopiur_api::identity::RecordedLookup;
 
-use super::readiness::PolicyRepoTarget;
+use kopiur_api::common::RepositoryRef;
+
+use super::readiness::{PolicyRepoTarget, UnusableRepository};
 use crate::error::{Error, Result};
+use crate::io::ResolvedRepository;
 
 /// Resolve a `SnapshotPolicy`'s identity into the api `ResolvedIdentity` (reused by
 /// the restore reconciler for `fromPolicy` source resolution).
@@ -108,6 +112,25 @@ pub fn config_identity_for_path(
     Ok(resolved)
 }
 
+/// **Pure.** Where `repo` holds the snapshots `config` took of `source_path`: what
+/// [`config_identity_for_path`] resolves, as `repo` records it. Restore,
+/// verification and the verify gate all look here, which is where
+/// `snapshot::build::resolve_identity_for` wrote them.
+///
+/// Everything handed to kopia or compared with a `Snapshot` row goes through this;
+/// [`config_identity_for_path`] alone is only the policy's own name.
+pub fn recorded_lookup_for_path(
+    config: &SnapshotPolicy,
+    namespace: &str,
+    repo: &ResolvedRepository,
+    source_path: Option<&str>,
+) -> Result<RecordedLookup> {
+    let defaults = repo.identity_defaults.as_ref();
+    let identity = config_identity_for_path(config, namespace, defaults, source_path)?;
+    RecordedLookup::for_policy(&repo.route()?, &identity)
+        .map_err(|e| Error::Validation(e.to_string()))
+}
+
 /// **Pure.** The `status.resolved` mirror body for this pass (#368): the
 /// single-repo shape pins its one resolution verbatim (byte-identical wire);
 /// the multi shape pins one `repositories` entry per member — the repository
@@ -143,8 +166,38 @@ pub(super) fn resolved_policy_mirror(
     }
 }
 
+/// **Pure.** `mirror` with the `stored` entry of every member in `unusable` put back, in
+/// spec order. Without it, a fan-out whose one repository is misconfigured for an hour
+/// would lose that member's identity baseline, and the admission fork guard with it.
+pub(super) fn keep_unresolved_members(
+    mut mirror: kopiur_api::snapshot_policy::ResolvedPolicy,
+    stored: Option<&kopiur_api::snapshot_policy::ResolvedPolicy>,
+    spec_order: &[&RepositoryRef],
+    unusable: &[UnusableRepository],
+) -> kopiur_api::snapshot_policy::ResolvedPolicy {
+    let (Some(stored), false) = (stored, unusable.is_empty()) else {
+        return mirror;
+    };
+    if mirror.repositories.is_empty() {
+        mirror.sources = stored.sources.clone();
+    }
+    let kept = stored
+        .repositories
+        .iter()
+        .filter(|entry| unusable.iter().any(|u| u.rref == entry.repository));
+    mirror.repositories.extend(kept.cloned());
+    mirror
+        .repositories
+        .sort_by_key(|entry| spec_order.iter().position(|r| **r == entry.repository));
+    mirror
+}
+
 /// Resolve the config's identity + per-source paths into a `ResolvedPolicy`
 /// status body. Reuses `api::identity::resolve_identity` (tested kernel).
+///
+/// This is what the policy calls itself, never what a kopia server login records
+/// instead: the fork guard compares it with a newly resolved policy, and a
+/// selector policy has no single recorded name.
 pub(super) fn resolve_config_identity(
     config: &SnapshotPolicy,
     namespace: &str,

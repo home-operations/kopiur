@@ -9,7 +9,7 @@ use crate::snapshot_schedule::SLOT_REQUEUE_RUNNING as REQUEUE_RUNNING;
 use chrono::Utc;
 use k8s_openapi::api::batch::v1::Job;
 use kopiur_api::common::RunVerdict;
-use kopiur_api::{Maintenance, validate};
+use kopiur_api::{Maintenance, StorageOnlyConsumer, validate};
 use kube::api::DeleteParams;
 use kube::runtime::controller::Action;
 use kube::{Api, ResourceExt};
@@ -19,7 +19,7 @@ use super::{
     cap, due_mode, ensure_maintenance_tenancy, handle_manual_run, has_active_maintenance_job,
     held_behind_repository, maintenance_job_name, manual_run_request, next_wakeup,
     owned_by_maintenance, patch_condition_if_changed, record_handled_slot, record_job_outcome,
-    report_foreign_job, settle_completed_jobs, spawn_maintenance_job,
+    report_foreign_job, report_server_repository, settle_completed_jobs, spawn_maintenance_job,
 };
 
 /// Requeue while waiting for the repository to become `Ready` (G7).
@@ -90,7 +90,17 @@ async fn reconcile_inner(maint: &Maintenance, ctx: &Context) -> Result<Action> {
     // Tenancy (#677) — see `ensure_maintenance_tenancy`.
     ensure_maintenance_tenancy(maint, repo_ref, ctx, &namespace).await?;
     // Launch-side (Job spawn inputs) — store-backed point read (#382 M2).
-    let repo = io::resolve_repository_ref_cached(ctx, repo_ref, &namespace).await?;
+    let consumer = StorageOnlyConsumer::Maintenance;
+    let repo =
+        match io::resolve_storage_repository_cached(ctx, consumer, repo_ref, &namespace).await {
+            Ok(repo) => repo,
+            Err(e) => {
+                if let Error::ServerRepositoryRefused(why) = &e {
+                    report_server_repository(&api, &name, maint, &why.to_string()).await?;
+                }
+                return Err(e);
+            }
+        };
     // GitHub #174 item 3: the last of the cascade levels for BOTH scheduling
     // inputs — timezone (per-cron → schedule-level → repo
     // `scheduleDefaults.timezone` → UTC) and jitter (per-cron → repo

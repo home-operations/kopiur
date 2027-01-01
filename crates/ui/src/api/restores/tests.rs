@@ -145,7 +145,7 @@ status:
       lastTransitionTime: "2026-09-08T12:00:00Z"
 "#,
     );
-    let detail = view_detail(&r, None);
+    let detail = view_detail(&r, None, &Default::default());
 
     assert_eq!(detail.row.name, "recover-db", "the row rides along whole");
 
@@ -191,7 +191,7 @@ status:
   resolved: { resolution: NoSnapshot }
 "#,
     );
-    let detail = view_detail(&r, None);
+    let detail = view_detail(&r, None, &Default::default());
     let source = detail.source.expect("resolution was pinned");
     assert_eq!(source.resolution.as_deref(), Some("NoSnapshot"));
     assert!(source.snapshot.is_none(), "there was nothing to point at");
@@ -224,6 +224,7 @@ status:
              lastFailure: { class: RepositoryUnavailable, message: repository backend is unreachable } }",
         ),
         None,
+        &Default::default(),
     );
     let retry = waiting.retry.expect("a counted failure is shown");
     assert_eq!(retry.attempts, 2);
@@ -236,7 +237,7 @@ status:
         Some("repository backend is unreachable")
     );
     assert!(
-        view_detail(&restore("{ attempts: 0 }"), None)
+        view_detail(&restore("{ attempts: 0 }"), None, &Default::default())
             .retry
             .is_none()
     );
@@ -261,7 +262,7 @@ status:
   retry: { attempts: 1, nextAttemptAt: "2026-12-01T00:01:00Z" }
 "#,
     );
-    let retry = view_detail(&r, None)
+    let retry = view_detail(&r, None, &Default::default())
         .retry
         .expect("the failed attempt is still shown");
     assert!(retry.stopped);
@@ -295,7 +296,7 @@ status:
     op: "repository connect"
 "#,
     );
-    let detail = view_detail(&leaky, None);
+    let detail = view_detail(&leaky, None, &Default::default());
     let joined = detail.log_tail.join("\n");
     assert!(
         !joined.contains("wJalrXUtnFEMI"),
@@ -327,7 +328,7 @@ spec:
   target: { pvcRef: { name: data } }
 "#,
     );
-    let detail = view_detail(&fresh, None);
+    let detail = view_detail(&fresh, None, &Default::default());
     assert!(detail.source.is_none());
     assert!(detail.target.is_none());
     assert!(detail.conditions.is_empty());

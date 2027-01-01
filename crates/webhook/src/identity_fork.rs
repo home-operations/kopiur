@@ -11,6 +11,13 @@
 //! re-identification, so the webhook **rejects** such an edit unless the operator
 //! acknowledges it with the [`ALLOW_IDENTITY_CHANGE_ANNOTATION`].
 //!
+//! Policies are compared by what they call themselves, on every kind of repository.
+//! A kopia server login may record them under another name, but never records two of
+//! them alike ([`api::identity::RecordedIdentity`]), so the answer is the same, and
+//! `status.resolved` holds what this compares with. An edit of the repository that
+//! changes the recorded names is [`crate::identity_repo_edit`]'s, and an edit of the
+//! policy that swaps the repository for one with other names is `repointed`'s.
+//!
 //! ## Pure core + thin IO (mirrors [`crate::identity_collision`])
 //!
 //! - The decisions are the pure, unit-tested [`api::validate::detect_identity_fork`]
@@ -55,6 +62,8 @@ use kube::Client;
 use api::common::{IdentityDefaults, RepositoryRef};
 
 use crate::identity_collision::{RepoDefaults, repo_key};
+
+mod repointed;
 
 /// Whether the incoming object acknowledges an intentional re-identification via the
 /// [`ALLOW_IDENTITY_CHANGE_ANNOTATION`] (any non-empty value; presence-only).
@@ -172,6 +181,7 @@ fn removed_repo_warning(
 /// - allows when the change is acknowledged, or the policy has no successful snapshot
 ///   yet (`status.lastSuccessfulSnapshot` unset → no history to orphan);
 /// - checks per-source path forks purely (no client);
+/// - checks whether a replaced repository records the policy under another name;
 /// - checks the `username@hostname` fork by resolving the new identity **per
 ///   repository** (each needs that repository's `identityDefaults` for CEL), so
 ///   without a client, or without a baseline for a repository, it degrades to allow
@@ -196,9 +206,16 @@ pub async fn check_identity_fork(
     }
 
     // Removed-repo warning: informational, so it rides even an acknowledged edit.
-    let warnings: Vec<String> = removed_repo_warning(old_spec, new_spec, namespace)
+    let mut warnings: Vec<String> = removed_repo_warning(old_spec, new_spec, namespace)
         .into_iter()
         .collect();
+
+    // A replaced repository may record the policy under another name, which the
+    // checks below cannot see: they compare what the policy calls itself.
+    let repointed = repointed::check(client, old_spec, new_spec, namespace).await;
+    if acked || repointed.denial().is_none() {
+        warnings.extend(repointed.warning());
+    }
 
     if acked {
         return ForkOutcome {
@@ -210,6 +227,10 @@ pub async fn check_identity_fork(
     // Per-source path fork: pure spec diff, no client required.
     if let Some(e) = api::validate::detect_source_path_fork(old_spec, new_spec, has_history, acked)
     {
+        return ForkOutcome::deny(e, warnings);
+    }
+
+    if let Some(e) = repointed.denial() {
         return ForkOutcome::deny(e, warnings);
     }
 

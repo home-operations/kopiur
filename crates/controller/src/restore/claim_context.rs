@@ -3,7 +3,8 @@
 use super::*;
 
 /// The `fromPolicy` referents ONE fan-out pass resolves — the `SnapshotPolicy`
-/// and the `identityDefaults` of the repository it belongs to.
+/// and the repository it reads, which decides the name the policy's snapshots are
+/// recorded under.
 ///
 /// Fetched once and shared by every claim: the per-PVC source path is derived
 /// from the SAME policy for all of them, so N claims must not mean N
@@ -11,7 +12,7 @@ use super::*;
 pub(super) struct FromPolicyReferents {
     pub(super) config: kopiur_api::SnapshotPolicy,
     pub(super) namespace: String,
-    pub(super) identity_defaults: Option<kopiur_api::IdentityDefaults>,
+    pub(super) repo: ResolvedRepository,
 }
 
 /// Per-pass caches shared by every claim of one [`drive_populator_fanout`] pass.
@@ -71,7 +72,7 @@ impl PassCache {
         let referents = std::sync::Arc::new(FromPolicyReferents {
             config,
             namespace: cfg_ns,
-            identity_defaults: repo.identity_defaults.clone(),
+            repo,
         });
         self.from_policy = Some(referents.clone());
         Ok(referents)

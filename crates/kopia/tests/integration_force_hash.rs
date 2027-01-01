@@ -22,7 +22,7 @@ use std::io::Write as _;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use kopiur_kopia::{ConnectSpec, KopiaClient, SnapshotCreateOptions};
+use kopiur_kopia::{ConnectSpec, DirectClient, KopiaClient, SnapshotCreateOptions};
 
 const SOURCE: &str = "dbuser@dbhost:/pvc/db";
 const OLD: &[u8] = b"redo log generation 0001: OLD CONTENT\n";
@@ -62,7 +62,7 @@ fn rewrite_in_place_keeping_mtime(path: &Path, bytes: &[u8], mtime: SystemTime) 
 }
 
 async fn snapshot_and_restore(
-    client: &KopiaClient,
+    client: &DirectClient,
     source: &Path,
     opts: &SnapshotCreateOptions,
 ) -> Vec<u8> {
@@ -102,8 +102,7 @@ async fn force_hash_captures_an_in_place_rewrite_that_kopia_otherwise_reuses() {
         .set_times(FileTimes::new().set_modified(mtime))
         .unwrap();
 
-    let client = isolated_client(config_dir.path());
-    client
+    let client = isolated_client(config_dir.path())
         .repository_create(
             &ConnectSpec::Filesystem {
                 path: repo_dir.path().to_path_buf(),

@@ -4,12 +4,15 @@
 use std::collections::HashSet;
 
 use k8s_openapi::api::batch::v1::Job;
-use kube::api::{DeleteParams, ListParams};
+use k8s_openapi::api::core::v1::ConfigMap;
+use kube::api::{DeleteParams, ListParams, ObjectMeta};
 use kube::{Api, ResourceExt};
 
 use kopiur_api::snapshot::Snapshot;
 
 use crate::consts::{MANAGED_BY_LABEL, MANAGED_BY_VALUE, OP_LABEL, OP_SNAPSHOT_DELETE_BATCH};
+use crate::error::Result;
+use crate::io::delete_exact;
 
 // Sibling items, in scope for intra-doc links only.
 #[cfg(doc)]
@@ -102,10 +105,7 @@ fn is_leaked_batch_job(
     min_age_secs: i64,
     now_unix: i64,
 ) -> bool {
-    let labels = job.metadata.labels.as_ref();
-    let has =
-        |key: &str, val: &str| labels.is_some_and(|l| l.get(key).map(String::as_str) == Some(val));
-    if !has(MANAGED_BY_LABEL, MANAGED_BY_VALUE) || !has(OP_LABEL, OP_SNAPSHOT_DELETE_BATCH) {
+    if !is_batch_object(&job.metadata) {
         return false;
     }
     // Only terminal Jobs leak; a live batch is the dispatcher's to poll.
@@ -128,14 +128,41 @@ fn is_leaked_batch_job(
     age_secs >= min_age_secs
 }
 
+/// Delete the result of batch Job `name`, if there is one. A `ConfigMap` of that name that
+/// is not labelled as one is somebody else's and stays.
+async fn delete_result(client: &kube::Client, ns: &str, name: &str) -> Result<()> {
+    let api: Api<ConfigMap> = Api::namespaced(client.clone(), ns);
+    match api.get_opt(name).await? {
+        Some(cm) if is_batch_object(&cm.metadata) => delete_exact(&api, &cm.metadata).await,
+        Some(_) | None => Ok(()),
+    }
+}
+
+/// Whether the batch dispatcher labelled this object as its own.
+fn is_batch_object(meta: &ObjectMeta) -> bool {
+    let has = |key: &str, val: &str| {
+        let labels = meta.labels.as_ref();
+        labels.and_then(|l| l.get(key)).map(String::as_str) == Some(val)
+    };
+    has(MANAGED_BY_LABEL, MANAGED_BY_VALUE) && has(OP_LABEL, OP_SNAPSHOT_DELETE_BATCH)
+}
+
 /// Delete the leaked terminal batch delete Jobs (background propagation, so their
-/// pods go too), tolerating a 404. Per-item failures warn and skip; NO metric —
+/// pods go too), each after the result its run may have left in a `ConfigMap` of the same
+/// name (behind a kopia server; every member is gone, so nobody reads it any more). The
+/// result belongs to the repository, so nothing else would remove it, and without its Job
+/// this sweep would never find it. Tolerates a 404. Per-item failures warn and skip; NO metric —
 /// the dispatcher is the accounting path (module doc).
 pub(super) async fn delete_batch_job_victims(client: &kube::Client, victims: Vec<&Job>) -> usize {
     let mut deleted = 0;
     for job in victims {
         let ns = job.namespace().unwrap_or_default();
         let name = job.name_any();
+        if let Err(e) = delete_result(client, &ns, &name).await {
+            tracing::warn!(job = %name, namespace = %ns, error = %e,
+                "could not delete a leftover batch delete result (keeping its Job for now)");
+            continue;
+        }
         let api: Api<Job> = Api::namespaced(client.clone(), &ns);
         match api.delete(&name, &DeleteParams::background()).await {
             Ok(_) => {

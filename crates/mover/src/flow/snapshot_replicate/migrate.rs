@@ -1,7 +1,7 @@
 //! Steps 5–9 of the snapshot-replication flow: enumerate + select + migrate +
 //! post-verify, then copy-CR reconciliation and pruning.
 
-use kopiur_kopia::{KopiaClient, MigrateSources, SnapshotMigrateOptions};
+use kopiur_kopia::{DirectClient, DirectReadClient, MigrateSources, SnapshotMigrateOptions};
 use tracing::{info, warn};
 
 use kopiur_mover::error::{MoverError, ReplicationError, Result};
@@ -63,7 +63,7 @@ fn warn_incomplete_skipped(skipped: &[&kopiur_kopia::SnapshotListEntry]) {
 /// is the very repository the operator recorded. Connected to another one, say
 /// through a wrong prefix or mount, every copy looks lost, and removing the CRs
 /// would leave the real copies without owner once the destination is back.
-async fn lost_copies_action(op: &SnapshotReplicateOp, dest: &KopiaClient) -> srepl::LostCopies {
+async fn lost_copies_action(op: &SnapshotReplicateOp, dest: &DirectClient) -> srepl::LostCopies {
     let recorded = op.destination_repository.unique_id.as_deref();
     match (recorded, dest.repository_status().await) {
         (Some(recorded), Ok(status)) if status.unique_id_hex == recorded => {
@@ -150,8 +150,8 @@ async fn remembered_damage(
 pub(crate) async fn srepl_migrate_and_verify(
     spec: &MoverWorkSpec,
     op: &SnapshotReplicateOp,
-    source_client: &KopiaClient,
-    dest_client: &KopiaClient,
+    source_client: &DirectReadClient,
+    dest_client: &DirectClient,
     paths: &SreplPaths,
 ) -> Result<Option<SreplRunData>> {
     use kopiur_mover::error::KopiaOp as Op;

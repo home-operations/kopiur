@@ -32,6 +32,7 @@ async fn timed_out_child_is_killed_and_reaped_not_left_a_zombie() {
         .build();
 
     let err = client
+        .runner
         .run_ok(&["repository".into(), "status".into()])
         .await
         .expect_err("the hanging shim must time out");
@@ -81,7 +82,7 @@ fn the_stdin_finalize_budget_is_never_unbounded() {
     let bare = KopiaClient::builder().build();
     assert_eq!(bare.default_timeout(), None);
     assert_eq!(
-        bare.finalize_budget_for_test(None),
+        bare.runner.finalize_budget(None),
         crate::client::DEFAULT_STDIN_FINALIZE_TIMEOUT
     );
 
@@ -89,20 +90,19 @@ fn the_stdin_finalize_budget_is_never_unbounded() {
     let timed = KopiaClient::builder()
         .default_timeout(Duration::from_secs(120))
         .build();
-    assert_eq!(
-        timed.finalize_budget_for_test(None),
-        Duration::from_secs(120)
-    );
+    assert_eq!(timed.runner.finalize_budget(None), Duration::from_secs(120));
 
     // The caller's budget wins over both — the mover derives it from the
     // producer's own `workloadExec.timeout` plus the grace, which can legitimately
     // exceed the client default for a multi-hour dump.
     assert_eq!(
-        timed.finalize_budget_for_test(Some(Duration::from_secs(7200))),
+        timed
+            .runner
+            .finalize_budget(Some(Duration::from_secs(7200))),
         Duration::from_secs(7200)
     );
     assert_eq!(
-        bare.finalize_budget_for_test(Some(Duration::from_secs(30))),
+        bare.runner.finalize_budget(Some(Duration::from_secs(30))),
         Duration::from_secs(30)
     );
     assert!(crate::client::STDIN_FINALIZE_GRACE > Duration::ZERO);
@@ -278,7 +278,7 @@ async fn a_non_utf8_stderr_byte_does_not_kill_a_stdin_snapshot() {
     use tokio::io::AsyncWriteExt;
     let s = non_utf8_stderr_shim(&format!("cat > /dev/null\necho '{CREATE_JSON}'"));
     let outcome = s
-        .client()
+        .session()
         .snapshot_create_stdin_outcome_with(
             StdinSnapshot {
                 source_path: "/stream/dump.sql",
@@ -307,7 +307,7 @@ async fn a_non_utf8_stderr_byte_does_not_kill_a_stdin_snapshot() {
 async fn a_non_utf8_stderr_byte_does_not_kill_an_ordinary_run() {
     let s = non_utf8_stderr_shim(&format!("echo '{CREATE_JSON}'"));
     let outcome = s
-        .client()
+        .session()
         .snapshot_create_outcome_with(
             "/data",
             &BTreeMap::new(),
@@ -319,7 +319,7 @@ async fn a_non_utf8_stderr_byte_does_not_kill_an_ordinary_run() {
     assert!(matches!(outcome, SnapshotCreateOutcome::Created(_)));
 }
 
-/// The raw streaming runner (`run_raw_streaming_within`: streamExec restore,
+/// The raw streaming runner (`run_raw_streaming`: streamExec restore,
 /// browse): stdout bytes arrive intact and the run succeeds.
 #[cfg(unix)]
 #[tokio::test]
@@ -327,8 +327,13 @@ async fn a_non_utf8_stderr_byte_does_not_kill_a_streaming_run() {
     let s = non_utf8_stderr_shim("printf 'object-bytes'");
     let mut sink: Vec<u8> = Vec::new();
     let n = s
-        .client()
-        .run_raw_streaming(&["show".to_string(), "k1".to_string()], &mut sink)
+        .session()
+        .stream_session_cmd(
+            &crate::SessionCmd::ShowObject {
+                oid: crate::ObjectId::parse("k1").unwrap(),
+            },
+            &mut sink,
+        )
         .await
         .expect("the stream must succeed despite a non-UTF-8 stderr byte");
     assert_eq!(n, 12);

@@ -1,0 +1,1 @@
+error adding ACL entry: error validating ACL: invalid 'type' label, must be one of: acl, content, policy, snapshot, user

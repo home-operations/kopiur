@@ -29,9 +29,10 @@ fn backup_roundtrip() {
             create_extra_args: vec![],
         }),
         identity: sample_identity(),
-        repository: RepositoryConnect::Filesystem {
+        repository: DirectConnect::Filesystem {
             path: "/repo".into(),
-        },
+        }
+        .into(),
         target_ref: sample_target(),
         hook_plan: HookPlanSummary {
             pre: vec!["fsfreeze".into()],
@@ -121,9 +122,10 @@ fn snapshot_pin_roundtrip_and_wire_shape() {
             },
         }),
         identity: sample_identity(),
-        repository: RepositoryConnect::Filesystem {
+        repository: DirectConnect::Filesystem {
             path: "/repo".into(),
-        },
+        }
+        .into(),
         target_ref: sample_target(),
         hook_plan: HookPlanSummary::default(),
         options: MoverOptions::default(),

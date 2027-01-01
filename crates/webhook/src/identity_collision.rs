@@ -7,6 +7,10 @@
 //! to **reject** a `SnapshotPolicy` whose resolved identity collides with an
 //! already-admitted one, naming the conflict.
 //!
+//! Policies are compared by what they call themselves, on every kind of repository.
+//! A kopia server login may record them under another name, but never records two of
+//! them alike ([`api::identity::RecordedIdentity`]), so the answer is the same.
+//!
 //! ## Pure core + thin IO (mirrors the tenancy module)
 //!
 //! - [`repo_key`] and [`policy_identity_string`] are **pure** (no cluster) and

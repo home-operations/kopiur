@@ -1,6 +1,7 @@
 //! How much of the repository one scan's listing speaks for ([`ListingCoverage`]),
 //! the membership-digest check behind it, and its operator-facing log lines.
 
+use kopiur_api::repository::CatalogVisibility;
 use kopiur_mover::bootstrap::BootstrapResult;
 use kopiur_mover::digest::DecodedDigest;
 
@@ -39,6 +40,9 @@ pub enum PartialReason {
     OverDigestBudget,
     /// The digest was present but failed validation; carries why.
     Invalid(String),
+    /// A kopia server lists only what the login may see, and does not say that it left
+    /// something out. The normal state of such a repository, not a fault.
+    AclScoped,
 }
 
 impl ListingCoverage {
@@ -55,6 +59,8 @@ impl ListingCoverage {
 
 /// What a bootstrap Job's catalog listing speaks for. Pure.
 ///
+/// - The repository does not show everything → [`PartialReason::AclScoped`], whatever the
+///   listing holds: a row may be missing because it is hidden.
 /// - Not truncated → [`ListingCoverage::Complete`].
 /// - Truncated with no digest → [`ListingCoverage::Partial`]: a current mover
 ///   always ships the digest unless the listing exceeded its budget, and old
@@ -65,7 +71,15 @@ impl ListingCoverage {
 ///   (`snapshotCount - foreignSuffixDropped`) and it contains every returned
 ///   entry. Anything else is [`PartialReason::Invalid`] — a digest that is wrong
 ///   could answer "absent" for a present snapshot, the one unsafe direction.
-pub fn coverage_for(result: &BootstrapResult) -> ListingCoverage {
+pub fn coverage_for(visibility: CatalogVisibility, result: &BootstrapResult) -> ListingCoverage {
+    match visibility {
+        CatalogVisibility::Full => {}
+        CatalogVisibility::AclScoped => {
+            return ListingCoverage::Partial {
+                reason: PartialReason::AclScoped,
+            };
+        }
+    }
     if !result.snapshots_truncated {
         return ListingCoverage::Complete;
     }
@@ -137,6 +151,9 @@ pub(super) fn partial_remedy(reason: &PartialReason) -> String {
             "the mover's snapshot list was invalid ({why}), so nothing was removed; the next \
              scan retries. If this repeats, report it as a kopiur bug"
         ),
+        PartialReason::AclScoped => {
+            "none needed: a kopia server does not say what it hides from this login".to_string()
+        }
     }
 }
 
@@ -145,8 +162,17 @@ pub(super) fn partial_remedy(reason: &PartialReason) -> String {
 /// here (the summary line carries the coverage).
 pub(super) fn warn_if_partial(repo_name: &str, coverage: &ListingCoverage) {
     match coverage {
-        ListingCoverage::Complete | ListingCoverage::Capped { .. } => {}
-        ListingCoverage::Partial { reason } => tracing::warn!(
+        ListingCoverage::Complete
+        | ListingCoverage::Capped { .. }
+        | ListingCoverage::Partial {
+            reason: PartialReason::AclScoped,
+        } => {}
+        ListingCoverage::Partial {
+            reason:
+                reason @ (PartialReason::MoverTooOld
+                | PartialReason::OverDigestBudget
+                | PartialReason::Invalid(_)),
+        } => tracing::warn!(
             repo = repo_name,
             coverage = %coverage_detail(coverage),
             fix = %partial_remedy(reason),

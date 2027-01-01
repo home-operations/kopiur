@@ -52,7 +52,7 @@ fn gated_plan(
 ) -> AdoptionPlan {
     plan_adoption(
         SnapshotAdoption::Adopt,
-        policy_identity,
+        &on_direct(policy_identity),
         None,
         candidates,
         &AdoptionHistory {

@@ -17,7 +17,8 @@ binary. It is split into three layers:
   [`KopiaErrorClass`] with a retryable/terminal verdict).
 - **A subprocess client** ([`client`]) — [`KopiaClient`] / [`KopiaClientBuilder`]
   spawn `kopia --json` via `tokio::process::Command`, parse stdout, and retain
-  stderr for diagnostics.
+  stderr for diagnostics. An unconnected client can only connect or create; the
+  verbs are on the session that returns.
 
 Crucially this crate is **controller-agnostic**: it has _no_ `kube` or
 `k8s-openapi` dependency (ADR §5.1). That deliberate split lets both sides of the
@@ -34,8 +35,11 @@ operator depend on it:
 
 | Type                                                                  | What it is                                                                                   |
 | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| [`KopiaClient`] / [`KopiaClientBuilder`]                              | The `tokio::process` client and its builder                                                  |
+| [`KopiaClient`] / [`KopiaClientBuilder`]                              | The unconnected `tokio::process` client and its builder                                      |
+| [`DirectClient`] / [`DirectReadClient`]                               | A connection to a repository's storage, read-write or read-only                              |
+| [`ServerClient`] / [`ServerReadClient`]                               | A login to a kopia repository server, read-write or read-only                                |
 | [`ConnectSpec`]                                                       | Externally-tagged backend selector (filesystem, s3, azure, gcs, b2, sftp, webdav, rclone, …) |
+| [`ServerConnect`]                                                     | How to log in to a kopia repository server                                                   |
 | [`RestoreOptions`] / [`VerifyOptions`] / [`PolicyArgs`]               | Typed option bundles for the corresponding verbs                                             |
 | [`SnapshotCreateResult`] / [`SnapshotListEntry`] / [`SnapshotSource`] | Snapshot models with convenience accessors                                                   |
 | [`RepositoryStatus`] / [`MaintenanceInfo`]                            | Repository status + maintenance JSON models                                                  |
@@ -50,7 +54,8 @@ retains stderr only for diagnostics on failure.
 ## Deliberately out of scope
 
 Commands with no place inside a declarative Kubernetes operator are not wrapped:
-running a kopia API server (`server start`), FUSE `mount`, `notification`
+administering a kopia API server (`server start` is wrapped only for the web UI),
+FUSE `mount`, `notification`
 profiles, `repository change-password`, `benchmark`, and the low-level
 `blob`/`content`/`index`/`manifest`/`acl`/`users` plumbing.
 
@@ -85,10 +90,14 @@ not shown as a runnable doctest:
 
 ```rust,no_run
 # async fn run() -> Result<(), kopiur_kopia::KopiaError> {
-use kopiur_kopia::KopiaClient;
+use kopiur_kopia::{CacheTuning, ConnectSpec, KopiaClient};
 
 let client = KopiaClient::builder().build();
-let status = client.repository_status().await?;
+let repository = ConnectSpec::Filesystem { path: "/repo".into() };
+let session = client
+    .repository_connect_readonly(&repository, CacheTuning::default())
+    .await?;
+let status = session.repository_status().await?;
 println!("repo unique id: {}", status.unique_id_hex);
 # Ok(())
 # }

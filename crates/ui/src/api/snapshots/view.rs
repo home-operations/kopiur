@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use kopiur_api::gates::GateScope;
 use kopiur_api::snapshot::repository_ref_for;
 use kopiur_api::{Snapshot, SnapshotPhase, SnapshotPolicy};
-use kopiur_ops::snapshots::policy_of;
+use kopiur_ops::snapshots::{LoginRepositories, policy_of};
 use kopiur_ui_model::views::{
     FailureView, Lineage, SnapshotDetail, SnapshotRefView, SnapshotRow, SnapshotStatsView,
 };
@@ -18,13 +18,17 @@ use crate::auth::redact::redact_text;
 
 use super::view_retention_preview;
 
-/// **Pure.** One snapshot as a table row.
-pub fn view_row(snap: &Snapshot) -> SnapshotRow {
+/// **Pure.** One snapshot as a table row. `logins` are the repositories that record
+/// it under a shared login, of those `kopiur_ops::snapshots::repositories_to_check`
+/// asked for.
+pub fn view_row(snap: &Snapshot, logins: &LoginRepositories) -> SnapshotRow {
     let status = snap.status.as_ref();
     let info = status.and_then(|s| s.snapshot.as_ref());
     let timing = status.and_then(|s| s.timing.as_ref());
     let stats = status.and_then(|s| s.stats.as_ref());
     let namespace = snap.metadata.namespace.clone().unwrap_or_default();
+    let repository = repository_ref_for(snap);
+    let shown = info.map(|i| logins.show(repository.as_ref(), &namespace, &i.identity));
     SnapshotRow {
         name: snap.metadata.name.clone().unwrap_or_default(),
         phase: status
@@ -36,9 +40,10 @@ pub fn view_row(snap: &Snapshot) -> SnapshotRow {
         // carries only a hashed label (#887) names no policy the console
         // could resolve, so it shows none rather than a hash dressed as one.
         policy: policy_of(snap).and_then(|p| p.name()).map(str::to_string),
-        repository: repository_ref_for(snap).map(|r| repo_ref_display(&r, Some(&namespace))),
+        repository: repository.map(|r| repo_ref_display(&r, Some(&namespace))),
         kopia_snapshot_id: info.map(|i| i.kopia_snapshot_id.clone()),
-        identity: info.map(|i| kopiur_api::identity::identity_string(&i.identity)),
+        identity: shown.as_ref().map(|s| s.identity.clone()),
+        recorded_identity: shown.and_then(|s| s.recorded),
         start_time: timing.and_then(|t| t.start_time.clone()),
         end_time: timing.and_then(|t| t.end_time.clone()),
         size_bytes: stats.and_then(|s| s.size_bytes),
@@ -175,12 +180,13 @@ pub fn view_detail(
     policy: Option<&SnapshotPolicy>,
     policy_snapshots: &[Arc<Snapshot>],
     now: DateTime<Utc>,
+    logins: &LoginRepositories,
 ) -> SnapshotDetail {
     let status = snap.status.as_ref();
     let (browsable, browse_blocker) = browsability(snap);
     let conditions = status.map(|s| s.conditions.as_slice()).unwrap_or_default();
     SnapshotDetail {
-        row: view_row(snap),
+        row: view_row(snap, logins),
         stats: status.and_then(|s| s.stats.as_ref()).map(stats_view),
         duration_seconds: status
             .and_then(|s| s.timing.as_ref())

@@ -343,6 +343,10 @@ function storageFacts(detail: SnapshotDetailData): Fact[] {
     { term: "Repository", value: mono(row.repository) },
     { term: "kopia manifest", value: mono(row.kopiaSnapshotId) },
     { term: "kopia identity", value: mono(row.identity) },
+    // Only there when it differs, and then it is what a restore by identity takes.
+    ...(row.recordedIdentity !== null && row.recordedIdentity !== undefined
+      ? [{ term: "Recorded as", value: mono(row.recordedIdentity) }]
+      : []),
     {
       term: "Pinned",
       value: row.pinned ? "yes — retention does not prune it" : "no — retention decides",

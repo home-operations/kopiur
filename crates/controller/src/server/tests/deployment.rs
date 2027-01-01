@@ -33,7 +33,7 @@ fn deployment_pod_template_hash_rolls_on_spec_change_and_is_stable_otherwise() {
     // A changed CA bundle is a server-spec change ⇒ different annotation ⇒ the
     // pod template differs ⇒ the Deployment rolls.
     let mut with_ca = inputs("ns", gen_auth());
-    with_ca.repository = RepositoryConnect::S3 {
+    with_ca.repository = DirectConnect::S3 {
         bucket: "b".into(),
         endpoint: Some("https://minio".into()),
         prefix: None,

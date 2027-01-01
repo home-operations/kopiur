@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use kopiur_kopia::{
-    ConnectSpec, KopiaClient, KopiaError, KopiaErrorClass, PolicyArgs, RestoreOptions,
-    SnapshotCreateOptions, SnapshotCreateOutcome, VerifyOptions,
+    ConnectSpec, DirectClient, KopiaClient, KopiaError, KopiaErrorClass, PolicyArgs,
+    RestoreOptions, SnapshotCreateOptions, SnapshotCreateOutcome, VerifyOptions,
 };
 
 mod error_classification;
@@ -23,7 +23,7 @@ mod snapshot_delete_and_list;
 mod verb_argv;
 
 // The fake kopia binary (`Shim`/`shim`) is the shared one in
-// `kopiur_kopia::testutil`; `Shim::client()` points a client at it.
+// `kopiur_kopia::testutil`; `Shim::session()` points a session at it.
 use kopiur_kopia::testutil::{Shim, shim, shim_in};
 
 /// A shim that exits 0 iff its argv contains `$NEEDLE`, else 9 with a diagnostic.

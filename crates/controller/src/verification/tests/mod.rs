@@ -23,10 +23,12 @@ use kopiur_api::common::CronSpec;
 use kopiur_api::snapshot_policy::{DeepVerification, QuickVerification};
 mod due_scheduling;
 mod fold;
+mod golden_direct;
 mod jitter;
 mod job_naming;
 mod label_values;
 mod member_fan_out;
+mod recorded_names;
 mod scratch_volume;
 mod single_flight;
 mod snapshot_gate;
@@ -124,13 +126,13 @@ fn sample_repo() -> ResolvedRepository {
             path: "/repo".into(),
             volume: None,
         }),
-        encryption: Encryption {
+        encryption: Some(Encryption {
             password_secret_ref: SecretKeyRef {
                 name: "s".into(),
                 namespace: None,
                 key: None,
             },
-        },
+        }),
         kind: kopiur_api::common::RepositoryKind::Repository,
         repo_namespace: Some("ns".into()),
         mover_defaults: None,
@@ -147,6 +149,7 @@ fn sample_repo() -> ResolvedRepository {
         catalog: None,
         ca_bundle_pem: None,
         unique_id: None,
+        refused: None,
     }
 }
 

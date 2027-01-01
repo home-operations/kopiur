@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use k8s_openapi::api::batch::v1::Job;
 
+use kopiur_api::backend::{BackendRef, ServerLogin, ServerUrl};
 use kopiur_api::cluster_repository::AllowedNamespaces;
 use kopiur_api::common::{RepositoryKind, RepositoryMode};
 use kopiur_api::expand::label_selector_string;
@@ -15,8 +16,8 @@ use kopiur_api::{
     SnapshotReplication, SnapshotSchedule,
 };
 use kopiur_ui_model::views::{
-    AdmittedNamespacesView, CatalogCoverageView, CatalogView, HealthProbeView, RepositoryDetail,
-    RepositorySummary, SeedView, ServerView, SessionInfo,
+    AdmittedNamespacesView, CatalogCoverageView, CatalogView, HealthProbeView,
+    RepositoryAccessView, RepositoryDetail, RepositorySummary, SeedView, ServerView, SessionInfo,
 };
 
 use crate::api::graph::repository_health;
@@ -44,7 +45,7 @@ use super::related::{
 /// A second spelling here would mean one API answering `mode` two ways, which is
 /// the collision this replaced.
 ///
-/// How clients *reach* the repository is `server_backed`, a separate field:
+/// How clients *reach* the repository is `access`, a separate field:
 /// access path and access rights are independent, and a read-only repository
 /// can be either.
 pub(super) fn mode_label(mode: RepositoryMode) -> String {
@@ -82,7 +83,7 @@ pub fn view_any_repository(repo: AnyRepository<'_>) -> RepositorySummary {
                 .to_string(),
         ),
         mode: mode_label(repo.mode()),
-        server_backed: repo.server_configured(),
+        access: access_view(repo),
         suspended: repo.suspend(),
         snapshot_count: stats.and_then(|s| s.snapshot_count),
         total_size_bytes: stats.and_then(|s| s.total_size_bytes),
@@ -94,6 +95,22 @@ pub fn view_any_repository(repo: AnyRepository<'_>) -> RepositorySummary {
             AnyRepository::Cluster(c) => Some(admits(&c.spec.allowed_namespaces)),
         },
         failing_since: failing_since(conditions),
+    }
+}
+
+/// **Pure.** How movers reach the repository. A malformed address or login is left
+/// out rather than repeated: the operator refuses it with the reason, and an address
+/// may hold a password.
+fn access_view(repo: AnyRepository<'_>) -> RepositoryAccessView {
+    match repo.spec_backend().split() {
+        BackendRef::Direct(_) if repo.server_configured() => RepositoryAccessView::HostsWebUi,
+        BackendRef::Direct(_) => RepositoryAccessView::Direct,
+        BackendRef::Server(server) => RepositoryAccessView::KopiaServer {
+            url: ServerUrl::parse(&server.url).ok().map(|u| u.to_string()),
+            login: ServerLogin::new(&server.login.username, &server.login.hostname)
+                .ok()
+                .map(|l| l.to_string()),
+        },
     }
 }
 

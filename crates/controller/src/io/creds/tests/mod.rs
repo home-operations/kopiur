@@ -27,6 +27,7 @@ fn ctx() -> CredsContext<'static> {
     }
 }
 
+mod foreign_server;
 mod password_key;
 mod projected_copies;
 mod projection_gate;

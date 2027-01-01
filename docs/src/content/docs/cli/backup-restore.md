@@ -39,11 +39,11 @@ If the policy is suspended the plugin warns and proceeds anyway, because the ope
 
 The `Restore` CRD's three sources and three targets as one command line. Exactly one source and exactly one target are required. The plugin enforces that when it parses your flags, and the webhook enforces it again at admission.
 
-| Source                                                                      | Meaning                                                                                                              |
-| --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `--from-snapshot NAME [--snapshot-namespace NS]`                            | An explicit Snapshot CR (scheduled, manual, or discovered).                                                          |
-| `--from-policy NAME [--policy-namespace NS] [--as-of RFC3339] [--offset N]` | Resolve via the SnapshotPolicy's identity. Works with no Snapshot CR present (the GitOps deploy-or-restore pattern). |
-| `--identity USER@HOST[:PATH] [--snapshot-id ID] [--as-of] [--offset]`       | A raw kopia identity, for foreign writers or snapshots aged out of the catalog. Requires `--repository`.             |
+| Source                                                                      | Meaning                                                                                                                                                                                                                                                    |
+| --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--from-snapshot NAME [--snapshot-namespace NS]`                            | An explicit Snapshot CR (scheduled, manual, or discovered).                                                                                                                                                                                                |
+| `--from-policy NAME [--policy-namespace NS] [--as-of RFC3339] [--offset N]` | Resolve via the SnapshotPolicy's identity. Works with no Snapshot CR present (the GitOps deploy-or-restore pattern).                                                                                                                                       |
+| `--identity USER@HOST[:PATH] [--snapshot-id ID] [--as-of] [--offset]`       | A raw kopia identity, for foreign writers or snapshots aged out of the catalog. Requires `--repository`. Behind a kopia server, use the name [as the server stores it](/backends/kopia-server/#whose-name-snapshots-are-stored-under), with its full path. |
 
 | Target                                                                   | Meaning                                                                                      |
 | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
@@ -68,12 +68,12 @@ Every `spec.options` and `spec.policy` knob has a flag: `--enable-file-deletion`
 `--wait`, `--logs` and `--timeout` behave exactly as they do in `snapshot now`: `Completed` exits 0 with a summary, and `Failed` exits 1 with the failure block.
 
 :::caution[Restores fail closed]
-With an explicit source, so `--from-snapshot` or `--identity`, a missing snapshot fails the restore through `onMissingSnapshot: Fail` rather than quietly doing nothing. Only `--from-policy` defaults to `continue`, for deploy-or-restore.
+With an explicit source, so `--from-snapshot` or `--identity`, a missing snapshot fails the restore through `onMissingSnapshot: Fail` rather than quietly doing nothing. Only `--from-policy` defaults to `continue`, for deploy-or-restore, except on a [kopia server](/backends/kopia-server/#a-restore-that-finds-nothing-fails), where it fails too.
 
 :::
 
 :::note[Identity-based sources work on every backend]
-The operator resolves `--from-policy` sources, and `--identity` sources with no pinned snapshot id, by listing the repository's snapshots **inside the restore Job**. Picking "latest", or using `--as-of` or `--offset`, therefore works the same on S3, GCS, Azure, B2, SFTP, WebDAV and rclone as it does on a filesystem repository, with no controller-side repository mount. `--from-snapshot`, and a pinned `--identity … --snapshot-id <ID>`, skip the listing entirely.
+The operator resolves `--from-policy` sources, and `--identity` sources with no pinned snapshot id, by listing the repository's snapshots **inside the restore Job**. Picking "latest", or using `--as-of` or `--offset`, therefore works the same on S3, GCS, Azure, B2, SFTP, WebDAV, rclone and a kopia server as it does on a filesystem repository, with no controller-side repository mount. `--from-snapshot`, and a pinned `--identity … --snapshot-id <ID>`, skip the listing entirely.
 
 :::
 

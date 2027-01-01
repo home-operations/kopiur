@@ -35,8 +35,8 @@ fn listed_result(index_blobs: Option<i64>) -> BootstrapResult {
 fn finalize_patch<R: RepoObject>(repo: &R, index_blobs: Option<i64>) -> Value {
     success_patch(
         repo,
+        &repo.any().route().expect("direct storage"),
         &backend(),
-        "x",
         &listed_result(index_blobs),
         Some("rv-7"),
         OBSERVED_AT,

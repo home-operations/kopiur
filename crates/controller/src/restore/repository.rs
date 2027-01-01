@@ -3,6 +3,8 @@
 
 use super::*;
 
+use kopiur_api::repository::CatalogVisibility;
+
 /// Whether this restore's repository asks for central execution, on an install
 /// that can provide it. A repository that cannot be resolved decides nothing:
 /// the restore then proceeds as a direct restore, which reports it.
@@ -111,6 +113,39 @@ pub(super) async fn resolve_restore_repository(
     }
     Err(Error::Validation(
         "a restore with source.identity needs spec.repository set".into(),
+    ))
+}
+
+/// What a missing snapshot means for `restore` ([`effective_on_missing`]). Reads the
+/// repository only when the answer depends on it: an explicit setting always wins, and
+/// only `fromPolicy` has a default that differs.
+pub(super) async fn on_missing_for(
+    ctx: &Context,
+    restore: &Restore,
+    namespace: &str,
+    cache: &mut PassCache,
+) -> Result<OnMissingSnapshot> {
+    let explicit = restore
+        .spec
+        .policy
+        .as_ref()
+        .and_then(|p| p.on_missing_snapshot);
+    let visibility = match (&restore.spec.source, explicit) {
+        (RestoreSource::FromPolicy(from), None) => {
+            let referents = cache
+                .policy_referents(ctx, restore, namespace, from)
+                .await?;
+            CatalogVisibility::for_route(&referents.repo.route()?)
+        }
+        (RestoreSource::FromPolicy(_), Some(_))
+        | (RestoreSource::SnapshotRef(_) | RestoreSource::Identity(_), _) => {
+            CatalogVisibility::Full
+        }
+    };
+    Ok(effective_on_missing(
+        explicit,
+        &restore.spec.source,
+        visibility,
     ))
 }
 

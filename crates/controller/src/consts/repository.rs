@@ -28,6 +28,17 @@ pub const ADOPTION_SKIPPED_BY_RETENTION_REASON: &str = "AdoptionSkippedByRetenti
 /// levers that change the outcome (retention width, deletionPolicy, pin, opt-out).
 pub const REVIEW_RETENTION_ACTION: &str = "ReviewRetention";
 
+/// `Ready=False` reason on a repository whose spec does not say how to reach it,
+/// or contradicts the `status.uniqueId` it was set up with. The operator leaves
+/// such a repository as it is until the spec is fixed.
+pub const REPOSITORY_ACCESS_INVALID_REASON: &str = "RepositoryAccessInvalid";
+/// `Ready=False` reason on an object naming a repository behind a kopia server that
+/// cannot do what the object asks for: a `Maintenance`, a replication, or a
+/// `SnapshotPolicy` with a setting that server cannot honor.
+pub const KOPIA_SERVER_REFUSED_REASON: &str = "KopiaServerNotAllowed";
+/// Event `action` (guidance) for [`REPOSITORY_ACCESS_INVALID_REASON`].
+pub const FIX_REPOSITORY_ACCESS_ACTION: &str = "FixRepositoryAccess";
+
 /// Condition reason when a `Maintenance` (managed or external) covers the repo.
 pub const MAINTENANCE_CONFIGURED_REASON: &str = "MaintenanceConfigured";
 /// `action` for the maintenance-configuration check Event.

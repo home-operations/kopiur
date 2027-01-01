@@ -1,37 +1,35 @@
 //! Firing a batch-deletion wave: admit it against the throttle, then build and
 //! launch the `snapdel-*` mover Job.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use k8s_openapi::api::batch::v1::Job;
-use kube::api::{ListParams, PostParams};
+use k8s_openapi::api::core::v1::ConfigMap;
+use kube::api::{DeleteParams, PostParams};
 use kube::runtime::controller::Action;
 use kube::{Api, ResourceExt};
 
 use kopiur_api::Snapshot;
 use kopiur_api::common::{RepositoryKind, RepositoryRef};
+use kopiur_api::repository::RepositoryRoute;
 
 use kopiur_mover::workspec::{
     MoverOptions, MoverWorkSpec, Operation, SnapshotDeleteBatchOp, SnapshotDeleteItem, TargetRef,
 };
 
-use crate::consts::{
-    API_VERSION, DELETE_MEMBERS_ANNOTATION, MANAGED_BY_LABEL, MANAGED_BY_VALUE, OP_LABEL,
-    OP_SNAPSHOT_DELETE_BATCH,
-};
+use crate::consts::{API_VERSION, DELETE_MEMBERS_ANNOTATION};
 use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::io::{self, ResolvedRepository};
 use crate::jobs::{self, MoverJobInputs};
 
 use super::{
-    BATCH_QUIET_WINDOW, BatchFire, BatchJobState, BatchJobView, DeletionRequeue, FireEligibility,
-    MAX_BATCH_MEMBERS, PendingMember, batch_fire_decision, batch_job_labels, batch_job_limits,
-    batch_job_name, cleared_held_conditions, covered_uids, deletion_requeue, fire_eligible,
-    fireable_members, hint_deletion_blocker, job_terminal_state, parse_mass_deletion_ack,
-    pending_candidate_namespaces, pending_members, pinned_repo_key, repo_label, repository_connect,
-    resolve_terminating_namespaces, schedule_owner_lookup,
+    BATCH_QUIET_WINDOW, BatchFire, DeletionRequeue, FireEligibility, MAX_BATCH_MEMBERS,
+    PendingMember, admit_batch, batch_fire_decision, batch_job_labels, batch_job_limits,
+    batch_job_name, cleared_held_conditions, deletion_requeue, fire_eligible, fireable_members,
+    hint_deletion_blocker, parse_mass_deletion_ack, pending_candidate_namespaces, pending_members,
+    pinned_repo_key, repository_connect, resolve_terminating_namespaces, schedule_owner_lookup,
 };
 
 /// §3: this CR is not enrolled — pick the fireable set for its repository
@@ -40,7 +38,8 @@ use super::{
 /// second wave never re-enrolls an already-deleted member; FAILED members stay
 /// fireable for retry), and either fire a wave (throttle permitting) or requeue.
 /// `state` is the store snapshot the classifier used, so the covered set
-/// matches the LIST exactly.
+/// matches the LIST exactly. `covered` is what the caller made of its LIST
+/// ([`super::covered_uids`], or its counterpart for a kopia server).
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn fire_batch(
     backup: &Snapshot,
@@ -52,7 +51,7 @@ pub(super) async fn fire_batch(
     repo_ref: &RepositoryRef,
     repo: &ResolvedRepository,
     state: &[Arc<Snapshot>],
-    views: &[BatchJobView],
+    covered: &HashSet<String>,
 ) -> Result<Action> {
     use std::sync::atomic::Ordering;
     let key = pinned_repo_key(repo_ref);
@@ -108,7 +107,7 @@ pub(super) async fn fire_batch(
             schedule_synced: ctx.schedule_synced.load(Ordering::Acquire),
         },
     );
-    let fireable = fireable_members(eligible, &covered_uids(views));
+    let fireable = fireable_members(eligible, covered);
     if fireable.is_empty() {
         // This CR is not (yet) an eligible member — e.g. its own pending state has
         // not propagated to the store, or every pending member is already in flight.
@@ -166,86 +165,6 @@ pub(super) async fn fire_batch(
     }
 }
 
-/// Admit or park a delete-batch wave (issue #477). Delete batches are capped
-/// PER REPOSITORY (`spec.concurrency.maxConcurrentDeleteJobs`, default 1: one
-/// batch at a time) and, when `KOPIUR_MAX_CONCURRENT_DELETE_JOBS` is set, across
-/// the cluster. Decided under [`crate::pool::DeleteAdmissionLedger`]'s lock, so
-/// concurrently reconciling members cannot each LIST "nothing running" and each
-/// launch a batch, which is how #477 got ~33 Jobs on one repository.
-///
-/// The repository's batch Jobs are LISTed HERE, under the repository's
-/// admission lock ([`crate::pool::PoolLocks`]), and not taken from the
-/// reconcile's earlier LIST: LIST → decide must be one critical section per
-/// repository, or a sibling member's newer LIST could retire a created wave's
-/// reservation while this pass still judged a list that predates that wave's
-/// Job. It costs one more LIST only when a wave is actually ready to fire.
-/// The cluster-wide LIST runs only when the global cap is set, so the default
-/// install pays nothing more. The lock is released on return, before the
-/// caller creates the Job.
-pub(super) async fn admit_batch(
-    ctx: &Context,
-    job_ns: &str,
-    repo_ref: &RepositoryRef,
-    repo: &ResolvedRepository,
-    job_name: &str,
-) -> Result<crate::pool::DeleteVerdict> {
-    let caps = crate::pool::DeleteCaps {
-        repo: kopiur_api::consts::effective_max_concurrent_delete_jobs(repo.concurrency.as_ref()),
-        global: ctx.max_concurrent_delete_jobs,
-    };
-    let repo_key = repo_label(repo_ref);
-    let _serialized = ctx.delete_admissions.serialize(&repo_key, caps).await;
-    let job_api: Api<Job> = Api::namespaced(ctx.client.clone(), job_ns);
-    let views = super::snapdel_jobs::list_repo_batch_jobs(&job_api, repo_ref).await?;
-    let mut observed = crate::pool::ObservedPool {
-        repo_live: views
-            .iter()
-            .filter(|v| v.state == BatchJobState::Live)
-            .count(),
-        global_live: 0,
-        seen: views
-            .iter()
-            .map(|v| crate::pool::job_key(job_ns, &v.name))
-            .collect(),
-    };
-    if ctx.max_concurrent_delete_jobs.is_some() {
-        let (live, seen) = cluster_batch_jobs(ctx).await?;
-        observed.global_live = live;
-        observed.seen.extend(seen);
-    }
-    Ok(ctx.delete_admissions.admit(
-        &repo_key,
-        &crate::pool::job_key(job_ns, job_name),
-        &observed,
-        caps,
-    ))
-}
-
-/// Every batch delete Job in the watch scope: how many are LIVE, and the
-/// `namespace/name` key of each (live or not) for the ledger's sweep. A quorum
-/// read (no `resourceVersion`): the ledger relies on the next LIST seeing a
-/// just-created Job.
-pub(super) async fn cluster_batch_jobs(
-    ctx: &Context,
-) -> Result<(usize, std::collections::BTreeSet<String>)> {
-    let selector =
-        format!("{MANAGED_BY_LABEL}={MANAGED_BY_VALUE},{OP_LABEL}={OP_SNAPSHOT_DELETE_BATCH}");
-    let job_api: Api<Job> = crate::controllers::scoped_api(&ctx.client, &ctx.watch_scope);
-    let jobs = job_api
-        .list(&ListParams::default().labels(&selector))
-        .await?
-        .items;
-    let live = jobs
-        .iter()
-        .filter(|j| job_terminal_state(j).is_none())
-        .count();
-    let seen = jobs
-        .iter()
-        .map(|j| crate::pool::job_key(&j.namespace().unwrap_or_default(), &j.name_any()))
-        .collect();
-    Ok((live, seen))
-}
-
 /// Build (§2) and CREATE the batch delete Job for `members`, then move THIS CR to
 /// `Deleting` (clearing a prior `DeletionHeld` in the same patch) and poll. A 409
 /// `AlreadyExists` means a sibling reconcile already CREATEd the same-named Job
@@ -265,10 +184,25 @@ pub(super) async fn launch_batch_job(
     reservation: &crate::pool::AdmissionGuard,
 ) -> Result<Action> {
     let job_name = batch_job_name(repo_ref, members);
-    let job = build_batch_job(
+    let (job, report) = build_batch_job(
         ctx, job_ns, &job_name, repo_ref, repo, members, namespace, name,
     )
     .await?;
+    // First, or the run finds nowhere to report to and deletes nothing. One that is there
+    // already belongs to an earlier Job of this name, or to a sibling's that is about to
+    // start: never share it.
+    let reports: Api<ConfigMap> = Api::namespaced(ctx.client.clone(), job_ns);
+    if let Some(report) = &report {
+        match reports.create(&PostParams::default(), report).await {
+            Ok(_) => {}
+            Err(kube::Error::Api(e)) if e.code == 409 => {
+                return Ok(Action::requeue(deletion_requeue(
+                    DeletionRequeue::Throttled,
+                )));
+            }
+            Err(e) => return Err(Error::Kube(e)),
+        }
+    }
     let job_api: Api<Job> = Api::namespaced(ctx.client.clone(), job_ns);
     match job_api.create(&PostParams::default(), &job).await {
         // The Job exists: its slot stays reserved until a LIST shows it, even
@@ -277,7 +211,15 @@ pub(super) async fn launch_batch_job(
         Err(kube::Error::Api(e)) if e.code == 409 => {
             return Ok(Action::requeue(deletion_requeue(DeletionRequeue::LiveJob)));
         }
-        Err(e) => return Err(Error::Kube(e)),
+        Err(e) => {
+            if report.is_some()
+                && let Err(e) =
+                    io::delete_if_present(&reports, &job_name, &DeleteParams::default()).await
+            {
+                tracing::warn!(job = %job_name, error = %e, "could not remove the report of a batch delete Job that was not created");
+            }
+            return Err(Error::Kube(e));
+        }
     }
     // Move THIS CR to Deleting; if it was HELD by the breaker (now proceeding on an
     // acknowledged wave), clear `DeletionHeld=False` in the SAME patch.
@@ -308,6 +250,9 @@ pub(super) async fn launch_batch_job(
 ///
 /// `src_namespace`/`src_name` are the TRIGGERING CR's coordinates, used only to
 /// enrich a credentials-resolution error with the stuck-finalizer escape hatch.
+///
+/// Behind a kopia server the Job also gets a `ConfigMap` of its own to report each
+/// member's outcome in, returned beside it.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn build_batch_job(
     ctx: &Context,
@@ -318,10 +263,11 @@ pub(super) async fn build_batch_job(
     members: &[PendingMember],
     src_namespace: &str,
     src_name: &str,
-) -> Result<Job> {
+) -> Result<(Job, Option<ConfigMap>)> {
     let items: Vec<SnapshotDeleteItem> = members
         .iter()
         .map(|m| SnapshotDeleteItem {
+            uid: Some(m.uid.clone()),
             snapshot_id: m.snapshot_id.clone(),
             anchor: m.anchor.clone(),
             owned_elsewhere: m.owned_elsewhere.clone(),
@@ -355,7 +301,12 @@ pub(super) async fn build_batch_job(
     if creds.projected > 0 {
         ctx.metrics.inc_secrets_projected(job_ns, creds.projected);
     }
-    let creds_secrets = io::repo_creds(creds.names, &repo.encryption);
+    let route = repo.route()?;
+    let reports = match route {
+        RepositoryRoute::Direct(_) => false,
+        RepositoryRoute::Server(_) => true,
+    };
+    let creds_secrets = io::repo_creds(creds.names, &route.credentials());
     // #582: honor the repository's `moverDefaults.cache` (volume AND budgets). A
     // delete loads the repository index like a backup does, so an always-emptyDir
     // cache re-downloaded the whole index on every batch Job.
@@ -447,7 +398,7 @@ pub(super) async fn build_batch_job(
         source_volume: None,
         repo_volume,
         creds_secrets,
-        result_configmap: None,
+        result_configmap: reports.then_some(job_name),
         service_account: mover_identity.service_account.as_deref(),
         passthrough_env: ctx.mover_env_passthrough.clone(),
         extra_env: Vec::new(),
@@ -462,7 +413,8 @@ pub(super) async fn build_batch_job(
     if repo_ref.kind == RepositoryKind::ClusterRepository {
         job.metadata.owner_references = None;
     }
-    Ok(job)
+    let report = reports.then(|| jobs::build_result_config_map(&inputs));
+    Ok((job, report))
 }
 
 /// The work-spec identity for a batch Job, taken from the FIRST member's pinned

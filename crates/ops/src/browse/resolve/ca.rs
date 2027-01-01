@@ -1,14 +1,14 @@
 //! The CA bundle a session pod trusts, and the operator namespace it is read
 //! from (known by the caller, or discovered fail-closed).
 
-use kopiur_api::consts::DEFAULT_CA_BUNDLE_KEY;
+use kopiur_api::backend::CaBundleRef;
 use kube::Api;
 
 use super::RepoHandle;
 use crate::ctx::OpsCtx;
 use crate::error::{OpsError, classify_kube};
 
-/// Where a `ClusterRepository`'s `tls.caBundleRef` ConfigMap lives — the
+/// Where a `ClusterRepository`'s CA bundle ConfigMap lives — the
 /// operator's own namespace. Exhaustive: a caller either knows it (a server
 /// reads `KOPIUR_NAMESPACE` from its own pod) or asks for the CLI's discovery.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,9 +30,8 @@ pub fn known_operator_namespace(source: &OperatorNamespace) -> Option<&str> {
     }
 }
 
-/// Resolve the PEM content of the repository backend's `tls.caBundleRef`
-/// ConfigMap, or `Ok(None)` when the backend declares none — the client-side
-/// twin of the controller's `resolve_backend_ca`, with the same namespace rule:
+/// Resolve the PEM content of the CA bundle the repository's backend refers to
+/// ([`Backend::ca_bundle`](kopiur_api::Backend::ca_bundle)), or `Ok(None)` when it declares none — the client-side twin of the controller's `resolve_backend_ca`, with the same namespace rule:
 /// a namespaced `Repository`'s bundle lives in the repository's own namespace,
 /// a `ClusterRepository`'s in the operator's. A caller that does not know the
 /// operator's namespace passes
@@ -46,16 +45,23 @@ pub async fn resolve_ca_bundle(
     operator_ns: &OperatorNamespace,
 ) -> Result<Option<String>, OpsError> {
     use k8s_openapi::api::core::v1::ConfigMap;
-    let Some(key_ref) = kopiur_mover::repo_meta::backend_tls_ca_keyref(&repo.backend) else {
+    let Some(CaBundleRef {
+        field,
+        name_field,
+        config_map,
+        key,
+    }) = repo.backend.ca_bundle()
+    else {
         return Ok(None);
     };
-    let Some(cm_name) = key_ref.config_map_name.as_deref() else {
+    let Some(cm_name) = config_map else {
         // Webhook-rejected normally; surface it rather than silently skipping
         // TLS trust the repository asked for.
         return Err(OpsError::CaBundleUnresolvable {
+            field,
             repository: repo.name.clone(),
-            detail: "tls.caBundleRef is set but names no ConfigMap".to_string(),
-            fix: "set tls.caBundleRef.configMapName, or remove caBundleRef".to_string(),
+            detail: format!("{field} is set but names no ConfigMap"),
+            fix: format!("set {name_field}, or remove {field}"),
         });
     };
     let ns = match &repo.namespace {
@@ -66,13 +72,12 @@ pub async fn resolve_ca_bundle(
                 discover_operator_namespace(
                     ctx,
                     &repo.name,
-                    &format!("its tls.caBundleRef ConfigMap {cm_name:?}"),
+                    &format!("its {field} ConfigMap {cm_name:?}"),
                 )
                 .await?
             }
         },
     };
-    let key = key_ref.key.as_deref().unwrap_or(DEFAULT_CA_BUNDLE_KEY);
     let api: Api<ConfigMap> = Api::namespaced(ctx.client.clone(), &ns);
     let cm = api
         .get_opt(cm_name)
@@ -88,6 +93,7 @@ pub async fn resolve_ca_bundle(
             )
         })?
         .ok_or_else(|| OpsError::CaBundleUnresolvable {
+            field,
             repository: repo.name.clone(),
             detail: format!("ConfigMap {ns}/{cm_name} not found"),
             fix: format!("create it with the PEM CA bundle under key {key:?}"),
@@ -114,15 +120,17 @@ pub async fn resolve_ca_bundle(
             .cloned()
             .collect();
         return Err(OpsError::CaBundleUnresolvable {
+            field,
             repository: repo.name.clone(),
             detail: format!("ConfigMap {ns}/{cm_name} has no key {key:?} (found: {available:?})"),
-            fix: "add the PEM CA bundle under that key, or set tls.caBundleRef.key to an \
-                  existing key"
-                .to_string(),
+            fix: format!(
+                "add the PEM CA bundle under that key, or set {field}.key to an existing key"
+            ),
         });
     };
     if !pem.contains("BEGIN CERTIFICATE") {
         return Err(OpsError::CaBundleUnresolvable {
+            field,
             repository: repo.name.clone(),
             detail: format!(
                 "ConfigMap {ns}/{cm_name} key {key:?} is not a PEM certificate bundle \
@@ -134,8 +142,8 @@ pub async fn resolve_ca_bundle(
     Ok(Some(pem))
 }
 
-/// Discover the operator's namespace (where a `ClusterRepository`'s
-/// `tls.caBundleRef` ConfigMap lives, and where a Central repository's browse
+/// Discover the operator's namespace (where a `ClusterRepository`'s CA bundle
+/// ConfigMap lives, and where a Central repository's browse
 /// sessions run) from the single controller Deployment — the same
 /// exactly-one-cluster-wide convention `resolve_mover_image` uses, so a
 /// spoofed kopiur-labeled Deployment cannot silently redirect the lookup.

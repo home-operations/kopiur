@@ -1,12 +1,13 @@
 //! Which credential Secrets a session pod loads: the placement rule a backup's
 //! mover follows (`kopiur_api::creds::creds_placement`), read for the session.
 
-use kopiur_api::common::RepositoryKind;
-use kopiur_api::creds::{CredsPlacement, creds_placement, mover_creds_secret_refs};
-use kopiur_api::{ExecutionMode, Snapshot};
+use kopiur_api::common::{RepositoryKind, RepositoryRef};
+use kopiur_api::creds::{CredsPlacement, creds_placement};
+use kopiur_api::repository::RepositoryRoute;
+use kopiur_api::{ExecutionMode, Snapshot, validate};
 
 use super::{BrowseTarget, RepoHandle};
-use crate::error::{OpsError, ProjectionBlock};
+use crate::error::{OpsError, ProjectionBlock, UnopenableRepository};
 
 /// Whether the operator may copy a credential Secret from another namespace into
 /// a browse session's: the two gates a backup's projection passes, read off the
@@ -100,7 +101,22 @@ pub fn session_creds(target: &BrowseTarget, job_name: &str) -> Result<Vec<Sessio
         RepositoryKind::Repository => false,
         RepositoryKind::ClusterRepository => target.projection.allowed,
     };
-    let refs = mover_creds_secret_refs(&repo.backend, &repo.encryption, repo.namespace.as_deref());
+    // The pod runs beside the Snapshot, and a Repository of another namespace is refused
+    // before this. Asked again here, where the Secrets are chosen.
+    let reference = RepositoryRef {
+        kind: repo.kind,
+        name: repo.name.clone(),
+        namespace: repo.namespace.clone(),
+    };
+    validate::validate_credentials_namespace(&reference, &repo.backend, session_namespace)
+        .map_err(|source| UnopenableRepository::Spec {
+            repository: repo.name.clone(),
+            source: source.into(),
+        })?;
+    let refs = repo
+        .route
+        .credentials()
+        .secret_refs(repo.namespace.as_deref());
     let mut creds = Vec::with_capacity(refs.len());
     // Indexed by the ref's position, as the operator's copies are, so a
     // same-namespace password beside a cross-namespace auth Secret still
@@ -136,6 +152,7 @@ pub fn session_creds(target: &BrowseTarget, job_name: &str) -> Result<Vec<Sessio
             // namespace (the webhook normally refuses this) on an opted-in run.
             CredsPlacement::UnresolvedSource => {
                 return Err(OpsError::ClusterRepoSecretNamespaceMissing {
+                    field: secret_namespace_field(&repo.route),
                     secret: r.name.clone(),
                     repository: repo.name.clone(),
                 });
@@ -143,6 +160,15 @@ pub fn session_creds(target: &BrowseTarget, job_name: &str) -> Result<Vec<Sessio
         });
     }
     Ok(creds)
+}
+
+/// **Pure.** The field that pins a credential Secret's namespace, for the message
+/// that asks for one.
+pub fn secret_namespace_field(route: &RepositoryRoute) -> &'static str {
+    match route {
+        RepositoryRoute::Direct(_) => "secretRef.namespace",
+        RepositoryRoute::Server(_) => "spec.backend.kopiaServer.login.passwordSecretRef.namespace",
+    }
 }
 
 /// Whether the run that took `snap` opted into credential projection, from the

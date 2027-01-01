@@ -11,7 +11,7 @@ use crate::replication_run::{
     replication_repository_hold, suspended,
 };
 use k8s_openapi::api::batch::v1::Job;
-use kopiur_api::{RepositoryReplication, validate};
+use kopiur_api::{RepositoryReplication, StorageOnlyConsumer, validate};
 use kube::runtime::controller::Action;
 use kube::{Api, ResourceExt};
 
@@ -161,7 +161,10 @@ async fn resolve_source(
 ) -> Result<ResolvedRepository> {
     let source_ref = &repl.spec.source_ref;
     let resolved = match io::ensure_consumer_tenancy(ctx, source_ref, namespace).await {
-        Ok(()) => io::resolve_repository_ref_cached(ctx, source_ref, namespace).await,
+        Ok(()) => {
+            let consumer = StorageOnlyConsumer::RepositoryReplicationSource;
+            io::resolve_storage_repository_cached(ctx, consumer, source_ref, namespace).await
+        }
         Err(e) => Err(e),
     };
     let err = match resolved {

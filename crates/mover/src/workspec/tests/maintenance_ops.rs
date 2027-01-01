@@ -18,7 +18,7 @@ fn maintenance_roundtrip_and_wire_shape() {
             hostname: "prod".into(),
             source_path: String::new(),
         },
-        repository: RepositoryConnect::S3 {
+        repository: DirectConnect::S3 {
             bucket: "b".into(),
             endpoint: Some("minio:9000".into()),
             prefix: None,
@@ -27,7 +27,8 @@ fn maintenance_roundtrip_and_wire_shape() {
             disable_tls_verification: false,
             ambient_credentials: false,
             ca_bundle_pem: None,
-        },
+        }
+        .into(),
         target_ref: TargetRef {
             kind: "Maintenance".into(),
             ..sample_target()

@@ -78,6 +78,11 @@ fn delete_gate() -> AdoptionRetentionGate<'static> {
     }
 }
 
+/// `id` as it adopts from direct storage.
+fn on_direct(id: &ResolvedIdentity) -> PolicyIdentity {
+    PolicyIdentity::new(&crate::test_fixtures::direct_repo().route().unwrap(), id).unwrap()
+}
+
 fn adopt_plan(
     policy_identity: &ResolvedIdentity,
     repo_cluster: Option<&str>,
@@ -88,7 +93,7 @@ fn adopt_plan(
 ) -> AdoptionPlan {
     plan_adoption(
         SnapshotAdoption::Adopt,
-        policy_identity,
+        &on_direct(policy_identity),
         repo_cluster,
         candidates,
         &AdoptionHistory {
@@ -102,6 +107,9 @@ fn adopt_plan(
 
 mod adopted_snapshot;
 mod candidates;
+mod golden_direct;
 mod identity_matching;
+mod recorded_names;
+mod repository_access;
 mod retention_gating;
 mod stream_identity;

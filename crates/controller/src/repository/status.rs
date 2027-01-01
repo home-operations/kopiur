@@ -194,8 +194,15 @@ pub(crate) async fn ensure_repo_maintenance<R: RepoObject>(
     api: &Api<R>,
     conditions: &[Condition],
 ) {
-    if !repo.any().mode().allows_writes() {
-        return;
+    let runner = io::MaintenanceRunner::of(repo.any());
+    match runner {
+        io::MaintenanceRunner::Operator | io::MaintenanceRunner::NotOperator => {
+            if !repo.any().mode().allows_writes() {
+                return;
+            }
+        }
+        // Says who runs it, whatever the mode.
+        io::MaintenanceRunner::Server => {}
     }
     let placement = repo.maintenance_placement(ctx);
     io::ensure_maintenance(
@@ -209,6 +216,7 @@ pub(crate) async fn ensure_repo_maintenance<R: RepoObject>(
         repo.referrer_ns(),
         placement.as_deref(),
         name,
+        runner,
         repo.spec_maintenance(),
         repo.any().identity_cluster(),
         conditions,

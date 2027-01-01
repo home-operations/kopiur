@@ -56,7 +56,7 @@ esac
         },
     }))
     .expect("verify work spec decodes");
-    let Err(failure) = run_quick_tier(&s.client(), &spec, &workspec::QuickVerify::default()).await
+    let Err(failure) = run_quick_tier(&s.session(), &spec, &workspec::QuickVerify::default()).await
     else {
         panic!("a failed listing must not pass the quick tier");
     };

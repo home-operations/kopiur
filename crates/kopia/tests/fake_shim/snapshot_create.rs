@@ -21,8 +21,8 @@ echo " Not saving snapshot because no files have been changed since previous sna
 exit 0
 "#,
     );
-    let client = s.client();
-    let outcome = client
+    let session = s.session();
+    let outcome = session
         .snapshot_create_outcome_with(
             "/data",
             &BTreeMap::new(),
@@ -46,8 +46,8 @@ echo "something entirely unexpected happened" 1>&2
 exit 0
 "#,
     );
-    let client = s.client();
-    let err = client
+    let session = s.session();
+    let err = session
         .snapshot_create_outcome_with(
             "/data",
             &BTreeMap::new(),
@@ -79,8 +79,8 @@ echo '{"id":"deadbeef","source":{"host":"h","userName":"u","path":"/data"},"desc
 exit 0
 "#,
     );
-    let client = s.client();
-    let outcome = client
+    let session = s.session();
+    let outcome = session
         .snapshot_create_outcome_with(
             "/data",
             &BTreeMap::new(),
@@ -106,8 +106,8 @@ echo '{"id":"deadbeef","source":{"host":"h","userName":"u","path":"/data"},"desc
 exit 0
 "#,
     );
-    let client = s.client();
-    let res = client
+    let session = s.session();
+    let res = session
         .snapshot_create("/data", &BTreeMap::new(), None)
         .await
         .expect("should parse success");
@@ -129,10 +129,10 @@ echo '{"id":"t1","source":{"host":"h","userName":"u","path":"/d"},"startTime":"2
 exit 0
 "#,
     );
-    let client = s.client();
+    let session = s.session();
     let mut tags = BTreeMap::new();
     tags.insert("app".to_string(), "db".to_string());
-    let res = client.snapshot_create("/d", &tags, None).await.unwrap();
+    let res = session.snapshot_create("/d", &tags, None).await.unwrap();
     assert_eq!(res.id, "t1");
 }
 
@@ -151,8 +151,8 @@ case "$*" in
 esac
 "#,
     );
-    let client = s.client();
-    let res = client
+    let session = s.session();
+    let res = session
         .snapshot_create("/d", &BTreeMap::new(), Some("u@h:/d"))
         .await
         .expect("override-source must be passed through");

@@ -255,11 +255,15 @@ pub(super) fn snapshot_replication_controller(
                 let srepl = srepl_store.clone();
                 let repos = repo_store.clone();
                 let crepos = crepo_ref_store.clone();
+                let operator_ns = ctx.operator_namespace.clone();
                 move |s: PartialObjectMeta<Secret>| {
                     let mut out = watch::secret_to_snapshot_replications(&srepl, &repos, &s);
                     if let Some(cr) = &crepos {
                         out.extend(watch::secret_to_snapshot_replications_via_cluster(
-                            &srepl, cr, &s,
+                            &srepl,
+                            cr,
+                            &s,
+                            operator_ns.as_deref(),
                         ));
                     }
                     out

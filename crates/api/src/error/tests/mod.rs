@@ -9,6 +9,7 @@ use super::*;
 
 mod field_and_repository;
 mod identity_and_expr;
+mod recorded_names;
 mod workload;
 
 /// `(former flat variant name, domain, value, pre-split Display)`.
@@ -32,6 +33,9 @@ fn domain(err: &ValidationError) -> &'static str {
         ValidationError::Snapshot(_) => "Snapshot",
         ValidationError::Restore(_) => "Restore",
         ValidationError::Seed(_) => "Seed",
+        // Newer than the flat enum, so the table has no rows for these.
+        ValidationError::Route(_) => "Route",
+        ValidationError::ServerAccess(_) => "ServerAccess",
     }
 }
 

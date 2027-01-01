@@ -50,15 +50,14 @@ pub struct RepositorySummary {
     ///
     /// The same text `kubectl kopiur status` prints in its `MODE` column and
     /// `/api/v1/status` ships in its report, so one API cannot mean two things
-    /// by `mode`. How clients *reach* the repository is [`Self::server_backed`].
+    /// by `mode`. How clients *reach* the repository is [`Self::access`].
     pub mode: String,
-    /// Whether a kopia repository server fronts this repository.
+    /// How kopiur reaches this repository.
     ///
-    /// `false` means every mover talks to the storage backend directly. Split
-    /// from [`Self::mode`] because access path and access rights are
-    /// independent: a read-only repository can be server-backed or direct, and
+    /// Split from [`Self::mode`] because access path and access rights are
+    /// independent: a read-only repository can be behind a server or direct, and
     /// a UI that conflated them could not say which.
-    pub server_backed: bool,
+    pub access: RepositoryAccessView,
     /// `spec.suspend`.
     pub suspended: bool,
     /// `status.stats.snapshotCount`.
@@ -73,7 +72,7 @@ pub struct RepositorySummary {
     /// RFC3339 timestamp of the last successful stats observation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_observed_at: Option<String>,
-    /// `status.server.endpoint`, when running in repository-server mode.
+    /// `status.server.endpoint`: the web UI kopiur hosts for this repository.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_endpoint: Option<String>,
     /// For `ClusterRepository`: which namespaces `spec.allowedNamespaces`
@@ -85,6 +84,33 @@ pub struct RepositorySummary {
     /// neither holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failing_since: Option<String>,
+}
+
+/// How kopiur reaches a repository. One answer, because a repository behind
+/// somebody else's kopia server cannot host a web UI of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum RepositoryAccessView {
+    /// Every mover opens the storage itself.
+    Direct,
+    /// As [`Self::Direct`], and kopiur also runs kopia's web UI for it
+    /// (`spec.server`). Movers do not go through that UI.
+    HostsWebUi,
+    /// Every mover logs in to a kopia server that somebody else runs
+    /// (`spec.backend.kopiaServer`). Only the server opens the storage, so its
+    /// owner runs maintenance and kopiur cannot see the storage's size.
+    KopiaServer {
+        /// The server's address. Absent when the spec holds one kopia would not
+        /// accept, which is not repeated because it may hold a password.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+        /// The user movers log in as, as `username@hostname`. Absent when the spec
+        /// holds a name kopia would not accept. The password, and which Secret
+        /// holds it, are never sent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login: Option<String>,
+    },
 }
 
 /// Which namespaces a `ClusterRepository` admits, read from its spec.
@@ -129,7 +155,7 @@ pub struct RepositoryDetail {
     /// Health-probe results, when probing is enabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health: Option<HealthProbeView>,
-    /// Repository-server state, when running in server mode.
+    /// The web UI kopiur hosts for this repository, once it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<ServerView>,
     /// Seed/bootstrap state, when this repository was seeded from another.
@@ -213,7 +239,7 @@ pub struct HealthProbeView {
     pub consecutive_probe_failures: Option<i64>,
 }
 
-/// `Repository.status.server` — the kopia repository server, when enabled.
+/// `Repository.status.server` — the kopia web UI kopiur hosts, when enabled.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]

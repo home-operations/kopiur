@@ -63,7 +63,7 @@ pub(crate) use prune_guard::policy_cells_folded_through;
 use reconcile::reconcile_inner;
 
 pub use cascade::{PolicyCascadePlan, plan_policy_cascade};
-pub use identity::{config_identity, config_identity_for_path};
+pub use identity::{config_identity, config_identity_for_path, recorded_lookup_for_path};
 pub use readiness::repository_summary_string;
 pub use retention::{
     backups_to_delete, consecutive_failures, latest_successful_end_time,
@@ -104,6 +104,14 @@ pub async fn reconcile(config: Arc<SnapshotPolicy>, ctx: Arc<Context>) -> Result
         // Boxed: the pass's future is large, and moving it through the
         // wrapper by value would put a copy of it on the stack.
         Box::pin(reconcile_inner(&config, &ctx)),
+    )
+    .await;
+    // Resolving, adopting and verifying all need the repository's route.
+    let result = crate::io::surface_unreadable_repository(
+        &ctx.client,
+        config.as_ref(),
+        crate::io::HeldCondition::Ready,
+        result,
     )
     .await;
     ctx.metrics

@@ -7,6 +7,7 @@ use kube::Client;
 
 use kopiur_api::backend::{Backend, S3Backend};
 use kopiur_api::common::{Encryption, RepositoryKind, SecretKeyRef};
+use kopiur_api::repository::RepositoryRoute;
 
 use crate::browse::resolve::RepoHandle;
 
@@ -56,27 +57,30 @@ pub(crate) fn s3_repo_handle(
     ns: Option<&str>,
     secret_ns: Option<&str>,
 ) -> RepoHandle {
+    let backend = Backend::S3(S3Backend {
+        bucket: "b".into(),
+        prefix: None,
+        endpoint: None,
+        region: None,
+        auth: None,
+        tls: None,
+    });
+    let encryption = Encryption {
+        password_secret_ref: SecretKeyRef {
+            name: "creds".into(),
+            key: Some("KOPIA_PASSWORD".into()),
+            namespace: secret_ns.map(str::to_string),
+        },
+    };
     RepoHandle {
         kind,
         name: name.into(),
         uid: "u1".into(),
         namespace: ns.map(str::to_string),
         execution: kopiur_api::ExecutionMode::InNamespace,
-        backend: Backend::S3(S3Backend {
-            bucket: "b".into(),
-            prefix: None,
-            endpoint: None,
-            region: None,
-            auth: None,
-            tls: None,
-        }),
-        encryption: Encryption {
-            password_secret_ref: SecretKeyRef {
-                name: "creds".into(),
-                key: Some("KOPIA_PASSWORD".into()),
-                namespace: secret_ns.map(str::to_string),
-            },
-        },
+        route: RepositoryRoute::resolve(backend.split(), Some(&encryption)).expect("direct"),
+        backend,
+        mode: Default::default(),
         mover_defaults: None,
     }
 }

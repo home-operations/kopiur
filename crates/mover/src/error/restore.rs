@@ -20,6 +20,20 @@ pub enum RestoreError {
         identity: String,
     },
 
+    /// [`Self::RestoreNoSnapshot`] through a kopia server, which leaves out of a listing
+    /// what the login may not see. Begins the same, because the controller recognizes the
+    /// outcome by that.
+    #[error(
+        "no snapshot matched the restore source ({identity}) within the wait window. There may \
+         be none, or the kopia server hides it from this login. Fix: create the snapshot, widen \
+         source.asOf/offset, or on the server allow this login to read the snapshots of this \
+         identity. onMissingSnapshot: Continue would leave the target empty in both cases"
+    )]
+    RestoreNoVisibleSnapshot {
+        /// The kopia identity the listing keyed on (`user@host:path`).
+        identity: String,
+    },
+
     /// A partial restore (#689) selected path(s) that do not exist in the
     /// snapshot. Raised by the pre-restore probe, so NOTHING was written to the
     /// target. Terminal: the same snapshot will never grow the path.

@@ -226,6 +226,7 @@ fn credential_problems_are_findings_on_the_repositories_that_need_the_secret() {
         name: format!("pw-{i:02}"),
         probe,
         evidence: ConnectEvidence::None,
+        fix: CREATE_SECRET_FIX,
     };
     let mut rows: Vec<CredentialRow> = (0..12).map(|i| row(i, SecretProbe::Missing)).collect();
     rows.push(row(12, SecretProbe::Unreadable("500 InternalError".into())));

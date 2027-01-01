@@ -170,8 +170,9 @@ pub(super) fn cluster_repository_controller(
                 referent_meta::<Secret>(Api::all(client.clone()), cfg, &ctx.metrics),
                 {
                     let store = crepo_store.clone();
+                    let operator_ns = ctx.operator_namespace.clone();
                     move |s: PartialObjectMeta<Secret>| {
-                        watch::secret_to_cluster_repositories(&store, &s)
+                        watch::secret_to_cluster_repositories(&store, &s, operator_ns.as_deref())
                     }
                 },
             )

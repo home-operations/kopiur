@@ -24,7 +24,7 @@ const nas: RepositorySummary = {
   health: "healthy",
   backend: "S3",
   mode: "ReadWrite",
-  serverBacked: false,
+  access: "direct",
   suspended: false,
   snapshotCount: 412,
   totalSizeBytes: 987654321,

@@ -85,7 +85,7 @@ fn any_repository_spec_accessors_match_both_kinds() {
     let (repo, cluster) = both();
     for r in [AnyRepository::from(&repo), AnyRepository::from(&cluster)] {
         assert_eq!(r.spec_backend().kind_str(), "S3");
-        assert_eq!(r.encryption().password_secret_ref.name, "pw");
+        assert_eq!(r.encryption().unwrap().password_secret_ref.name, "pw");
         assert_eq!(r.mode(), RepositoryMode::ReadOnly);
         assert!(r.suspend());
         assert_eq!(r.identity_cluster(), Some("east"));

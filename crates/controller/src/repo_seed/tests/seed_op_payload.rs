@@ -3,13 +3,13 @@ use super::*;
 fn resolved_source(backend: Backend, namespace: Option<&str>) -> ResolvedRepository {
     ResolvedRepository {
         backend,
-        encryption: Encryption {
+        encryption: Some(Encryption {
             password_secret_ref: kopiur_api::common::SecretKeyRef {
                 name: "src-pw".into(),
                 namespace: namespace.map(str::to_string),
                 key: None,
             },
-        },
+        }),
         kind: match namespace {
             Some(_) => kopiur_api::common::RepositoryKind::Repository,
             None => kopiur_api::common::RepositoryKind::ClusterRepository,
@@ -35,6 +35,7 @@ fn resolved_source(backend: Backend, namespace: Option<&str>) -> ResolvedReposit
         catalog: None,
         ca_bundle_pem: Some("SOURCE-CA".into()),
         unique_id: None,
+        refused: None,
     }
 }
 
@@ -47,7 +48,9 @@ fn seed_op_for_covers_both_source_shapes_and_carries_one_source_rendering() {
         "from": { "backend": { "s3": { "bucket": "offsite" } } },
         "sync": { "parallel": 8 },
     }));
-    let op = seed_op_for(&blob, Some("SEED-CA".into()), None, false).expect("blob op");
+    let op = seed_op_for(&blob, Some("SEED-CA".into()), None, false)
+        .unwrap()
+        .expect("blob op");
     assert_eq!(op.mode(), SeedModeSpec::Blob);
     assert_eq!(op.source_description, "S3");
     assert_eq!(op.sync.and_then(|s| s.parallel), Some(8));
@@ -55,7 +58,7 @@ fn seed_op_for_covers_both_source_shapes_and_carries_one_source_rendering() {
     assert!(!op.resume);
     match op.from {
         SeedConnectSource::Backend(b) => match *b {
-            RepositoryConnect::S3 {
+            DirectConnect::S3 {
                 bucket,
                 ca_bundle_pem,
                 ..
@@ -80,7 +83,9 @@ fn seed_op_for_covers_both_source_shapes_and_carries_one_source_rendering() {
         name: "offsite",
         repo: &src,
     };
-    let op = seed_op_for(&migrate, None, Some(&source), true).expect("migrate op");
+    let op = seed_op_for(&migrate, None, Some(&source), true)
+        .unwrap()
+        .expect("migrate op");
     assert_eq!(op.mode(), SeedModeSpec::Migrate);
     assert!(op.resume, "resume must ride the op verbatim");
     // The ONE rendering: `describe()` on the CR's own spec, NOT the
@@ -101,7 +106,7 @@ fn seed_op_for_covers_both_source_shapes_and_carries_one_source_rendering() {
             // The RESOLVED namespace, so logs/messages name the real object.
             assert_eq!(r.namespace.as_deref(), Some("backups"));
             match r.connect {
-                RepositoryConnect::S3 { ca_bundle_pem, .. } => {
+                DirectConnect::S3 { ca_bundle_pem, .. } => {
                     assert_eq!(ca_bundle_pem.as_deref(), Some("SOURCE-CA"));
                 }
                 other => panic!("expected an S3 connect, got {other:?}"),
@@ -148,7 +153,9 @@ fn seed_throttles_resolve_per_side_from_each_repositorys_own_defaults() {
         name: "offsite",
         repo: &src,
     };
-    let op = seed_op_for(&seed, None, Some(&source), false).expect("migrate op");
+    let op = seed_op_for(&seed, None, Some(&source), false)
+        .unwrap()
+        .expect("migrate op");
     // REPLICA side: the CR's download override wins, the replica repo's
     // readOps default survives, and NOTHING from the local repository's
     // defaults leaks in.
@@ -188,7 +195,9 @@ fn seed_throttles_resolve_per_side_from_each_repositorys_own_defaults() {
     let plain = seed_spec(serde_json::json!({
         "from": { "repository": { "name": "offsite" } },
     }));
-    let op = seed_op_for(&plain, None, Some(&source), false).expect("migrate op");
+    let op = seed_op_for(&plain, None, Some(&source), false)
+        .unwrap()
+        .expect("migrate op");
     assert_eq!(op.replica_throttle.download_bytes_per_second, Some(1));
     assert!(seed_bootstrap_throttle(true, Some(&plain), None).is_empty());
 
@@ -199,7 +208,9 @@ fn seed_throttles_resolve_per_side_from_each_repositorys_own_defaults() {
         "from": { "backend": { "s3": { "bucket": "offsite" } } },
         "sync": { "maxDownloadSpeedBytesPerSecond": 20000000 },
     }));
-    let op = seed_op_for(&blob, None, None, false).expect("blob op");
+    let op = seed_op_for(&blob, None, None, false)
+        .unwrap()
+        .expect("blob op");
     assert!(op.replica_throttle.is_empty());
     // …and admission refuses `migrate` beside `from.backend`, so a blob seed
     // can never carry a destination override either.
@@ -212,7 +223,7 @@ fn a_migrate_seed_without_a_resolved_source_yields_no_payload() {
     // deliberately NOT a silent fallback: launching a seed against a
     // half-resolved source is the one mistake this feature exists to avoid.
     let migrate = seed_spec(serde_json::json!({ "from": { "repository": { "name": "offsite" } } }));
-    assert!(seed_op_for(&migrate, None, None, false).is_none());
+    assert!(seed_op_for(&migrate, None, None, false).unwrap().is_none());
 }
 
 #[test]

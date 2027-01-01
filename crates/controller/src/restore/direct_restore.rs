@@ -14,8 +14,9 @@ use super::*;
 pub(super) fn restore_success_status(
     restore: &Restore,
     resolved: Option<&kopiur_api::restore::ResolvedRestore>,
+    derived_path: Option<&str>,
 ) -> serde_json::Value {
-    let mut status = restore_success_status_inner(restore, resolved);
+    let mut status = restore_success_status_inner(restore, resolved, derived_path);
     // A restore that made it has no retry left to track (#813). A null on an
     // absent key is a no-op, so this costs nothing for a first-try success.
     status["retry"] = serde_json::Value::Null;
@@ -25,6 +26,7 @@ pub(super) fn restore_success_status(
 fn restore_success_status_inner(
     restore: &Restore,
     resolved: Option<&kopiur_api::restore::ResolvedRestore>,
+    derived_path: Option<&str>,
 ) -> serde_json::Value {
     match resolved.and_then(|r| r.resolution) {
         Some(kopiur_api::ResolutionOutcome::NoSnapshot) => {
@@ -34,9 +36,7 @@ fn restore_success_status_inner(
                  (deploy-or-restore)"
                     .to_string(),
                 &restore.spec.source,
-                resolved
-                    .and_then(|r| r.identity.as_ref())
-                    .and_then(|i| i.source_path.as_deref()),
+                derived_path,
             );
             let conditions = io::upsert_condition(
                 &existing_conditions(restore),
@@ -243,8 +243,10 @@ pub(super) async fn drive_direct_restore(
                     return Ok(Action::requeue(std::time::Duration::from_secs(600)));
                 };
                 let resolved = live.status.as_ref().and_then(|s| s.resolved.clone());
-                io::patch_status(api, name, restore_success_status(&live, resolved.as_ref()))
-                    .await?;
+                let path =
+                    derived_path_for_hint(ctx, &live, unmatched_path(resolved.as_ref())).await;
+                let status = restore_success_status(&live, resolved.as_ref(), path.as_deref());
+                io::patch_status(api, name, status).await?;
             }
             Ok(Action::requeue(std::time::Duration::from_secs(600)))
         }
@@ -365,6 +367,7 @@ pub(super) async fn drive_direct_restore(
 /// mover-written logTail/failure/progress and the pinned resolution).
 /// Self-gated by `kstatus_settled_for`, so a healed Restore never re-patches.
 pub(super) async fn steady_terminal_restore(
+    ctx: &Context,
     restore: &Restore,
     api: &Api<Restore>,
     name: &str,
@@ -387,7 +390,8 @@ pub(super) async fn steady_terminal_restore(
             // PATCH, so `resolved` is observed here — distinguish a real
             // restore from a deploy-or-restore that came up empty.
             let resolved = live.status.as_ref().and_then(|s| s.resolved.clone());
-            restore_success_status(&live, resolved.as_ref())
+            let path = derived_path_for_hint(ctx, &live, unmatched_path(resolved.as_ref())).await;
+            restore_success_status(&live, resolved.as_ref(), path.as_deref())
         } else {
             restore_ready_status(
                 &live,

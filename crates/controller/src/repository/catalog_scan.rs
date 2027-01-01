@@ -105,6 +105,7 @@ pub(crate) async fn run_catalog_scan<R: RepoObject>(
         owner_ref,
         &repo_uid,
         repo.placement(),
+        &repo.any().route()?,
         repo.any().identity_cluster(),
         repo.spec_catalog(),
         listing,

@@ -75,7 +75,7 @@ A `SnapshotPolicy` runs nothing on its own. A `SnapshotSchedule` on a cron, or a
 
 :::tip[Looking for a specific storage backend?]
 
-Each backend, so S3, Azure, GCS, B2, filesystem, SFTP, WebDAV and rclone, has its own page with provider prerequisites, the exact Secret shape, a field-by-field reference, and a complete apply-ready manifest. Start from the [Backend configuration](/backends/) index.
+Each backend, so S3, Azure, GCS, B2, filesystem, SFTP, WebDAV, rclone and an existing kopia server, has its own page with provider prerequisites, the exact Secret shape, a field-by-field reference, and a complete apply-ready manifest. Start from the [Backend configuration](/backends/) index.
 
 The apply-ready manifests themselves live under [`deploy/examples/backends/`](https://github.com/home-operations/kopiur/tree/main/deploy/examples/backends). The numbered ladder below is the task and workflow tutorial.
 
@@ -107,7 +107,7 @@ A platform team owns a cluster-scoped `ClusterRepository`, and tenant namespaces
 
 :::note
 
-This requires the operator installed with `installScope=cluster`. Because `ClusterRepository` is cluster-scoped, its Secret references **must** carry an explicit `namespace`, which the webhook enforces.
+This requires the operator installed with `installScope=cluster`. Because `ClusterRepository` is cluster-scoped, a Secret reference in it without `namespace` means the operator's namespace. Name one anyway, because credential projection needs it.
 
 :::
 

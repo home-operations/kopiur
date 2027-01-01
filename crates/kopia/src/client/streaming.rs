@@ -5,10 +5,12 @@
 use std::process::Stdio;
 use std::time::Duration;
 
-use super::KopiaClient;
-use super::output::{drain_stderr_logged, non_zero_exit};
-use super::process::kill_and_reap;
+use super::arg::{Arg, Redactor, display_args, plain};
+use super::connected::{ReadSession, Route};
+use super::output::drain_stderr_logged;
+use super::process::{Runner, kill_and_reap};
 use crate::error::KopiaError;
+use crate::session::SessionCmd;
 
 /// Which half of the streaming copy failed, so the error can name the right thing.
 ///
@@ -45,7 +47,7 @@ impl StreamHalves {
     }
 }
 
-impl KopiaClient {
+impl<R: Route> ReadSession<R> {
     /// Stream one object's bytes out of the repository (`kopia show <object-id>`),
     /// writing them into `sink`.
     ///
@@ -65,7 +67,7 @@ impl KopiaClient {
     where
         W: tokio::io::AsyncWrite + Unpin + Send,
     {
-        // A thin wrapper over [`Self::run_raw_streaming`], which already does
+        // A thin wrapper over [`Runner::run_raw_streaming`], which already does
         // exactly this for the browse data plane — byte-for-byte copy, bounded
         // stderr, the shared spawn retry. It previously had a near-duplicate of its
         // own (`run_streaming_stdout`) that skipped both the retry and any timeout,
@@ -80,11 +82,29 @@ impl KopiaClient {
         // `workloadExec.timeout` instead, and translates the expiry into a message
         // naming that field. `None` falls back to `default_timeout`.
         let args: Vec<String> = vec!["show".into(), object_id.to_string()];
-        self.run_raw_streaming_within(&args, budget, &mut sink)
+        self.runner()
+            .run_raw_streaming(&plain(&args), budget, &mut sink)
             .await
             .map(|_| ())
     }
 
+    /// Run one browse command and stream its stdout **byte-for-byte** into `sink`,
+    /// returning the byte count. Bounded by the client's `default_timeout`.
+    ///
+    /// [`SessionCmd`] is closed and every variant only reads, which is what keeps
+    /// arbitrary argv away from a session.
+    pub async fn stream_session_cmd(
+        &self,
+        cmd: &SessionCmd,
+        sink: &mut (dyn tokio::io::AsyncWrite + Unpin + Send),
+    ) -> Result<u64, KopiaError> {
+        // argv[0] is the binary, which the runner already holds.
+        let args = plain(&cmd.argv("kopia")[1..]);
+        self.runner().run_raw_streaming(&args, None, sink).await
+    }
+}
+
+impl Runner {
     /// Run kopia with `args` and stream stdout **byte-for-byte** into `sink`
     /// (no line splitting, no UTF-8 assumption), returning the byte count on a
     /// zero exit. This is the file-content path for `kopia show <file-oid>`
@@ -97,30 +117,21 @@ impl KopiaClient {
     /// already streamed before a late failure have reached the sink — callers
     /// writing to a file should verify the count and discard partial output on
     /// error (kopia's `show` either streams the object or fails up front, so in
-    /// practice a failure produces no payload). Honors `default_timeout`.
-    pub async fn run_raw_streaming(
-        &self,
-        args: &[String],
-        sink: &mut (dyn tokio::io::AsyncWrite + Unpin + Send),
-    ) -> Result<u64, KopiaError> {
-        self.run_raw_streaming_within(args, None, sink).await
-    }
-
-    /// [`Self::run_raw_streaming`] with an EXPLICIT budget that overrides this
-    /// client's `default_timeout`.
+    /// practice a failure produces no payload).
     ///
-    /// Exists because two callers want different bounds over the same mechanics:
+    /// `budget` is an EXPLICIT bound that overrides this client's `default_timeout`.
+    /// It exists because two callers want different bounds over the same mechanics:
     /// the browse data plane is happy with the client-wide
     /// `spec.options.operationTimeout`, while a `streamExec` restore must be
     /// bounded by the consumer command's own `workloadExec.timeout` so an expiry
     /// names the field the user actually set. `None` keeps `default_timeout`.
-    pub async fn run_raw_streaming_within(
+    async fn run_raw_streaming(
         &self,
-        args: &[String],
+        args: &[Arg],
         budget: Option<Duration>,
         sink: &mut (dyn tokio::io::AsyncWrite + Unpin + Send),
     ) -> Result<u64, KopiaError> {
-        let display_args = args.join(" ");
+        let shown_args = display_args(args);
         let mut cmd = self.base_command(args);
         cmd.stdin(Stdio::null());
         cmd.stdout(Stdio::piped());
@@ -131,7 +142,7 @@ impl KopiaClient {
         let stderr_pipe = child.stderr.take().expect("stderr piped");
 
         let copy_out = tokio::io::copy(&mut stdout_pipe, sink);
-        let read_err = drain_stderr_logged(stderr_pipe);
+        let read_err = drain_stderr_logged(stderr_pipe, Redactor::for_args(args));
         // The three halves are NOT interchangeable, so they do not share one error.
         // `copied` is a write to the CONSUMER's sink; `err`/`status` are kopia's own
         // stderr and exit. Collapsing them into one `io::Error` is what made a
@@ -146,14 +157,14 @@ impl KopiaClient {
             }
         };
 
-        let attribute = |h: StreamHalves| h.into_kopia_error(&self.binary, &display_args);
+        let attribute = |h: StreamHalves| h.into_kopia_error(&self.binary, &shown_args);
         let (bytes, stderr, status) = match budget.or(self.default_timeout) {
             Some(t) => match tokio::time::timeout(t, wait_with_io).await {
                 Ok(res) => res.map_err(attribute)?,
                 Err(_) => {
                     kill_and_reap(&mut child).await;
                     return Err(KopiaError::Timeout {
-                        args: display_args,
+                        args: shown_args,
                         seconds: t.as_secs(),
                     });
                 }
@@ -164,7 +175,7 @@ impl KopiaClient {
         if status.code() == Some(0) {
             Ok(bytes)
         } else {
-            Err(non_zero_exit(display_args, status.code(), &stderr))
+            Err(self.non_zero_exit(args, status.code(), &stderr))
         }
     }
 }

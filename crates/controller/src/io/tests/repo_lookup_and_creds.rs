@@ -127,6 +127,10 @@ fn mover_creds_dedupe_when_password_and_backend_share_a_secret() {
             key: None,
         },
     };
+    let names = |backend: &Backend| -> Vec<String> {
+        let refs = mover_creds_secret_refs(backend, &enc, None);
+        refs.into_iter().map(|r| r.name).collect()
+    };
     // Same secret holds password + AWS keys (the homelab layout) -> one entry.
     let same = Backend::S3(S3Backend {
         bucket: "b".into(),
@@ -142,7 +146,7 @@ fn mover_creds_dedupe_when_password_and_backend_share_a_secret() {
         }),
         tls: None,
     });
-    assert_eq!(mover_creds_secrets(&same, &enc), vec!["kopia-rustfs-creds"]);
+    assert_eq!(names(&same), vec!["kopia-rustfs-creds"]);
 
     // Separate secrets -> both, password first.
     let split = Backend::S3(S3Backend {
@@ -159,8 +163,5 @@ fn mover_creds_dedupe_when_password_and_backend_share_a_secret() {
         }),
         tls: None,
     });
-    assert_eq!(
-        mover_creds_secrets(&split, &enc),
-        vec!["kopia-rustfs-creds", "s3-creds"]
-    );
+    assert_eq!(names(&split), vec!["kopia-rustfs-creds", "s3-creds"]);
 }

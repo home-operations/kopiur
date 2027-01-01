@@ -26,6 +26,7 @@ const _: () =
 /// The serialized size of one member as a work-spec item, plus its separator.
 pub fn delete_item_bytes(m: &PendingMember) -> usize {
     let item = kopiur_mover::workspec::SnapshotDeleteItem {
+        uid: Some(m.uid.clone()),
         snapshot_id: m.snapshot_id.clone(),
         anchor: m.anchor.clone(),
         owned_elsewhere: m.owned_elsewhere.clone(),

@@ -119,17 +119,33 @@ pub fn validate_backend_tls(tls: &crate::common::TlsConfig, context: &str) -> Va
 /// Validate backend *content* the structural schema can't express: the
 /// inline-NFS volume on a `Filesystem` backend, the `secretRef` XOR
 /// `workloadIdentity` rule on the cloud-IAM backends, Azure's
-/// workload-identity prerequisites, and the S3 `tls` block's consistency.
-/// Exhaustive `match` so a new `Backend` variant must be considered here
-/// before it compiles.
+/// workload-identity prerequisites, the S3 `tls` block's consistency, and every
+/// value of a `kopiaServer` block.
 pub fn validate_backend(backend: &crate::backend::Backend) -> ValidationResult {
-    use crate::backend::{Backend, RepoVolume};
+    use crate::backend::BackendParts;
+    match backend.parts() {
+        BackendParts::Direct(direct) => validate_direct_parts(direct),
+        BackendParts::Server(server) => crate::repository::ServerAccess::parse(server)
+            .map(|_| ())
+            .map_err(|e| crate::error::RouteError::from(e).into()),
+    }
+}
+
+/// [`validate_backend`] for a field that only accepts storage kopia opens itself.
+pub fn validate_direct_backend(backend: &crate::backend::DirectBackend) -> ValidationResult {
+    validate_direct_parts(backend.parts())
+}
+
+/// The rules both share. Exhaustive `match`, so a new backend must be considered
+/// here before it compiles.
+fn validate_direct_parts(backend: crate::backend::DirectParts<'_>) -> ValidationResult {
+    use crate::backend::{DirectParts, RepoVolume};
     match backend {
-        Backend::Filesystem(fs) => match &fs.volume {
+        DirectParts::Filesystem(fs) => match &fs.volume {
             Some(RepoVolume::Nfs(nfs)) => validate_nfs_volume(nfs, "filesystem repo"),
             Some(RepoVolume::Pvc(_)) | None => Ok(()),
         },
-        Backend::S3(s) => {
+        DirectParts::S3(s) => {
             if let Some(auth) = &s.auth {
                 validate_backend_auth(auth, "s3 backend")?;
             }
@@ -138,7 +154,7 @@ pub fn validate_backend(backend: &crate::backend::Backend) -> ValidationResult {
             }
             Ok(())
         }
-        Backend::Azure(a) => match &a.auth {
+        DirectParts::Azure(a) => match &a.auth {
             Some(auth) => {
                 validate_backend_auth(auth, "azure backend")?;
                 // kopia's `--storage-account` is a required flag, and with
@@ -158,11 +174,11 @@ pub fn validate_backend(backend: &crate::backend::Backend) -> ValidationResult {
             }
             None => Ok(()),
         },
-        Backend::Gcs(g) => match &g.auth {
+        DirectParts::Gcs(g) => match &g.auth {
             Some(auth) => validate_backend_auth(auth, "gcs backend"),
             None => Ok(()),
         },
-        Backend::Rclone(r) => {
+        DirectParts::Rclone(r) => {
             // kopia's `--rclone-startup-timeout` takes a Go duration; reject a
             // malformed value at admission instead of failing every connect.
             if let Some(t) = &r.startup_timeout
@@ -175,7 +191,7 @@ pub fn validate_backend(backend: &crate::backend::Backend) -> ValidationResult {
             }
             Ok(())
         }
-        Backend::Gdrive(g) => {
+        DirectParts::Gdrive(g) => {
             if g.folder_id.trim().is_empty() {
                 return Err(ValidationError::MissingRequiredField {
                     field: "gdrive backend folderId".to_string(),
@@ -183,7 +199,7 @@ pub fn validate_backend(backend: &crate::backend::Backend) -> ValidationResult {
             }
             Ok(())
         }
-        Backend::B2(_) | Backend::Sftp(_) | Backend::WebDav(_) => Ok(()),
+        DirectParts::B2(_) | DirectParts::Sftp(_) | DirectParts::WebDav(_) => Ok(()),
     }
 }
 
@@ -359,9 +375,9 @@ pub fn validate_replication_auth(
     destination: &crate::backend::Backend,
     kind: AuthPairKind,
 ) -> ValidationResult {
-    use crate::creds::{WorkloadIdentityCloud, backend_workload_identity};
-    let src_wi = backend_workload_identity(source);
-    let dst_wi = backend_workload_identity(destination);
+    use crate::backend::BackendParts;
+    let src_wi = source.workload_identity();
+    let dst_wi = destination.workload_identity();
     match (src_wi, dst_wi) {
         (None, None) => Ok(()),
         (Some((a, _)), Some((b, _))) => {
@@ -389,16 +405,12 @@ pub fn validate_replication_auth(
             } else {
                 source
             };
-            let conflicts = match wi_cloud {
-                WorkloadIdentityCloud::S3 => {
-                    matches!(static_side, crate::backend::Backend::S3(_))
-                }
-                WorkloadIdentityCloud::Azure => {
-                    matches!(static_side, crate::backend::Backend::Azure(_))
-                }
-                // GCS static keys travel as a --credentials-file path, never
-                // ambient env, so they cannot leak into the ADC chain.
-                WorkloadIdentityCloud::Gcs => false,
+            // The static side's keys sit in the one pod's environment, where the
+            // same cloud's ambient credential chain would find them first.
+            let conflicts = match static_side.parts() {
+                BackendParts::Direct(direct) => direct.ambient_key_cloud() == Some(wi_cloud),
+                // A server login is one password, which no cloud credential chain reads.
+                BackendParts::Server(_) => false,
             };
             if conflicts {
                 Err(ValidationError::InvalidFieldValue {
@@ -430,10 +442,10 @@ pub fn validate_replication_auth(
 /// identity or filesystem destination carries no auth Secret and is unaffected.
 /// `cr_namespace` is the replication CR's own namespace.
 pub fn validate_replication_destination_secret_namespace(
-    destination: &crate::backend::Backend,
+    destination: &crate::backend::DirectBackend,
     cr_namespace: &str,
 ) -> ValidationResult {
-    let Some(secret_ref) = crate::creds::backend_auth_secret_ref(destination) else {
+    let Some(secret_ref) = destination.auth_secret_ref() else {
         return Ok(());
     };
     match secret_ref.namespace.as_deref() {

@@ -58,11 +58,40 @@ pub enum KopiaErrorClass {
     Locked,
     /// Source filesystem error during upload (I/O, prepare failure).
     SourceError,
+    /// A kopia **repository server** refused the login or the operation: a wrong
+    /// password, an unknown user, or a missing access rule. Only on server connections;
+    /// see [`ServerDenial`](super::ServerDenial) for telling them apart. Not retryable
+    /// without a change to the login or to the server's access rules.
+    ServerAccessDenied,
+    /// The certificate a kopia **repository server** presents is not the one this
+    /// connection trusts. Only on server connections: against a storage backend the same
+    /// TLS texts stay [`Self::RepositoryUnavailable`]. Not retryable, because either the
+    /// trust settings are wrong or something else is answering.
+    ServerCertificateUntrusted,
+    /// The operation needs the repository's storage, which a kopia **repository
+    /// server** does not hand out (maintenance, throttling, `sync-to`, …). Not
+    /// retryable: it never works on this connection.
+    UnsupportedOnServer,
     /// Anything we could not classify.
     Unknown,
 }
 
 impl KopiaErrorClass {
+    /// Every class, so a table that must cover all of them cannot miss a new one.
+    pub const ALL: [KopiaErrorClass; 11] = [
+        KopiaErrorClass::RepositoryUnavailable,
+        KopiaErrorClass::AuthFailure,
+        KopiaErrorClass::AccessDenied,
+        KopiaErrorClass::PermissionDenied,
+        KopiaErrorClass::NotFound,
+        KopiaErrorClass::Locked,
+        KopiaErrorClass::SourceError,
+        KopiaErrorClass::ServerAccessDenied,
+        KopiaErrorClass::ServerCertificateUntrusted,
+        KopiaErrorClass::UnsupportedOnServer,
+        KopiaErrorClass::Unknown,
+    ];
+
     /// Stable string form for status fields / metrics labels.
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -73,6 +102,9 @@ impl KopiaErrorClass {
             KopiaErrorClass::NotFound => "NotFound",
             KopiaErrorClass::Locked => "Locked",
             KopiaErrorClass::SourceError => "SourceError",
+            KopiaErrorClass::ServerAccessDenied => "ServerAccessDenied",
+            KopiaErrorClass::ServerCertificateUntrusted => "ServerCertificateUntrusted",
+            KopiaErrorClass::UnsupportedOnServer => "UnsupportedOnServer",
             KopiaErrorClass::Unknown => "Unknown",
         }
     }
@@ -90,6 +122,9 @@ impl KopiaErrorClass {
             "NotFound" => KopiaErrorClass::NotFound,
             "Locked" => KopiaErrorClass::Locked,
             "SourceError" => KopiaErrorClass::SourceError,
+            "ServerAccessDenied" => KopiaErrorClass::ServerAccessDenied,
+            "ServerCertificateUntrusted" => KopiaErrorClass::ServerCertificateUntrusted,
+            "UnsupportedOnServer" => KopiaErrorClass::UnsupportedOnServer,
             _ => KopiaErrorClass::Unknown,
         }
     }
@@ -131,6 +166,19 @@ impl KopiaErrorClass {
                 "could not read the source volume during upload; check the volume and the mover \
                  Job logs"
             }
+            KopiaErrorClass::ServerAccessDenied => {
+                "the kopia server denied access; check the login's username, hostname and \
+                 password Secret, and that the server's access rules allow both snapshots \
+                 and policies for this identity"
+            }
+            KopiaErrorClass::ServerCertificateUntrusted => {
+                "the kopia server's certificate is not trusted; pin the fingerprint of the \
+                 certificate it serves now, or trust the CA that signed it for this host name"
+            }
+            KopiaErrorClass::UnsupportedOnServer => {
+                "a kopia server does not offer this operation; run it where the repository's \
+                 storage is connected directly"
+            }
             KopiaErrorClass::Unknown => {
                 "unknown repository error; see the mover Job logs and status.failure"
             }
@@ -141,12 +189,19 @@ impl KopiaErrorClass {
     /// configuration change. This is the operator's default retry hint; the
     /// caller may override it with policy.
     pub fn is_retryable(&self) -> bool {
-        matches!(
-            self,
+        match self {
             KopiaErrorClass::RepositoryUnavailable
-                | KopiaErrorClass::Locked
-                | KopiaErrorClass::SourceError
-        )
+            | KopiaErrorClass::Locked
+            | KopiaErrorClass::SourceError => true,
+            KopiaErrorClass::AuthFailure
+            | KopiaErrorClass::AccessDenied
+            | KopiaErrorClass::PermissionDenied
+            | KopiaErrorClass::NotFound
+            | KopiaErrorClass::ServerAccessDenied
+            | KopiaErrorClass::ServerCertificateUntrusted
+            | KopiaErrorClass::UnsupportedOnServer
+            | KopiaErrorClass::Unknown => false,
+        }
     }
 
     /// Best-effort classification from captured stderr text. Matches against

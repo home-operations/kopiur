@@ -27,21 +27,24 @@ use kube::Api;
 use kube::runtime::reflector::ObjectRef;
 
 use kopiur_api::common::RepositoryRef;
+use kopiur_api::repository::AnyRepository;
 use kopiur_api::{ClusterRepository, Repository, SnapshotPolicy};
 
 use crate::context::Context;
 use crate::error::{Error, Result};
 
 use super::repo::{
-    RepoLookup, ResolvedRepository, repo_lookup, resolve_backend_ca, resolved_from_cluster,
-    resolved_from_namespaced,
+    RepoLookup, ResolvedRepository, check_access, repo_lookup, resolve_backend_ca,
+    resolved_from_cluster, resolved_from_namespaced,
 };
 
 mod kernel;
+mod server_access;
 mod snapshots;
 mod tenancy;
 pub(crate) use kernel::fetch_cached;
 pub use kernel::read_from_store;
+pub use server_access::{ensure_policy_fits_repository, resolve_storage_repository_cached};
 pub(crate) use snapshots::{ChildOwner, confirm_row_live, namespace_snapshots, snapshot_children};
 pub use snapshots::{live_row_actionable, snapshot_matches};
 pub use tenancy::{consumer_tenancy_refusal, ensure_consumer_tenancy};
@@ -116,6 +119,7 @@ pub async fn resolve_repository_ref_cached(
             // One clone per reconcile: the builder wants an owned object (it
             // moves spec fields into the resolved surface).
             let repo = (*repo).clone();
+            check_access(AnyRepository::from(&repo))?;
             let ca_bundle_pem = resolve_backend_ca(
                 &ctx.client,
                 &repo.spec.backend,
@@ -130,6 +134,7 @@ pub async fn resolve_repository_ref_cached(
                 .await?
                 .ok_or_else(|| Error::MissingDependency(format!("ClusterRepository {name}")))?;
             let repo = (*repo).clone();
+            check_access(AnyRepository::from(&repo))?;
             let ca_bundle_pem =
                 resolve_backend_ca(&ctx.client, &repo.spec.backend, None, operator_ns).await?;
             resolved_from_cluster(repo, ca_bundle_pem)
@@ -198,6 +203,14 @@ pub fn unresolved_repository_report(err: &Error, role: &str) -> Option<(&'static
             crate::consts::MISSING_CA_BUNDLE_REASON,
             format!("{role}: {why}"),
         )),
+        Error::ServerRepositoryRefused(e) => {
+            Some((crate::consts::KOPIA_SERVER_REFUSED_REASON, e.to_string()))
+        }
+        // Both describe the referenced repository and clear only with an edit of it.
+        Error::Route(_) | Error::RepositoryParked(_) => Some((
+            crate::consts::REPOSITORY_ACCESS_INVALID_REASON,
+            format!("{role}: {err}"),
+        )),
         Error::Kube(_)
         | Error::Kopia(_)
         | Error::Validation(_)
@@ -211,6 +224,7 @@ pub fn unresolved_repository_report(err: &Error, role: &str) -> Option<(&'static
         | Error::WebhookSetup(_)
         | Error::WebhookCert(_)
         | Error::CatalogExpiryIncomplete { .. }
+        | Error::SnapshotCleanupBlocked { .. }
         | Error::ChildRejected { .. } => None,
     }
 }
@@ -319,7 +333,7 @@ pub async fn repository_maintainable_cached(
                 repo.spec.suspend,
                 crate::health::maintenance_may_proceed(
                     status.and_then(|s| s.phase.as_ref()),
-                    status.and_then(|s| s.unique_id.as_deref()),
+                    AnyRepository::from(&*repo).bootstrapped(),
                     status.map(|s| s.conditions.as_slice()).unwrap_or(&[]),
                 ),
             ))
@@ -333,7 +347,7 @@ pub async fn repository_maintainable_cached(
                 repo.spec.suspend,
                 crate::health::maintenance_may_proceed(
                     status.and_then(|s| s.phase.as_ref()),
-                    status.and_then(|s| s.unique_id.as_deref()),
+                    AnyRepository::from(&*repo).bootstrapped(),
                     status.map(|s| s.conditions.as_slice()).unwrap_or(&[]),
                 ),
             ))

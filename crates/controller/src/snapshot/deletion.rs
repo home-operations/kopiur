@@ -15,21 +15,21 @@ use crate::metrics::SnapshotDeletionOutcome;
 
 use crate::consts::{
     ACKNOWLEDGE_MASS_DELETION_ACTION, DELETION_HELD_CONDITION, ENABLE_POLICY_CASCADE_ACTION,
-    ENABLE_SCHEDULE_CASCADE_ACTION, MASS_DELETION_ACKNOWLEDGED_REASON,
-    SKIP_SNAPSHOT_CLEANUP_ANNOTATION, SNAPSHOT_CLEANUP_FINALIZER, SNAPSHOT_DELETION_HELD_REASON,
-    SNAPSHOT_RETAINED_ON_POLICY_DELETE_REASON, SNAPSHOT_RETAINED_ON_SCHEDULE_DELETE_REASON,
+    ENABLE_SCHEDULE_CASCADE_ACTION, MASS_DELETION_ACKNOWLEDGED_REASON, SNAPSHOT_CLEANUP_FINALIZER,
+    SNAPSHOT_DELETION_HELD_REASON, SNAPSHOT_RETAINED_ON_POLICY_DELETE_REASON,
+    SNAPSHOT_RETAINED_ON_SCHEDULE_DELETE_REASON,
 };
 use crate::context::Context;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::io::{self, ResolvedRepository};
 
 use super::{
     DeletionDecision, DeletionOutcome, DeletionPlan, DeletionRequeue, HoldContext,
     STAGE_CLEANUP_RETRY, StageScope, cleanup_stage, delete_central_jobs, deletion_requeue,
     drive_batch_deletion, existing_conditions, gather_deletion_facts, has_stage,
-    mass_deletion_hold_message, pin_may_be_unseen, pinned_repository_ref,
-    policy_cascade_retained_message, resolve_recipe, schedule_cascade_retained_message,
-    settle_job_before_stage_cleanup, should_emit_held_event,
+    hint_deletion_blocker, mass_deletion_hold_message, pin_may_be_unseen, pinned_repository_ref,
+    policy_cascade_retained_message, recorded_as_deleted, release_deleted, resolve_recipe,
+    schedule_cascade_retained_message, settle_job_before_stage_cleanup, should_emit_held_event,
 };
 
 /// Execute the deletion plan (the tested [`plan_deletion`] decision, assembled
@@ -102,6 +102,12 @@ pub(super) async fn handle_deletion(
         if stage == io::StageCleanup::Retry {
             return Ok(Action::requeue(STAGE_CLEANUP_RETRY));
         }
+    }
+
+    // An earlier pass saw the kopia snapshot gone and wrote it down before that run's
+    // report went. Nothing is left to ask, not even the repository.
+    if recorded_as_deleted(backup) {
+        return release_deleted(ctx, api, backup, namespace).await;
     }
 
     // Namespace-deletion cascade (ADR-0005 §5): if the owning namespace is being torn
@@ -433,46 +439,4 @@ pub(super) async fn resolve_repo_for_deletion(
     let (config, effective_repo, repo) = resolve_recipe(ctx, backup, namespace).await?;
     let config_ns = config.namespace().unwrap_or_else(|| namespace.to_string());
     Ok((pinned_repository_ref(&effective_repo, &config_ns), repo))
-}
-
-/// Append the deletion-path escape hatch to a credentials error message.
-///
-/// `resolve_mover_creds`'s messages are shared by every mover, so they cannot name a
-/// remedy that exists only for a `Snapshot`'s finalizer. Here they can — and must: on
-/// this path a credential error does not merely fail a run, it blocks the CR from being
-/// deleted at all, and the user is owed the way out (#255).
-///
-/// This covers the residue the pin deliberately does not: `credentialProjection.allowed`
-/// is resolved from the LIVE repository, so an owner who revokes it — or deletes the
-/// `ClusterRepository` outright — still denies projection, correctly. Honoring a revoked
-/// consent on the strength of a stale pin would be worse than a stuck finalizer; naming
-/// the escape hatch is the right answer instead.
-pub(super) fn stuck_finalizer_hint(msg: &str, namespace: &str, name: &str) -> String {
-    format!(
-        "{msg} Until then, Snapshot `{namespace}/{name}` stays terminating (finalizer \
-         `{SNAPSHOT_CLEANUP_FINALIZER}`). To remove it without deleting the kopia snapshot, \
-         annotate the Snapshot `{SKIP_SNAPSHOT_CLEANUP_ANNOTATION}: \"true\"`."
-    )
-}
-
-/// Enrich a deletion-path blocker with the stuck-finalizer escape hatch
-/// ([`stuck_finalizer_hint`]), preserving the error's variant (and therefore
-/// its retry class).
-///
-/// Two dependency shapes can be deleted out from under a terminating
-/// `Snapshot` and silently wedge its finalizer: the credential Secret
-/// ([`Error::MissingDependency`], #255) and — since `tls.caBundleRef` — the CA
-/// ConfigMap ([`Error::MissingCaBundle`]), which namespace teardown reaps just
-/// like the Secret. Both must carry the way out; anything else passes through
-/// untouched.
-pub(crate) fn hint_deletion_blocker(e: Error, namespace: &str, name: &str) -> Error {
-    match e {
-        Error::MissingDependency(m) => {
-            Error::MissingDependency(stuck_finalizer_hint(&m, namespace, name))
-        }
-        Error::MissingCaBundle(m) => {
-            Error::MissingCaBundle(stuck_finalizer_hint(&m, namespace, name))
-        }
-        other => other,
-    }
 }

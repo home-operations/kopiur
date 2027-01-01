@@ -54,7 +54,9 @@ from a mounted Secret, so they never land in a ConfigMap.
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------- |
 | [`workspec::MoverWorkSpec`]                                                  | The full controller→mover JSON contract                             |
 | [`workspec::Operation`]                                                      | Snapshot / Restore / SnapshotDelete / BootstrapRepository           |
-| [`workspec::RepositoryConnect`]                                              | Serializable backend selector (mirrors `kopiur_kopia::ConnectSpec`) |
+| [`workspec::RepositoryConnect`]                                              | How to reach the repository: its storage, or a kopia server's login |
+| [`workspec::DirectConnect`]                                                  | Serializable storage selector (mirrors `kopiur_kopia::ConnectSpec`) |
+| [`batch_delete::BatchDeleteResult`]                                          | What became of each member of a batch delete                        |
 | [`workspec::ResolvedIdentity`]                                               | The pinned `username@hostname:path` identity                        |
 | [`status::StatusUpdate`] / [`status::FailureBlock`] / [`status::MoverPhase`] | Pure result → CR-status mapping                                     |
 | [`bootstrap::BootstrapResult`]                                               | Outcome of a repository bootstrap run                               |
@@ -86,7 +88,7 @@ let spec = MoverWorkSpec {
         hostname: "prod".into(),
         source_path: "/data".into(),
     },
-    repository: RepositoryConnect::Filesystem { path: "/repo".into() },
+    repository: DirectConnect::Filesystem { path: "/repo".into() }.into(),
     target_ref: TargetRef {
         api_version: "kopiur.home-operations.com/v1alpha1".into(),
         kind: "Snapshot".into(),

@@ -92,6 +92,12 @@ pub const BOOTSTRAP_GENERATION_ANNOTATION: &str = "kopiur.home-operations.com/bo
 pub const BOOTSTRAP_CREDENTIAL_VERSION_ANNOTATION: &str =
     "kopiur.home-operations.com/bootstrap-credential-version";
 
+/// Annotation on the bootstrap Job of a repository behind a kopia server, recording a
+/// hash of the CA bundle it trusts. A Job that failed with another bundle than the one
+/// there now says nothing any more.
+pub const BOOTSTRAP_CA_BUNDLE_HASH_ANNOTATION: &str =
+    "kopiur.home-operations.com/bootstrap-ca-bundle-hash";
+
 /// `COMPONENT_LABEL` value for snapshot-replication (logical, `kopia snapshot
 /// migrate`) mover Jobs (issue #368).
 pub const SNAPSHOT_REPLICATION_COMPONENT: &str = "snapshot-replication";

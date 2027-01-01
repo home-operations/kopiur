@@ -2,10 +2,39 @@
 //! ([`MaintenanceAction`]), what was OBSERVED ([`MaintenanceCoverage`]), and the
 //! `MaintenanceConfigured` condition the observation projects to.
 
+use kopiur_api::backend::BackendRef;
+use kopiur_api::consts::MAINTENANCE_MANAGED_BY_SERVER_REASON;
+use kopiur_api::repository::AnyRepository;
+
 use crate::consts::{
     MAINTENANCE_APPLY_FAILED_REASON, MAINTENANCE_CONFIGURED_REASON, MAINTENANCE_DISABLED_REASON,
     MAINTENANCE_NAMESPACE_UNRESOLVED_REASON,
 };
+
+/// Who runs a repository's maintenance, as far as its own spec says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaintenanceRunner {
+    /// The operator, unless somebody wrote a `Maintenance` for it.
+    Operator,
+    /// Nobody: `spec.maintenance.enabled: false`. A hand-written `Maintenance` still
+    /// counts.
+    NotOperator,
+    /// Whoever runs the kopia server in front of the storage. No `Maintenance` can do
+    /// anything there, a hand-written one included.
+    Server,
+}
+
+impl MaintenanceRunner {
+    /// Exhaustive over how `repo` is reached. A spec that does not say is parked long
+    /// before anybody asks this, and is never read as a server.
+    pub fn of(repo: AnyRepository<'_>) -> Self {
+        match (repo.spec_backend().split(), repo.maintenance_enabled()) {
+            (BackendRef::Server(_), _) => Self::Server,
+            (BackendRef::Direct(_), true) => Self::Operator,
+            (BackendRef::Direct(_), false) => Self::NotOperator,
+        }
+    }
+}
 
 /// What the reconciler should do with the operator-managed `Maintenance` for a
 /// repository, given the inputs. A closed enum matched exhaustively so a new
@@ -39,6 +68,9 @@ pub enum MaintenanceCoverage {
     CoveredByManaged,
     /// A deliberate opt-out: `spec.maintenance.enabled: false` and nothing else covers it.
     DisabledBySpec,
+    /// The repository is behind a kopia server, so whoever runs that server runs its
+    /// maintenance, or nobody does. It cannot be seen from here.
+    ManagedByServer,
     /// Maintenance is ENABLED, nothing covers the repository, and the operator could not
     /// apply its managed `Maintenance`.
     ///
@@ -94,6 +126,16 @@ pub fn maintenance_condition(
             ),
             false,
         ),
+        MaintenanceCoverage::ManagedByServer => (
+            false,
+            MAINTENANCE_MANAGED_BY_SERVER_REASON,
+            format!(
+                "{metric_kind} {name} is behind a kopia server, which has to run its \
+                 maintenance itself; kopiur runs none and cannot see whether the server does. \
+                 `kopia maintenance info` on the server shows it"
+            ),
+            false,
+        ),
         MaintenanceCoverage::ApplyFailed { namespace } => (
             false,
             MAINTENANCE_APPLY_FAILED_REASON,
@@ -112,35 +154,41 @@ pub fn maintenance_condition(
 /// the operator manages its own only when `enabled` AND no `foreign`
 /// (user-authored) `Maintenance` already covers the repo. When it shouldn't,
 /// any previously-`managed` one is removed. A wanted-but-unplaceable cluster repo
-/// is `Unresolved`.
+/// is `Unresolved`. Behind a kopia server nothing is managed, whatever else is there.
 pub fn maintenance_action(
-    enabled: bool,
+    runner: MaintenanceRunner,
     foreign: bool,
     managed_exists: bool,
     placement_resolved: bool,
 ) -> MaintenanceAction {
-    if enabled && !foreign {
-        if placement_resolved {
-            MaintenanceAction::Manage
-        } else {
-            MaintenanceAction::Unresolved
-        }
-    } else if managed_exists {
-        MaintenanceAction::Unmanage
-    } else {
-        MaintenanceAction::Leave
+    let wanted = match runner {
+        MaintenanceRunner::Operator => !foreign,
+        MaintenanceRunner::NotOperator | MaintenanceRunner::Server => false,
+    };
+    match (wanted, placement_resolved, managed_exists) {
+        (true, true, _) => MaintenanceAction::Manage,
+        (true, false, _) => MaintenanceAction::Unresolved,
+        (false, _, true) => MaintenanceAction::Unmanage,
+        (false, _, false) => MaintenanceAction::Leave,
     }
 }
 
 /// Coverage when the operator is NOT managing a `Maintenance` of its own (the `Unmanage` /
-/// `Leave` arms). A foreign `Maintenance` still covers the repo; otherwise the only way to
-/// reach these arms is `enabled == false` (`maintenance_action` routes an enabled,
-/// un-covered repo to `Manage`/`Unresolved`), so "disabled by spec" is provably true here
-/// rather than a catch-all guess (#231).
-pub(super) fn coverage_without_managed(foreign: bool) -> MaintenanceCoverage {
-    if foreign {
-        MaintenanceCoverage::CoveredByForeign
-    } else {
-        MaintenanceCoverage::DisabledBySpec
+/// `Leave` arms). A foreign `Maintenance` still covers a repository on direct storage;
+/// otherwise the only way to reach these arms there is a spec that turned maintenance off
+/// (`maintenance_action` routes an enabled, un-covered repo to `Manage`/`Unresolved`), so
+/// "disabled by spec" is provably true here rather than a catch-all guess (#231).
+pub(super) fn coverage_without_managed(
+    runner: MaintenanceRunner,
+    foreign: bool,
+) -> MaintenanceCoverage {
+    match (runner, foreign) {
+        (MaintenanceRunner::Server, _) => MaintenanceCoverage::ManagedByServer,
+        (MaintenanceRunner::Operator | MaintenanceRunner::NotOperator, true) => {
+            MaintenanceCoverage::CoveredByForeign
+        }
+        (MaintenanceRunner::Operator | MaintenanceRunner::NotOperator, false) => {
+            MaintenanceCoverage::DisabledBySpec
+        }
     }
 }

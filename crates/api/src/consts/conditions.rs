@@ -23,6 +23,11 @@ pub const AWAITING_CLAIM_CONDITION: &str = "AwaitingClaim";
 /// covers it (ADR §3.7). Wire-visible: GitOps health checks and the kubectl
 /// plugin's `status` read it.
 pub const MAINTENANCE_CONFIGURED_CONDITION: &str = "MaintenanceConfigured";
+/// `reason` for [`MAINTENANCE_CONFIGURED_CONDITION`] = `False` on a repository behind a
+/// kopia server: whoever runs the server runs its maintenance, and Kopiur cannot see
+/// whether that happens. Nothing here needs fixing, so a front end must not report it
+/// as a problem.
+pub const MAINTENANCE_MANAGED_BY_SERVER_REASON: &str = "ManagedByServer";
 
 /// `Repository`/`ClusterRepository` condition reporting content-index-blob
 /// health (ADR-0005 §13). `True` = healthy (count under threshold); `False`

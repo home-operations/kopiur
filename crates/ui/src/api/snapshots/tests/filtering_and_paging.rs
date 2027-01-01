@@ -244,11 +244,8 @@ fn a_repository_entry_is_bare_or_qualified_the_way_rows_show_it() {
         assert_eq!(parse_repo_entry(refused), None, "{refused}");
     }
     // The form a row carries is one this filter reads back.
-    let row = view_row(&nightly_run(
-        "nightly-1",
-        "2026-09-08T02:00:00Z",
-        "Succeeded",
-    ));
+    let run = nightly_run("nightly-1", "2026-09-08T02:00:00Z", "Succeeded");
+    let row = view_row(&run, &Default::default());
     let shown = row.repository.unwrap_or_default();
     assert!(matches!(
         parse_repo_entry(&shown),
@@ -346,11 +343,8 @@ status:
 fn pagination_windows_the_filtered_set() {
     let rows: Vec<SnapshotRow> = (0..7)
         .map(|i| {
-            view_row(&nightly_run(
-                &format!("n-{i}"),
-                "2026-09-08T02:00:00Z",
-                "Succeeded",
-            ))
+            let run = nightly_run(&format!("n-{i}"), "2026-09-08T02:00:00Z", "Succeeded");
+            view_row(&run, &Default::default())
         })
         .collect();
     let page = paginate(rows, 5, 50);

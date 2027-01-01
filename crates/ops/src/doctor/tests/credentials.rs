@@ -11,6 +11,7 @@ fn cred_row(name: &str, probe: SecretProbe, evidence: ConnectEvidence) -> Creden
         name: name.into(),
         probe,
         evidence,
+        fix: CREATE_SECRET_FIX,
     }
 }
 
@@ -365,5 +366,35 @@ fn a_cluster_password_reference_without_a_namespace_defaults_to_the_operators() 
             SecretRole::BackendAuth,
             ConnectEvidence::None
         )
+    );
+}
+
+/// A kopia server repository has one credential, its login password, which
+/// defaults to the operator's namespace on a `ClusterRepository` like a
+/// repository password does.
+#[test]
+fn a_kopia_server_repository_is_checked_for_its_login_secret() {
+    let repo: ClusterRepository = serde_json::from_value(serde_json::json!({
+        "apiVersion": kopiur_api::consts::API_VERSION,
+        "kind": "ClusterRepository",
+        "metadata": { "name": "remote" },
+        "spec": {
+            "backend": { "kopiaServer": {
+                "url": "https://kopia:51515",
+                "login": { "username": "u", "hostname": "h",
+                           "passwordSecretRef": { "name": "login" } },
+            } },
+            "allowedNamespaces": { "all": true }
+        },
+    }))
+    .expect("cluster repository fixture");
+    assert_eq!(
+        credential_targets(&summarize_repository(&repo), Some("kopiur-system")),
+        [target(
+            Some("kopiur-system"),
+            "login",
+            SecretRole::Password,
+            ConnectEvidence::None
+        )]
     );
 }

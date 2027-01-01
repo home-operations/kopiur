@@ -93,22 +93,42 @@ fn backend_failure_other_classes_lead_with_the_specific_problem() {
 // the Event with a 422 "can have at most 1024 characters", so the actionable
 // PermissionDenied warning never reached `kubectl describe`). ---
 
+/// The server classes name the login, the certificate and the server, never the storage
+/// credentials or the encryption password, which a server repository does not have.
+#[test]
+fn backend_failure_server_classes_say_what_to_change() {
+    for (class, problem, fix) in [
+        (
+            KopiaErrorClass::ServerAccessDenied,
+            "the kopia server denied access",
+            "access rules",
+        ),
+        (
+            KopiaErrorClass::ServerCertificateUntrusted,
+            "the kopia server's certificate is not trusted",
+            "fingerprint",
+        ),
+        (
+            KopiaErrorClass::UnsupportedOnServer,
+            "a kopia server does not offer this operation",
+            "connected directly",
+        ),
+    ] {
+        let (_, note) = backend_failure_event(class, "the kopia detail", TEST_UID);
+        assert!(note.starts_with(problem), "{note}");
+        assert!(note.contains("the kopia detail"), "{note}");
+        assert!(note.contains(fix), "{note}");
+        assert_eq!(kopiur_api::message_shape_issue(&note), None, "{note}");
+    }
+}
+
 #[test]
 fn backend_failure_note_is_clamped_to_the_event_limit() {
     // A kopia error several KB long (the /nonexistent cache spam + real error)
     // across every class — none may exceed the Event note limit, and the
     // oversized message must visibly carry the truncation marker.
     let huge = "x".repeat(5000);
-    for class in [
-        KopiaErrorClass::AccessDenied,
-        KopiaErrorClass::PermissionDenied,
-        KopiaErrorClass::AuthFailure,
-        KopiaErrorClass::RepositoryUnavailable,
-        KopiaErrorClass::NotFound,
-        KopiaErrorClass::Locked,
-        KopiaErrorClass::SourceError,
-        KopiaErrorClass::Unknown,
-    ] {
+    for class in KopiaErrorClass::ALL {
         let (_, note) = backend_failure_event(class, &huge, TEST_UID);
         assert!(
             note.len() <= EVENT_NOTE_MAX_BYTES,

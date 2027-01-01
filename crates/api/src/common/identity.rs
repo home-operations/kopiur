@@ -42,15 +42,18 @@ pub struct IdentityDefaults {
     pub username_expr: Option<String>,
 }
 
-/// Fully-resolved identity pinned into status; never re-rendered after admission.
+/// A resolved kopia identity in status. On a `Snapshot` or `Restore` it is the name
+/// kopia recorded. On a `SnapshotPolicy` it is the name the policy goes by, resolved
+/// again on every reconcile; kopia records the same one, except through a kopia
+/// server with `snapshotIdentity: Login`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedIdentity {
-    /// The final `username` kopia records, fixed at admission.
+    /// The `username` part of `username@hostname:path`.
     pub username: String,
-    /// The final `hostname` kopia records, fixed at admission.
+    /// The `hostname` part of `username@hostname:path`.
     pub hostname: String,
-    /// The resolved snapshot source path, when applicable (`username@hostname:path`).
+    /// The source path, when applicable (`username@hostname:path`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_path: Option<String>,
 }

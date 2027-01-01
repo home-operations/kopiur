@@ -60,7 +60,7 @@ fn assert_create_failure(err: &KopiaError) {
 async fn failed_create_deletes_the_manifest_kopia_saved() {
     let (s, log) = failing_create_shim(PARTIAL, 0);
     let err = s
-        .client()
+        .session()
         .snapshot_create_outcome_with(
             "/d",
             &BTreeMap::new(),
@@ -83,7 +83,7 @@ async fn failed_create_deletes_the_manifest_kopia_saved() {
 async fn failed_plain_create_deletes_the_manifest_too() {
     let (s, log) = failing_create_shim(PARTIAL, 0);
     let err = s
-        .client()
+        .session()
         .snapshot_create("/d", &BTreeMap::new(), None)
         .await
         .expect_err("exit 1 is a failure");
@@ -95,7 +95,7 @@ async fn failed_plain_create_deletes_the_manifest_too() {
 async fn failed_stdin_create_deletes_the_manifest_too() {
     let (s, log) = failing_create_shim(PARTIAL, 0);
     let err = s
-        .client()
+        .session()
         .snapshot_create_stdin_outcome_with(
             StdinSnapshot {
                 source_path: "/d",
@@ -121,7 +121,7 @@ async fn failed_stdin_create_deletes_the_manifest_too() {
 async fn failed_cleanup_still_reports_the_original_error() {
     let (s, log) = failing_create_shim(PARTIAL, 1);
     let err = s
-        .client()
+        .session()
         .snapshot_create("/d", &BTreeMap::new(), None)
         .await
         .expect_err("exit 1 is a failure");
@@ -135,7 +135,7 @@ async fn failed_create_without_a_manifest_deletes_nothing() {
     for stdout in ["", "not json {", r#"{"id":""}"#, r#"{"other":1}"#] {
         let (s, log) = failing_create_shim(stdout, 0);
         let err = s
-            .client()
+            .session()
             .snapshot_create("/d", &BTreeMap::new(), None)
             .await
             .expect_err("exit 1 is a failure");

@@ -35,7 +35,7 @@
 //! no-op (`Seeded=True`, reason `AlreadyInitialized`), so it is safe to leave
 //! standing in a GitOps manifest forever.
 
-use crate::backend::Backend;
+use crate::backend::DirectBackend;
 use crate::common::{CredentialProjection, FailurePolicy, MigrateThrottle, RepositoryRef};
 use crate::snapshot_replication::PolicyCopyMode;
 use schemars::JsonSchema;
@@ -138,10 +138,10 @@ pub enum SeedSource {
     /// and encryption password are inherited verbatim, so this repository's
     /// `encryption.passwordSecretRef` must already hold the MIRROR's password
     /// and `spec.create`'s format knobs are refused as inert.
-    // Boxed because a `Backend` is far larger than a `RepositoryRef`; an
+    // Boxed because a `DirectBackend` is far larger than a `RepositoryRef`; an
     // unboxed variant would inflate every `SeedSource` — and every `SeedSpec`
     // and repository spec embedding one — to the larger size.
-    Backend(Box<Backend>),
+    Backend(Box<DirectBackend>),
     /// Another `Repository`/`ClusterRepository`, opened read-only (migrate mode,
     /// `kopia snapshot migrate`). Snapshot identities and times are preserved,
     /// so seeded history is restorable by `identity`/`fromPolicy`.
@@ -165,7 +165,7 @@ impl SeedSource {
     }
 
     /// The rendering pinned into `status.seed.source`: the
-    /// [`Backend::kind_str`] discriminant (`S3`, `Filesystem`, …) for blob
+    /// [`DirectBackend::kind_str`] discriminant (`S3`, `Filesystem`, …) for blob
     /// mode, `Kind/name` (with `namespace/` when the reference sets one) for
     /// migrate mode.
     ///
@@ -387,9 +387,9 @@ pub fn seed_repository_ref(seed: &SeedSpec) -> Option<&RepositoryRef> {
     }
 }
 
-/// The `Backend` a blob-mode seed reads from, or `None` for migrate mode.
+/// The backend a blob-mode seed reads from, or `None` for migrate mode.
 /// Exhaustive counterpart to [`seed_repository_ref`].
-pub fn seed_backend(seed: &SeedSpec) -> Option<&Backend> {
+pub fn seed_backend(seed: &SeedSpec) -> Option<&DirectBackend> {
     match &seed.from {
         SeedSource::Backend(b) => Some(b),
         SeedSource::Repository(_) => None,

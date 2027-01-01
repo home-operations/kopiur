@@ -61,6 +61,8 @@ primary   Failed    S3        2m
 $ kubectl describe repository primary -n <ns>   # the condition message names the exact cause
 ```
 
+On `backend.kopiaServer` the texts and causes are different. See [Kopia server → Troubleshooting](/backends/kopia-server/#troubleshooting).
+
 ### `Ready`, but a recurring Warning event about `set-parameters`
 
 The repository is healthy. Connect, backups and restores all work. But every reconcile emits a `Warning` event saying `kopia repository set-parameters failed`. Your `spec.parameters` is not landing, and `status.parameters` shows what the repository actually has, which disagrees with your manifest.

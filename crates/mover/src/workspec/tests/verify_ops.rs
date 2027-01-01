@@ -22,7 +22,7 @@ fn verify_quick_roundtrip_and_wire_shape() {
             stamp_key: None,
         }),
         identity: sample_identity(),
-        repository: RepositoryConnect::S3 {
+        repository: DirectConnect::S3 {
             bucket: "b".into(),
             endpoint: None,
             prefix: None,
@@ -31,7 +31,8 @@ fn verify_quick_roundtrip_and_wire_shape() {
             disable_tls_verification: false,
             ambient_credentials: false,
             ca_bundle_pem: None,
-        },
+        }
+        .into(),
         target_ref: TargetRef {
             kind: "SnapshotPolicy".into(),
             ..sample_target()
@@ -88,9 +89,10 @@ fn verify_deep_roundtrip_and_wire_shape() {
             stamp_key: None,
         }),
         identity: sample_identity(),
-        repository: RepositoryConnect::Filesystem {
+        repository: DirectConnect::Filesystem {
             path: "/repo".into(),
-        },
+        }
+        .into(),
         target_ref: TargetRef {
             kind: "SnapshotPolicy".into(),
             ..sample_target()

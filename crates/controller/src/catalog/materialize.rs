@@ -7,6 +7,7 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 use kube::ResourceExt;
 use kube::api::Api;
 
+use kopiur_api::repository::RepositoryRoute;
 use kopiur_api::{Origin, Snapshot};
 use kopiur_kopia::SnapshotListEntry;
 
@@ -15,15 +16,17 @@ use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::io;
 
-use super::{CatalogPlan, PlacementDecision, PlacementPass, ScanOutcome};
+use super::{CatalogPlan, PlacementDecision, PlacementHost, PlacementPass, ScanOutcome};
 
 /// The create half of [`scan`](super::scan): materialize every planned entry, placement-
 /// routed, with the `kopiur-meta` decode aggregate-counted and per-entry 4xx
 /// rejections SKIPPED (one bad entry used to re-wedge every pass at the `?`).
 /// Non-4xx errors still abort — the whole pass would fail anyway and a retry
 /// can genuinely fix them.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn create_discovered_rows(
     ctx: &Context,
+    route: &RepositoryRoute,
     owner_ref: &OwnerReference,
     repo_name: &str,
     repo_uid: &str,
@@ -32,11 +35,11 @@ pub(super) async fn create_discovered_rows(
     outcome: &mut ScanOutcome,
 ) -> Result<()> {
     for entry in &plan.create {
-        let host = entry.source.host.as_str();
-        let target_ns = match pass.decisions.get(host) {
+        let host = PlacementHost::of_entry(route, entry);
+        let target_ns = match pass.decisions.get(&host) {
             Some(PlacementDecision::Place(ns)) => ns.clone(),
             Some(PlacementDecision::Unplaced) | None => {
-                outcome.unplaced_hosts.insert(host.to_string());
+                outcome.unplaced_hosts.insert(host.name().to_string());
                 continue;
             }
             // Excluded from `plan.create` via `foreign_ignored_ids`; this arm

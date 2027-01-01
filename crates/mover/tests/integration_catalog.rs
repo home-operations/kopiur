@@ -54,8 +54,7 @@ async fn real_listing_order_and_the_fair_window_with_digest() {
     let repo_dir = tempfile::tempdir().unwrap();
     let config_dir = tempfile::tempdir().unwrap();
     let source_dir = tempfile::tempdir().unwrap();
-    let client = isolated_client(config_dir.path());
-    client
+    let client = isolated_client(config_dir.path())
         .repository_create(
             &ConnectSpec::Filesystem {
                 path: repo_dir.path().to_path_buf(),

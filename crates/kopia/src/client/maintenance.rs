@@ -1,7 +1,7 @@
 //! Maintenance verbs: info, index-blob count, ownership, client identity and
 //! `maintenance run`.
 
-use super::KopiaClient;
+use super::{DirectClient, DirectReadClient};
 use crate::error::KopiaError;
 use crate::model::{IndexBlobEntry, MaintenanceInfo};
 
@@ -19,11 +19,11 @@ pub enum MaintenanceMode {
     Full,
 }
 
-impl KopiaClient {
+impl DirectReadClient {
     /// Get maintenance info (`kopia maintenance info --json`).
     pub async fn maintenance_info(&self) -> Result<MaintenanceInfo, KopiaError> {
         let args = vec!["maintenance".into(), "info".into(), "--json".into()];
-        self.run_json(&args, "maintenance info").await
+        self.runner().run_json(&args, "maintenance info").await
     }
 
     /// Count the repository's content-index blobs (`kopia index list --json`,
@@ -36,10 +36,12 @@ impl KopiaClient {
     /// --[no-]json`).
     pub async fn index_blob_count(&self) -> Result<i64, KopiaError> {
         let args = vec!["index".into(), "list".into(), "--json".into()];
-        let entries: Vec<IndexBlobEntry> = self.run_json(&args, "index list").await?;
+        let entries: Vec<IndexBlobEntry> = self.runner().run_json(&args, "index list").await?;
         Ok(entries.len() as i64)
     }
+}
 
+impl DirectClient {
     /// Claim the repository's maintenance ownership for the *currently connected*
     /// identity (`kopia maintenance set --owner me`). kopia ties "who may run
     /// maintenance" to the connected user@hostname and rejects a `maintenance run`
@@ -54,7 +56,7 @@ impl KopiaClient {
             "--owner".into(),
             "me".into(),
         ];
-        self.run_ok(&args).await.map(|_| ())
+        self.runner().run_ok(&args).await.map(|_| ())
     }
 
     /// Set the repository's maintenance owner to an EXPLICIT `user@hostname`
@@ -72,7 +74,7 @@ impl KopiaClient {
             "--owner".into(),
             owner.into(),
         ];
-        self.run_ok(&args).await.map(|_| ())
+        self.runner().run_ok(&args).await.map(|_| ())
     }
 
     /// Switch the CONNECTED client identity (`kopia repository set-client
@@ -93,7 +95,7 @@ impl KopiaClient {
             format!("--username={username}"),
             format!("--hostname={hostname}"),
         ];
-        self.run_ok(&args).await.map(|_| ())
+        self.runner().run_ok(&args).await.map(|_| ())
     }
 
     /// Run a maintenance pass. kopia's `maintenance run` does not emit JSON;
@@ -105,6 +107,6 @@ impl KopiaClient {
             MaintenanceMode::Quick => args.push("--no-full".into()),
             MaintenanceMode::Full => args.push("--full".into()),
         }
-        self.run_ok(&args).await.map(|_| ())
+        self.runner().run_ok(&args).await.map(|_| ())
     }
 }

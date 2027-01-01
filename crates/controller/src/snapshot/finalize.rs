@@ -81,12 +81,7 @@ pub(super) async fn resolve_succeeded_snapshot(
     namespace: &str,
 ) -> Result<Option<(String, serde_json::Value)>> {
     let (config, _effective_repo, repo) = resolve_recipe_cached(ctx, backup, namespace).await?;
-    let identity = resolve_identity_for(
-        &config,
-        namespace,
-        repo.identity_defaults.as_ref(),
-        backup.spec.source.as_ref(),
-    )?;
+    let identity = resolve_identity_for(&config, namespace, &repo, backup.spec.source.as_ref())?;
     // Only a bare-path filesystem repo is reachable in-process. Object stores,
     // and a PVC/NFS-backed filesystem whose path exists only inside the mover
     // pod, are skipped BEFORE any Secret read or kopia call (an in-process
@@ -95,12 +90,12 @@ pub(super) async fn resolve_succeeded_snapshot(
     let Some(connect) = in_process_lookup_connect(&repo.backend) else {
         return Ok(None);
     };
-    let creds = io::repo_credentials(&repo.encryption);
+    let creds = io::repo_credentials(repo.direct()?.encryption());
     let password = io::read_repo_password(&ctx.client, namespace, &creds).await?;
     let client = ctx
         .kopia
         .build([(kopiur_api::creds::KOPIA_PASSWORD_ENV.to_string(), password)]);
-    client
+    let session = client
         .repository_connect(&connect, kopiur_kopia::CacheTuning::default())
         .await?;
     // Match the snapshot by identity, newest first: source path is
@@ -109,7 +104,7 @@ pub(super) async fn resolve_succeeded_snapshot(
     // repository, across clusters) — the recorded username/hostname
     // must match too, or this could resolve to a DIFFERENT source's
     // snapshot.
-    let mut list = client.snapshot_list(None).await?;
+    let mut list = session.snapshot_list(None).await?;
     list.sort_by_key(|e| std::cmp::Reverse(e.end_time));
     let matched = list
         .into_iter()

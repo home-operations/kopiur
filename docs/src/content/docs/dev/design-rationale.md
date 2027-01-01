@@ -237,8 +237,8 @@ keeping Kopiur's own retention pruning unaffected:
 
 ### ClusterRepository
 
-- **Cluster scope** — every Secret/config ref (`backend`/`encryption`/`server`) MUST
-  carry an explicit `namespace` (webhook-enforced; the type system can't express it).
+- **Cluster scope** — every Secret/config ref (`backend`/`encryption`/`server`) should
+  carry an explicit `namespace`. Without one, the operator's namespace is meant.
 - **`allowedNamespaces`** — externally-tagged (`list`/`selector`/`all`); `all` must be
   `true` (`false` rejected). Not `Eq` (embeds `LabelSelector`).
 - **`identityDefaults`** — CEL `*Expr` (ADR-0004 §5), evaluated at admission against

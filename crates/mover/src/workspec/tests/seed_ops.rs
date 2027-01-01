@@ -6,7 +6,7 @@ use super::*;
 
 fn blob_seed() -> SeedOpSpec {
     SeedOpSpec {
-        from: SeedConnectSource::Backend(Box::new(RepositoryConnect::S3 {
+        from: SeedConnectSource::Backend(Box::new(DirectConnect::S3 {
             bucket: "offsite-mirror".into(),
             endpoint: None,
             prefix: Some("kopiur/".into()),
@@ -37,7 +37,7 @@ fn migrate_seed() -> SeedOpSpec {
             kind: "ClusterRepository".into(),
             name: "offsite".into(),
             namespace: None,
-            connect: RepositoryConnect::Filesystem {
+            connect: DirectConnect::Filesystem {
                 path: "/mnt/offsite".into(),
             },
         })),
@@ -111,11 +111,11 @@ fn seed_connect_returns_the_backend_for_either_mode() {
     // Both arms open a backend; only the way the data is copied differs.
     assert!(matches!(
         blob_seed().from.connect(),
-        RepositoryConnect::S3 { .. }
+        DirectConnect::S3 { .. }
     ));
     assert!(matches!(
         migrate_seed().from.connect(),
-        RepositoryConnect::Filesystem { .. }
+        DirectConnect::Filesystem { .. }
     ));
 }
 

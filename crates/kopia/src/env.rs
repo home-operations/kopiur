@@ -31,6 +31,10 @@ pub const LOG_DIR_ENV: &str = "KOPIA_LOG_DIR";
 /// *different* repositories must not share one file, or they clobber each other.
 pub const CONFIG_PATH_ENV: &str = "KOPIA_CONFIG_PATH";
 
+/// The password kopia opens a connection with: the repository's own on a direct
+/// connection, the user's login password on a repository server.
+pub const PASSWORD_ENV: &str = "KOPIA_PASSWORD";
+
 /// kopia's update-check switch. Every [`crate::KopiaClient`] defaults it to
 /// `"false"` ([`crate::KopiaClientBuilder::build`]): an operator and its movers
 /// must make no calls to GitHub. Pods that run kopia outside a client (the

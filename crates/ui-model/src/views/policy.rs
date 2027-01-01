@@ -75,10 +75,14 @@ pub struct PolicyRow {
 pub struct PolicyDetail {
     /// The same fields the table row shows.
     pub row: PolicyRow,
-    /// The resolved kopia identity (`user@host:/path`) snapshots are written
-    /// under.
+    /// The resolved kopia identity (`user@host:/path`) the policy goes by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<String>,
+    /// The identity kopia records its snapshots under, only when it is not
+    /// [`Self::identity`]: behind a kopia server with `snapshotIdentity: Login`. Absent
+    /// when there is no single one, with several volumes or repositories.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded_identity: Option<String>,
     /// The source paths the policy backs up.
     pub sources: Vec<String>,
     /// `spec.retention` — the GFS rules.

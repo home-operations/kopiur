@@ -8,8 +8,8 @@
 # REQUIRES the operator installed with installScope=cluster (ClusterRepository is
 # a cluster-scoped kind and is only reconciled in cluster scope).
 #
-# Note: because ClusterRepository is cluster-scoped, its Secret references MUST
-# carry an explicit `namespace` (webhook-enforced).
+# Note: a ClusterRepository has no namespace of its own, so give its Secret
+# references an explicit `namespace`. Without one, the operator's is meant.
 ---
 apiVersion: v1
 kind: Secret

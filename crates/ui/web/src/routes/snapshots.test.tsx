@@ -110,7 +110,7 @@ describe("Snapshots list", () => {
           namespace: "media",
           health: "healthy",
           mode: "direct",
-          serverBacked: false,
+          access: "direct",
           suspended: false,
         },
         {
@@ -119,7 +119,7 @@ describe("Snapshots list", () => {
           name: "shared",
           health: "healthy",
           mode: "direct",
-          serverBacked: false,
+          access: "direct",
           suspended: false,
         },
       ]),

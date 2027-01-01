@@ -125,7 +125,7 @@ fn ignore_mode_is_inert() {
     let id = identity("app", "billing", Some("/data"));
     let plan = plan_adoption(
         SnapshotAdoption::Ignore,
-        &id,
+        &on_direct(&id),
         None,
         vec![candidate("aaa", id.clone(), false)],
         &AdoptionHistory {

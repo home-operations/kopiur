@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use kopiur_api::backend::Backend;
+use kopiur_api::backend::DirectBackend;
 use kopiur_api::cluster_repository::AllowedNamespaces;
 use kopiur_api::common::{RepositoryKind, RepositoryRef, repo_key};
 use kopiur_api::gates::GateScope;
@@ -180,19 +180,21 @@ pub(super) fn resolve_repository(
 /// The non-secret location a backend points at, for a backend node's label.
 ///
 /// Buckets, paths and hosts only — never a credential, never a `Secret`
-/// reference. Exhaustive over [`Backend`], so a new backend cannot ship without
-/// someone deciding what of it is safe to draw.
-pub(super) fn backend_location(backend: &Backend) -> String {
+/// reference. Exhaustive over [`DirectBackend`], so a new backend cannot ship
+/// without someone deciding what of it is safe to draw.
+pub(super) fn backend_location(backend: &DirectBackend) -> String {
     match backend {
-        Backend::S3(b) => format!("{}/{}", b.bucket, b.prefix.clone().unwrap_or_default()),
-        Backend::Azure(b) => format!("{}/{}", b.container, b.prefix.clone().unwrap_or_default()),
-        Backend::Gcs(b) => format!("{}/{}", b.bucket, b.prefix.clone().unwrap_or_default()),
-        Backend::B2(b) => format!("{}/{}", b.bucket, b.prefix.clone().unwrap_or_default()),
-        Backend::Filesystem(b) => b.path.clone(),
-        Backend::Sftp(b) => format!("{}:{}", b.host, b.path),
-        Backend::WebDav(b) => b.url.clone(),
-        Backend::Rclone(b) => b.remote_path.clone(),
-        Backend::Gdrive(b) => b.folder_id.clone(),
+        DirectBackend::S3(b) => format!("{}/{}", b.bucket, b.prefix.clone().unwrap_or_default()),
+        DirectBackend::Azure(b) => {
+            format!("{}/{}", b.container, b.prefix.clone().unwrap_or_default())
+        }
+        DirectBackend::Gcs(b) => format!("{}/{}", b.bucket, b.prefix.clone().unwrap_or_default()),
+        DirectBackend::B2(b) => format!("{}/{}", b.bucket, b.prefix.clone().unwrap_or_default()),
+        DirectBackend::Filesystem(b) => b.path.clone(),
+        DirectBackend::Sftp(b) => format!("{}:{}", b.host, b.path),
+        DirectBackend::WebDav(b) => b.url.clone(),
+        DirectBackend::Rclone(b) => b.remote_path.clone(),
+        DirectBackend::Gdrive(b) => b.folder_id.clone(),
     }
 }
 

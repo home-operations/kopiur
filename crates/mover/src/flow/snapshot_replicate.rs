@@ -4,7 +4,7 @@
 
 pub(crate) mod migrate;
 
-use kopiur_kopia::{ConnectOptions, ConnectSpec, KopiaClient, KopiaError};
+use kopiur_kopia::{ConnectOptions, ConnectSpec, DirectClient, DirectReadClient, KopiaError};
 use tracing::{error, info};
 
 use kopiur_mover::credentials;
@@ -14,7 +14,13 @@ use kopiur_mover::status::{
     snapshot_replicate_ok_body, snapshot_replicate_success_message,
 };
 use kopiur_mover::two_repo::{apply_env_overlay, probe_persisted_password, required_env_password};
-use kopiur_mover::workspec::{self, MoverWorkSpec, SnapshotReplicateOp};
+use kopiur_mover::workspec::{self, MoverWorkSpec, RepositoryAccess, SnapshotReplicateOp};
+
+// The source volume is mounted by this constant; the connect below has to match it.
+const _: () = assert!(matches!(
+    SnapshotReplicateOp::SOURCE_ACCESS,
+    RepositoryAccess::ReadOnly
+));
 
 use crate::flow::cache::cache_root;
 use crate::flow::connect::{apply_repository_throttle, credential_staging_dir};
@@ -117,29 +123,31 @@ pub(crate) async fn srepl_connect_source(
     source_connect: &ConnectSpec,
     kopia_binary: Option<&str>,
     paths: &SreplPaths,
-) -> Result<KopiaClient> {
+) -> Result<DirectReadClient> {
     use kopiur_mover::error::KopiaOp as Op;
 
     // Source creds are the ambient pod env (the work-spec `repository` IS the
-    // source); file-based ones were materialized by `prepare_connect_spec`.
+    // source); file-based ones were materialized by `prepare_connect`.
     let source_client = base_client_builder(kopia_binary, spec_timeout(spec))
         .env(kopiur_kopia::env::CONFIG_PATH_ENV, &paths.source_config)
         .env(kopiur_kopia::env::CACHE_DIRECTORY_ENV, &paths.source_cache)
         .build();
-    if let Err(e) = source_client
-        .repository_connect_with(
+    let source = match source_client
+        .repository_connect_readonly_with(
             source_connect,
             spec.cache,
             ConnectOptions {
-                readonly: SnapshotReplicateOp::SOURCE_ACCESS.connects_read_only(),
                 persist_credentials: true,
             },
         )
         .await
     {
-        srepl_terminal_kopia(&spec.target_ref, Op::SnapshotReplicateSourceConnect, e).await?;
-        unreachable!("srepl_terminal_kopia always errors");
-    }
+        Ok(session) => session,
+        Err(e) => {
+            srepl_terminal_kopia(&spec.target_ref, Op::SnapshotReplicateSourceConnect, e).await?;
+            unreachable!("srepl_terminal_kopia always errors");
+        }
+    };
 
     // Cap the SOURCE read side on this connection. `snapshot migrate` reopens
     // this very config, and kopia persists the limits into it — that is the only
@@ -152,16 +160,13 @@ pub(crate) async fn srepl_connect_source(
     // whole job is to prove the config migrate will reopen is usable, so it
     // should see that config in its FINAL state — throttle limits written and
     // all — rather than a state no later step ever runs against.
-    if let Err(e) = apply_repository_throttle(&source_client, &spec.throttle).await {
+    if let Err(e) = apply_repository_throttle(&source, &spec.throttle).await {
         srepl_terminal(&spec.target_ref, e, None).await?;
         unreachable!("srepl_terminal always errors");
     }
 
-    let probe = base_client_builder(kopia_binary, spec_timeout(spec))
-        .env(kopiur_kopia::env::CONFIG_PATH_ENV, &paths.source_config)
-        .env(kopiur_kopia::env::CACHE_DIRECTORY_ENV, &paths.source_cache);
     let probed =
-        probe_persisted_password(probe, &paths.source_config, Op::SourcePasswordProbe).await;
+        probe_persisted_password(&source, &paths.source_config, Op::SourcePasswordProbe).await;
     if let Err(failed) = probed {
         let (err, msg) = *failed;
         patch_target_status(
@@ -171,7 +176,7 @@ pub(crate) async fn srepl_connect_source(
         .await;
         return Err(err);
     }
-    Ok(source_client)
+    Ok(source)
 }
 
 /// Step 4: build + connect the DESTINATION client (read-write). Creds arrive
@@ -188,7 +193,7 @@ pub(crate) async fn srepl_connect_dest(
     op: &SnapshotReplicateOp,
     kopia_binary: Option<&str>,
     paths: &SreplPaths,
-) -> Result<KopiaClient> {
+) -> Result<DirectClient> {
     use kopiur_mover::error::KopiaOp as Op;
 
     let raw_env = |key: &str| std::env::var(key).ok();
@@ -218,20 +223,23 @@ pub(crate) async fn srepl_connect_dest(
         .env(kopiur_api::creds::KOPIA_PASSWORD_ENV, dest_password);
     let dest_client =
         apply_env_overlay(dest_builder, credentials::dest_env_overlay(&dest, &raw_env)).build();
-    if let Err(e) = dest_client.repository_connect(&dest, spec.cache).await {
-        srepl_terminal_kopia(&spec.target_ref, Op::SnapshotReplicateDestConnect, e).await?;
-        unreachable!("srepl_terminal_kopia always errors");
-    }
+    let destination = match dest_client.repository_connect(&dest, spec.cache).await {
+        Ok(session) => session,
+        Err(e) => {
+            srepl_terminal_kopia(&spec.target_ref, Op::SnapshotReplicateDestConnect, e).await?;
+            unreachable!("srepl_terminal_kopia always errors");
+        }
+    };
     // Cap the DESTINATION write side on ITS connection, from the op's own
     // `destinationThrottle` (the destination repository's `moverDefaults`
     // overlaid by `spec.migrate.throttle.destination`). kopia's limits are
     // per-connection, so the source's cap above says nothing here — this is the
     // block that keeps a migrate from saturating the off-site link it writes to.
-    if let Err(e) = apply_repository_throttle(&dest_client, &op.destination_throttle).await {
+    if let Err(e) = apply_repository_throttle(&destination, &op.destination_throttle).await {
         srepl_terminal(&spec.target_ref, e, None).await?;
         unreachable!("srepl_terminal always errors");
     }
-    Ok(dest_client)
+    Ok(destination)
 }
 
 pub(crate) async fn run_snapshot_replicate_flow(

@@ -20,8 +20,10 @@ use kube::runtime::controller::Action;
 use kopiur_api::RepositoryPhase;
 use kopiur_api::backend::FilesystemBackend;
 use kopiur_api::common::CatalogBounds;
-use kopiur_api::repository::resolve_index_blob_warn_threshold;
-use kopiur_kopia::{ConnectSpec, KopiaError};
+use kopiur_kopia::{
+    CacheTuning, ConnectSpec, CreateOptions, DirectClient, KopiaClient, KopiaError,
+};
+use kopiur_mover::bootstrap::{CreateGrant, should_attempt_create};
 
 use super::catalog_scan::run_catalog_scan;
 use super::shared::RepoObject;
@@ -33,6 +35,7 @@ use crate::health;
 use crate::io;
 
 pub(crate) mod owner;
+mod storage;
 
 #[cfg(test)]
 mod tests;
@@ -54,7 +57,8 @@ pub(crate) async fn reconcile_filesystem<R: RepoObject>(
     // anyway, and its `resourceVersion` drives the hard-stop below: a credential
     // fix after a terminal failure does NOT bump `metadata.generation`, so the
     // gate must also key on the Secret revision.
-    let creds = io::repo_credentials(repo.any().encryption());
+    let route = repo.any().route()?;
+    let creds = io::repo_credentials(storage::opened_in_process(&route)?.encryption());
     let (password, cred_version) =
         io::read_repo_credential(&ctx.client, &secret_ns, &creds).await?;
 
@@ -70,9 +74,11 @@ pub(crate) async fn reconcile_filesystem<R: RepoObject>(
     // repository that is not currently `Ready`. Applying an annotation bumps
     // neither input above, so without this the user's deliberate re-initialize
     // would sit behind the 30-minute heartbeat.
-    let pinned_unique_id = repo.status_unique_id();
-    let create_gate = health::create_gate(
-        kopiur_api::common::create_enabled(repo.spec_create()),
+    let pinned_unique_id = repo.pinned_unique_id();
+    let pinned_unique_id = pinned_unique_id.as_deref();
+    let create_gate = health::create_gate_for(
+        &route,
+        repo.any().create_enabled(),
         pinned_unique_id,
         repo.reinit_ack_raw(),
     );
@@ -119,54 +125,15 @@ pub(crate) async fn reconcile_filesystem<R: RepoObject>(
         path: fs.path.clone().into(),
     };
 
-    // Idempotent connect; create on first use when enabled AND the failure does
-    // not indicate an existing repo (auth/locked) — the same safe gate the
-    // bootstrap mover applies (never recreate over data). `created` tracks
-    // whether THIS reconcile is the one that created the repo (mirrors the
-    // mover's own `created` flag, `crates/mover/src/flow/bootstrap.rs`) — the
-    // maintenance-owner stamp below needs the real distinction, not a
-    // hardcoded assumption.
-    let mut created = false;
-    if let Err(e) = client
-        .repository_connect(&spec, kopiur_kopia::CacheTuning::default())
-        .await
-    {
-        // Part A: never auto-create over a once-`Ready` repository (pinned
-        // `uniqueId`). A wiped/unreachable backend must surface as a failure,
-        // never a silent fresh empty repo — re-create is a deliberate action.
-        // Create-time-fixed format knobs (encryption/splitter/hash/ECC),
-        // resolved from spec.create and honored only on actual create
-        // (ADR-0005 §13(a)). Immutable post-create (§7).
-        let create_opts =
-            kopiur_mover::workspec::CreateOptionsSpec::from_create(repo.spec_create()).to_kopia();
-        // The same typed grant + proven-empty check the mover applies (wave 2,
-        // finding 1b): an acked create needs kopia's "repository not
-        // initialized" on stderr, or a missing mount reported as a plain
-        // `NotFound` would be created over and re-pinned.
-        let uninitialized = e
-            .stderr_tail()
-            .is_some_and(kopiur_kopia::notfound_is_uninitialized);
-        let outcome = if kopiur_mover::bootstrap::should_attempt_create(
-            effective_create.grant(),
-            e.class(),
-            uninitialized,
-        ) {
-            match client
-                .repository_create(&spec, kopiur_kopia::CacheTuning::default(), &create_opts)
-                .await
-            {
-                Ok(_) => {
-                    created = true;
-                    client
-                        .repository_connect(&spec, kopiur_kopia::CacheTuning::default())
-                        .await
-                }
-                Err(ce) => Err(ce),
-            }
-        } else {
-            Err(e)
-        };
-        if let Err(e) = outcome {
+    // Create-time-fixed format knobs (encryption/splitter/hash/ECC), resolved from
+    // spec.create and honored only on actual create (ADR-0005 §13(a)). Immutable
+    // post-create (§7).
+    let create_opts =
+        kopiur_mover::workspec::CreateOptionsSpec::from_create(repo.spec_create()).to_kopia();
+    let opened = connect_or_create(&client, &spec, effective_create.grant(), &create_opts).await;
+    let Opened { session, created } = match opened {
+        Ok(opened) => opened,
+        Err(e) => {
             return write_connect_failure(
                 ctx,
                 repo,
@@ -178,18 +145,18 @@ pub(crate) async fn reconcile_filesystem<R: RepoObject>(
             )
             .await;
         }
-    }
+    };
 
     // Status: phase/uniqueId/backend/resolvedCredentialVersion.
-    let status = client.repository_status().await?;
-    owner::stamp_maintenance_owner(ctx, repo, name, &secret_ns, &client, created).await;
+    let status = session.repository_status().await?;
+    owner::stamp_maintenance_owner(ctx, repo, name, &secret_ns, &session, created).await;
 
     // Index-blob health (ADR-0005 §13): count the index blobs (best-effort) and
     // fold the IndexBlobHealth condition into the conditions we pass on to
     // `ensure_maintenance` (a status patch replaces the whole conditions array,
     // so there must be a single source of truth). The Warning event fires only
     // on the transition into unhealthy.
-    let index_blob_count = match client.index_blob_count().await {
+    let index_blob_count = match session.index_blob_count().await {
         Ok(n) => Some(n),
         Err(e) => {
             tracing::warn!(class = %e.class(), "could not read index blob count; skipping index-blob health");
@@ -237,7 +204,7 @@ pub(crate) async fn reconcile_filesystem<R: RepoObject>(
         repo.scan_requested_honored(),
         chrono::Utc::now(),
     ) {
-        match client.snapshot_list(None).await {
+        match session.snapshot_list(None).await {
             Ok(listing) => {
                 let total = listing.len() as i64;
                 run_catalog_scan(
@@ -285,6 +252,56 @@ pub(crate) async fn reconcile_filesystem<R: RepoObject>(
     )))
 }
 
+/// What [`connect_or_create`] opened.
+struct Opened {
+    session: DirectClient,
+    /// Whether THIS call created the repository (mirrors the mover's own `created`
+    /// flag, `crates/mover/src/flow/bootstrap.rs`): the maintenance-owner stamp needs
+    /// the real distinction, not a hardcoded assumption.
+    created: bool,
+}
+
+/// Idempotent connect; create on first use when enabled AND the failure does
+/// not indicate an existing repo (auth/locked) — the same safe gate the
+/// bootstrap mover applies (never recreate over data).
+async fn connect_or_create(
+    client: &KopiaClient,
+    spec: &ConnectSpec,
+    grant: CreateGrant,
+    create_opts: &CreateOptions,
+) -> Result<Opened, KopiaError> {
+    let cache = CacheTuning::default();
+    let err = match client.repository_connect(spec, cache).await {
+        Ok(session) => {
+            return Ok(Opened {
+                session,
+                created: false,
+            });
+        }
+        Err(e) => e,
+    };
+    // Part A: never auto-create over a once-`Ready` repository (pinned
+    // `uniqueId`). A wiped/unreachable backend must surface as a failure,
+    // never a silent fresh empty repo — re-create is a deliberate action.
+    //
+    // The same typed grant + proven-empty check the mover applies (wave 2,
+    // finding 1b): an acked create needs kopia's "repository not
+    // initialized" on stderr, or a missing mount reported as a plain
+    // `NotFound` would be created over and re-pinned.
+    let uninitialized = err
+        .stderr_tail()
+        .is_some_and(kopiur_kopia::notfound_is_uninitialized);
+    if !should_attempt_create(grant, err.class(), uninitialized) {
+        return Err(err);
+    }
+    client.repository_create(spec, cache, create_opts).await?;
+    let session = client.repository_connect(spec, cache).await?;
+    Ok(Opened {
+        session,
+        created: true,
+    })
+}
+
 /// A failed in-process connect/create: `Degraded` (retryable) or terminal
 /// `Failed`, a stable condition message, and the Warning Event on the real
 /// transition only.
@@ -310,7 +327,7 @@ async fn write_connect_failure<R: RepoObject>(
         R::KIND_STR,
         name,
         repo.referrer_ns(),
-        repo.status_unique_id(),
+        repo.pinned_unique_id().as_deref(),
     );
     // Reserve `Failed` (terminal, gated) for non-retryable classes; a retryable
     // backend blip is `Degraded` and keeps retrying on the 30 s transient
@@ -419,7 +436,7 @@ pub(crate) fn ready_patch<R: RepoObject>(
         status_patch[key] = value;
     }
     if let Some(count) = index_blob_count {
-        let threshold = resolve_index_blob_warn_threshold(repo.spec_health());
+        let threshold = repo.any().index_blob_warn_threshold();
         let upd = health::reconcile_index_blob_health(
             &conditions,
             count,

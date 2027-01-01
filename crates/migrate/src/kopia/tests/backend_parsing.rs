@@ -312,3 +312,32 @@ fn kopia_manual_config_is_surfaced_as_unmappable() {
                 && matches!(n.disposition, Disposition::Unmappable { .. }))
     );
 }
+
+#[test]
+fn a_kopia_server_points_at_the_backend_that_speaks_to_one() {
+    let refuse = |url: &str| {
+        backend_from_kopia_repository(&KopiaBackendInput {
+            url,
+            secret_name: "s",
+            repo_name: "s-kopiur",
+            data: &data(&[]),
+            mover_volumes: None,
+        })
+        .unwrap_err()
+    };
+    let err = refuse("https://kopia.example.com:51515");
+    assert!(err.contains("https://kopia.example.com:51515"), "{err}");
+    assert!(err.contains("spec.backend.kopiaServer"), "{err}");
+    assert!(err.contains("login"), "{err}");
+    assert!(err.contains("by hand"), "{err}");
+
+    // A URL can hold a password, and the message ends up in terminals and tickets.
+    let err = refuse("https://kopiur:hunter2@kopia.example.com:51515");
+    assert!(err.contains("spec.backend.kopiaServer"), "{err}");
+    assert!(!err.contains("hunter2"), "{err}");
+
+    // kopia speaks only TLS to a server.
+    let err = refuse("http://kopia.example.com:51515");
+    assert!(err.contains("spec.backend.kopiaServer"), "{err}");
+    assert!(err.contains("https"), "{err}");
+}

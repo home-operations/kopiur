@@ -1,0 +1,27 @@
+{
+  "configFile": "/tmp/kopia-server-test/client-alice@home/repository.config",
+  "uniqueIDHex": "",
+  "clientOptions": {
+    "hostname": "home",
+    "username": "alice",
+    "description": "API Server: https://127.0.0.1:51515",
+    "enableActions": false,
+    "formatBlobCacheDuration": 900000000000
+  },
+  "storage": { "type": "", "config": null },
+  "contentFormat": {
+    "epochParameters": {
+      "Enabled": false,
+      "EpochRefreshFrequency": 0,
+      "FullCheckpointFrequency": 0,
+      "CleanupSafetyMargin": 0,
+      "MinEpochDuration": 0,
+      "EpochAdvanceOnCountThreshold": 0,
+      "EpochAdvanceOnTotalSizeBytesThreshold": 0,
+      "DeleteParallelism": 0
+    },
+    "enablePasswordChange": false
+  },
+  "objectFormat": {},
+  "blobRetention": {}
+}

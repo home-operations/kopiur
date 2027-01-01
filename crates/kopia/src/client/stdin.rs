@@ -9,10 +9,12 @@ use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::task::JoinHandle;
 
+use super::arg::{Arg, Redactor, display_args, plain};
+use super::connected::{Route, WriteSession};
 use super::output::{decode_create_outcome, drain_stderr_logged};
-use super::process::kill_and_reap;
+use super::process::{Runner, kill_and_reap};
 use super::snapshot::snapshot_create_args;
-use super::{KopiaClient, RawOutput, SnapshotCreateOptions};
+use super::{RawOutput, SnapshotCreateOptions};
 use crate::error::{KopiaError, tail_lines};
 use crate::model::SnapshotCreateOutcome;
 
@@ -27,7 +29,7 @@ use crate::model::SnapshotCreateOutcome;
 pub const DEFAULT_STDIN_FINALIZE_TIMEOUT: Duration = Duration::from_secs(3600);
 
 /// Grace a caller should add on top of a producer's own timeout when asking
-/// [`KopiaClient::snapshot_create_stdin_outcome_with`] to bound kopia's finalize.
+/// [`WriteSession::snapshot_create_stdin_outcome_with`] to bound kopia's finalize.
 ///
 /// The producer phase is already bounded by the work spec's
 /// `workloadExec.timeout`; this covers the phase AFTER it, which no existing
@@ -35,7 +37,7 @@ pub const DEFAULT_STDIN_FINALIZE_TIMEOUT: Duration = Duration::from_secs(3600);
 pub const STDIN_FINALIZE_GRACE: Duration = Duration::from_secs(600);
 
 /// What a stdin producer decided, handed back from the `feed` closure of
-/// [`KopiaClient::snapshot_create_stdin_outcome_with`].
+/// [`WriteSession::snapshot_create_stdin_outcome_with`].
 ///
 /// An enum rather than a `bool` because the two arms are not "success/failure" — they
 /// are two different LIFECYCLE instructions for a live child process, and getting them
@@ -197,7 +199,7 @@ impl StdioDrains {
     /// stderr goes through [`drain_stderr_logged`] like every other runner; its
     /// io error is swallowed here (`unwrap_or_default`), because a lost
     /// diagnostic must never fail a committed snapshot.
-    fn spawn(child: &mut tokio::process::Child) -> Self {
+    fn spawn(child: &mut tokio::process::Child, secrets: Redactor) -> Self {
         fn drain(pipe: Option<impl AsyncReadExt + Unpin + Send + 'static>) -> JoinHandle<String> {
             tokio::spawn(async move {
                 let mut buf = String::new();
@@ -212,7 +214,7 @@ impl StdioDrains {
             out: drain(child.stdout.take()),
             err: tokio::spawn(async move {
                 match err {
-                    Some(pipe) => drain_stderr_logged(pipe).await.unwrap_or_default(),
+                    Some(pipe) => drain_stderr_logged(pipe, secrets).await.unwrap_or_default(),
                     None => String::new(),
                 }
             }),
@@ -258,25 +260,17 @@ pub struct StdinSnapshot<'a> {
     pub finalize_timeout: Option<Duration>,
 }
 
-impl KopiaClient {
+impl Runner {
     /// How long kopia gets to finalize after a stdin-fed snapshot's writer closes.
     ///
     /// `requested` (the caller's budget, derived from the producer's own timeout)
-    /// wins; then this client's [`default_timeout`](Self::default_timeout); then
+    /// wins; then this client's `default_timeout`; then
     /// [`DEFAULT_STDIN_FINALIZE_TIMEOUT`]. Never unbounded: the point is that a
     /// kopia wedged writing a manifest cannot pin the mover Job forever.
-    fn finalize_budget(&self, requested: Option<Duration>) -> Duration {
+    pub(super) fn finalize_budget(&self, requested: Option<Duration>) -> Duration {
         requested
             .or(self.default_timeout)
             .unwrap_or(DEFAULT_STDIN_FINALIZE_TIMEOUT)
-    }
-
-    /// Test-only accessor for [`Self::finalize_budget`] — the budget is the
-    /// difference between "this run fails with a Timeout" and "this mover Job
-    /// never ends", so it is asserted directly rather than inferred.
-    #[cfg(test)]
-    pub(crate) fn finalize_budget_for_test(&self, requested: Option<Duration>) -> Duration {
-        self.finalize_budget(requested)
     }
 
     /// Run kopia with its stdin PIPED, handing the writer to `feed`.
@@ -285,20 +279,20 @@ impl KopiaClient {
     /// finalizes when stdin hits EOF, so returning [`StdinOutcome::Commit`] (having
     /// dropped the writer) lets it finish, while [`StdinOutcome::Abort`] kills it
     /// with stdin still open so it writes nothing. See
-    /// [`Self::snapshot_create_stdin_outcome_with`] for why that matters.
+    /// [`WriteSession::snapshot_create_stdin_outcome_with`] for why that matters.
     ///
     /// stdout/stderr are captured as usual. `feed`'s own error is returned verbatim,
     /// after the child has been killed and reaped.
     pub(super) async fn run_with_stdin<F>(
         &self,
-        args: &[String],
+        args: &[Arg],
         finalize_timeout: Option<Duration>,
         feed: F,
     ) -> Result<RawOutput, KopiaError>
     where
         F: AsyncFnOnce(&mut StdinWriter<'_>) -> Result<StdinOutcome, KopiaError>,
     {
-        let display_args = args.join(" ");
+        let shown_args = display_args(args);
         let mut cmd = self.base_command(args);
         cmd.stdin(Stdio::piped());
         cmd.stdout(Stdio::piped());
@@ -326,7 +320,7 @@ impl KopiaClient {
                 });
             }
         };
-        let drains = StdioDrains::spawn(&mut child);
+        let drains = StdioDrains::spawn(&mut child, Redactor::for_args(args));
 
         // `feed` gets a `StdinWriter`, not the `ChildStdin` itself: it may write and
         // flush, but it CANNOT close the pipe, which is what keeps the commit
@@ -341,7 +335,7 @@ impl KopiaClient {
                 kill_and_reap(&mut child).await;
                 drop(stdin);
                 let stderr = drains.join().await.1;
-                return Err(reason.into_error(display_args, &stderr));
+                return Err(reason.into_error(shown_args, &stderr));
             }
             FedVerdict::Commit { bytes } => bytes,
         };
@@ -374,7 +368,7 @@ impl KopiaClient {
                 kill_and_reap(&mut child).await;
                 drains.join().await;
                 return Err(KopiaError::Timeout {
-                    args: display_args,
+                    args: shown_args,
                     seconds: budget.as_secs(),
                 });
             }
@@ -390,7 +384,9 @@ impl KopiaClient {
             stderr,
         })
     }
+}
 
+impl<R: Route> WriteSession<R> {
     /// Create a snapshot whose CONTENT is fed to kopia on stdin
     /// (`kopia snapshot create <root> --stdin-file <name>`), storing it as one
     /// virtual regular file inside a virtual directory at `source_path`.
@@ -425,14 +421,15 @@ impl KopiaClient {
     where
         F: AsyncFnOnce(&mut StdinWriter<'_>) -> Result<StdinOutcome, KopiaError>,
     {
-        let args = snapshot_create_args(
+        let args = plain(&snapshot_create_args(
             snapshot.source_path,
             Some(snapshot.stdin_file),
             snapshot.tags,
             snapshot.override_source,
             snapshot.opts,
-        );
+        ));
         let out = self
+            .runner()
             .run_with_stdin(&args, snapshot.finalize_timeout, feed)
             .await?;
         let out = self.settle_create(&args, out).await?;

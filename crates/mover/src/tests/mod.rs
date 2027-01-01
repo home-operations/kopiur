@@ -2,8 +2,10 @@ use super::*;
 
 use crate::flow::bootstrap::init::bootstrap_declined;
 use crate::flow::cache::{cache_root_of, scrub_cache_volume_root, scrub_legacy_cache_volume};
-use crate::flow::connect::{ConnectFailure, apply_repository_throttle, connect_and_throttle};
-use crate::flow::delete::{delete_batch, delete_one};
+use crate::flow::connect::{
+    ConnectFailure, PreparedConnect, apply_repository_throttle, open_and_throttle,
+};
+use crate::flow::delete::{BatchScope, delete_batch, delete_one};
 use crate::flow::generic::{run_operation, run_to_terminal, wants_log_only_reporter};
 use crate::flow::heal::live_id_for_heal;
 use crate::flow::restore::partial::{
@@ -14,13 +16,13 @@ use crate::flow::restore::{
     anchor_source_filter, restore_stream, restore_with_heal, root_object_of, stream_root_object,
 };
 use crate::flow::verify::report_verify_terminal;
-use kopiur_kopia::{ConnectSpec, KopiaError, KopiaErrorClass, SnapshotPathKind};
+use kopiur_kopia::{ConnectSpec, DirectReadClient, KopiaError, KopiaErrorClass, SnapshotPathKind};
 use kopiur_mover::batch_delete::{HealRefusal, anchor_self_heal_allowed};
 use kopiur_mover::bootstrap::{
     BootstrapInitAction, BootstrapResult, CreateGrant, bootstrap_init_action,
 };
 use kopiur_mover::error::{KopiaOp, MoverError, RestoreError, VerifyError};
-use kopiur_mover::status::{StatusReporter, snapshot_replicate_failed_body};
+use kopiur_mover::status::{StatusReporter, StatusUpdate, snapshot_replicate_failed_body};
 use kopiur_mover::two_repo::{probe_persisted_password, seed_probe_failure};
 use kopiur_mover::workspec::{
     self, BootstrapRepositoryOp, KOPIA_KEEP_MAX, RepositoryAccess, RestoreOp, RestoreSelection,
@@ -35,6 +37,15 @@ mod identity_retention;
 mod override_source;
 mod restore_run_record;
 mod restore_selection;
+mod result_configmap;
+#[cfg(unix)]
+mod server_bootstrap;
+#[cfg(unix)]
+mod server_deletes;
+#[cfg(unix)]
+mod server_runs;
+#[cfg(unix)]
+mod server_visibility;
 mod session_ready;
 mod stream_restore;
 mod terminal_reports;

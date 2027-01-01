@@ -3,33 +3,24 @@
 //! referent watches) and external tooling (`kubectl kopiur doctor`), so the
 //! "what credentials does this backend reference" answer cannot fork.
 
-use crate::backend::{Backend, WorkloadIdentity};
-use crate::common::Encryption;
+use crate::backend::{Backend, BackendRef, WorkloadIdentity};
+use crate::common::{Encryption, SecretKeyRef};
 
 mod placement;
+mod repository_credentials;
 
 pub use placement::*;
+pub use repository_credentials::RepositoryCredentials;
 
 /// The backend credentials Secret name for an object-store backend, if any.
 ///
-/// Exhaustive over [`Backend`] (ADR §5.5): a new backend cannot compile until its
-/// credential source is decided here. Object stores read keys (e.g.
+/// [`Backend::auth_secret_ref`] as a function. Object stores read keys (e.g.
 /// `AWS_ACCESS_KEY_ID`) from `auth.secretRef`; Rclone reads its config from
 /// `configSecretRef`; Filesystem has no backend credentials. This Secret is
 /// mounted into the mover Job alongside the encryption-password Secret so kopia
 /// can reach the store (the in-process filesystem path never needs it).
 pub fn backend_auth_secret_ref(backend: &Backend) -> Option<&crate::common::SecretRef> {
-    match backend {
-        Backend::S3(b) => b.auth.as_ref().and_then(|a| a.secret_ref.as_ref()),
-        Backend::Azure(b) => b.auth.as_ref().and_then(|a| a.secret_ref.as_ref()),
-        Backend::Gcs(b) => b.auth.as_ref().and_then(|a| a.secret_ref.as_ref()),
-        Backend::B2(b) => b.auth.as_ref().and_then(|a| a.secret_ref.as_ref()),
-        Backend::Sftp(b) => b.auth.as_ref().and_then(|a| a.secret_ref.as_ref()),
-        Backend::WebDav(b) => b.auth.as_ref().and_then(|a| a.secret_ref.as_ref()),
-        Backend::Rclone(b) => b.config_secret_ref.as_ref(),
-        Backend::Gdrive(b) => b.credentials_secret_ref.as_ref(),
-        Backend::Filesystem(_) => None,
-    }
+    backend.auth_secret_ref()
 }
 
 /// Which cloud IAM plane a workload-identity backend federates with. Drives the
@@ -50,35 +41,12 @@ pub enum WorkloadIdentityCloud {
 
 /// The backend's workload-identity binding, if any, with its cloud plane.
 ///
-/// Exhaustive over [`Backend`] (ADR §5.5): only S3/Azure/GCS can carry one —
-/// the other backends' auth types make it unrepresentable, and a new backend
-/// cannot compile until its arm is decided here.
+/// [`Backend::workload_identity`] as a function. Only S3/Azure/GCS can carry one:
+/// the other backends' auth types make it unrepresentable.
 pub fn backend_workload_identity(
     backend: &Backend,
 ) -> Option<(&WorkloadIdentity, WorkloadIdentityCloud)> {
-    match backend {
-        Backend::S3(b) => b
-            .auth
-            .as_ref()
-            .and_then(|a| a.workload_identity.as_ref())
-            .map(|wi| (wi, WorkloadIdentityCloud::S3)),
-        Backend::Azure(b) => b
-            .auth
-            .as_ref()
-            .and_then(|a| a.workload_identity.as_ref())
-            .map(|wi| (wi, WorkloadIdentityCloud::Azure)),
-        Backend::Gcs(b) => b
-            .auth
-            .as_ref()
-            .and_then(|a| a.workload_identity.as_ref())
-            .map(|wi| (wi, WorkloadIdentityCloud::Gcs)),
-        Backend::B2(_)
-        | Backend::Sftp(_)
-        | Backend::WebDav(_)
-        | Backend::Rclone(_)
-        | Backend::Gdrive(_)
-        | Backend::Filesystem(_) => None,
-    }
+    backend.workload_identity()
 }
 
 /// A credential Secret a mover Job needs, with the namespace it is sourced from.
@@ -120,39 +88,33 @@ pub fn browse_session_copy_name(job: &str, idx: usize) -> String {
 /// `repo_namespace` is the referencing repository's own namespace (a namespaced
 /// `Repository`), used as the source-namespace fallback when a reference omits
 /// one; pass `None` for a cluster-scoped `ClusterRepository`, whose references
-/// pin their own namespace. This is the single source of the dedup/order contract
-/// that [`mover_creds_secrets`] (names only) is built on.
+/// pin their own namespace. The dedup/order contract lives in
+/// [`RepositoryCredentials::secret_refs`].
 pub fn mover_creds_secret_refs(
     backend: &Backend,
     enc: &Encryption,
     repo_namespace: Option<&str>,
 ) -> Vec<CredsSecretRef> {
-    let source_ns = |ns: Option<String>| ns.or_else(|| repo_namespace.map(str::to_string));
-    let mut refs = vec![CredsSecretRef {
-        name: enc.password_secret_ref.name.clone(),
-        namespace: source_ns(enc.password_secret_ref.namespace.clone()),
-    }];
-    if let Some(auth) = backend_auth_secret_ref(backend)
-        && !refs.iter().any(|r| r.name == auth.name)
-    {
-        refs.push(CredsSecretRef {
-            name: auth.name.clone(),
-            namespace: source_ns(auth.namespace.clone()),
-        });
+    RepositoryCredentials::EncryptionPassword {
+        password: &enc.password_secret_ref,
+        storage: backend.auth_secret_ref(),
     }
-    refs
+    .secret_refs(repo_namespace)
 }
 
-/// The distinct credential Secret names a mover Job for `backend` + `encryption`
-/// needs as `envFrom`: always the encryption-password Secret, plus the backend
-/// `auth` Secret when present and different. Deduped, order-stable (password
-/// first). The common single-secret setup (password + keys in one Secret)
-/// collapses to one entry. Names-only projection of [`mover_creds_secret_refs`].
-pub fn mover_creds_secrets(backend: &Backend, enc: &Encryption) -> Vec<String> {
-    mover_creds_secret_refs(backend, enc, None)
-        .into_iter()
-        .map(|r| r.name)
-        .collect()
+/// The reference to the password kopia opens a repository with: the repository password
+/// for direct storage, the login's for a kopia server. `None` when the spec names none.
+///
+/// Unlike [`RepositoryCredentials::password`] this answers for a spec nobody can use as
+/// well, for messages about it and for finding what belongs to it.
+pub fn password_ref<'a>(
+    backend: &'a Backend,
+    encryption: Option<&'a Encryption>,
+) -> Option<&'a SecretKeyRef> {
+    match backend.split() {
+        BackendRef::Direct(_) => encryption.map(|e| &e.password_secret_ref),
+        BackendRef::Server(server) => Some(&server.login.password_secret_ref),
+    }
 }
 
 /// The env var kopia reads the repository encryption password from, and the
@@ -166,17 +128,6 @@ pub fn password_secret_key(enc: &Encryption) -> &str {
         .key
         .as_deref()
         .unwrap_or(KOPIA_PASSWORD_ENV)
-}
-
-/// The password key a pod must map onto `KOPIA_PASSWORD` explicitly, or `None`
-/// when the key is already `KOPIA_PASSWORD`.
-///
-/// Credential Secrets reach kopia through `envFrom`, which exposes every key
-/// under its own name and cannot rename one. So a password stored under any
-/// other key never becomes `KOPIA_PASSWORD` unless the pod also carries a
-/// `secretKeyRef` for it (#725).
-pub fn remapped_password_key(enc: &Encryption) -> Option<&str> {
-    Some(password_secret_key(enc)).filter(|key| *key != KOPIA_PASSWORD_ENV)
 }
 
 /// Env-var prefix under which a replication mover receives the **destination**

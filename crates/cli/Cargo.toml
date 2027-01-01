@@ -54,6 +54,9 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+# The fake `kopia` the `--local` tests run.
+kopiur-kopia = { workspace = true, features = ["testutil"] }
+tempfile = "3"
 # The shared browse fake (`kopiur_ops::browse::testutil`), test-only.
 kopiur-ops = { workspace = true, features = ["testutil"] }
 # The hermetic mock apiserver client, for a doctor run end to end.

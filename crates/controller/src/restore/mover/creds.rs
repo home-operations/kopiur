@@ -95,5 +95,5 @@ pub(super) async fn resolve_restore_creds(
         note,
     )
     .await?;
-    Ok(io::repo_creds(creds.names, &repo.encryption))
+    Ok(io::repo_creds(creds.names, &repo.route()?.credentials()))
 }

@@ -9,7 +9,7 @@ fn roundtrip(spec: &ServerWorkSpec) -> ServerWorkSpec {
 fn password_auth_roundtrip_and_start_spec() {
     let spec = ServerWorkSpec {
         version: 1,
-        repository: RepositoryConnect::S3 {
+        repository: DirectConnect::S3 {
             bucket: "backups".into(),
             endpoint: Some("https://minio.local".into()),
             prefix: None,

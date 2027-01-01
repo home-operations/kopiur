@@ -5,6 +5,7 @@ use crate::context::Context;
 use crate::error::Result;
 use crate::io;
 use kopiur_api::Maintenance;
+use kopiur_api::repository::AnyRepository;
 use kube::ResourceExt;
 
 /// **Pure.** Whether `maint` is exactly the `Maintenance` the operator projects
@@ -33,8 +34,7 @@ pub(super) fn is_managed_cluster_maintenance(
     let Some(uid) = repo.metadata.uid.as_deref() else {
         return false;
     };
-    let wanted =
-        repo.spec.mode.allows_writes() && repo.spec.maintenance.as_ref().is_none_or(|m| m.enabled);
+    let wanted = repo.spec.mode.allows_writes() && AnyRepository::from(repo).maintenance_enabled();
     let Some(placement) =
         crate::cluster_repository::cluster_maintenance_placement_in(repo, operator_namespace)
     else {

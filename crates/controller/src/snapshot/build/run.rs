@@ -11,7 +11,7 @@ use crate::error::{Error, Result};
 use crate::io::{self, ResolvedRepository};
 use crate::jobs::{CredsEnvFrom, VolumeMountSpec};
 
-use super::{policy_args_for, repository_connect, resolve_identity_for, tags_for};
+use super::{mover_identity, policy_args_for, repository_connect, resolve_identity_for, tags_for};
 
 /// Build everything a backup run needs: the work spec, the source volume mount
 /// (PVC or inline NFS), the repo volume mount (filesystem only), and the
@@ -30,7 +30,7 @@ pub(in crate::snapshot) fn build_backup_run(
     _name: &str,
 ) -> Result<SnapshotRun<'static>> {
     let pin = backup.spec.source.as_ref();
-    let identity = resolve_identity_for(config, namespace, repo.identity_defaults.as_ref(), pin)?;
+    let identity = mover_identity(resolve_identity_for(config, namespace, repo, pin)?);
 
     // Which source this run covers: the pinned one for a fanned-out child of a
     // `pvcSelector` expansion, else `sources[0]` (byte-for-byte the old path).
@@ -156,9 +156,12 @@ pub(in crate::snapshot) fn build_backup_run(
         },
     };
 
+    let route = repo.route()?;
+    let credentials = route.credentials();
+    let secrets = credentials.secret_refs(None);
     let creds_secrets = io::repo_creds(
-        io::mover_creds_secrets(&repo.backend, &repo.encryption),
-        &repo.encryption,
+        secrets.into_iter().map(|secret| secret.name).collect(),
+        &credentials,
     );
 
     // Effective kopia cache budgets: the repository's cacheDefaults overlaid by this

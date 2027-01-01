@@ -113,6 +113,11 @@ export function RestoreSourceFields({
             value={source.hostname}
             set={typed("hostname")}
           />
+          <span className="controls__hint">
+            Give the identity as kopia recorded it, with its path under Advanced. Behind a kopia
+            server it can be the server login&apos;s: a snapshot&apos;s drawer then shows it as
+            &ldquo;Recorded as&rdquo;.
+          </span>
         </>
       ) : null}
     </>

@@ -2,11 +2,12 @@
 //! Secrets are seeded from.
 
 use anyhow::{Context, Result};
-use k8s_openapi::api::core::v1::{ConfigMap, Pod, Secret};
+use k8s_openapi::api::core::v1::Pod;
 use kube::Api;
 use kube::api::{DeleteParams, PostParams};
 
 use super::World;
+use super::tls::ServingMaterial;
 use crate::apply::{Fixture, apply_all};
 use crate::{builders, consts, default_timeout, poll_interval, wait};
 
@@ -89,51 +90,23 @@ impl World {
     /// handshake if the controller inlines the ConfigMap's CA PEM into the work
     /// spec (kopia `--root-ca-pem-base64`).
     ///
-    /// Idempotency across test binaries: the running server reads its certs
-    /// once at pod start, so if BOTH the serving Secret and the CA ConfigMap
-    /// already exist (a reused cluster / an earlier binary), the existing
-    /// material is kept — re-minting would desync the published CA from the
-    /// cert the live server is presenting.
+    /// The certificate is minted once per cluster; see
+    /// [`World::ensure_serving_material`].
     pub(super) async fn ensure_minio_tls(&self) -> Result<()> {
         // Implies Minio: the scenario's Repository reads the shared
         // `kopia-s3-creds` Secret that `ensure_minio` seeds (the TLS instance
         // runs the same root user/password).
         self.minio.get_or_try_init(|| self.ensure_minio()).await?;
 
-        let secrets: Api<Secret> = Api::namespaced(self.client.clone(), consts::OPERATOR_NS);
-        let cms: Api<ConfigMap> = Api::namespaced(self.client.clone(), consts::OPERATOR_NS);
-        let have_material = secrets
-            .get_opt(consts::SECRET_MINIO_TLS_CERTS)
-            .await
-            .context("query existing minio-tls serving Secret")?
-            .is_some()
-            && cms
-                .get_opt(consts::CM_MINIO_CA)
-                .await
-                .context("query existing minio-ca ConfigMap")?
-                .is_some();
-        if !have_material {
-            let certs =
-                builders::mint_minio_tls_certs().context("mint the MinIO private CA + leaf")?;
-            let fixtures: Vec<Fixture> = vec![
-                builders::opaque_secret(
-                    consts::OPERATOR_NS,
-                    consts::SECRET_MINIO_TLS_CERTS,
-                    &[
-                        (consts::KEY_MINIO_TLS_PUBLIC, &certs.cert_pem),
-                        (consts::KEY_MINIO_TLS_PRIVATE, &certs.key_pem),
-                    ],
-                )
-                .into(),
-                builders::config_map(
-                    consts::OPERATOR_NS,
-                    consts::CM_MINIO_CA,
-                    &[(consts::KEY_MINIO_CA, &certs.ca_pem)],
-                )
-                .into(),
-            ];
-            apply_all(&self.client, &fixtures).await?;
-        }
+        let material = ServingMaterial {
+            secret: consts::SECRET_MINIO_TLS_CERTS,
+            cert_key: consts::KEY_MINIO_TLS_PUBLIC,
+            private_key: consts::KEY_MINIO_TLS_PRIVATE,
+            ca_config_map: consts::CM_MINIO_CA,
+            ca_key: consts::KEY_MINIO_CA,
+        };
+        self.ensure_serving_material(&material, builders::mint_minio_tls_certs)
+            .await?;
 
         let fixtures: Vec<Fixture> = vec![
             builders::minio_tls_deployment(consts::OPERATOR_NS).into(),

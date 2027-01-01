@@ -13,12 +13,28 @@ use crate::error::Result;
 use crate::io;
 
 /// The policy's targets that are held out of the ready subset, split by WHY
-/// (#689): not Ready (a fault to repair) vs suspended (a deliberate pause to
-/// lift). Keys are normalized [`kopiur_api::common::repo_key`]s, in spec order.
+/// (#689): unusable as it is stored (an edit to make), not Ready (a fault to
+/// repair) or suspended (a deliberate pause to lift). Keys are normalized
+/// [`kopiur_api::common::repo_key`]s, in spec order.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct HeldRepositories {
+    pub(super) unusable: Vec<UnusableRepository>,
     pub(super) not_ready: Vec<String>,
     pub(super) suspended: Vec<String>,
+}
+
+/// A repository of a fan-out that cannot be used until somebody edits it or the policy
+/// ([`Error::repository_unusable`](crate::error::Error::repository_unusable)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct UnusableRepository {
+    /// The spec's ref, as written.
+    pub(super) rref: RepositoryRef,
+    /// Its normalized key.
+    pub(super) key: String,
+    /// The condition reason of a policy with only this repository.
+    pub(super) reason: &'static str,
+    /// Why, and what to edit.
+    pub(super) message: String,
 }
 
 impl HeldRepositories {
@@ -39,14 +55,17 @@ impl HeldRepositories {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.not_ready.is_empty() && self.suspended.is_empty()
+        self.unusable.is_empty() && self.not_ready.is_empty() && self.suspended.is_empty()
     }
 
     /// The `Ready=False` reason while something is held: `RepositorySuspended`
     /// only when every held repository is suspended (nothing is broken, it is
-    /// all a pause); any not-Ready repository keeps `RepositoryNotReady`.
+    /// all a pause); any not-Ready repository keeps `RepositoryNotReady`. One that
+    /// needs an edit comes first, since waiting does not help it.
     pub(super) fn ready_reason(&self) -> &'static str {
-        if self.not_ready.is_empty() && !self.suspended.is_empty() {
+        if let Some(unusable) = self.unusable.first() {
+            unusable.reason
+        } else if self.not_ready.is_empty() && !self.suspended.is_empty() {
             crate::consts::REPOSITORY_SUSPENDED_REASON
         } else {
             crate::consts::REPOSITORY_NOT_READY_REASON
@@ -58,7 +77,11 @@ impl HeldRepositories {
 /// naming every held repository and why. Deterministic (spec order) so the
 /// guarded status write stays a no-op while the hold persists.
 pub(super) fn policy_repo_gate_message(held: &HeldRepositories) -> String {
-    let mut parts = Vec::new();
+    let mut parts: Vec<String> = held
+        .unusable
+        .iter()
+        .map(|u| format!("{}: {}", u.key, u.message))
+        .collect();
     if !held.not_ready.is_empty() {
         parts.push(format!(
             "repository(ies) not Ready: {}. Work against them waits until they recover",
@@ -141,45 +164,80 @@ pub(super) async fn park_suspended(pass: &PolicyPass<'_>) -> Result<Action> {
     Ok(Action::requeue(std::time::Duration::from_secs(300)))
 }
 
+/// The targets of one pass, in spec order, and those that cannot be used at all.
+#[derive(Default)]
+pub(super) struct ResolvedTargets {
+    pub(super) targets: Vec<PolicyRepoTarget>,
+    pub(super) unusable: Vec<UnusableRepository>,
+}
+
 /// Resolve every target repository and the policy's identity under each one's
 /// `identityDefaults`, in spec order.
+///
+/// In a fan-out, a repository nobody can use until it is edited is held like one that
+/// is not Ready, and the others keep going. With only one repository it is the error it
+/// always was, which the reconciler reports on the policy's `Ready` condition.
 pub(super) async fn resolve_policy_targets(
     pass: &PolicyPass<'_>,
     repo_targets: &[&RepositoryRef],
-) -> Result<Vec<PolicyRepoTarget>> {
-    let mut targets: Vec<PolicyRepoTarget> = Vec::with_capacity(repo_targets.len());
+    is_multi: bool,
+) -> Result<ResolvedTargets> {
+    let mut resolved = ResolvedTargets::default();
     for rref in repo_targets {
-        // Launch-side resolution (identity/retention/verification inputs) —
-        // store-backed point read (#382 M2); the deletion cascade keeps the
-        // live resolver.
-        // Tenancy (#677): admission defers the allowedNamespaces gate when the
-        // ClusterRepository did not exist yet, so it is enforced here, before
-        // any work against the repository.
-        io::ensure_consumer_tenancy(pass.ctx, rref, &pass.namespace).await?;
-        let repo = io::resolve_repository_ref_cached(pass.ctx, rref, &pass.namespace).await?;
-        let resolved = resolve_config_identity(
-            pass.config,
-            &pass.namespace,
-            repo.identity_defaults.as_ref(),
-        )?;
-        targets.push(PolicyRepoTarget {
-            rref: (*rref).clone(),
-            repo,
-            resolved,
-        });
+        match resolve_policy_target(pass, rref).await {
+            Ok(target) => resolved.targets.push(target),
+            Err(e) => match e.repository_unusable() {
+                Some((reason, message)) if is_multi => resolved.unusable.push(UnusableRepository {
+                    rref: (*rref).clone(),
+                    key: kopiur_api::common::repo_key(rref, &pass.namespace),
+                    reason,
+                    message,
+                }),
+                _ => return Err(e),
+            },
+        }
     }
-    Ok(targets)
+    Ok(resolved)
+}
+
+async fn resolve_policy_target(
+    pass: &PolicyPass<'_>,
+    rref: &RepositoryRef,
+) -> Result<PolicyRepoTarget> {
+    // Launch-side resolution (identity/retention/verification inputs) —
+    // store-backed point read (#382 M2); the deletion cascade keeps the
+    // live resolver.
+    // Tenancy (#677): admission defers the allowedNamespaces gate when the
+    // ClusterRepository did not exist yet, so it is enforced here, before
+    // any work against the repository.
+    io::ensure_consumer_tenancy(pass.ctx, rref, &pass.namespace).await?;
+    io::ensure_policy_fits_repository(pass.ctx, &pass.config.spec, rref, &pass.namespace).await?;
+    let repo = io::resolve_repository_ref_cached(pass.ctx, rref, &pass.namespace).await?;
+    io::ensure_credentials_namespace(&repo, &pass.namespace)?;
+    let resolved = resolve_config_identity(
+        pass.config,
+        &pass.namespace,
+        repo.identity_defaults.as_ref(),
+    )?;
+    Ok(PolicyRepoTarget {
+        rref: rref.clone(),
+        repo,
+        resolved,
+    })
 }
 
 /// Partition `targets` by repository availability into the READY subset (spec
 /// order) and the held ones, split by why.
 pub(super) async fn partition_ready<'t>(
     pass: &PolicyPass<'_>,
-    targets: &'t [PolicyRepoTarget],
+    resolved: &'t ResolvedTargets,
 ) -> Result<(Vec<&'t PolicyRepoTarget>, HeldRepositories)> {
     let mut ready: Vec<&PolicyRepoTarget> = Vec::new();
-    let mut held = HeldRepositories::default();
-    for t in targets {
+    let mut held = HeldRepositories {
+        unusable: resolved.unusable.clone(),
+        ..HeldRepositories::default()
+    };
+    for t in &resolved.targets {
         let availability =
             io::repository_availability_cached(pass.ctx, &t.rref, &pass.namespace).await?;
         if held.record(

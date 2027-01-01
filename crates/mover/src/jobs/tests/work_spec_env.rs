@@ -159,7 +159,7 @@ fn ca_bundle_rides_the_work_spec_and_grows_no_volume_or_env() {
     // or an extra env var — a mount with `optional: false` wedges the pod
     // in ContainerCreating with no condition when the ConfigMap vanishes.
     let mut with_ca = sample_work_spec();
-    with_ca.repository = RepositoryConnect::S3 {
+    with_ca.repository = DirectConnect::S3 {
         bucket: "b".into(),
         endpoint: Some("https://minio.internal".into()),
         prefix: None,
@@ -170,11 +170,12 @@ fn ca_bundle_rides_the_work_spec_and_grows_no_volume_or_env() {
         ca_bundle_pem: Some(
             "-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n".into(),
         ),
-    };
+    }
+    .into();
     // Compare against the SAME S3 backend without a CA so the only delta
     // is the bundle (the fixture's filesystem repo would differ in volumes).
     let mut without_ca = sample_work_spec();
-    without_ca.repository = RepositoryConnect::S3 {
+    without_ca.repository = DirectConnect::S3 {
         bucket: "b".into(),
         endpoint: Some("https://minio.internal".into()),
         prefix: None,
@@ -183,7 +184,8 @@ fn ca_bundle_rides_the_work_spec_and_grows_no_volume_or_env() {
         disable_tls_verification: false,
         ambient_credentials: false,
         ca_bundle_pem: None,
-    };
+    }
+    .into();
     let job_with = build_job(&inputs(&with_ca, JobLimits::default())).unwrap();
     let job_without = build_job(&inputs(&without_ca, JobLimits::default())).unwrap();
     let pod_with = job_with.spec.unwrap().template.spec.unwrap();
@@ -232,4 +234,40 @@ fn ca_bundle_rides_the_work_spec_and_grows_no_volume_or_env() {
             .contains("BEGIN CERTIFICATE"),
         "the PEM must ride the work-spec env"
     );
+}
+
+/// kopia finds a kopia server's CA only through the environment, and does not remember
+/// it. In the container's own environment it reaches every command, including the ones a
+/// browse session execs.
+#[test]
+fn a_kopia_servers_ca_bundle_puts_ssl_cert_file_into_the_container() {
+    let env_of = |trust: serde_json::Value| {
+        let mut ws = sample_work_spec();
+        ws.repository = serde_json::from_value(serde_json::json!({ "kopiaServer": {
+            "url": "https://kopia:51515",
+            "trust": trust,
+            "login": { "username": "u", "hostname": "h" },
+            "snapshotIdentity": "PerPolicy",
+            "mode": "ReadWrite",
+        } }))
+        .unwrap();
+        let job = build_job(&inputs(&ws, JobLimits::default())).unwrap();
+        let pod = job.spec.unwrap().template.spec.unwrap();
+        // The bundle rides the work spec: a ConfigMap volume would wedge the pod when
+        // the ConfigMap is missing, and it is often not in the pod's namespace.
+        assert!(pod.volumes.iter().flatten().all(|v| v.config_map.is_none()));
+        pod.containers[0]
+            .env
+            .iter()
+            .flatten()
+            .find(|e| e.name == "SSL_CERT_FILE")
+            .and_then(|e| e.value.clone())
+    };
+    assert_eq!(
+        env_of(serde_json::json!({ "caBundle": { "file": "/x/ca.pem", "pem": "PEM" } })),
+        Some("/x/ca.pem".to_string())
+    );
+    assert_eq!(env_of(serde_json::json!({ "systemRoots": {} })), None);
+    // The file is on a volume every mover pod mounts writable.
+    assert!(crate::env::SERVER_CA_FILE.starts_with(kopiur_kopia::env::DEFAULT_CACHE_DIR));
 }

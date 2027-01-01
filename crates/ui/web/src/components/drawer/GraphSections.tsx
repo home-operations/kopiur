@@ -1,9 +1,11 @@
 import { Network } from "lucide-react";
 
+import type { RepositoryAccessView } from "../../api/types";
 import { Finding } from "../Finding";
 import { LampBadge } from "../HealthBadge";
 import { healthLamp } from "../health";
 import { ObjectRef } from "../ObjectRef";
+import { readAccess } from "../repository";
 import type { TopologyEdge, TopologyModel, TopologyNode } from "../topology/model";
 import { DrawerSection } from "./DrawerSection";
 import { type GraphContext, nodeTarget } from "./graphFacts";
@@ -134,20 +136,46 @@ export function GhostFinding({ name, fix }: { name: string; fix: string }) {
 }
 
 /**
- * What the graph knows that needs a human: a repository nothing copies, and
- * every reference this resource makes to something that does not exist.
+ * A repository no replication reads from, and what can be done about it, which
+ * depends on how it is reached: kopiur refuses a replication from a kopia server.
  */
-export function GraphFindings({ context }: { context: GraphContext }) {
-  return (
-    <>
-      {context.node.replicatesNowhere ? (
+export function NoCopyFinding({ name, access }: { name: string; access: RepositoryAccessView }) {
+  switch (readAccess(access).kind) {
+    case "direct":
+    case "hostsWebUi":
+      return (
         <Finding
           lamp={healthLamp("degraded")}
-          what={`Nothing copies ${context.node.node.name} anywhere.`}
+          what={`Nothing copies ${name} anywhere.`}
           why="No replication reads from it, so this is the only copy."
           fix="add a SnapshotReplication or RepositoryReplication if it needs a second copy"
         />
-      ) : null}
+      );
+    case "kopiaServer":
+      return (
+        <Finding
+          lamp={healthLamp("unknown")}
+          what={`Kopiur sees no second copy of ${name}.`}
+          why="Kopiur cannot replicate from a kopia server, and cannot see whether its storage is copied some other way."
+          fix="ask the server's owner whether its storage is copied"
+        />
+      );
+    case "unknown":
+      return (
+        <Finding
+          lamp={healthLamp("unknown")}
+          what={`Kopiur sees no second copy of ${name}.`}
+          why="No replication reads from it."
+          fix="make sure its storage is copied somewhere else"
+        />
+      );
+  }
+}
+
+/** Every reference this resource makes to something that does not exist. */
+export function GraphFindings({ context }: { context: GraphContext }) {
+  return (
+    <>
       {context.missingRefs.map((ghost) => (
         <GhostFinding
           key={ghost.id}

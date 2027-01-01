@@ -71,6 +71,9 @@ fn only_a_bootstrapped_backend_outage_reroutes_to_degraded() {
         KopiaErrorClass::AccessDenied,
         KopiaErrorClass::PermissionDenied,
         KopiaErrorClass::NotFound,
+        KopiaErrorClass::ServerAccessDenied,
+        KopiaErrorClass::ServerCertificateUntrusted,
+        KopiaErrorClass::UnsupportedOnServer,
         KopiaErrorClass::Unknown,
     ] {
         assert!(

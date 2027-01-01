@@ -21,13 +21,13 @@ fn repo(name: &str, secret: &str) -> crate::io::ResolvedRepository {
             volume: None,
         }),
         mover_defaults: None,
-        encryption: Encryption {
+        encryption: Some(Encryption {
             password_secret_ref: SecretKeyRef {
                 name: secret.into(),
                 namespace: None,
                 key: None,
             },
-        },
+        }),
         kind: RepositoryKind::Repository,
         repo_namespace: Some("ns".into()),
         identity_defaults: None,
@@ -49,6 +49,7 @@ fn repo(name: &str, secret: &str) -> crate::io::ResolvedRepository {
         catalog: None,
         ca_bundle_pem: None,
         unique_id: None,
+        refused: None,
     }
 }
 

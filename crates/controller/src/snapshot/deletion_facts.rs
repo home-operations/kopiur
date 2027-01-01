@@ -1,6 +1,8 @@
 //! Fact-gathering for the deletion path: the owner state, the mass-deletion
 //! breaker, and the assembled [`DeletionFacts`] that [`plan_deletion`] decides on.
 
+use std::sync::Arc;
+
 use k8s_openapi::api::core::v1::ObjectReference;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
 use kube::runtime::reflector::ObjectRef;
@@ -16,10 +18,11 @@ use crate::io::{self, ResolvedRepository};
 
 use super::{
     BreakerState, DeletionFacts, DeletionPlan, OwnerState, breaker_state, counts_toward_breaker,
-    effective_on_schedule_delete, newest_pending_deletion, owner_state_from,
-    parse_mass_deletion_ack, pending_candidate_namespaces, pending_members, pinned_repo_key,
-    plan_deletion, pruned_by, repo_mass_deletion_condition, resolve_repo_for_deletion,
-    resolve_terminating_namespaces, schedule_owner_ref, unacked_breaker_count,
+    effective_on_schedule_delete, hint_deletion_blocker, kept_on_its_own, newest_pending_deletion,
+    owner_state_from, parse_mass_deletion_ack, pending_candidate_namespaces, pending_members,
+    pinned_repo_key, plan_deletion, pruned_by, repo_mass_deletion_condition,
+    resolve_repo_for_deletion, resolve_terminating_namespaces, schedule_owner_ref,
+    unacked_breaker_count,
 };
 
 /// The gathered facts + decided plan for [`handle_deletion`]. Splitting the
@@ -142,6 +145,9 @@ pub(crate) fn schedule_owner_lookup(ctx: &Context) -> impl Fn(&Snapshot) -> Owne
 /// counted toward the breaker — the mirror softens correctly during Orphan
 /// teardowns. The candidate set is bounded by the CRs actually being deleted, so the
 /// namespace reads are near-zero in steady state.
+///
+/// Snapshots a kopia server keeps count here, though they hold up nobody else
+/// ([`counted_for`]): they need the acknowledgement themselves before the next try.
 pub(crate) async fn repo_mass_deletion_conditions(
     ctx: &Context,
     repo_ref: &RepositoryRef,
@@ -182,6 +188,19 @@ pub(crate) async fn repo_mass_deletion_conditions(
         &cond.message,
         generation,
     )
+}
+
+/// The Snapshots that count when the breaker looks at the deletion of `backup`.
+///
+/// Leaves out the others that are kept on their own ([`kept_on_its_own`]), so they do not
+/// hold up `backup`. They were tried one at a time under this very exception, so as a
+/// crowd they never passed the breaker. When it is the turn of one of them again, all of
+/// them count.
+fn counted_for(backup: &Snapshot, mut state: Vec<Arc<Snapshot>>) -> Vec<Arc<Snapshot>> {
+    if !kept_on_its_own(backup) {
+        state.retain(|s| !kept_on_its_own(s));
+    }
+    state
 }
 
 /// The `allow-mass-deletion` `InvalidMassDeletionAck` Warning, published on the
@@ -236,7 +255,7 @@ pub(super) async fn resolve_breaker(
     }
     let threshold =
         kopiur_api::consts::effective_mass_deletion_threshold(repo.deletion_protection.as_ref());
-    let state = store.state();
+    let state = counted_for(backup, store.state());
     let key = pinned_repo_key(repo_ref);
     // Count in the REAL `(ns_terminating, ns_policy)` form so an external
     // destructive delete that only arises under an `onNamespaceDelete: Delete`
@@ -314,6 +333,24 @@ pub(super) async fn gather_deletion_facts(
         Some(resolve_repo_for_deletion(ctx, backup, namespace).await)
     } else {
         None
+    };
+    // A repository that cannot be used as it is stored still exists, and somebody will
+    // edit it. Reading that as "no policy" would release the finalizer of every Snapshot
+    // of a terminating namespace, so it holds them, unless the plan is the same under any
+    // policy.
+    let policy_decides = matches!(
+        plan_deletion(mk(
+            BreakerState::Allowed,
+            true,
+            Some(NamespaceDeletePolicy::Delete)
+        )),
+        DeletionPlan::DeleteSnapshot
+    );
+    let resolved = match resolved {
+        Some(Err(e)) if ns_terminating && policy_decides && e.repository_unusable().is_some() => {
+            return Err(hint_deletion_blocker(e, namespace, &backup.name_any()));
+        }
+        resolved => resolved,
     };
     let ns_policy = resolved
         .as_ref()

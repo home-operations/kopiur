@@ -3,7 +3,7 @@ use super::*;
 // -- a DISCOVERED stream snapshot is adoptable (#451) ---------------------
 
 /// The end-to-end consequence of the identity fix, asserted where it actually
-/// bites: `identities_match` compares `source_path` FIELD-BY-FIELD (it must —
+/// bites: `PolicyIdentity::owns` compares `source_path` FIELD-BY-FIELD (it must —
 /// `identity_string` drops a `None` path, so `alice@host` would spuriously
 /// match `alice@host:/data`, and kopia rows always carry a path). Five identity
 /// sites used to resolve a stream policy to a PATHLESS identity, so

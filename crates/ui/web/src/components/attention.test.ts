@@ -22,7 +22,7 @@ const repo = (name: string, health: RepositorySummary["health"]): RepositorySumm
   namespace: "media",
   health,
   mode: "ReadWrite",
-  serverBacked: false,
+  access: "direct",
   suspended: false,
   phase: health === "failed" ? "failed" : "ready",
 });

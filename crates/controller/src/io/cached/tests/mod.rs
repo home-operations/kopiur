@@ -112,5 +112,6 @@ mod child_owner;
 mod dispatcher_ratchet;
 mod fetch_kernel;
 mod live_verification;
+mod server_access;
 mod snapshot_enumeration;
 mod tenancy;

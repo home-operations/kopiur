@@ -7,7 +7,7 @@ use tracing::{error, info};
 use kopiur_mover::credentials;
 use kopiur_mover::error::{KopiaOp, MoverError, Result};
 use kopiur_mover::status::{patch_target_status, replicate_failed_body, replicate_ok_body};
-use kopiur_mover::workspec::{self, MoverWorkSpec, ReplicateOp, RepositoryAccess};
+use kopiur_mover::workspec::{self, MoverWorkSpec, ReplicateOp};
 
 use crate::flow::connect::{connect_and_throttle, credential_staging_dir};
 
@@ -34,21 +34,16 @@ pub(crate) async fn run_replicate_flow(
     // the connection `repository sync-to` reads through — a whole-repository blob
     // mirror is the single heaviest read this flow performs, and the source is
     // often the link the user capped.
-    if let Err(e) = connect_and_throttle(
-        client,
-        connect,
-        spec.cache,
-        &spec.throttle,
-        RepositoryAccess::ReadWrite,
-    )
-    .await
-    {
-        return replicate_terminal(
-            &spec.target_ref,
-            e.into_mover_error(KopiaOp::ReplicateConnect),
-        )
-        .await;
-    }
+    let source = match connect_and_throttle(client, connect, spec.cache, &spec.throttle).await {
+        Ok(session) => session,
+        Err(e) => {
+            return replicate_terminal(
+                &spec.target_ref,
+                e.into_mover_error(KopiaOp::ReplicateConnect),
+            )
+            .await;
+        }
+    };
 
     // The destination's credentials arrive under the KOPIUR_DEST_ env prefix so they
     // never collide with the source's identically named ones (issue #200). Read them
@@ -73,7 +68,7 @@ pub(crate) async fn run_replicate_flow(
     // unsetting any the destination does not set so a source credential cannot leak.
     let dest_env = credentials::dest_env_overlay(&dest, &raw_env);
 
-    if let Err(e) = client
+    if let Err(e) = source
         .repository_sync_to_with_env(&dest, &op.sync_options(), &dest_env)
         .await
     {

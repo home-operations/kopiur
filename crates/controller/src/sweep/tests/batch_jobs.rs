@@ -198,3 +198,33 @@ fn terminal_snapshot_uids_is_the_finished_run_set_not_the_terminal_phase_set() {
         ])
     );
 }
+
+/// The result goes first: after its Job is gone, nothing leads to it any more. A
+/// `ConfigMap` that only has the same name is not ours to delete.
+#[tokio::test]
+async fn a_swept_batch_job_takes_its_result_along() {
+    let ours = serde_json::json!({
+        MANAGED_BY_LABEL: MANAGED_BY_VALUE, OP_LABEL: OP_SNAPSHOT_DELETE_BATCH });
+    let other_op = serde_json::json!({ MANAGED_BY_LABEL: MANAGED_BY_VALUE });
+    let result = "DELETE /api/v1/namespaces/kopiur-system/configmaps/snapdel-nas";
+    let job = "DELETE /apis/batch/v1/namespaces/kopiur-system/jobs/snapdel-nas";
+    for (labels, deleted) in [
+        (Some(ours), vec![result, job]),
+        (Some(other_op), vec![job]),
+        (Some(serde_json::json!({})), vec![job]),
+        (None, vec![job]),
+    ] {
+        let report = labels.as_ref().map(|labels| {
+            serde_json::json!({ "apiVersion": "v1", "kind": "ConfigMap", "metadata": {
+                "name": "snapdel-nas", "namespace": "kopiur-system", "uid": "uid-cm",
+                "labels": labels } })
+        });
+        let objects = report.map(|cm| ("configmaps", cm)).into_iter().collect();
+        let (ctx, writes) = crate::test_fixtures::recording_context(objects);
+        let leaked = batch_job("snapdel-nas", &["uid-a"], 7200, Some(true));
+        super::super::batch_jobs::delete_batch_job_victims(&ctx.client, vec![&leaked]).await;
+        let writes = writes.lock().unwrap();
+        let seen: Vec<String> = writes.iter().map(|(m, p, _)| format!("{m} {p}")).collect();
+        assert_eq!(seen, deleted, "{labels:?}");
+    }
+}

@@ -77,13 +77,13 @@ fn sample_repository(name: &str) -> Repository {
                 path: "/repo".into(),
                 volume: None,
             }),
-            encryption: Encryption {
+            encryption: Some(Encryption {
                 password_secret_ref: SecretKeyRef {
                     name: "kopia-creds".into(),
                     namespace: None,
                     key: Some("KOPIA_PASSWORD".into()),
                 },
-            },
+            }),
             create: None,
             seed: None,
             bootstrap: None,

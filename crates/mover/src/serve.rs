@@ -13,7 +13,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::workspec::RepositoryConnect;
+use crate::workspec::DirectConnect;
 
 /// UI authentication for the served repository. Externally tagged: exactly one
 /// variant. Mirrors the api crate's `ServerAuth`, minus the secret material.
@@ -59,7 +59,7 @@ pub struct ServerWorkSpec {
     #[serde(default = "default_spec_version")]
     pub version: u32,
     /// How to connect to the repository (reuses the run-once backend contract).
-    pub repository: RepositoryConnect,
+    pub repository: DirectConnect,
     /// Port to listen on; the server always binds `0.0.0.0` so a Service can reach it.
     pub listen_port: u16,
     /// UI authentication mode.

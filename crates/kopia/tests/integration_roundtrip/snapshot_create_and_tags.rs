@@ -17,8 +17,7 @@ async fn snapshot_create_accepts_m4_flag_sweep_and_records_the_description() {
 
     std::fs::write(source_dir.path().join("a.txt"), b"m4 flag sweep\n").unwrap();
 
-    let client = isolated_client(config_dir.path());
-    client
+    let client = isolated_client(config_dir.path())
         .repository_create(
             &ConnectSpec::Filesystem {
                 path: repo_dir.path().to_path_buf(),
@@ -87,8 +86,7 @@ async fn tag_mechanics_first_colon_split_duplicate_keys_and_rewrite_survival() {
 
     std::fs::write(source_dir.path().join("a.txt"), b"tagged\n").unwrap();
 
-    let client = isolated_client(config_dir.path());
-    client
+    let client = isolated_client(config_dir.path())
         .repository_create(
             &ConnectSpec::Filesystem {
                 path: repo_dir.path().to_path_buf(),

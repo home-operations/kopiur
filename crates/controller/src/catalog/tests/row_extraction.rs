@@ -81,7 +81,7 @@ fn rows_and_produced_extraction_respect_labels_and_refs() {
     );
 
     let all = vec![discovered, other_uid, produced];
-    let rows = rows_for("uid-1", &all);
+    let rows = rows_for(&direct(), "uid-1", &all);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].snapshot_id, "aaa");
 

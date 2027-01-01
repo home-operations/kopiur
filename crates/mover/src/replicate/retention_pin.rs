@@ -24,7 +24,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kopiur_kopia::{KopiaClient, KopiaError, PolicyEntry};
+use kopiur_kopia::{DirectClient, DirectReadClient, KopiaError, PolicyEntry};
 use serde_json::Value;
 use tracing::{info, warn};
 
@@ -59,8 +59,8 @@ pub enum PolicyCopyScope {
 /// Copy policies per `mode`, then pin retention for every `selected` identity.
 /// Must succeed before the migrate starts.
 pub async fn prepare_destination_policies(
-    source: &KopiaClient,
-    dest: &KopiaClient,
+    source: &DirectReadClient,
+    dest: &DirectClient,
     mode: PolicyCopyModeSpec,
     scope: PolicyCopyScope,
     selected: &BTreeSet<IdentityTriple>,
@@ -111,15 +111,15 @@ pub async fn prepare_destination_policies(
     Ok(())
 }
 
-async fn list_policies(dest: &KopiaClient) -> Result<Vec<PolicyEntry>, MoverError> {
+async fn list_policies(dest: &DirectClient) -> Result<Vec<PolicyEntry>, MoverError> {
     dest.policy_list()
         .await
         .map_err(op(KopiaOp::DestPolicyList))
 }
 
 async fn copy_policies(
-    source: &KopiaClient,
-    dest: &KopiaClient,
+    source: &DirectReadClient,
+    dest: &DirectClient,
     mode: PolicyCopyModeSpec,
     scope: PolicyCopyScope,
     selected: &BTreeSet<IdentityTriple>,

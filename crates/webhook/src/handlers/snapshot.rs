@@ -9,6 +9,7 @@ use api::snapshot::{Origin, SnapshotSpec};
 
 use super::decode::{decode_object_spec, decode_old_spec, object_namespace, raw_object};
 use super::response::{ensure_finalizer_ops, set_spec_field, with_patch, with_warnings};
+use super::server_access::refuse_foreign_repository;
 use crate::error::{AdmissionError, AdmissionResult};
 use crate::referent::{self, Referent, missing_referent_warning};
 use json_patch::{AddOperation, PatchOperation, jsonptr::PointerBuf};
@@ -135,6 +136,17 @@ pub(super) async fn handle_snapshot(
                 if let Err(e) = api::snapshot::effective_repository_ref(&snap, &policy.spec, ns) {
                     return Err(AdmissionError::Invalid(vec![e]));
                 }
+            }
+            // The mover runs beside this Snapshot and loads the credentials there, which
+            // may be another namespace than the policy's.
+            let consumer = object_namespace(req, obj);
+            let repositories = match &spec.repository {
+                Some(pinned) => vec![pinned],
+                None => api::repository_refs(&policy.spec).collect(),
+            };
+            for repository in repositories {
+                refuse_foreign_repository(req, repository, Some(ns), Some(consumer), Some(client))
+                    .await?;
             }
             // Best-effort securityContext-compatibility warning for THIS run's
             // effective mover — `spec.mover` merged over the policy's (#464). Judging

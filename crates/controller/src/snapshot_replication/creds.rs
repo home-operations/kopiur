@@ -59,21 +59,30 @@ pub(super) async fn resolve_srepl_creds(
         (&src_creds, &repl.spec.source_ref, source),
         (&dst_creds, &repl.spec.destination_ref, dest),
     ] {
+        let storage = repo.direct()?;
         let creds_ctx = io::CredsContext {
             secret_names: &creds.names,
             repo_kind: repo_ref.kind.kind_str(),
             repo_name: &repo_ref.name,
-            repo_secret_namespace: repo.encryption.password_secret_ref.namespace.as_deref(),
+            repo_secret_namespace: storage
+                .encryption()
+                .password_secret_ref
+                .namespace
+                .as_deref(),
         };
         io::ensure_creds_present(&ctx.client, namespace, &creds_ctx).await?;
     }
     // The destination's kopia password rides a dedicated env var
     // (`KOPIUR_DEST_KOPIA_PASSWORD`) via valueFrom on the RESOLVED Secret —
     // when projection renamed the Secret, the projected copy's name.
-    let (pw_name, pw_key) = dest_password_ref(&dst_creds.names, &dest.encryption)?;
+    let (pw_name, pw_key) = dest_password_ref(&dst_creds.names, dest.direct()?.encryption())?;
     let extra_env = vec![dest_password_env(&pw_name, &pw_key)];
     Ok((
-        snapshot_replication_creds_env_from(src_creds.names, &source.encryption, dst_creds.names),
+        snapshot_replication_creds_env_from(
+            src_creds.names,
+            source.direct()?.encryption(),
+            dst_creds.names,
+        ),
         extra_env,
     ))
 }
@@ -92,7 +101,7 @@ pub(super) fn snapshot_replication_creds_env_from(
     source_encryption: &Encryption,
     dest_names: Vec<String>,
 ) -> Vec<jobs::CredsEnvFrom> {
-    let mut creds = io::repo_creds(source_names, source_encryption);
+    let mut creds = io::storage_creds(source_names, source_encryption);
     creds.extend(
         dest_names
             .into_iter()

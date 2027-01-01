@@ -31,7 +31,7 @@ use kopiur_api::common::{
 };
 use kopiur_api::maintenance::RepositoryMaintenanceSpec;
 use kopiur_api::repository::{
-    AnyRepository, BootstrapSpec, RepositoryHealthSpec, RepositoryParameters,
+    AnyRepository, BootstrapSpec, RepositoryHealthSpec, RepositoryParameters, RepositoryRoute,
 };
 use kopiur_api::{Repository, RepositoryPhase, validate};
 
@@ -44,6 +44,7 @@ use crate::io;
 pub(crate) mod bootstrap;
 pub(crate) mod catalog_scan;
 pub(crate) mod inprocess;
+pub(crate) mod park;
 pub(crate) mod shared;
 pub(crate) mod status;
 
@@ -80,6 +81,12 @@ pub async fn reconcile(repo: Arc<Repository>, ctx: Arc<Context>) -> Result<Actio
 async fn reconcile_inner(repo: &Repository, ctx: &Context) -> Result<Action> {
     if let Err(e) = validate::validate_repository_no_inline_retention(&repo.spec) {
         return Err(Error::Validation(e.to_string()));
+    }
+    // Before anything that could create the repository, touch its Maintenance or
+    // start its web UI.
+    if let Some(verdict) = park::park_verdict(repo.any()) {
+        let api = repo.api(&ctx.client);
+        return park::park(ctx, repo, &api, &verdict).await;
     }
     // #380: defensive re-validation of `spec.seed`, at the TOP so it also
     // covers the in-process bare-path filesystem arm below — which never
@@ -163,7 +170,7 @@ async fn reconcile_inner(repo: &Repository, ctx: &Context) -> Result<Action> {
         &name,
         Some(&namespace),
         repo.status.as_ref().and_then(|s| s.phase.as_ref()) == Some(&RepositoryPhase::Ready),
-        repo.status.as_ref().and_then(|s| s.unique_id.as_deref()),
+        repo.pinned_unique_id().as_deref(),
         repo.reinit_ack_raw(),
         &health::reinit_ack_arming(
             repo.status
@@ -204,7 +211,7 @@ async fn reconcile_inner(repo: &Repository, ctx: &Context) -> Result<Action> {
 /// Apply / migrate / tear down the optional kopia web-UI server for a `Repository`.
 /// The server objects live in the Repository's own namespace and are owned by it
 /// (owner-ref GC reaps them on deletion).
-async fn reconcile_repository_server(
+pub(crate) async fn reconcile_repository_server(
     ctx: &Context,
     repo: &Repository,
     namespace: &str,
@@ -212,6 +219,13 @@ async fn reconcile_repository_server(
 ) -> Result<()> {
     use crate::server::{ServerReconcileCtx, reconcile_server, settle_server};
 
+    let route = repo.any().route()?;
+    let storage = match &route {
+        RepositoryRoute::Direct(storage) => storage,
+        // `spec.server` is refused beside a kopia server, and the two cannot be swapped,
+        // so there is nothing to host and nothing to tear down.
+        RepositoryRoute::Server(_) => return Ok(()),
+    };
     let desired_ns = repo.spec.server.as_ref().map(|_| namespace.to_string());
     let observed_ns = repo
         .status
@@ -224,7 +238,7 @@ async fn reconcile_repository_server(
         client: &ctx.client,
         instance: name,
         backend: &repo.spec.backend,
-        encryption: &repo.spec.encryption,
+        encryption: storage.encryption(),
         server: repo.spec.server.as_ref(),
         read_only_mode: !repo.spec.mode.allows_writes(),
         target_namespace: desired_ns,
@@ -287,9 +301,6 @@ impl RepoObject for Repository {
     fn spec_on_namespace_delete(&self) -> NamespaceDeletePolicy {
         self.spec.on_namespace_delete
     }
-    fn status_unique_id(&self) -> Option<&str> {
-        self.status.as_ref().and_then(|s| s.unique_id.as_deref())
-    }
     fn status_last_reverify_at(&self) -> Option<&str> {
         self.status
             .as_ref()
@@ -334,4 +345,4 @@ pub fn error_policy(obj: Arc<Repository>, err: &Error, ctx: Arc<Context>) -> Act
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

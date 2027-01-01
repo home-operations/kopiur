@@ -1,4 +1,5 @@
 use super::*;
+use kopiur_api::repository::CatalogVisibility;
 use kopiur_mover::digest::{DIGEST_BUDGET_BYTES, DigestAlgo, ListedIds, SnapshotIdDigest};
 
 fn window(ids: &[&str]) -> Vec<SnapshotListEntry> {
@@ -45,7 +46,10 @@ fn is_invalid(c: &ListingCoverage) -> bool {
 #[test]
 fn an_untruncated_listing_is_complete_digest_or_not() {
     let r = result(Some(2), &["a", "b"], false, 0, None, None);
-    assert_eq!(coverage_for(&r), ListingCoverage::Complete);
+    assert_eq!(
+        coverage_for(CatalogVisibility::Full, &r),
+        ListingCoverage::Complete
+    );
     let r = result(
         Some(2),
         &["a", "b"],
@@ -54,7 +58,10 @@ fn an_untruncated_listing_is_complete_digest_or_not() {
         Some(ListedIds::Invalid("junk".into())),
         Some(1),
     );
-    assert_eq!(coverage_for(&r), ListingCoverage::Complete);
+    assert_eq!(
+        coverage_for(CatalogVisibility::Full, &r),
+        ListingCoverage::Complete
+    );
 }
 
 #[test]
@@ -62,7 +69,7 @@ fn truncated_without_a_digest_is_partial_with_the_right_reason() {
     // Old movers never set logicalBytes (nor the digest).
     let r = result(Some(5), &["a"], true, 0, None, None);
     assert_eq!(
-        coverage_for(&r),
+        coverage_for(CatalogVisibility::Full, &r),
         ListingCoverage::Partial {
             reason: PartialReason::MoverTooOld
         }
@@ -70,7 +77,7 @@ fn truncated_without_a_digest_is_partial_with_the_right_reason() {
     // A new mover always ships the digest unless it exceeded the budget.
     let r = result(Some(5), &["a"], true, 0, None, Some(10));
     assert_eq!(
-        coverage_for(&r),
+        coverage_for(CatalogVisibility::Full, &r),
         ListingCoverage::Partial {
             reason: PartialReason::OverDigestBudget
         }
@@ -87,7 +94,7 @@ fn a_valid_digest_over_a_truncated_window_is_capped() {
         Some(ListedIds::Digest(digest(&ALL))),
         Some(1),
     );
-    let c = coverage_for(&r);
+    let c = coverage_for(CatalogVisibility::Full, &r);
     let ListingCoverage::Capped { present } = &c else {
         panic!("expected Capped, got {c:?}");
     };
@@ -111,7 +118,10 @@ fn a_size_trimmed_sub_cap_result_is_capped() {
         Some(ListedIds::Digest(digest(&ALL))),
         Some(1),
     );
-    assert!(matches!(coverage_for(&r), ListingCoverage::Capped { .. }));
+    assert!(matches!(
+        coverage_for(CatalogVisibility::Full, &r),
+        ListingCoverage::Capped { .. }
+    ));
 }
 
 #[test]
@@ -126,13 +136,19 @@ fn the_count_cross_check_accounts_for_the_foreign_prefilter() {
         Some(ListedIds::Digest(digest(&ALL))),
         Some(1),
     );
-    assert!(matches!(coverage_for(&r), ListingCoverage::Capped { .. }));
+    assert!(matches!(
+        coverage_for(CatalogVisibility::Full, &r),
+        ListingCoverage::Capped { .. }
+    ));
 }
 
 #[test]
 fn every_untrustworthy_digest_is_partial_invalid() {
     let with = |count: Option<i64>, returned: &[&str], d: ListedIds| {
-        coverage_for(&result(count, returned, true, 0, Some(d), Some(1)))
+        coverage_for(
+            CatalogVisibility::Full,
+            &result(count, returned, true, 0, Some(d), Some(1)),
+        )
     };
     let good = digest(&ALL);
 
@@ -191,13 +207,50 @@ fn an_unsorted_digest_is_partial_invalid() {
         })
         .find(|d| d.decode().is_err())
         .expect("one of the two orders is unsorted");
-    let c = coverage_for(&result(
-        Some(2),
-        &["a"],
-        true,
-        0,
-        Some(ListedIds::Digest(unsorted)),
-        Some(1),
-    ));
+    let c = coverage_for(
+        CatalogVisibility::Full,
+        &result(
+            Some(2),
+            &["a"],
+            true,
+            0,
+            Some(ListedIds::Digest(unsorted)),
+            Some(1),
+        ),
+    );
     assert!(is_invalid(&c), "{c:?}");
+}
+
+/// A kopia server hides what the login may not see, so no listing from one is complete,
+/// not even one that names every row: absence never expires a row there.
+#[test]
+fn a_listing_from_a_kopia_server_never_speaks_for_what_it_leaves_out() {
+    let d = ListedIds::Digest(digest(&["a"]));
+    for r in [
+        result(Some(1), &["a"], false, 0, None, None),
+        result(Some(1), &["a"], true, 0, Some(d), Some(1)),
+        result(Some(9), &["a"], true, 0, None, None),
+    ] {
+        let coverage = coverage_for(CatalogVisibility::AclScoped, &r);
+        assert_eq!(
+            coverage,
+            ListingCoverage::Partial {
+                reason: PartialReason::AclScoped
+            }
+        );
+        let gone = row("gone", "old", Some(t(1)));
+        let listing = window(&["a"]);
+        let plan = plan_catalog(
+            &[gone],
+            &Default::default(),
+            &Default::default(),
+            &Default::default(),
+            &listing,
+            &coverage,
+            None,
+            Utc::now(),
+        );
+        assert_eq!(plan.expire, vec![], "a row that may only be hidden");
+    }
+    assert!(partial_remedy(&PartialReason::AclScoped).contains("none needed"));
 }

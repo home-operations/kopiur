@@ -25,17 +25,24 @@ You choose a backend by **which key you set**, such as `backend.s3` or `backend.
 
 ## Pick your backend
 
-| Backend                                         | Covers                                                       | Spec key             |
-| ----------------------------------------------- | ------------------------------------------------------------ | -------------------- |
-| [S3 & S3-compatible](/backends/s3/)             | Amazon S3, MinIO, RustFS, Ceph RGW, Wasabi, Cloudflare R2, … | `backend.s3`         |
-| [Azure Blob Storage](/backends/azure/)          | Azure Blob containers (key or SAS token)                     | `backend.azure`      |
-| [Google Cloud Storage](/backends/gcs/)          | GCS buckets (service-account key)                            | `backend.gcs`        |
-| [Backblaze B2](/backends/b2/)                   | Backblaze B2 native API                                      | `backend.b2`         |
-| [Filesystem (PVC / NFS)](/backends/filesystem/) | A NAS/PVC or inline NFS export mounted into the mover        | `backend.filesystem` |
-| [SFTP](/backends/sftp/)                         | Any server reachable over SSH/SFTP                           | `backend.sftp`       |
-| [WebDAV](/backends/webdav/)                     | Nextcloud, Apache `mod_dav`, …                               | `backend.webDav`     |
-| [rclone](/backends/rclone/)                     | Google Drive, OneDrive, Dropbox, and dozens more             | `backend.rclone`     |
-| [Google Drive (native)](/backends/gdrive/)      | Google Drive via kopia's native `gdrive` (experimental)      | `backend.gdrive`     |
+| Backend                                         | Covers                                                       | Spec key              |
+| ----------------------------------------------- | ------------------------------------------------------------ | --------------------- |
+| [S3 & S3-compatible](/backends/s3/)             | Amazon S3, MinIO, RustFS, Ceph RGW, Wasabi, Cloudflare R2, … | `backend.s3`          |
+| [Azure Blob Storage](/backends/azure/)          | Azure Blob containers (key or SAS token)                     | `backend.azure`       |
+| [Google Cloud Storage](/backends/gcs/)          | GCS buckets (service-account key)                            | `backend.gcs`         |
+| [Backblaze B2](/backends/b2/)                   | Backblaze B2 native API                                      | `backend.b2`          |
+| [Filesystem (PVC / NFS)](/backends/filesystem/) | A NAS/PVC or inline NFS export mounted into the mover        | `backend.filesystem`  |
+| [SFTP](/backends/sftp/)                         | Any server reachable over SSH/SFTP                           | `backend.sftp`        |
+| [WebDAV](/backends/webdav/)                     | Nextcloud, Apache `mod_dav`, …                               | `backend.webDav`      |
+| [rclone](/backends/rclone/)                     | Google Drive, OneDrive, Dropbox, and dozens more             | `backend.rclone`      |
+| [Google Drive (native)](/backends/gdrive/)      | Google Drive via kopia's native `gdrive` (experimental)      | `backend.gdrive`      |
+| [Kopia server](/backends/kopia-server/)         | A `kopia server` you already run, instead of storage         | `backend.kopiaServer` |
+
+:::note[Two different things are called "kopia server"]
+
+[`backend.kopiaServer`](/backends/kopia-server/) backs up **to** a kopia server you already run. [`spec.server`](/server/) makes Kopiur run kopia's **web UI** for a repository it reaches directly.
+
+:::
 
 ## How to use these pages
 
@@ -56,19 +63,20 @@ The three create-time tunables (`encryption`, `splitter`, `hash`) are fixed fore
 
 ## Credential keys at a glance
 
-The mover reads these **exact** key names from the Secret you reference and feeds them to kopia. `KOPIA_PASSWORD` is required for **every** backend. It can live under a different key if you name that key in `encryption.passwordSecretRef.key`.
+The mover reads these **exact** key names from the Secret you reference and feeds them to kopia. `KOPIA_PASSWORD`, the repository password, is required for every backend except [Kopia server](/backends/kopia-server/), where the server holds it. It can live under a different key if you name that key in `encryption.passwordSecretRef.key`.
 
-| Backend                                | Secret keys (besides `KOPIA_PASSWORD`)                                    | Spec key             |
-| -------------------------------------- | ------------------------------------------------------------------------- | -------------------- |
-| [S3 / S3-compatible](/backends/s3/)    | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, _(opt)_ `AWS_SESSION_TOKEN` | `backend.s3`         |
-| [Azure](/backends/azure/)              | `AZURE_STORAGE_KEY` **or** `AZURE_STORAGE_SAS_TOKEN`                      | `backend.azure`      |
-| [Google Cloud Storage](/backends/gcs/) | `KOPIA_GCS_CREDENTIALS` (the SA-key JSON)                                 | `backend.gcs`        |
-| [Backblaze B2](/backends/b2/)          | `B2_KEY_ID`, `B2_KEY`                                                     | `backend.b2`         |
-| [Filesystem](/backends/filesystem/)    | _(none: only `KOPIA_PASSWORD`)_                                           | `backend.filesystem` |
-| [SFTP](/backends/sftp/)                | `KOPIA_SFTP_KEY_DATA`, `KOPIA_SFTP_KNOWN_HOSTS`                           | `backend.sftp`       |
-| [WebDAV](/backends/webdav/)            | `KOPIA_WEBDAV_USERNAME`, `KOPIA_WEBDAV_PASSWORD`                          | `backend.webDav`     |
-| [rclone](/backends/rclone/)            | `KOPIA_RCLONE_CONFIG` _(via `configSecretRef`)_                           | `backend.rclone`     |
-| [Google Drive](/backends/gdrive/)      | `KOPIA_GDRIVE_CREDENTIALS` _(via `credentialsSecretRef`)_                 | `backend.gdrive`     |
+| Backend                                 | Secret keys (besides `KOPIA_PASSWORD`)                                             | Spec key              |
+| --------------------------------------- | ---------------------------------------------------------------------------------- | --------------------- |
+| [S3 / S3-compatible](/backends/s3/)     | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, _(opt)_ `AWS_SESSION_TOKEN`          | `backend.s3`          |
+| [Azure](/backends/azure/)               | `AZURE_STORAGE_KEY` **or** `AZURE_STORAGE_SAS_TOKEN`                               | `backend.azure`       |
+| [Google Cloud Storage](/backends/gcs/)  | `KOPIA_GCS_CREDENTIALS` (the SA-key JSON)                                          | `backend.gcs`         |
+| [Backblaze B2](/backends/b2/)           | `B2_KEY_ID`, `B2_KEY`                                                              | `backend.b2`          |
+| [Filesystem](/backends/filesystem/)     | _(none: only `KOPIA_PASSWORD`)_                                                    | `backend.filesystem`  |
+| [SFTP](/backends/sftp/)                 | `KOPIA_SFTP_KEY_DATA`, `KOPIA_SFTP_KNOWN_HOSTS`                                    | `backend.sftp`        |
+| [WebDAV](/backends/webdav/)             | `KOPIA_WEBDAV_USERNAME`, `KOPIA_WEBDAV_PASSWORD`                                   | `backend.webDav`      |
+| [rclone](/backends/rclone/)             | `KOPIA_RCLONE_CONFIG` _(via `configSecretRef`)_                                    | `backend.rclone`      |
+| [Google Drive](/backends/gdrive/)       | `KOPIA_GDRIVE_CREDENTIALS` _(via `credentialsSecretRef`)_                          | `backend.gdrive`      |
+| [Kopia server](/backends/kopia-server/) | `KOPIA_PASSWORD` holds the **login's** password, _(via `login.passwordSecretRef`)_ | `backend.kopiaServer` |
 
 :::tip[Cloud clusters: workload identity instead of static keys]
 

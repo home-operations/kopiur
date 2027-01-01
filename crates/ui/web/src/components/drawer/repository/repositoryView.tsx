@@ -10,14 +10,14 @@ import { unknownVariant } from "../../../util/assertNever";
 import { humanBytes, relativeTime } from "../../../util/format";
 import { countFact } from "../../countFact";
 import { cardFacts } from "../../objectCard";
-import { repositoryVerdict } from "../../repository";
+import { repositoryVerdict, storageFact } from "../../repository";
 import { RepositoryActions } from "../../RepositoryActions";
 import type { TopologyModel } from "../../topology/model";
 import { Chain, type ChainItem } from "../Chain";
 import { DrawerHead } from "../DrawerHead";
 import { detailsTab } from "../detailsTab";
 import { DrawerSection, GateFindings } from "../DrawerSection";
-import { GraphFindings, GraphRelationships } from "../GraphSections";
+import { GraphFindings, GraphRelationships, NoCopyFinding } from "../GraphSections";
 import { graphContext } from "../graphFacts";
 import type { DrawerView } from "../views";
 import { MaintenanceCoverage, OverviewTab, SessionsNote, SessionsSection } from "./RepositoryTabs";
@@ -123,10 +123,13 @@ export function repositoryView(
             label: "Snapshots",
             value: countFact(summary.snapshotCount),
           },
-          { label: "Stored", value: humanBytes(summary.totalSizeBytes) },
+          {
+            label: "Stored",
+            value: storageFact(summary.access, humanBytes(summary.totalSizeBytes)),
+          },
           {
             label: "Index blobs",
-            value: countFact(summary.indexBlobCount),
+            value: storageFact(summary.access, countFact(summary.indexBlobCount)),
           },
           {
             label: "Last observed",
@@ -145,6 +148,9 @@ export function repositoryView(
               title="Gates holding this repository"
               namespace={namespace}
             />
+            {graph?.node.replicatesNowhere === true ? (
+              <NoCopyFinding name={summary.name} access={summary.access} />
+            ) : null}
             {graph !== null ? <GraphFindings context={graph} /> : null}
           </>
         }
@@ -162,7 +168,11 @@ export function repositoryView(
         label: "Maintenance",
         render: () => (
           <DrawerSection title="Maintenance" icon={Wrench}>
-            <MaintenanceCoverage maintenance={detail.maintenance} now={now} />
+            <MaintenanceCoverage
+              maintenance={detail.maintenance}
+              access={summary.access}
+              now={now}
+            />
           </DrawerSection>
         ),
       },

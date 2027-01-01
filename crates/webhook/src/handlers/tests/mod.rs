@@ -19,6 +19,8 @@ mod admission_extras;
 mod assessable_sources;
 mod config_label;
 mod policy_identity_fork;
+mod recorded_names;
+mod repointed_policy;
 mod repository_backend;
 mod repository_identity_defaults;
 mod repository_seed;
@@ -33,6 +35,7 @@ mod snapshot_replication;
 /// lookup the webhook makes must admit a reference whose target is absent
 /// (GitOps apply order, `--dry-run=server`), while a genuine API failure on
 /// the fail-closed tenancy gate still denies.
+mod kopia_server;
 mod missing_referents;
 
 /// Build a CREATE `AdmissionRequest` for the given kind/spec, the way the API

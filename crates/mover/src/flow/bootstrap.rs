@@ -6,11 +6,12 @@ pub(crate) mod init;
 pub(crate) mod observe;
 pub(crate) mod result;
 pub(crate) mod seed;
+pub(crate) mod server;
 
 use kopiur_kopia::{ConnectSpec, KopiaClient, KopiaError, KopiaErrorClass};
 use tracing::{error, info};
 
-use kopiur_mover::bootstrap::{BootstrapInitAction, BootstrapResult, SeedOutcome};
+use kopiur_mover::bootstrap::{BootstrapInitAction, BootstrapResult, RecordedAs, SeedOutcome};
 use kopiur_mover::error::{MoverError, Result};
 use kopiur_mover::workspec::{BootstrapRepositoryOp, MoverWorkSpec};
 
@@ -24,6 +25,8 @@ use crate::flow::bootstrap::observe::{
 };
 use crate::flow::bootstrap::result::write_bootstrap_result;
 use crate::flow::bootstrap::seed::SeedStep;
+use crate::flow::bootstrap::server::run_server_bootstrap;
+use crate::flow::connect::{OpenRepository, PreparedConnect};
 
 /// Drive a `BootstrapRepository` run: connect/create, write the result to the
 /// work-spec ConfigMap (so the controller can read it even on failure), and
@@ -32,7 +35,7 @@ pub(crate) async fn run_bootstrap_flow(
     client: &KopiaClient,
     spec: &MoverWorkSpec,
     op: &BootstrapRepositoryOp,
-    connect: &ConnectSpec,
+    connect: Result<PreparedConnect>,
     result_configmap: Option<&str>,
     kopia_binary: Option<&str>,
 ) -> Result<()> {
@@ -42,7 +45,15 @@ pub(crate) async fn run_bootstrap_flow(
         repository = %spec.target_ref.name,
         "bootstrapping repository"
     );
-    let result = run_bootstrap(client, spec, op, connect, kopia_binary).await;
+    let result = match connect {
+        Ok(PreparedConnect::Direct(connect)) => {
+            run_bootstrap(client, spec, op, &connect, kopia_binary).await
+        }
+        Ok(PreparedConnect::Server(server)) => {
+            run_server_bootstrap(client, spec, op, &server).await
+        }
+        Err(e) => BootstrapResult::from_mover_error(&e),
+    };
     // Persist BEFORE returning: a failed bootstrap still exits non-zero (so the
     // Job is marked Failed and backoff is bounded), but the controller must be
     // able to read the structured failure to set an actionable Repository status.
@@ -82,8 +93,8 @@ pub(crate) async fn run_bootstrap_flow(
     }
 }
 
-/// The bootstrap routine: connect-first (adopt an existing repo), create only
-/// when gated by [`should_attempt_create`], then read identity + catalog.
+/// The bootstrap routine for direct storage: connect-first (adopt an existing repo),
+/// create only when gated by [`should_attempt_create`], then read identity + catalog.
 async fn run_bootstrap(
     client: &KopiaClient,
     spec: &MoverWorkSpec,
@@ -113,18 +124,20 @@ async fn run_bootstrap(
     };
 
     if !init.created {
-        restamp_existing_owner(client, op, init.created, init.seeded).await;
+        restamp_existing_owner(&init.repository, op, init.created, init.seeded).await;
     }
+
+    let session = init.repository.reader();
 
     // One status read serves both the unique id and the epoch-parameter reconcile below —
     // it already sits after the create/connect and after the maintenance-owner block, which
     // is exactly where the mutable parameters can be applied.
-    let status = match client.repository_status().await {
+    let status = match session.repository_status().await {
         Ok(s) => s,
         Err(e) => return BootstrapResult::failed(&e),
     };
     let unique_id = Some(status.unique_id_hex.clone());
-    let (status, epoch_error) = reconcile_parameters(client, op, status).await;
+    let (status, epoch_error) = reconcile_parameters(&init.repository, op, status).await;
     let observed_epoch = status
         .content_format
         .epoch_parameters
@@ -137,7 +150,7 @@ async fn run_bootstrap(
         .as_ref()
         .map(kopiur_mover::workspec::observed_blob_retention);
 
-    let listing = match bootstrap_listing(client, op).await {
+    let listing = match bootstrap_listing(session, op).await {
         Ok(listing) => listing,
         Err(result) => return *result,
     };
@@ -145,8 +158,8 @@ async fn run_bootstrap(
     if let Some(result) = seed_backstop(op, snapshot_count) {
         return result;
     }
-    let catalog = prepare_catalog(op, listing, snapshot_count);
-    let index_blob_count = read_index_blob_count(client).await;
+    let catalog = prepare_catalog(op, RecordedAs::Policy, listing, snapshot_count);
+    let index_blob_count = read_index_blob_count(session).await;
 
     let (snapshots, truncated, foreign_suffix_dropped, listed_ids, logical_bytes) = match catalog {
         Some(p) => (
@@ -181,6 +194,8 @@ async fn run_bootstrap(
 /// How the first connect was answered: what this run initialized, and the
 /// seed outcome it owes the controller.
 struct InitOutcome {
+    /// The repository, open and throttled.
+    repository: OpenRepository,
     /// This run initialized the repository with `repository create`.
     created: bool,
     /// `seeded` is blob-mode seeding's counterpart to `created`: the repository
@@ -215,37 +230,44 @@ async fn apply_init_action(
     kopia_binary: Option<&str>,
     probe: BootstrapProbe,
 ) -> SeedStep<InitOutcome> {
-    let (connect_err, local_initialized, uninitialized) =
-        (probe.err, probe.local_initialized, probe.uninitialized);
-    let mut init = InitOutcome {
-        created: false,
-        seeded: false,
-        seed_outcome: probe.already_initialized,
-    };
-    match probe.action {
-        // Connected and usable — the ordinary connect-to-existing path.
-        BootstrapInitAction::Proceed => {}
-        BootstrapInitAction::Fail => {
-            // `Fail` is only ever returned for a FAILED connect, so the error is
-            // present. Expressed as a match rather than an unwrap so a future
-            // rearrangement degrades to carrying on with a repository that IS
-            // connected, instead of panicking mid-disaster-recovery.
-            if let Some(e) = connect_err.as_ref() {
-                return Err(Box::new(bootstrap_declined(
-                    op,
-                    &spec.target_ref,
-                    e,
-                    uninitialized,
-                )));
-            }
-        }
+    let BootstrapProbe {
+        connected,
+        local_initialized,
+        uninitialized,
+        already_initialized,
+        action,
+    } = probe;
+    match action {
+        // `Proceed` is only ever returned for a connect that succeeded (the ordinary
+        // connect-to-existing path) and `Fail` for one that failed, so the connect's own
+        // result carries the answer to both.
+        BootstrapInitAction::Proceed | BootstrapInitAction::Fail => match connected {
+            Ok(repository) => Ok(InitOutcome {
+                repository,
+                created: false,
+                seeded: false,
+                seed_outcome: already_initialized,
+            }),
+            Err(e) => Err(Box::new(bootstrap_declined(
+                op,
+                &spec.target_ref,
+                &e,
+                uninitialized,
+            ))),
+        },
         BootstrapInitAction::Create => {
             info!(
-                class = ?connect_err.as_ref().map(KopiaError::class),
+                class = ?connected.as_ref().err().map(KopiaError::class),
                 "connect failed; attempting repository create"
             );
-            bootstrap_create_arm(client, op, connect_spec, cache, &spec.throttle).await?;
-            init.created = true;
+            let repository =
+                bootstrap_create_arm(client, op, connect_spec, cache, &spec.throttle).await?;
+            Ok(InitOutcome {
+                repository,
+                created: true,
+                seeded: false,
+                seed_outcome: already_initialized,
+            })
         }
         BootstrapInitAction::Seed => {
             // Unreachable without a seed (`Seed` is only ever returned when one
@@ -262,7 +284,7 @@ async fn apply_init_action(
                     "bootstrap_init_action selected Seed for a work spec that carries no spec.seed payload",
                 )));
             };
-            let (was_created, outcome) = bootstrap_seed_arm(
+            let (repository, created, outcome) = bootstrap_seed_arm(
                 client,
                 spec,
                 op,
@@ -273,10 +295,12 @@ async fn apply_init_action(
                 local_initialized,
             )
             .await?;
-            init.created = was_created;
-            init.seeded = !was_created;
-            init.seed_outcome = Some(outcome);
+            Ok(InitOutcome {
+                repository,
+                created,
+                seeded: !created,
+                seed_outcome: Some(outcome),
+            })
         }
     }
-    Ok(init)
 }

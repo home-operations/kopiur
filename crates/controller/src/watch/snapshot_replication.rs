@@ -8,8 +8,6 @@ use kube::runtime::reflector::{ObjectRef, Store};
 
 use kopiur_api::{ClusterRepository, Repository, SnapshotReplication};
 
-use crate::io;
-
 use super::predicates::*;
 
 // Sibling items, in scope for intra-doc links only.
@@ -79,15 +77,7 @@ pub fn secret_to_snapshot_replications(
     let hit: Vec<(String, String)> = repo_store
         .state()
         .iter()
-        .filter(|r| {
-            repo_references_secret(
-                &r.spec.backend,
-                &r.spec.encryption,
-                r.namespace().as_deref(),
-                &sec_ns,
-                &sec_name,
-            )
-        })
+        .filter(|r| repo_references_secret(&***r, &sec_ns, &sec_name, None))
         .filter_map(|r| r.namespace().map(|ns| (ns, r.name_any())))
         .collect();
     if hit.is_empty() {
@@ -106,6 +96,7 @@ pub fn secret_to_snapshot_replications_via_cluster(
     srepl_store: &Store<SnapshotReplication>,
     crepo_store: &Store<ClusterRepository>,
     secret: &PartialObjectMeta<Secret>,
+    operator_ns: Option<&str>,
 ) -> Vec<ObjectRef<SnapshotReplication>> {
     let (Some(sec_ns), sec_name) = (secret.namespace(), secret.name_any()) else {
         return Vec::new();
@@ -113,15 +104,7 @@ pub fn secret_to_snapshot_replications_via_cluster(
     let hit: Vec<String> = crepo_store
         .state()
         .iter()
-        .filter(|r| {
-            repo_references_secret(
-                &r.spec.backend,
-                &r.spec.encryption,
-                None,
-                &sec_ns,
-                &sec_name,
-            )
-        })
+        .filter(|r| repo_references_secret(&***r, &sec_ns, &sec_name, operator_ns))
         .map(|r| r.name_any())
         .collect();
     if hit.is_empty() {
@@ -148,7 +131,7 @@ pub fn configmap_to_snapshot_replications(
         .state()
         .iter()
         .filter(|r| {
-            io::backend_tls_ca_configmap(&r.spec.backend) == Some(cm_name.as_str())
+            references_ca_bundle(&r.spec.backend, &cm_name)
                 && r.namespace().as_deref() == Some(cm_ns.as_str())
         })
         .filter_map(|r| r.namespace().map(|ns| (ns, r.name_any())))
@@ -174,7 +157,7 @@ pub fn configmap_to_snapshot_replications_via_cluster(
     let hit: Vec<String> = crepo_store
         .state()
         .iter()
-        .filter(|r| io::backend_tls_ca_configmap(&r.spec.backend) == Some(cm_name.as_str()))
+        .filter(|r| references_ca_bundle(&r.spec.backend, &cm_name))
         .map(|r| r.name_any())
         .collect();
     if hit.is_empty() {

@@ -14,9 +14,12 @@ use super::*;
 use crate::batch_delete::HealRefusal;
 use crate::status::FailureBlock;
 
+mod server;
+use server::server_leaves;
+
 /// How many leaf failures exist across [`MoverError`] and its nested enums.
 /// Bump it together with the new row (and the [`leaf_name`] arm).
-const LEAF_COUNT: usize = 38;
+const LEAF_COUNT: usize = 48;
 
 /// The leaf variant's name, through the nesting. Exhaustive at BOTH levels — no
 /// `_ =>` — so it is the compile-time witness that the table names every leaf.
@@ -38,12 +41,14 @@ fn leaf_name(e: &MoverError) -> &'static str {
         MoverError::ReadyMarkerWrite { .. } => "ReadyMarkerWrite",
         MoverError::Verify(v) => match v {
             VerifyError::VerifyNoSnapshot { .. } => "VerifyNoSnapshot",
+            VerifyError::VerifyNoVisibleSnapshot { .. } => "VerifyNoVisibleSnapshot",
             VerifyError::ScratchNotWritable { .. } => "ScratchNotWritable",
             VerifyError::SuccessExprFalse { .. } => "SuccessExprFalse",
             VerifyError::SuccessExprEval { .. } => "SuccessExprEval",
         },
         MoverError::Restore(r) => match r {
             RestoreError::RestoreNoSnapshot { .. } => "RestoreNoSnapshot",
+            RestoreError::RestoreNoVisibleSnapshot { .. } => "RestoreNoVisibleSnapshot",
             RestoreError::RestorePathsMissing { .. } => "RestorePathsMissing",
             RestoreError::PartialRestoreInvalid { .. } => "PartialRestoreInvalid",
             RestoreError::RestoreTargetDir { .. } => "RestoreTargetDir",
@@ -57,6 +62,7 @@ fn leaf_name(e: &MoverError) -> &'static str {
         MoverError::StatusRead { .. } => "StatusRead",
         MoverError::ResultSerialize { .. } => "ResultSerialize",
         MoverError::ResultConfigMapPatch { .. } => "ResultConfigMapPatch",
+        MoverError::ResultConfigMapRead { .. } => "ResultConfigMapRead",
         MoverError::Replication(r) => match r {
             ReplicationError::DestPasswordMissing { .. } => "DestPasswordMissing",
             ReplicationError::RetentionNotPinned { .. } => "RetentionNotPinned",
@@ -64,6 +70,15 @@ fn leaf_name(e: &MoverError) -> &'static str {
             ReplicationError::CopyCrSyncIncomplete { .. } => "CopyCrSyncIncomplete",
             ReplicationError::ReplicationCrList { .. } => "ReplicationCrList",
             ReplicationError::PruneIncomplete { .. } => "PruneIncomplete",
+        },
+        MoverError::Server(s) => match s {
+            ServerRunError::OperationNeedsStorage { .. } => "OperationNeedsStorage",
+            ServerRunError::SettingNeedsStorage { .. } => "SettingNeedsStorage",
+            ServerRunError::ReadOnlyRepository { .. } => "ReadOnlyRepository",
+            ServerRunError::CaBundleInvalid(_) => "CaBundleInvalid",
+            ServerRunError::CaFileNotInEnvironment { .. } => "CaFileNotInEnvironment",
+            ServerRunError::CaFileWrite { .. } => "CaFileWrite",
+            ServerRunError::DeletesRefused { .. } => "DeletesRefused",
         },
         MoverError::SeedPasswordMissing { .. } => "SeedPasswordMissing",
         MoverError::Telemetry(_) => "Telemetry",
@@ -126,6 +141,9 @@ fn restore_leaves() -> Vec<fn() -> RestoreError> {
         || RestoreError::RestoreNoSnapshot {
             identity: "u@h:/p".into(),
         },
+        || RestoreError::RestoreNoVisibleSnapshot {
+            identity: "u@h:/p".into(),
+        },
         || RestoreError::RestorePathsMissing {
             snapshot_id: "k1".into(),
             missing: vec!["a".into()],
@@ -146,6 +164,9 @@ fn restore_leaves() -> Vec<fn() -> RestoreError> {
 fn verify_leaves() -> Vec<fn() -> VerifyError> {
     vec![
         || VerifyError::VerifyNoSnapshot {
+            source_path: "/p".into(),
+        },
+        || VerifyError::VerifyNoVisibleSnapshot {
             source_path: "/p".into(),
         },
         || VerifyError::ScratchNotWritable {
@@ -287,6 +308,14 @@ fn top_level_leaves() -> Vec<(MoverError, KopiaErrorClass)> {
             Unknown,
         ),
         (
+            MoverError::ResultConfigMapRead {
+                configmap: "cm".into(),
+                namespace: "ns".into(),
+                source: Box::new(json()),
+            },
+            Unknown,
+        ),
+        (
             MoverError::SeedPasswordMissing {
                 env_key: crate::env::SEED_KOPIA_PASSWORD,
             },
@@ -348,6 +377,10 @@ fn all_leaves() -> Vec<(MoverError, KopiaErrorClass)> {
     for mk in replication_leaves() {
         assert_transparent(&mk(), &MoverError::from(mk()));
         rows.push((mk().into(), KopiaErrorClass::Unknown));
+    }
+    for (mk, class) in server_leaves() {
+        assert_transparent(&mk(), &MoverError::from(mk()));
+        rows.push((mk().into(), class));
     }
     rows
 }

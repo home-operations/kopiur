@@ -4,14 +4,16 @@
 use std::time::Duration;
 
 use kopiur_api::common::ResolvedIdentity;
-use kopiur_kopia::{KopiaClient, SnapshotSource, filter_as_of, pick_offset};
-use tracing::info;
+use kopiur_api::repository::CatalogVisibility;
+use kopiur_kopia::{ReadSession, SnapshotSource, filter_as_of, pick_offset};
+use tracing::{info, warn};
 
 use kopiur_mover::error::{KopiaOp, MoverError, RestoreError, Result};
 use kopiur_mover::resolve::resolved_identity_of;
 use kopiur_mover::status::{StatusReporter, StatusUpdate};
 use kopiur_mover::workspec::{RestoreOp, RestoreSelector};
 
+use crate::flow::connect::FlowRoute;
 use crate::flow::restore::restore_snapshot;
 
 /// Resolve an object-store restore source in-Job and restore it. The controller
@@ -26,8 +28,8 @@ use crate::flow::restore::restore_snapshot;
 /// `waitTimeout` deadline (an absolute instant the controller anchored at the
 /// Restore's creation) passes, then apply `onMissingSnapshot` — `Continue` leaves
 /// the target empty (deploy-or-restore), `Fail` errors.
-pub(crate) async fn resolve_and_restore(
-    client: &KopiaClient,
+pub(crate) async fn resolve_and_restore<R: FlowRoute>(
+    client: &ReadSession<R>,
     op: &RestoreOp,
     sel: &RestoreSelector,
     reporter: &StatusReporter,
@@ -49,7 +51,7 @@ pub(crate) async fn resolve_and_restore(
             break;
         }
     }
-    honor_on_missing(sel, &filter, reporter).await
+    honor_on_missing(sel, &filter, R::VISIBILITY, reporter).await
 }
 
 /// Reuse a snapshot a prior attempt of THIS Job already pinned, so a pod retry
@@ -57,8 +59,8 @@ pub(crate) async fn resolve_and_restore(
 /// appeared since (the controller never pins the deferred path, so a non-empty
 /// resolved here can only be the mover's own pre-restore pin). `None` when
 /// nothing was pinned yet.
-async fn restore_prior_pin(
-    client: &KopiaClient,
+async fn restore_prior_pin<R: FlowRoute>(
+    client: &ReadSession<R>,
     op: &RestoreOp,
     sel: &RestoreSelector,
     filter: &SnapshotSource,
@@ -98,8 +100,8 @@ fn wait_deadline(sel: &RestoreSelector) -> Option<chrono::DateTime<chrono::Utc>>
 }
 
 /// A snapshot matched: pin the choice, then restore it.
-async fn pin_and_restore(
-    client: &KopiaClient,
+async fn pin_and_restore<R: FlowRoute>(
+    client: &ReadSession<R>,
     op: &RestoreOp,
     sel: &RestoreSelector,
     filter: &SnapshotSource,
@@ -168,17 +170,26 @@ async fn wait_before_relisting(
 async fn honor_on_missing(
     sel: &RestoreSelector,
     filter: &SnapshotSource,
+    visibility: CatalogVisibility,
     reporter: &StatusReporter,
 ) -> Result<StatusUpdate> {
     use kopiur_api::restore::{ResolutionOutcome, ResolvedRestore};
 
     match sel.on_missing {
         kopiur_api::restore::OnMissingSnapshot::Continue => {
-            info!(
-                identity = %filter.identity(),
-                "no snapshot matched the restore source; onMissingSnapshot=Continue, leaving \
-                 the target empty",
-            );
+            match visibility {
+                CatalogVisibility::Full => info!(
+                    identity = %filter.identity(),
+                    "no snapshot matched the restore source; onMissingSnapshot=Continue, leaving \
+                     the target empty",
+                ),
+                CatalogVisibility::AclScoped => warn!(
+                    identity = %filter.identity(),
+                    "no snapshot matched the restore source; onMissingSnapshot=Continue, leaving \
+                     the target empty. If there is one, the kopia server hides it: allow this \
+                     login to read the snapshots of this identity",
+                ),
+            }
             // Pin the empty outcome before completing, for the same durability/
             // adoption reasons as the snapshot case.
             reporter
@@ -190,10 +201,16 @@ async fn honor_on_missing(
                 .await;
             Ok(StatusUpdate::completed_empty(chrono::Utc::now()))
         }
-        kopiur_api::restore::OnMissingSnapshot::Fail => Err(RestoreError::RestoreNoSnapshot {
-            identity: filter.identity(),
-        }
-        .into()),
+        kopiur_api::restore::OnMissingSnapshot::Fail => Err(no_snapshot(visibility, filter).into()),
+    }
+}
+
+/// The error for "nothing matched", given what a listing shows.
+pub(crate) fn no_snapshot(visibility: CatalogVisibility, filter: &SnapshotSource) -> RestoreError {
+    let identity = filter.identity();
+    match visibility {
+        CatalogVisibility::Full => RestoreError::RestoreNoSnapshot { identity },
+        CatalogVisibility::AclScoped => RestoreError::RestoreNoVisibleSnapshot { identity },
     }
 }
 
@@ -240,8 +257,8 @@ pub(crate) fn pick_selected(
 }
 
 /// List `filter`'s snapshots and [`pick_selected`] one.
-pub(crate) async fn list_selected(
-    client: &KopiaClient,
+pub(crate) async fn list_selected<R: FlowRoute>(
+    client: &ReadSession<R>,
     filter: &SnapshotSource,
     cutoff: Option<chrono::DateTime<chrono::Utc>>,
     offset: i64,

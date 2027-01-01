@@ -1,0 +1,2320 @@
+{
+  "ClusterRepository: a probe that found another repository": [
+    {
+      "body": {
+        "status": {
+          "allowedNamespaceCount": 2,
+          "backend": "S3",
+          "conditions": [
+            {
+              "lastTransitionTime": "<now>",
+              "message": "connected to the existing repository",
+              "observedGeneration": 3,
+              "reason": "Bootstrapped",
+              "status": "True",
+              "type": "Bootstrapped"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "the last health probe reached the backend and the repository is present",
+              "observedGeneration": 3,
+              "reason": "Reachable",
+              "status": "True",
+              "type": "BackendReachable"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "connected to the existing repository",
+              "observedGeneration": 3,
+              "reason": "Bootstrapped",
+              "status": "True",
+              "type": "Ready"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "connected to the existing repository",
+              "observedGeneration": 3,
+              "reason": "Settled",
+              "status": "False",
+              "type": "Reconciling"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "connected to the existing repository",
+              "observedGeneration": 3,
+              "reason": "NotStalled",
+              "status": "False",
+              "type": "Stalled"
+            }
+          ],
+          "health": {
+            "consecutiveProbeFailures": null,
+            "firstFailureAt": null,
+            "lastHealthyAt": "<now>",
+            "lastProbeAt": "<now>",
+            "probeAttemptAt": null
+          },
+          "observedGeneration": 3,
+          "phase": "Ready",
+          "resolvedCredentialVersion": "1",
+          "uniqueId": "9f3a"
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/clusterrepositories/shared/status"
+    },
+    {
+      "body": {
+        "apiVersion": "kopiur.home-operations.com/v1alpha1",
+        "kind": "Maintenance",
+        "metadata": {
+          "name": "shared",
+          "namespace": "kopiur-system",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "ClusterRepository",
+              "name": "shared",
+              "uid": "uid-shared"
+            }
+          ]
+        },
+        "spec": {
+          "ownership": {
+            "owner": "kopiur/clusterrepository/shared",
+            "takeoverPolicy": "Never"
+          },
+          "repository": {
+            "kind": "ClusterRepository",
+            "name": "shared"
+          },
+          "schedule": {
+            "full": {
+              "cron": "0 3 * * *",
+              "jitter": "1h"
+            },
+            "quick": {
+              "cron": "0 */6 * * *",
+              "jitter": "30m"
+            }
+          }
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/kopiur-system/maintenances/shared"
+    },
+    {
+      "body": {
+        "status": {
+          "conditions": [
+            {
+              "lastTransitionTime": "<now>",
+              "message": "connected to the existing repository",
+              "observedGeneration": 3,
+              "reason": "Bootstrapped",
+              "status": "True",
+              "type": "Bootstrapped"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "the last health probe reached the backend and the repository is present",
+              "observedGeneration": 3,
+              "reason": "Reachable",
+              "status": "True",
+              "type": "BackendReachable"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "connected to the existing repository",
+              "observedGeneration": 3,
+              "reason": "Bootstrapped",
+              "status": "True",
+              "type": "Ready"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "connected to the existing repository",
+              "observedGeneration": 3,
+              "reason": "Settled",
+              "status": "False",
+              "type": "Reconciling"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "connected to the existing repository",
+              "observedGeneration": 3,
+              "reason": "NotStalled",
+              "status": "False",
+              "type": "Stalled"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "maintenance is enabled for ClusterRepository shared, but the operator could not create its Maintenance in namespace kopiur-system (retried every reconcile; error in the operator log). Fix: check the namespace exists and the operator has RBAC to write Maintenance there",
+              "observedGeneration": 3,
+              "reason": "MaintenanceApplyFailed",
+              "status": "False",
+              "type": "MaintenanceConfigured"
+            }
+          ]
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/clusterrepositories/shared/status"
+    },
+    {
+      "body": {
+        "propagationPolicy": "Background"
+      },
+      "request": "DELETE /apis/batch/v1/namespaces/kopia-system/jobs/shared-discovery"
+    },
+    {
+      "body": {},
+      "request": "DELETE /api/v1/namespaces/kopia-system/configmaps/shared-discovery"
+    },
+    {
+      "action": "Action { requeue_after: Some(300s) }"
+    }
+  ],
+  "ClusterRepository: connected": [
+    {
+      "body": {
+        "status": {
+          "allowedNamespaceCount": 2,
+          "backend": "S3",
+          "conditions": [
+            {
+              "lastTransitionTime": "<now>",
+              "message": "created a new repository",
+              "observedGeneration": 3,
+              "reason": "Bootstrapped",
+              "status": "True",
+              "type": "Bootstrapped"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "content-index blob count is within the configured threshold",
+              "observedGeneration": 3,
+              "reason": "Healthy",
+              "status": "True",
+              "type": "IndexBlobHealth"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "the last health probe reached the backend and the repository is present",
+              "observedGeneration": 3,
+              "reason": "Reachable",
+              "status": "True",
+              "type": "BackendReachable"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "created a new repository",
+              "observedGeneration": 3,
+              "reason": "Bootstrapped",
+              "status": "True",
+              "type": "Ready"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "created a new repository",
+              "observedGeneration": 3,
+              "reason": "Settled",
+              "status": "False",
+              "type": "Reconciling"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "created a new repository",
+              "observedGeneration": 3,
+              "reason": "NotStalled",
+              "status": "False",
+              "type": "Stalled"
+            }
+          ],
+          "health": {
+            "consecutiveProbeFailures": null,
+            "firstFailureAt": null,
+            "lastHealthyAt": "<now>",
+            "lastProbeAt": "<now>",
+            "probeAttemptAt": null
+          },
+          "observedGeneration": 3,
+          "phase": "Ready",
+          "resolvedCredentialVersion": "1",
+          "storageStats": {
+            "indexBlobCount": 12,
+            "indexBlobCountAt": "2026-12-01T00:00:00Z"
+          },
+          "uniqueId": "9f3a"
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/clusterrepositories/shared/status"
+    },
+    {
+      "body": {
+        "apiVersion": "kopiur.home-operations.com/v1alpha1",
+        "kind": "Maintenance",
+        "metadata": {
+          "name": "shared",
+          "namespace": "kopiur-system",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "ClusterRepository",
+              "name": "shared",
+              "uid": "uid-shared"
+            }
+          ]
+        },
+        "spec": {
+          "ownership": {
+            "owner": "kopiur/clusterrepository/shared",
+            "takeoverPolicy": "Never"
+          },
+          "repository": {
+            "kind": "ClusterRepository",
+            "name": "shared"
+          },
+          "schedule": {
+            "full": {
+              "cron": "0 3 * * *",
+              "jitter": "1h"
+            },
+            "quick": {
+              "cron": "0 */6 * * *",
+              "jitter": "30m"
+            }
+          }
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/kopiur-system/maintenances/shared"
+    },
+    {
+      "body": {
+        "status": {
+          "conditions": [
+            {
+              "lastTransitionTime": "<now>",
+              "message": "created a new repository",
+              "observedGeneration": 3,
+              "reason": "Bootstrapped",
+              "status": "True",
+              "type": "Bootstrapped"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "content-index blob count is within the configured threshold",
+              "observedGeneration": 3,
+              "reason": "Healthy",
+              "status": "True",
+              "type": "IndexBlobHealth"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "the last health probe reached the backend and the repository is present",
+              "observedGeneration": 3,
+              "reason": "Reachable",
+              "status": "True",
+              "type": "BackendReachable"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "created a new repository",
+              "observedGeneration": 3,
+              "reason": "Bootstrapped",
+              "status": "True",
+              "type": "Ready"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "created a new repository",
+              "observedGeneration": 3,
+              "reason": "Settled",
+              "status": "False",
+              "type": "Reconciling"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "created a new repository",
+              "observedGeneration": 3,
+              "reason": "NotStalled",
+              "status": "False",
+              "type": "Stalled"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "maintenance is enabled for ClusterRepository shared, but the operator could not create its Maintenance in namespace kopiur-system (retried every reconcile; error in the operator log). Fix: check the namespace exists and the operator has RBAC to write Maintenance there",
+              "observedGeneration": 3,
+              "reason": "MaintenanceApplyFailed",
+              "status": "False",
+              "type": "MaintenanceConfigured"
+            }
+          ]
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/clusterrepositories/shared/status"
+    },
+    {
+      "action": "Action { requeue_after: Some(300s) }"
+    }
+  ],
+  "ClusterRepository: first bootstrap": [
+    {
+      "body": {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+          "labels": {
+            "app.kubernetes.io/managed-by": "kopiur",
+            "kopiur.home-operations.com/cluster-repository": "shared"
+          },
+          "name": "shared-discovery",
+          "namespace": "kopia-system",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "ClusterRepository",
+              "name": "shared",
+              "uid": "uid-shared"
+            }
+          ]
+        }
+      },
+      "request": "PATCH /api/v1/namespaces/kopia-system/configmaps/shared-discovery"
+    },
+    {
+      "body": {
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "metadata": {
+          "annotations": {
+            "kopiur.home-operations.com/bootstrap-credential-version": "1",
+            "kopiur.home-operations.com/bootstrap-generation": "3"
+          },
+          "labels": {
+            "app.kubernetes.io/managed-by": "kopiur",
+            "kopiur.home-operations.com/cluster-repository": "shared"
+          },
+          "name": "shared-discovery",
+          "namespace": "kopia-system",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "ClusterRepository",
+              "name": "shared",
+              "uid": "uid-shared"
+            }
+          ]
+        },
+        "spec": {
+          "activeDeadlineSeconds": 120,
+          "backoffLimit": 2,
+          "template": {
+            "metadata": {
+              "labels": {
+                "app.kubernetes.io/managed-by": "kopiur",
+                "kopiur.home-operations.com/cluster-repository": "shared"
+              }
+            },
+            "spec": {
+              "containers": [
+                {
+                  "env": [
+                    {
+                      "name": "KOPIUR_WORK_SPEC",
+                      "value": "{\"version\":1,\"operation\":{\"bootstrapRepository\":{\"autoCreate\":true,\"maintenanceOwner\":\"kopiur@kopiur-clusterrepository-shared\",\"scanCatalog\":true,\"probeOnly\":false,\"createOptions\":{\"splitter\":\"DYNAMIC-4M-BUZHASH\"},\"epochParameters\":{\"minDuration\":\"6h\"},\"restampPolicy\":\"anyStale\"}},\"identity\":{\"username\":\"kopiur-bootstrap\",\"hostname\":\"shared\",\"sourcePath\":\"\"},\"repository\":{\"s3\":{\"bucket\":\"b\"}},\"targetRef\":{\"apiVersion\":\"kopiur.home-operations.com/v1alpha1\",\"kind\":\"ClusterRepository\",\"name\":\"shared\",\"namespace\":\"kopia-system\"},\"hookPlan\":{\"pre\":[],\"post\":[]},\"options\":{\"progressIntervalSecs\":5},\"cache\":{},\"throttle\":{\"uploadBytesPerSecond\":1024}}"
+                    },
+                    {
+                      "name": "KOPIA_CACHE_DIRECTORY",
+                      "value": "/var/cache/kopia/cache"
+                    },
+                    {
+                      "name": "KOPIA_LOG_DIR",
+                      "value": "/var/cache/kopia/logs"
+                    },
+                    {
+                      "name": "KOPIA_CONFIG_PATH",
+                      "value": "/var/cache/kopia/repository.config"
+                    },
+                    {
+                      "name": "KOPIUR_RESULT_CONFIGMAP",
+                      "value": "shared-discovery"
+                    }
+                  ],
+                  "envFrom": [
+                    {
+                      "secretRef": {
+                        "name": "pw",
+                        "optional": false
+                      }
+                    },
+                    {
+                      "secretRef": {
+                        "name": "keys",
+                        "optional": false
+                      }
+                    }
+                  ],
+                  "image": "example.com/kopiur-mover:test",
+                  "name": "mover",
+                  "securityContext": {
+                    "allowPrivilegeEscalation": false,
+                    "capabilities": {
+                      "drop": ["ALL"]
+                    },
+                    "readOnlyRootFilesystem": false,
+                    "runAsNonRoot": true,
+                    "seccompProfile": {
+                      "type": "RuntimeDefault"
+                    }
+                  },
+                  "volumeMounts": [
+                    {
+                      "mountPath": "/var/cache/kopia",
+                      "name": "kopia-cache"
+                    }
+                  ]
+                }
+              ],
+              "restartPolicy": "Never",
+              "securityContext": {
+                "fsGroup": 65532,
+                "fsGroupChangePolicy": "OnRootMismatch"
+              },
+              "volumes": [
+                {
+                  "emptyDir": {},
+                  "name": "kopia-cache"
+                }
+              ]
+            }
+          },
+          "ttlSecondsAfterFinished": 3600
+        }
+      },
+      "request": "PATCH /apis/batch/v1/namespaces/kopia-system/jobs/shared-discovery"
+    },
+    {
+      "body": {
+        "status": {
+          "backend": "S3",
+          "health": {
+            "probeAttemptAt": null
+          },
+          "phase": "Initializing"
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/clusterrepositories/shared/status"
+    },
+    {
+      "action": "Action { requeue_after: Some(15s) }"
+    }
+  ],
+  "ClusterRepository: health probe": [
+    {
+      "body": {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+          "labels": {
+            "app.kubernetes.io/managed-by": "kopiur",
+            "kopiur.home-operations.com/cluster-repository": "shared"
+          },
+          "name": "shared-discovery",
+          "namespace": "kopia-system",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "ClusterRepository",
+              "name": "shared",
+              "uid": "uid-shared"
+            }
+          ]
+        }
+      },
+      "request": "PATCH /api/v1/namespaces/kopia-system/configmaps/shared-discovery"
+    },
+    {
+      "body": {
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "metadata": {
+          "annotations": {
+            "kopiur.home-operations.com/bootstrap-credential-version": "1",
+            "kopiur.home-operations.com/bootstrap-generation": "3"
+          },
+          "labels": {
+            "app.kubernetes.io/managed-by": "kopiur",
+            "kopiur.home-operations.com/cluster-repository": "shared"
+          },
+          "name": "shared-discovery",
+          "namespace": "kopia-system",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "ClusterRepository",
+              "name": "shared",
+              "uid": "uid-shared"
+            }
+          ]
+        },
+        "spec": {
+          "activeDeadlineSeconds": 120,
+          "backoffLimit": 2,
+          "template": {
+            "metadata": {
+              "labels": {
+                "app.kubernetes.io/managed-by": "kopiur",
+                "kopiur.home-operations.com/cluster-repository": "shared"
+              }
+            },
+            "spec": {
+              "containers": [
+                {
+                  "env": [
+                    {
+                      "name": "KOPIUR_WORK_SPEC",
+                      "value": "{\"version\":1,\"operation\":{\"bootstrapRepository\":{\"autoCreate\":false,\"createBlock\":{\"onceReadyPinned\":{}},\"pinnedUniqueId\":\"9f3a\",\"maintenanceOwner\":\"kopiur@kopiur-clusterrepository-shared\",\"scanCatalog\":true,\"probeOnly\":true,\"createOptions\":{\"splitter\":\"DYNAMIC-4M-BUZHASH\"},\"epochParameters\":{\"minDuration\":\"6h\"},\"restampPolicy\":\"anyStale\"}},\"identity\":{\"username\":\"kopiur-bootstrap\",\"hostname\":\"shared\",\"sourcePath\":\"\"},\"repository\":{\"s3\":{\"bucket\":\"b\"}},\"targetRef\":{\"apiVersion\":\"kopiur.home-operations.com/v1alpha1\",\"kind\":\"ClusterRepository\",\"name\":\"shared\",\"namespace\":\"kopia-system\"},\"hookPlan\":{\"pre\":[],\"post\":[]},\"options\":{\"progressIntervalSecs\":5},\"cache\":{},\"throttle\":{\"uploadBytesPerSecond\":1024}}"
+                    },
+                    {
+                      "name": "KOPIA_CACHE_DIRECTORY",
+                      "value": "/var/cache/kopia/cache"
+                    },
+                    {
+                      "name": "KOPIA_LOG_DIR",
+                      "value": "/var/cache/kopia/logs"
+                    },
+                    {
+                      "name": "KOPIA_CONFIG_PATH",
+                      "value": "/var/cache/kopia/repository.config"
+                    },
+                    {
+                      "name": "KOPIUR_RESULT_CONFIGMAP",
+                      "value": "shared-discovery"
+                    }
+                  ],
+                  "envFrom": [
+                    {
+                      "secretRef": {
+                        "name": "pw",
+                        "optional": false
+                      }
+                    },
+                    {
+                      "secretRef": {
+                        "name": "keys",
+                        "optional": false
+                      }
+                    }
+                  ],
+                  "image": "example.com/kopiur-mover:test",
+                  "name": "mover",
+                  "securityContext": {
+                    "allowPrivilegeEscalation": false,
+                    "capabilities": {
+                      "drop": ["ALL"]
+                    },
+                    "readOnlyRootFilesystem": false,
+                    "runAsNonRoot": true,
+                    "seccompProfile": {
+                      "type": "RuntimeDefault"
+                    }
+                  },
+                  "volumeMounts": [
+                    {
+                      "mountPath": "/var/cache/kopia",
+                      "name": "kopia-cache"
+                    }
+                  ]
+                }
+              ],
+              "restartPolicy": "Never",
+              "securityContext": {
+                "fsGroup": 65532,
+                "fsGroupChangePolicy": "OnRootMismatch"
+              },
+              "volumes": [
+                {
+                  "emptyDir": {},
+                  "name": "kopia-cache"
+                }
+              ]
+            }
+          },
+          "ttlSecondsAfterFinished": 3600
+        }
+      },
+      "request": "PATCH /apis/batch/v1/namespaces/kopia-system/jobs/shared-discovery"
+    },
+    {
+      "body": {
+        "status": {
+          "backend": "S3",
+          "health": {
+            "probeAttemptAt": "<now>"
+          }
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/clusterrepositories/shared/status"
+    },
+    {
+      "action": "Action { requeue_after: Some(15s) }"
+    }
+  ],
+  "ClusterRepository: maintenance off, read-only, create off": [
+    {
+      "body": {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+          "labels": {
+            "app.kubernetes.io/managed-by": "kopiur",
+            "kopiur.home-operations.com/cluster-repository": "shared"
+          },
+          "name": "shared-discovery",
+          "namespace": "kopia-system",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "ClusterRepository",
+              "name": "shared",
+              "uid": "uid-shared"
+            }
+          ]
+        }
+      },
+      "request": "PATCH /api/v1/namespaces/kopia-system/configmaps/shared-discovery"
+    },
+    {
+      "body": {
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "metadata": {
+          "annotations": {
+            "kopiur.home-operations.com/bootstrap-credential-version": "1",
+            "kopiur.home-operations.com/bootstrap-generation": "3"
+          },
+          "labels": {
+            "app.kubernetes.io/managed-by": "kopiur",
+            "kopiur.home-operations.com/cluster-repository": "shared"
+          },
+          "name": "shared-discovery",
+          "namespace": "kopia-system",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "ClusterRepository",
+              "name": "shared",
+              "uid": "uid-shared"
+            }
+          ]
+        },
+        "spec": {
+          "activeDeadlineSeconds": 120,
+          "backoffLimit": 2,
+          "template": {
+            "metadata": {
+              "labels": {
+                "app.kubernetes.io/managed-by": "kopiur",
+                "kopiur.home-operations.com/cluster-repository": "shared"
+              }
+            },
+            "spec": {
+              "containers": [
+                {
+                  "env": [
+                    {
+                      "name": "KOPIUR_WORK_SPEC",
+                      "value": "{\"version\":1,\"operation\":{\"bootstrapRepository\":{\"autoCreate\":false,\"createBlock\":\"specDisabled\",\"scanCatalog\":true,\"probeOnly\":false,\"restampPolicy\":\"anyStale\",\"readOnly\":true}},\"identity\":{\"username\":\"kopiur-bootstrap\",\"hostname\":\"shared\",\"sourcePath\":\"\"},\"repository\":{\"s3\":{\"bucket\":\"b\"}},\"targetRef\":{\"apiVersion\":\"kopiur.home-operations.com/v1alpha1\",\"kind\":\"ClusterRepository\",\"name\":\"shared\",\"namespace\":\"kopia-system\"},\"hookPlan\":{\"pre\":[],\"post\":[]},\"options\":{\"progressIntervalSecs\":5},\"cache\":{}}"
+                    },
+                    {
+                      "name": "KOPIA_CACHE_DIRECTORY",
+                      "value": "/var/cache/kopia/cache"
+                    },
+                    {
+                      "name": "KOPIA_LOG_DIR",
+                      "value": "/var/cache/kopia/logs"
+                    },
+                    {
+                      "name": "KOPIA_CONFIG_PATH",
+                      "value": "/var/cache/kopia/repository.config"
+                    },
+                    {
+                      "name": "KOPIUR_RESULT_CONFIGMAP",
+                      "value": "shared-discovery"
+                    }
+                  ],
+                  "envFrom": [
+                    {
+                      "secretRef": {
+                        "name": "pw",
+                        "optional": false
+                      }
+                    },
+                    {
+                      "secretRef": {
+                        "name": "keys",
+                        "optional": false
+                      }
+                    }
+                  ],
+                  "image": "example.com/kopiur-mover:test",
+                  "name": "mover",
+                  "securityContext": {
+                    "allowPrivilegeEscalation": false,
+                    "capabilities": {
+                      "drop": ["ALL"]
+                    },
+                    "readOnlyRootFilesystem": false,
+                    "runAsNonRoot": true,
+                    "seccompProfile": {
+                      "type": "RuntimeDefault"
+                    }
+                  },
+                  "volumeMounts": [
+                    {
+                      "mountPath": "/var/cache/kopia",
+                      "name": "kopia-cache"
+                    }
+                  ]
+                }
+              ],
+              "restartPolicy": "Never",
+              "securityContext": {
+                "fsGroup": 65532,
+                "fsGroupChangePolicy": "OnRootMismatch"
+              },
+              "volumes": [
+                {
+                  "emptyDir": {},
+                  "name": "kopia-cache"
+                }
+              ]
+            }
+          },
+          "ttlSecondsAfterFinished": 3600
+        }
+      },
+      "request": "PATCH /apis/batch/v1/namespaces/kopia-system/jobs/shared-discovery"
+    },
+    {
+      "body": {
+        "status": {
+          "backend": "S3",
+          "health": {
+            "probeAttemptAt": null
+          },
+          "phase": "Initializing"
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/clusterrepositories/shared/status"
+    },
+    {
+      "action": "Action { requeue_after: Some(15s) }"
+    }
+  ],
+  "ClusterRepository: outage": [
+    {
+      "body": {
+        "propagationPolicy": "Background"
+      },
+      "request": "DELETE /apis/batch/v1/namespaces/kopia-system/jobs/shared-discovery"
+    },
+    {
+      "body": {},
+      "request": "DELETE /api/v1/namespaces/kopia-system/configmaps/shared-discovery"
+    },
+    {
+      "body": {
+        "status": {
+          "backend": "S3",
+          "conditions": [
+            {
+              "lastTransitionTime": "<now>",
+              "message": "repository connected; a health probe is failing (see BackendReachable), backups continue",
+              "observedGeneration": 3,
+              "reason": "Bootstrapped",
+              "status": "True",
+              "type": "Ready"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "repository connected; a health probe is failing (see BackendReachable), backups continue",
+              "observedGeneration": 3,
+              "reason": "Settled",
+              "status": "False",
+              "type": "Reconciling"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "repository connected; a health probe is failing (see BackendReachable), backups continue",
+              "observedGeneration": 3,
+              "reason": "NotStalled",
+              "status": "False",
+              "type": "Stalled"
+            }
+          ],
+          "health": {
+            "consecutiveProbeFailures": 1,
+            "firstFailureAt": "<now>",
+            "lastProbeAt": "<now>",
+            "probeAttemptAt": null
+          },
+          "observedGeneration": 3,
+          "phase": "Ready"
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/clusterrepositories/shared/status"
+    },
+    {
+      "action": "Action { requeue_after: Some(300s) }"
+    }
+  ],
+  "ClusterRepository: refused by the storage": [
+    {
+      "body": {
+        "status": {
+          "backend": "S3",
+          "conditions": [
+            {
+              "lastTransitionTime": "<now>",
+              "message": "AccessDenied happened",
+              "observedGeneration": 3,
+              "reason": "AccessDenied",
+              "status": "False",
+              "type": "Bootstrapped"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "AccessDenied happened",
+              "observedGeneration": 3,
+              "reason": "AccessDenied",
+              "status": "False",
+              "type": "Ready"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "AccessDenied happened",
+              "observedGeneration": 3,
+              "reason": "Settled",
+              "status": "False",
+              "type": "Reconciling"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "AccessDenied happened",
+              "observedGeneration": 3,
+              "reason": "AccessDenied",
+              "status": "True",
+              "type": "Stalled"
+            }
+          ],
+          "observedGeneration": 3,
+          "phase": "Failed"
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/clusterrepositories/shared/status"
+    },
+    {
+      "action": "Action { requeue_after: Some(120s) }"
+    }
+  ],
+  "ClusterRepository: retry while degraded": [
+    {
+      "body": {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+          "labels": {
+            "app.kubernetes.io/managed-by": "kopiur",
+            "kopiur.home-operations.com/cluster-repository": "shared"
+          },
+          "name": "shared-discovery",
+          "namespace": "kopia-system",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "ClusterRepository",
+              "name": "shared",
+              "uid": "uid-shared"
+            }
+          ]
+        }
+      },
+      "request": "PATCH /api/v1/namespaces/kopia-system/configmaps/shared-discovery"
+    },
+    {
+      "body": {
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "metadata": {
+          "annotations": {
+            "kopiur.home-operations.com/bootstrap-credential-version": "1",
+            "kopiur.home-operations.com/bootstrap-generation": "3"
+          },
+          "labels": {
+            "app.kubernetes.io/managed-by": "kopiur",
+            "kopiur.home-operations.com/cluster-repository": "shared"
+          },
+          "name": "shared-discovery",
+          "namespace": "kopia-system",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "ClusterRepository",
+              "name": "shared",
+              "uid": "uid-shared"
+            }
+          ]
+        },
+        "spec": {
+          "activeDeadlineSeconds": 120,
+          "backoffLimit": 2,
+          "template": {
+            "metadata": {
+              "labels": {
+                "app.kubernetes.io/managed-by": "kopiur",
+                "kopiur.home-operations.com/cluster-repository": "shared"
+              }
+            },
+            "spec": {
+              "containers": [
+                {
+                  "env": [
+                    {
+                      "name": "KOPIUR_WORK_SPEC",
+                      "value": "{\"version\":1,\"operation\":{\"bootstrapRepository\":{\"autoCreate\":false,\"createBlock\":{\"onceReadyPinned\":{}},\"pinnedUniqueId\":\"9f3a\",\"maintenanceOwner\":\"kopiur@kopiur-clusterrepository-shared\",\"scanCatalog\":true,\"probeOnly\":false,\"createOptions\":{\"splitter\":\"DYNAMIC-4M-BUZHASH\"},\"epochParameters\":{\"minDuration\":\"6h\"},\"restampPolicy\":\"anyStale\"}},\"identity\":{\"username\":\"kopiur-bootstrap\",\"hostname\":\"shared\",\"sourcePath\":\"\"},\"repository\":{\"s3\":{\"bucket\":\"b\"}},\"targetRef\":{\"apiVersion\":\"kopiur.home-operations.com/v1alpha1\",\"kind\":\"ClusterRepository\",\"name\":\"shared\",\"namespace\":\"kopia-system\"},\"hookPlan\":{\"pre\":[],\"post\":[]},\"options\":{\"progressIntervalSecs\":5},\"cache\":{},\"throttle\":{\"uploadBytesPerSecond\":1024}}"
+                    },
+                    {
+                      "name": "KOPIA_CACHE_DIRECTORY",
+                      "value": "/var/cache/kopia/cache"
+                    },
+                    {
+                      "name": "KOPIA_LOG_DIR",
+                      "value": "/var/cache/kopia/logs"
+                    },
+                    {
+                      "name": "KOPIA_CONFIG_PATH",
+                      "value": "/var/cache/kopia/repository.config"
+                    },
+                    {
+                      "name": "KOPIUR_RESULT_CONFIGMAP",
+                      "value": "shared-discovery"
+                    }
+                  ],
+                  "envFrom": [
+                    {
+                      "secretRef": {
+                        "name": "pw",
+                        "optional": false
+                      }
+                    },
+                    {
+                      "secretRef": {
+                        "name": "keys",
+                        "optional": false
+                      }
+                    }
+                  ],
+                  "image": "example.com/kopiur-mover:test",
+                  "name": "mover",
+                  "securityContext": {
+                    "allowPrivilegeEscalation": false,
+                    "capabilities": {
+                      "drop": ["ALL"]
+                    },
+                    "readOnlyRootFilesystem": false,
+                    "runAsNonRoot": true,
+                    "seccompProfile": {
+                      "type": "RuntimeDefault"
+                    }
+                  },
+                  "volumeMounts": [
+                    {
+                      "mountPath": "/var/cache/kopia",
+                      "name": "kopia-cache"
+                    }
+                  ]
+                }
+              ],
+              "restartPolicy": "Never",
+              "securityContext": {
+                "fsGroup": 65532,
+                "fsGroupChangePolicy": "OnRootMismatch"
+              },
+              "volumes": [
+                {
+                  "emptyDir": {},
+                  "name": "kopia-cache"
+                }
+              ]
+            }
+          },
+          "ttlSecondsAfterFinished": 3600
+        }
+      },
+      "request": "PATCH /apis/batch/v1/namespaces/kopia-system/jobs/shared-discovery"
+    },
+    {
+      "body": {
+        "status": {
+          "backend": "S3",
+          "health": {
+            "probeAttemptAt": null
+          },
+          "phase": "Degraded"
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/clusterrepositories/shared/status"
+    },
+    {
+      "action": "Action { requeue_after: Some(15s) }"
+    }
+  ],
+  "ClusterRepository: steady": [
+    {
+      "body": {
+        "status": {
+          "conditions": []
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/clusterrepositories/shared/status"
+    },
+    {
+      "body": {
+        "apiVersion": "kopiur.home-operations.com/v1alpha1",
+        "kind": "Maintenance",
+        "metadata": {
+          "name": "shared",
+          "namespace": "kopiur-system",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "ClusterRepository",
+              "name": "shared",
+              "uid": "uid-shared"
+            }
+          ]
+        },
+        "spec": {
+          "ownership": {
+            "owner": "kopiur/clusterrepository/shared",
+            "takeoverPolicy": "Never"
+          },
+          "repository": {
+            "kind": "ClusterRepository",
+            "name": "shared"
+          },
+          "schedule": {
+            "full": {
+              "cron": "0 3 * * *",
+              "jitter": "1h"
+            },
+            "quick": {
+              "cron": "0 */6 * * *",
+              "jitter": "30m"
+            }
+          }
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/kopiur-system/maintenances/shared"
+    },
+    {
+      "body": {
+        "status": {
+          "conditions": [
+            {
+              "lastTransitionTime": "<now>",
+              "message": "maintenance is enabled for ClusterRepository shared, but the operator could not create its Maintenance in namespace kopiur-system (retried every reconcile; error in the operator log). Fix: check the namespace exists and the operator has RBAC to write Maintenance there",
+              "observedGeneration": 3,
+              "reason": "MaintenanceApplyFailed",
+              "status": "False",
+              "type": "MaintenanceConfigured"
+            }
+          ]
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/clusterrepositories/shared/status"
+    },
+    {
+      "action": "Action { requeue_after: Some(300s) }"
+    }
+  ],
+  "Repository: a probe that found another repository": [
+    {
+      "body": {
+        "status": {
+          "backend": "S3",
+          "conditions": [
+            {
+              "lastTransitionTime": "<now>",
+              "message": "connected to the existing repository",
+              "observedGeneration": 3,
+              "reason": "Bootstrapped",
+              "status": "True",
+              "type": "Bootstrapped"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "the last health probe reached the backend and the repository is present",
+              "observedGeneration": 3,
+              "reason": "Reachable",
+              "status": "True",
+              "type": "BackendReachable"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "connected to the existing repository",
+              "observedGeneration": 3,
+              "reason": "Bootstrapped",
+              "status": "True",
+              "type": "Ready"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "connected to the existing repository",
+              "observedGeneration": 3,
+              "reason": "Settled",
+              "status": "False",
+              "type": "Reconciling"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "connected to the existing repository",
+              "observedGeneration": 3,
+              "reason": "NotStalled",
+              "status": "False",
+              "type": "Stalled"
+            }
+          ],
+          "health": {
+            "consecutiveProbeFailures": null,
+            "firstFailureAt": null,
+            "lastHealthyAt": "<now>",
+            "lastProbeAt": "<now>",
+            "probeAttemptAt": null
+          },
+          "observedGeneration": 3,
+          "phase": "Ready",
+          "resolvedCredentialVersion": "1",
+          "uniqueId": "9f3a"
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/repositories/nas/status"
+    },
+    {
+      "body": {
+        "apiVersion": "kopiur.home-operations.com/v1alpha1",
+        "kind": "Maintenance",
+        "metadata": {
+          "name": "nas",
+          "namespace": "billing",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "Repository",
+              "name": "nas",
+              "uid": "uid-nas"
+            }
+          ]
+        },
+        "spec": {
+          "ownership": {
+            "owner": "kopiur/billing/nas",
+            "takeoverPolicy": "Never"
+          },
+          "repository": {
+            "kind": "Repository",
+            "name": "nas"
+          },
+          "schedule": {
+            "full": {
+              "cron": "0 3 * * *",
+              "jitter": "1h"
+            },
+            "quick": {
+              "cron": "0 */6 * * *",
+              "jitter": "30m"
+            }
+          }
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/maintenances/nas"
+    },
+    {
+      "body": {
+        "status": {
+          "conditions": [
+            {
+              "lastTransitionTime": "<now>",
+              "message": "connected to the existing repository",
+              "observedGeneration": 3,
+              "reason": "Bootstrapped",
+              "status": "True",
+              "type": "Bootstrapped"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "the last health probe reached the backend and the repository is present",
+              "observedGeneration": 3,
+              "reason": "Reachable",
+              "status": "True",
+              "type": "BackendReachable"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "connected to the existing repository",
+              "observedGeneration": 3,
+              "reason": "Bootstrapped",
+              "status": "True",
+              "type": "Ready"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "connected to the existing repository",
+              "observedGeneration": 3,
+              "reason": "Settled",
+              "status": "False",
+              "type": "Reconciling"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "connected to the existing repository",
+              "observedGeneration": 3,
+              "reason": "NotStalled",
+              "status": "False",
+              "type": "Stalled"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "maintenance is enabled for Repository nas, but the operator could not create its Maintenance in namespace billing (retried every reconcile; error in the operator log). Fix: check the namespace exists and the operator has RBAC to write Maintenance there",
+              "observedGeneration": 3,
+              "reason": "MaintenanceApplyFailed",
+              "status": "False",
+              "type": "MaintenanceConfigured"
+            }
+          ]
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/repositories/nas/status"
+    },
+    {
+      "body": {
+        "propagationPolicy": "Background"
+      },
+      "request": "DELETE /apis/batch/v1/namespaces/billing/jobs/nas-discovery"
+    },
+    {
+      "body": {},
+      "request": "DELETE /api/v1/namespaces/billing/configmaps/nas-discovery"
+    },
+    {
+      "action": "Action { requeue_after: Some(300s) }"
+    }
+  ],
+  "Repository: connected": [
+    {
+      "body": {
+        "status": {
+          "backend": "S3",
+          "conditions": [
+            {
+              "lastTransitionTime": "<now>",
+              "message": "created a new repository",
+              "observedGeneration": 3,
+              "reason": "Bootstrapped",
+              "status": "True",
+              "type": "Bootstrapped"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "content-index blob count is within the configured threshold",
+              "observedGeneration": 3,
+              "reason": "Healthy",
+              "status": "True",
+              "type": "IndexBlobHealth"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "the last health probe reached the backend and the repository is present",
+              "observedGeneration": 3,
+              "reason": "Reachable",
+              "status": "True",
+              "type": "BackendReachable"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "created a new repository",
+              "observedGeneration": 3,
+              "reason": "Bootstrapped",
+              "status": "True",
+              "type": "Ready"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "created a new repository",
+              "observedGeneration": 3,
+              "reason": "Settled",
+              "status": "False",
+              "type": "Reconciling"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "created a new repository",
+              "observedGeneration": 3,
+              "reason": "NotStalled",
+              "status": "False",
+              "type": "Stalled"
+            }
+          ],
+          "health": {
+            "consecutiveProbeFailures": null,
+            "firstFailureAt": null,
+            "lastHealthyAt": "<now>",
+            "lastProbeAt": "<now>",
+            "probeAttemptAt": null
+          },
+          "observedGeneration": 3,
+          "phase": "Ready",
+          "resolvedCredentialVersion": "1",
+          "storageStats": {
+            "indexBlobCount": 12,
+            "indexBlobCountAt": "2026-12-01T00:00:00Z"
+          },
+          "uniqueId": "9f3a"
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/repositories/nas/status"
+    },
+    {
+      "body": {
+        "apiVersion": "kopiur.home-operations.com/v1alpha1",
+        "kind": "Maintenance",
+        "metadata": {
+          "name": "nas",
+          "namespace": "billing",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "Repository",
+              "name": "nas",
+              "uid": "uid-nas"
+            }
+          ]
+        },
+        "spec": {
+          "ownership": {
+            "owner": "kopiur/billing/nas",
+            "takeoverPolicy": "Never"
+          },
+          "repository": {
+            "kind": "Repository",
+            "name": "nas"
+          },
+          "schedule": {
+            "full": {
+              "cron": "0 3 * * *",
+              "jitter": "1h"
+            },
+            "quick": {
+              "cron": "0 */6 * * *",
+              "jitter": "30m"
+            }
+          }
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/maintenances/nas"
+    },
+    {
+      "body": {
+        "status": {
+          "conditions": [
+            {
+              "lastTransitionTime": "<now>",
+              "message": "created a new repository",
+              "observedGeneration": 3,
+              "reason": "Bootstrapped",
+              "status": "True",
+              "type": "Bootstrapped"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "content-index blob count is within the configured threshold",
+              "observedGeneration": 3,
+              "reason": "Healthy",
+              "status": "True",
+              "type": "IndexBlobHealth"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "the last health probe reached the backend and the repository is present",
+              "observedGeneration": 3,
+              "reason": "Reachable",
+              "status": "True",
+              "type": "BackendReachable"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "created a new repository",
+              "observedGeneration": 3,
+              "reason": "Bootstrapped",
+              "status": "True",
+              "type": "Ready"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "created a new repository",
+              "observedGeneration": 3,
+              "reason": "Settled",
+              "status": "False",
+              "type": "Reconciling"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "created a new repository",
+              "observedGeneration": 3,
+              "reason": "NotStalled",
+              "status": "False",
+              "type": "Stalled"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "maintenance is enabled for Repository nas, but the operator could not create its Maintenance in namespace billing (retried every reconcile; error in the operator log). Fix: check the namespace exists and the operator has RBAC to write Maintenance there",
+              "observedGeneration": 3,
+              "reason": "MaintenanceApplyFailed",
+              "status": "False",
+              "type": "MaintenanceConfigured"
+            }
+          ]
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/repositories/nas/status"
+    },
+    {
+      "action": "Action { requeue_after: Some(300s) }"
+    }
+  ],
+  "Repository: first bootstrap": [
+    {
+      "body": {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+          "labels": {
+            "app.kubernetes.io/managed-by": "kopiur",
+            "kopiur.home-operations.com/repository": "nas"
+          },
+          "name": "nas-discovery",
+          "namespace": "billing",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "Repository",
+              "name": "nas",
+              "uid": "uid-nas"
+            }
+          ]
+        }
+      },
+      "request": "PATCH /api/v1/namespaces/billing/configmaps/nas-discovery"
+    },
+    {
+      "body": {
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "metadata": {
+          "annotations": {
+            "kopiur.home-operations.com/bootstrap-credential-version": "1",
+            "kopiur.home-operations.com/bootstrap-generation": "3"
+          },
+          "labels": {
+            "app.kubernetes.io/managed-by": "kopiur",
+            "kopiur.home-operations.com/repository": "nas"
+          },
+          "name": "nas-discovery",
+          "namespace": "billing",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "Repository",
+              "name": "nas",
+              "uid": "uid-nas"
+            }
+          ]
+        },
+        "spec": {
+          "activeDeadlineSeconds": 120,
+          "backoffLimit": 2,
+          "template": {
+            "metadata": {
+              "labels": {
+                "app.kubernetes.io/managed-by": "kopiur",
+                "kopiur.home-operations.com/repository": "nas"
+              }
+            },
+            "spec": {
+              "containers": [
+                {
+                  "env": [
+                    {
+                      "name": "KOPIUR_WORK_SPEC",
+                      "value": "{\"version\":1,\"operation\":{\"bootstrapRepository\":{\"autoCreate\":true,\"maintenanceOwner\":\"kopiur@kopiur-billing-nas\",\"scanCatalog\":true,\"probeOnly\":false,\"createOptions\":{\"splitter\":\"DYNAMIC-4M-BUZHASH\"},\"epochParameters\":{\"minDuration\":\"6h\"},\"restampPolicy\":\"anyStale\"}},\"identity\":{\"username\":\"kopiur-bootstrap\",\"hostname\":\"billing\",\"sourcePath\":\"\"},\"repository\":{\"s3\":{\"bucket\":\"b\"}},\"targetRef\":{\"apiVersion\":\"kopiur.home-operations.com/v1alpha1\",\"kind\":\"Repository\",\"name\":\"nas\",\"namespace\":\"billing\"},\"hookPlan\":{\"pre\":[],\"post\":[]},\"options\":{\"progressIntervalSecs\":5},\"cache\":{},\"throttle\":{\"uploadBytesPerSecond\":1024}}"
+                    },
+                    {
+                      "name": "KOPIA_CACHE_DIRECTORY",
+                      "value": "/var/cache/kopia/cache"
+                    },
+                    {
+                      "name": "KOPIA_LOG_DIR",
+                      "value": "/var/cache/kopia/logs"
+                    },
+                    {
+                      "name": "KOPIA_CONFIG_PATH",
+                      "value": "/var/cache/kopia/repository.config"
+                    },
+                    {
+                      "name": "KOPIUR_RESULT_CONFIGMAP",
+                      "value": "nas-discovery"
+                    }
+                  ],
+                  "envFrom": [
+                    {
+                      "secretRef": {
+                        "name": "pw",
+                        "optional": false
+                      }
+                    },
+                    {
+                      "secretRef": {
+                        "name": "keys",
+                        "optional": false
+                      }
+                    }
+                  ],
+                  "image": "example.com/kopiur-mover:test",
+                  "name": "mover",
+                  "securityContext": {
+                    "allowPrivilegeEscalation": false,
+                    "capabilities": {
+                      "drop": ["ALL"]
+                    },
+                    "readOnlyRootFilesystem": false,
+                    "runAsNonRoot": true,
+                    "seccompProfile": {
+                      "type": "RuntimeDefault"
+                    }
+                  },
+                  "volumeMounts": [
+                    {
+                      "mountPath": "/var/cache/kopia",
+                      "name": "kopia-cache"
+                    }
+                  ]
+                }
+              ],
+              "restartPolicy": "Never",
+              "securityContext": {
+                "fsGroup": 65532,
+                "fsGroupChangePolicy": "OnRootMismatch"
+              },
+              "volumes": [
+                {
+                  "emptyDir": {},
+                  "name": "kopia-cache"
+                }
+              ]
+            }
+          },
+          "ttlSecondsAfterFinished": 3600
+        }
+      },
+      "request": "PATCH /apis/batch/v1/namespaces/billing/jobs/nas-discovery"
+    },
+    {
+      "body": {
+        "status": {
+          "backend": "S3",
+          "health": {
+            "probeAttemptAt": null
+          },
+          "phase": "Initializing"
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/repositories/nas/status"
+    },
+    {
+      "action": "Action { requeue_after: Some(15s) }"
+    }
+  ],
+  "Repository: health probe": [
+    {
+      "body": {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+          "labels": {
+            "app.kubernetes.io/managed-by": "kopiur",
+            "kopiur.home-operations.com/repository": "nas"
+          },
+          "name": "nas-discovery",
+          "namespace": "billing",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "Repository",
+              "name": "nas",
+              "uid": "uid-nas"
+            }
+          ]
+        }
+      },
+      "request": "PATCH /api/v1/namespaces/billing/configmaps/nas-discovery"
+    },
+    {
+      "body": {
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "metadata": {
+          "annotations": {
+            "kopiur.home-operations.com/bootstrap-credential-version": "1",
+            "kopiur.home-operations.com/bootstrap-generation": "3"
+          },
+          "labels": {
+            "app.kubernetes.io/managed-by": "kopiur",
+            "kopiur.home-operations.com/repository": "nas"
+          },
+          "name": "nas-discovery",
+          "namespace": "billing",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "Repository",
+              "name": "nas",
+              "uid": "uid-nas"
+            }
+          ]
+        },
+        "spec": {
+          "activeDeadlineSeconds": 120,
+          "backoffLimit": 2,
+          "template": {
+            "metadata": {
+              "labels": {
+                "app.kubernetes.io/managed-by": "kopiur",
+                "kopiur.home-operations.com/repository": "nas"
+              }
+            },
+            "spec": {
+              "containers": [
+                {
+                  "env": [
+                    {
+                      "name": "KOPIUR_WORK_SPEC",
+                      "value": "{\"version\":1,\"operation\":{\"bootstrapRepository\":{\"autoCreate\":false,\"createBlock\":{\"onceReadyPinned\":{}},\"pinnedUniqueId\":\"9f3a\",\"maintenanceOwner\":\"kopiur@kopiur-billing-nas\",\"scanCatalog\":true,\"probeOnly\":true,\"createOptions\":{\"splitter\":\"DYNAMIC-4M-BUZHASH\"},\"epochParameters\":{\"minDuration\":\"6h\"},\"restampPolicy\":\"anyStale\"}},\"identity\":{\"username\":\"kopiur-bootstrap\",\"hostname\":\"billing\",\"sourcePath\":\"\"},\"repository\":{\"s3\":{\"bucket\":\"b\"}},\"targetRef\":{\"apiVersion\":\"kopiur.home-operations.com/v1alpha1\",\"kind\":\"Repository\",\"name\":\"nas\",\"namespace\":\"billing\"},\"hookPlan\":{\"pre\":[],\"post\":[]},\"options\":{\"progressIntervalSecs\":5},\"cache\":{},\"throttle\":{\"uploadBytesPerSecond\":1024}}"
+                    },
+                    {
+                      "name": "KOPIA_CACHE_DIRECTORY",
+                      "value": "/var/cache/kopia/cache"
+                    },
+                    {
+                      "name": "KOPIA_LOG_DIR",
+                      "value": "/var/cache/kopia/logs"
+                    },
+                    {
+                      "name": "KOPIA_CONFIG_PATH",
+                      "value": "/var/cache/kopia/repository.config"
+                    },
+                    {
+                      "name": "KOPIUR_RESULT_CONFIGMAP",
+                      "value": "nas-discovery"
+                    }
+                  ],
+                  "envFrom": [
+                    {
+                      "secretRef": {
+                        "name": "pw",
+                        "optional": false
+                      }
+                    },
+                    {
+                      "secretRef": {
+                        "name": "keys",
+                        "optional": false
+                      }
+                    }
+                  ],
+                  "image": "example.com/kopiur-mover:test",
+                  "name": "mover",
+                  "securityContext": {
+                    "allowPrivilegeEscalation": false,
+                    "capabilities": {
+                      "drop": ["ALL"]
+                    },
+                    "readOnlyRootFilesystem": false,
+                    "runAsNonRoot": true,
+                    "seccompProfile": {
+                      "type": "RuntimeDefault"
+                    }
+                  },
+                  "volumeMounts": [
+                    {
+                      "mountPath": "/var/cache/kopia",
+                      "name": "kopia-cache"
+                    }
+                  ]
+                }
+              ],
+              "restartPolicy": "Never",
+              "securityContext": {
+                "fsGroup": 65532,
+                "fsGroupChangePolicy": "OnRootMismatch"
+              },
+              "volumes": [
+                {
+                  "emptyDir": {},
+                  "name": "kopia-cache"
+                }
+              ]
+            }
+          },
+          "ttlSecondsAfterFinished": 3600
+        }
+      },
+      "request": "PATCH /apis/batch/v1/namespaces/billing/jobs/nas-discovery"
+    },
+    {
+      "body": {
+        "status": {
+          "backend": "S3",
+          "health": {
+            "probeAttemptAt": "<now>"
+          }
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/repositories/nas/status"
+    },
+    {
+      "action": "Action { requeue_after: Some(15s) }"
+    }
+  ],
+  "Repository: maintenance off, read-only, create off": [
+    {
+      "body": {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+          "labels": {
+            "app.kubernetes.io/managed-by": "kopiur",
+            "kopiur.home-operations.com/repository": "nas"
+          },
+          "name": "nas-discovery",
+          "namespace": "billing",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "Repository",
+              "name": "nas",
+              "uid": "uid-nas"
+            }
+          ]
+        }
+      },
+      "request": "PATCH /api/v1/namespaces/billing/configmaps/nas-discovery"
+    },
+    {
+      "body": {
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "metadata": {
+          "annotations": {
+            "kopiur.home-operations.com/bootstrap-credential-version": "1",
+            "kopiur.home-operations.com/bootstrap-generation": "3"
+          },
+          "labels": {
+            "app.kubernetes.io/managed-by": "kopiur",
+            "kopiur.home-operations.com/repository": "nas"
+          },
+          "name": "nas-discovery",
+          "namespace": "billing",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "Repository",
+              "name": "nas",
+              "uid": "uid-nas"
+            }
+          ]
+        },
+        "spec": {
+          "activeDeadlineSeconds": 120,
+          "backoffLimit": 2,
+          "template": {
+            "metadata": {
+              "labels": {
+                "app.kubernetes.io/managed-by": "kopiur",
+                "kopiur.home-operations.com/repository": "nas"
+              }
+            },
+            "spec": {
+              "containers": [
+                {
+                  "env": [
+                    {
+                      "name": "KOPIUR_WORK_SPEC",
+                      "value": "{\"version\":1,\"operation\":{\"bootstrapRepository\":{\"autoCreate\":false,\"createBlock\":\"specDisabled\",\"scanCatalog\":true,\"probeOnly\":false,\"restampPolicy\":\"anyStale\",\"readOnly\":true}},\"identity\":{\"username\":\"kopiur-bootstrap\",\"hostname\":\"billing\",\"sourcePath\":\"\"},\"repository\":{\"s3\":{\"bucket\":\"b\"}},\"targetRef\":{\"apiVersion\":\"kopiur.home-operations.com/v1alpha1\",\"kind\":\"Repository\",\"name\":\"nas\",\"namespace\":\"billing\"},\"hookPlan\":{\"pre\":[],\"post\":[]},\"options\":{\"progressIntervalSecs\":5},\"cache\":{}}"
+                    },
+                    {
+                      "name": "KOPIA_CACHE_DIRECTORY",
+                      "value": "/var/cache/kopia/cache"
+                    },
+                    {
+                      "name": "KOPIA_LOG_DIR",
+                      "value": "/var/cache/kopia/logs"
+                    },
+                    {
+                      "name": "KOPIA_CONFIG_PATH",
+                      "value": "/var/cache/kopia/repository.config"
+                    },
+                    {
+                      "name": "KOPIUR_RESULT_CONFIGMAP",
+                      "value": "nas-discovery"
+                    }
+                  ],
+                  "envFrom": [
+                    {
+                      "secretRef": {
+                        "name": "pw",
+                        "optional": false
+                      }
+                    },
+                    {
+                      "secretRef": {
+                        "name": "keys",
+                        "optional": false
+                      }
+                    }
+                  ],
+                  "image": "example.com/kopiur-mover:test",
+                  "name": "mover",
+                  "securityContext": {
+                    "allowPrivilegeEscalation": false,
+                    "capabilities": {
+                      "drop": ["ALL"]
+                    },
+                    "readOnlyRootFilesystem": false,
+                    "runAsNonRoot": true,
+                    "seccompProfile": {
+                      "type": "RuntimeDefault"
+                    }
+                  },
+                  "volumeMounts": [
+                    {
+                      "mountPath": "/var/cache/kopia",
+                      "name": "kopia-cache"
+                    }
+                  ]
+                }
+              ],
+              "restartPolicy": "Never",
+              "securityContext": {
+                "fsGroup": 65532,
+                "fsGroupChangePolicy": "OnRootMismatch"
+              },
+              "volumes": [
+                {
+                  "emptyDir": {},
+                  "name": "kopia-cache"
+                }
+              ]
+            }
+          },
+          "ttlSecondsAfterFinished": 3600
+        }
+      },
+      "request": "PATCH /apis/batch/v1/namespaces/billing/jobs/nas-discovery"
+    },
+    {
+      "body": {
+        "status": {
+          "backend": "S3",
+          "health": {
+            "probeAttemptAt": null
+          },
+          "phase": "Initializing"
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/repositories/nas/status"
+    },
+    {
+      "action": "Action { requeue_after: Some(15s) }"
+    }
+  ],
+  "Repository: outage": [
+    {
+      "body": {
+        "propagationPolicy": "Background"
+      },
+      "request": "DELETE /apis/batch/v1/namespaces/billing/jobs/nas-discovery"
+    },
+    {
+      "body": {},
+      "request": "DELETE /api/v1/namespaces/billing/configmaps/nas-discovery"
+    },
+    {
+      "body": {
+        "status": {
+          "backend": "S3",
+          "conditions": [
+            {
+              "lastTransitionTime": "<now>",
+              "message": "repository connected; a health probe is failing (see BackendReachable), backups continue",
+              "observedGeneration": 3,
+              "reason": "Bootstrapped",
+              "status": "True",
+              "type": "Ready"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "repository connected; a health probe is failing (see BackendReachable), backups continue",
+              "observedGeneration": 3,
+              "reason": "Settled",
+              "status": "False",
+              "type": "Reconciling"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "repository connected; a health probe is failing (see BackendReachable), backups continue",
+              "observedGeneration": 3,
+              "reason": "NotStalled",
+              "status": "False",
+              "type": "Stalled"
+            }
+          ],
+          "health": {
+            "consecutiveProbeFailures": 1,
+            "firstFailureAt": "<now>",
+            "lastProbeAt": "<now>",
+            "probeAttemptAt": null
+          },
+          "observedGeneration": 3,
+          "phase": "Ready"
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/repositories/nas/status"
+    },
+    {
+      "action": "Action { requeue_after: Some(300s) }"
+    }
+  ],
+  "Repository: refused by the storage": [
+    {
+      "body": {
+        "status": {
+          "backend": "S3",
+          "conditions": [
+            {
+              "lastTransitionTime": "<now>",
+              "message": "AccessDenied happened",
+              "observedGeneration": 3,
+              "reason": "AccessDenied",
+              "status": "False",
+              "type": "Bootstrapped"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "AccessDenied happened",
+              "observedGeneration": 3,
+              "reason": "AccessDenied",
+              "status": "False",
+              "type": "Ready"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "AccessDenied happened",
+              "observedGeneration": 3,
+              "reason": "Settled",
+              "status": "False",
+              "type": "Reconciling"
+            },
+            {
+              "lastTransitionTime": "<now>",
+              "message": "AccessDenied happened",
+              "observedGeneration": 3,
+              "reason": "AccessDenied",
+              "status": "True",
+              "type": "Stalled"
+            }
+          ],
+          "observedGeneration": 3,
+          "phase": "Failed"
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/repositories/nas/status"
+    },
+    {
+      "action": "Action { requeue_after: Some(120s) }"
+    }
+  ],
+  "Repository: retry while degraded": [
+    {
+      "body": {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+          "labels": {
+            "app.kubernetes.io/managed-by": "kopiur",
+            "kopiur.home-operations.com/repository": "nas"
+          },
+          "name": "nas-discovery",
+          "namespace": "billing",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "Repository",
+              "name": "nas",
+              "uid": "uid-nas"
+            }
+          ]
+        }
+      },
+      "request": "PATCH /api/v1/namespaces/billing/configmaps/nas-discovery"
+    },
+    {
+      "body": {
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "metadata": {
+          "annotations": {
+            "kopiur.home-operations.com/bootstrap-credential-version": "1",
+            "kopiur.home-operations.com/bootstrap-generation": "3"
+          },
+          "labels": {
+            "app.kubernetes.io/managed-by": "kopiur",
+            "kopiur.home-operations.com/repository": "nas"
+          },
+          "name": "nas-discovery",
+          "namespace": "billing",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "Repository",
+              "name": "nas",
+              "uid": "uid-nas"
+            }
+          ]
+        },
+        "spec": {
+          "activeDeadlineSeconds": 120,
+          "backoffLimit": 2,
+          "template": {
+            "metadata": {
+              "labels": {
+                "app.kubernetes.io/managed-by": "kopiur",
+                "kopiur.home-operations.com/repository": "nas"
+              }
+            },
+            "spec": {
+              "containers": [
+                {
+                  "env": [
+                    {
+                      "name": "KOPIUR_WORK_SPEC",
+                      "value": "{\"version\":1,\"operation\":{\"bootstrapRepository\":{\"autoCreate\":false,\"createBlock\":{\"onceReadyPinned\":{}},\"pinnedUniqueId\":\"9f3a\",\"maintenanceOwner\":\"kopiur@kopiur-billing-nas\",\"scanCatalog\":true,\"probeOnly\":false,\"createOptions\":{\"splitter\":\"DYNAMIC-4M-BUZHASH\"},\"epochParameters\":{\"minDuration\":\"6h\"},\"restampPolicy\":\"anyStale\"}},\"identity\":{\"username\":\"kopiur-bootstrap\",\"hostname\":\"billing\",\"sourcePath\":\"\"},\"repository\":{\"s3\":{\"bucket\":\"b\"}},\"targetRef\":{\"apiVersion\":\"kopiur.home-operations.com/v1alpha1\",\"kind\":\"Repository\",\"name\":\"nas\",\"namespace\":\"billing\"},\"hookPlan\":{\"pre\":[],\"post\":[]},\"options\":{\"progressIntervalSecs\":5},\"cache\":{},\"throttle\":{\"uploadBytesPerSecond\":1024}}"
+                    },
+                    {
+                      "name": "KOPIA_CACHE_DIRECTORY",
+                      "value": "/var/cache/kopia/cache"
+                    },
+                    {
+                      "name": "KOPIA_LOG_DIR",
+                      "value": "/var/cache/kopia/logs"
+                    },
+                    {
+                      "name": "KOPIA_CONFIG_PATH",
+                      "value": "/var/cache/kopia/repository.config"
+                    },
+                    {
+                      "name": "KOPIUR_RESULT_CONFIGMAP",
+                      "value": "nas-discovery"
+                    }
+                  ],
+                  "envFrom": [
+                    {
+                      "secretRef": {
+                        "name": "pw",
+                        "optional": false
+                      }
+                    },
+                    {
+                      "secretRef": {
+                        "name": "keys",
+                        "optional": false
+                      }
+                    }
+                  ],
+                  "image": "example.com/kopiur-mover:test",
+                  "name": "mover",
+                  "securityContext": {
+                    "allowPrivilegeEscalation": false,
+                    "capabilities": {
+                      "drop": ["ALL"]
+                    },
+                    "readOnlyRootFilesystem": false,
+                    "runAsNonRoot": true,
+                    "seccompProfile": {
+                      "type": "RuntimeDefault"
+                    }
+                  },
+                  "volumeMounts": [
+                    {
+                      "mountPath": "/var/cache/kopia",
+                      "name": "kopia-cache"
+                    }
+                  ]
+                }
+              ],
+              "restartPolicy": "Never",
+              "securityContext": {
+                "fsGroup": 65532,
+                "fsGroupChangePolicy": "OnRootMismatch"
+              },
+              "volumes": [
+                {
+                  "emptyDir": {},
+                  "name": "kopia-cache"
+                }
+              ]
+            }
+          },
+          "ttlSecondsAfterFinished": 3600
+        }
+      },
+      "request": "PATCH /apis/batch/v1/namespaces/billing/jobs/nas-discovery"
+    },
+    {
+      "body": {
+        "status": {
+          "backend": "S3",
+          "health": {
+            "probeAttemptAt": null
+          },
+          "phase": "Degraded"
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/repositories/nas/status"
+    },
+    {
+      "action": "Action { requeue_after: Some(15s) }"
+    }
+  ],
+  "Repository: steady": [
+    {
+      "body": {
+        "status": {
+          "conditions": []
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/repositories/nas/status"
+    },
+    {
+      "body": {
+        "apiVersion": "kopiur.home-operations.com/v1alpha1",
+        "kind": "Maintenance",
+        "metadata": {
+          "name": "nas",
+          "namespace": "billing",
+          "ownerReferences": [
+            {
+              "apiVersion": "kopiur.home-operations.com/v1alpha1",
+              "blockOwnerDeletion": false,
+              "controller": true,
+              "kind": "Repository",
+              "name": "nas",
+              "uid": "uid-nas"
+            }
+          ]
+        },
+        "spec": {
+          "ownership": {
+            "owner": "kopiur/billing/nas",
+            "takeoverPolicy": "Never"
+          },
+          "repository": {
+            "kind": "Repository",
+            "name": "nas"
+          },
+          "schedule": {
+            "full": {
+              "cron": "0 3 * * *",
+              "jitter": "1h"
+            },
+            "quick": {
+              "cron": "0 */6 * * *",
+              "jitter": "30m"
+            }
+          }
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/maintenances/nas"
+    },
+    {
+      "body": {
+        "status": {
+          "conditions": [
+            {
+              "lastTransitionTime": "<now>",
+              "message": "maintenance is enabled for Repository nas, but the operator could not create its Maintenance in namespace billing (retried every reconcile; error in the operator log). Fix: check the namespace exists and the operator has RBAC to write Maintenance there",
+              "observedGeneration": 3,
+              "reason": "MaintenanceApplyFailed",
+              "status": "False",
+              "type": "MaintenanceConfigured"
+            }
+          ]
+        }
+      },
+      "request": "PATCH /apis/kopiur.home-operations.com/v1alpha1/namespaces/billing/repositories/nas/status"
+    },
+    {
+      "action": "Action { requeue_after: Some(300s) }"
+    }
+  ]
+}

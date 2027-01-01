@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 
 use chrono::{DateTime, Utc};
 
-use crate::{KopiaClient, RootEntry, SnapshotListEntry, SnapshotSource};
+use crate::{DirectClient, KopiaClient, RootEntry, SnapshotListEntry, SnapshotSource};
 
 /// Create `path` as an executable (0755) file holding `contents`, WITHOUT this
 /// process ever holding a writable fd to it.
@@ -70,6 +70,15 @@ impl Shim {
     /// A [`KopiaClient`] whose binary is this shim, with no other settings.
     pub fn client(&self) -> KopiaClient {
         KopiaClient::builder().binary(self.path.clone()).build()
+    }
+
+    /// A session on [`Self::client`] that never connected, for tests of what happens
+    /// after the connect. The shim sees no `repository connect`. Use
+    /// [`ReadSession::assume_connected`](crate::ReadSession::assume_connected) or
+    /// [`WriteSession::assume_connected`](crate::WriteSession::assume_connected) for
+    /// the other kinds of session.
+    pub fn session(&self) -> DirectClient {
+        DirectClient::assume_connected(&self.client())
     }
 }
 

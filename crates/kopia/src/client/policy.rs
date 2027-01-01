@@ -1,7 +1,7 @@
 //! Policy verbs (`kopia policy set/delete/show`, and the delete-then-set
 //! replace), the [`PolicyArgs`] they apply, and the pure argv builders.
 
-use super::KopiaClient;
+use super::connected::{ReadSession, Route, WriteSession};
 use crate::error::KopiaError;
 
 /// Policy fields kopia applies via `kopia policy set`. Mirrors the operator's
@@ -81,7 +81,7 @@ pub struct PolicyArgs {
 /// It sits in an `Option` on [`PolicyArgs`], giving kopia's three argv states:
 /// `None` omits the flag (kopia KEEPS whatever the scope already stores),
 /// `Some(Set(n))` writes `n`, `Some(Inherit)` writes `inherit`. Omission is the
-/// trap: on a scope Kopiur does not [replace](KopiaClient::policy_replace), a
+/// trap: on a scope Kopiur does not [replace](WriteSession::policy_replace), a
 /// value removed from the spec would otherwise stay stored forever (#681).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PolicyInt {
@@ -103,7 +103,7 @@ impl PolicyInt {
 }
 
 /// The kopia invocations that make a target's DEFINED policy exactly a
-/// [`PolicyArgs`] (see [`KopiaClient::policy_replace`]). Pure, so the argv is
+/// [`PolicyArgs`] (see [`WriteSession::policy_replace`]). Pure, so the argv is
 /// unit-testable without spawning kopia.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PolicyReplacePlan {
@@ -116,13 +116,13 @@ pub(crate) struct PolicyReplacePlan {
     pub(crate) set: Option<Vec<String>>,
 }
 
-impl KopiaClient {
+impl<R: Route> WriteSession<R> {
     /// Apply a policy to `target` (an identity string, a path, or `--global`)
     /// via `kopia policy set`. The operator calls this before the first snapshot
     /// so `SnapshotPolicy.spec.policy` (compression/splitter/ignore) is honored.
     pub async fn policy_set(&self, target: &str, policy: &PolicyArgs) -> Result<(), KopiaError> {
         let args = policy_set_args(target, policy);
-        self.run_ok(&args).await.map(|_| ())
+        self.runner().run_ok(&args).await.map(|_| ())
     }
 
     /// Remove the policy defined at `target` (`kopia policy delete <target>`),
@@ -130,7 +130,10 @@ impl KopiaClient {
     /// treats a target with no policy as success (it deletes the manifests
     /// labelled for the target, of which there may be none).
     pub async fn policy_delete(&self, target: &str) -> Result<(), KopiaError> {
-        self.run_ok(&policy_delete_args(target)).await.map(|_| ())
+        self.runner()
+            .run_ok(&policy_delete_args(target))
+            .await
+            .map(|_| ())
     }
 
     /// Make the policy DEFINED at `target` exactly `policy`: delete what kopia
@@ -159,13 +162,15 @@ impl KopiaClient {
         policy: &PolicyArgs,
     ) -> Result<(), KopiaError> {
         let plan = policy_replace_plan(target, policy);
-        self.run_ok(&plan.delete).await?;
+        self.runner().run_ok(&plan.delete).await?;
         if let Some(set) = &plan.set {
-            self.run_ok(set).await?;
+            self.runner().run_ok(set).await?;
         }
         Ok(())
     }
+}
 
+impl<R: Route> ReadSession<R> {
     /// Show the effective policy for `target` (`kopia policy show <target>
     /// --json`), parsed as a generic JSON value.
     pub async fn policy_show(&self, target: &str) -> Result<serde_json::Value, KopiaError> {
@@ -175,7 +180,7 @@ impl KopiaClient {
             target.to_string(),
             "--json".into(),
         ];
-        self.run_json(&args, "policy show").await
+        self.runner().run_json(&args, "policy show").await
     }
 }
 
@@ -207,13 +212,13 @@ pub fn split_policy_scopes(mut policy: PolicyArgs) -> (PolicyArgs, Option<Policy
     (policy, identity)
 }
 
-/// The `kopia policy set` argv [`KopiaClient::policy_set`] runs. Public for the
+/// The `kopia policy set` argv [`WriteSession::policy_set`] runs. Public for the
 /// same round-trip tests as [`snapshot_create_argv`](super::snapshot_create_argv).
 pub fn policy_set_argv(target: &str, policy: &PolicyArgs) -> Vec<String> {
     policy_set_args(target, policy)
 }
 
-/// The two argvs [`KopiaClient::policy_replace`] runs for `target`: the
+/// The two argvs [`WriteSession::policy_replace`] runs for `target`: the
 /// `policy delete`, then the `policy set` (`None` when the spec sets no flag).
 /// Public for the same round-trip tests as [`snapshot_create_argv`](super::snapshot_create_argv).
 pub fn policy_replace_argv(
@@ -303,7 +308,7 @@ fn policy_delete_args(target: &str) -> Vec<String> {
     vec!["policy".into(), "delete".into(), target.to_string()]
 }
 
-/// Plan [`KopiaClient::policy_replace`]: the delete, then the spec's
+/// Plan [`WriteSession::policy_replace`]: the delete, then the spec's
 /// `policy set` unless it carries no flag. Pure.
 pub(super) fn policy_replace_plan(target: &str, policy: &PolicyArgs) -> PolicyReplacePlan {
     let set = policy_set_args(target, policy);

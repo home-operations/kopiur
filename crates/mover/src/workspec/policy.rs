@@ -17,7 +17,7 @@ pub struct SourcePolicyPlan {
 /// client's type isn't serde). The controller fills it from the flattened
 /// `SnapshotPolicy` policy knobs; the mover converts back and REPLACES the kopia
 /// policy at the snapshot's source path with it (delete, then `policy set`; see
-/// `KopiaClient::policy_replace`) before creating the snapshot. This
+/// `DirectClient::policy_replace`) before creating the snapshot. This
 /// is what makes `compression`/`files`/`errorHandling`/`upload`/`extraArgs`
 /// actually reach kopia (no-inert-fields). ADR-0005 §13(b)/§13(f).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

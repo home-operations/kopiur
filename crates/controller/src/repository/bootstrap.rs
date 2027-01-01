@@ -2,6 +2,7 @@
 //! (WI-26; CTL-C-1). Generic over [`super::shared::RepoObject`]: the launch
 //! ([`launch`], [`launch_job`]), the steady-state pass ([`steady`]), the result
 //! read-back ([`finalize`]) and the failure family ([`failure`], [`outage`]),
+//! what a kopia server changes about all of it ([`server`]),
 //! plus the pure work-spec builder ([`work_spec`]) and the pure Job-annotation /
 //! staleness helpers below.
 
@@ -16,12 +17,15 @@ use super::shared::RepoObject;
 use crate::context::Context;
 use crate::health;
 
+pub(crate) mod attempt;
 pub(crate) mod failure;
 pub(crate) mod finalize;
+pub(crate) mod finished_job;
 pub(crate) mod launch;
 pub(crate) mod launch_creds;
 pub(crate) mod launch_job;
 pub(crate) mod outage;
+pub(crate) mod server;
 pub(crate) mod steady;
 pub(crate) mod work_spec;
 
@@ -227,7 +231,8 @@ pub(crate) fn valid_reinit_ack(
             via_reinit_ack: false,
         }
         | health::CreateGate::DisabledBySpec { .. }
-        | health::CreateGate::PinnedOnceReady => None,
+        | health::CreateGate::PinnedOnceReady
+        | health::CreateGate::Unsupported => None,
     }
 }
 

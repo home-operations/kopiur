@@ -188,6 +188,44 @@ impl BootstrapRepositoryOp {
         }
     }
 
+    /// The first setting here that needs the repository's storage, as the work spec
+    /// spells it, or `None` when a kopia server can do everything this op asks for.
+    ///
+    /// Every field is named here, so a new one has to decide.
+    pub fn storage_setting(&self) -> Option<&'static str> {
+        let BootstrapRepositoryOp {
+            auto_create,
+            create_via_reinit_ack,
+            create_options,
+            maintenance_owner,
+            epoch_parameters,
+            blob_retention,
+            seed,
+            // These only qualify one of the above, and say nothing without it.
+            create_block: _,
+            pinned_unique_id: _,
+            restamp_policy: _,
+            maintenance_owner_aliases: _,
+            // These are about reading.
+            scan_catalog: _,
+            probe_only: _,
+            catalog_foreign_prefilter_cluster: _,
+            read_only: _,
+            max_returned_snapshots: _,
+        } = self;
+        [
+            (*auto_create, "autoCreate"),
+            (*create_via_reinit_ack, "createViaReinitAck"),
+            (!create_options.is_empty(), "createOptions"),
+            (maintenance_owner.is_some(), "maintenanceOwner"),
+            (!epoch_parameters.is_empty(), "epochParameters"),
+            (blob_retention.is_some(), "blobRetention"),
+            (seed.is_some(), "seed"),
+        ]
+        .into_iter()
+        .find_map(|(set, name)| set.then_some(name))
+    }
+
     /// The kopia client's [`CreateOptions`](kopiur_kopia::CreateOptions) for the
     /// create-time format knobs carried here.
     pub fn create_options(&self) -> kopiur_kopia::CreateOptions {

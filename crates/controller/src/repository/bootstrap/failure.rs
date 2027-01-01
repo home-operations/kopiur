@@ -7,8 +7,10 @@ use std::time::Duration;
 use kube::runtime::controller::Action;
 
 use kopiur_api::RepositoryPhase;
+use kopiur_api::repository::ServerConnectInputs;
 
 use super::BootstrapScope;
+use super::attempt::note_failed_attempt;
 use super::outage::{finalize_probe_failure, recycle_bootstrap_outage};
 use crate::error::Result;
 use crate::health;
@@ -44,15 +46,17 @@ pub(crate) async fn finalize_bootstrap_failure<R: RepoObject>(
     // `failed` increment, so a plain backend failure on a seed-less bootstrap
     // never lands on the seed counter.
     seed_armed: bool,
+    // What the Job tried to connect to a kopia server with. Every route records it.
+    attempted: Option<&ServerConnectInputs>,
 ) -> Result<Action> {
     let repo = s.repo;
     // Health-probe failure on an already-`Ready` repo: the probe path folds the
     // unified sensor itself (and applies the breaker verdict), so the strict
     // fold below never double-counts a probe Job's failure.
     if probe_run {
-        return finalize_probe_failure(s, job_name, &failure).await;
+        return finalize_probe_failure(s, job_name, &failure, attempted).await;
     }
-    let bootstrapped = repo.status_unique_id().is_some();
+    let bootstrapped = repo.any().bootstrapped();
     // Route precedence lives in ONE tested place (`BootstrapFailure::route`,
     // outage sensor first) — not in the ordering of `if` arms two hand-copied
     // reconcilers must keep in sync.
@@ -61,7 +65,9 @@ pub(crate) async fn finalize_bootstrap_failure<R: RepoObject>(
         // repo (#345 M4): recycle and retry as `Degraded`, feeding the unified
         // backend sensor so the failure streak keeps climbing while the
         // breaker is open.
-        io::FailureRoute::OutageSensor => recycle_bootstrap_outage(s, job_name, &failure).await,
+        io::FailureRoute::OutageSensor => {
+            recycle_bootstrap_outage(s, job_name, &failure, attempted).await
+        }
         // A result-less Job failure carries no backend verdict (mover crashed /
         // evicted / result write hit a down apiserver — the outage incident):
         // recycle the dead Job and retry as `Degraded` instead of parking
@@ -70,7 +76,7 @@ pub(crate) async fn finalize_bootstrap_failure<R: RepoObject>(
         // re-arms per failure (cadence 120→240→480→960→1800s, not the flat
         // ~2.5-minute metronome of billed cold-cache connects).
         io::FailureRoute::Recycle => {
-            recycle_failed_bootstrap(s, job_name, &failure, seed_armed, true).await
+            recycle_failed_bootstrap(s, job_name, &failure, seed_armed, true, attempted).await
         }
         // A seed failure retries PROMPTLY — flat ~120s cadence, no failure
         // streak, no backoff: the documented DR contract
@@ -78,9 +84,11 @@ pub(crate) async fn finalize_bootstrap_failure<R: RepoObject>(
         // fast because this is the flow you are in on the worst day of the
         // year, and a seeding repository has no probe-health state to pollute.
         io::FailureRoute::SeedRetry => {
-            recycle_failed_bootstrap(s, job_name, &failure, seed_armed, false).await
+            recycle_failed_bootstrap(s, job_name, &failure, seed_armed, false, attempted).await
         }
-        io::FailureRoute::Terminal => park_terminal_bootstrap(s, &failure, seed_armed).await,
+        io::FailureRoute::Terminal => {
+            park_terminal_bootstrap(s, &failure, seed_armed, attempted).await
+        }
     }
 }
 
@@ -102,6 +110,7 @@ pub(crate) async fn recycle_failed_bootstrap<R: RepoObject>(
     failure: &io::BootstrapFailure,
     seed_armed: bool,
     stamp_streak: bool,
+    attempted: Option<&ServerConnectInputs>,
 ) -> Result<Action> {
     let BootstrapScope {
         ctx,
@@ -141,6 +150,7 @@ pub(crate) async fn recycle_failed_bootstrap<R: RepoObject>(
         );
         patch["health"] = health::probe_failure_health_patch(&health);
     }
+    note_failed_attempt(&mut patch, attempted);
     let current = repo.status_json();
     let wrote = io::patch_status_if_changed(api, name, current.as_ref(), patch).await?;
     let transition = if stamp_streak {
@@ -185,6 +195,7 @@ pub(crate) async fn park_terminal_bootstrap<R: RepoObject>(
     s: BootstrapScope<'_, R>,
     failure: &io::BootstrapFailure,
     seed_armed: bool,
+    attempted: Option<&ServerConnectInputs>,
 ) -> Result<Action> {
     let BootstrapScope {
         ctx,
@@ -206,18 +217,14 @@ pub(crate) async fn park_terminal_bootstrap<R: RepoObject>(
         &failure.condition_message(),
     );
     let current = repo.status_json();
-    let wrote = io::patch_status_if_changed(
-        api,
-        name,
-        current.as_ref(),
-        serde_json::json!({
-            "phase": "Failed",
-            "backend": backend.kind_str(),
-            "observedGeneration": repo.meta().generation,
-            "conditions": conditions,
-        }),
-    )
-    .await?;
+    let mut patch = serde_json::json!({
+        "phase": "Failed",
+        "backend": backend.kind_str(),
+        "observedGeneration": repo.meta().generation,
+        "conditions": conditions,
+    });
+    note_failed_attempt(&mut patch, attempted);
+    let wrote = io::patch_status_if_changed(api, name, current.as_ref(), patch).await?;
     if wrote {
         failure.publish(ctx, &io::event_ref(repo), name).await;
         crate::repo_seed::record_seed_failure(

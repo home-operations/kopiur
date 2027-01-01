@@ -33,15 +33,20 @@ pub(super) async fn list_repo_batch_jobs(
     job_api: &Api<Job>,
     repo_ref: &RepositoryRef,
 ) -> Result<Vec<BatchJobView>> {
-    let selector = format!(
-        "{MANAGED_BY_LABEL}={MANAGED_BY_VALUE},{OP_LABEL}={OP_SNAPSHOT_DELETE_BATCH},{DELETE_REPO_LABEL}={}",
-        repo_label(repo_ref)
-    );
     let jobs = job_api
-        .list(&ListParams::default().labels(&selector))
+        .list(&ListParams::default().labels(&batch_job_selector(repo_ref)))
         .await?
         .items;
     Ok(jobs.iter().filter_map(batch_job_view).collect())
+}
+
+/// Selects one repository's batch delete Jobs, and the results that carry the same
+/// labels.
+pub(super) fn batch_job_selector(repo_ref: &RepositoryRef) -> String {
+    format!(
+        "{MANAGED_BY_LABEL}={MANAGED_BY_VALUE},{OP_LABEL}={OP_SNAPSHOT_DELETE_BATCH},{DELETE_REPO_LABEL}={}",
+        repo_label(repo_ref)
+    )
 }
 
 /// The member `Snapshot` UIDs a batch Job covers, parsed from its

@@ -31,7 +31,7 @@ Point as many backups as you can at **one** repository. Kopia deduplicates by co
 
 ```yaml
 spec:
-  backend: { <one of eight>: { ... } } # WHERE: storage. Exactly one backend.
+  backend: { <one of ten>: { ... } } # WHERE: storage. Exactly one backend.
   encryption: { passwordSecretRef: ... } # the kopia repo password (Secret ref)
   create: { enabled: true, ecc: { ... } } # initialize the repo if absent (default: on)
   bootstrap: { failurePolicy: { ... } } # tune the connect/create Job deadline + retries
@@ -43,7 +43,7 @@ spec:
   suspend: false # pause ALL new work against this repository
 ```
 
-Only `backend` and `encryption` are required. The rest have sane defaults.
+Only `backend` and `encryption` are required. The rest have sane defaults. With [`backend.kopiaServer`](/backends/kopia-server/), leave `encryption` out: the server holds the password. Such a `Repository` works [only in its own namespace](/backends/kopia-server/#which-namespaces-can-use-it).
 
 :::
 
@@ -73,29 +73,30 @@ A backend is selected by **which key you set** (`backend.s3`, `backend.azure`, a
 
 ### Credential Secret keys by backend
 
-The mover reads these **well-known keys** from the Secret you reference and feeds them to kopia. Put your backend credentials under these exact key names. The repository encryption password is required for **every** backend. It is read from the key `encryption.passwordSecretRef.key` names, which defaults to `KOPIA_PASSWORD`. See [Backend configuration](/backends/#credential-keys-at-a-glance) for the full per-backend setup and the env-vs-file credential detail.
+The mover reads these **well-known keys** from the Secret you reference and feeds them to kopia. Put your backend credentials under these exact key names. The repository encryption password is required for every backend except a [kopia server](/backends/kopia-server/). It is read from the key `encryption.passwordSecretRef.key` names, which defaults to `KOPIA_PASSWORD`. See [Backend configuration](/backends/#credential-keys-at-a-glance) for the full per-backend setup and the env-vs-file credential detail.
 
-| Backend        | Secret keys the mover reads                                               | Notes                                                                                                                          |
-| -------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| **S3**         | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, _(opt)_ `AWS_SESSION_TOKEN` | Works for AWS and any S3-compatible store (MinIO, RustFS, Ceph RGW).                                                           |
-| **Azure**      | `AZURE_STORAGE_KEY` **or** `AZURE_STORAGE_SAS_TOKEN`                      | Account name can come from `spec.backend.azure.storageAccount`.                                                                |
-| **GCS**        | `KOPIA_GCS_CREDENTIALS` (service-account JSON)                            | The mover writes the JSON to a file and passes `--credentials-file`.                                                           |
-| **B2**         | `B2_KEY_ID`, `B2_KEY`                                                     | Backblaze application key ID + key.                                                                                            |
-| **SFTP**       | `KOPIA_SFTP_KEY_DATA`, `KOPIA_SFTP_KNOWN_HOSTS`                           | Key-based auth; the mover writes both to files (`--keyfile`/`--known-hosts`). See [SFTP](/backends/sftp/).                     |
-| **WebDAV**     | `KOPIA_WEBDAV_USERNAME`, `KOPIA_WEBDAV_PASSWORD`                          | HTTP basic auth, via `auth.secretRef`.                                                                                         |
-| **rclone**     | `KOPIA_RCLONE_CONFIG` (the `rclone.conf`)                                 | Referenced by `backend.rclone.configSecretRef`, not `auth`.                                                                    |
-| **gdrive**     | `KOPIA_GDRIVE_CREDENTIALS` (service-account JSON)                         | Native Google Drive; referenced by `backend.gdrive.credentialsSecretRef`. Experimental; see [Google Drive](/backends/gdrive/). |
-| **filesystem** | _(none: local path)_                                                      | Only `KOPIA_PASSWORD` is needed.                                                                                               |
+| Backend         | Secret keys the mover reads                                               | Notes                                                                                                                                  |
+| --------------- | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| **S3**          | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, _(opt)_ `AWS_SESSION_TOKEN` | Works for AWS and any S3-compatible store (MinIO, RustFS, Ceph RGW).                                                                   |
+| **Azure**       | `AZURE_STORAGE_KEY` **or** `AZURE_STORAGE_SAS_TOKEN`                      | Account name can come from `spec.backend.azure.storageAccount`.                                                                        |
+| **GCS**         | `KOPIA_GCS_CREDENTIALS` (service-account JSON)                            | The mover writes the JSON to a file and passes `--credentials-file`.                                                                   |
+| **B2**          | `B2_KEY_ID`, `B2_KEY`                                                     | Backblaze application key ID + key.                                                                                                    |
+| **SFTP**        | `KOPIA_SFTP_KEY_DATA`, `KOPIA_SFTP_KNOWN_HOSTS`                           | Key-based auth; the mover writes both to files (`--keyfile`/`--known-hosts`). See [SFTP](/backends/sftp/).                             |
+| **WebDAV**      | `KOPIA_WEBDAV_USERNAME`, `KOPIA_WEBDAV_PASSWORD`                          | HTTP basic auth, via `auth.secretRef`.                                                                                                 |
+| **rclone**      | `KOPIA_RCLONE_CONFIG` (the `rclone.conf`)                                 | Referenced by `backend.rclone.configSecretRef`, not `auth`.                                                                            |
+| **gdrive**      | `KOPIA_GDRIVE_CREDENTIALS` (service-account JSON)                         | Native Google Drive; referenced by `backend.gdrive.credentialsSecretRef`. Experimental; see [Google Drive](/backends/gdrive/).         |
+| **kopiaServer** | `KOPIA_PASSWORD`, the **login's** password                                | Referenced by `backend.kopiaServer.login.passwordSecretRef`. Not the repository password. See [Kopia server](/backends/kopia-server/). |
+| **filesystem**  | _(none: local path)_                                                      | Only `KOPIA_PASSWORD` is needed.                                                                                                       |
 
-:::note[ClusterRepository Secret references need a namespace]
+:::note[Set a namespace on the Secret references of a ClusterRepository]
 
-A `ClusterRepository` is cluster-scoped and has no namespace of its own, so **every** Secret reference in it, meaning `auth.secretRef` and `encryption.passwordSecretRef`, **must** carry an explicit `namespace:`. The webhook enforces that. The credential Secret also has to exist in each **workload** namespace a mover runs in. Either place it there yourself, or, recommended for a shared repo, turn on [**credential projection**](/movers/#let-kopiur-project-the-credentials-secret-recommended-for-shared-repos) and let Kopiur copy it for you.
+A `ClusterRepository` is cluster-scoped and has no namespace of its own. A Secret reference in it without `namespace:`, such as `auth.secretRef` or `encryption.passwordSecretRef`, means the operator's namespace. Nothing rejects it, but credential projection needs the namespace to know what to copy, so write it down. The credential Secret also has to exist in each **workload** namespace a mover runs in. Either place it there yourself, or, recommended for a shared repo, turn on [**credential projection**](/movers/#let-kopiur-project-the-credentials-secret-recommended-for-shared-repos) and let Kopiur copy it for you.
 
 :::
 
-## The nine backends
+## The ten backends
 
-Kopiur supports nine backends. Each one is selected by the `spec.backend.<key>` you set.
+Kopiur supports ten backends. Each one is selected by the `spec.backend.<key>` you set.
 
 | Backend                                                               | `spec.backend` key | Where it goes             |
 | --------------------------------------------------------------------- | ------------------ | ------------------------- |
@@ -108,6 +109,7 @@ Kopiur supports nine backends. Each one is selected by the `spec.backend.<key>` 
 | WebDAV                                                                | `webDav`           | a collection URL          |
 | rclone (everything else)                                              | `rclone`           | any rclone remote         |
 | Google Drive (native, experimental)                                   | `gdrive`           | a Drive folder            |
+| A kopia server you already run                                        | `kopiaServer`      | a server, not storage     |
 
 :::tip[Per-backend setup lives on its own page]
 
@@ -183,6 +185,12 @@ And the gate is one-way in time. **Once a repository has been `Ready`** it carri
 :::note[`spec.seed` seeds a repository, not a volume]
 
 Some example bundles contain a one-shot `Job` named `seed-…` that writes test data into a volume. That is unrelated. **`spec.seed` seeds a _repository_, from another repository.**
+
+:::
+
+:::note[Not with a kopia server]
+
+A repository on [`backend.kopiaServer`](/backends/kopia-server/) can't be seeded, and can't be what another repository is seeded from.
 
 :::
 
@@ -448,6 +456,7 @@ spec:
     adoption: Ignore # Adopt (default) | Ignore
 ```
 
+- **On a [kopia server](/backends/kopia-server/#other-peoples-snapshots) the default is `Ignore`**, because other people may write there too.
 - **Resolution order**: `SnapshotPolicy.spec.adoption`, if set, always wins over the repository's `catalog.adoption`. An unset policy field inherits the repository's setting, and both unset defaults to `Adopt`. Set it on the repository to change the default for every policy against it, or on one policy to carve out an exception.
 - **`Ignore`** turns adoption off, at whichever level it's set. Discovered rows keep accumulating, bounded only by `catalog.retain`, and you restore from them directly instead. See [Restores → discovered snapshots](/restores/#restoring-a-snapshot-kopiur-didnt-create).
 - **A brand-new or delete-then-recreated policy nudges the catalog.** A `SnapshotPolicy` with no adoption history yet, that finds nothing to adopt on its first pass, requests an on-demand catalog scan on its repository. An `AdoptionScanRequested` Normal Event names the identity. It does not wait on a spec change or the periodic-refresh timer, and this is what makes "delete a policy, then re-apply it" self-heal without you manually forcing a re-scan. It fires exactly once per (policy, identity): a scan that turns up nothing stays quiet after that. See [Adopt an existing repo → Delete a policy, then recreate it](/scenarios/adopt-existing-repo/#delete-a-policy-then-recreate-it) for the full walkthrough.
@@ -739,7 +748,7 @@ See also: [`kopiur_snapshot_deletions_held` / `_pending_external`](/dev/observab
 
 ## `mode` — ReadWrite or ReadOnly
 
-`mode: ReadWrite` (default) or `ReadOnly`. A `ReadOnly` repository connects read-only and serves **restores only**. The operator refuses backup Jobs and skips maintenance projection. Use it to decommission a backend, or to migrate between repositories, without any risk of writes.
+`mode: ReadWrite` (default) or `ReadOnly`. A `ReadOnly` repository connects read-only and serves **restores only**. The operator refuses backup Jobs and skips maintenance projection. Use it to decommission a backend, or to migrate between repositories, without any risk of writes. On a [kopia server](/backends/kopia-server/#read-only-is-a-promise-by-kopiur) only Kopiur keeps to this; the server doesn't enforce it.
 
 ## `parameters` — mutable kopia repository parameters
 
@@ -793,6 +802,8 @@ With a schedule on the default `concurrencyPolicy: Forbid`, at most one `Pending
 Anyone who can reach the UI can read, create, and **delete** backups, and the server pod holds the repository decryption key. Treat exposing it like exposing the repository itself.
 
 :::
+
+To back up **to** a kopia server you already run, use [`backend.kopiaServer`](/backends/kopia-server/) instead. The two can't be combined.
 
 Full guide, covering auth modes, exposing the Service, the ReadWriteMany requirement for filesystem backends, and status, is in **[Web UI (kopia server)](/server/)**.
 

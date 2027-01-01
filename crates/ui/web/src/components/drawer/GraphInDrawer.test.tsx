@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -29,7 +29,7 @@ function summary(over: Partial<RepositorySummary>): RepositorySummary {
     health: "healthy",
     backend: "Filesystem",
     mode: "ReadWrite",
-    serverBacked: false,
+    access: "direct",
     suspended: false,
     ...over,
   };
@@ -130,9 +130,30 @@ describe("the resource drawer, with what the board knows", () => {
       "/api/v1/repositories/repository/mirror": jsonResponse(repo({ name: "mirror" })),
     });
     mountApp(`${PAGE}?inspect=repository/media/mirror`);
-    expect(
-      await within(await drawer()).findByText("Nothing copies mirror anywhere."),
-    ).toBeInTheDocument();
+    const panel = await drawer();
+    expect(await within(panel).findByText("Nothing copies mirror anywhere.")).toBeInTheDocument();
+    expect(panel).toHaveTextContent("add a SnapshotReplication or RepositoryReplication");
+  });
+
+  it("never advises a replication kopiur would refuse, or may have to", async () => {
+    const kopiaServer = { kopiaServer: { url: "https://kopia:51515", login: "kopiur@home" } };
+    const newer = { relay: {} } as unknown as RepositorySummary["access"];
+    for (const access of [kopiaServer, newer]) {
+      mockApi({
+        ...GRAPH,
+        "/api/v1/graph": jsonResponse(FIXTURE_GRAPH),
+        "/api/v1/repositories/repository/mirror": jsonResponse(repo({ name: "mirror", access })),
+      });
+      mountApp(`${PAGE}?inspect=repository/media/mirror`);
+      const panel = await drawer();
+      await within(panel).findByText("Kopiur sees no second copy of mirror.");
+      expect(panel).not.toHaveTextContent(/only copy|add a SnapshotReplication/);
+      if (access === kopiaServer) {
+        expect(panel).toHaveTextContent("cannot replicate from a kopia server");
+        expect(panel).toHaveTextContent("ask the server's owner whether its storage is copied");
+      }
+      cleanup();
+    }
   });
 
   it("names the namespaces a ClusterRepository admits", async () => {

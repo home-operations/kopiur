@@ -13,6 +13,7 @@ use kube::{Api, ResourceExt};
 
 use kopiur_api::Snapshot;
 use kopiur_api::common::RepositoryRef;
+use kopiur_api::repository::RepositoryRoute;
 
 use crate::metrics::{BatchMemberOutcome, SnapshotDeletionOutcome};
 
@@ -22,9 +23,10 @@ use crate::error::Result;
 use crate::io::{self, ResolvedRepository};
 
 use super::{
-    DeleteJobPlacement, DeletionRequeue, MemberDisposition, batch_job_placement, capped_name,
-    deletion_requeue, finalizer_holding_snapshot_uids, finished_batch_job_keys, fire_batch,
-    job_terminal_state, list_repo_batch_jobs, member_disposition, orphan_snapshot, reap_batch_jobs,
+    DeleteJobPlacement, DeletionRequeue, MemberDisposition, ServerDeletion, batch_job_placement,
+    capped_name, covered_uids, deletion_requeue, dispatch_server_batch,
+    finalizer_holding_snapshot_uids, finished_batch_job_keys, fire_batch, job_terminal_state,
+    list_repo_batch_jobs, member_disposition, orphan_snapshot, reap_batch_jobs,
 };
 
 /// The per-repository BATCH delete dispatcher (mass-deletion protection), run by
@@ -52,13 +54,22 @@ pub(super) async fn drive_batch_deletion(
     repo_ref: &RepositoryRef,
     repo: &ResolvedRepository,
 ) -> Result<Action> {
+    let route = repo.route()?;
     // §0 upgrade shim (runs BEFORE placement so a legacy Job is honored even when
     // the batch placement would orphan): a pre-batch `{name}-delete` Job still
     // owns this deletion.
-    if let Some(action) =
-        adopt_legacy_delete_job(backup, ctx, api, namespace, name, snapshot_id, repo).await?
-    {
-        return Ok(action);
+    match &route {
+        RepositoryRoute::Direct(_) => {
+            if let Some(action) =
+                adopt_legacy_delete_job(backup, ctx, api, namespace, name, snapshot_id, repo)
+                    .await?
+            {
+                return Ok(action);
+            }
+        }
+        // No operator that wrote such Jobs could reach a server, so one of that name is
+        // from an earlier repository, and its success says nothing about this one.
+        RepositoryRoute::Server(_) => {}
     }
 
     // §1 placement: the repository's home namespace (or the operator namespace for
@@ -92,19 +103,37 @@ pub(super) async fn drive_batch_deletion(
         return Ok(Action::requeue(Duration::from_secs(15)));
     };
 
-    dispatch_batch_for_member(
-        backup,
-        ctx,
-        api,
-        namespace,
-        name,
-        snapshot_id,
-        &job_ns,
-        repo_ref,
-        repo,
-        store,
-    )
-    .await
+    match &route {
+        RepositoryRoute::Direct(_) => {
+            dispatch_batch_for_member(
+                backup,
+                ctx,
+                api,
+                namespace,
+                name,
+                snapshot_id,
+                &job_ns,
+                repo_ref,
+                repo,
+                store,
+            )
+            .await
+        }
+        RepositoryRoute::Server(server) => {
+            let deletion = ServerDeletion {
+                ctx,
+                api,
+                backup,
+                namespace,
+                name,
+                job_ns: &job_ns,
+                repo_ref,
+                repo,
+                server,
+            };
+            dispatch_server_batch(&deletion, &store.state()).await
+        }
+    }
 }
 
 /// §2/§3 of [`drive_batch_deletion`], split out to keep that entry point under the
@@ -167,7 +196,16 @@ pub(super) async fn dispatch_batch_for_member(
         // Not (yet) enrolled: decide whether to fire a fresh wave for this repo.
         MemberDisposition::NotAMember { .. } => {
             fire_batch(
-                backup, ctx, api, namespace, name, job_ns, repo_ref, repo, &state, &views,
+                backup,
+                ctx,
+                api,
+                namespace,
+                name,
+                job_ns,
+                repo_ref,
+                repo,
+                &state,
+                &covered_uids(&views),
             )
             .await
         }

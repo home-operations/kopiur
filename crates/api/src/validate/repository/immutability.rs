@@ -1,5 +1,7 @@
 //! Create-time-immutable repository fields (ADR-0005 §7).
 
+use super::kopia_server::validate_access_kind_unchanged;
+use crate::backend::Backend;
 use crate::cluster_repository::ClusterRepositorySpec;
 use crate::error::ValidationError;
 use crate::repository::RepositorySpec;
@@ -10,13 +12,18 @@ use crate::repository::RepositorySpec;
 /// wrappers, which pass the `encryption` password ref + the `create.{splitter,hash,
 /// encryption}` algorithms — the fields kopia bakes into the repository format.
 ///
+/// Moving `backend` between direct storage and a kopia server is refused too: it
+/// would change which repository `status.uniqueId` stands for.
+///
 /// Pure: the webhook supplies `old`/`new` from the admission request's old/new
 /// objects; CREATE has no old object, so this is only wired into the UPDATE path.
 fn diff_immutable_repo_fields(
+    (old_backend, new_backend): (&Backend, &Backend),
     old_create: Option<&crate::common::CreateBehavior>,
     new_create: Option<&crate::common::CreateBehavior>,
 ) -> Vec<ValidationError> {
     let mut errs = Vec::new();
+    errs.extend(validate_access_kind_unchanged(old_backend, new_backend).err());
     // NOTE: `encryption` (the password Secret *reference*) is deliberately NOT immutable.
     // kopia bakes only the resolved password *value* and the `create.*` algorithms into
     // the repository format — never the Secret name/namespace/key. Locking the reference
@@ -61,7 +68,8 @@ fn diff_immutable_repo_fields(
 }
 
 /// Reject changes to create-time-immutable `Repository` fields on UPDATE (ADR-0005
-/// §7): `create.splitter`, `create.hash`, `create.encryption`, `create.ecc`. Returns
+/// §7): `create.splitter`, `create.hash`, `create.encryption`, `create.ecc`, and
+/// whether `backend` is direct storage or a kopia server. Returns
 /// every changed field so a user sees them all at once. Empty ⇒ no immutable change.
 ///
 /// `encryption` (the password Secret reference) is intentionally NOT in this set — only
@@ -76,7 +84,7 @@ fn diff_immutable_repo_fields(
 /// # fn spec(splitter: Option<&str>) -> RepositorySpec {
 /// #     RepositorySpec {
 /// #         backend: Backend::Filesystem(FilesystemBackend { path: "/r".into(), volume: None }),
-/// #         encryption: Encryption { password_secret_ref: SecretKeyRef { name: "s".into(), namespace: None, key: None } },
+/// #         encryption: Some(Encryption { password_secret_ref: SecretKeyRef { name: "s".into(), namespace: None, key: None } }),
 /// #         create: Some(CreateBehavior { enabled: true, encryption: None, splitter: splitter.map(String::from), hash: None, ecc: None }),
 /// #         seed: None, bootstrap: None, mover_defaults: None, schedule_defaults: None, catalog: None, identity_defaults: None, server: None, maintenance: None, on_namespace_delete: Default::default(), mode: Default::default(), suspend: false, health: None, parameters: None, deletion_protection: None, concurrency: None,
 /// #     }
@@ -90,7 +98,11 @@ pub fn validate_repository_immutability(
     old: &RepositorySpec,
     new: &RepositorySpec,
 ) -> Vec<ValidationError> {
-    diff_immutable_repo_fields(old.create.as_ref(), new.create.as_ref())
+    diff_immutable_repo_fields(
+        (&old.backend, &new.backend),
+        old.create.as_ref(),
+        new.create.as_ref(),
+    )
 }
 
 /// Reject changes to create-time-immutable `ClusterRepository` fields on UPDATE
@@ -99,5 +111,9 @@ pub fn validate_cluster_repository_immutability(
     old: &ClusterRepositorySpec,
     new: &ClusterRepositorySpec,
 ) -> Vec<ValidationError> {
-    diff_immutable_repo_fields(old.create.as_ref(), new.create.as_ref())
+    diff_immutable_repo_fields(
+        (&old.backend, &new.backend),
+        old.create.as_ref(),
+        new.create.as_ref(),
+    )
 }

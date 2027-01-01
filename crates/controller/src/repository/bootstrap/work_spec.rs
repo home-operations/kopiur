@@ -1,13 +1,14 @@
 //! The bootstrap mover work spec, once for both repository kinds. Pure.
 
 use kopiur_api::backend::Backend;
-use kopiur_api::common::{ForeignSnapshots, RepositoryKind};
+use kopiur_api::common::{ForeignSnapshots, RepositoryKind, RepositoryMode};
 use kopiur_mover::workspec::{
     BootstrapRepositoryOp, MoverOptions, MoverWorkSpec, Operation, ResolvedIdentity, TargetRef,
 };
 
 use super::{blob_retention_for, epoch_parameters_for};
 use crate::consts::API_VERSION;
+use crate::error::Result;
 use crate::io;
 use crate::snapshot::backend_to_repository_connect;
 
@@ -51,7 +52,8 @@ pub(crate) struct BootstrapWorkSpecInputs<'a> {
     pub foreign: ForeignSnapshots,
     /// `spec.mode` is `ReadOnly`.
     pub read_only: bool,
-    /// `spec.maintenance.enabled` (default on).
+    /// Whether the operator runs this repository's maintenance
+    /// ([`AnyRepository::maintenance_enabled`](kopiur_api::repository::AnyRepository::maintenance_enabled)).
     pub maintenance_enabled: bool,
     /// An externally-authored `Maintenance` already covers this repository.
     pub foreign_maintenance: bool,
@@ -94,7 +96,7 @@ pub(crate) struct BootstrapWorkSpecInputs<'a> {
 pub(crate) fn bootstrap_work_spec(
     backend: &Backend,
     inputs: BootstrapWorkSpecInputs<'_>,
-) -> MoverWorkSpec {
+) -> Result<MoverWorkSpec> {
     let BootstrapWorkSpecInputs {
         kind,
         name,
@@ -127,12 +129,18 @@ pub(crate) fn bootstrap_work_spec(
             cluster_ref,
             read_only || !maintenance_enabled || foreign_maintenance,
         );
+    // `read_only` is the caller's `spec.mode`, already reduced to a flag.
+    let mode = if read_only {
+        RepositoryMode::ReadOnly
+    } else {
+        RepositoryMode::ReadWrite
+    };
     // The sentinel identity hostname and the target kind, per kind.
     let (hostname, target_kind) = match kind {
         RepositoryKind::Repository => (job_ns, "Repository"),
         RepositoryKind::ClusterRepository => (name, "ClusterRepository"),
     };
-    MoverWorkSpec {
+    Ok(MoverWorkSpec {
         version: 1,
         operation: Operation::BootstrapRepository(BootstrapRepositoryOp {
             auto_create,
@@ -176,7 +184,7 @@ pub(crate) fn bootstrap_work_spec(
             hostname: hostname.to_string(),
             source_path: String::new(),
         },
-        repository: backend_to_repository_connect(backend, ca_bundle_pem),
+        repository: backend_to_repository_connect(backend, mode, ca_bundle_pem)?,
         target_ref: TargetRef {
             api_version: API_VERSION.to_string(),
             kind: target_kind.to_string(),
@@ -193,5 +201,5 @@ pub(crate) fn bootstrap_work_spec(
         // and, on a seeding bootstrap, on the seed's own local connect, which
         // is the only cap `kopia snapshot migrate` can honor on the write side.
         throttle,
-    }
+    })
 }

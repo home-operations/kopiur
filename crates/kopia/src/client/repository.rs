@@ -1,9 +1,12 @@
-//! Repository-level verbs: connect, create, throttling, client read-only,
+//! Repository-level verbs of a connected session: throttling, client read-only,
 //! `set-parameters`, provider validation and status — with the create-time,
-//! throttle and parameter argv builders they take.
+//! throttle and parameter argv builders. Connecting and creating are in
+//! [`super::direct`] and [`super::server_session`].
 
-use super::connect::connect_args;
-use super::{CacheTuning, ConnectOptions, ConnectSpec, KopiaClient};
+use std::collections::BTreeMap;
+
+use super::connected::{ReadSession, Route};
+use super::{DirectClient, DirectReadClient};
 use crate::error::KopiaError;
 use crate::model::RepositoryStatus;
 
@@ -182,77 +185,8 @@ impl SetParametersArgs {
     }
 }
 
-impl KopiaClient {
-    /// Connect to an existing repository (`kopia repository connect <backend>`).
-    /// `cache` sizes this connection's local kopia cache; pass
-    /// [`CacheTuning::default`] to leave kopia's defaults.
-    pub async fn repository_connect(
-        &self,
-        spec: &ConnectSpec,
-        cache: CacheTuning,
-    ) -> Result<(), KopiaError> {
-        self.repository_connect_with(spec, cache, ConnectOptions::default())
-            .await
-    }
-
-    /// Connect to an existing repository **read-only** (`kopia repository
-    /// connect <backend> --readonly`). The read-only bit persists in kopia's
-    /// client config, so every subsequent invocation on this connection is
-    /// structurally unable to mutate the repository — the connect mode for
-    /// browse sessions. Every other mover flow stays on the read-write
-    /// [`Self::repository_connect`].
-    pub async fn repository_connect_readonly(
-        &self,
-        spec: &ConnectSpec,
-        cache: CacheTuning,
-    ) -> Result<(), KopiaError> {
-        self.repository_connect_with(
-            spec,
-            cache,
-            ConnectOptions {
-                readonly: true,
-                persist_credentials: false,
-            },
-        )
-        .await
-    }
-
-    /// Connect to an existing repository with explicit [`ConnectOptions`]
-    /// (`kopia repository connect <backend> [--readonly]
-    /// [--persist-credentials]`). [`Self::repository_connect`] and
-    /// [`Self::repository_connect_readonly`] both delegate here with the
-    /// options that reproduce their historical argv byte-for-byte. The
-    /// replication mover's source connect uses `readonly` +
-    /// `persist_credentials` together so `snapshot migrate --source-config`
-    /// can later read the source password from the persisted credentials.
-    pub async fn repository_connect_with(
-        &self,
-        spec: &ConnectSpec,
-        cache: CacheTuning,
-        opts: ConnectOptions,
-    ) -> Result<(), KopiaError> {
-        self.run_ok(&connect_args(spec, cache, opts))
-            .await
-            .map(|_| ())
-    }
-
-    /// Create a new repository (`kopia repository create <backend>`). `cache` sizes
-    /// the creating connection's local cache; pass [`CacheTuning::default`] to leave
-    /// kopia's defaults. `create_opts` carries the create-time-fixed knobs
-    /// (encryption/splitter/hash algorithms, ECC) baked into the repository format.
-    pub async fn repository_create(
-        &self,
-        spec: &ConnectSpec,
-        cache: CacheTuning,
-        create_opts: &CreateOptions,
-    ) -> Result<(), KopiaError> {
-        let mut args = vec!["repository".into(), "create".into()];
-        args.extend(spec.backend_args());
-        args.extend(cache.args());
-        args.extend(create_opts.args());
-        self.run_ok(&args).await.map(|_| ())
-    }
-
+/// Accepted on read-only connections too: only the local kopia config is rewritten.
+impl DirectReadClient {
     /// Set the repository's throttling limits (`kopia repository throttle set`).
     /// Caps upload/download bytes-per-sec and read/list/upload ops-per-sec so a run
     /// doesn't saturate a link or hammer an object store (ADR-0005 §13(e)). A no-op
@@ -264,9 +198,27 @@ impl KopiaClient {
         }
         let mut args = vec!["repository".into(), "throttle".into(), "set".into()];
         args.extend(flags);
-        self.run_ok(&args).await.map(|_| ())
+        self.runner().run_ok(&args).await.map(|_| ())
     }
 
+    /// `repository status` with the client's own `KOPIA_PASSWORD` withheld, so kopia can
+    /// only use the password persisted beside its config
+    /// ([`ConnectOptions::persist_credentials`](super::ConnectOptions::persist_credentials)).
+    ///
+    /// That is the lookup `snapshot migrate --source-config` performs, and an ordinary
+    /// status does not prove it: there the environment wins over the persisted password.
+    /// Everything else about the invocation equals this session's others.
+    pub async fn repository_status_with_persisted_password(
+        &self,
+    ) -> Result<RepositoryStatus, KopiaError> {
+        let without_password = BTreeMap::from([(crate::env::PASSWORD_ENV.to_string(), None)]);
+        self.runner()
+            .run_json_with_env(&status_args(), &without_password, "repository status")
+            .await
+    }
+}
+
+impl DirectClient {
     /// Flip the CONNECTED repository's client-side read-only bit
     /// (`kopia repository set-client --read-only` / `--read-write`), issue #374.
     ///
@@ -284,7 +236,7 @@ impl KopiaClient {
     ///   ownership/lease.
     /// - **It is the "flip window" primitive** for a read-only-connected config that must
     ///   run a write-requiring verb: flip read-write, run the verb, flip back. Note that
-    ///   [`Self::repository_throttle_set`] does *not* need this window — M3a measured it
+    ///   [`DirectReadClient::repository_throttle_set`] does *not* need this window — M3a measured it
     ///   succeeding directly on a `--readonly` connection, and leaving the read-only bit
     ///   intact, because it only rewrites the local config's `throttlingLimits`. The flip
     ///   is defensive there, not required.
@@ -294,13 +246,14 @@ impl KopiaClient {
         } else {
             "--read-write"
         };
-        self.run_ok(&[
-            "repository".to_string(),
-            "set-client".to_string(),
-            mode.to_string(),
-        ])
-        .await
-        .map(|_| ())
+        self.runner()
+            .run_ok(&[
+                "repository".to_string(),
+                "set-client".to_string(),
+                mode.to_string(),
+            ])
+            .await
+            .map(|_| ())
     }
 
     /// Rewrite mutable repository parameters on the CONNECTED repository
@@ -328,7 +281,7 @@ impl KopiaClient {
         }
         let mut args = vec!["repository".into(), "set-parameters".into()];
         args.extend(flags);
-        self.run_ok(&args).await.map(|_| ())
+        self.runner().run_ok(&args).await.map(|_| ())
     }
 
     /// Validate that the connected storage provider behaves correctly
@@ -336,9 +289,11 @@ impl KopiaClient {
     /// preflight for object-store backends. Success is exit code 0.
     pub async fn repository_validate_provider(&self) -> Result<(), KopiaError> {
         let args = vec!["repository".into(), "validate-provider".into()];
-        self.run_ok(&args).await.map(|_| ())
+        self.runner().run_ok(&args).await.map(|_| ())
     }
+}
 
+impl<R: Route> ReadSession<R> {
     /// Get repository status (`kopia repository status --json`).
     ///
     /// This spawns `kopia`, so the example is `no_run` (it would need a real
@@ -346,18 +301,27 @@ impl KopiaClient {
     ///
     /// ```no_run
     /// # async fn run() -> Result<(), kopiur_kopia::KopiaError> {
-    /// use kopiur_kopia::KopiaClient;
+    /// use kopiur_kopia::{CacheTuning, ConnectSpec, KopiaClient};
     ///
     /// let client = KopiaClient::builder()
     ///     .env("KOPIA_PASSWORD", "s3cr3t")
     ///     .build();
-    /// let status = client.repository_status().await?;
+    /// let repository = ConnectSpec::Filesystem { path: "/repo".into() };
+    /// let session = client
+    ///     .repository_connect_readonly(&repository, CacheTuning::default())
+    ///     .await?;
+    /// let status = session.repository_status().await?;
     /// println!("repository unique id: {}", status.unique_id_hex);
     /// # Ok(())
     /// # }
     /// ```
     pub async fn repository_status(&self) -> Result<RepositoryStatus, KopiaError> {
-        let args = vec!["repository".into(), "status".into(), "--json".into()];
-        self.run_json(&args, "repository status").await
+        self.runner()
+            .run_json(&status_args(), "repository status")
+            .await
     }
+}
+
+fn status_args() -> Vec<String> {
+    vec!["repository".into(), "status".into(), "--json".into()]
 }

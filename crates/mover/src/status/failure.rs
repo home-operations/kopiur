@@ -61,7 +61,9 @@ impl From<&crate::error::MoverError> for FailureBlock {
     /// (`crate::error::MoverError::kopia_class`) so they cannot drift from the
     /// message.
     fn from(err: &crate::error::MoverError) -> Self {
-        use crate::error::{MoverError, ReplicationError, RestoreError, SpecError, VerifyError};
+        use crate::error::{
+            MoverError, ReplicationError, RestoreError, ServerRunError, SpecError, VerifyError,
+        };
         // `op` is the stable label of the kopia invocation that failed
         // ([`KopiaOp::as_str`](crate::error::KopiaOp::as_str)); everything
         // else failed outside a kopia invocation, so there is no op to record.
@@ -101,12 +103,14 @@ impl From<&crate::error::MoverError> for FailureBlock {
             | MoverError::ReadyMarkerWrite { .. }
             | MoverError::Verify(
                 VerifyError::VerifyNoSnapshot { .. }
+                | VerifyError::VerifyNoVisibleSnapshot { .. }
                 | VerifyError::ScratchNotWritable { .. }
                 | VerifyError::SuccessExprFalse { .. }
                 | VerifyError::SuccessExprEval { .. },
             )
             | MoverError::Restore(
                 RestoreError::RestoreNoSnapshot { .. }
+                | RestoreError::RestoreNoVisibleSnapshot { .. }
                 | RestoreError::RestoreAsOfInvalid { .. }
                 | RestoreError::RestorePathsMissing { .. }
                 | RestoreError::PartialRestoreInvalid { .. }
@@ -122,9 +126,19 @@ impl From<&crate::error::MoverError> for FailureBlock {
             | MoverError::StatusRead { .. }
             | MoverError::ResultSerialize { .. }
             | MoverError::ResultConfigMapPatch { .. }
+            | MoverError::ResultConfigMapRead { .. }
             | MoverError::Telemetry(_)
             | MoverError::BatchDeleteIncomplete { .. }
             | MoverError::SeedPasswordMissing { .. }
+            | MoverError::Server(
+                ServerRunError::OperationNeedsStorage { .. }
+                | ServerRunError::SettingNeedsStorage { .. }
+                | ServerRunError::ReadOnlyRepository { .. }
+                | ServerRunError::CaBundleInvalid(_)
+                | ServerRunError::CaFileNotInEnvironment { .. }
+                | ServerRunError::CaFileWrite { .. }
+                | ServerRunError::DeletesRefused { .. },
+            )
             | MoverError::Replication(
                 ReplicationError::DestPasswordMissing { .. }
                 | ReplicationError::RetentionNotPinned { .. }

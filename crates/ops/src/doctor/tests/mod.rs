@@ -341,6 +341,7 @@ mod check_selection;
 mod credentials;
 mod findings;
 mod held_work;
+mod kopia_server;
 mod list_degradation;
 mod mock_apiserver;
 mod outside_sources;

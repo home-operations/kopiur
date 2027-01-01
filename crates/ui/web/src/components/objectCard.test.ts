@@ -24,7 +24,7 @@ const repo: RepositorySummary = {
   health: "failed",
   backend: "S3",
   mode: "ReadWrite",
-  serverBacked: false,
+  access: "direct",
   suspended: false,
   snapshotCount: 41,
   totalSizeBytes: 19_756_849_152,

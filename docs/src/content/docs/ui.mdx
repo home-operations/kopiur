@@ -405,6 +405,16 @@ A snapshot or a restore that failed opens on **Log**, because that is what you
 came for. Otherwise the panel opens on **Overview**, and it stays on the tab you
 chose while it refreshes.
 
+### A repository behind a kopia server
+
+A repository on [`backend.kopiaServer`](/backends/kopia-server/) looks different in a few places, because Kopiur sees the server and not the storage:
+
+- The list says "Through a kopia server", with its URL. The drawer adds the login, never the password.
+- Size and index blobs read "not visible". The snapshot count covers only what the server shows this login.
+- The Maintenance tab says that whoever runs the server runs maintenance, and "Run maintenance" is refused for the same reason.
+- With `snapshotIdentity: Login`, snapshots, restores and policies show the policy's own identity, and the name kopia stores as "Recorded as". Use that second name when you [restore by identity](/restores/).
+- "malformed, see Conditions under Details" stands in for a URL or login that Kopiur can't read. The value itself isn't shown, because a URL can hold a password.
+
 ## Restoring from the console
 
 There are two ways in, and they open the same form:

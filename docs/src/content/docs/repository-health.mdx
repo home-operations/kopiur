@@ -32,6 +32,8 @@ The mental model: Kopiur separates the **repository** from the **work**. The rep
 | **Scratch writability** (`/scratch`)                       | Mover, **deep verify only**                                                  | `ScratchNotWritable` error                                                                                                                                       | The restore-test, before kopia runs; it turns a cryptic `mkdir` failure into an actionable one                                                                                                                                                                                                                                                        |
 | **Terminal gate** | Repository reconcile | stays `Failed`, long heartbeat | Stops hammering the backend after a non-retryable failure until an input changes: the spec, the credential Secret, or a fresh [`reverify-requested-at` retry](#retry-a-failed-repository) |
 
+On a [kopia server](/backends/kopia-server/), the connectivity probe asks the server, not the storage behind it. Index-blob health isn't available and Kopiur runs no maintenance there; watch both on the server.
+
 ### The fail-fast gate (the headline behavior)
 
 A `Snapshot` will **not** spawn a mover Job while its repository is not `Ready`. You do not get a storm of pods that each only fail on `kopia repository connect`. That is the classic "volsync spins up jobs that can't do anything" problem after a NAS doesn't come back from a power loss. Instead, the backup holds in `Pending` with reason `RepositoryNotReady` and resumes automatically once the repository reconnects.

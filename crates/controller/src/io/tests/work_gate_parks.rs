@@ -117,6 +117,36 @@ const WORK_GATE_PARKS: &[(&str, &str, WorkGatePark, &str)] = &[
         "Snapshot deletion hold — the deletion path, which never runs the resolve",
     ),
     (
+        kopiur_api::consts::KOPIA_SNAPSHOT_DELETED_CONDITION,
+        kopiur_api::consts::KOPIA_SERVER_REFUSED_DELETE_REASON,
+        WorkGatePark::NonTerminalNoHealPossible,
+        "Snapshot kept after a refused delete — the deletion path",
+    ),
+    (
+        kopiur_api::consts::KOPIA_SNAPSHOT_DELETED_CONDITION,
+        kopiur_api::consts::KOPIA_SNAPSHOT_NOT_VISIBLE_REASON,
+        WorkGatePark::NonTerminalNoHealPossible,
+        "Snapshot kept because it may only be hidden — the deletion path",
+    ),
+    (
+        kopiur_api::consts::KOPIA_SNAPSHOT_DELETED_CONDITION,
+        kopiur_api::consts::SNAPSHOT_REPOSITORY_UNKNOWN_REASON,
+        WorkGatePark::NonTerminalNoHealPossible,
+        "Snapshot kept because its repository may be another one — the deletion path",
+    ),
+    (
+        kopiur_api::consts::KOPIA_SNAPSHOT_DELETED_CONDITION,
+        kopiur_api::consts::REPOSITORY_READ_ONLY_REASON,
+        WorkGatePark::NonTerminalNoHealPossible,
+        "Snapshot kept because its repository is read-only — the deletion path",
+    ),
+    (
+        kopiur_api::consts::KOPIA_SNAPSHOT_DELETED_CONDITION,
+        kopiur_api::consts::REPOSITORY_REFUSED_BY_SERVER_REASON,
+        WorkGatePark::NonTerminalNoHealPossible,
+        "Snapshot kept while the kopia server refuses the repository — the deletion path",
+    ),
+    (
         kopiur_api::consts::REPOSITORY_WRITABLE_CONDITION,
         kopiur_api::consts::REPOSITORY_READ_ONLY_REASON,
         WorkGatePark::Terminal,

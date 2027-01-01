@@ -87,7 +87,7 @@ async fn run_seed_blob(
         "seeding this repository from a mirror backend (kopia repository sync-to)"
     );
     let source = seed_connect_source(spec, seed, kopia_binary, paths, None).await?;
-    let snapshot_count = seed_source_snapshots(seed, &source.client).await?.len() as i64;
+    let snapshot_count = seed_source_snapshots(seed, &source).await?.len() as i64;
 
     let raw_env = |key: &str| std::env::var(key).ok();
     let local_env = credentials::plain_env_overlay(local_connect, &raw_env);
@@ -95,7 +95,6 @@ async fn run_seed_blob(
     // lacks, so a resume picks up where the interrupted attempt stopped rather
     // than re-transferring the whole repository.
     if let Err(e) = source
-        .client
         .repository_sync_to_with_env(
             local_connect,
             &seed.sync_options(local_initialized),
@@ -160,8 +159,8 @@ async fn run_seed_migrate(
     let source_password = seed_source_password()?;
     let source =
         seed_connect_source(spec, seed, kopia_binary, paths, Some(source_password)).await?;
-    seed_probe_source_password(spec, &source.connect, kopia_binary, paths).await?;
-    let source_list = seed_source_snapshots(seed, &source.client).await?;
+    seed_probe_source_password(&source, paths).await?;
+    let source_list = seed_source_snapshots(seed, &source).await?;
     let local_client = seed_create_and_connect_local(
         client,
         spec,
@@ -175,8 +174,7 @@ async fn run_seed_migrate(
 
     let migrate = seed.migrate.unwrap_or_default();
     let copied =
-        seed_migrate_and_verify(&source.client, &local_client, paths, migrate, &source_list)
-            .await?;
+        seed_migrate_and_verify(&source, &local_client, paths, migrate, &source_list).await?;
     info!(
         snapshot_count = source_list.len(),
         snapshots_copied = copied.present,

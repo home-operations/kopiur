@@ -48,6 +48,9 @@ function SourceSection({ detail, now }: { detail: RestoreDetail; now: Date }) {
           },
           { term: "Kopia manifest", value: <Mono value={row.kopiaSnapshotId} /> },
           { term: "Kopia identity", value: <Mono value={source?.identity} /> },
+          ...(source?.recordedIdentity !== null && source?.recordedIdentity !== undefined
+            ? [{ term: "Recorded as", value: <Mono value={source.recordedIdentity} /> }]
+            : []),
           { term: "Repository", value: <Mono value={row.repository} /> },
           {
             term: "Paths",

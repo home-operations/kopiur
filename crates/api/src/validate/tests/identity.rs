@@ -222,13 +222,13 @@ fn cluster_repository_rejects_bad_cluster_name() {
             path: "/r".into(),
             volume: None,
         }),
-        encryption: Encryption {
+        encryption: Some(Encryption {
             password_secret_ref: SecretKeyRef {
                 name: "s".into(),
                 namespace: Some("kopia-system".into()),
                 key: None,
             },
-        },
+        }),
         create: None,
         seed: None,
         bootstrap: None,

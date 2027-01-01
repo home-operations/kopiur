@@ -10,6 +10,8 @@ import {
   repositoryPhaseLabel,
   repositorySuspendKind,
   repositoryVerdict,
+  storageFact,
+  storageVisible,
 } from "./repository";
 import { suspendable, suspendReviewNamespace } from "./actions/suspendable";
 
@@ -23,7 +25,7 @@ function summary(over: Partial<RepositorySummary> = {}): RepositorySummary {
     health: "healthy",
     backend: "S3",
     mode: "ReadWrite",
-    serverBacked: false,
+    access: "direct",
     suspended: false,
     snapshotCount: 412,
     totalSizeBytes: 987654321,
@@ -71,25 +73,64 @@ describe("repositoryPhaseLabel", () => {
 
 describe("catalogCoverageNote", () => {
   it("adds nothing when the count is the whole repository, or coverage is unreported", () => {
-    expect(catalogCoverageNote("complete")).toBeNull();
-    expect(catalogCoverageNote(null)).toBeNull();
-    expect(catalogCoverageNote(undefined)).toBeNull();
+    expect(catalogCoverageNote("complete", "direct")).toBeNull();
+    expect(catalogCoverageNote(null, "direct")).toBeNull();
+    expect(catalogCoverageNote(undefined, "direct")).toBeNull();
   });
 
   it("says a capped or partial count is only the newest window", () => {
-    expect(catalogCoverageNote("capped")).toBe("newest window only");
-    expect(catalogCoverageNote("partial")).toContain("not expired");
+    expect(catalogCoverageNote("capped", "direct")).toBe("newest window only");
+    expect(catalogCoverageNote("partial", "direct")).toContain("not expired");
+  });
+
+  it("says a kopia server's listing is what the login may see, not a window", () => {
+    const note = catalogCoverageNote("partial", NAS_SERVER);
+    expect(note).toBe(
+      "at most what the server shows this login, and possibly only the newest; deleted snapshots are not expired",
+    );
   });
 
   it("renders a newer operator's coverage as the raw word it wrote", () => {
-    expect(catalogCoverageNote({ unknown: { raw: "Sampled" } })).toBe("Sampled");
+    expect(catalogCoverageNote({ unknown: { raw: "Sampled" } }, "direct")).toBe("Sampled");
   });
 });
 
+const NAS_SERVER: RepositorySummary["access"] = {
+  kopiaServer: { url: "https://kopia.example.com:51515", login: "kopiur@home" },
+};
+
 describe("accessLabel", () => {
   it("separates how clients reach the repository from what they may do", () => {
-    expect(accessLabel(summary({ serverBacked: false }))).toBe("Direct to backend");
-    expect(accessLabel(summary({ serverBacked: true }))).toBe("Repository server");
+    expect(accessLabel("direct")).toBe("Direct to backend");
+    expect(accessLabel("hostsWebUi")).toBe("Direct, hosts a web UI");
+    expect(accessLabel(NAS_SERVER)).toBe("Through a kopia server");
+  });
+
+  it("renders a way in from a newer server as the word it sent", () => {
+    expect(accessLabel({ relay: {} } as unknown as RepositorySummary["access"])).toContain("relay");
+  });
+});
+
+// Mid-rollout an old pod answers a new page without the field, and a newer pod can
+// send a variant this bundle does not know. Neither may pass for direct storage.
+describe("an access this bundle cannot read", () => {
+  const missing = undefined as unknown as RepositorySummary["access"];
+  const newer = { relay: {} } as unknown as RepositorySummary["access"];
+  const newerWord = "relayed" as unknown as RepositorySummary["access"];
+
+  it("is not reported when it is missing", () => {
+    expect(accessLabel(missing)).toBe("not reported");
+  });
+
+  it("never reads as direct", () => {
+    for (const access of [missing, newer, newerWord]) {
+      expect(repositoryVerdict(summary({ access })).text).not.toContain("directly");
+      expect(storageFact(access, "941.9 MiB")).toEqual({ absent: "quiet", text: "not reported" });
+      expect(storageVisible(access)).toBe(false);
+      expect(catalogCoverageNote("partial", access)).not.toContain("newest window only");
+    }
+    expect(storageFact("direct", "941.9 MiB")).toBe("941.9 MiB");
+    expect(storageFact("hostsWebUi", "941.9 MiB")).toBe("941.9 MiB");
   });
 });
 
@@ -160,6 +201,17 @@ describe("repositoryVerdict", () => {
     expect(verdict.text).toContain("Ready");
     expect(verdict.text).toContain("read-write");
     expect(verdict.text).toContain("directly");
+  });
+
+  it("does not call a repository that hosts a web UI reached through it", () => {
+    const { text } = repositoryVerdict(summary({ access: "hostsWebUi" }));
+    expect(text).toContain("reached directly by every mover");
+  });
+
+  it("says movers go through a kopia server, never that they reach the storage", () => {
+    const { text } = repositoryVerdict(summary({ access: NAS_SERVER }));
+    expect(text).toContain("reached through a kopia server");
+    expect(text).not.toContain("directly");
   });
 
   it("says a suspended repository is taking no new backups", () => {

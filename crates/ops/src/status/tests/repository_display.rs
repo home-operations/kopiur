@@ -52,3 +52,26 @@ spec:
         "ClusterRepository/offsite"
     );
 }
+
+/// Whoever runs the server runs its maintenance. The column says so whatever the
+/// operator has written so far, so it never reads as something that is missing.
+#[test]
+fn a_kopia_servers_maintenance_is_the_servers() {
+    for status in ["{}", "{ phase: Ready }"] {
+        let repo: Repository = from_yaml(&format!(
+            r#"
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Repository
+metadata: {{ name: nas, namespace: default }}
+spec:
+  backend:
+    kopiaServer:
+      url: https://kopia:51515
+      login: {{ username: u, hostname: h, passwordSecretRef: {{ name: p }} }}
+status: {status}
+"#
+        ));
+        let row = repo_row((&repo).into());
+        assert_eq!(row.maintenance, "ManagedByServer", "{status}");
+    }
+}

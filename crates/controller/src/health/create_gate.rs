@@ -3,6 +3,8 @@
 
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
 
+use kopiur_api::repository::RepositoryRoute;
+
 use crate::consts::{
     BACKEND_REACHABLE_CONDITION, REPOSITORY_BOOTSTRAPPED_CONDITION, REPOSITORY_VANISHED_REASON,
 };
@@ -57,6 +59,10 @@ pub enum CreateGate {
     /// data-safety invariant: never silently create an empty repository over a
     /// wiped one.
     PinnedOnceReady,
+    /// The repository is behind a kopia server, where a client cannot create
+    /// anything. Whether the spec, a pin or an ack would allow it does not matter:
+    /// no connect failure may ever lead to a create there.
+    Unsupported,
 }
 
 /// The create decision a launch actually applies: whether `create` may be
@@ -77,7 +83,8 @@ pub struct EffectiveCreate {
     pub allowed: bool,
     /// Why not, when `allowed` is false — carried to the mover as
     /// [`kopiur_mover::workspec::CreateBlock`] so its decline message is
-    /// accurate. `None` exactly when `allowed` is true.
+    /// accurate. `None` when `allowed` is true, and behind a kopia server, where
+    /// the mover has no create to decline.
     pub block: Option<kopiur_mover::workspec::CreateBlock>,
     /// `allowed` holds ONLY because of a valid, armed `allow-reinitialize` ack
     /// (never on a first bootstrap). Carried to the mover as
@@ -184,6 +191,21 @@ pub fn effective_create(gate: CreateGate, reinit_requested: bool) -> EffectiveCr
                 also_spec_disabled: false,
             }),
         ),
+        CreateGate::Unsupported => allow(false, None),
+    }
+}
+
+/// [`create_gate`] for the repository `route` reaches: the answers of the spec, the
+/// pin and the ack count only where kopia opens the storage itself.
+pub fn create_gate_for(
+    route: &RepositoryRoute,
+    spec_create_enabled: bool,
+    unique_id: Option<&str>,
+    reinit_ack: Option<&str>,
+) -> CreateGate {
+    match route {
+        RepositoryRoute::Direct(_) => create_gate(spec_create_enabled, unique_id, reinit_ack),
+        RepositoryRoute::Server(_) => CreateGate::Unsupported,
     }
 }
 
