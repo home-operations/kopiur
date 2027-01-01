@@ -37,7 +37,7 @@ API group `kopiur.home-operations.com`, version `v1alpha1`. The CRD surface may 
 - **[Getting started](/getting-started/)** is the end-to-end walkthrough: install, first backup, and a verified restore in about 15 minutes.
 - **[Scenarios](/scenarios/)** are problem-driven, end-to-end walkthroughs: protect a database, recover deleted data, disaster recovery, migration, adopting an existing repository, verification drills.
 - **[Installation](/install/)** covers prerequisites, install modes, and the CRD-lifecycle caveat.
-- **[Repositories & backends](/repositories/)** points Kopiur at S3, Azure, GCS, B2, a NAS, or rclone.
+- **[Repositories & backends](/repositories/)** points Kopiur at S3, Azure, GCS, B2, a NAS, rclone, or a kopia server you already run.
 - **[Backups & schedules](/backups/)** and **[Restores](/restores/)** cover the recipe, invocation and schedule model, and reading data back.
 - **[Troubleshooting](/troubleshooting/)** is for when something does not go green.
 - **[GitOps (Flux / Argo)](/gitops/)** covers kstatus health, `kubectl wait`, managed-by and ownerRefs, and drift-free applies.

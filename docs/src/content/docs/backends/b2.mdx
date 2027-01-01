@@ -86,7 +86,7 @@ A stray `auth.workloadIdentity` on a B2 backend is not rejected. The API server 
 
 ## As a `ClusterRepository`
 
-The same `backend.b2` stanza works on a cluster-scoped [`ClusterRepository`](/repositories/#clusterrepository-a-shared-repository), with two requirements. Every Secret reference must carry an explicit `namespace:`, and the Secret must exist in the namespaces the movers run in. See [Movers](/movers/).
+The same `backend.b2` stanza works on a cluster-scoped [`ClusterRepository`](/repositories/#clusterrepository-a-shared-repository), with two differences. A Secret reference without `namespace:` means the operator's namespace, so better name one. And the Secret must exist in the namespaces the movers run in. See [Movers](/movers/).
 
 ## Try it end-to-end
 

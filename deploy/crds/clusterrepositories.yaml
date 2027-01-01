@@ -928,7 +928,8 @@ spec:
                 type: object
               encryption:
                 description: |-
-                  Repository password (a Secret reference that must carry an explicit `namespace`).
+                  Repository password. A reference without a `namespace` means the operator's;
+                  credential projection needs it to be set.
                   Required for direct storage; must be left out with `backend.kopiaServer`,
                   where only the server knows the password.
                 nullable: true

@@ -24,7 +24,7 @@ The filters can be combined:
 | `--repository-kind repository\|cluster-repository` | Which kind `--repository` names (default `repository`).                                                                                                                      |
 | `--repository-namespace NS`                        | Where the `--repository` lives, when it differs from the query namespace.                                                                                                    |
 
-`-o wide` adds the kopia identity as `username@hostname:path`, the `deletionPolicy`, and the pin state Kopiur last observed.
+`-o wide` adds the kopia identity as `username@hostname:path`, the `deletionPolicy`, and the pin state Kopiur last observed. On a [kopia server](/backends/kopia-server/#whose-name-snapshots-are-stored-under) with `snapshotIdentity: Login` it shows the policy's identity and then the stored one, as `(recorded as kopiur@cluster-a:/billing/pg/pvc/data)`.
 
 ## `ls` / `cat` / `download` / `browse`
 
@@ -104,6 +104,8 @@ The console's equivalent role is `kopiur-ui-browse`, which carries the same rule
 `--local` is for clusters you cannot run pods in, or backends only reachable from your workstation.
 
 It fetches the repository's credential Secrets onto your machine, which needs `get secrets` RBAC that the session path never needs. It stages them in a private temp directory, removed afterwards, and runs a local `kopia` binary with a read-only connect. Install kopia first, or point `--kopia-bin` at it.
+
+For a repository behind a [kopia server](/backends/kopia-server/), it is the server's `url` that has to work from your machine. A name that only resolves inside the cluster, such as `kopia.backups.svc`, doesn't. On macOS kopia ignores `trust.caBundle`: add the CA to the system keychain, or use `trust.fingerprint`. The login Secret is read from the `Repository`'s own namespace, as a backup does it; `login.passwordSecretRef.namespace` is ignored.
 
 The backend endpoint must be reachable **from your machine**. An in-cluster MinIO needs a `kubectl port-forward` and a Repository endpoint your workstation can resolve.
 :::

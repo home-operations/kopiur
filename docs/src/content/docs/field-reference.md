@@ -1197,7 +1197,7 @@ Externally tagged — set **exactly one** of: `generate` · `insecure` · `secre
 | `create` | [object](#clusterrepository-speccreate) | — | What to do when the repository does not yet exist (absent means it must already exist). |
 | `credentialProjection` | [object](#clusterrepository-speccredentialprojection) | — | Repository-owner gate for projecting credential Secrets into a foreign consumer namespace. |
 | `deletionProtection` | [object](#clusterrepository-specdeletionprotection) | — | Mass-deletion circuit breaker for this repository's Snapshots. |
-| `encryption` | [object](#clusterrepository-specencryption) | — | Repository password (a Secret reference that must carry an explicit `namespace`). Required for direct storage; must be left out with `backend.kopiaServer`, where only the server knows the password. |
+| `encryption` | [object](#clusterrepository-specencryption) | — | Repository password. A reference without a `namespace` means the operator's; credential projection needs it to be set. Required for direct storage; must be left out with `backend.kopiaServer`, where only the server knows the password. |
 | `execution` | [object](#clusterrepository-specexecution) | — | Where the backup movers of this repository's consumers run (absent = each consumer's own namespace). **Experimental**: `mode: Central` depends on the alpha Kubernetes `CrossNamespaceVolumeDataSource` feature. |
 | `health` | [object](#clusterrepository-spechealth) | — | Repository health thresholds (tunes the index-blob-count warning). |
 | `identityDefaults` | [object](#clusterrepository-specidentitydefaults) | — | Identity defaults (CEL `*Expr`) applied when consumers don't override. |

@@ -65,7 +65,8 @@ pub struct ClusterRepositorySpec {
     /// Where the repository is: exactly one storage backend, or an existing kopia
     /// server.
     pub backend: Backend,
-    /// Repository password (a Secret reference that must carry an explicit `namespace`).
+    /// Repository password. A reference without a `namespace` means the operator's;
+    /// credential projection needs it to be set.
     /// Required for direct storage; must be left out with `backend.kopiaServer`,
     /// where only the server knows the password.
     #[serde(default, skip_serializing_if = "Option::is_none")]

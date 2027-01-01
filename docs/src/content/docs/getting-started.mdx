@@ -31,7 +31,7 @@ For the full picture, so how Kopia dedups, the `username@hostname:path` identity
 
 - A Kubernetes cluster, **1.24 or later**, and `kubectl` pointed at it.
 - **Helm 3 or 4.**
-- A storage backend kopia can reach. This guide uses **S3 or an S3-compatible store**, such as AWS S3, MinIO, RustFS or Ceph RGW. Any of the [eight backends](/repositories/) works the same way; only the `Repository` changes.
+- A storage backend kopia can reach. This guide uses **S3 or an S3-compatible store**, such as AWS S3, MinIO, RustFS or Ceph RGW. Any of the [other backends](/repositories/) works the same way; only the `Repository` changes.
 - A **PersistentVolumeClaim** with some data in it to back up. The walkthrough assumes one named `app-data` in a namespace called `demo`.
 
 :::note[One bundle, applied once]
@@ -252,7 +252,7 @@ $ kubectl -n demo wait --for=condition=Ready snapshotpolicy/app-data --timeout=2
 From here:
 
 - **[Concepts](/concepts/how-kopia-works/)** is the _why_ behind what you just did: dedup, the identity model, the three-resource split, and one-shared-repository guidance.
-- **[Repositories & backends](/repositories/)** points Kopiur at Azure, GCS, B2, a NAS through filesystem, SFTP or WebDAV, or rclone, and shares one repository across namespaces with `ClusterRepository`.
+- **[Repositories & backends](/repositories/)** points Kopiur at Azure, GCS, B2, a NAS through filesystem, SFTP or WebDAV, rclone, or a kopia server you already run, and shares one repository across namespaces with `ClusterRepository`.
 - **[Backups & schedules](/backups/)** covers multi-PVC selectors, hooks such as quiescing a database before snapshotting, retention tuning, and `deletionPolicy`.
 - **[Restores](/restores/)** covers point-in-time restore, deploy-or-restore for GitOps, and restoring snapshots Kopiur did not create.
 - **[Maintenance](/maintenance/)** covers what runs, when, and how shared repositories coordinate.
