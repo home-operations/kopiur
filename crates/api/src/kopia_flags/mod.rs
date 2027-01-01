@@ -134,6 +134,12 @@ pub enum KopiaCommand {
     PolicyDelete,
     /// `kopia policy show`.
     PolicyShow,
+    /// `kopia policy list`.
+    PolicyList,
+    /// `kopia policy export`.
+    PolicyExport,
+    /// `kopia policy import`.
+    PolicyImport,
     /// `kopia maintenance run`.
     MaintenanceRun,
     /// `kopia maintenance set`.
@@ -182,6 +188,9 @@ impl KopiaCommand {
         Self::PolicySet,
         Self::PolicyDelete,
         Self::PolicyShow,
+        Self::PolicyList,
+        Self::PolicyExport,
+        Self::PolicyImport,
         Self::MaintenanceRun,
         Self::MaintenanceSet,
         Self::MaintenanceInfo,
@@ -214,6 +223,9 @@ impl KopiaCommand {
             Self::PolicySet => &["policy", "set"],
             Self::PolicyDelete => &["policy", "delete"],
             Self::PolicyShow => &["policy", "show"],
+            Self::PolicyList => &["policy", "list"],
+            Self::PolicyExport => &["policy", "export"],
+            Self::PolicyImport => &["policy", "import"],
             Self::MaintenanceRun => &["maintenance", "run"],
             Self::MaintenanceSet => &["maintenance", "set"],
             Self::MaintenanceInfo => &["maintenance", "info"],
@@ -261,6 +273,9 @@ impl KopiaCommand {
             Self::PolicySet => &[POLICY_SET],
             Self::PolicyDelete => &[POLICY_DELETE],
             Self::PolicyShow => &[POLICY_SHOW],
+            Self::PolicyList => &[POLICY_LIST],
+            Self::PolicyExport => &[POLICY_EXPORT],
+            Self::PolicyImport => &[POLICY_IMPORT],
             Self::MaintenanceRun => &[MAINTENANCE_RUN],
             Self::MaintenanceSet => &[MAINTENANCE_SET],
             Self::MaintenanceInfo => &[MAINTENANCE_INFO],

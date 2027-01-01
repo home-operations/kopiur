@@ -269,3 +269,36 @@ pub(in crate::kopia_flags) const POLICY_DELETE: &[FlagSpec] = &[
 
 pub(in crate::kopia_flags) const POLICY_SHOW: &[FlagSpec] =
     &[owned("global", B, ROOT_TARGET), owned("json", B, JSON)];
+
+pub(in crate::kopia_flags) const POLICY_LIST: &[FlagSpec] = &[owned("json", B, JSON)];
+
+pub(in crate::kopia_flags) const POLICY_EXPORT: &[FlagSpec] = &[
+    owned("to-file", V, "Kopiur reads the policies from stdout"),
+    owned("overwrite", B, "Kopiur writes no file"),
+    owned(
+        "global",
+        B,
+        "Kopiur exports every policy, and picks from those",
+    ),
+];
+
+pub(in crate::kopia_flags) const POLICY_IMPORT: &[FlagSpec] = &[
+    owned("from-file", V, "Kopiur passes the policies on stdin"),
+    owned(
+        "allow-unknown-fields",
+        B,
+        "both sides run the same kopia, so a field it does not know is an error",
+    ),
+    rejected(
+        "delete-other-policies",
+        B,
+        "would delete the destination's policies that Kopiur did not copy, its own retention \
+         pins included",
+        None,
+    ),
+    owned(
+        "global",
+        B,
+        "the imported document names its targets, the global policy included",
+    ),
+];
