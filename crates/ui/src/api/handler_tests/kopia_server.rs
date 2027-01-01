@@ -159,3 +159,120 @@ async fn snapshots_under_a_shared_login_name_their_policy_on_every_screen() {
         assert_eq!(policy["recordedIdentity"], recorded_identity);
     }
 }
+
+/// Snapshot `i` of many, each in a repository of its own, newest first.
+fn snapshot_in_its_own_repository(i: usize) -> Value {
+    let mut snap = snapshot();
+    snap["metadata"]["name"] = json!(format!("s{i:03}"));
+    snap["status"]["resolved"]["repository"]["name"] = json!(format!("r{i:03}"));
+    snap["status"]["timing"] =
+        json!({ "startTime": format!("2026-01-01T{:02}:{:02}:00Z", 23 - i / 60, 59 - i % 60) });
+    snap
+}
+
+/// The names of the repositories that were read, in order of name.
+fn names(reads: &RepositoryReads) -> Vec<String> {
+    let mut names: Vec<String> = reads
+        .paths
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p.rsplit('/').next().map(str::to_string))
+        .collect();
+    names.sort();
+    names
+}
+
+/// With the cache off every repository is a request to the API server, so only the
+/// rows that are returned may cost one.
+#[tokio::test]
+async fn a_page_reads_only_the_repositories_of_its_own_rows() {
+    let many: Vec<Value> = (0..200).map(snapshot_in_its_own_repository).collect();
+    for (query, wanted) in [
+        ("?limit=3", ["r000", "r001", "r002"]),
+        ("?limit=3&offset=10", ["r010", "r011", "r012"]),
+        ("?limit=3&sort=-snapshot", ["r197", "r198", "r199"]),
+    ] {
+        let reads = Arc::<RepositoryReads>::default();
+        let url = logging_apiserver(
+            vec![
+                ("/snapshots", Reply::Items(many.clone())),
+                // Every one of them refused but `r001`.
+                ("r001", Reply::Object(server_repository_named("r001"))),
+                ("repositories/", Reply::Refused),
+            ],
+            reads.clone(),
+        )
+        .await;
+        let page = ok(&url, &format!("/snapshots{query}")).await;
+        assert_eq!(page["total"], 200, "{query}");
+        assert_eq!(page["items"].as_array().unwrap().len(), 3, "{query}");
+        assert_eq!(names(&reads), wanted, "{query}");
+    }
+}
+
+fn server_repository_named(name: &str) -> Value {
+    let mut repo = server_repository("Login");
+    repo["metadata"]["name"] = json!(name);
+    repo
+}
+
+/// Rows that share a repository share its read, and a page of many repositories
+/// neither reads them one after the other nor all at once.
+#[tokio::test]
+async fn repositories_are_read_once_each_and_a_few_at_a_time() {
+    let shared = (0..40).map(|i| {
+        let mut snap = snapshot_in_its_own_repository(i);
+        snap["status"]["resolved"]["repository"]["name"] = json!(format!("r{:03}", i % 20));
+        snap
+    });
+    let repositories: Vec<String> = (0..20).map(|i| format!("r{i:03}")).collect();
+    let mut replies = vec![("/snapshots", Reply::Items(shared.collect()))];
+    for name in &repositories {
+        replies.push((name, Reply::Object(server_repository_named(name))));
+    }
+    let reads = Arc::<RepositoryReads>::default();
+    let url = logging_apiserver(replies, reads.clone()).await;
+    let page = ok(&url, "/snapshots?limit=40").await;
+    assert_eq!(names(&reads), repositories);
+    let most = reads.most_open.load(Ordering::SeqCst);
+    assert!((2..=8).contains(&most), "{most} reads at once");
+    for row in page["items"].as_array().unwrap() {
+        assert_eq!(row["identity"], "pg@billing:/pvc/data", "{row}");
+    }
+}
+
+/// A policy's page shows its newest snapshots, so the rest of the namespace is none
+/// of its business.
+#[tokio::test]
+async fn a_policys_page_reads_only_what_its_recent_snapshots_need() {
+    let many: Vec<Value> = (0..200)
+        .map(|i| {
+            let mut snap = snapshot_in_its_own_repository(i);
+            if i % 2 == 1 {
+                snap["spec"]["policyRef"]["name"] = json!("another");
+            }
+            snap
+        })
+        .collect();
+    let policy = policy(json!([{ "kind": "Repository", "name": "nas" }]));
+    let reads = Arc::<RepositoryReads>::default();
+    let url = logging_apiserver(
+        vec![
+            ("/snapshots", Reply::Items(many)),
+            ("/snapshotpolicies/nightly", Reply::Object(policy)),
+            ("repositories/", Reply::Refused),
+        ],
+        reads.clone(),
+    )
+    .await;
+    let detail = ok(&url, "/policies/media/nightly").await;
+    let shown: Vec<String> = detail["recentSnapshots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["name"].as_str().unwrap().replace('s', "r"))
+        .collect();
+    assert!(!shown.is_empty() && shown.len() < 100, "{shown:?}");
+    assert_eq!(names(&reads), shown);
+}
