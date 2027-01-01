@@ -239,6 +239,42 @@ async fn damage_is_counted_once_and_only_while_the_copy_exists() {
     assert_eq!(ids(&damage_left(&found, &pruned)), ["d2"]);
 }
 
+/// A delete that failed leaves the copy where it is, so it still counts.
+#[tokio::test]
+async fn damage_is_still_counted_when_the_delete_fails() {
+    let list = serde_json::json!({
+        "apiVersion": "v1", "kind": "List", "metadata": {},
+        "items": [copy_cr("d1", 1, Some(3)), copy_cr("d2", 2, None)],
+    });
+    let client = kopiur_testkit::routed_client("ns", move |req| match req.method.as_str() {
+        "GET" => (StatusCode::OK, list.clone()),
+        "DELETE" => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            kopiur_testkit::status_body(500, "InternalError", "no"),
+        ),
+        _ => {
+            let any = copy_cr("any", 1, None);
+            (StatusCode::OK, serde_json::to_value(any).unwrap())
+        }
+    });
+    let pruned = prune_copy_crs(
+        &kube::Api::<Snapshot>::namespaced(client, "ns"),
+        "repl",
+        "dest-uid",
+        &PruningSpec::Retention(ReplicationRetentionSpec {
+            keep_latest: Some(1),
+            ..Default::default()
+        }),
+        &BTreeSet::new(),
+        &[held("d1", 1, 3), held("d2", 2, 0)],
+        LostCopies::Remove,
+    )
+    .await
+    .expect("prune");
+    assert_eq!((pruned.pruned, pruned.failed), (0, 1));
+    assert_eq!(ids(&damage_left(&[], &pruned)), ["d1"]);
+}
+
 /// A destination seeded blob by blob holds the source's own manifests. What its backup
 /// skipped is not damage, also once the source has dropped the original.
 #[tokio::test]

@@ -287,9 +287,10 @@ pub struct PruneOutcome {
     pub stale_removed: usize,
     /// Deletes that failed; the next run retries them.
     pub failed: usize,
-    /// The copies the pruning mode keeps, without the stale ones.
+    /// The copies still there, without the stale ones: what the pruning mode keeps, and
+    /// what it could not delete.
     pub kept_rows: Vec<CopyRow>,
-    /// The copies it picked for deletion, those that failed included.
+    /// The copies it deleted.
     pub deleted_rows: Vec<CopyRow>,
 }
 
@@ -353,11 +354,11 @@ pub async fn prune_copy_crs(
     let (deleted_rows, kept_rows) = rows
         .live
         .into_iter()
-        .partition(|r| names.binary_search(&r.name).is_ok());
+        .partition(|r| names.binary_search(&r.name).is_ok() && !prune_failed.contains(&r.name));
     Ok(PruneOutcome {
         pruned,
         stale_removed,
-        failed: stale_failed + prune_failed,
+        failed: stale_failed.len() + prune_failed.len(),
         kept_rows,
         deleted_rows,
     })
@@ -408,20 +409,21 @@ fn warn_stale(rows: &CopyRows) {
     }
 }
 
-/// Delete each named CR, continuing past failures. Returns `(deleted, failed)`.
+/// Delete each named CR, continuing past failures. Returns how many it deleted, and the
+/// names it could not delete.
 async fn prune_each(
     api: &kube::Api<Snapshot>,
     names: &[String],
     stamp: Option<PrunedBy>,
-) -> (usize, usize) {
+) -> (usize, BTreeSet<String>) {
     let mut deleted = 0usize;
-    let mut failed = 0usize;
+    let mut failed = BTreeSet::new();
     for name in names {
         match prune_one(api, name, stamp).await {
             Ok(()) => deleted += 1,
             Err(e) => {
                 warn!(snapshot = %name, error = %e, "copy CR prune failed; continuing");
-                failed += 1;
+                failed.insert(name.clone());
             }
         }
     }
