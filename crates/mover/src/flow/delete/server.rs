@@ -33,10 +33,6 @@ struct Target {
     source: Option<Source>,
     /// The members it serves.
     members: Vec<usize>,
-    /// It was in a listing, and then a delete of it was started whose answer is not
-    /// known, in this attempt or an earlier one. If it is missing later, that delete is
-    /// why.
-    attempted: bool,
     /// What became of it, once known.
     outcome: Option<DeleteOutcome>,
 }
@@ -67,15 +63,6 @@ enum Failure {
 }
 
 impl Failure {
-    /// Whether kopia certainly stopped before it committed. It commits once, after every
-    /// snapshot of the call was accepted.
-    fn deleted_nothing(&self) -> bool {
-        match self {
-            Failure::Missing | Failure::Denied => true,
-            Failure::Lost(_) | Failure::Other(_) => false,
-        }
-    }
-
     fn of(err: &KopiaError) -> Self {
         if is_missing(err) {
             return Failure::Missing;
@@ -118,7 +105,6 @@ impl<'a> ServerBatch<'a> {
                 id: id.clone(),
                 source: sources.get(id.as_str()).cloned(),
                 members: members.clone(),
-                attempted: false,
                 outcome: None,
             })
             .collect();
@@ -136,20 +122,12 @@ impl<'a> ServerBatch<'a> {
             if source.as_ref().is_some_and(|s| visible.contains(s)) {
                 continue;
             }
-            // The recorded ID, unless the earlier attempt went on to delete what it found
-            // that to stand for.
-            let attempted = earlier.map_or(&[][..], |m| &m.attempted);
-            let ids = match attempted {
-                [] => std::slice::from_ref(&item.snapshot_id),
-                ids => ids,
-            };
-            unlisted.extend(ids.iter().map(|id| Target {
-                id: id.clone(),
-                source: source.clone(),
+            unlisted.push(Target {
+                id: item.snapshot_id.clone(),
+                source,
                 members: vec![member],
-                attempted: !attempted.is_empty(),
                 outcome: None,
-            }));
+            });
         }
         // By source, so that halving a refused call separates sources first.
         listed.sort_by(|a, b| a.source.cmp(&b.source));
@@ -166,9 +144,9 @@ impl<'a> ServerBatch<'a> {
     /// Delete what can be deleted, publishing what is known as it goes: the Job can end
     /// at any time.
     ///
-    /// Every delete of a listed snapshot is announced first, and not started when the
-    /// announcement cannot be written. Otherwise a snapshot that was deleted without a
-    /// report could later not be told from a hidden one.
+    /// What the deletes so far did has to be written before the next one of a listed
+    /// snapshot starts. A delete without a report cannot be recognised later: the snapshot
+    /// is missing then, as one is that is hidden and got a new ID from a pin.
     pub(crate) async fn run<R: Route>(
         mut self,
         client: &WriteSession<R>,
@@ -203,10 +181,6 @@ impl<'a> ServerBatch<'a> {
             .rev()
             .collect();
         while let Some(range) = todo.pop() {
-            for target in &mut self.listed[range.clone()] {
-                target.attempted = true;
-            }
-            // Also says what the calls before this one settled.
             publish(&self.result(), Write::Lasting).await?;
 
             let part = &mut self.listed[range.clone()];
@@ -215,14 +189,12 @@ impl<'a> ServerBatch<'a> {
                 Ok(()) => Some(DeleteOutcome::Deleted),
                 Err(e) => {
                     warn!(ids = ids.len(), error = %e, "snapshot delete failed; nothing was deleted");
-                    let failure = Failure::of(&e);
-                    if failure.deleted_nothing() {
-                        part.iter_mut().for_each(|t| t.attempted = false);
-                    }
-                    match failure {
+                    match Failure::of(&e) {
                         Failure::Lost(outcome) => return Ok(Some(outcome)),
                         Failure::Denied if one_source(part) => Some(DeleteOutcome::Refused),
-                        Failure::Missing if part.len() == 1 => Some(DeleteOutcome::Gone),
+                        // Listed a moment ago: deleted by someone else, or under a new ID
+                        // since another client pinned it. The next attempt lists again.
+                        Failure::Missing if part.len() == 1 => Some(failed(&e)),
                         Failure::Other(outcome) if part.len() == 1 => Some(outcome),
                         Failure::Denied | Failure::Missing | Failure::Other(_) => None,
                     }
@@ -246,9 +218,6 @@ impl<'a> ServerBatch<'a> {
 
     /// Ask by ID about members the listing does not have. Once it is clear that the login
     /// does not see a source, the rest of that source is not asked about.
-    ///
-    /// These calls are not announced: nothing shows that such an ID still stands for a
-    /// snapshot, so its being missing later would not mean that it was deleted here.
     async fn ask_for_unlisted<R: Route>(
         &mut self,
         client: &WriteSession<R>,
@@ -258,7 +227,7 @@ impl<'a> ServerBatch<'a> {
         for i in 0..self.unlisted.len() {
             let target = &self.unlisted[i];
             let hidden = target.source.as_ref().is_some_and(|s| unseen.contains(s));
-            if hidden && !target.attempted {
+            if hidden {
                 self.unlisted[i].outcome = Some(DeleteOutcome::Hidden);
                 continue;
             }
@@ -271,10 +240,9 @@ impl<'a> ServerBatch<'a> {
                 Err(Failure::Denied) => DeleteOutcome::Refused,
                 // A pin gives a snapshot a new ID. If the recorded one is the old one,
                 // the server hides the snapshot by not listing it, and "missing" is true
-                // of the ID only. Unless a delete of this very ID was under way.
-                Err(Failure::Missing) if target.attempted || self.is_own(target) => {
-                    DeleteOutcome::Gone
-                }
+                // of the ID only. That also holds after an attempt that may have deleted
+                // it and could not say so.
+                Err(Failure::Missing) if self.is_own(target) => DeleteOutcome::Gone,
                 Err(Failure::Missing) => DeleteOutcome::Hidden,
                 Err(Failure::Other(outcome)) => outcome,
             };
@@ -283,9 +251,6 @@ impl<'a> ServerBatch<'a> {
                 (&outcome, &target.source)
             {
                 unseen.insert(source.clone());
-            }
-            if outcome == DeleteOutcome::Refused {
-                self.unlisted[i].attempted = false;
             }
             self.unlisted[i].outcome = Some(outcome);
             self.report(publish).await;
@@ -314,7 +279,6 @@ impl<'a> ServerBatch<'a> {
     /// Every member's outcome as known now.
     fn result(&self) -> BatchDeleteResult {
         let mut outcomes = self.known.clone();
-        let mut attempted = vec![Some(Vec::new()); self.items.len()];
         for target in self.listed.iter().chain(&self.unlisted) {
             let outcome = target
                 .outcome
@@ -323,22 +287,9 @@ impl<'a> ServerBatch<'a> {
             for &member in &target.members {
                 // A healed member can need two deletes; the less settled one counts.
                 outcomes[member] = outcomes[member].clone().max(outcome.clone());
-                if outcome.is_settled() {
-                    continue;
-                }
-                // And it is only as far as the one that was not started.
-                if !target.attempted {
-                    attempted[member] = None;
-                } else if let Some(ids) = &mut attempted[member] {
-                    ids.push(target.id.clone());
-                }
             }
         }
-        let mut result = BatchDeleteResult::new(self.items, outcomes);
-        for (member, attempted) in result.members.iter_mut().zip(attempted) {
-            member.attempted = attempted.unwrap_or_default();
-        }
-        result
+        BatchDeleteResult::new(self.items, outcomes)
     }
 }
 

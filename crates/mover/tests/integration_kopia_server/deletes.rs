@@ -128,9 +128,8 @@ fn last_snapshot_of_a_policy(server: &Server) -> Value {
     )
 }
 
-/// Let the Job reach its API server for `writes` writes only, run `batch`, and return
-/// what it left behind.
-fn run_until(server: &Server, batch: &Value, writes: usize) -> Value {
+/// Let the Job reach its API server for `writes` writes only, and run `batch`.
+fn run_until(server: &Server, batch: &Value, writes: usize) {
     server.kube.refuse(Some(Refusal {
         method: "PATCH",
         after: writes,
@@ -140,32 +139,28 @@ fn run_until(server: &Server, batch: &Value, writes: usize) -> Value {
     server.kube.refuse(None);
     let left = server.kube.result()["members"][0].clone();
     assert_eq!(left["outcome"], "notAttempted", "{left:#}");
-    left
 }
 
 /// The Job ends just after its first delete, before it can report it. Nothing of the
-/// identity is left to see then, which otherwise looks like an identity that is hidden.
+/// identity is left to see then, which looks the same as an identity that is hidden. So
+/// the next attempt must not call it gone, although it is.
 #[test]
-fn a_delete_that_was_never_reported_is_found_out_on_the_retry() {
+fn a_delete_that_was_never_reported_stays_undecided() {
     let server = Server::start(&PER_POLICY);
     let batch = last_snapshot_of_a_policy(&server);
-    let id = batch["operation"]["snapshotDeleteBatch"]["items"][0]["snapshotId"].clone();
-    let left = run_until(&server, &batch, 2);
-    assert_eq!(left["attempted"], json!([id]));
+    run_until(&server, &batch, 2);
     assert_eq!(server.snapshots(), []);
 
-    server.mover_ok(&batch);
-    assert_eq!(server.kube.result()["members"][0]["outcome"], "gone");
+    server.mover_fails(&batch);
+    assert_eq!(server.kube.result()["members"][0]["outcome"], "hidden");
 }
 
-/// The Job ends just before its first delete. It has to have said what it is about to
-/// delete, so it does not delete.
+/// The Job ends just before its first delete. It cannot report, so it does not delete.
 #[test]
-fn nothing_is_deleted_without_saying_so_first() {
+fn nothing_is_deleted_without_a_way_to_report_it() {
     let server = Server::start(&PER_POLICY);
     let batch = last_snapshot_of_a_policy(&server);
-    let left = run_until(&server, &batch, 1);
-    assert_eq!(left.get("attempted"), None, "{left:#}");
+    run_until(&server, &batch, 1);
     assert_eq!(server.snapshots().len(), 1);
 
     server.mover_ok(&batch);

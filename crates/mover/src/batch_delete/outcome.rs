@@ -10,8 +10,8 @@ use crate::workspec::SnapshotDeleteItem;
 ///
 /// Written to the run's result `ConfigMap` under
 /// [`RESULT_CONFIGMAP_KEY`](crate::bootstrap::RESULT_CONFIGMAP_KEY) when the Job names
-/// one. Through a kopia server it is written before each delete, so a run that is killed
-/// leaves what it got done and what it was doing; the rest reads
+/// one. Through a kopia server it is written as members settle, so a run that is killed
+/// leaves what it got done, but for a delete it had no time to report; the rest reads
 /// [`NotAttempted`](DeleteOutcome::NotAttempted). Without a result (a mover from before
 /// it existed, a run that never got as far as deleting, a `ConfigMap` that could not be
 /// written) only the Job's own success says anything, about all members at once:
@@ -50,13 +50,6 @@ pub struct MemberResult {
     pub snapshot_id: String,
     /// What became of it.
     pub outcome: DeleteOutcome,
-    /// Through a kopia server: the IDs of this unsettled member whose delete was started,
-    /// without an answer so far. Written before the delete. For the next attempt of the
-    /// Job: an ID in here that is missing then was deleted, and only the report of it was
-    /// lost. Left out, also by movers from before it existed, when that is not known for
-    /// everything the member needs deleted.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub attempted: Vec<String>,
 }
 
 /// What became of one member's snapshot.
@@ -71,7 +64,9 @@ pub enum DeleteOutcome {
     /// This run, or an earlier attempt of the same Job, deleted it.
     Deleted,
     /// The kopia server shows this login nothing of the snapshot's identity, so there is
-    /// no telling whether it is gone, hidden, or there under an ID it got from a pin.
+    /// no telling whether it is gone, hidden, or there under an ID it got from a pin. A
+    /// snapshot reads like this too when the run that deleted it ended before it could
+    /// report that, and it was the last one of its identity.
     /// Needs the same access rules as [`Self::Refused`].
     Hidden,
     /// It exists, and the kopia server's access rules do not let this login delete it.
@@ -111,7 +106,6 @@ impl BatchDeleteResult {
                     uid: item.uid.clone(),
                     snapshot_id: item.snapshot_id.clone(),
                     outcome,
-                    attempted: Vec::new(),
                 })
                 .collect(),
         }
