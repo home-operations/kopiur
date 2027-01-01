@@ -1,6 +1,8 @@
 //! Credential Secrets: which Secrets each repository's movers need, probing
 //! them, and the credentials verdict.
 
+use std::collections::BTreeSet;
+
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::Secret;
 use kopiur_api::common::RepositoryKind;
@@ -42,6 +44,8 @@ pub struct CredentialRow {
     /// What the repository's status proves about **this** Secret
     /// ([`secret_evidence`]).
     pub evidence: ConnectEvidence,
+    /// What to do when it is missing ([`missing_secret_fix`]).
+    pub fix: &'static str,
 }
 
 impl CredentialRow {
@@ -59,9 +63,30 @@ impl CredentialRow {
     }
 }
 
-/// The fix for a missing Secret, on the check and on each finding.
-const CREATE_SECRET_FIX: &str =
+/// The fix for a missing Secret that the operator could also copy.
+pub const CREATE_SECRET_FIX: &str =
     "create the Secret in the named namespace (or enable credentialProjection)";
+
+/// The fix where nothing is ever copied: a namespaced `Repository` behind a kopia
+/// server.
+pub const CREATE_LOGIN_SECRET_FIX: &str = "create the Secret in the repository's own namespace: a Repository behind a kopia server \
+     reads it only there";
+
+/// **Pure.** What to do about a Secret `repo` is missing.
+pub fn missing_secret_fix(repo: &RepoSummary) -> &'static str {
+    match (repo.kind, repo.backend.kopia_server()) {
+        (RepositoryKind::Repository, Some(_)) => CREATE_LOGIN_SECRET_FIX,
+        (RepositoryKind::Repository, None) | (RepositoryKind::ClusterRepository, _) => {
+            CREATE_SECRET_FIX
+        }
+    }
+}
+
+/// **Pure.** The check's one fix: that of every missing Secret, each once.
+fn combined_fix(missing: &[&CredentialRow]) -> String {
+    let distinct: BTreeSet<&str> = missing.iter().map(|row| row.fix).collect();
+    distinct.into_iter().collect::<Vec<_>>().join("; or ")
+}
 
 /// **Pure.** What is wrong with a missing Secret, without the repository's name.
 fn missing_secret_message(row: &CredentialRow) -> String {
@@ -82,7 +107,7 @@ fn credential_findings(rows: &[CredentialRow]) -> Vec<ObjectFinding> {
             SecretProbe::Missing => {
                 let message = missing_secret_message(row);
                 let mut finding = row.repository.finding(FindingSeverity::Fail, message);
-                finding.fix = Some(CREATE_SECRET_FIX.into());
+                finding.fix = Some(row.fix.into());
                 Some(finding)
             }
             SecretProbe::Unreadable(error) => Some(row.repository.finding(
@@ -164,7 +189,7 @@ pub fn credentials_outcome(rows: &[CredentialRow]) -> CheckResult {
                 join_capped(&lines, SUMMARY_CAP)
             ),
             why: "every run against that repository fails without it".into(),
-            fix: CREATE_SECRET_FIX.into(),
+            fix: combined_fix(&missing),
         };
         return CheckResult::with_denials(check, outcome, credential_findings(rows), denied);
     }
@@ -350,6 +375,7 @@ pub(super) async fn check_credentials(
                 name: target.name,
                 probe,
                 evidence: target.evidence,
+                fix: missing_secret_fix(repo),
             });
         }
     }

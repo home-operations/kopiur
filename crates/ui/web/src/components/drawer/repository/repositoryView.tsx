@@ -17,7 +17,7 @@ import { Chain, type ChainItem } from "../Chain";
 import { DrawerHead } from "../DrawerHead";
 import { detailsTab } from "../detailsTab";
 import { DrawerSection, GateFindings } from "../DrawerSection";
-import { GraphFindings, GraphRelationships } from "../GraphSections";
+import { GraphFindings, GraphRelationships, NoCopyFinding } from "../GraphSections";
 import { graphContext } from "../graphFacts";
 import type { DrawerView } from "../views";
 import { MaintenanceCoverage, OverviewTab, SessionsNote, SessionsSection } from "./RepositoryTabs";
@@ -148,6 +148,9 @@ export function repositoryView(
               title="Gates holding this repository"
               namespace={namespace}
             />
+            {graph?.node.replicatesNowhere === true ? (
+              <NoCopyFinding name={summary.name} access={summary.access} />
+            ) : null}
             {graph !== null ? <GraphFindings context={graph} /> : null}
           </>
         }

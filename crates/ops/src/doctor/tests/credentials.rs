@@ -11,6 +11,7 @@ fn cred_row(name: &str, probe: SecretProbe, evidence: ConnectEvidence) -> Creden
         name: name.into(),
         probe,
         evidence,
+        fix: CREATE_SECRET_FIX,
     }
 }
 

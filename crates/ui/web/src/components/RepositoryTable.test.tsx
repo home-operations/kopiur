@@ -140,7 +140,7 @@ describe("RepositoryTable", () => {
     expect(within(row).getByText("not reported")).toBeInTheDocument();
   });
 
-  it("says a repository is behind a kopia server, where, and that its size is not to be seen", async () => {
+  it("says a repository is behind a kopia server, and that its size is not to be seen", async () => {
     renderWithRouter(
       <RepositoryTable
         repositories={[
@@ -154,12 +154,24 @@ describe("RepositoryTable", () => {
     );
     const row = nth(bodyRows(await table()), 0);
     expect(row).toHaveTextContent("Through a kopia server");
-    expect(row).toHaveTextContent("https://kopia:51515");
+    // The address is long enough to make the row several lines tall: it is in the
+    // drawer, and here only in the title.
+    expect(row).not.toHaveTextContent("https://kopia:51515");
+    expect(within(row).getByText("Through a kopia server")).toHaveAttribute(
+      "title",
+      "Through the kopia server at https://kopia:51515",
+    );
     // Size and index blobs: what the operator adds up is not the storage's size.
     expect(within(row).getAllByText("not visible")).toHaveLength(2);
     expect(row).not.toHaveTextContent("941.9 MiB");
     // How many snapshots the login sees is known.
     expect(row).toHaveTextContent("412");
+  });
+
+  it("gives a kopia server whose address is malformed no title", async () => {
+    renderWithRouter(<RepositoryTable repositories={[{ ...nas, access: { kopiaServer: {} } }]} />);
+    const row = nth(bodyRows(await table()), 0);
+    expect(within(row).getByText("Through a kopia server")).not.toHaveAttribute("title");
   });
 
   it("does not sort by a number it does not show", async () => {

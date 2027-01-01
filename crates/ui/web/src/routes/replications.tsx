@@ -65,7 +65,8 @@ function Replications() {
               <span className="mono">RepositoryReplication</span> syncs a repository&apos;s blobs to
               a second backend; a <span className="mono">SnapshotReplication</span> copies selected
               snapshots into another repository. Each runs on its own cron. Create one to keep a
-              second copy of your backups.
+              second copy of your backups. A repository behind a kopia server cannot be replicated:
+              ask the server&apos;s owner whether its storage is copied.
             </EmptyState>
           }
         >

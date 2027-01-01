@@ -148,18 +148,24 @@ function repositoryCell(repository: RepositorySummary, id: RepositoryColumn, now
     case "phase":
       return repositoryPhaseLabel(repository.phase);
     case "access": {
-      // The kopia server in front of it, or the web UI kopiur hosts for it.
-      const address = kopiaServer(repository.access)?.url ?? repository.serverEndpoint;
+      // The kopia server's address is too long for this column: it is in the drawer.
+      const server = kopiaServer(repository.access)?.url ?? undefined;
+      const webUi = repository.serverEndpoint;
       return (
         <div className="repo-table__access">
           <span>{repository.mode}</span>
           {/* Direct to the backend is how nearly every repository is reached:
               only another way is worth a word on the row. */}
           {repository.access !== "direct" ? (
-            <span className="table__note">{accessLabel(repository.access)}</span>
+            <span
+              className="table__note"
+              title={server !== undefined ? `Through the kopia server at ${server}` : undefined}
+            >
+              {accessLabel(repository.access)}
+            </span>
           ) : null}
-          {address !== null && address !== undefined && address.length > 0 ? (
-            <span className="table__note mono">{address}</span>
+          {webUi !== null && webUi !== undefined && webUi.length > 0 ? (
+            <span className="table__note mono">{webUi}</span>
           ) : null}
         </div>
       );

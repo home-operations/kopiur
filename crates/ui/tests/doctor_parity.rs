@@ -16,9 +16,9 @@
 use chrono::{DateTime, Utc};
 use kopiur_api::{Restore, Snapshot};
 use kopiur_ops::doctor::{
-    CheckResult, ConnectEvidence, CredentialRow, Denial, DoctorCheck, DoctorParams, DoctorReport,
-    Outcome, SecretProbe, Severity, Work, WorkKind, classify_admission_probe, credentials_outcome,
-    doctor_scope, work_checks,
+    CREATE_SECRET_FIX, CheckResult, ConnectEvidence, CredentialRow, Denial, DoctorCheck,
+    DoctorParams, DoctorReport, Outcome, SecretProbe, Severity, Work, WorkKind,
+    classify_admission_probe, credentials_outcome, doctor_scope, work_checks,
 };
 use kopiur_ops::{OpsCtx, Scope};
 use kopiur_ui_model::views::DoctorOutcomeView;
@@ -262,6 +262,7 @@ fn refused_secret(evidence: ConnectEvidence) -> CredentialRow {
         name: "nas-pw".into(),
         probe: SecretProbe::Denied,
         evidence,
+        fix: CREATE_SECRET_FIX,
     }
 }
 

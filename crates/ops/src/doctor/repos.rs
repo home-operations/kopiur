@@ -145,7 +145,10 @@ pub fn connect_namespace(repo: &RepoSummary, operator_namespace: Option<&str>) -
 
 /// **Pure.** The namespace doctor looks for one credential Secret in.
 ///
-/// A namespaced `Repository`'s references default to its own namespace. A
+/// A namespaced `Repository`'s references default to its own namespace. Behind a
+/// kopia server they are always there, whatever namespace the reference gives: its
+/// movers load the Secret of that name from beside them, and `--local` does the
+/// same ([`RepoHandle::credential_refs`](crate::browse::resolve::RepoHandle::credential_refs)). A
 /// `ClusterRepository`'s password reference defaults to the operator's
 /// namespace, as the controller does (`cluster_secret_namespace`); its
 /// backend-auth reference has no such default, so one without a namespace
@@ -157,6 +160,11 @@ pub fn secret_namespace(
     operator_namespace: Option<&str>,
 ) -> Option<String> {
     let resolved = match (repo.kind, role) {
+        (RepositoryKind::Repository, SecretRole::Password | SecretRole::BackendAuth)
+            if repo.backend.kopia_server().is_some() =>
+        {
+            repo.namespace.as_deref()
+        }
         (RepositoryKind::Repository, SecretRole::Password | SecretRole::BackendAuth) => {
             reference_namespace.or(repo.namespace.as_deref())
         }
