@@ -78,6 +78,34 @@ impl KopiaLogin {
     }
 }
 
+/// A snapshot as the server's owner sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerSnapshot {
+    /// The kopia snapshot ID.
+    pub id: String,
+    /// `username@hostname:/path`, as kopia recorded it.
+    pub identity: String,
+}
+
+impl ServerSnapshot {
+    fn parse(entry: &serde_json::Value) -> Result<Self> {
+        let text = |v: &serde_json::Value, what: &str| {
+            let found = v.as_str().map(str::to_string);
+            found.with_context(|| format!("snapshot without {what}: {entry}"))
+        };
+        let source = &entry["source"];
+        Ok(Self {
+            id: text(&entry["id"], "id")?,
+            identity: format!(
+                "{}@{}:{}",
+                text(&source["userName"], "userName")?,
+                text(&source["host"], "host")?,
+                text(&source["path"], "path")?
+            ),
+        })
+    }
+}
+
 /// The running fixture server, driven as its administrator.
 #[derive(Clone)]
 pub struct KopiaServer {
@@ -157,6 +185,48 @@ impl KopiaServer {
             serde_json::from_str(&out).context("parse `kopia snapshot create` output")?;
         let id = created["id"].as_str().context("snapshot has no id")?;
         Ok(id.to_string())
+    }
+
+    /// Every snapshot on the server, whoever took it and whatever the ACLs say.
+    pub async fn snapshots(&self) -> Result<Vec<ServerSnapshot>> {
+        let out = self
+            .kopia(&["snapshot", "list", "--all", "--json", "--show-identical"])
+            .await?;
+        let listed: Vec<serde_json::Value> =
+            serde_json::from_str(&out).context("parse `kopia snapshot list` output")?;
+        listed.iter().map(ServerSnapshot::parse).collect()
+    }
+
+    /// Add one of the rules `snapshotIdentity: PerPolicy` needs. `target` is `snapshot`
+    /// or `policy`. kopia refuses a rule that is already there, so
+    /// [`KopiaServer::revoke`] first on a server that other scenarios used.
+    pub async fn grant(&self, login: KopiaLogin, target: &str) -> Result<()> {
+        let target = format!("--target=type={target}");
+        self.kopia(&[
+            "server",
+            "acl",
+            "add",
+            "--user",
+            &login.user(),
+            "--access=FULL",
+            &target,
+        ])
+        .await?;
+        self.refresh().await
+    }
+
+    /// Remove every rule that names `login`. kopia's default rules stay, so the login can
+    /// still work under its own identity.
+    pub async fn revoke(&self, login: KopiaLogin) -> Result<()> {
+        let out = self.kopia(&["server", "acl", "list", "--json"]).await?;
+        let rules: Vec<serde_json::Value> =
+            serde_json::from_str(&out).context("parse `kopia server acl list` output")?;
+        for rule in rules.iter().filter(|r| r["user"] == login.user().as_str()) {
+            let id = rule["id"].as_str().context("ACL rule has no id")?;
+            self.kopia(&["server", "acl", "delete", id, "--delete"])
+                .await?;
+        }
+        self.refresh().await
     }
 
     /// Run `kopia <args>` in the server's pod, connected directly to its repository as the

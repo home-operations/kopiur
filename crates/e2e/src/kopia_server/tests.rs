@@ -49,3 +49,17 @@ fn url_is_already_in_the_apis_normal_form() {
     let url = kopiur_api::backend::ServerUrl::parse(consts::KOPIA_SERVER_URL).expect("valid url");
     assert_eq!(url.as_str(), consts::KOPIA_SERVER_URL);
 }
+
+/// Scenarios compare identities as kopia prints them.
+#[test]
+fn a_listed_snapshot_is_read_as_kopia_names_it() {
+    let entry = serde_json::json!({
+        "id": "0123abcd",
+        "source": { "host": "laptop", "userName": "alice", "path": "/home/alice" },
+        "description": "",
+    });
+    let snapshot = ServerSnapshot::parse(&entry).expect("complete");
+    assert_eq!(snapshot.id, "0123abcd");
+    assert_eq!(snapshot.identity, "alice@laptop:/home/alice");
+    ServerSnapshot::parse(&serde_json::json!({ "id": "x" })).expect_err("no source");
+}

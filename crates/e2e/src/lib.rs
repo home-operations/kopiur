@@ -19,7 +19,7 @@ pub mod ui;
 pub mod wait;
 pub mod world;
 
-pub use kopia_server::{KopiaLogin, KopiaServer};
+pub use kopia_server::{KopiaLogin, KopiaServer, ServerSnapshot};
 pub use metrics::scrape_controller_metrics;
 pub use world::{Need, World};
 
