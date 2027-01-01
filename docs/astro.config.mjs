@@ -66,6 +66,7 @@ export default defineConfig({
                 "backends/webdav",
                 "backends/rclone",
                 "backends/gdrive",
+                "backends/kopia-server",
               ],
             },
             "backups",

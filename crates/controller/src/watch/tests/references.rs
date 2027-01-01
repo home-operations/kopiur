@@ -76,6 +76,74 @@ fn enc(name: &str, ns: Option<&str>) -> Encryption {
     }
 }
 
+/// [`repo_references_secret`] for a `Repository` in `repo_ns`, or for a
+/// `ClusterRepository` when it is `None`.
+fn references_secret(
+    backend: &Backend,
+    encryption: &Encryption,
+    repo_ns: Option<&str>,
+    sec_ns: &str,
+    sec_name: &str,
+) -> bool {
+    let spec = serde_json::json!({
+        "backend": backend, "encryption": encryption, "allowedNamespaces": { "all": true },
+    });
+    match repo_ns {
+        Some(ns) => {
+            let mut repo = Repository::new("r", serde_json::from_value(spec).unwrap());
+            repo.metadata.namespace = Some(ns.into());
+            repo_references_secret(&repo, sec_ns, sec_name, None)
+        }
+        None => {
+            let repo = ClusterRepository::new("r", serde_json::from_value(spec).unwrap());
+            repo_references_secret(&repo, sec_ns, sec_name, None)
+        }
+    }
+}
+
+/// Rotating a kopia server login must wake its repository, on both kinds.
+#[test]
+fn a_kopia_server_login_secret_is_a_referent() {
+    let server = |namespace: Option<&str>| {
+        serde_json::json!({
+            "backend": { "kopiaServer": {
+                "url": "https://kopia:51515",
+                "login": { "username": "u", "hostname": "h",
+                           "passwordSecretRef": { "name": "login", "namespace": namespace } },
+            } },
+            "allowedNamespaces": { "all": true },
+        })
+    };
+    let mut repo = Repository::new("r", serde_json::from_value(server(None)).unwrap());
+    repo.metadata.namespace = Some("billing".into());
+    assert!(repo_references_secret(&repo, "billing", "login", None));
+    assert!(!repo_references_secret(&repo, "other", "login", None));
+    let spec = serde_json::from_value(server(Some("kopia-system"))).unwrap();
+    let cluster = ClusterRepository::new("r", spec);
+    assert!(repo_references_secret(
+        &cluster,
+        "kopia-system",
+        "login",
+        None
+    ));
+    assert!(!repo_references_secret(&cluster, "billing", "login", None));
+    // Without a namespace it is read from the operator's, so that is the one to watch.
+    let spec = serde_json::from_value(server(None)).unwrap();
+    let cluster = ClusterRepository::new("r", spec);
+    let operator = Some("kopiur-system");
+    for (namespace, wakes) in [("kopiur-system", true), ("billing", false)] {
+        let got = repo_references_secret(&cluster, namespace, "login", operator);
+        assert_eq!(got, wakes, "{namespace}");
+    }
+    // A Repository's own namespace wins.
+    assert!(!repo_references_secret(
+        &repo,
+        "kopiur-system",
+        "login",
+        operator
+    ));
+}
+
 #[test]
 fn repo_references_secret_covers_password_and_backend_auth() {
     // Namespaced repo: password Secret defaults to the repo's namespace.
@@ -84,7 +152,7 @@ fn repo_references_secret_covers_password_and_backend_auth() {
         volume: None,
     });
     let e = enc("kopia-creds", None);
-    assert!(repo_references_secret(
+    assert!(references_secret(
         &fs,
         &e,
         Some("billing"),
@@ -92,14 +160,14 @@ fn repo_references_secret_covers_password_and_backend_auth() {
         "kopia-creds"
     ));
     // Wrong namespace / wrong name → no match.
-    assert!(!repo_references_secret(
+    assert!(!references_secret(
         &fs,
         &e,
         Some("billing"),
         "other",
         "kopia-creds"
     ));
-    assert!(!repo_references_secret(
+    assert!(!references_secret(
         &fs,
         &e,
         Some("billing"),
@@ -123,21 +191,21 @@ fn repo_references_secret_covers_password_and_backend_auth() {
         }),
         tls: None,
     });
-    assert!(repo_references_secret(
+    assert!(references_secret(
         &s3,
         &e,
         Some("billing"),
         "billing",
         "kopia-creds"
     ));
-    assert!(repo_references_secret(
+    assert!(references_secret(
         &s3,
         &e,
         Some("billing"),
         "billing",
         "s3-creds"
     ));
-    assert!(!repo_references_secret(
+    assert!(!references_secret(
         &s3,
         &e,
         Some("billing"),
@@ -154,14 +222,14 @@ fn cluster_repo_references_secret_requires_explicit_namespace() {
         volume: None,
     });
     let e = enc("kopia-creds", Some("kopia-system"));
-    assert!(repo_references_secret(
+    assert!(references_secret(
         &fs,
         &e,
         None,
         "kopia-system",
         "kopia-creds"
     ));
-    assert!(!repo_references_secret(
+    assert!(!references_secret(
         &fs,
         &e,
         None,
@@ -170,7 +238,7 @@ fn cluster_repo_references_secret_requires_explicit_namespace() {
     ));
     // A ref with no namespace and no repo namespace cannot resolve → never matches.
     let e_no_ns = enc("kopia-creds", None);
-    assert!(!repo_references_secret(
+    assert!(!references_secret(
         &fs,
         &e_no_ns,
         None,
@@ -214,5 +282,23 @@ fn ref_targets_equal_resolves_to() {
                 }
             }
         }
+    }
+}
+
+/// A new CA bundle must wake a repository on either kind of TLS trust.
+#[test]
+fn a_ca_bundle_is_a_referent_of_s3_and_of_a_kopia_server() {
+    use crate::watch::predicates::references_ca_bundle;
+    let bundle = serde_json::json!({ "configMapName": "ca" });
+    let backend = |v: serde_json::Value| serde_json::from_value::<Backend>(v).unwrap();
+    let s3 = backend(serde_json::json!({ "s3": {
+        "bucket": "b", "tls": { "caBundleRef": bundle } } }));
+    let server = backend(serde_json::json!({ "kopiaServer": {
+        "url": "https://kopia:51515",
+        "login": { "username": "u", "hostname": "h", "passwordSecretRef": { "name": "p" } },
+        "trust": { "caBundle": { "name": "ca" } } } }));
+    for backend in [s3, server] {
+        assert!(references_ca_bundle(&backend, "ca"));
+        assert!(!references_ca_bundle(&backend, "other"));
     }
 }

@@ -21,6 +21,7 @@ mod job_naming;
 mod namespace_teardown;
 mod pending_members;
 mod repo_keys;
+mod server;
 
 fn repo(kind: RepositoryKind, ns: Option<&str>, name: &str) -> RepositoryRef {
     RepositoryRef {

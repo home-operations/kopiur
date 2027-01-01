@@ -13,7 +13,7 @@ use kopiur_api::consts::API_VERSION;
 use super::volumes::cache_volume_source;
 use crate::workspec::MoverWorkSpec;
 use crate::workspec::{
-    MoverOptions, Operation, RepositoryConnect, ResolvedIdentity, SnapshotOp, TargetRef,
+    DirectConnect, MoverOptions, Operation, ResolvedIdentity, SnapshotOp, TargetRef,
 };
 
 mod cache_and_scratch;
@@ -45,9 +45,10 @@ fn sample_work_spec() -> MoverWorkSpec {
             hostname: "prod".into(),
             source_path: "/pvc/db".into(),
         },
-        repository: RepositoryConnect::Filesystem {
+        repository: DirectConnect::Filesystem {
             path: "/repo".into(),
-        },
+        }
+        .into(),
         target_ref: TargetRef {
             api_version: API_VERSION.into(),
             kind: "Snapshot".into(),

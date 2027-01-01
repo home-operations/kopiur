@@ -47,6 +47,7 @@ pub use plan::*;
 
 mod cache_claim;
 mod deletion;
+mod deletion_blockers;
 mod deletion_facts;
 mod finalize;
 mod hooks;
@@ -66,14 +67,18 @@ mod reap;
 mod recipe;
 mod security;
 mod slot;
+mod snapdel_admit;
 mod snapdel_drive;
 mod snapdel_fire;
 mod snapdel_jobs;
+mod snapdel_server;
 mod source_pvc;
 mod terminal;
+mod undeleted;
 
 use cache_claim::*;
-pub(crate) use deletion::*;
+use deletion::*;
+pub(crate) use deletion_blockers::*;
 pub(crate) use deletion_facts::*;
 use finalize::*;
 use hooks::*;
@@ -93,12 +98,15 @@ use reap::*;
 use recipe::*;
 use security::*;
 pub(crate) use slot::*;
+use snapdel_admit::*;
 use snapdel_drive::*;
 use snapdel_fire::*;
 pub(crate) use snapdel_jobs::*;
+use snapdel_server::*;
 pub(crate) use source_pvc::*;
 use stage_cleanup::*;
 use terminal::*;
+pub use undeleted::*;
 
 #[cfg(test)]
 mod tests;
@@ -139,6 +147,7 @@ pub(crate) const PRODUCTION_SOURCES: &[(&str, &str)] = &[
         "snapshot/batch/pending.rs",
         include_str!("batch/pending.rs"),
     ),
+    ("snapshot/batch/server.rs", include_str!("batch/server.rs")),
     ("snapshot/build.rs", include_str!("build.rs")),
     ("snapshot/build/holds.rs", include_str!("build/holds.rs")),
     (
@@ -149,6 +158,10 @@ pub(crate) const PRODUCTION_SOURCES: &[(&str, &str)] = &[
     ("snapshot/build/run.rs", include_str!("build/run.rs")),
     ("snapshot/cache_claim.rs", include_str!("cache_claim.rs")),
     ("snapshot/deletion.rs", include_str!("deletion.rs")),
+    (
+        "snapshot/deletion_blockers.rs",
+        include_str!("deletion_blockers.rs"),
+    ),
     (
         "snapshot/deletion_facts.rs",
         include_str!("deletion_facts.rs"),
@@ -185,14 +198,23 @@ pub(crate) const PRODUCTION_SOURCES: &[(&str, &str)] = &[
         "snapshot/snapdel_drive.rs",
         include_str!("snapdel_drive.rs"),
     ),
+    (
+        "snapshot/snapdel_admit.rs",
+        include_str!("snapdel_admit.rs"),
+    ),
     ("snapshot/snapdel_fire.rs", include_str!("snapdel_fire.rs")),
     ("snapshot/snapdel_jobs.rs", include_str!("snapdel_jobs.rs")),
+    (
+        "snapshot/snapdel_server.rs",
+        include_str!("snapdel_server.rs"),
+    ),
     ("snapshot/source_pvc.rs", include_str!("source_pvc.rs")),
     (
         "snapshot/stage_cleanup.rs",
         include_str!("stage_cleanup.rs"),
     ),
     ("snapshot/terminal.rs", include_str!("terminal.rs")),
+    ("snapshot/undeleted.rs", include_str!("undeleted.rs")),
 ];
 
 /// Steady-state requeue for a **terminal** `Snapshot` (Succeeded/Failed/Discovered
@@ -235,9 +257,34 @@ pub async fn reconcile(backup: Arc<Snapshot>, ctx: Arc<Context>) -> Result<Actio
         Box::pin(reconcile_inner(&backup, &ctx)),
     )
     .await;
+    let result = io::surface_unreadable_repository(
+        &ctx.client,
+        backup.as_ref(),
+        held_condition(&backup),
+        result,
+    )
+    .await;
     ctx.metrics
         .record_reconcile("Snapshot", start.elapsed().as_secs_f64());
     result
+}
+
+/// Which condition says that this Snapshot's repository cannot be used. A finished
+/// backup stays `Ready`: only its pin can still need the repository. A deleted one is
+/// waiting for the repository, whatever its run came to.
+fn held_condition(backup: &Snapshot) -> io::HeldCondition {
+    use kopiur_api::SnapshotPhase as P;
+    if backup.metadata.deletion_timestamp.is_some() {
+        return io::HeldCondition::Ready;
+    }
+    match backup.status.as_ref().and_then(|s| s.phase.as_ref()) {
+        Some(P::Succeeded | P::Discovered | P::Unchanged) => {
+            io::HeldCondition::Only(crate::consts::PINNED_CONDITION)
+        }
+        Some(P::Pending | P::Running | P::Failed | P::Deleting | P::Unknown(_)) | None => {
+            io::HeldCondition::Ready
+        }
+    }
 }
 
 /// The `policy` label for a Snapshot's completion counter: `spec.policyRef.name`,

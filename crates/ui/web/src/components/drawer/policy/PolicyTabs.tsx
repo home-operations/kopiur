@@ -35,6 +35,14 @@ export function OverviewTab({ detail, now }: { detail: PolicyDetail; now: Date }
                   "none recorded on this policy"
                 ),
             },
+            ...(detail.recordedIdentity !== null && detail.recordedIdentity !== undefined
+              ? [
+                  {
+                    term: "Recorded as",
+                    value: <span className="mono">{detail.recordedIdentity}</span>,
+                  },
+                ]
+              : []),
             {
               term: "Sources",
               value:

@@ -264,6 +264,8 @@ pub const REPO_SUBPATHS: &[&str] = &[
     // reset under a running mover.
     "cachescrub",
     "cachereset",
+    // The directly connected half of the fan-out policies (kopia_server/).
+    "kserver",
 ];
 /// The in-pod mount path for an isolated per-scenario repo: the PVC root is mounted
 /// here and `kopia --path` points here, so the kopia repo IS this dir (one repo per

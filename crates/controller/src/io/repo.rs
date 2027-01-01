@@ -99,15 +99,14 @@ pub async fn namespace_is_terminating(client: &kube::Client, namespace: &str) ->
 
 pub use kopiur_api::creds::backend_auth_secret_ref;
 
-pub use kopiur_api::creds::{CredsSecretRef, mover_creds_secret_refs, mover_creds_secrets};
+pub use kopiur_api::creds::{CredsSecretRef, mover_creds_secret_refs};
 
 // The pure Backend → mover-shape projections (filesystem path/volume, TLS CA
 // ConfigMap) moved to `kopiur_mover::repo_meta` (next to the work-spec contract)
 // so the kubectl-plugin browse spawner can use them without a controller
 // dependency. Re-exported so controller call sites keep their `io::*` paths.
 pub use kopiur_mover::repo_meta::{
-    backend_tls_ca_configmap, filesystem_repo_mount_source, filesystem_repo_path,
-    filesystem_repo_volume,
+    filesystem_repo_mount_source, filesystem_repo_path, filesystem_repo_volume,
 };
 
 #[cfg(test)]

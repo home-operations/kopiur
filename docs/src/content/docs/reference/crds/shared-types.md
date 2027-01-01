@@ -20,6 +20,7 @@ The variants:
 - **`sftp`** is an SFTP server. It takes `host`, `path`, an optional `port` that defaults to 22, and `username`. Auth is Secret-only: an SSH key and known-hosts data.
 - **`webdav`** is a WebDAV endpoint, given as `url`. Auth is Secret-only HTTP basic auth.
 - **`rclone`** is any rclone remote in `remote:path` form, with a Secret holding the `rclone.conf`. Kopia shells out to `rclone`, which reaches providers that have no native kopia backend.
+- **`kopiaServer`** is a kopia repository server somebody already runs, not storage. It takes `url`, `trust`, `login` and `snapshotIdentity`. There is no `encryption` block with it. See [Kopia server](/backends/kopia-server/).
 
 ### RepoVolume
 

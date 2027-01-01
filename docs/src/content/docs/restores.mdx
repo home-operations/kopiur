@@ -101,7 +101,7 @@ Whatever the source resolves to is written ONCE to `status.resolved.kopiaSnapsho
 
 :::note[`fromPolicy` / `identity`-without-`snapshotID` resolve "latest" on **every** backend]
 
-Resolving "latest", `asOf`, or `offset` for a policy means listing the repository's snapshots **inside the restore mover Job**. The Job reaches every backend the same way a backup does, so this works on S3, Azure, GCS, B2, SFTP, WebDAV, rclone, and filesystem alike. The controller never has to mount the repository.
+Resolving "latest", `asOf`, or `offset` for a policy means listing the repository's snapshots **inside the restore mover Job**. The Job reaches every backend the same way a backup does, so this works on S3, Azure, GCS, B2, SFTP, WebDAV, rclone, a kopia server, and filesystem alike. The controller never has to mount the repository.
 
 If no matching snapshot exists yet, `onMissingSnapshot` applies. `Continue` comes up empty, which is deploy-or-restore; `Fail` fails the Restore. `waitTimeout` keeps the Job re-checking for the snapshot to appear before that decision is made, so it must be shorter than the Job's `failurePolicy.activeDeadlineSeconds`. The admission webhook enforces that when you set both.
 
@@ -375,6 +375,8 @@ By default a restore is **additive**. It writes the snapshot's files and leaves 
 | `Continue` | No matching snapshot ⇒ provision a **fresh, empty** volume and complete. | `fromPolicy`.                                  |
 
 The defaults are the point. An _explicit_ restore that finds nothing is an error you want surfaced. A _deploy-or-restore_ that finds nothing should let the app start with a fresh volume.
+
+On a [kopia server](/backends/kopia-server/#a-restore-that-finds-nothing-fails) `fromPolicy` defaults to `Fail` too. The server hides snapshots the login may not see, so "none found" doesn't prove there are none.
 
 On `Continue` with no snapshot, Kopiur **actually provisions the empty volume**. It does not just mark the `Restore` complete. For `target.populator: {}` it provisions an empty prime PVC and rebinds it to the claiming PVC, so a workload pod can bind and start. For `target.pvc` it creates the empty PVC. The "no snapshot, so empty" decision is written to `status.resolved` as `resolution: NoSnapshot` **once and never re-resolved**, so a snapshot that appears _later_ can never quietly restore over a volume the app is already using. Re-create the `Restore` if you want to pick up a new snapshot. The Restore reports `Completed` with `Resolved=True reason=NoSnapshotContinue`.
 

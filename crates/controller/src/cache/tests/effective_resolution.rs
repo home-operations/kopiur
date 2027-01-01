@@ -10,13 +10,13 @@ fn repo_with(cache: Option<CacheDefaults>) -> ResolvedRepository {
             cache: Some(c),
             ..Default::default()
         }),
-        encryption: Encryption {
+        encryption: Some(Encryption {
             password_secret_ref: SecretKeyRef {
                 name: "creds".into(),
                 namespace: None,
                 key: None,
             },
-        },
+        }),
         kind: kopiur_api::common::RepositoryKind::Repository,
         repo_namespace: Some("ns".into()),
         identity_defaults: None,
@@ -31,6 +31,7 @@ fn repo_with(cache: Option<CacheDefaults>) -> ResolvedRepository {
         mass_deletion_ack: None,
         catalog: None,
         ca_bundle_pem: None,
+        refused: None,
     }
 }
 

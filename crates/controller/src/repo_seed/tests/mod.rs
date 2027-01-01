@@ -18,7 +18,7 @@ use super::plan::seed_op_for;
 use crate::io::{self, ResolvedRepository};
 use crate::jobs::JobLimits;
 use kopiur_api::common::Encryption;
-use kopiur_mover::workspec::{PolicyCopyModeSpec, RepositoryConnect, SeedModeSpec};
+use kopiur_mover::workspec::{DirectConnect, PolicyCopyModeSpec, SeedModeSpec};
 mod conditions;
 mod park_messages;
 mod seed_op_payload;

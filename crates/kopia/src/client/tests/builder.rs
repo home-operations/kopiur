@@ -125,6 +125,7 @@ async fn env_remove_unsets_the_variable_at_spawn_even_when_env_set_it() {
         .env_remove("KOPIA_PASSWORD")
         .build();
     client
+        .runner
         .run_ok(&["repository".into(), "status".into()])
         .await
         .unwrap();
@@ -172,4 +173,26 @@ fn explicit_env_overrides_default() {
         c.common_env_remove()
             .contains(crate::env::CHECK_FOR_UPDATES_ENV)
     );
+}
+
+/// `common_env` carries the repository password and storage credentials, so neither the
+/// builder nor the client may print a value when something logs it with `{:?}`. The
+/// variable names stay visible: they are what a reader debugging a pod needs.
+#[test]
+fn debug_output_never_contains_an_environment_value() {
+    let builder = KopiaClient::builder()
+        .env("KOPIA_PASSWORD", "hunter2")
+        .env("AWS_SECRET_ACCESS_KEY", "s3-secret")
+        .env_remove("AWS_SESSION_TOKEN");
+    let client = builder.clone().build();
+    for shown in [
+        format!("{builder:?}"),
+        format!("{client:?}"),
+        format!("{client:#?}"),
+    ] {
+        assert!(!shown.contains("hunter2"), "{shown}");
+        assert!(!shown.contains("s3-secret"), "{shown}");
+        assert!(shown.contains("KOPIA_PASSWORD"), "{shown}");
+        assert!(shown.contains("AWS_SESSION_TOKEN"), "{shown}");
+    }
 }

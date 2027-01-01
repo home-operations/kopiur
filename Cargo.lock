@@ -1755,6 +1755,7 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "thiserror 2.0.31",
+ "url",
 ]
 
 [[package]]
@@ -1777,6 +1778,7 @@ dependencies = [
  "serde",
  "serde-saphyr",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.31",
  "tokio",
  "tracing",
@@ -1845,6 +1847,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
 ]
 

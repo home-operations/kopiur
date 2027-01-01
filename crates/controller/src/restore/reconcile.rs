@@ -94,7 +94,7 @@ pub(super) async fn reconcile_inner(restore: &Restore, ctx: &Context) -> Result<
                 }
                 RetryEligibility::NotEligible => {}
             }
-            return steady_terminal_restore(restore, &api, &name, phase).await;
+            return steady_terminal_restore(ctx, restore, &api, &name, phase).await;
         }
         // A phase this build cannot read is NOT terminal, so the reconcile
         // proceeds and will re-derive (and overwrite) the phase from the mover

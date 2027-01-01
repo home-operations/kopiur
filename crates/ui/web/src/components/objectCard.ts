@@ -16,6 +16,7 @@ import { type Lamp, healthLamp, loudLamp } from "./health";
 import { policyState, policyStateLamp, policyStateNote } from "./policy";
 import { parseRef } from "./kind";
 import { replicationHealth, replicationStateLabel } from "./replication";
+import { storageFact } from "./repository";
 import { restorePhaseLamp } from "./restore";
 import { scheduleState, scheduleStateLamp } from "./schedule";
 import { originLabel, snapshotPhaseLamp } from "./snapshot";
@@ -72,7 +73,7 @@ export function cardFacts(card: CardRow, now: Date): CardFacts {
         meta: `${r.backend ?? "backend not reported"} · ${r.mode}${admits}`,
         stats: [
           { label: "Snapshots", value: countFact(r.snapshotCount) },
-          { label: "Stored", value: humanBytes(r.totalSizeBytes) },
+          { label: "Stored", value: storageFact(r.access, humanBytes(r.totalSizeBytes)) },
           {
             label: "Last observed",
             value: r.lastObservedAt

@@ -162,7 +162,7 @@ fn the_digest_covers_the_whole_post_prefilter_listing_on_every_scan() {
 
     // Truncated: every listed id — in the window or not — is a member; the
     // prefiltered foreign id is NOT (its row must still read as absent).
-    let prepared = prepare_catalog_entries(full.clone(), Some("east"), 4, 99);
+    let prepared = prepare_catalog_entries(full.clone(), Some(east()), 4, 99);
     let Some(ListedIds::Digest(d)) = &prepared.listed_ids else {
         panic!("digest expected: {:?}", prepared.listed_ids)
     };
@@ -179,7 +179,7 @@ fn the_digest_covers_the_whole_post_prefilter_listing_on_every_scan() {
     );
 
     // NOT truncated: the digest is still written (not only when capped).
-    let untruncated = prepare_catalog_entries(full, Some("east"), 1000, 7);
+    let untruncated = prepare_catalog_entries(full, Some(east()), 1000, 7);
     assert!(!untruncated.truncated);
     assert!(matches!(untruncated.listed_ids, Some(ListedIds::Digest(ref d)) if d.count == 30));
 }
@@ -294,7 +294,7 @@ fn a_realistic_capped_result_with_a_large_digest_fits_the_budget() {
     let listing: Vec<SnapshotListEntry> = (0..40_000).map(realistic).collect();
     let prepared = prepare_catalog_entries(
         kopia_order(listing),
-        Some("east"),
+        Some(east()),
         MAX_RETURNED_SNAPSHOTS,
         0x5eed,
     );

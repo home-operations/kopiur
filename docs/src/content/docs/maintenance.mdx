@@ -11,7 +11,7 @@ import examplesTryitMaintenance from "@repo/deploy/examples/tryit/maintenance.ya
 
 Kopia repositories need periodic **maintenance** to stay healthy. Maintenance compacts indexes, advances epochs, and, most importantly, **reclaims storage** by garbage-collecting content that deleted snapshots no longer reference. Without it, a repository keeps growing even as you expire old backups.
 
-Kopiur makes maintenance a first-class, **default-managed** concern. You don't have to remember to schedule it. Every `Repository` and `ClusterRepository` gets a `Maintenance` resource automatically, and the operator runs `kopia maintenance` on a schedule for **every backend**, filesystem and object stores such as S3, Azure, GCS and B2 alike.
+Kopiur makes maintenance a first-class, **default-managed** concern. You don't have to remember to schedule it. Every `Repository` and `ClusterRepository` gets a `Maintenance` resource automatically, and the operator runs `kopia maintenance` on a schedule for **every backend**, filesystem and object stores such as S3, Azure, GCS and B2 alike. The one exception is [`backend.kopiaServer`](/backends/kopia-server/#maintenance), where the server has to do it.
 
 :::note[How it runs]
 
@@ -32,7 +32,7 @@ A **full** run does everything a **quick** run does, so when both are due at onc
 
 ## The default-managed model
 
-Maintenance is **on by default**. For every `Repository` and `ClusterRepository`, the operator creates a `Maintenance` resource named after the repository, with the default schedule above. You can see it with:
+Maintenance is **on by default**. For every `Repository` and `ClusterRepository` that isn't on a kopia server, the operator creates a `Maintenance` resource named after the repository, with the default schedule above. You can see it with:
 
 ```console
 $ kubectl get maintenance -A

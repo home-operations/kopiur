@@ -3,7 +3,10 @@
 
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
 use kopiur_api::common::{PhaseLabel, RepositoryKind, repo_key};
-use kopiur_api::consts::{MAINTENANCE_CONFIGURED_CONDITION, READY_CONDITION, STALLED_CONDITION};
+use kopiur_api::consts::{
+    MAINTENANCE_CONFIGURED_CONDITION, MAINTENANCE_MANAGED_BY_SERVER_REASON, READY_CONDITION,
+    STALLED_CONDITION,
+};
 use kopiur_api::repository::AnyRepository;
 use kopiur_api::{Restore, RestorePhase, SnapshotPhase, SnapshotPolicy, SnapshotReplication};
 use kube::ResourceExt;
@@ -179,15 +182,19 @@ pub(super) fn repo_row(repo: AnyRepository<'_>) -> RepoRow {
         .phase()
         .map(|p| p.label().to_string())
         .unwrap_or_else(|| EMPTY_CELL.into());
-    let maintenance = condition(conditions, MAINTENANCE_CONFIGURED_CONDITION)
-        .map(|c| {
-            if c.status == "True" {
-                "configured".to_string()
-            } else {
-                c.reason.clone()
-            }
-        })
-        .unwrap_or_else(|| EMPTY_CELL.into());
+    let maintenance = match repo.spec_backend().kopia_server() {
+        // Whoever runs the server runs it, so its absence here is nothing to look into.
+        Some(_) => MAINTENANCE_MANAGED_BY_SERVER_REASON.to_string(),
+        None => condition(conditions, MAINTENANCE_CONFIGURED_CONDITION)
+            .map(|c| {
+                if c.status == "True" {
+                    "configured".to_string()
+                } else {
+                    c.reason.clone()
+                }
+            })
+            .unwrap_or_else(|| EMPTY_CELL.into()),
+    };
     let problem = match phase.as_str() {
         "Ready" => None,
         _ => condition(conditions, READY_CONDITION)

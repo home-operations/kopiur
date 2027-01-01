@@ -39,8 +39,10 @@ mod policy;
 mod replication;
 mod repository;
 mod restore;
+mod route;
 mod schedule;
 mod seed;
+mod server_access;
 mod snapshot;
 
 pub use describe::{describe_identity_change_consumers, describe_overlapping_identities};
@@ -50,8 +52,10 @@ pub use policy::PolicyError;
 pub use replication::ReplicationError;
 pub use repository::RepositoryError;
 pub use restore::RestoreError;
+pub use route::{KopiaServerError, RouteError};
 pub use schedule::ScheduleError;
 pub use seed::SeedError;
+pub use server_access::{ServerAccessError, StorageOnlyConsumer, StorageOnlyField};
 pub use snapshot::SnapshotError;
 use thiserror::Error;
 
@@ -122,6 +126,14 @@ pub enum ValidationError {
     /// Repository/ClusterRepository spec, tenancy, server, maintenance or catalog failure.
     #[error(transparent)]
     Repository(#[from] RepositoryError),
+
+    /// A repository spec that does not say how to reach the repository.
+    #[error(transparent)]
+    Route(#[from] RouteError),
+
+    /// Something a kopia server connection cannot do.
+    #[error(transparent)]
+    ServerAccess(#[from] ServerAccessError),
 
     /// Cron, timezone or run-annotation failure.
     #[error(transparent)]

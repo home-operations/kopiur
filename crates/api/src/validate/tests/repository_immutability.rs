@@ -15,13 +15,13 @@ fn repo_spec_create(
             path: "/repo".into(),
             volume: None,
         }),
-        encryption: Encryption {
+        encryption: Some(Encryption {
             password_secret_ref: SecretKeyRef {
                 name: enc_secret.into(),
                 namespace: None,
                 key: None,
             },
-        },
+        }),
         create: Some(CreateBehavior {
             enabled: true,
             encryption: create_enc.map(String::from),
@@ -77,13 +77,13 @@ fn cluster_repository_immutability_allows_changed_password_secret_ref() {
             path: "/r".into(),
             volume: None,
         }),
-        encryption: Encryption {
+        encryption: Some(Encryption {
             password_secret_ref: SecretKeyRef {
                 name: secret.into(),
                 namespace: Some("kopia-system".into()),
                 key: None,
             },
-        },
+        }),
         create: Some(CreateBehavior {
             enabled: true,
             encryption: None,
@@ -179,13 +179,13 @@ fn cluster_repository_immutability_rejects_changed_splitter() {
             path: "/r".into(),
             volume: None,
         }),
-        encryption: Encryption {
+        encryption: Some(Encryption {
             password_secret_ref: SecretKeyRef {
                 name: "s".into(),
                 namespace: Some("kopia-system".into()),
                 key: None,
             },
-        },
+        }),
         create: Some(CreateBehavior {
             enabled: true,
             encryption: None,

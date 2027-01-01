@@ -16,10 +16,13 @@ use kube::Client;
 use tokio::sync::OnceCell;
 
 use crate::apply::{Fixture, apply_all};
+use crate::kopia_server::KopiaServer;
 use crate::{builders, consts, ensure_namespace, try_client, ui};
 
 mod backends;
+mod kopia_server;
 mod minio;
+mod tls;
 
 use minio::s3_creds;
 
@@ -83,6 +86,11 @@ pub enum Need {
     /// system. Implies [`Need::Filesystem`] for the repo/source PVCs the console
     /// scenarios browse.
     UiSubjects,
+    /// A real `kopia server` with its own repository, certificate and users, for
+    /// `backend.kopiaServer`. Reach it through [`World::kopia_server`]; see
+    /// [`crate::kopia_server`]. Implies [`Need::Filesystem`] for the backup source and
+    /// restore destination.
+    KopiaServer,
 }
 
 /// Handle to a reachable cluster plus per-`Need` idempotency latches.
@@ -103,6 +111,7 @@ pub struct World {
     nfs: OnceCell<String>,
     error_source: OnceCell<()>,
     ui_subjects: OnceCell<()>,
+    kopia_server: OnceCell<KopiaServer>,
 }
 
 impl World {
@@ -124,6 +133,7 @@ impl World {
             nfs: OnceCell::new(),
             error_source: OnceCell::new(),
             ui_subjects: OnceCell::new(),
+            kopia_server: OnceCell::new(),
         })
     }
 
@@ -144,6 +154,15 @@ impl World {
         self.nfs
             .get()
             .expect("nfs_host() called before ensure(&[Need::Nfs]) provisioned the NFS server")
+    }
+
+    /// The kopia server fixture.
+    ///
+    /// Panics if called before `ensure(&[Need::KopiaServer])`.
+    pub fn kopia_server(&self) -> &KopiaServer {
+        self.kopia_server
+            .get()
+            .expect("kopia_server() called before ensure(&[Need::KopiaServer])")
     }
 
     /// Ensure every declared prerequisite exists (idempotent, deduped).
@@ -187,6 +206,11 @@ impl World {
                 }
                 Need::Nfs => {
                     self.nfs.get_or_try_init(|| self.ensure_nfs()).await?;
+                }
+                Need::KopiaServer => {
+                    self.kopia_server
+                        .get_or_try_init(|| self.ensure_kopia_server())
+                        .await?;
                 }
                 Need::UiSubjects => {
                     // Implies Filesystem (the repo/source PVCs and the creds

@@ -1,18 +1,17 @@
 //! The `Verify` flow (ADR-0005 §4): quick (`snapshot verify`) or deep
 //! (scratch-restore) tier, the optional `successExpr`, and the status PATCH.
 
-use kopiur_kopia::{ConnectSpec, KopiaClient, KopiaError};
+use kopiur_api::repository::CatalogVisibility;
+use kopiur_kopia::{KopiaClient, KopiaError, ReadSession};
 use tracing::{error, info};
 
 use kopiur_mover::error::{KopiaOp, MoverError, Result, VerifyError};
 use kopiur_mover::resolve::matches_source;
 use kopiur_mover::status::{patch_target_status, verify_failed_body, verify_ok_body};
 use kopiur_mover::verify::quick_coverage;
-use kopiur_mover::workspec::{
-    self, DeepVerify, MoverWorkSpec, QuickVerify, RepositoryAccess, VerifyOp, VerifyTier,
-};
+use kopiur_mover::workspec::{self, DeepVerify, MoverWorkSpec, QuickVerify, VerifyOp, VerifyTier};
 
-use crate::flow::connect::connect_and_throttle;
+use crate::flow::connect::{FlowRoute, OpenRoute, PreparedConnect, open};
 
 /// Probe that the deep-verify scratch path is a writable mount: create the dir
 /// tree (kopia's restore would otherwise `mkdir` it), then write and remove a
@@ -36,7 +35,7 @@ pub(crate) async fn run_verify_flow(
     client: &KopiaClient,
     spec: &MoverWorkSpec,
     op: &VerifyOp,
-    connect: &ConnectSpec,
+    connect: Result<PreparedConnect>,
 ) -> Result<()> {
     info!(
         backend = spec.repository.kind_str(),
@@ -44,26 +43,23 @@ pub(crate) async fn run_verify_flow(
         policy = %spec.target_ref.name,
         "running verification"
     );
+    let connect = match connect {
+        Ok(connect) => connect,
+        Err(e) => return verify_terminal(spec, op, e).await,
+    };
     // Connect AND cap, as one operation: verification READS the repository — a
     // deep verify scratch-restores a whole snapshot — so it is throttled like
     // any other data flow.
-    if let Err(e) = connect_and_throttle(
-        client,
-        connect,
-        spec.cache,
-        &spec.throttle,
-        RepositoryAccess::ReadWrite,
-    )
-    .await
-    {
-        return verify_terminal(spec, op, e.into_mover_error(KopiaOp::VerifyConnect)).await;
-    }
+    let repository = match open(client, &connect, spec).await {
+        Ok(repository) => repository,
+        Err(e) => {
+            return verify_terminal(spec, op, e.into_mover_error(KopiaOp::VerifyConnect)).await;
+        }
+    };
 
-    // Run the tier and collect the result environment for successExpr. A kopia
-    // failure is terminal; a clean run yields the stats the predicate inspects.
-    let tier = match &op.tier {
-        VerifyTier::Quick(q) => run_quick_tier(client, spec, q).await,
-        VerifyTier::Deep(d) => run_deep_tier(client, spec, d).await,
+    let tier = match &repository {
+        OpenRoute::Direct(repository) => run_tier(repository.reader(), spec, op).await,
+        OpenRoute::Server(repository) => run_tier(repository.reader(), spec, op).await,
     };
     if let Err(failure) = tier.and_then(|tier| check_success_expr(op, tier)) {
         let message = failure.condition_message();
@@ -81,6 +77,19 @@ pub(crate) async fn run_verify_flow(
     .await;
     info!(tier = op.tier.kind_str(), "verification succeeded");
     Ok(())
+}
+
+/// Run the tier and collect the result environment for successExpr. A kopia
+/// failure is terminal; a clean run yields the stats the predicate inspects.
+async fn run_tier<R: FlowRoute>(
+    client: &ReadSession<R>,
+    spec: &MoverWorkSpec,
+    op: &VerifyOp,
+) -> std::result::Result<TierOutcome, VerifyFailure> {
+    match &op.tier {
+        VerifyTier::Quick(q) => run_quick_tier(client, spec, q).await,
+        VerifyTier::Deep(d) => run_deep_tier(client, spec, d).await,
+    }
 }
 
 /// What a clean tier run hands the optional `successExpr`.
@@ -125,8 +134,8 @@ impl From<MoverError> for VerifyFailure {
 
 /// The quick tier: `kopia snapshot verify` scoped to this policy's identity,
 /// then the coverage proof from the newest matching manifest.
-pub(crate) async fn run_quick_tier(
-    client: &KopiaClient,
+pub(crate) async fn run_quick_tier<R: FlowRoute>(
+    client: &ReadSession<R>,
     spec: &MoverWorkSpec,
     q: &QuickVerify,
 ) -> std::result::Result<TierOutcome, VerifyFailure> {
@@ -176,13 +185,18 @@ pub(crate) async fn run_quick_tier(
         // change or an external deletion invalidates. Failing here
         // demotes that gate to an optimisation.
         Ok(None) => {
-            let err = MoverError::from(VerifyError::VerifyNoSnapshot {
-                source_path: spec.identity.source_path.clone(),
-            });
+            let err = MoverError::from(no_snapshot(R::VISIBILITY, spec));
+            let hidden = match R::VISIBILITY {
+                CatalogVisibility::Full => "",
+                CatalogVisibility::AclScoped => {
+                    "; if there was one, the kopia server hides it, so allow this login to \
+                     read the snapshots of this identity"
+                }
+            };
             let msg = format!(
                 "quick verification found no snapshot for {}. Fix: run a backup \
                  first; if you changed sourcePathStrategy or sourcePathOverride, \
-                 older snapshots are under the old path",
+                 older snapshots are under the old path{hidden}",
                 spec.identity.source_spec()
             );
             Err(VerifyFailure {
@@ -204,8 +218,8 @@ pub(crate) async fn run_quick_tier(
 
 /// The deep tier: scratch-restore the chosen (or newest) snapshot and count
 /// what arrived.
-async fn run_deep_tier(
-    client: &KopiaClient,
+async fn run_deep_tier<R: FlowRoute>(
+    client: &ReadSession<R>,
     spec: &MoverWorkSpec,
     d: &DeepVerify,
 ) -> std::result::Result<TierOutcome, VerifyFailure> {
@@ -216,10 +230,7 @@ async fn run_deep_tier(
         None => match resolve_latest_snapshot(client, spec).await {
             Ok(Some(entry)) => entry.id,
             Ok(None) => {
-                return Err(VerifyError::VerifyNoSnapshot {
-                    source_path: spec.identity.source_path.clone(),
-                }
-                .into());
+                return Err(no_snapshot(R::VISIBILITY, spec).into());
             }
             Err(source) => {
                 return Err(MoverError::Kopia {
@@ -278,6 +289,15 @@ async fn run_deep_tier(
     })
 }
 
+/// The error for "nothing to verify", given what a listing shows.
+fn no_snapshot(visibility: CatalogVisibility, spec: &MoverWorkSpec) -> VerifyError {
+    let source_path = spec.identity.source_path.clone();
+    match visibility {
+        CatalogVisibility::Full => VerifyError::VerifyNoSnapshot { source_path },
+        CatalogVisibility::AclScoped => VerifyError::VerifyNoVisibleSnapshot { source_path },
+    }
+}
+
 /// Evaluate the optional CEL successExpr over the result — killing the silent
 /// "0 files" success when the user opted in.
 fn check_success_expr(op: &VerifyOp, tier: TierOutcome) -> std::result::Result<(), VerifyFailure> {
@@ -310,8 +330,8 @@ fn check_success_expr(op: &VerifyOp, tier: TierOutcome) -> std::result::Result<(
 /// identity-aware predicate the delete/pin self-heal matchers use. The full
 /// manifest entry is returned so callers can read both its id (deep-verify
 /// restore target) and its `stats` (quick-verify predicate environment).
-async fn resolve_latest_snapshot(
-    client: &KopiaClient,
+async fn resolve_latest_snapshot<R: FlowRoute>(
+    client: &ReadSession<R>,
     spec: &MoverWorkSpec,
 ) -> Result<Option<kopiur_kopia::SnapshotListEntry>, KopiaError> {
     let mut list = client.snapshot_list(None).await?;

@@ -216,4 +216,66 @@ pub enum IdentityError {
         /// them).
         consumers: Vec<String>,
     },
+
+    /// An UPDATE to a repository behind a kopia server changes `snapshotIdentity`,
+    /// or the `login` while `snapshotIdentity` is `Login`. Every policy of the
+    /// repository is then recorded under a new name, whether or not it sets
+    /// `spec.identity`, with the same consequences as
+    /// [`Self::RepositoryIdentityWouldFork`] and the same acknowledgement.
+    #[error(
+        "this edit to spec.backend.kopiaServer (snapshotIdentity or login) would change the name \
+         kopia records snapshots under for {} — their new snapshots start a separate history, \
+         and restore/verify only see the new one. Fix: undo the change, or add annotation \
+         kopiur.home-operations.com/allow-identity-change (any non-empty value)",
+        describe_identity_change_consumers(consumers)
+    )]
+    RecordedNamesWouldChange {
+        /// `namespace/name` of every consumer `SnapshotPolicy` with snapshot
+        /// history (the message shows at most 5).
+        consumers: Vec<String>,
+    },
+
+    /// An UPDATE replaces a policy's repository with one that records the policy
+    /// under another name (from or to a kopia server with `snapshotIdentity: Login`,
+    /// or between two logins), while the policy has snapshot history. The policy's
+    /// own identity is unchanged, but its recorded history is not continued. Same
+    /// acknowledgement as [`Self::IdentityWouldFork`].
+    #[error(
+        "this edit moves the policy from repository {old} to {new}, which records its snapshots \
+         under another kopia name (snapshotIdentity or login differ), and the policy already has \
+         snapshots — new snapshots start a separate history that shares retention with the old \
+         one, and restore/verify only see the new one. Fix: add annotation \
+         kopiur.home-operations.com/allow-identity-change (any non-empty value)"
+    )]
+    RecordedNamesDifferBetweenRepositories {
+        /// Normalized key (`Kind[/namespace]/name`) of the replaced repository.
+        old: String,
+        /// Normalized key of the repository replacing it.
+        new: String,
+    },
+
+    /// A policy resolves to no source path, and its repository is behind a kopia
+    /// server. Without a path kopia would look at every path of the user, which
+    /// can be another policy's.
+    #[error(
+        "policy identity {identity:?} has no source path, so its snapshots cannot be told apart \
+         on a kopia server. Fix: give the SnapshotPolicy a source in spec.sources"
+    )]
+    PolicySourcePathMissing {
+        /// The policy's `username@hostname`.
+        identity: String,
+    },
+
+    /// A `Restore` names a recorded `username@hostname` without a path, on a
+    /// repository that records every policy under that one name.
+    #[error(
+        "spec.source.identity {identity:?} has no sourcePath, but this repository records every \
+         policy under its login (snapshotIdentity: Login), so the newest snapshot of any policy \
+         would match. Fix: set spec.source.identity.sourcePath to the full path `kopia snapshot \
+         list --all --json` shows, or use spec.source.fromPolicy"
+    )]
+    RecordedPathMissing {
+        /// The `username@hostname` that was asked for.
+        identity: String,
+    },
 }

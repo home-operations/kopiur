@@ -10,7 +10,7 @@ For the short type-and-default table see the [field reference](/field-reference/
 
 :::caution[Every Secret reference needs an explicit namespace]
 
-A `ClusterRepository` is cluster-scoped, so it has no namespace of its own to resolve references against. Every Secret or config reference **must carry an explicit `namespace`**, in `backend`, in `encryption`, in `server`, everywhere. The type system cannot express that rule, so the webhook enforces it: a reference without a namespace is rejected when you apply it.
+A `ClusterRepository` is cluster-scoped, so it has no namespace of its own to resolve references against. A Secret reference without a `namespace` means the operator's namespace. Nothing rejects it, but set one anyway: credential projection needs it to know what to copy.
 
 :::
 
@@ -32,7 +32,7 @@ Under an `installScope: namespaced` install, a `ClusterRepository`'s cap therefo
 
 ### `encryption`
 
-The repository password as a Secret reference. Because the object is cluster-scoped, the reference **must** carry an explicit `namespace`.
+The repository password as a Secret reference. A reference without a `namespace` means the operator's namespace.
 
 ### `allowedNamespaces`
 

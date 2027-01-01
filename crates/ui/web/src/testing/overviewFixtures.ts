@@ -28,7 +28,7 @@ export const repo = (
   namespace: "media",
   health,
   mode: "ReadWrite",
-  serverBacked: false,
+  access: "direct",
   suspended: false,
   ...over,
 });

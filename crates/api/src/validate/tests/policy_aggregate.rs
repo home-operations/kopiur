@@ -12,13 +12,13 @@ fn repository_inline_retention_hook_passes_today() {
             path: "/repo".into(),
             volume: None,
         }),
-        encryption: Encryption {
+        encryption: Some(Encryption {
             password_secret_ref: SecretKeyRef {
                 name: "s".into(),
                 namespace: None,
                 key: None,
             },
-        },
+        }),
         create: None,
         seed: None,
         bootstrap: None,

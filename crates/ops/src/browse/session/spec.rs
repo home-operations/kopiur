@@ -14,7 +14,7 @@ use kopiur_api::consts::{
 };
 use kopiur_api::naming::fnv1a;
 use kopiur_mover::jobs::{self};
-use kopiur_mover::repo_meta::backend_to_repository_connect;
+use kopiur_mover::repo_meta::{ConnectError, backend_to_repository_connect};
 use kopiur_mover::workspec::{
     BrowseSessionOp, MoverWorkSpec, Operation, ResolvedIdentity, TargetRef,
 };
@@ -122,8 +122,11 @@ pub fn job_is_terminal(job: &Job) -> bool {
 /// Build the session's mover work spec. Browse ignores the identity/targetRef
 /// operationally, but they are filled honestly: the identity names the client as
 /// the actor, the targetRef names the repository the session holds open. Pure.
-pub fn session_work_spec(target: &BrowseTarget, ttl: Duration) -> MoverWorkSpec {
-    MoverWorkSpec {
+pub fn session_work_spec(
+    target: &BrowseTarget,
+    ttl: Duration,
+) -> Result<MoverWorkSpec, ConnectError> {
+    Ok(MoverWorkSpec {
         version: 1,
         operation: Operation::BrowseSession(BrowseSessionOp {
             ttl_seconds: ttl.as_secs(),
@@ -135,8 +138,9 @@ pub fn session_work_spec(target: &BrowseTarget, ttl: Duration) -> MoverWorkSpec 
         },
         repository: backend_to_repository_connect(
             &target.repo.backend,
+            target.repo.mode,
             target.ca_bundle_pem.clone(),
-        ),
+        )?,
         target_ref: TargetRef {
             api_version: kopiur_api::consts::API_VERSION.into(),
             kind: target.repo.kind.kind_str().into(),
@@ -148,7 +152,7 @@ pub fn session_work_spec(target: &BrowseTarget, ttl: Duration) -> MoverWorkSpec 
         options: Default::default(),
         cache: Default::default(),
         throttle: Default::default(),
-    }
+    })
 }
 
 /// What a session Job whose credentials the operator copies carries, so the

@@ -1,7 +1,7 @@
 use super::*;
 use kopiur_ops::doctor::{
-    ConnectEvidence, CredentialRow, DoctorCheck, FindingKind, FindingTarget, SecretProbe,
-    credentials_outcome,
+    CREATE_SECRET_FIX, ConnectEvidence, CredentialRow, DoctorCheck, FindingKind, FindingTarget,
+    SecretProbe, credentials_outcome,
 };
 
 fn report(outcomes: Vec<Outcome>) -> DoctorReport {
@@ -60,6 +60,7 @@ fn a_not_permitted_credentials_check_names_the_secret_it_could_not_check() {
         name: "s3-keys".into(),
         probe: SecretProbe::Denied,
         evidence: ConnectEvidence::None,
+        fix: CREATE_SECRET_FIX,
     }]);
     assert_eq!(
         render_check(&result, Detail::Summary),
@@ -82,6 +83,7 @@ fn a_noted_pass_prints_its_note() {
         name: "nas-pw".into(),
         probe: SecretProbe::Denied,
         evidence: ConnectEvidence::Connected { ready_since: None },
+        fix: CREATE_SECRET_FIX,
     }]);
     let text = render(
         &DoctorReport {
@@ -227,6 +229,7 @@ fn every_object_behind_a_capped_sentence_is_reachable() {
             name: "pw".into(),
             probe: SecretProbe::Missing,
             evidence: ConnectEvidence::None,
+            fix: CREATE_SECRET_FIX,
         })
         .collect();
     let all = credentials_outcome(&rows);

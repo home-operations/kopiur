@@ -6,6 +6,7 @@
 
 use kube::runtime::controller::Action;
 
+use kopiur_api::common::FailureBlock;
 use kopiur_api::snapshot::SnapshotPhase;
 use kopiur_api::{Origin, Snapshot};
 
@@ -17,8 +18,8 @@ use super::{
     Pass, RunDecision, TERMINAL_SNAPSHOT_STEADY_REQUEUE, UNKNOWN_PHASE_HOLD_REQUEUE,
     assess_completed_backup, backfill_projection_pin, backup_policy, fail_for_hook,
     mover_failed_message, patch_hook_failure, reap_backup_creds_once, reconcile_pin,
-    repository_shaped_failure, run_decision, run_post_hooks_once, snapshot_ready_status,
-    snapshot_stalled, terminal_stage_teardown,
+    repository_shaped_failure, resolve_identity_for, resolve_recipe_cached, run_decision,
+    run_post_hooks_once, snapshot_ready_status, snapshot_stalled, terminal_stage_teardown,
 };
 
 /// One-shot discipline (see [`run_decision`]): route a Snapshot whose phase is
@@ -257,17 +258,16 @@ async fn heal_failed_kstatus(pass: &Pass<'_>) -> Result<()> {
     // message (byte-stable, derived only from op + class) and the
     // repository-shaped gate on the reverify nudge below.
     let failure = backup.status.as_ref().and_then(|s| s.failure.as_ref());
+    let message = match server_refusal(pass, failure).await {
+        Some(refusal) => format!("the backup failed: {refusal}"),
+        None => mover_failed_message(failure),
+    };
     let current = serde_json::to_value(&backup.status).ok();
     let wrote = io::patch_status_if_changed(
         api,
         name,
         current.as_ref(),
-        snapshot_ready_status(
-            backup,
-            SnapshotPhase::Failed,
-            "SnapshotFailed",
-            &mover_failed_message(failure),
-        ),
+        snapshot_ready_status(backup, SnapshotPhase::Failed, "SnapshotFailed", &message),
     )
     .await?;
     if wrote {
@@ -287,6 +287,24 @@ async fn heal_failed_kstatus(pass: &Pass<'_>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// What a kopia server refused, and the commands that allow it, or `None` for every
+/// other failure. Best-effort: without the policy or the repository, the generic message
+/// has to do.
+async fn server_refusal(pass: &Pass<'_>, failure: Option<&FailureBlock>) -> Option<String> {
+    if !crate::server_access::refused_by_server(failure) {
+        return None;
+    }
+    let (ctx, backup, _, namespace, _) = pass.parts();
+    let (config, _, repo) = resolve_recipe_cached(ctx, backup, namespace).await.ok()?;
+    let identity =
+        resolve_identity_for(&config, namespace, &repo, backup.spec.source.as_ref()).ok();
+    crate::server_access::refusal_message(
+        &repo.route().ok()?,
+        identity.map(|id| id.to_string()).as_deref(),
+        failure,
+    )
 }
 
 /// [`RunDecision::Wait`]: a watch-desync wait, or a loud hold on a phase this

@@ -26,7 +26,10 @@ pub struct RestoreArgs {
     pub from_policy: Option<String>,
 
     /// Restore from a raw kopia identity (user@host[:path]), e.g. snapshots
-    /// not written by kopiur. Requires --repository.
+    /// not written by kopiur. Requires --repository. Give the identity as kopia
+    /// recorded it, with the full path: behind a kopia server with
+    /// `snapshotIdentity: Login` that is the server login's, shown by
+    /// `snapshots list -o wide`.
     #[arg(
         long,
         value_name = "USER@HOST[:PATH]",
@@ -53,7 +56,8 @@ pub struct RestoreArgs {
     #[arg(long, value_name = "N", conflicts_with = "from_snapshot")]
     pub offset: Option<i64>,
 
-    /// The kopia source path to read (--from-policy only), e.g. /pvc/<member>.
+    /// The kopia source path to read (--from-policy only), e.g. /pvc/<member>:
+    /// the policy's own path, on every repository.
     /// Needed to restore a pvcSelector member into a differently-named PVC or
     /// another namespace.
     // `requires` alone is satisfied by ANY member of the `source` group in clap

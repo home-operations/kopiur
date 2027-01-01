@@ -201,7 +201,7 @@ fn teardown_ctx<'a>(
         client,
         instance,
         backend: &repo.spec.backend,
-        encryption: &repo.spec.encryption,
+        encryption: repo.spec.encryption.as_ref().expect("direct storage"),
         // No server desired, one observed: the plan is a teardown.
         server: None,
         read_only_mode: false,

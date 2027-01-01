@@ -11,6 +11,7 @@ fn entry(id: &str, path: &str, start: &str) -> SnapshotListEntry {
 
 fn item(id: &str, anchor: SnapshotAnchor) -> SnapshotDeleteItem {
     SnapshotDeleteItem {
+        uid: None,
         snapshot_id: id.into(),
         anchor,
     }

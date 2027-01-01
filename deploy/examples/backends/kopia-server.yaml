@@ -1,0 +1,100 @@
+# Backend: an existing kopia repository server
+#
+# Kopiur logs in to a `kopia server` somebody already runs and backs up through
+# it. The server owns the storage AND the repository password, so there is no
+# `encryption` and no `create` block here: both are rejected with this backend.
+#
+# Not to be confused with `spec.server`, which runs kopia's web UI on top of a
+# repository Kopiur reaches directly.
+#
+# Field shapes: externally-tagged backend (`backend.kopiaServer`); `trust` is one
+# of `fingerprint`, `caBundle` or `systemRoots`.
+#
+# This file ALSO carries a smoke-test (the `smoketest` region): a tiny
+# PVC + SnapshotPolicy + Snapshot that backs up against `kopia-server-primary`,
+# so the kopia server page can show a full "Try it end-to-end" arc.
+#
+# The `# region …` / `# endregion …` lines are region markers
+# for docs/src/content/docs/backends/kopia-server.mdx. They are plain YAML comments — the file
+# stays `kubectl apply -f`-able as-is.
+# region repository
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: kopia-server-login
+  namespace: backups
+type: Opaque
+stringData:
+  # The password of the kopia USER below, as given to `kopia server user add`.
+  # NOT the repository password: only the server knows that one.
+  KOPIA_PASSWORD: "REPLACE_ME"
+---
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Repository
+metadata:
+  name: kopia-server-primary
+  namespace: backups
+spec:
+  backend:
+    kopiaServer:
+      url: https://kopia.example.com:51515 # https only; no path
+      trust:
+        fingerprint:
+          # REPLACE_ME: SHA-256 of the server's certificate, 64 hex digits, with
+          # or without colons. The server prints it as "SERVER CERT SHA256".
+          sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+      login: # the kopia user kopiur@cluster-a
+        username: kopiur
+        hostname: cluster-a
+        passwordSecretRef:
+          name: kopia-server-login
+          key: KOPIA_PASSWORD # the default
+      # PerPolicy (default): every policy keeps its own username@hostname. Needs
+      #   two access rules on the server.
+      # Login: everything is recorded under kopiur@cluster-a. Needs no rules.
+      snapshotIdentity: PerPolicy
+# endregion repository
+---
+# region smoketest
+# A self-contained smoke-test: prove the repository above actually takes a
+# backup. Apply the whole file, wait for `kopia-server-primary` to go Ready, then
+# `kubectl create -f` this file to mint the Snapshot below and watch it succeed.
+#
+# NOTE: the smoke backup only goes green once the URL, fingerprint and password
+# above are real.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: smoke-data
+  namespace: backups
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotPolicy
+metadata:
+  name: smoke
+  namespace: backups
+spec:
+  repository:
+    name: kopia-server-primary # the Repository above (kind defaults to Repository)
+  sources:
+    - pvc:
+        name: smoke-data # the throwaway PVC above
+  # copyMethod: Direct # needed if the storage class has no CSI snapshots
+  retention:
+    keepDaily: 1 # smallest GFS retention — this is a throwaway test
+---
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Snapshot
+metadata:
+  generateName: smoke-now- # server-named, so `kubectl create` (not apply)
+  namespace: backups
+spec:
+  policyRef:
+    name: smoke # invoke the recipe above, once, right now
+# endregion smoketest

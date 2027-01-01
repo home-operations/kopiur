@@ -1,5 +1,7 @@
 use super::*;
 
+mod server;
+
 #[test]
 fn classify_known_patterns() {
     assert_eq!(
@@ -269,16 +271,7 @@ fn classify_access_denied_and_permission_denied() {
 
 #[test]
 fn from_label_roundtrips_every_variant() {
-    for c in [
-        KopiaErrorClass::RepositoryUnavailable,
-        KopiaErrorClass::AuthFailure,
-        KopiaErrorClass::AccessDenied,
-        KopiaErrorClass::PermissionDenied,
-        KopiaErrorClass::NotFound,
-        KopiaErrorClass::Locked,
-        KopiaErrorClass::SourceError,
-        KopiaErrorClass::Unknown,
-    ] {
+    for c in KopiaErrorClass::ALL {
         assert_eq!(KopiaErrorClass::from_label(c.as_str()), c);
     }
     assert_eq!(
@@ -293,16 +286,7 @@ fn summary_is_stable_and_volatile_free() {
     // volatile content (the temp-filename suffix kopia emits in stderr must
     // never leak into the condition message — that volatility is what caused
     // the reconcile hot-loop).
-    for c in [
-        KopiaErrorClass::RepositoryUnavailable,
-        KopiaErrorClass::AuthFailure,
-        KopiaErrorClass::AccessDenied,
-        KopiaErrorClass::PermissionDenied,
-        KopiaErrorClass::NotFound,
-        KopiaErrorClass::Locked,
-        KopiaErrorClass::SourceError,
-        KopiaErrorClass::Unknown,
-    ] {
+    for c in KopiaErrorClass::ALL {
         let s = c.summary();
         assert!(!s.is_empty());
         assert!(
@@ -333,6 +317,9 @@ fn retryable_classification() {
     assert!(!KopiaErrorClass::PermissionDenied.is_retryable());
     assert!(!KopiaErrorClass::NotFound.is_retryable());
     assert!(!KopiaErrorClass::Unknown.is_retryable());
+    assert!(!KopiaErrorClass::ServerAccessDenied.is_retryable());
+    assert!(!KopiaErrorClass::ServerCertificateUntrusted.is_retryable());
+    assert!(!KopiaErrorClass::UnsupportedOnServer.is_retryable());
 }
 
 #[test]
@@ -357,4 +344,26 @@ fn error_class_propagation() {
     };
     assert_eq!(e.class(), KopiaErrorClass::Locked);
     assert_eq!(e.stderr_tail(), Some("repository is locked"));
+}
+
+/// The labels are metric label values and are stored in status, so renaming one breaks
+/// dashboards and makes a persisted failure read as `Unknown`.
+#[test]
+fn class_labels_are_stable() {
+    assert_eq!(
+        KopiaErrorClass::ALL.map(|c| c.as_str()),
+        [
+            "RepositoryUnavailable",
+            "AuthFailure",
+            "AccessDenied",
+            "PermissionDenied",
+            "NotFound",
+            "Locked",
+            "SourceError",
+            "ServerAccessDenied",
+            "ServerCertificateUntrusted",
+            "UnsupportedOnServer",
+            "Unknown",
+        ]
+    );
 }

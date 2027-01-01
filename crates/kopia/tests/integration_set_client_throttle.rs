@@ -64,7 +64,7 @@ use std::time::Instant;
 
 use kopiur_kopia::client::SetParametersArgs;
 use kopiur_kopia::{
-    ConnectOptions, ConnectSpec, KopiaClient, MigratePolicies, MigrateSources,
+    ConnectOptions, ConnectSpec, DirectClient, KopiaClient, MigratePolicies, MigrateSources,
     SnapshotMigrateOptions, ThrottleArgs,
 };
 
@@ -171,7 +171,7 @@ fn read_config(config_dir: &std::path::Path) -> serde_json::Value {
 /// The value varies per call so a rejected attempt can never be confused with
 /// kopia skipping a no-change write.
 async fn try_set_epoch_advance_on_count(
-    client: &KopiaClient,
+    client: &DirectClient,
     count: i64,
 ) -> Result<(), kopiur_kopia::KopiaError> {
     client
@@ -188,7 +188,7 @@ async fn try_set_epoch_advance_on_count(
 /// pass; asserting only the second would miss the config regressing under a later
 /// rewrite. `probe_count` must differ from the last value successfully written,
 /// so a rejection can never be kopia short-circuiting a no-change write.
-async fn assert_read_only(client: &KopiaClient, config_dir: &std::path::Path, probe_count: i64) {
+async fn assert_read_only(client: &DirectClient, config_dir: &std::path::Path, probe_count: i64) {
     assert_eq!(
         read_config(config_dir).get("readonly"),
         Some(&serde_json::Value::Bool(true)),
@@ -235,7 +235,7 @@ fn backend_fingerprint(repo_dir: &std::path::Path) -> BTreeMap<std::path::PathBu
 /// construction, which is what this models — and it is also the caveat the
 /// dependent milestones have to design around.
 async fn timed_cold_migrate(
-    dest: &KopiaClient,
+    dest: &DirectClient,
     src_ro_cfg: &std::path::Path,
 ) -> std::time::Duration {
     std::fs::remove_dir_all(src_ro_cfg.join("cache")).expect("drop the source cache");
@@ -274,8 +274,7 @@ async fn set_client_flip_brackets_throttle_and_migrate_honors_persisted_limits()
         .map(|i| (i.wrapping_mul(2654435761) >> 13) as u8)
         .collect();
     std::fs::write(data_dir.path().join("blob.bin"), &payload).unwrap();
-    let src_admin = isolated_client(src_admin_cfg.path(), SRC_PASSWORD);
-    src_admin
+    let src_admin = isolated_client(src_admin_cfg.path(), SRC_PASSWORD)
         .repository_create(
             &ConnectSpec::Filesystem {
                 path: src_repo.path().to_path_buf(),
@@ -298,18 +297,17 @@ async fn set_client_flip_brackets_throttle_and_migrate_honors_persisted_limits()
     // the timing bound, one for the throttled measurement. They must be separate
     // repositories — migrate is idempotent by (source, startTime), so a second
     // run into the same destination would copy nothing and time nothing.
-    let dest = dest_client(dest_cfg.path(), DEST_PASSWORD);
-    dest.repository_create(
-        &ConnectSpec::Filesystem {
-            path: dest_repo.path().to_path_buf(),
-        },
-        Default::default(),
-        &Default::default(),
-    )
-    .await
-    .expect("destination repository create");
-    let baseline_dest = dest_client(base_cfg.path(), DEST_PASSWORD);
-    baseline_dest
+    let dest = dest_client(dest_cfg.path(), DEST_PASSWORD)
+        .repository_create(
+            &ConnectSpec::Filesystem {
+                path: dest_repo.path().to_path_buf(),
+            },
+            Default::default(),
+            &Default::default(),
+        )
+        .await
+        .expect("destination repository create");
+    let baseline_dest = dest_client(base_cfg.path(), DEST_PASSWORD)
         .repository_create(
             &ConnectSpec::Filesystem {
                 path: base_repo.path().to_path_buf(),
@@ -322,15 +320,14 @@ async fn set_client_flip_brackets_throttle_and_migrate_honors_persisted_limits()
 
     // ---- the connect the replication/seed movers perform for their SOURCE:
     // a separate config, read-only, credentials persisted beside it.
-    let src_ro = isolated_client(src_ro_cfg.path(), SRC_PASSWORD);
-    src_ro
-        .repository_connect_with(
+    let src_ro_client = isolated_client(src_ro_cfg.path(), SRC_PASSWORD);
+    let src_ro = src_ro_client
+        .repository_connect_readonly_with(
             &ConnectSpec::Filesystem {
                 path: src_repo.path().to_path_buf(),
             },
             Default::default(),
             ConnectOptions {
-                readonly: true,
                 persist_credentials: true,
             },
         )
@@ -342,10 +339,14 @@ async fn set_client_flip_brackets_throttle_and_migrate_honors_persisted_limits()
         "a --readonly connect must record `readonly: true` in the config"
     );
 
+    // The typed read session cannot even ask kopia for a write, so the probes that show
+    // kopia itself refusing one run on a write session over the same connection.
+    let unguarded = DirectClient::assume_connected(&src_ro_client);
+
     // (1) The read-only bit is REALLY in force: a verb that must write a blob
     // fails. This is the control for everything below — without it, "throttle
     // set works on read-only" would prove nothing.
-    assert_read_only(&src_ro, src_ro_cfg.path(), 10).await;
+    assert_read_only(&unguarded, src_ro_cfg.path(), 10).await;
 
     // (1a) BASELINE: an identical migrate with NO cap, on this machine, to
     // calibrate the timing bound in step (6). Taken before any throttle exists so
@@ -387,13 +388,13 @@ async fn set_client_flip_brackets_throttle_and_migrate_honors_persisted_limits()
     // SOURCE writable. Asserted both ways — the recorded bit and the behavioral
     // probe — because nothing downstream would notice otherwise: step (2) flips
     // read-write on purpose, and step (3) re-establishes the bit explicitly.
-    assert_read_only(&src_ro, src_ro_cfg.path(), 11).await;
+    assert_read_only(&unguarded, src_ro_cfg.path(), 11).await;
 
     // (2) The flip window itself — kept because the client method has to be
     // proven for the verbs that genuinely DO need it. Opening it makes the same
     // write-requiring verb that failed twice above SUCCEED.
     let backend_before = backend_fingerprint(src_repo.path());
-    src_ro
+    unguarded
         .repository_set_client_read_only(false)
         .await
         .expect("set-client --read-write");
@@ -406,18 +407,18 @@ async fn set_client_flip_brackets_throttle_and_migrate_honors_persisted_limits()
         backend_before,
         "set-client must not touch the backend — the flip is a LOCAL config edit"
     );
-    try_set_epoch_advance_on_count(&src_ro, 10)
+    try_set_epoch_advance_on_count(&unguarded, 10)
         .await
         .expect("set-parameters must succeed inside the read-write flip window");
 
     // (3) Flip back, and (4) assert read-only is genuinely restored — with a
     // DIFFERENT epoch count (12, not the 10 just committed) so the rejection
     // cannot be a no-change short-circuit.
-    src_ro
+    unguarded
         .repository_set_client_read_only(true)
         .await
         .expect("set-client --read-only");
-    assert_read_only(&src_ro, src_ro_cfg.path(), 12).await;
+    assert_read_only(&unguarded, src_ro_cfg.path(), 12).await;
 
     // (5) The cap set back at (1b), on the read-only connection, survived the
     // whole flip sequence untouched — so the config step (6) measures is the one

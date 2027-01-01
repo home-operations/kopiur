@@ -37,7 +37,7 @@ suspend: false
     assert_eq!(spec.source_ref.name, "nas-primary");
     // Destination is exactly one backend variant (the type guarantees it).
     match &spec.destination {
-        Backend::S3(s3) => assert_eq!(s3.bucket, "offsite-mirror"),
+        DirectBackend::S3(s3) => assert_eq!(s3.bucket, "offsite-mirror"),
         other => panic!("expected S3 destination, got {}", other.kind_str()),
     }
     assert_eq!(spec.schedule.cron, "0 5 * * *");
@@ -205,4 +205,28 @@ fn manual_run_is_absent_from_a_status_that_never_requested_one() {
     // …and never serializes as an explicit null.
     let json = serde_json::to_value(&status).unwrap();
     assert!(json.get("manualRun").is_none(), "{json}");
+}
+
+/// A kopia server owns its storage, so blobs are never copied to one.
+#[test]
+fn the_destination_schema_has_no_kopia_server() {
+    let crd = serde_json::to_value(RepositoryReplication::crd()).unwrap();
+    let destination = &crd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"]
+        ["properties"]["destination"]["properties"];
+    let mut keys: Vec<_> = destination.as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            "azure",
+            "b2",
+            "filesystem",
+            "gcs",
+            "gdrive",
+            "rclone",
+            "s3",
+            "sftp",
+            "webDav"
+        ]
+    );
 }

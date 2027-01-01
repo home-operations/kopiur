@@ -97,7 +97,11 @@ pub(super) async fn spawn_maintenance_job(
             hostname: namespace.to_string(),
             source_path: String::new(),
         },
-        repository: backend_to_repository_connect(&repo.backend, repo.ca_bundle_pem.clone()),
+        repository: backend_to_repository_connect(
+            &repo.backend,
+            repo.mode,
+            repo.ca_bundle_pem.clone(),
+        )?,
         target_ref: TargetRef {
             api_version: API_VERSION.to_string(),
             kind: "Maintenance".to_string(),
@@ -168,7 +172,7 @@ pub(super) async fn spawn_maintenance_job(
         ctx.metrics
             .inc_secrets_projected(namespace, creds.projected);
     }
-    let creds_secrets = io::repo_creds(creds.names, &repo.encryption);
+    let creds_secrets = io::repo_creds(creds.names, &repo.route()?.credentials());
 
     // Resolve the cache VOLUME; a persistent cache PVC is owned by this Maintenance.
     let resolved_volume = crate::cache::resolve_cache_volume(

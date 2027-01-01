@@ -10,17 +10,18 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::{Json, Router, routing::get};
 
-use kopiur_api::common::{effective_policy_readiness, repo_key};
+use kopiur_api::common::{RepositoryRef, ResolvedIdentity, effective_policy_readiness, repo_key};
 use kopiur_api::gates::GateScope;
 use kopiur_api::snapshot_policy::{SourceShape, is_multi_repo, repository_refs, source_shape};
 use kopiur_api::{Snapshot, SnapshotPolicy, SnapshotSchedule};
-use kopiur_ops::snapshots::newest_first;
+use kopiur_ops::snapshots::{LoginRepositories, absolute, newest_first, repositories_to_check};
 use kopiur_ui_model::views::{
     PolicyDetail, PolicyRow, RepoVerificationView, RetentionView, SnapshotRow,
 };
 
 use crate::AppState;
 use crate::api::graph::policy_health;
+use crate::api::login_repositories;
 use crate::api::problem::{ApiError, not_found};
 use crate::api::repository_refs::{ListedRepositories, load_for_policies};
 use crate::api::run_outcome::{
@@ -172,35 +173,63 @@ fn describe_source(source: &kopiur_api::snapshot_policy::Source) -> String {
     }
 }
 
+/// **Pure.** The snapshots the policy detail screen lists: its newest, of `snapshots`.
+fn recent_snapshots<'a>(
+    policy: &SnapshotPolicy,
+    snapshots: &'a [Arc<Snapshot>],
+) -> Vec<&'a Snapshot> {
+    let name = policy.metadata.name.as_deref().unwrap_or_default();
+    let mut recent: Vec<&Snapshot> = snapshots
+        .iter()
+        .map(|s| &**s)
+        .filter(|s| taken_under(s, name))
+        .collect();
+    recent.sort_by(|a, b| newest_first(a, b));
+    recent.truncate(RECENT_SNAPSHOTS);
+    recent
+}
+
+/// **Pure.** The one repository a policy writes into and the identity it does so
+/// under, when there is one of each. Several repositories can record it under several
+/// names, so there is then no single recorded identity to show.
+fn sole_repository_and_identity(
+    policy: &SnapshotPolicy,
+) -> Option<(&RepositoryRef, &ResolvedIdentity)> {
+    let resolved = policy.status.as_ref()?.resolved.as_ref()?;
+    let mut repositories = repository_refs(&policy.spec);
+    match (repositories.next(), repositories.next()) {
+        (Some(only), None) => Some((only, resolved.identity.as_ref()?)),
+        (Some(_) | None, _) => None,
+    }
+}
+
 /// **Pure.** Everything the policy detail screen shows.
 pub fn view_detail(
     policy: &SnapshotPolicy,
     listed: &ListedRepositories,
     schedules: &[Arc<SnapshotSchedule>],
     snapshots: &[Arc<Snapshot>],
+    logins: &LoginRepositories,
 ) -> PolicyDetail {
-    let name = policy.metadata.name.clone().unwrap_or_default();
     let conditions = policy
         .status
         .as_ref()
         .map(|s| s.conditions.as_slice())
         .unwrap_or_default();
 
-    let mut recent: Vec<Arc<Snapshot>> = snapshots
-        .iter()
-        .filter(|s| taken_under(s, &name))
-        .cloned()
-        .collect();
-    recent.sort_by(|a, b| newest_first(a, b));
+    let identity = policy
+        .status
+        .as_ref()
+        .and_then(|s| s.resolved.as_ref())
+        .and_then(|r| r.identity.as_ref());
+    let owner_ns = policy.metadata.namespace.as_deref().unwrap_or_default();
+    let recorded_identity = sole_repository_and_identity(policy)
+        .and_then(|(repository, id)| logins.recorded_name(repository, owner_ns, id));
 
     PolicyDetail {
         row: view_row_of(policy, listed),
-        identity: policy
-            .status
-            .as_ref()
-            .and_then(|s| s.resolved.as_ref())
-            .and_then(|r| r.identity.as_ref())
-            .map(kopiur_api::identity::identity_string),
+        identity: identity.map(kopiur_api::identity::identity_string),
+        recorded_identity,
         sources: sources_view(policy),
         retention: policy.spec.retention.as_ref().map(retention_view),
         verification: verification_view(policy),
@@ -209,10 +238,9 @@ pub fn view_detail(
             .filter(|s| fires_policy(s, policy))
             .map(|s| schedule_row(s))
             .collect(),
-        recent_snapshots: recent
-            .iter()
-            .take(RECENT_SNAPSHOTS)
-            .map(|s| view_row(s))
+        recent_snapshots: recent_snapshots(policy, snapshots)
+            .into_iter()
+            .map(|s| view_row(s, logins))
             .collect::<Vec<SnapshotRow>>(),
         gates: gate_hits(conditions, GateScope::covers_snapshot_policy),
         conditions: conditions_view(conditions),
@@ -273,7 +301,12 @@ async fn detail(
         std::slice::from_ref(&policy),
     )
     .await?;
-    Ok(Json(view_detail(&policy, &listed, &schedules, &snapshots)))
+    let mut wanted = repositories_to_check(recent_snapshots(&policy, &snapshots));
+    wanted.extend(sole_repository_and_identity(&policy).map(|(r, _)| absolute(r, &namespace)));
+    let logins = login_repositories::load(&app.source, &id, &client, &wanted).await;
+    Ok(Json(view_detail(
+        &policy, &listed, &schedules, &snapshots, &logins,
+    )))
 }
 
 /// Whether a policy's repository set contains `key`. Exposed for the repository

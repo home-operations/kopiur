@@ -150,9 +150,7 @@ pub fn materialize_with(
         ConnectSpec::Filesystem { .. }
         | ConnectSpec::Azure { .. }
         | ConnectSpec::B2 { .. }
-        | ConnectSpec::WebDav { .. }
-        | ConnectSpec::FromConfig { .. }
-        | ConnectSpec::Server { .. } => {}
+        | ConnectSpec::WebDav { .. } => {}
     }
     Ok(())
 }

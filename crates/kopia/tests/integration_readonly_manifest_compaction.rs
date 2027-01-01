@@ -125,8 +125,7 @@ async fn a_read_write_connection_over_a_read_only_repository_fails_a_list_that_a
     // The writer (a snapshot mover, in production) and the reader (the restore
     // mover), on separate kopia configs. The reader connects while the
     // repository is still writable — the connect is not what this is about.
-    let writer = isolated_client(rw_cfg.path());
-    writer
+    let writer = isolated_client(rw_cfg.path())
         .repository_create(&spec, CacheTuning::default(), &Default::default())
         .await
         .expect("repository create");
@@ -139,8 +138,7 @@ async fn a_read_write_connection_over_a_read_only_repository_fails_a_list_that_a
         )
         .await
         .expect("seed snapshot");
-    let reader = isolated_client(ro_cfg.path());
-    reader
+    let reader = isolated_client(ro_cfg.path())
         .repository_connect_readonly(&spec, CacheTuning::default())
         .await
         .expect("read-only connect");

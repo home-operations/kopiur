@@ -5,7 +5,10 @@ use super::*;
 
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 
-use crate::io::{CredsSecretRef, ResolvedRepository, apply, mover_creds_secret_refs};
+use kopiur_api::creds::{KOPIA_PASSWORD_ENV, RepositoryCredentials};
+use kopiur_api::validate;
+
+use crate::io::{CredsSecretRef, ResolvedRepository, apply};
 
 // The placement rule and the §8 projection gate live in `kopiur-api`, so the
 // browse data plane (`kopiur_ops::browse::resolve::session_creds`) places a
@@ -16,15 +19,35 @@ pub use kopiur_api::creds::{
 
 /// A repository's resolved credential Secret names as `envFrom` entries, with
 /// the password Secret keyed when `passwordSecretRef.key` is not
-/// `KOPIA_PASSWORD` (#725). `names` is password-first, as
-/// [`resolve_mover_creds`] returns it. The replication movers add their
-/// prefixed destination entries on top (issue #200). See
-/// [`crate::jobs::repo_creds`].
+/// `KOPIA_PASSWORD` (#725), whichever password it is: the repository's own or a
+/// kopia server login's. `names` is password-first, as [`resolve_mover_creds`]
+/// returns it. The replication movers add their prefixed destination entries on
+/// top (issue #200).
 pub fn repo_creds(
+    names: Vec<String>,
+    credentials: &RepositoryCredentials<'_>,
+) -> Vec<crate::jobs::CredsEnvFrom> {
+    let key = Some(credentials.password_key()).filter(|key| *key != KOPIA_PASSWORD_ENV);
+    let mut creds: Vec<_> = names
+        .into_iter()
+        .map(crate::jobs::CredsEnvFrom::plain)
+        .collect();
+    if let Some(password) = creds.first_mut() {
+        *password = password.clone().with_password_key(key);
+    }
+    creds
+}
+
+/// [`repo_creds`] for storage kopia opens itself.
+pub fn storage_creds(
     names: Vec<String>,
     encryption: &kopiur_api::common::Encryption,
 ) -> Vec<crate::jobs::CredsEnvFrom> {
-    crate::jobs::repo_creds(names, encryption)
+    let credentials = RepositoryCredentials::EncryptionPassword {
+        password: &encryption.password_secret_ref,
+        storage: None,
+    };
+    repo_creds(names, &credentials)
 }
 
 /// The credential Secret names a mover Job should load via `envFrom`, plus how
@@ -245,6 +268,20 @@ async fn project_one_ref(
     }
 }
 
+/// Refuse a pod in `job_ns` any credentials for a `Repository` of another namespace that
+/// is behind a kopia server ([`validate::validate_credentials_namespace`]). Asked where
+/// every mover gets its credentials, and before that wherever it can be reported before
+/// other work was done.
+pub fn ensure_credentials_namespace(repo: &ResolvedRepository, job_ns: &str) -> Result<()> {
+    let reference = kopiur_api::common::RepositoryRef {
+        kind: repo.kind,
+        name: repo.owner_ref.name.clone(),
+        namespace: repo.repo_namespace.clone(),
+    };
+    validate::validate_credentials_namespace(&reference, &repo.backend, job_ns)
+        .map_err(Error::ServerRepositoryRefused)
+}
+
 /// Resolve the mover Job's `envFrom` credential Secret names for a consumer run
 /// (Snapshot/Restore/Maintenance) against a [`ResolvedRepository`]. Convenience over
 /// [`resolve_mover_creds`] that derives the credential references (with their
@@ -272,17 +309,16 @@ pub async fn resolve_mover_creds_for(
     repo_kind: &str,
     repo_name: &str,
 ) -> Result<MoverCreds> {
-    let refs = mover_creds_secret_refs(
-        &repo.backend,
-        &repo.encryption,
-        repo.repo_namespace.as_deref(),
-    );
+    ensure_credentials_namespace(repo, job_ns)?;
+    let route = repo.route()?;
+    let credentials = route.credentials();
+    let refs = credentials.secret_refs(repo.repo_namespace.as_deref());
     let names: Vec<String> = refs.iter().map(|r| r.name.clone()).collect();
     let ctx = CredsContext {
         secret_names: &names,
         repo_kind,
         repo_name,
-        repo_secret_namespace: repo.encryption.password_secret_ref.namespace.as_deref(),
+        repo_secret_namespace: credentials.password().namespace.as_deref(),
     };
     resolve_mover_creds(
         client,

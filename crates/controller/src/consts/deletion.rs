@@ -76,3 +76,12 @@ pub const DETACH_WAIT_STARTED_ANNOTATION: &str = "kopiur.home-operations.com/det
 /// go. Past this, the PVC is deleted anyway and the CSI provisioner's own
 /// retry is left to settle it.
 pub const DETACH_WAIT_WINDOW_SECS: i64 = 120;
+
+/// `reason` for `KopiaSnapshotDeleted` = `True`: nothing is left to delete on the kopia
+/// server.
+pub const KOPIA_SNAPSHOT_GONE_REASON: &str = "KopiaSnapshotGone";
+/// `reason` for `KopiaSnapshotDeleted` = `Unknown`: the last attempt failed, and the next
+/// one comes by itself.
+pub const KOPIA_SNAPSHOT_DELETE_RETRY_REASON: &str = "DeleteFailed";
+/// Event `action` for a deletion a kopia server leaves undecided: look on that server.
+pub const CHECK_KOPIA_SERVER_ACTION: &str = "CheckKopiaServer";

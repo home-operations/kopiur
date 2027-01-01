@@ -3,12 +3,16 @@
 //! pure half cannot see.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::http::{StatusCode, Uri};
 use serde_json::{Value, json};
 
 use super::extractor_rejection_tests::{get_from, wired_state_at};
+
+mod kopia_server;
 
 /// What the stand-in answers: one object, the items of a list, a refusal, or a
 /// failure of its own.
@@ -23,6 +27,21 @@ enum Reply {
 /// A stand-in API server. A path ending in one of `replies`' keys gets that
 /// reply, the longest key winning; every other list is empty.
 async fn apiserver(replies: Vec<(&str, Reply)>) -> String {
+    logging_apiserver(replies, Arc::default()).await
+}
+
+/// The reads of one named repository an API server got, and how many of them were
+/// open at once.
+#[derive(Default)]
+struct RepositoryReads {
+    paths: Mutex<Vec<String>>,
+    open: AtomicUsize,
+    most_open: AtomicUsize,
+}
+
+/// [`apiserver`], writing down every `GET` of one named repository. It answers those
+/// slowly enough for reads made together to overlap.
+async fn logging_apiserver(replies: Vec<(&str, Reply)>, reads: Arc<RepositoryReads>) -> String {
     let replies: Arc<BTreeMap<String, Reply>> = Arc::new(
         replies
             .into_iter()
@@ -31,7 +50,15 @@ async fn apiserver(replies: Vec<(&str, Reply)>) -> String {
     );
     let answer = move |uri: Uri| {
         let replies = Arc::clone(&replies);
+        let reads = Arc::clone(&reads);
         async move {
+            if uri.path().contains("repositories/") {
+                reads.paths.lock().unwrap().push(uri.path().to_string());
+                let open = reads.open.fetch_add(1, Ordering::SeqCst) + 1;
+                reads.most_open.fetch_max(open, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                reads.open.fetch_sub(1, Ordering::SeqCst);
+            }
             let reply = replies
                 .iter()
                 .filter(|(path, _)| uri.path().ends_with(path.as_str()))

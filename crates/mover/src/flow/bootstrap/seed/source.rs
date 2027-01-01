@@ -1,7 +1,7 @@
 //! The seed SOURCE: its client, read-only connect + throttle, listing, and
 //! (migrate mode) password checks.
 
-use kopiur_kopia::{ConnectOptions, ConnectSpec, KopiaClient, KopiaError, KopiaErrorClass};
+use kopiur_kopia::{ConnectOptions, ConnectSpec, DirectReadClient, KopiaError, KopiaErrorClass};
 use tracing::{error, warn};
 
 use kopiur_mover::bootstrap::BootstrapResult;
@@ -10,33 +10,20 @@ use kopiur_mover::error::{KopiaOp, MoverError};
 use kopiur_mover::two_repo::{
     apply_env_overlay, probe_persisted_password, required_env_password, seed_probe_failure,
 };
-use kopiur_mover::workspec::{self, MoverWorkSpec};
+use kopiur_mover::workspec::{self, MoverWorkSpec, RepositoryAccess};
+
+// The volume is mounted by this constant; the connect below has to match it.
+const _: () = assert!(matches!(
+    workspec::SeedOpSpec::SOURCE_ACCESS,
+    RepositoryAccess::ReadOnly
+));
 
 use crate::flow::bootstrap::seed::{SeedPaths, SeedStep};
 use crate::flow::connect::{apply_repository_throttle, credential_staging_dir};
 use crate::{base_client_builder, spec_timeout};
 
-/// An opened seed SOURCE: the client plus the connect spec it was opened with.
-///
-/// The spec travels with the client because the persisted-password probe has to
-/// rebuild a SECOND client against the same source, and it needs the same
-/// `KOPIUR_SEED_` credential overlay to do it — which is derived from the
-/// backend, and only from the MATERIALIZED spec (file-based credentials were
-/// staged into paths that the original wire spec does not carry).
-pub(crate) struct SeedSource {
-    pub(crate) client: KopiaClient,
-    pub(crate) connect: ConnectSpec,
-}
-
 /// Builder for a client that talks to the seed SOURCE: its own config + cache,
 /// plus the `KOPIUR_SEED_` credential overlay.
-///
-/// A builder rather than a finished client because two callers need the same
-/// environment with a different password disposition — the connect SETS the
-/// source's password, the persisted-password probe REMOVES it (see
-/// [`seed_probe_source_password`]). Sharing the builder is what keeps the probe
-/// from silently running with a different credential set than the connect, which
-/// on a static-key backend would make it probe the wrong storage.
 ///
 /// The overlay sets what the seed source provides and UNSETS what it does not,
 /// so one of THIS repository's credentials (a stale `AWS_SESSION_TOKEN`, say)
@@ -82,7 +69,7 @@ pub(crate) async fn seed_connect_source(
     kopia_binary: Option<&str>,
     paths: &SeedPaths,
     password: Option<String>,
-) -> SeedStep<SeedSource> {
+) -> SeedStep<DirectReadClient> {
     let raw_env = |key: &str| std::env::var(key).ok();
     // The seed source's file-based credentials (SFTP key, GCS/Gdrive JSON,
     // rclone.conf) arrive KOPIUR_SEED_-prefixed and stage into their own dir, so
@@ -101,21 +88,20 @@ pub(crate) async fn seed_connect_source(
     if let Some(p) = password {
         builder = builder.env(kopiur_api::creds::KOPIA_PASSWORD_ENV, p);
     }
-    let client = builder.build();
-    match client
-        .repository_connect_with(
+    let session = match builder
+        .build()
+        .repository_connect_readonly_with(
             &source,
             spec.cache,
             ConnectOptions {
-                readonly: workspec::SeedOpSpec::SOURCE_ACCESS.connects_read_only(),
                 persist_credentials: true,
             },
         )
         .await
     {
-        Ok(()) => {}
+        Ok(session) => session,
         Err(e) => return Err(Box::new(seed_source_connect_failure(seed, &e))),
-    }
+    };
     // Cap the REPLICA read side on this connection, from the op's own
     // `replicaThrottle` (the SOURCE repository's `moverDefaults.throttle`
     // overlaid by `spec.seed.migrate.throttle.source`). kopia's limits are
@@ -134,14 +120,11 @@ pub(crate) async fn seed_connect_source(
     // whole repository across exactly the link the user asked to protect, and a
     // seed is the largest read kopiur ever makes of a replica that is usually
     // still another cluster's live off-site copy.
-    if let Err(e) = apply_repository_throttle(&client, &seed.replica_throttle).await {
+    if let Err(e) = apply_repository_throttle(&session, &seed.replica_throttle).await {
         error!(class = %e.kopia_class(), "could not throttle the seed source connection");
         return Err(Box::new(BootstrapResult::from_mover_error(&e)));
     }
-    Ok(SeedSource {
-        client,
-        connect: source,
-    })
+    Ok(session)
 }
 
 /// Classify a failed seed-source connect. Split out so the "the backend
@@ -176,7 +159,7 @@ fn seed_source_connect_failure(seed: &workspec::SeedOpSpec, err: &KopiaError) ->
 /// mirror as empty if that ever became true.
 pub(crate) async fn seed_source_snapshots(
     seed: &workspec::SeedOpSpec,
-    source_client: &KopiaClient,
+    source_client: &DirectReadClient,
 ) -> SeedStep<Vec<kopiur_kopia::SnapshotListEntry>> {
     let listing = match source_client.snapshot_list_all().await {
         Ok(l) => l,
@@ -220,22 +203,11 @@ pub(crate) fn seed_source_password() -> SeedStep<String> {
 /// ([`probe_persisted_password`]). Failing here rather than at the migrate
 /// turns a mid-copy auth error into an up-front, explicable one.
 pub(crate) async fn seed_probe_source_password(
-    spec: &MoverWorkSpec,
-    source_connect: &ConnectSpec,
-    kopia_binary: Option<&str>,
+    source: &DirectReadClient,
     paths: &SeedPaths,
 ) -> SeedStep<()> {
-    // Built from the SAME builder the connect used, so the probe carries the
-    // seed source's `KOPIUR_SEED_` storage credentials too. It happens to work
-    // without them today — kopia persists storage credentials into the config at
-    // connect, so the probe's open reads them from there — but relying on that
-    // would make the probe a different operation than the one it is standing in
-    // for, and a backend whose credentials kopia does NOT persist would probe
-    // this repository's storage instead of the source's. Only the PASSWORD
-    // differs, and deliberately: see the probe-polarity note on
-    // [`kopiur_mover::two_repo::probe_persisted_password`].
     probe_persisted_password(
-        seed_source_builder(spec, source_connect, kopia_binary, paths),
+        source,
         &paths.source_config,
         KopiaOp::SeedSourcePasswordProbe,
     )

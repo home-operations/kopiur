@@ -1,13 +1,15 @@
 //! The seed's LOCAL side in migrate mode: create + connect this repository,
 //! run `snapshot migrate`, and the mandatory post-verify.
 
-use kopiur_kopia::{ConnectSpec, KopiaClient, MigrateSources, SnapshotMigrateOptions};
+use kopiur_kopia::{
+    ConnectSpec, DirectClient, KopiaClient, MigrateSources, SnapshotMigrateOptions,
+};
 use tracing::{error, info};
 
 use kopiur_mover::bootstrap::BootstrapResult;
 use kopiur_mover::error::KopiaOp;
 use kopiur_mover::replicate as srepl;
-use kopiur_mover::workspec::{self, BootstrapRepositoryOp, MoverWorkSpec, RepositoryAccess};
+use kopiur_mover::workspec::{self, BootstrapRepositoryOp, MoverWorkSpec};
 
 use crate::flow::bootstrap::seed::{SeedPaths, SeedStep};
 use crate::flow::connect::connect_and_throttle;
@@ -39,7 +41,8 @@ async fn seed_create_local_if_absent(
         )
         .await
     {
-        Ok(()) => Ok(()),
+        // Dropped unthrottled: the copy runs on the connection its caller opens next.
+        Ok(_) => Ok(()),
         Err(e) => {
             error!(class = %e.class(), "could not create the seed target repository");
             Err(Box::new(BootstrapResult::failed(&e)))
@@ -63,7 +66,7 @@ pub(crate) async fn seed_create_and_connect_local(
     kopia_binary: Option<&str>,
     paths: &SeedPaths,
     local_initialized: bool,
-) -> SeedStep<KopiaClient> {
+) -> SeedStep<DirectClient> {
     seed_create_local_if_absent(client, op, local_connect, local_initialized).await?;
     let local_client = base_client_builder(kopia_binary, spec_timeout(spec))
         .env(kopiur_kopia::env::CONFIG_PATH_ENV, &paths.local_config)
@@ -78,20 +81,14 @@ pub(crate) async fn seed_create_and_connect_local(
     // on the heaviest transfer kopiur performs. (The seed SOURCE's own cap is a
     // separate knob on a separate connection — `replicaThrottle`, applied in
     // `seed_connect_source`; kopia's limits never cross between the two.)
-    if let Err(e) = connect_and_throttle(
-        &local_client,
-        local_connect,
-        spec.cache,
-        &spec.throttle,
-        RepositoryAccess::ReadWrite,
-    )
-    .await
-    {
-        let e = e.into_mover_error(KopiaOp::SeedLocalConnect);
-        error!(class = %e.kopia_class(), "could not open a throttled connection to the seed target repository");
-        return Err(Box::new(BootstrapResult::from_mover_error(&e)));
+    match connect_and_throttle(&local_client, local_connect, spec.cache, &spec.throttle).await {
+        Ok(session) => Ok(session),
+        Err(e) => {
+            let e = e.into_mover_error(KopiaOp::SeedLocalConnect);
+            error!(class = %e.kopia_class(), "could not open a throttled connection to the seed target repository");
+            Err(Box::new(BootstrapResult::from_mover_error(&e)))
+        }
     }
-    Ok(local_client)
 }
 
 /// The MANDATORY post-verify for a migrate-mode seed: how many snapshots
@@ -144,7 +141,7 @@ fn seed_migrate_verify(
 /// only LOG their errors), so a migrate whose result was not verified against
 /// the destination listing has told you nothing.
 pub(crate) async fn seed_migrate_and_verify(
-    local_client: &KopiaClient,
+    local_client: &DirectClient,
     paths: &SeedPaths,
     migrate: workspec::SeedMigrateSpec,
     source_list: &[kopiur_kopia::SnapshotListEntry],

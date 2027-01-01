@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub struct RestorePolicy {
     /// What to do when the resolved source matches no snapshot (`Fail`/`Continue`).
+    /// Absent means `Fail`, except for `source.fromPolicy`, where it means `Continue`
+    /// unless the repository is a `kopiaServer`: a server hides snapshots the login may
+    /// not see, so "none found" does not prove there are none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_missing_snapshot: Option<OnMissingSnapshot>,
     /// How long to wait for the source snapshot to appear before giving up (e.g. `5m`).

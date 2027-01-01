@@ -18,7 +18,7 @@ describe("Repository drawer — nothing reported yet", () => {
       name: "fresh",
       phase: null,
       health: "unknown",
-      serverBacked: false,
+      access: "direct",
       snapshotCount: null,
       totalSizeBytes: null,
       indexBlobCount: null,
@@ -82,12 +82,35 @@ describe("Repository drawer — nothing reported yet", () => {
     expect(maintenance).toHaveTextContent("grows without bound");
   });
 
-  it("says every mover talks to the backend itself when no server fronts it", async () => {
+  it("says movers open direct storage themselves, with no word about a server", async () => {
     mock();
+    mountApp(FRESH);
+    const access = within(await openTab("Overview")).getByRole("region", { name: "Access" });
+    expect(access).toHaveTextContent("Movers open the storage directly.");
+    expect(access).not.toHaveTextContent(/server|web UI/);
+  });
+
+  it("says a web UI that has reported nothing yet is not running", async () => {
+    mock({ ...bare, summary: { ...bare.summary, access: "hostsWebUi" } });
     mountApp(FRESH);
     expect(
       within(await openTab("Overview")).getByRole("region", { name: "Access" }),
-    ).toHaveTextContent("No repository server is running");
+    ).toHaveTextContent("The web UI is not running yet. Movers open the storage directly.");
+  });
+
+  it("draws the drawer for an older server that does not say how it is reached", async () => {
+    // `undefined` is left out of the JSON.
+    const summary = { ...bare.summary, access: undefined };
+    mock({ ...bare, summary: summary as unknown as RepositoryDetail["summary"] });
+    mountApp(FRESH);
+    const access = within(await openTab("Overview")).getByRole("region", { name: "Access" });
+    expect(access).toHaveTextContent("Reachednot reported");
+    expect(access).not.toHaveTextContent("directly");
+    const maintenance = within(await openTab("Maintenance")).getByRole("region", {
+      name: "Maintenance",
+    });
+    expect(maintenance).toHaveTextContent("No Maintenance resource governs this repository.");
+    expect(maintenance).not.toHaveTextContent("grows without bound");
   });
 
   it("says an unreconciled repository is unreconciled, not healthy", async () => {

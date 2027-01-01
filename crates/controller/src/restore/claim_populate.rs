@@ -279,10 +279,11 @@ pub(super) async fn claim_populate(
                 // mover's failure block — when the path was derived, say so.
                 let message =
                     if mover_reported_no_snapshot(cc.prev.and_then(|p| p.failure.as_ref())) {
+                        let path = derived_path_for_hint(ctx, restore, source_path.as_deref());
                         with_derived_source_path_hint(
                             message,
                             &restore.spec.source,
-                            source_path.as_deref(),
+                            path.await.as_deref(),
                         )
                     } else {
                         message
@@ -348,7 +349,9 @@ pub(super) async fn claim_populate(
                     cc.consumer_name
                 ),
                 &restore.spec.source,
-                cc.prev.and_then(|p| p.source_path.as_deref()),
+                derived_path_for_hint(ctx, restore, cc.prev.and_then(|p| p.source_path.as_deref()))
+                    .await
+                    .as_deref(),
             ),
         )
     };

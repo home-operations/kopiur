@@ -47,6 +47,10 @@ pub(super) fn restore_job_rejection_is_final(err: &Error) -> bool {
         Error::Kube(_)
         | Error::Kopia(_)
         | Error::Validation(_)
+        | Error::Route(_)
+        | Error::RepositoryParked(_)
+        | Error::ServerRepositoryRefused(_)
+        | Error::SnapshotCleanupBlocked { .. }
         | Error::MissingDependency(_)
         | Error::MissingCaBundle(_)
         | Error::BlockedOnGrant(_)

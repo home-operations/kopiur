@@ -147,7 +147,7 @@ async fn drive_claim(
         // The handover landed: restore the PV's reclaim policy, GC the
         // artifacts, record the claim as populated.
         PopulatorHandshake::FinalizeRebound { pv } => {
-            claim_finalize_rebound(restore, api, cc, &pv).await
+            claim_finalize_rebound(ctx, restore, api, cc, &pv).await
         }
         // Rebind issued; wait for the PV controller to bind our PV to the claim.
         PopulatorHandshake::AwaitingBind => Ok(ClaimOutcome {
@@ -192,6 +192,7 @@ async fn drive_claim(
 /// records `NoSnapshotContinue`, so an empty outcome is self-describing rather
 /// than claiming data was written.
 async fn claim_finalize_rebound(
+    ctx: &Context,
     restore: &Restore,
     api: &Api<Restore>,
     cc: &ClaimContext<'_>,
@@ -244,7 +245,9 @@ async fn claim_finalize_rebound(
                     cc.consumer_name
                 ),
                 &restore.spec.source,
-                cc.prev.and_then(|p| p.source_path.as_deref()),
+                derived_path_for_hint(ctx, restore, cc.prev.and_then(|p| p.source_path.as_deref()))
+                    .await
+                    .as_deref(),
             ),
         )
     };

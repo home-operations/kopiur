@@ -70,6 +70,38 @@ const GATE_WRITERS: &[(&str, bool, &str, &str)] = &[
         crate::consts::MASS_DELETION_BREAKER_REASON,
         "snapshot::hold_deletion (upsert_gate)",
     ),
+    // `snapshot::hold_undeleted`, via io::upsert_gate(gate, …); the gate is chosen
+    // by `snapshot::KeepReason::gate`, one row per reason a kopia server's snapshot is kept.
+    (
+        kopiur_api::consts::KOPIA_SNAPSHOT_DELETED_CONDITION,
+        false,
+        kopiur_api::consts::KOPIA_SERVER_REFUSED_DELETE_REASON,
+        "snapshot::hold_undeleted (upsert_gate)",
+    ),
+    (
+        kopiur_api::consts::KOPIA_SNAPSHOT_DELETED_CONDITION,
+        false,
+        kopiur_api::consts::KOPIA_SNAPSHOT_NOT_VISIBLE_REASON,
+        "snapshot::hold_undeleted (upsert_gate)",
+    ),
+    (
+        kopiur_api::consts::KOPIA_SNAPSHOT_DELETED_CONDITION,
+        false,
+        kopiur_api::consts::REPOSITORY_REFUSED_BY_SERVER_REASON,
+        "snapshot::hold_undeleted (upsert_gate)",
+    ),
+    (
+        kopiur_api::consts::KOPIA_SNAPSHOT_DELETED_CONDITION,
+        false,
+        kopiur_api::consts::SNAPSHOT_REPOSITORY_UNKNOWN_REASON,
+        "snapshot::hold_undeleted (upsert_gate)",
+    ),
+    (
+        kopiur_api::consts::KOPIA_SNAPSHOT_DELETED_CONDITION,
+        false,
+        crate::consts::REPOSITORY_READ_ONLY_REASON,
+        "snapshot::hold_undeleted (upsert_gate)",
+    ),
     // `snapshot::plan::repo_mass_deletion_condition` (held arm) folded into the
     // repository status write. Both polarities are computed, so it keeps its own
     // `upsert_condition`; its reason is pinned by

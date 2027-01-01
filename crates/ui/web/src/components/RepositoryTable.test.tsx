@@ -1,4 +1,5 @@
 import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { RepositorySummary } from "../api/types";
@@ -16,7 +17,7 @@ const nas: RepositorySummary = {
   health: "healthy",
   backend: "S3",
   mode: "ReadWrite",
-  serverBacked: false,
+  access: "direct",
   suspended: false,
   snapshotCount: 412,
   totalSizeBytes: 987654321,
@@ -35,7 +36,7 @@ const shared: RepositorySummary = {
   health: "degraded",
   backend: "Filesystem",
   mode: "ReadOnly",
-  serverBacked: true,
+  access: "hostsWebUi",
   suspended: false,
   snapshotCount: null,
   totalSizeBytes: null,
@@ -139,10 +140,66 @@ describe("RepositoryTable", () => {
     expect(within(row).getByText("not reported")).toBeInTheDocument();
   });
 
-  it("says how a server-backed repository is reached and which namespaces it admits", async () => {
+  it("says a repository is behind a kopia server, and that its size is not to be seen", async () => {
+    renderWithRouter(
+      <RepositoryTable
+        repositories={[
+          {
+            ...nas,
+            backend: "KopiaServer",
+            access: { kopiaServer: { url: "https://kopia:51515", login: "kopiur@home" } },
+          },
+        ]}
+      />,
+    );
+    const row = nth(bodyRows(await table()), 0);
+    expect(row).toHaveTextContent("Through a kopia server");
+    // The address is long enough to make the row several lines tall: it is in the
+    // drawer, and here only in the title.
+    expect(row).not.toHaveTextContent("https://kopia:51515");
+    expect(within(row).getByText("Through a kopia server")).toHaveAttribute(
+      "title",
+      "Through the kopia server at https://kopia:51515",
+    );
+    // Size and index blobs: what the operator adds up is not the storage's size.
+    expect(within(row).getAllByText("not visible")).toHaveLength(2);
+    expect(row).not.toHaveTextContent("941.9 MiB");
+    // How many snapshots the login sees is known.
+    expect(row).toHaveTextContent("412");
+  });
+
+  it("gives a kopia server whose address is malformed no title", async () => {
+    renderWithRouter(<RepositoryTable repositories={[{ ...nas, access: { kopiaServer: {} } }]} />);
+    const row = nth(bodyRows(await table()), 0);
+    expect(within(row).getByText("Through a kopia server")).not.toHaveAttribute("title");
+  });
+
+  it("does not sort by a number it does not show", async () => {
+    const behind = (name: string, indexBlobCount: number): RepositorySummary => ({
+      ...nas,
+      name,
+      indexBlobCount,
+      access: { kopiaServer: { url: "https://kopia:51515", login: "kopiur@home" } },
+    });
+    // Rows without a value keep the order they came in, whatever the number is.
+    const rows = [behind("a", 1), behind("b", 9), { ...nas, name: "c", indexBlobCount: 5 }];
+    renderWithRouter(<RepositoryTable repositories={rows} />);
+    const header = within(await table()).getByRole("columnheader", { name: /Index blobs/ });
+    await userEvent.click(within(header).getByRole("button"));
+    const shown = bodyRows(await table()).map((r) => within(r).getByRole("link").textContent);
+    await userEvent.click(within(header).getByRole("button"));
+    const reversed = bodyRows(await table()).map((r) => within(r).getByRole("link").textContent);
+    expect([shown, reversed]).toEqual([
+      ["c", "a", "b"],
+      ["c", "a", "b"],
+    ]);
+  });
+
+  it("says how a repository that hosts a web UI is reached and which namespaces it admits", async () => {
     renderWithRouter(<RepositoryTable repositories={[nas, shared]} />);
     const [direct, server] = bodyRows(await table());
-    expect(server).toHaveTextContent("Repository server");
+    expect(server).toHaveTextContent("Direct, hosts a web UI");
+    expect(server).toHaveTextContent("https://kopia.internal:51515");
     expect(server).toHaveTextContent("all namespaces");
     expect(server).not.toHaveTextContent("-1");
     // Direct to the backend is the ordinary case and is not said on every row;

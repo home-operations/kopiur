@@ -21,11 +21,15 @@ use super::{Pass, Recipe, existing_conditions};
 pub(super) async fn resolve_launch_recipe(pass: &Pass<'_>) -> Result<Recipe> {
     let (ctx, backup, api, namespace, name) = pass.parts();
     match resolve_recipe_cached(ctx, backup, namespace).await {
-        Ok((config, repo_ref, repo)) => Ok(Recipe {
-            config,
-            repo_ref,
-            repo,
-        }),
+        Ok((config, repo_ref, repo)) => {
+            // Before anything is staged for a run that could get no credentials.
+            io::ensure_credentials_namespace(&repo, namespace)?;
+            Ok(Recipe {
+                config,
+                repo_ref,
+                repo,
+            })
+        }
         Err(Error::MissingCaBundle(msg)) => {
             let existing = existing_conditions(backup);
             let conditions = io::upsert_gate(
@@ -126,6 +130,7 @@ pub(super) async fn resolve_recipe_cached(
     // Tenancy (#677): the policy may have been admitted before its
     // ClusterRepository existed; its namespace is the consumer.
     io::ensure_consumer_tenancy(ctx, &repo_ref, cfg_ns).await?;
+    io::ensure_policy_fits_repository(ctx, &config.spec, &repo_ref, cfg_ns).await?;
     let repo = io::resolve_repository_ref_cached(ctx, &repo_ref, cfg_ns).await?;
     Ok((config, repo_ref, repo))
 }

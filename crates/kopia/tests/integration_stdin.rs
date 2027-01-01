@@ -19,8 +19,8 @@
 use std::collections::BTreeMap;
 
 use kopiur_kopia::{
-    ConnectSpec, KopiaClient, SnapshotCreateOptions, SnapshotCreateOutcome, SnapshotSource,
-    StdinOutcome, StdinSnapshot, StdinWriter,
+    ConnectSpec, DirectClient, KopiaClient, SnapshotCreateOptions, SnapshotCreateOutcome,
+    SnapshotSource, StdinOutcome, StdinSnapshot, StdinWriter,
 };
 use tokio::io::AsyncWriteExt;
 
@@ -44,9 +44,8 @@ fn isolated_client(config_dir: &std::path::Path) -> KopiaClient {
         .build()
 }
 
-async fn fresh_repo(repo: &std::path::Path, config: &std::path::Path) -> KopiaClient {
-    let client = isolated_client(config);
-    client
+async fn fresh_repo(repo: &std::path::Path, config: &std::path::Path) -> DirectClient {
+    isolated_client(config)
         .repository_create(
             &ConnectSpec::Filesystem {
                 path: repo.to_path_buf(),
@@ -55,8 +54,7 @@ async fn fresh_repo(repo: &std::path::Path, config: &std::path::Path) -> KopiaCl
             &Default::default(),
         )
         .await
-        .expect("create repository");
-    client
+        .expect("create repository")
 }
 
 /// Commit path: bytes in, one virtual file out, byte-identical on the way back.

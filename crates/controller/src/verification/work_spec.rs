@@ -4,7 +4,7 @@ use crate::consts::API_VERSION;
 use crate::error::Result;
 use crate::io::{self, ResolvedRepository};
 use crate::jobs::{CacheVolume, DEEP_SCRATCH_PATH};
-use crate::snapshot::backend_to_repository_connect;
+use crate::snapshot::{backend_to_repository_connect, mover_identity};
 use kopiur_api::common::ScratchDefaults;
 use kopiur_api::{SnapshotPolicy, Verification};
 use kopiur_mover::workspec::{
@@ -77,7 +77,11 @@ pub fn build_verify_work_spec(
             stamp_key,
         }),
         identity,
-        repository: backend_to_repository_connect(&repo.backend, repo.ca_bundle_pem.clone()),
+        repository: backend_to_repository_connect(
+            &repo.backend,
+            repo.mode,
+            repo.ca_bundle_pem.clone(),
+        )?,
         target_ref: TargetRef {
             api_version: API_VERSION.to_string(),
             kind: "SnapshotPolicy".to_string(),
@@ -168,7 +172,8 @@ pub fn scratch_storage_class_state(
 }
 
 /// Resolve the identity for ONE verify cell, reusing the SAME kernel entry point
-/// the #443 restore fan-out uses ([`crate::snapshot_policy::config_identity_for_path`]).
+/// the #443 restore fan-out uses ([`crate::snapshot_policy::config_identity_for_path`]),
+/// as `repo` records it ([`crate::snapshot_policy::recorded_lookup_for_path`]).
 ///
 /// `path: Some(_)` is the member's derived kopia source path, fed in as a
 /// `sourcePathOverride` so the identity kernel uses it VERBATIM instead of
@@ -206,15 +211,6 @@ pub(super) fn verify_identity_for(
     // matches no manifests, and the quick tier exits 0 — a verification that
     // passes by looking at nothing. It now verifies `/stream/<fileName>`, the path
     // the backup actually recorded.
-    let r = crate::snapshot_policy::config_identity_for_path(
-        config,
-        namespace,
-        repo.identity_defaults.as_ref(),
-        path,
-    )?;
-    Ok(ResolvedIdentity {
-        username: r.username,
-        hostname: r.hostname,
-        source_path: r.source_path.unwrap_or_default(),
-    })
+    let lookup = crate::snapshot_policy::recorded_lookup_for_path(config, namespace, repo, path)?;
+    Ok(mover_identity(lookup))
 }

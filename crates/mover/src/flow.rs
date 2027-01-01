@@ -24,6 +24,7 @@ pub(crate) mod maintenance;
 pub(crate) mod pin;
 pub(crate) mod replicate;
 pub(crate) mod restore;
+pub(crate) mod result_configmap;
 pub(crate) mod serve;
 pub(crate) mod snapshot;
 pub(crate) mod snapshot_replicate;

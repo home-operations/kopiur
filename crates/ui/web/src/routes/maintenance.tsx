@@ -88,6 +88,8 @@ function Maintenance() {
               indexes and are cheap, full runs also reclaim unused space and are slow. Each
               repository gets one by default, so an empty page usually means there are no
               repositories here, or one has disabled <span className="mono">spec.maintenance</span>.
+              A repository behind a kopia server never gets one: the server&apos;s owner runs its
+              maintenance.
             </EmptyState>
           }
         >

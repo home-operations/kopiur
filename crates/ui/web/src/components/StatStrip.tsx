@@ -34,6 +34,11 @@ function isAbsence(value: ReactNode | Absence): value is Absence {
   return typeof value === "object" && value !== null && "absent" in value;
 }
 
+/** A value as it is, or its absence worded: the same in a fact row and a table cell. */
+export function ValueOrAbsence({ value }: { value: ReactNode | Absence }) {
+  return isAbsence(value) ? <AbsenceText absence={value} /> : value;
+}
+
 /** One absence, worded. */
 export function AbsenceText({ absence }: { absence: Absence }) {
   switch (absence.absent) {
@@ -73,7 +78,7 @@ export function StatStrip({
         <div className="stats__item" key={stat.label}>
           <dt>{stat.label}</dt>
           <dd>
-            {isAbsence(stat.value) ? <AbsenceText absence={stat.value} /> : stat.value}
+            <ValueOrAbsence value={stat.value} />
             {stat.abs !== undefined ? (
               <time className="stats__abs" dateTime={stat.abs}>
                 {formatTimestamp(stat.abs)}

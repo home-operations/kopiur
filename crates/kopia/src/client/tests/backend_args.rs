@@ -310,29 +310,3 @@ fn webdav_rclone_gdrive_backend_args() {
         ]
     );
 }
-
-#[test]
-fn from_config_and_server_backend_args() {
-    assert_eq!(
-        ConnectSpec::FromConfig {
-            file: Some("/c.conf".into()),
-            token: None
-        }
-        .backend_args(),
-        vec!["from-config", "--file", "/c.conf"]
-    );
-    assert_eq!(
-        ConnectSpec::Server {
-            url: "https://srv".into(),
-            fingerprint: Some("ab12".into())
-        }
-        .backend_args(),
-        vec![
-            "server",
-            "--url",
-            "https://srv",
-            "--server-cert-fingerprint",
-            "ab12"
-        ]
-    );
-}

@@ -61,7 +61,10 @@
 //! ([`PlacementPass::row_foreign_ignored_ids`], with its row-only candidate namespaces
 //! included in the scan's cached `Namespace` GETs), so a foreign row the capped
 //! window cannot see expires exactly as it would under a complete listing — whatever
-//! the [`ListingCoverage`]. Without a cluster identity, every hostname
+//! the [`ListingCoverage`]. "Hostname" is always the policy's, read back from the recorded
+//! identity ([`PlacementHost`]): through a kopia server login every snapshot may be
+//! recorded under one hostname, and what does not read back is another user's, handled
+//! like `ForeignCluster`. Without a cluster identity, every hostname
 //! classifies `Bare` and this pass is byte-identical to the pre-M4 per-entry placement
 //! (proven by fixture tests). `spec.catalog.foreignSnapshots` (M3:
 //! [`ForeignSnapshots`](kopiur_api::common::ForeignSnapshots)/[`CatalogBounds::effective_foreign_snapshots`](kopiur_api::common::CatalogBounds::effective_foreign_snapshots)) decides what
@@ -120,6 +123,7 @@
 mod cadence;
 mod coverage;
 mod expiry;
+mod host;
 mod materialize;
 mod placement;
 mod plan;
@@ -128,6 +132,7 @@ mod scan_pass;
 
 pub use cadence::*;
 pub use coverage::*;
+pub use host::*;
 pub use materialize::*;
 pub use placement::*;
 pub use plan::*;

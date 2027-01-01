@@ -9,6 +9,7 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 use kube::api::{Api, ListParams};
 
 use kopiur_api::common::CatalogBounds;
+use kopiur_api::repository::RepositoryRoute;
 use kopiur_api::{Snapshot, validate};
 use kopiur_kopia::SnapshotListEntry;
 
@@ -112,6 +113,8 @@ fn placement_rows<'r>(coverage: &ListingCoverage, rows: &'r [CatalogRow]) -> &'r
 /// the bootstrap Job's result for everything else) and patches its own status from
 /// the returned outcome.
 ///
+/// `route` says whose name the repository's snapshots are recorded under.
+///
 /// `cluster` is the consuming repository's `identityDefaults.cluster` (`Repository`
 /// or `ClusterRepository`; `None` when the repository has no cluster identity set).
 #[allow(clippy::too_many_arguments)]
@@ -121,6 +124,7 @@ pub async fn scan(
     owner_ref: OwnerReference,
     repo_uid: &str,
     placement: Placement<'_>,
+    route: &RepositoryRoute,
     cluster: Option<&str>,
     catalog: Option<&CatalogBounds>,
     listing: &[SnapshotListEntry],
@@ -147,7 +151,7 @@ pub async fn scan(
     // discovered row. The LIST is refresh-gated (default 1h), not per-reconcile.
     let all_api: Api<Snapshot> = crate::controllers::scoped_api(&ctx.client, &ctx.watch_scope);
     let all_snapshots = all_api.list(&ListParams::default()).await?.items;
-    let rows = rows_for(repo_uid, &all_snapshots);
+    let rows = rows_for(route, repo_uid, &all_snapshots);
     let produced_ids = produced_ids_for(owner, repo_uid, &all_snapshots);
 
     // Identity-aware placement pass over the FULL listing (plus the hostnames of
@@ -158,25 +162,27 @@ pub async fn scan(
     let foreign = CatalogBounds::effective_foreign_snapshots(catalog);
     let mut ns_allowed: BTreeMap<String, bool> = BTreeMap::new();
     if let Placement::Cluster { allowed, .. } = &placement {
-        for candidate in candidate_namespaces(listing, placement_rows(coverage, &rows), cluster) {
+        let rows = placement_rows(coverage, &rows);
+        for candidate in candidate_namespaces(route, listing, rows, cluster) {
             let ns_api: Api<Namespace> = Api::all(ctx.client.clone());
             let labels = ns_api
-                .get_opt(candidate)
+                .get_opt(&candidate)
                 .await?
                 .map(|n| n.metadata.labels.unwrap_or_default());
             let ok = labels.as_ref().is_some_and(|l| {
                 validate::validate_consumer_against_cluster_repo(
-                    candidate,
+                    &candidate,
                     repo_name,
                     allowed,
                     Some(l),
                 )
                 .is_ok()
             });
-            ns_allowed.insert(candidate.to_string(), ok);
+            ns_allowed.insert(candidate, ok);
         }
     }
     let pass = plan_placements(
+        route,
         listing,
         placement_rows(coverage, &rows),
         cluster,
@@ -213,6 +219,7 @@ pub async fn scan(
 
     create_discovered_rows(
         ctx,
+        route,
         &owner_ref,
         repo_name,
         repo_uid,

@@ -9,8 +9,6 @@ use kube::runtime::reflector::{ObjectRef, Store};
 
 use kopiur_api::{ClusterRepository, Repository, RepositoryReplication, Snapshot, SnapshotPolicy};
 
-use crate::io;
-
 use super::predicates::*;
 
 // Sibling items, in scope for intra-doc links only.
@@ -53,13 +51,7 @@ pub fn secret_to_repositories(
         return Vec::new();
     };
     select(store, |r: &Repository| {
-        repo_references_secret(
-            &r.spec.backend,
-            &r.spec.encryption,
-            r.namespace().as_deref(),
-            &sec_ns,
-            &sec_name,
-        )
+        repo_references_secret(r, &sec_ns, &sec_name, None)
     })
 }
 
@@ -67,19 +59,13 @@ pub fn secret_to_repositories(
 pub fn secret_to_cluster_repositories(
     store: &Store<ClusterRepository>,
     secret: &PartialObjectMeta<Secret>,
+    operator_ns: Option<&str>,
 ) -> Vec<ObjectRef<ClusterRepository>> {
     let (Some(sec_ns), sec_name) = (secret.namespace(), secret.name_any()) else {
         return Vec::new();
     };
     select(store, |r: &ClusterRepository| {
-        // Cluster-scoped: refs pin their own namespace (repo_ns = None).
-        repo_references_secret(
-            &r.spec.backend,
-            &r.spec.encryption,
-            None,
-            &sec_ns,
-            &sec_name,
-        )
+        repo_references_secret(r, &sec_ns, &sec_name, operator_ns)
     })
 }
 
@@ -133,7 +119,7 @@ pub fn secret_to_replications(
     };
     select(store, |repl: &RepositoryReplication| {
         let repl_ns = repl.namespace();
-        io::backend_auth_secret_ref(&repl.spec.destination).is_some_and(|a| {
+        repl.spec.destination.auth_secret_ref().is_some_and(|a| {
             a.name == sec_name
                 && a.namespace.as_deref().or(repl_ns.as_deref()) == Some(sec_ns.as_str())
         })
@@ -151,7 +137,7 @@ pub fn configmap_to_repositories(
         return Vec::new();
     };
     select(store, |r: &Repository| {
-        io::backend_tls_ca_configmap(&r.spec.backend) == Some(cm_name.as_str())
+        references_ca_bundle(&r.spec.backend, &cm_name)
             && r.namespace().as_deref() == Some(cm_ns.as_str())
     })
 }
@@ -172,7 +158,8 @@ pub fn configmap_to_replications(
         return Vec::new();
     };
     select(store, |repl: &RepositoryReplication| {
-        io::backend_tls_ca_configmap(&repl.spec.destination) == Some(cm_name.as_str())
+        let ca = repl.spec.destination.tls_ca_bundle_ref();
+        ca.and_then(|c| c.config_map_name.as_deref()) == Some(cm_name.as_str())
             && repl.namespace().as_deref() == Some(cm_ns.as_str())
     })
 }
@@ -186,6 +173,6 @@ pub fn configmap_to_cluster_repositories(
 ) -> Vec<ObjectRef<ClusterRepository>> {
     let cm_name = configmap.name_any();
     select(store, |r: &ClusterRepository| {
-        io::backend_tls_ca_configmap(&r.spec.backend) == Some(cm_name.as_str())
+        references_ca_bundle(&r.spec.backend, &cm_name)
     })
 }

@@ -32,12 +32,15 @@ pub mod repository_replication;
 pub mod restore;
 pub mod run_outcome;
 pub mod server;
+pub mod server_access;
 pub mod snapshot;
 pub mod snapshot_policy;
 pub mod snapshot_replication;
 pub mod snapshot_schedule;
 mod startup;
 pub mod sweep;
+#[cfg(test)]
+mod test_fixtures;
 pub mod verification;
 pub mod watch;
 pub mod webhook_tls;

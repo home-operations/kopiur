@@ -65,6 +65,15 @@ pub(crate) fn reconcile_failure_event(err: &Error, uid: u32) -> FailureEvent {
             FIX_SPEC_ACTION,
             format!("{err}. Fix the field named above and re-apply."),
         ),
+        // Their messages already end in the fix.
+        Error::Route(_) | Error::RepositoryParked(_) | Error::ServerRepositoryRefused(_) => {
+            (INVALID_SPEC_REASON, FIX_SPEC_ACTION, err.to_string())
+        }
+        // The cause's reason and action, with the message that names the way out.
+        Error::SnapshotCleanupBlocked { source, hint } => {
+            let cause = reconcile_failure_event(source, uid);
+            (cause.reason, cause.action, hint.clone())
+        }
         // Same user contract as Validation: the run cannot start until the
         // recipe shrinks (or, for the never-in-practice serialize arm, until
         // the version skew is fixed) — the message carries the what/why/fix.

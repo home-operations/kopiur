@@ -58,8 +58,8 @@ async fn shim_client_runs_script() {
     let s = shim("#!/bin/sh\necho ok\n");
     assert!(s.path().ends_with("kopia-shim.sh"));
     let mut sink: Vec<u8> = Vec::new();
-    s.client()
-        .run_raw_streaming(&["anything".to_string()], &mut sink)
+    s.session()
+        .stream_session_cmd(&crate::SessionCmd::SnapshotListJson, &mut sink)
         .await
         .unwrap();
     assert_eq!(String::from_utf8(sink).unwrap(), "ok\n");

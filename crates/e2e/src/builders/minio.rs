@@ -6,6 +6,7 @@ use k8s_openapi::api::core::v1::{Pod, Service};
 use serde_json::json;
 
 use super::from_json;
+use super::tls::{ServingCerts, mint_serving_certs};
 use crate::consts;
 
 /// A single-pod, HTTP-only MinIO `Deployment`. `IfNotPresent` because the image
@@ -68,60 +69,11 @@ pub fn minio_tls_san_names() -> Vec<String> {
     ]
 }
 
-/// Throwaway TLS material for the TLS MinIO fixture: a private CA plus a leaf
-/// serving cert/key signed by it, all PEM. Minted fresh at test runtime.
-#[derive(Debug, Clone)]
-pub struct MinioTlsCerts {
-    /// CA certificate PEM — what lands in the `minio-ca` ConfigMap's `ca.crt`
-    /// key and must reach kopia as `--root-ca-pem-base64`.
-    pub ca_pem: String,
-    /// Leaf certificate PEM (MinIO's `public.crt`), SANs from
-    /// [`minio_tls_san_names`].
-    pub cert_pem: String,
-    /// Leaf private key PEM (MinIO's `private.key`).
-    pub key_pem: String,
-}
-
-/// Mint the [`MinioTlsCerts`] with `rcgen` (pure — no IO, no cluster). Mirrors
-/// `crates/controller/src/webhook_tls.rs`: a self-signed CA, then a ServerAuth
-/// leaf signed by an `Issuer` reloaded from the CA PEM. rcgen's default validity
-/// window (1975–4096) is fine for a throwaway e2e cert.
-pub fn mint_minio_tls_certs() -> Result<MinioTlsCerts, rcgen::Error> {
-    use rcgen::{
-        BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer,
-        KeyPair, KeyUsagePurpose,
-    };
-
-    let ca_key = KeyPair::generate()?;
-    let mut ca_params = CertificateParams::new(Vec::<String>::new())?;
-    ca_params
-        .distinguished_name
-        .push(DnType::CommonName, "kopiur-e2e-minio-ca");
-    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-    ca_params.key_usages = vec![
-        KeyUsagePurpose::KeyCertSign,
-        KeyUsagePurpose::CrlSign,
-        KeyUsagePurpose::DigitalSignature,
-    ];
-    let ca_cert = ca_params.self_signed(&ca_key)?;
-    let ca_pem = ca_cert.pem();
-
-    let issuer = Issuer::from_ca_cert_pem(&ca_pem, ca_key)?;
-    let leaf_key = KeyPair::generate()?;
-    // `new` populates `subject_alt_names` with a DnsName SAN per entry.
-    let mut leaf_params = CertificateParams::new(minio_tls_san_names())?;
-    leaf_params.key_usages = vec![
-        KeyUsagePurpose::DigitalSignature,
-        KeyUsagePurpose::KeyEncipherment,
-    ];
-    leaf_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-    let leaf_cert = leaf_params.signed_by(&leaf_key, &issuer)?;
-
-    Ok(MinioTlsCerts {
-        ca_pem,
-        cert_pem: leaf_cert.pem(),
-        key_pem: leaf_key.serialize_pem(),
-    })
+/// Mint the TLS MinIO's material. The CA lands in the `minio-ca` ConfigMap's `ca.crt`
+/// key and must reach kopia as `--root-ca-pem-base64`; the leaf and its key become
+/// MinIO's `public.crt` and `private.key`.
+pub fn mint_minio_tls_certs() -> Result<ServingCerts, rcgen::Error> {
+    mint_serving_certs("kopiur-e2e-minio-ca", minio_tls_san_names())
 }
 
 /// A single-pod **HTTPS** MinIO `Deployment` (`minio-tls`) serving with the

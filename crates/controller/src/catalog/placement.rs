@@ -3,12 +3,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use kopiur_api::HostClass;
+#[cfg(doc)]
+use kopiur_api::classify_hostname;
 use kopiur_api::cluster_repository::AllowedNamespaces;
 use kopiur_api::common::ForeignSnapshots;
-use kopiur_api::{HostClass, classify_hostname};
+use kopiur_api::repository::RepositoryRoute;
 use kopiur_kopia::SnapshotListEntry;
 
-use super::CatalogRow;
+use super::{CatalogRow, PlacementHost};
 
 /// Where discovered rows are created.
 pub enum Placement<'a> {
@@ -133,31 +136,34 @@ pub fn decide_namespace_placement(class: HostClass<'_>, namespace: &str) -> Plac
 ///
 /// Also covers the hostnames of `rows` OUTSIDE the listing window
 /// ([`out_of_window_row_hosts`]), which [`plan_placements`] classifies too.
-pub fn candidate_namespaces<'a>(
-    listing: &'a [SnapshotListEntry],
-    rows: &'a [CatalogRow],
+pub fn candidate_namespaces(
+    route: &RepositoryRoute,
+    listing: &[SnapshotListEntry],
+    rows: &[CatalogRow],
     cluster: Option<&str>,
-) -> BTreeSet<&'a str> {
+) -> BTreeSet<String> {
     listing
         .iter()
-        .map(|e| e.source.host.as_str())
-        .chain(out_of_window_row_hosts(listing, rows).map(|(_, host)| host))
-        .filter_map(|host| match classify_hostname(host, cluster) {
-            HostClass::Bare { namespace } | HostClass::OwnCluster { namespace } => Some(namespace),
+        .map(|e| PlacementHost::of_entry(route, e))
+        .chain(out_of_window_row_hosts(listing, rows).map(|(_, host)| host.clone()))
+        .filter_map(|host| match host.classify(cluster) {
+            HostClass::Bare { namespace } | HostClass::OwnCluster { namespace } => {
+                Some(namespace.to_string())
+            }
             HostClass::ForeignCluster { .. } => None,
         })
         .collect()
 }
 
-/// `(snapshot id, recorded hostname)` of every row whose id is NOT in `listing`
-/// (the window) and that records a hostname. Pure.
+/// `(snapshot id, placement host)` of every row whose id is NOT in `listing`
+/// (the window) and that records an identity. Pure.
 pub fn out_of_window_row_hosts<'a>(
     listing: &[SnapshotListEntry],
     rows: &'a [CatalogRow],
-) -> impl Iterator<Item = (&'a str, &'a str)> {
+) -> impl Iterator<Item = (&'a str, &'a PlacementHost)> {
     let listed: BTreeSet<&str> = listing.iter().map(|e| e.id.as_str()).collect();
     rows.iter().filter_map(move |r| {
-        let host = r.host.as_deref()?;
+        let host = r.host.as_ref()?;
         (!listed.contains(r.snapshot_id.as_str())).then_some((r.snapshot_id.as_str(), host))
     })
 }
@@ -167,7 +173,7 @@ pub fn out_of_window_row_hosts<'a>(
 #[derive(Debug, Default)]
 pub struct PlacementPass {
     /// Per-hostname decision the materialize loop in [`scan`](super::scan) consults.
-    pub decisions: BTreeMap<String, PlacementDecision>,
+    pub decisions: BTreeMap<PlacementHost, PlacementDecision>,
     /// Kopia ids of listing entries whose host decided [`PlacementDecision::ForeignIgnored`] —
     /// fed to [`plan_catalog`](super::plan_catalog) exactly like `produced_ids`.
     pub foreign_ignored_ids: BTreeSet<String>,
@@ -183,7 +189,8 @@ pub struct PlacementPass {
     /// Bounded top-N (by count desc) foreign-suffix breakdown for the scan's info
     /// log — NEVER surfaced in status (cardinality is foreign-writer-controlled).
     /// Keyed by the [`HostClass::ForeignCluster`] suffix, or the full hostname for a
-    /// bare host treated as foreign (it carries no suffix).
+    /// bare host treated as foreign (it carries no suffix), and for another user's
+    /// snapshot ([`PlacementHost::Foreign`]).
     pub foreign_suffix_counts: BTreeMap<String, i64>,
     /// Snapshot ids of discovered rows OUTSIDE the listing window whose recorded
     /// hostname decided [`PlacementDecision::ForeignIgnored`] — the same decision
@@ -205,8 +212,8 @@ struct PlacementRules<'p> {
 
 impl PlacementRules<'_> {
     /// Classify + decide one hostname. Pure.
-    fn decide(&self, host: &str) -> PlacementDecision {
-        let class = classify_hostname(host, self.cluster);
+    fn decide(&self, host: &PlacementHost) -> PlacementDecision {
+        let class = host.classify(self.cluster);
         match self.placement {
             Placement::Namespace(ns) => decide_namespace_placement(class, ns),
             Placement::Cluster { fallback, .. } => {
@@ -231,8 +238,8 @@ impl PlacementRules<'_> {
     }
 
     /// The foreign-cluster suffix `host` carries, if any.
-    fn foreign_suffix(&self, host: &str) -> Option<String> {
-        match classify_hostname(host, self.cluster) {
+    fn foreign_suffix(&self, host: &PlacementHost) -> Option<String> {
+        match host.classify(self.cluster) {
             HostClass::ForeignCluster { suffix } => Some(suffix.to_string()),
             HostClass::Bare { .. } | HostClass::OwnCluster { .. } => None,
         }
@@ -245,10 +252,13 @@ impl PlacementRules<'_> {
 /// (a cached `Namespace` GET + [`validate::validate_consumer_against_cluster_repo`](kopiur_api::validate::validate_consumer_against_cluster_repo)
 /// for [`scan`](super::scan); a stub in tests) — no IO happens here.
 ///
+/// `route` reads each recorded identity back to the policy's ([`PlacementHost`]).
+///
 /// `rows` outside the listing window are classified from their recorded hostname
 /// with the same decision functions ([`PlacementPass::row_foreign_ignored_ids`]);
 /// they add no entry to `decisions` (only listing entries are ever created).
 pub fn plan_placements(
+    route: &RepositoryRoute,
     listing: &[SnapshotListEntry],
     rows: &[CatalogRow],
     cluster: Option<&str>,
@@ -266,18 +276,21 @@ pub fn plan_placements(
 
     // Pass 1: one decision per DISTINCT hostname (a host's classification/decision
     // never varies across its entries within one scan).
-    let mut decisions: BTreeMap<String, PlacementDecision> = BTreeMap::new();
-    let mut foreign_suffix_by_host: BTreeMap<String, Option<String>> = BTreeMap::new();
-    for entry in listing {
-        let host = entry.source.host.as_str();
+    let hosts: Vec<PlacementHost> = listing
+        .iter()
+        .map(|entry| PlacementHost::of_entry(route, entry))
+        .collect();
+    let mut decisions: BTreeMap<PlacementHost, PlacementDecision> = BTreeMap::new();
+    let mut foreign_suffix_by_host: BTreeMap<&PlacementHost, Option<String>> = BTreeMap::new();
+    for host in &hosts {
         if decisions.contains_key(host) {
             continue;
         }
-        foreign_suffix_by_host.insert(host.to_string(), rules.foreign_suffix(host));
-        decisions.insert(host.to_string(), rules.decide(host));
+        foreign_suffix_by_host.insert(host, rules.foreign_suffix(host));
+        decisions.insert(host.clone(), rules.decide(host));
     }
     let row_foreign_ignored_ids = out_of_window_row_hosts(listing, rows)
-        .filter(|(_, host)| match decisions.get(*host) {
+        .filter(|(_, host)| match decisions.get(host) {
             Some(decided) => *decided == PlacementDecision::ForeignIgnored,
             None => rules.decide(host) == PlacementDecision::ForeignIgnored,
         })
@@ -290,13 +303,12 @@ pub fn plan_placements(
     let mut foreign_ignored_ids: BTreeSet<String> = BTreeSet::new();
     let mut foreign_count: i64 = 0;
     let mut foreign_suffix_counts: BTreeMap<String, i64> = BTreeMap::new();
-    for entry in listing {
-        let host = entry.source.host.as_str();
+    for (entry, host) in listing.iter().zip(&hosts) {
         let Some(decision) = decisions.get(host) else {
             // Invariant: pass 1 above classified every distinct host in `listing`.
             // Never observed; defensive rather than a panic in a reconcile path.
             tracing::error!(
-                host,
+                host = host.name(),
                 "no placement decision cached for a listing host (bug)"
             );
             continue;
@@ -305,7 +317,7 @@ pub fn plan_placements(
         let is_foreign = foreign_suffix.is_some() || *decision == PlacementDecision::ForeignIgnored;
         if is_foreign {
             foreign_count += 1;
-            let key = foreign_suffix.unwrap_or_else(|| host.to_string());
+            let key = foreign_suffix.unwrap_or_else(|| host.name().to_string());
             *foreign_suffix_counts.entry(key).or_insert(0) += 1;
         }
         if *decision == PlacementDecision::ForeignIgnored {

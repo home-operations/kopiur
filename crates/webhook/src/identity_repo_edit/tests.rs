@@ -88,10 +88,16 @@ async fn multi_repo_consumer_is_flagged_when_any_ref_matches() {
     let client = kopiur_testkit::json_client(list, "test-ns");
 
     // Editing the SECOND-listed member flags the policy…
-    let consumers = affected_consumers(&client, "Repository/billing/edited").await;
+    let consumers =
+        affected_consumers(&client, "Repository/billing/edited", Reach::DefaultsUsers).await;
     assert_eq!(consumers, vec!["billing/pg".to_string()]);
     // …and an unrelated repository does not.
-    let consumers = affected_consumers(&client, "Repository/billing/unrelated").await;
+    let consumers = affected_consumers(
+        &client,
+        "Repository/billing/unrelated",
+        Reach::DefaultsUsers,
+    )
+    .await;
     assert!(consumers.is_empty(), "{consumers:?}");
 }
 
@@ -145,19 +151,26 @@ async fn affected_consumers_lists_cluster_wide() {
     );
     let captured_path = || log.lock().unwrap().last().cloned().unwrap_or_default();
 
-    let _ = affected_consumers(&client, "Repository/billing/nas").await;
+    let _ = affected_consumers(&client, "Repository/billing/nas", Reach::DefaultsUsers).await;
     let path = captured_path();
     assert!(
         !path.contains("/namespaces/"),
         "expected a cluster-wide LIST for a Repository, got {path:?}"
     );
 
-    let _ = affected_consumers(&client, "ClusterRepository/shared").await;
+    let _ = affected_consumers(&client, "ClusterRepository/shared", Reach::DefaultsUsers).await;
     let path = captured_path();
     assert!(
         !path.contains("/namespaces/"),
         "expected a cluster-wide LIST for a ClusterRepository, got {path:?}"
     );
+}
+
+fn defaults_only<'a>(defaults: &'a IdentityDefaults, backend: &'a Backend) -> IdentityInputs<'a> {
+    IdentityInputs {
+        defaults: Some(defaults),
+        backend,
+    }
 }
 
 /// A LIST body with one consumer `billing/pg` (with history) of `repository`.
@@ -199,6 +212,8 @@ async fn guard_repository_identity_edit_warns_on_ack_and_denies_without() {
             serde_json::json!({ "kind": "Repository", "name": "nas" }),
         ),
     ];
+    let backend: Backend =
+        serde_json::from_value(serde_json::json!({ "s3": { "bucket": "b" } })).unwrap();
     for (kind, name, namespace, repository) in cases {
         let client = kopiur_testkit::json_client(one_consumer_list(repository), "test-ns");
         let warning = guard_repository_identity_edit(
@@ -206,13 +221,15 @@ async fn guard_repository_identity_edit_warns_on_ack_and_denies_without() {
             kind,
             name,
             namespace,
-            Some(&old),
-            Some(&new),
+            defaults_only(&old, &backend),
+            defaults_only(&new, &backend),
             Some(&ack),
         )
         .await
-        .expect("an acknowledged edit is admitted")
-        .expect("an acknowledged edit with consumers warns");
+        .expect("an acknowledged edit is admitted");
+        let [warning] = warning.as_slice() else {
+            panic!("an acknowledged edit with consumers warns once: {warning:?}");
+        };
         assert!(
             warning.starts_with("identityDefaults change acknowledged: this re-identifies "),
             "{warning}"
@@ -224,8 +241,8 @@ async fn guard_repository_identity_edit_warns_on_ack_and_denies_without() {
             kind,
             name,
             namespace,
-            Some(&old),
-            Some(&new),
+            defaults_only(&old, &backend),
+            defaults_only(&new, &backend),
             None,
         )
         .await;
@@ -240,12 +257,12 @@ async fn guard_repository_identity_edit_warns_on_ack_and_denies_without() {
             kind,
             name,
             namespace,
-            Some(&old),
-            Some(&old),
+            defaults_only(&old, &backend),
+            defaults_only(&old, &backend),
             None,
         )
         .await
         .expect("no change is admitted");
-        assert_eq!(silent, None);
+        assert!(silent.is_empty(), "{silent:?}");
     }
 }

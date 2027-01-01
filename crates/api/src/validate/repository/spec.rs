@@ -1,9 +1,10 @@
 //! The `Repository` / `ClusterRepository` aggregate validators and the shared half
 //! they are both built on.
 
+use super::kopia_server::access_errors;
 use crate::backend::Backend;
 use crate::cluster_repository::{AllowedNamespaces, ClusterRepositorySpec};
-use crate::common::{CreateBehavior, MoverDefaults, RepositoryKind, RepositoryMode};
+use crate::common::{CreateBehavior, Encryption, MoverDefaults, RepositoryKind, RepositoryMode};
 use crate::error::{RepositoryError, ValidationError};
 use crate::maintenance::RepositoryMaintenanceSpec;
 use crate::repository::{RepositoryHealthSpec, RepositorySpec};
@@ -12,22 +13,25 @@ use crate::validate::*;
 
 /// The fields both repository kinds share, borrowed from either spec so the
 /// common half of [`validate_repository`] / [`validate_cluster_repository`]
-/// is written once. `server` is absent on purpose: its type differs per kind,
-/// so each wrapper validates it and hands the errors in.
-struct RepoSpecView<'a> {
-    backend: &'a Backend,
-    maintenance: Option<&'a RepositoryMaintenanceSpec>,
-    catalog: Option<&'a crate::common::CatalogBounds>,
-    identity_defaults: Option<&'a crate::common::IdentityDefaults>,
-    mover_defaults: Option<&'a MoverDefaults>,
-    mode: RepositoryMode,
-    parameters: Option<&'a crate::repository::RepositoryParameters>,
-    health: Option<&'a RepositoryHealthSpec>,
-    concurrency: Option<&'a crate::common::ConcurrencySpec>,
-    bootstrap: Option<&'a crate::repository::BootstrapSpec>,
-    schedule_defaults: Option<&'a crate::common::ScheduleDefaults>,
-    seed: Option<&'a SeedSpec>,
-    create: Option<&'a CreateBehavior>,
+/// is written once. The content of `server` is absent on purpose: its type
+/// differs per kind, so each wrapper validates it and hands the errors in.
+pub(super) struct RepoSpecView<'a> {
+    pub(super) backend: &'a Backend,
+    pub(super) maintenance: Option<&'a RepositoryMaintenanceSpec>,
+    pub(super) catalog: Option<&'a crate::common::CatalogBounds>,
+    pub(super) identity_defaults: Option<&'a crate::common::IdentityDefaults>,
+    pub(super) mover_defaults: Option<&'a MoverDefaults>,
+    pub(super) mode: RepositoryMode,
+    pub(super) parameters: Option<&'a crate::repository::RepositoryParameters>,
+    pub(super) health: Option<&'a RepositoryHealthSpec>,
+    pub(super) concurrency: Option<&'a crate::common::ConcurrencySpec>,
+    pub(super) bootstrap: Option<&'a crate::repository::BootstrapSpec>,
+    pub(super) schedule_defaults: Option<&'a crate::common::ScheduleDefaults>,
+    pub(super) seed: Option<&'a SeedSpec>,
+    pub(super) create: Option<&'a CreateBehavior>,
+    pub(super) encryption: Option<&'a Encryption>,
+    /// Whether `spec.server` is set; its content differs per kind.
+    pub(super) hosts_server: bool,
 }
 
 /// Expands to a [`RepoSpecView`] over any spec carrying the shared fields
@@ -49,6 +53,8 @@ macro_rules! repo_spec_view {
             schedule_defaults: s.schedule_defaults.as_ref(),
             seed: s.seed.as_ref(),
             create: s.create.as_ref(),
+            encryption: s.encryption.as_ref(),
+            hosts_server: s.server.is_some(),
         }
     }};
 }
@@ -104,6 +110,10 @@ fn validate_repository_common(
     if let Err(e) = validate_backend(v.backend) {
         errs.push(e);
     }
+    errs.extend(access_errors(&v));
+    // On a kopia server these blocks are refused whole by `access_errors`, so
+    // problems inside them would only be noise.
+    let direct = v.backend.kopia_server().is_none();
     if let Some(m) = v.maintenance {
         errs.extend(validate_repository_maintenance(m, cluster_scoped));
     }
@@ -142,13 +152,15 @@ fn validate_repository_common(
     {
         errs.push(e);
     }
-    errs.extend(server_errs);
-    errs.extend(validate_repository_parameters(
-        v.parameters,
-        v.mode,
-        v.backend,
-        label,
-    ));
+    if direct {
+        errs.extend(server_errs);
+        errs.extend(validate_repository_parameters(
+            v.parameters,
+            v.mode,
+            v.backend,
+            label,
+        ));
+    }
     if let Err(e) = validate_repository_health(v.health, label) {
         errs.push(e);
     }
@@ -192,9 +204,11 @@ fn validate_repository_common(
     // the cluster arm, a ClusterRepository's seed-source Secret must not pin a
     // namespace (its movers resolve credentials in the operator's own namespace,
     // which a cluster-scoped spec cannot name).
-    errs.extend(validate_repository_seed(
-        v.seed, v.backend, v.mode, v.create, kind,
-    ));
+    if direct {
+        errs.extend(validate_repository_seed(
+            v.seed, v.backend, v.mode, v.create, kind,
+        ));
+    }
     errs
 }
 

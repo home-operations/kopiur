@@ -10,9 +10,10 @@ fn browse_session_roundtrip_and_wire_shape() {
         version: 1,
         operation: Operation::BrowseSession(BrowseSessionOp { ttl_seconds: 1800 }),
         identity: sample_identity(),
-        repository: RepositoryConnect::Filesystem {
+        repository: DirectConnect::Filesystem {
             path: "/repo".into(),
-        },
+        }
+        .into(),
         target_ref: sample_target(),
         hook_plan: HookPlanSummary::default(),
         options: MoverOptions::default(),
@@ -52,9 +53,10 @@ fn externally_tagged_operation_shape() {
             create_extra_args: vec![],
         }),
         identity: sample_identity(),
-        repository: RepositoryConnect::Filesystem {
+        repository: DirectConnect::Filesystem {
             path: "/repo".into(),
-        },
+        }
+        .into(),
         target_ref: sample_target(),
         hook_plan: HookPlanSummary::default(),
         options: MoverOptions::default(),

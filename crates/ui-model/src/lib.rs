@@ -57,6 +57,7 @@
 //! | [`views::ObjectKind`] | `repository`, `clusterRepository`, `maintenance`, `snapshotPolicy`, `snapshotSchedule`, `snapshot`, `restore`, `repositoryReplication`, `snapshotReplication` | — | **none** — a new kind must be given an identity before it ships |
 //! | [`views::ReplicationKind`] | `repositoryReplication`, `snapshotReplication` | — | **none** — the two replication CRDs |
 //! | [`views::AdmittedNamespacesView`] | `all`, `none` | `{ listed: { count } }`, `{ selector: { selector } }` | **none** — exhaustive over the spec's `AllowedNamespaces` |
+//! | [`views::RepositoryAccessView`] | `direct`, `hostsWebUi` | `{ kopiaServer: { url?, login? } }` | **none** — a new way to reach a repository must be worded before it ships |
 //! | [`views::EntryKind`] | `file`, `dir`, `symlink` | `{ other: { raw: string } }` | **`other`**, not `unknown` |
 //! | [`requests::RestoreSourceBody`] | — | `{ snapshotRef: … }`, `{ fromPolicy: … }`, `{ identity: … }` | none (a request body: the client picks the variant) |
 //! | [`requests::RestoreTargetBody`] | — | `{ pvcRef: … }`, `{ pvc: … }` | none (as above) |

@@ -1,5 +1,6 @@
 //! The three route handlers and the policy lookups they share.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Json;
@@ -7,9 +8,11 @@ use axum::extract::State;
 use chrono::Utc;
 
 use kopiur_api::{Snapshot, SnapshotPolicy};
+use kopiur_ops::snapshots::{LoginRepositories, repositories_to_check};
 use kopiur_ui_model::views::{Page, RetentionPlan, SnapshotDetail, SnapshotRow};
 
 use crate::AppState;
+use crate::api::login_repositories;
 use crate::api::problem::{ApiError, not_found};
 use crate::api::snapshot_sort::{parse_sort, sort_rows};
 use crate::api::{UiPath, UiQuery, client_for, list_too_large, paginate};
@@ -46,8 +49,35 @@ pub(super) async fn list(
         ));
     }
 
-    let rows: Vec<SnapshotRow> = matched.iter().map(|s| view_row(s)).collect();
-    Ok(Json(sorted_page(rows, &q)?))
+    // No sort or filter looks at the identity, so the page is chosen first and only
+    // its own rows cost a read of their repository.
+    let unworded = LoginRepositories::default();
+    let rows = matched.iter().map(|s| view_row(s, &unworded)).collect();
+    let mut page = sorted_page(rows, &q)?;
+
+    let by_name: HashMap<(&str, &str), &Snapshot> =
+        matched.iter().map(|s| (object_key(s), &**s)).collect();
+    let shown: Vec<&Snapshot> = page
+        .items
+        .iter()
+        .filter_map(|row| by_name.get(&(row.namespace.as_str(), row.name.as_str())))
+        .copied()
+        .collect();
+    let wanted = repositories_to_check(shown.iter().copied());
+    if !wanted.is_empty() {
+        let logins = login_repositories::load(&app.source, &id, &client, &wanted).await;
+        page.items = shown.iter().map(|s| view_row(s, &logins)).collect();
+    }
+    Ok(Json(page))
+}
+
+/// What a row and its snapshot have in common.
+fn object_key(snap: &Snapshot) -> (&str, &str) {
+    let meta = &snap.metadata;
+    (
+        meta.namespace.as_deref().unwrap_or_default(),
+        meta.name.as_deref().unwrap_or_default(),
+    )
 }
 
 /// **Pure.** The window `q` asks for, taken after ordering by its `sort`, so
@@ -82,10 +112,14 @@ pub(super) async fn detail(
         .list::<Snapshot>(&id, &client, Some(&namespace))
         .await?;
 
+    let wanted = repositories_to_check([&*snap]);
+    let logins = login_repositories::load(&app.source, &id, &client, &wanted).await;
+
     let policy = match resolve_policy(&app, &id, &client, &snap, &namespace).await? {
         Some(policy) => policy,
         None => {
-            return Ok(Json(view_detail(&snap, &siblings, None, &[], Utc::now())));
+            let now = Utc::now();
+            return Ok(Json(view_detail(&snap, &siblings, None, &[], now, &logins)));
         }
     };
     // The retention preview must see the same population the operator's prune
@@ -109,6 +143,7 @@ pub(super) async fn detail(
         Some(&policy),
         &peers,
         Utc::now(),
+        &logins,
     )))
 }
 

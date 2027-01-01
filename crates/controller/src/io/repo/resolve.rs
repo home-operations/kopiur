@@ -2,6 +2,8 @@
 //! [`ResolvedRepository`] surface, from either repository kind.
 
 use super::*;
+use crate::server_access::ServerRefusal;
+use kopiur_api::validate::RepositoryUnusable;
 
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 
@@ -10,7 +12,8 @@ use kopiur_api::common::{
     CatalogBounds, DeletionProtectionSpec, Encryption, IdentityDefaults, NamespaceDeletePolicy,
     RepositoryKind, RepositoryMode, RepositoryRef, ScheduleDefaults,
 };
-use kopiur_api::{ClusterRepository, Repository};
+use kopiur_api::repository::{AnyRepository, DirectAccess, RepositoryRoute};
+use kopiur_api::{ClusterRepository, Repository, validate};
 
 /// The repository surface a backup/restore/maintenance run needs, resolved from
 /// either a namespaced [`Repository`] or a cluster-scoped [`ClusterRepository`].
@@ -29,8 +32,10 @@ pub struct ResolvedRepository {
     pub kind: RepositoryKind,
     /// The repository's storage backend (normalized from either CRD).
     pub backend: Backend,
-    /// The repository's encryption/password configuration.
-    pub encryption: Encryption,
+    /// `spec.encryption`: the password kopia decrypts the storage with. Absent for a
+    /// repository behind a kopia server. For the password a mover needs, whichever it
+    /// is, ask [`Self::route`] for its credentials.
+    pub encryption: Option<Encryption>,
     /// The repository's own namespace (`Some` for a namespaced [`Repository`],
     /// `None` for a cluster-scoped [`ClusterRepository`]). Used as the *source*
     /// namespace fallback when a credential Secret reference omits one.
@@ -112,9 +117,35 @@ pub struct ResolvedRepository {
     /// projection ([`kopiur_mover::repo_meta::backend_to_repository_connect`])
     /// requires the value as a parameter, and this field is the single source.
     pub ca_bundle_pem: Option<String>,
+    /// The kopia server refused the last connect, or was refused. Always `None` for
+    /// direct storage.
+    pub refused: Option<ServerRefusal>,
 }
 
 impl ResolvedRepository {
+    /// How kopia reaches this repository, which also decides the name its
+    /// snapshots are recorded under.
+    pub fn route(&self) -> Result<RepositoryRoute> {
+        Ok(RepositoryRoute::resolve(
+            self.backend.split(),
+            self.encryption.as_ref(),
+        )?)
+    }
+
+    /// The storage behind this repository, for work that cannot go through a kopia
+    /// server. Whoever needs it resolves with
+    /// [`resolve_storage_repository_cached`](crate::io::resolve_storage_repository_cached),
+    /// which refuses a server and tells the user, so a server here is a bug.
+    pub fn direct(&self) -> Result<DirectAccess> {
+        match self.route()? {
+            RepositoryRoute::Direct(direct) => Ok(direct),
+            RepositoryRoute::Server(server) => Err(Error::Invariant(format!(
+                "work that needs the storage was given the kopia server {}",
+                server.url()
+            ))),
+        }
+    }
+
     /// The **normalized** [`RepositoryRef`] naming the repository this actually
     /// resolved to: a namespaced `Repository` carries its effective namespace
     /// explicitly, a `ClusterRepository` carries none. Identical to running the
@@ -234,6 +265,7 @@ pub async fn resolve_repository_ref(
             let repo = api.get_opt(&name).await?.ok_or_else(|| {
                 Error::MissingDependency(format!("Repository {namespace}/{name}"))
             })?;
+            check_access(AnyRepository::from(&repo))?;
             let ca_bundle_pem =
                 resolve_backend_ca(client, &repo.spec.backend, Some(&namespace), operator_ns)
                     .await?;
@@ -245,10 +277,31 @@ pub async fn resolve_repository_ref(
                 .get_opt(&name)
                 .await?
                 .ok_or_else(|| Error::MissingDependency(format!("ClusterRepository {name}")))?;
+            check_access(AnyRepository::from(&repo))?;
             let ca_bundle_pem =
                 resolve_backend_ca(client, &repo.spec.backend, None, operator_ns).await?;
             resolved_from_cluster(repo, ca_bundle_pem)
         }
+    }
+}
+
+/// Whether anything may be started against `repo` as it is stored: its spec says how to
+/// reach it, and `status.uniqueId` agrees.
+///
+/// The repository's own reconciler parks a repository that fails this, but leaves its
+/// phase alone, so it can still say `Ready`. Every consumer therefore checks here, where
+/// each of them resolves its repository.
+///
+/// An acknowledged new URL of a kopia server is not enough: the repository's own connect
+/// there goes first, so that a backup, a restore or a delete never is the first to try.
+///
+/// The resolvers ask before they read the CA bundle as well: a `ConfigMap` that is not
+/// there is worth waiting for, and would hide that this repository needs an edit.
+pub(crate) fn check_access(repo: AnyRepository<'_>) -> Result<()> {
+    match validate::validate_repository_use(repo) {
+        Ok(_) => Ok(()),
+        Err(RepositoryUnusable::Route(e)) => Err(e.into()),
+        Err(RepositoryUnusable::Refused(e)) => Err(Error::RepositoryParked(e)),
     }
 }
 
@@ -262,8 +315,10 @@ pub(crate) fn resolved_from_namespaced(
     namespace: String,
     ca_bundle_pem: Option<String>,
 ) -> Result<ResolvedRepository> {
+    check_access(AnyRepository::from(&repo))?;
     let owner_ref = crate::io::owner_ref_for(&repo, "Repository")?;
     let mass_deletion_ack = mass_deletion_ack(&repo);
+    let refused = ServerRefusal::reported_in(AnyRepository::from(&repo).conditions());
     Ok(ResolvedRepository {
         kind: RepositoryKind::Repository,
         repo_namespace: Some(namespace),
@@ -285,6 +340,7 @@ pub(crate) fn resolved_from_namespaced(
         mass_deletion_ack,
         catalog: repo.spec.catalog,
         ca_bundle_pem,
+        refused,
     })
 }
 
@@ -295,8 +351,10 @@ pub(crate) fn resolved_from_cluster(
     repo: ClusterRepository,
     ca_bundle_pem: Option<String>,
 ) -> Result<ResolvedRepository> {
+    check_access(AnyRepository::from(&repo))?;
     let owner_ref = crate::io::owner_ref_for(&repo, "ClusterRepository")?;
     let mass_deletion_ack = mass_deletion_ack(&repo);
+    let refused = ServerRefusal::reported_in(AnyRepository::from(&repo).conditions());
     Ok(ResolvedRepository {
         kind: RepositoryKind::ClusterRepository,
         repo_namespace: None,
@@ -319,6 +377,7 @@ pub(crate) fn resolved_from_cluster(
         mass_deletion_ack,
         catalog: repo.spec.catalog,
         ca_bundle_pem,
+        refused,
     })
 }
 

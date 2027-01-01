@@ -96,8 +96,6 @@ pub(crate) trait RepoObject:
     fn spec_deletion_protection(&self) -> Option<&DeletionProtectionSpec>;
     /// `spec.onNamespaceDelete`.
     fn spec_on_namespace_delete(&self) -> NamespaceDeletePolicy;
-    /// `status.uniqueId`.
-    fn status_unique_id(&self) -> Option<&str>;
     /// `status.lastReverifyAt`.
     fn status_last_reverify_at(&self) -> Option<&str>;
 
@@ -136,6 +134,14 @@ pub(crate) trait RepoObject:
     /// The currently-observed status conditions (empty when no status).
     fn conditions(&self) -> Vec<Condition> {
         self.any().conditions().to_vec()
+    }
+
+    /// `status.uniqueId` as it is written, or `None` when this repository was never
+    /// set up ([`AnyRepository::observed_id`]). For what is compared or shown as text,
+    /// like the re-initialize ack; anything that asks which repository it is matches on
+    /// the [`ObservedRepositoryId`](kopiur_api::repository::ObservedRepositoryId).
+    fn pinned_unique_id(&self) -> Option<String> {
+        self.any().observed_id().map(|id| id.to_string())
     }
 
     /// A metadata annotation's value, if set.

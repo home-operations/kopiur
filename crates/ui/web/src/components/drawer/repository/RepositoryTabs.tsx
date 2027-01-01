@@ -11,6 +11,7 @@ import {
 import type {
   CatalogView,
   MaintenanceRow,
+  RepositoryAccessView,
   RepositoryDetail,
   RunStatusView,
 } from "../../../api/types";
@@ -18,8 +19,15 @@ import { EMPTY_CELL, humanBytes, humanCount, relativeTime } from "../../../util/
 import { admitsText } from "../../admits";
 import { type Fact, Facts } from "../../Facts";
 import { NotReported } from "../../NotReported";
-import { accessLabel, catalogCoverageNote } from "../../repository";
+import {
+  accessLabel,
+  catalogCoverageNote,
+  kopiaServer,
+  readAccess,
+  storageFact,
+} from "../../repository";
 import { LastObserved } from "../../RepositoryTable";
+import { ValueOrAbsence } from "../../StatStrip";
 import { DrawerSection, Instant } from "../DrawerSection";
 import { StopSession } from "./StopSession";
 
@@ -33,8 +41,33 @@ export function OverviewTab({ detail, now }: { detail: RepositoryDetail; now: Da
   );
 }
 
+/** A value of `spec.backend.kopiaServer`, which the server leaves out when kopia would refuse it. */
+function FromSpec({ value }: { value: string | null | undefined }) {
+  return value === null || value === undefined ? (
+    "malformed, see Conditions under Details"
+  ) : (
+    <span className="mono">{value}</span>
+  );
+}
+
+/** What the Access section adds while no web UI has reported itself. */
+function directNote(view: RepositoryAccessView): string | null {
+  const access = readAccess(view);
+  switch (access.kind) {
+    case "direct":
+      return "Movers open the storage directly.";
+    case "hostsWebUi":
+      return "The web UI is not running yet. Movers open the storage directly.";
+    case "kopiaServer":
+    case "unknown":
+      return null;
+  }
+}
+
 function StorageSections({ detail, now }: { detail: RepositoryDetail; now: Date }) {
   const { summary } = detail;
+  const server = kopiaServer(summary.access);
+  const accessNote = directNote(summary.access);
   return (
     <>
       <DrawerSection title="Storage" icon={Database}>
@@ -44,8 +77,22 @@ function StorageSections({ detail, now }: { detail: RepositoryDetail; now: Date 
             { term: "Backend", value: summary.backend ?? EMPTY_CELL },
             { term: "Mode", value: summary.mode },
             { term: "Snapshots", value: humanCount(summary.snapshotCount) },
-            { term: "Size", value: humanBytes(summary.totalSizeBytes) },
-            { term: "Index blobs", value: humanCount(summary.indexBlobCount) },
+            {
+              term: "Size",
+              value: (
+                <ValueOrAbsence
+                  value={storageFact(summary.access, humanBytes(summary.totalSizeBytes))}
+                />
+              ),
+            },
+            {
+              term: "Index blobs",
+              value: (
+                <ValueOrAbsence
+                  value={storageFact(summary.access, humanCount(summary.indexBlobCount))}
+                />
+              ),
+            },
             {
               term: "Last observed",
               value: <LastObserved at={summary.lastObservedAt} now={now} />,
@@ -63,13 +110,25 @@ function StorageSections({ detail, now }: { detail: RepositoryDetail; now: Date 
               : []),
           ]}
         />
+        {server !== null ? (
+          <p className="page__section-note">
+            Kopiur cannot see how much storage the repository uses: only the kopia server opens it.
+            The snapshots counted here are the ones the server shows this login.
+          </p>
+        ) : null}
       </DrawerSection>
 
       <DrawerSection title="Access" icon={Server}>
         <Facts
           label="Access"
           facts={[
-            { term: "Reached", value: accessLabel(summary) },
+            { term: "Reached", value: accessLabel(summary.access) },
+            ...(server !== null
+              ? [
+                  { term: "Server", value: <FromSpec value={server.url} /> },
+                  { term: "Login", value: <FromSpec value={server.login} /> },
+                ]
+              : []),
             ...(detail.server !== null && detail.server !== undefined
               ? [
                   {
@@ -90,10 +149,8 @@ function StorageSections({ detail, now }: { detail: RepositoryDetail; now: Date 
               : []),
           ]}
         />
-        {detail.server === null || detail.server === undefined ? (
-          <p className="page__section-note">
-            No repository server is running; movers connect to the storage backend directly.
-          </p>
+        {accessNote !== null && (detail.server === null || detail.server === undefined) ? (
+          <p className="page__section-note">{accessNote}</p>
         ) : null}
       </DrawerSection>
 
@@ -118,9 +175,9 @@ function StorageSections({ detail, now }: { detail: RepositoryDetail; now: Date 
 }
 
 /** The discovered count, qualified when the scan saw only part of the repository. */
-function discoveredWithCoverage(catalog: CatalogView): string {
+function discoveredWithCoverage(catalog: CatalogView, access: RepositoryAccessView): string {
   const base = humanCount(catalog.discoveredBackupCount);
-  const note = catalogCoverageNote(catalog.coverage);
+  const note = catalogCoverageNote(catalog.coverage, access);
   return note === null || base === EMPTY_CELL ? base : `${base} (${note})`;
 }
 
@@ -134,7 +191,10 @@ function CatalogSections({ detail, now }: { detail: RepositoryDetail; now: Date 
           <Facts
             label="Catalog"
             facts={[
-              { term: "Discovered backups", value: discoveredWithCoverage(detail.catalog) },
+              {
+                term: "Discovered backups",
+                value: discoveredWithCoverage(detail.catalog, detail.summary.access),
+              },
               { term: "Foreign snapshots", value: humanCount(detail.catalog.foreignSnapshotCount) },
               { term: "Last scan", value: <Instant at={detail.catalog.lastRefreshAt} now={now} /> },
             ]}
@@ -222,19 +282,48 @@ export function SessionsSection({ detail, now }: { detail: RepositoryDetail; now
 
 export function MaintenanceCoverage({
   maintenance,
+  access,
   now,
 }: {
   maintenance: MaintenanceRow | null | undefined;
+  access: RepositoryAccessView;
   now: Date;
 }) {
-  if (maintenance === null || maintenance === undefined) {
-    return (
-      <p className="page__section-note">
-        No Maintenance resource governs this repository, so it grows without bound. Check that{" "}
-        <span className="mono">spec.maintenance</span> is not disabled.
-      </p>
-    );
+  const facts =
+    maintenance !== null && maintenance !== undefined ? (
+      <MaintenanceFacts maintenance={maintenance} now={now} />
+    ) : null;
+  switch (readAccess(access).kind) {
+    case "direct":
+    case "hostsWebUi":
+      return (
+        facts ?? (
+          <p className="page__section-note">
+            No Maintenance resource governs this repository, so it grows without bound. Check that{" "}
+            <span className="mono">spec.maintenance</span> is not disabled.
+          </p>
+        )
+      );
+    case "kopiaServer":
+      return (
+        <>
+          <p className="page__section-note">
+            The kopia server&apos;s owner runs maintenance. Kopiur never does for this repository,
+            and cannot see when it last ran.
+          </p>
+          {facts}
+        </>
+      );
+    case "unknown":
+      return (
+        facts ?? (
+          <p className="page__section-note">No Maintenance resource governs this repository.</p>
+        )
+      );
   }
+}
+
+function MaintenanceFacts({ maintenance, now }: { maintenance: MaintenanceRow; now: Date }) {
   const manual = maintenance.manualRun;
   return (
     <Facts

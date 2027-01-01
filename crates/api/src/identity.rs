@@ -52,6 +52,21 @@
 //! repository never collide on a same-named namespace. [`classify_hostname`]
 //! recovers the namespace/cluster split on the read path (retention, discovered
 //! `Snapshot` placement).
+//!
+//! ### Policy-side and recorded identities
+//!
+//! What this module resolves is what a policy calls itself, and
+//! `SnapshotPolicy.status.resolved` stores exactly that. kopia may record another
+//! name: through a kopia server with `snapshotIdentity: Login`, every policy is
+//! recorded under the login ([`RecordedIdentity`]).
+//!
+//! - Policies are compared with each other, and with what they called themselves
+//!   before, by their own names. The mapping never merges two of them, so the
+//!   collision and fork checks need nothing else.
+//! - Anything handed to kopia, or compared with a listing, a `Snapshot` or a
+//!   `Restore`, is the recorded name: [`RecordedLookup::for_policy`].
+//! - A namespace or cluster is read from a recorded name only through
+//!   [`policy_identity_of`].
 
 use std::collections::BTreeMap;
 
@@ -63,6 +78,7 @@ use crate::error::ValidationResult;
 mod expr;
 mod hostname;
 mod policy;
+mod recorded;
 
 #[cfg(doc)]
 use expr::identity_context;
@@ -72,6 +88,9 @@ pub use expr::validate_identity_expr;
 use expr::{NAMESPACE_ALIAS, alias_namespace_ident, restore_source};
 pub use hostname::{HostClass, classify_hostname};
 pub use policy::resolve_policy_identity;
+pub use recorded::{
+    RecordedIdentity, RecordedLookup, SourcePath, decode_login_path, policy_identity_of,
+};
 
 /// Maximum CEL expression length accepted at admission: the cost-budget surrogate
 /// (`cel` has no cost API); 1 KiB bounds parse/eval work on adversarial input.

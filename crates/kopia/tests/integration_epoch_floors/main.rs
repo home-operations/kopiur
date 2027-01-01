@@ -61,7 +61,7 @@
 #![cfg(unix)]
 
 use kopiur_kopia::client::SetParametersArgs;
-use kopiur_kopia::{ConnectSpec, KopiaClient, MaintenanceMode};
+use kopiur_kopia::{ConnectSpec, DirectClient, KopiaClient, MaintenanceMode};
 
 mod epoch_parameter_floors;
 mod maintenance_owner;
@@ -100,11 +100,10 @@ fn isolated_client(config_dir: &std::path::Path) -> KopiaClient {
 }
 
 /// A fresh filesystem repository with kopia's default parameters, plus its client.
-async fn fresh_repo() -> (KopiaClient, tempfile::TempDir, tempfile::TempDir) {
+async fn fresh_repo() -> (DirectClient, tempfile::TempDir, tempfile::TempDir) {
     let repo = tempfile::tempdir().unwrap();
     let cfg = tempfile::tempdir().unwrap();
-    let client = isolated_client(cfg.path());
-    client
+    let client = isolated_client(cfg.path())
         .repository_create(
             &ConnectSpec::Filesystem {
                 path: repo.path().to_path_buf(),
@@ -119,7 +118,7 @@ async fn fresh_repo() -> (KopiaClient, tempfile::TempDir, tempfile::TempDir) {
 
 /// The epoch parameters the repository ACTUALLY reports. Every assertion about what did or
 /// did not apply reads through here rather than trusting the CLI's exit code.
-async fn observed(client: &KopiaClient) -> kopiur_kopia::model::EpochParameters {
+async fn observed(client: &DirectClient) -> kopiur_kopia::model::EpochParameters {
     client
         .repository_status()
         .await

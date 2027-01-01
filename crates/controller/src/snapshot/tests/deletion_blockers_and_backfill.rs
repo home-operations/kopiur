@@ -32,6 +32,46 @@ fn stuck_finalizer_hint_names_the_escape_hatch_and_keeps_the_original_message() 
     assert!(msg.contains("without deleting the kopia snapshot"));
 }
 
+/// A repository nobody can use as it is stored blocks the cleanup for as long as nobody
+/// edits it, so these need the way out as well. Their cause stays typed.
+#[test]
+fn an_unusable_repository_carries_the_stuck_finalizer_hint_too() {
+    use crate::error::Error;
+    use kopiur_api::RouteError;
+    let parked: kopiur_api::ValidationError =
+        kopiur_api::error::ServerAccessError::UrlChangeNotAcknowledged {
+            url: "https://kopia:51515".into(),
+        }
+        .into();
+    let missing = RouteError::MissingEncryption { backend: "S3" };
+    for cause in [
+        Error::Route(missing),
+        Error::RepositoryParked(parked.clone()),
+        Error::ServerRepositoryRefused(parked),
+    ] {
+        let (class, text) = (cause.class(), cause.to_string());
+        let reason = cause.repository_unusable().expect("unusable").0;
+        let hinted = super::hint_deletion_blocker(cause, "team-a", "nightly-1");
+        let message = hinted.to_string();
+        assert!(message.starts_with(&text), "{message}");
+        for part in [
+            crate::consts::SKIP_SNAPSHOT_CLEANUP_ANNOTATION,
+            "team-a/nightly-1",
+        ] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
+        assert_eq!(hinted.class(), class);
+        let condition = hinted.repository_unusable().expect("still unusable");
+        assert_eq!(condition, (reason, message.clone()));
+        let event = crate::io::reconcile_failure_event(&hinted, 0);
+        assert!(
+            event
+                .note
+                .contains(crate::consts::SKIP_SNAPSHOT_CLEANUP_ANNOTATION)
+        );
+    }
+}
+
 #[test]
 fn deletion_blockers_carry_the_stuck_finalizer_hint_including_a_missing_ca_bundle() {
     use crate::error::Error;

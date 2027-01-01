@@ -47,6 +47,18 @@ async function open(response: Response) {
   return { verdict, panel, pill };
 }
 
+describe("Policy drawer — its kopia identity", () => {
+  it("keeps the name kopia records its snapshots under beside its own", async () => {
+    const recordedIdentity = "kopiur@home:/media/nightly/data";
+    const { panel } = await open(
+      withRow({}, { identity: "nightly@media:/data", recordedIdentity }),
+    );
+    const region = within(panel).getByRole("region", { name: "What it backs up" });
+    expect(region).toHaveTextContent("Kopia identitynightly@media:/data");
+    expect(region).toHaveTextContent(`Recorded as${recordedIdentity}`);
+  });
+});
+
 describe("Policy drawer — the state every screen agrees on", () => {
   it("is failed, and names the repository, when one it writes into does not exist", async () => {
     const { verdict, panel, pill } = await open(

@@ -6,6 +6,7 @@ use api::restore::RestoreSpec;
 
 use super::decode::{decode_object_spec, decode_old_spec, object_namespace, raw_object};
 use super::response::with_warnings;
+use super::server_access::refuse_foreign_repository;
 use super::tenancy_gate::{DenialPrefix, apply_tenancy, tenancy_for};
 use crate::error::{AdmissionError, AdmissionResult};
 use crate::referent::{self, Referent, missing_referent_warning};
@@ -42,6 +43,8 @@ pub(super) async fn handle_restore(
             DenialPrefix::Bare,
             &mut warnings,
         )?;
+        let namespace = req.namespace.as_deref();
+        refuse_foreign_repository(req, repo, namespace, namespace, client).await?;
     }
 
     // `fromPolicy` repository selection (#368): decided by the shared
@@ -69,16 +72,26 @@ pub(super) async fn handle_restore(
                 &format!("SnapshotPolicy \"{policy_ns}/{}\"", fp.name),
             ));
         }
-        if let Referent::Found(policy) = policy
-            && let Err(e) = api::snapshot_policy::select_restore_repository(
+        if let Referent::Found(policy) = policy {
+            let selected = api::snapshot_policy::select_restore_repository(
                 &policy.spec,
                 &fp.name,
                 policy_ns,
                 spec.repository.as_ref(),
                 restore_ns,
             )
-        {
-            return Err(AdmissionError::Invalid(vec![e]));
+            .map_err(|e| AdmissionError::Invalid(vec![e]))?;
+            // An explicit `spec.repository` was asked above.
+            if spec.repository.is_none() {
+                refuse_foreign_repository(
+                    req,
+                    &selected,
+                    Some(policy_ns),
+                    Some(restore_ns),
+                    Some(client),
+                )
+                .await?;
+            }
         }
     }
 

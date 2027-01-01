@@ -1,0 +1,1 @@
+sync only supports directly-connected repositories

@@ -20,7 +20,7 @@
 //! * timeout / IO error — abort.
 //!
 //! Aborting kills kopia with its stdin still open, so no manifest is ever written
-//! (see [`kopiur_kopia::KopiaClient::snapshot_create_stdin_outcome_with`]).
+//! (see [`kopiur_kopia::DirectClient::snapshot_create_stdin_outcome_with`]).
 //!
 //! # Where the data does NOT go
 //!

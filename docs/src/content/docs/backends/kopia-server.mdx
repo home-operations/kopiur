@@ -1,0 +1,438 @@
+---
+title: Kopia server
+---
+
+import { Code } from "@astrojs/starlight/components";
+import { region } from "@utils/region";
+import examplesBackendsKopiaServer from "@repo/deploy/examples/backends/kopia-server.yaml?raw";
+
+This backend sends backups **through a kopia repository server you already run**, started with `kopia server start`. Kopiur logs in as a kopia user. It never touches the storage, and it never learns the repository password.
+
+Use it when that server already holds backups from laptops or other machines and you want your cluster in the same repository, or when you don't want the storage credentials in the cluster.
+
+If you can give Kopiur the storage directly, do that instead. The other [backends](/backends/) are simpler and support [more features](#what-doesnt-work).
+
+:::note[Which one do I want?]
+
+|                                 | `spec.backend.kopiaServer`                     | [`spec.server`](/server/)                               |
+| ------------------------------- | ---------------------------------------------- | ------------------------------------------------------- |
+| What it does                    | Backs up **to** a kopia server you already run | Runs kopia's **web UI** for a repository Kopiur manages |
+| Who runs `kopia`                | You                                            | Kopiur                                                  |
+| Who has the repository password | The server only                                | Kopiur                                                  |
+
+They can't be combined on one repository.
+
+:::
+
+## Set it up from nothing
+
+You need shell access to the machine that runs the server, and an address your cluster can reach. The examples use `kopia.example.com:51515` and a kopia user called `kopiur@cluster-a`.
+
+### 1. On the server
+
+Skip the parts you already have. Run everything as the user that owns the repository.
+
+**Create a repository.** The two `--override` flags give the server a fixed name, so that it still counts as the [maintenance](#maintenance) owner if its hostname changes:
+
+```console
+$ export KOPIA_PASSWORD='the-repository-password'
+$ kopia repository create filesystem --path /srv/kopia/repo \
+    --override-username admin --override-hostname kopia-server
+```
+
+**Create the user Kopiur logs in as.** kopia asks for a password. This is the one that goes into the Kubernetes Secret:
+
+```console
+$ kopia server user add kopiur@cluster-a
+```
+
+**Allow that user to write as each policy.** Read [what these rules allow](#what-the-access-rules-allow) first. With `snapshotIdentity: Login` you skip this step:
+
+```console
+$ kopia server acl enable
+$ kopia server acl add --user kopiur@cluster-a --access FULL --target type=snapshot
+$ kopia server acl add --user kopiur@cluster-a --access FULL --target type=policy
+```
+
+:::caution[Run `acl enable` before you add the first rule]
+
+`acl enable` installs kopia's default rules, which let every user work with their own snapshots. If you add a rule first, kopia uses only that rule and every other user is locked out. If that already happened, `kopia server acl enable --reset` brings the defaults back. Check your own rules afterwards with `kopia server acl list`.
+
+If the server already uses rules, `acl enable` says `ACLs already enabled` and you can go straight to `acl add`.
+
+:::
+
+**Start the server.** The first time, let it generate a certificate:
+
+```console
+$ kopia server start --address 0.0.0.0:51515 \
+    --tls-generate-cert --tls-generate-cert-name kopia.example.com \
+    --tls-cert-file /srv/kopia/tls.crt --tls-key-file /srv/kopia/tls.key \
+    --server-control-username control --server-control-password 'the-control-password'
+SERVER CERT SHA256: 310f37daa9815967fcd2d0232a27b0b6707a3270badcd69b83a2ae180d5f0664
+SERVER ADDRESS: https://[::]:51515
+```
+
+Later starts must leave out both `--tls-generate-cert` flags. kopia refuses to start when they would overwrite a certificate.
+
+**If the server was already running**, it doesn't notice the new user and rules for several minutes. Tell it now, or restart it:
+
+```console
+$ kopia server refresh --address https://kopia.example.com:51515 \
+    --server-control-username control --server-control-password 'the-control-password' \
+    --server-cert-fingerprint 310f37daa9815967fcd2d0232a27b0b6707a3270badcd69b83a2ae180d5f0664
+```
+
+`kopia server refresh` wants the fingerprint **without** colons.
+
+### 2. Get the fingerprint
+
+The server prints it as `SERVER CERT SHA256` when it generates the certificate. To read it later, run this on the server:
+
+```console
+$ openssl x509 -in /srv/kopia/tls.crt -noout -fingerprint -sha256
+sha256 Fingerprint=31:0F:37:DA:...
+```
+
+You can also ask over the network. That shows whatever certificate answers, so compare it with the server's own before you trust it:
+
+```console
+$ openssl s_client -connect kopia.example.com:51515 </dev/null 2>/dev/null \
+    | openssl x509 -noout -fingerprint -sha256
+```
+
+Kopiur accepts it with or without colons. It must be the fingerprint of the server's own certificate, not of the CA that signed it.
+
+### 3. In the cluster
+
+Put the user's password in the Secret, and your address and fingerprint in the `Repository`:
+
+<Code code={region(examplesBackendsKopiaServer, "repository")} lang="yaml" />
+
+There is no `encryption` block and no `create` block. The server holds the repository password, and Kopiur never creates a repository through a server.
+
+## Try it end-to-end
+
+The example file also has a small smoke test: a PVC, a `SnapshotPolicy` and a `Snapshot`.
+
+If your storage class has no CSI snapshots, add `copyMethod: Direct` to the `spec` of the `SnapshotPolicy` first. Otherwise the backup doesn't start. See [Copy methods](/copy-methods/).
+
+```console
+$ kubectl create namespace backups
+$ kubectl apply -f deploy/examples/backends/kopia-server.yaml
+$ kubectl -n backups wait --for=condition=Ready repository/kopia-server-primary --timeout=2m
+```
+
+`kubectl apply` reports one error: it can't handle the `Snapshot`, which uses `generateName`. Everything else is applied. Once the repository is `Ready`, create the `Snapshot`. The objects that already exist now report `AlreadyExists`, which is fine:
+
+```console
+$ kubectl create -f deploy/examples/backends/kopia-server.yaml
+$ kubectl -n backups get snapshots -w
+```
+
+Look at it from the server too. Always add `--json` there: without it, kopia leaves out other users' snapshots.
+
+```console
+$ kopia snapshot list --all --json
+```
+
+Clean up:
+
+```console
+$ kubectl -n backups delete snapshot --all       # also deletes the kopia snapshot
+$ kubectl -n backups delete snapshotpolicy smoke
+$ kubectl -n backups delete pvc smoke-data
+```
+
+## Fields reference (`backend.kopiaServer`)
+
+| Field                     | Required | Default              | What it controls                                                                                                            |
+| ------------------------- | -------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `url`                     | yes      | —                    | `https://host:port`, and nothing after it. Without a port it means 443, while kopia listens on 51515 by default.            |
+| `trust`                   | no       | `systemRoots`        | How to check the server's certificate. See [below](#trusting-the-certificate).                                              |
+| `login.username`          | yes      | —                    | The part of the kopia user before the `@`. Lowercase letters, digits, `.`, `_` and `-`.                                     |
+| `login.hostname`          | yes      | —                    | The part after the `@`, with the same characters. It is only a name, not an address.                                        |
+| `login.passwordSecretRef` | yes      | key `KOPIA_PASSWORD` | The Secret with that user's password. Use a Secret that holds nothing else. On a `ClusterRepository`, set `namespace:` too; left out, it means the operator's namespace. |
+| `snapshotIdentity`        | no       | `PerPolicy`          | Which name snapshots are stored under. See [below](#whose-name-snapshots-are-stored-under).                                 |
+
+### Trusting the certificate
+
+Set one of these under `trust`:
+
+- **`fingerprint: { sha256: … }`** accepts exactly one certificate. Use it for the certificate kopia generates. When the certificate changes, backups fail until you update the fingerprint. kopia doesn't check the host name in this mode.
+- **`caBundle: { name: …, key: … }`** trusts a private CA from a `ConfigMap`. `key` defaults to `ca.crt`. The `ConfigMap` lives in the `Repository`'s namespace, or in the operator's namespace for a `ClusterRepository`. The certificate must name the host in `url`.
+- **`systemRoots: {}`**, the default, trusts the public CAs. The certificate must name the host in `url`.
+
+## Whose name snapshots are stored under
+
+kopia files every snapshot under `username@hostname:path`, and a server decides what a user may do by that name.
+
+|                       | `PerPolicy` (default)                                  | `Login`                                   |
+| --------------------- | ------------------------------------------------------ | ----------------------------------------- |
+| Stored as             | `pg@billing:/pvc/data`                                 | `kopiur@cluster-a:/billing/pg/pvc/data`   |
+| Rules on the server   | Two, which let Kopiur touch **every** user's snapshots | None                                      |
+| `kopia` on the server | Shows the same names as any other Kopiur repository    | Shows one user with long paths            |
+| Not available         | —                                                      | `upload.maxParallelSnapshots` on a policy |
+
+**Use `Login` if anyone else's backups are on that server.** Kopiur can then only reach its own. Use `PerPolicy` when the server is only for Kopiur, or when you want the usual names, for example to restore with plain `kopia`.
+
+In `Login` mode the path is `/<policy hostname>/<policy username><source path>`. A `Restore` with `source.identity` needs the name as stored. You can read it in three places:
+
+- `kubectl kopiur snapshots list -o wide` shows `pg@billing:/pvc/data (recorded as kopiur@cluster-a:/billing/pg/pvc/data)`;
+- the [web console](/ui/#a-repository-behind-a-kopia-server) shows it as "Recorded as";
+- `kopia snapshot list --all --json` on the server shows only this name.
+
+:::caution[Choose before the first backup]
+
+Changing `snapshotIdentity` or `login` later starts a new history. The old snapshots stay on the server, but your policies no longer find them. Kopiur refuses the change until you acknowledge it with the `kopiur.home-operations.com/allow-identity-change` annotation.
+
+:::
+
+### Moving an existing policy here
+
+To move a `SnapshotPolicy` from a bucket to a server, or back:
+
+1. **Create the new `Repository` first** and wait until it is `Ready`.
+2. Then change `spec.repository` of the policy.
+
+In this order Kopiur can compare the two repositories. If the new one doesn't exist yet, it can't, and you only get a warning where you would otherwise be stopped.
+
+- **To or from a server with `snapshotIdentity: Login`**, the policy's snapshots get another name. Kopiur refuses the edit until the policy has the `kopiur.home-operations.com/allow-identity-change` annotation. New snapshots start a separate history. The older ones keep their old names in the old repository, and nothing copies them.
+- **With `PerPolicy`** the names stay the same, so there is nothing to acknowledge.
+- **A restore that [inherits the security context of a snapshot](/security-context/#snapshot--inherit-the-backups-recorded-identity-restore)** reads it from the `Snapshot` objects of the repository it restores from. After you point a policy at a second `Repository` object, such a restore waits until that object has listed the snapshots on the server.
+
+### What the access rules allow
+
+With the two rules for `PerPolicy`, whoever has the login's password can:
+
+- **see, restore and delete every snapshot of every user** on that server, not only Kopiur's;
+- **change every user's policies**, including the global one that applies to everybody.
+
+kopia has no narrower rule that lets one user write under many names it can't list beforehand. If that is too much, use `Login`, or give Kopiur a repository of its own.
+
+Add both rules or neither. With only the snapshot rule, a plain `kopia snapshot create` reports a failure but leaves the snapshot behind, and each retry adds another. Kopiur sets the policy first, so it stops before that. The backup fails, and its condition names the two commands to run.
+
+Rules control names, not content. Any user of the server who knows an object's ID can read that object.
+
+## Which namespaces can use it
+
+**A `Repository` on a kopia server works only in its own namespace.** A `SnapshotPolicy`, `Snapshot` or `Restore` in another namespace that points at it is refused by the webhook, and reports `KopiaServerNotAllowed` on a cluster without the webhook. [Credential projection](/movers/#let-kopiur-project-the-credentials-secret-recommended-for-shared-repos) doesn't lift that. A backup in another namespace would load a Secret from there and send it to whatever address the `Repository` names, and whoever edits the `Repository` may not be allowed to read that Secret.
+
+To share a server between namespaces, a cluster admin creates a [`ClusterRepository`](/repositories/) for it. Its movers run in the namespace of the policy and load a Secret with the name from `login.passwordSecretRef` **from that namespace**. So either put the login Secret into each namespace, or turn on credential projection, which copies it for each run.
+
+:::caution[Who can edit a `Repository` can read the Secrets next to it]
+
+A `Repository` names a Secret and a server, and Kopiur sends the value of that Secret to that server as the password. Somebody who may create or edit `Repository` objects can therefore point one at a server of their own and collect Secrets of that namespace, even if RBAC doesn't let them read Secrets. Give that permission only to people who may read the namespace's Secrets. For `ClusterRepository` objects that means cluster admins.
+
+:::
+
+## What doesn't work
+
+These need direct access to the storage, which a server doesn't give.
+
+| Feature                                                                        | With `backend.kopiaServer`                                                                             |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| [Maintenance](#maintenance)                                                    | The server's job. `maintenance.enabled: true` is rejected, and so is a `Maintenance` that points here. |
+| Bandwidth limits, `moverDefaults.throttle`                                     | Rejected. Set them on the server.                                                                      |
+| [`RepositoryReplication`](/replication/)                                       | Rejected as source and as destination.                                                                 |
+| [`SnapshotReplication`](/snapshot-replication/)                                | Rejected as source and as destination.                                                                 |
+| [`spec.seed`](/repositories/#seed--initialize-a-new-repository-from-a-replica) | Rejected here, and a server can't be the source of a seed.                                             |
+| `encryption`, `create`, `parameters`                                           | Rejected. They belong to whoever created the repository.                                               |
+| `health.indexBlobWarnThreshold`                                                | Rejected. The index can't be read through a server.                                                    |
+| [`spec.server`](/server/)                                                      | Rejected.                                                                                              |
+| Using a `Repository` from another namespace                                    | Rejected. Use a [`ClusterRepository`](#which-namespaces-can-use-it).                                   |
+| Switching a repository between a server and direct storage                     | Rejected by the CRD itself. Create a new `Repository`.                                                 |
+
+Backups, schedules, retention, restores, verification and [browsing](/cli/browse/) work as usual.
+
+### Maintenance
+
+Maintenance is what frees space after snapshots are deleted. Kopiur doesn't run it here, so **the server has to**. A running `kopia server` does it by itself if it owns maintenance. Check that on the server:
+
+```console
+$ kopia maintenance info
+Owner: admin@kopia-server
+```
+
+The owner must be the name the server itself uses, which `kopia repository status` shows. If it isn't, run `kopia maintenance set --owner me` there. If maintenance never runs, the storage keeps growing even though Kopiur deletes old snapshots.
+
+## What works differently
+
+### A restore that finds nothing fails
+
+A server leaves out snapshots the login may not see, without saying so. "No snapshot found" can therefore mean "you are not allowed to see it". Bringing up an empty volume would then look like data loss, so a [`Restore` from a policy](/restores/#onmissingsnapshot--fail-closed-vs-proceed) **fails** by default. With other backends it continues with an empty volume.
+
+If you use [deploy-or-restore](/restores/#deploy-or-restore-gitops), say so in the `Restore`:
+
+```yaml
+policy:
+  onMissingSnapshot: Continue
+```
+
+Check first that the login sees the snapshots you expect.
+
+### Other people's snapshots
+
+With `PerPolicy`, other users' snapshots show up in the cluster as [discovered](/repositories/#the-catalog--discovered-snapshots) `Snapshot` objects. Kopiur doesn't delete them on its own: discovered ones are always kept, and `catalog.adoption` defaults to `Ignore` with this backend. If you set it to `Adopt`, retention may prune another writer's snapshots when they match a policy's identity.
+
+Kopiur also never takes "not in the list" as "deleted". For the same reason `status.catalog.coverage` always reads `Partial` here, which is not a fault.
+
+### A deletion the server refuses
+
+Deleting a `Snapshot` deletes its kopia snapshot. If the server refuses, or hides the snapshot, the object stays in `Deleting`, and its `KopiaSnapshotDeleted` condition says why:
+
+| Reason                      | Meaning                                                                                           |
+| --------------------------- | ------------------------------------------------------------------------------------------------- |
+| `KopiaServerRefusedDelete`  | It exists, and the login may not delete it. The message has the commands that allow it.           |
+| `KopiaSnapshotNotVisible`   | It is gone, or hidden from the login. Kopiur can't tell which; look on the server.                |
+| `SnapshotRepositoryUnknown` | Nothing shows that it was taken in the `Repository` that has this name now. Nothing is attempted. |
+| `RepositoryReadOnly`        | The repository is `mode: ReadOnly`. Nothing is attempted.                                         |
+| `RepositoryRefusedByServer` | The server refuses the login, or its certificate isn't trusted. Nothing is attempted until the repository connects again, and then it goes on by itself within five minutes. |
+
+For the first two Kopiur asks the server again only every 30 minutes, because it can't see that you changed the rules. To have it ask at once, clear the conditions of the `Snapshot`:
+
+```console
+$ kubectl -n billing patch snapshot pg-manual --subresource=status --type=merge \
+    -p '{"status":{"conditions":[]}}'
+```
+
+If the same condition is back a few seconds later, run it once more. The first time only clears away the finished delete Job, and only when that is at least a minute old.
+
+Snapshots that are kept because the server refuses or hides them don't count towards the [mass-deletion breaker](/repositories/#deletionprotection--the-mass-deletion-circuit-breaker). Deletions you ask for while the login is refused, or while the repository is `ReadOnly`, do count, because they all go at once afterwards.
+
+To give up the object and leave the kopia snapshot where it is, annotate the `Snapshot` with [`kopiur.home-operations.com/skip-snapshot-cleanup: "true"`](/backups/#what-delete-needs-to-succeed).
+
+:::caution[Deleting and recreating the `Repository`]
+
+`Snapshot` objects remember which `Repository` object they were taken in. If you delete one and create it again, even with the same settings, deletions of the older `Snapshot`s are held with `SnapshotRepositoryUnknown` and need the annotation above.
+
+:::
+
+### Read-only is a promise by Kopiur
+
+`mode: ReadOnly` works: Kopiur then only reads. It refuses backups, applies no pins, adopts nothing, and holds deletions until the mode is `ReadWrite` again. But **the server doesn't enforce it**. kopia accepts writes through a server from a client that connected read-only. Anyone who can `exec` into a mover or [browse](/cli/browse/) pod of this repository could still write or delete.
+
+## Changing things later
+
+### The password
+
+1. Set the new password on the server, then make it take effect:
+
+   ```console
+   $ kopia server user set kopiur@cluster-a
+   $ kopia server refresh --address https://kopia.example.com:51515 …
+   ```
+
+   The old password works until the refresh, or until a restart.
+
+2. Update the Kubernetes Secret. Kopiur notices the change and connects again by itself. The same happens when you correct a wrong password. A second change within two minutes waits until those are over.
+
+   Two kinds of repository read two different Secrets:
+
+   - For a `Repository` it is always the one in the `Repository`'s own namespace. Leave `login.passwordSecretRef.namespace` out. If it names another namespace, a changed Secret is only noticed at the next scheduled check, by default within 30 minutes.
+   - For a `ClusterRepository` it is the one in `login.passwordSecretRef.namespace`, or in the operator's namespace if that is left out.
+
+Backups that start between the two steps fail. Set [`suspend: true`](/repositories/#suspend--pause-a-repository) on the repository first if that matters.
+
+### The address
+
+kopia gives no way to tell that a different address leads to the same repository. Kopiur therefore refuses a changed `url` until you confirm that it is the same repository, with an annotation whose value is the new URL:
+
+```yaml
+metadata:
+  annotations:
+    kopiur.home-operations.com/allow-server-url-change: https://kopia-new.example.com:51515
+spec:
+  backend:
+    kopiaServer:
+      url: https://kopia-new.example.com:51515
+```
+
+Set both in one edit. The error names the annotation and the value. The annotation only counts for this one URL, so you can leave it in Git. On a cluster without the webhook the edit is stored, but nothing runs against the new address until the annotation is there.
+
+Kopiur then connects to the new address. Until that has worked, backups, restores, pins, verification, deletions and [browsing](/cli/browse/) wait with the reason `RepositoryAccessInvalid`. They go on by themselves; a deletion can take a few minutes longer.
+
+A repository that never connected can be edited freely. If the new server holds **another** repository, create a new `Repository` instead.
+
+### The certificate
+
+With a pinned fingerprint, put the new one in `trust.fingerprint.sha256`. With `caBundle` you only need to act when the CA itself changes.
+
+## Upgrading and downgrading
+
+**Install the new CRDs before you use this backend.** The chart keeps them in its `crds/` directory, which Helm installs once and never upgrades. After `helm upgrade`, apply them yourself, from a checkout of the version you upgraded to:
+
+```console
+$ kubectl apply --server-side -f deploy/crds/
+```
+
+Flux or Argo do this for you when they are set to replace CRDs. See [CRD lifecycle](/install/#crd-lifecycle).
+
+Then **wait until the new operator has rolled out** (`kubectl rollout status`) before you create the first repository with `kopiaServer`. A pod of the old version can't read it, as below.
+
+:::danger[Before you downgrade, remove every repository that uses `kopiaServer`]
+
+An older operator can't read a repository without `encryption`. One such object is enough to stop it from reading **any** repository of that kind. Find them, and delete them first:
+
+```console
+$ kubectl get repositories,clusterrepositories -A -o json \
+    | jq -r '.items[] | select(.spec.backend.kopiaServer) | "\(.kind) \(.metadata.namespace // "-")/\(.metadata.name)"'
+```
+
+:::
+
+## Troubleshooting
+
+Look at the `Ready` condition first. It says what is wrong and how to fix it, in Kopiur's words:
+
+| Object       | Reason                       | Meaning                                                                                                                                                   |
+| ------------ | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Repository` | `ServerAccessDenied`         | The login was refused: wrong password, or no such user. A corrected Secret is tried by itself.                                                            |
+| `Repository` | `ServerCertificateUntrusted` | The certificate isn't the one in `trust`. If you didn't change it, find out who did.                                                                      |
+| `Repository` | `BackendUnreachable`         | The repository has worked before, and the server doesn't answer now. It is `Degraded`, backups wait, and it recovers by itself.                          |
+| `Repository` | `RepositoryUnavailable`      | The **first** connect didn't reach the server. The repository is `Failed`, with kopia's own text. See [below](#the-first-connect-didnt-reach-the-server). |
+| any          | `RepositoryAccessInvalid`    | The repository can't be used as it is stored, for example because of an unconfirmed `url`. The repository's own condition has the same reason and the fix. |
+| any          | `KopiaServerNotAllowed`      | This object needs the storage itself. See [what doesn't work](#what-doesnt-work).                                                                         |
+
+### The first connect didn't reach the server
+
+This is the usual result of a typo in the address, a closed port or a server that isn't running yet. A repository that has never connected goes to `Failed`, and starting the server is not enough to get it out. What does:
+
+- **Correcting the `Repository`**, such as its `url`. Kopiur tries again at once.
+- **Asking for another try**, when the mistake was not in the `Repository`:
+
+  ```console
+  $ kubectl -n backups annotate repository kopia-server-primary --overwrite \
+      kopiur.home-operations.com/reverify-requested-at="$(date -u +%FT%TZ)"
+  ```
+
+- **Waiting.** Kopiur tries again by itself when the finished connect Job is removed, an hour after it ended, or after `moverDefaults.ttlSecondsAfterFinished`.
+
+See [Retry a `Failed` repository](/repository-health/#retry-a-failed-repository).
+
+### What kopia says
+
+A failed backup keeps kopia's own words in `status.failure`, and every run has them in the log of its mover pod. Search there for the part of the text shown here:
+
+| Text                                                                                    | Meaning                                                                                                | What to do                                                                                                                                                                       |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PermissionDenied desc = access denied for kopiur@cluster-a`                            | The user doesn't exist or the password is wrong. kopia says the same for both.                         | On the server: `kopia server user list`. Set the password again if needed, then run `kopia server refresh`. Check that the Secret has the user's password, not the repository's. |
+| `error writing policy manifest: access denied`                                          | A rule for `PerPolicy` is missing.                                                                     | Add [both rules](#1-on-the-server) and refresh, or use `Login`.                                                                                                                  |
+| `error putting manifest: access denied`                                                 | The same, for the snapshot rule.                                                                       | The same.                                                                                                                                                                        |
+| `can't find certificate matching SHA256 fingerprint`                                    | The server has another certificate. The message shows the pinned one, then the one the server has.     | If you changed the certificate, [update the fingerprint](#2-get-the-fingerprint). If you didn't, find out who did.                                                               |
+| `x509: certificate signed by unknown authority`                                         | The certificate is self-signed or from a private CA.                                                   | Use `trust.fingerprint` or `trust.caBundle`.                                                                                                                                     |
+| `x509: certificate is valid for …, not …`, or `x509: cannot validate certificate for …` | The certificate doesn't name the host in `url`.                                                        | Use a name from the certificate, or pin the fingerprint.                                                                                                                         |
+| `connection refused`                                                                    | Nothing listens at that address.                                                                       | Start the server; check port and firewall. A repository that has connected before recovers by itself; otherwise [ask for another try](#the-first-connect-didnt-reach-the-server).   |
+| `name resolver error`                                                                   | The host name doesn't resolve inside the cluster.                                                      | Fix DNS or the name.                                                                                                                                                             |
+| `error loading snapshot …: access denied`                                               | A `Snapshot` is being deleted, but the login may not touch it any more. It still exists on the server. | Put the rules back. To give up the object and keep the snapshot, see [What `Delete` needs](/backups/#what-delete-needs-to-succeed).                                              |
+| `object not found` during a restore                                                     | The snapshot is gone, or the login may not see it.                                                     | Compare with `kopia snapshot list --all --json` on the server.                                                                                                                   |
+| `operation supported only on direct repository`                                         | Something tried an operation that needs the storage itself.                                            | See [what doesn't work](#what-doesnt-work).                                                                                                                                      |
+| Rules were added, but nothing changed                                                   | The server hasn't read them yet.                                                                       | Run `kopia server refresh`.                                                                                                                                                      |
+| Every other user suddenly gets `access denied`                                          | A rule was added before `acl enable`.                                                                  | `kopia server acl enable --reset`, then add your rules again and refresh.                                                                                                        |
+
+## See also
+
+- [Repositories & backends](/repositories/): the concepts behind a `Repository`.
+- [Web UI (kopia server)](/server/): `spec.server`, the other thing called a kopia server.
+- [Restores](/restores/): restoring by policy, by snapshot or by identity.
+- [Movers, RBAC & credentials](/movers/): where the login Secret must live for a shared repository.

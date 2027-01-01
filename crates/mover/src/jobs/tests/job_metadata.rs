@@ -29,6 +29,7 @@ fn build_job_refuses_an_oversized_work_spec() {
     let err = build_job(&inputs(&ws, JobLimits::default())).unwrap_err();
     let msg = err.to_string();
     assert!(matches!(err, BuildJobError::TooLarge { .. }), "{msg}");
+    assert!(msg.contains("CA bundle"), "{msg}");
     assert!(msg.contains("byte limit for a pod env var"), "{msg}");
 }
 

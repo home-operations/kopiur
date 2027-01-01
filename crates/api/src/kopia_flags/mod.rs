@@ -382,6 +382,23 @@ impl StorageBackend {
         format!("storage_{}.txt", self.argv_name())
     }
 
+    /// The subcommand that reaches `backend`.
+    pub fn for_backend(backend: &crate::backend::Backend) -> Self {
+        use crate::backend::Backend;
+        match backend {
+            Backend::Filesystem(_) => Self::Filesystem,
+            Backend::S3(_) => Self::S3,
+            Backend::Azure(_) => Self::Azure,
+            Backend::Gcs(_) => Self::Gcs,
+            Backend::B2(_) => Self::B2,
+            Backend::Sftp(_) => Self::Sftp,
+            Backend::WebDav(_) => Self::Webdav,
+            Backend::Rclone(_) => Self::Rclone,
+            Backend::Gdrive(_) => Self::Gdrive,
+            Backend::KopiaServer(_) => Self::Server,
+        }
+    }
+
     /// The reviewed storage flags (beyond the verb's own).
     pub fn flags(self) -> &'static [FlagSpec] {
         use table::*;
@@ -419,6 +436,16 @@ pub const HIDDEN_FLAGS_USED: &[(HiddenFlagScope, &str, &str)] = &[
         "no-auto-maintenance",
         "Kopiur schedules maintenance through the Maintenance CR; kopia's opportunistic \
          auto-maintenance would run it from whichever mover happened to connect",
+    ),
+    (
+        HiddenFlagScope::Command(KopiaCommand::RepositoryConnect),
+        "override-username",
+        "logs in to a kopia server as spec.backend.kopiaServer.login.username",
+    ),
+    (
+        HiddenFlagScope::Command(KopiaCommand::RepositoryConnect),
+        "override-hostname",
+        "logs in to a kopia server as spec.backend.kopiaServer.login.hostname",
     ),
     (
         HiddenFlagScope::Command(KopiaCommand::ServerStart),

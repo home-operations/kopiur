@@ -32,12 +32,13 @@ fn identity_of(
     username: &str,
     hostname: &str,
     source_path: &str,
-) -> kopiur_mover::workspec::ResolvedIdentity {
-    kopiur_mover::workspec::ResolvedIdentity {
+) -> kopiur_api::identity::RecordedIdentity {
+    let recorded = kopiur_api::common::ResolvedIdentity {
         username: username.into(),
         hostname: hostname.into(),
-        source_path: source_path.into(),
-    }
+        source_path: Some(source_path.into()),
+    };
+    kopiur_api::identity::RecordedIdentity::already_recorded(&recorded).unwrap()
 }
 
 #[test]

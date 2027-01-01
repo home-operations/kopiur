@@ -11,7 +11,7 @@ use crate::io::ResolvedRepository;
 use crate::jobs::{self};
 use crate::replication_run::ReplicationCr;
 use crate::snapshot_schedule::{jitter_defaults, tz_defaults};
-use kopiur_api::backend::{Backend, FilesystemBackend, S3Backend};
+use kopiur_api::backend::{Backend, DirectBackend, FilesystemBackend, S3Backend};
 use kopiur_api::common::{Encryption, RepositoryKind, RepositoryMode, RepositoryRef, SecretKeyRef};
 use kopiur_api::{RepositoryReplicationSpec, RepositoryReplicationStatus};
 mod label_values;
@@ -28,7 +28,7 @@ fn repl_with(cron: &str, status: Option<RepositoryReplicationStatus>) -> Reposit
                 name: "nas-primary".into(),
                 namespace: None,
             },
-            destination: Backend::S3(S3Backend {
+            destination: DirectBackend::S3(S3Backend {
                 bucket: "mirror".into(),
                 prefix: None,
                 endpoint: None,

@@ -13,8 +13,8 @@ echo "failed to prepare source: lstat /nonexistent: no such file or directory" 1
 exit 1
 "#,
     );
-    let client = s.client();
-    let err = client
+    let session = s.session();
+    let err = session
         .snapshot_create("/nonexistent", &BTreeMap::new(), None)
         .await
         .expect_err("should fail");
@@ -50,8 +50,8 @@ printf "final line without newline" 1>&2
 exit 3
 "#,
     );
-    let client = s.client();
-    let err = client
+    let session = s.session();
+    let err = session
         .repository_status()
         .await
         .expect_err("nonzero exit should surface");
@@ -105,8 +105,8 @@ echo "Finished quick maintenance." 1>&2
 exit 0
 "#,
     );
-    let client = s.client();
-    let err = client.repository_status().await.expect_err("no json");
+    let session = s.session();
+    let err = session.repository_status().await.expect_err("no json");
     assert!(matches!(err, KopiaError::EmptyOutput { .. }));
 }
 
@@ -118,8 +118,8 @@ echo '{not valid json'
 exit 0
 "#,
     );
-    let client = s.client();
-    let err = client.repository_status().await.expect_err("bad json");
+    let session = s.session();
+    let err = session.repository_status().await.expect_err("bad json");
     assert!(matches!(err, KopiaError::Json { .. }));
 }
 
@@ -128,7 +128,8 @@ async fn spawn_failure_when_binary_missing() {
     let client = KopiaClient::builder()
         .binary("/definitely/not/a/real/kopia/binary")
         .build();
-    let err = client.repository_status().await.expect_err("spawn fails");
+    let session = DirectClient::assume_connected(&client);
+    let err = session.repository_status().await.expect_err("spawn fails");
     assert!(matches!(err, KopiaError::Spawn { .. }));
     assert_eq!(err.class(), KopiaErrorClass::Unknown);
 }
@@ -142,7 +143,7 @@ echo "Restored 2 files, 2 directories and 0 symbolic links (12 B)." 1>&2
 exit 0
 "#,
     );
-    let client = s.client();
-    client.snapshot_restore("abc", "/target").await.unwrap();
-    client.snapshot_delete("abc").await.unwrap();
+    let session = s.session();
+    session.snapshot_restore("abc", "/target").await.unwrap();
+    session.snapshot_delete("abc").await.unwrap();
 }

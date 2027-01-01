@@ -105,6 +105,9 @@ pub fn build_managed_maintenance(
 /// - `enabled: false` and **no** Maintenance covers it → delete any managed one;
 ///   condition `False` (reason `MaintenanceDisabled`), **no Warning event** (a
 ///   deliberate opt-out).
+/// - a repository behind a **kopia server** ([`MaintenanceRunner::Server`]) → delete any
+///   managed one, whatever else exists; condition `False` (reason `ManagedByServer`), no
+///   Warning event: nothing here needs fixing.
 /// - `ClusterRepository` whose managed Maintenance has no resolvable placement
 ///   namespace → condition `False` + Warning (`MaintenanceNamespaceUnresolved`).
 /// - enabled, but the managed `Maintenance` **could not be applied** (a failed SSA, or an
@@ -142,6 +145,7 @@ pub async fn ensure_maintenance<K>(
     match_namespace: Option<&str>,
     placement_namespace: Option<&str>,
     name: &str,
+    runner: MaintenanceRunner,
     maintenance: Option<&RepositoryMaintenanceSpec>,
     cluster: Option<&str>,
     existing_conditions: &[Condition],
@@ -154,7 +158,6 @@ pub async fn ensure_maintenance<K>(
     }
 
     let spec = maintenance.cloned().unwrap_or_default();
-    let enabled = spec.enabled;
 
     let (foreign, managed) = classify_maintenance(
         ctx.maintenance_store.state().iter().map(|m| (**m).clone()),
@@ -168,7 +171,7 @@ pub async fn ensure_maintenance<K>(
     // OBSERVED outcome — including "we tried to manage it and could not" — is carried out
     // as a closed [`MaintenanceCoverage`] rather than collapsed into a boolean.
     let coverage = match maintenance_action(
-        enabled,
+        runner,
         foreign,
         managed.is_some(),
         placement_namespace.is_some(),
@@ -189,15 +192,15 @@ pub async fn ensure_maintenance<K>(
             .await
         }
         MaintenanceAction::Unmanage => {
-            // Disabled, or a foreign Maintenance now covers the repo: remove the
-            // operator-managed one (idempotent; ignore NotFound).
+            // Disabled, behind a kopia server, or a foreign Maintenance now covers the
+            // repo: remove the operator-managed one (idempotent; ignore NotFound).
             if let Some(existing) = &managed {
                 delete_managed_maintenance(ctx, existing, metric_namespace, name).await;
             }
-            coverage_without_managed(foreign)
+            coverage_without_managed(runner, foreign)
         }
         MaintenanceAction::Unresolved => MaintenanceCoverage::Unresolved,
-        MaintenanceAction::Leave => coverage_without_managed(foreign),
+        MaintenanceAction::Leave => coverage_without_managed(runner, foreign),
     };
 
     let covered = matches!(

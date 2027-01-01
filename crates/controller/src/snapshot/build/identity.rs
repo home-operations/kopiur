@@ -2,7 +2,7 @@
 //! stable anchors and list-entry match that re-find a recorded snapshot, and the
 //! `Backend` → `RepositoryConnect` mapping.
 
-use kopiur_api::common::ResolvedIdentity as ApiResolvedIdentity;
+use kopiur_api::identity::{RecordedIdentity, RecordedLookup, SourcePath};
 use kopiur_api::{Snapshot, SnapshotPolicy};
 use kopiur_mover::workspec::{
     RepositoryConnect, ResolvedIdentity as MoverIdentity, SnapshotAnchor,
@@ -47,25 +47,26 @@ pub(in crate::snapshot) fn snapshot_anchor(backup: &Snapshot) -> SnapshotAnchor 
 /// without a live kopia connection.
 pub(in crate::snapshot) fn matches_snapshot_identity(
     entry: &kopiur_kopia::SnapshotListEntry,
-    identity: &MoverIdentity,
+    identity: &RecordedIdentity,
 ) -> bool {
-    entry.source.path == identity.source_path
-        && entry.source.user_name == identity.username
-        && entry.source.host == identity.hostname
+    entry.source.path == identity.path()
+        && entry.source.user_name == identity.username()
+        && entry.source.host == identity.hostname()
 }
 
-/// Resolve identity from a `SnapshotPolicy` (overrides + the repository's CEL
-/// `identityDefaults`) into the mover wire identity. Reuses
-/// `api::identity::resolve_policy_identity` (the tested kernel). `defaults` is the
-/// referenced repository's `identityDefaults` (ADR-0004 §5) — `Repository` or
-/// `ClusterRepository`, whichever `config.spec.repository` targets; `None` when
-/// it has none set.
+/// The identity kopia records this run of `config` under in `repo`: what the
+/// policy calls itself (`api::identity::resolve_policy_identity`, the tested
+/// kernel, with the repository's `identityDefaults`, ADR-0004 §5), mapped to the
+/// name `repo` records it by.
+///
+/// A mapping that fails is an error. Writing under the unmapped name instead
+/// would start a history nothing else looks at.
 pub(crate) fn resolve_identity_for(
     config: &SnapshotPolicy,
     namespace: &str,
-    defaults: Option<&kopiur_api::IdentityDefaults>,
+    repo: &ResolvedRepository,
     pin: Option<&kopiur_api::SnapshotSourceRef>,
-) -> Result<MoverIdentity> {
+) -> Result<RecordedIdentity> {
     // `pin` is the fanned-out child's `spec.source`. Without it this resolved
     // `sources.first()`, which for a `pvcSelector` policy has no `pvc` at all —
     // so every child of an expansion would have resolved the SAME path-less
@@ -76,24 +77,35 @@ pub(crate) fn resolve_identity_for(
     // Every other identity site calls the same function, so the path the backup
     // RECORDS and the path a restore/verify/adoption/collision check LOOKS FOR
     // cannot disagree.
-    let source_path = crate::expand::identity_source_path(config, pin)
-        .map_err(|e| Error::Validation(e.to_string()))?;
-    let resolved: ApiResolvedIdentity = kopiur_api::identity::resolve_policy_identity(
+    let invalid = |e: kopiur_api::ValidationError| Error::Validation(e.to_string());
+    let source_path = crate::expand::identity_source_path(config, pin).map_err(invalid)?;
+    let resolved = kopiur_api::identity::resolve_policy_identity(
         &config.name_any(),
         namespace,
         &config.spec,
         config.metadata.labels.as_ref(),
         config.metadata.annotations.as_ref(),
-        defaults,
+        repo.identity_defaults.as_ref(),
         source_path.as_deref(),
     )
-    .map_err(|e| Error::Validation(e.to_string()))?;
-    Ok(MoverIdentity {
-        username: resolved.username,
-        hostname: resolved.hostname,
-        // Path rule (X-5): the backup records a pathless resolution under `/data`.
-        source_path: resolved.source_path.unwrap_or_else(|| "/data".to_string()),
-    })
+    .map_err(invalid)?;
+    // Path rule (X-5): the backup records a pathless resolution under `/data`.
+    // Before the mapping, which puts the path inside a longer one.
+    let path =
+        SourcePath::parse(resolved.source_path.as_deref().unwrap_or("/data")).map_err(invalid)?;
+    RecordedIdentity::for_route(&repo.route()?, &resolved, &path).map_err(invalid)
+}
+
+/// The work spec's identity: the recorded one, in the mover's wire form. An
+/// absent path (direct storage only, see [`RecordedLookup::for_policy`]) is the
+/// empty string there.
+pub(crate) fn mover_identity(recorded: impl Into<RecordedLookup>) -> MoverIdentity {
+    let recorded = recorded.into();
+    MoverIdentity {
+        username: recorded.username().to_string(),
+        hostname: recorded.hostname().to_string(),
+        source_path: recorded.path().unwrap_or_default().to_string(),
+    }
 }
 
 /// Public wrapper so the restore reconciler can reuse the backend mapping.
@@ -115,8 +127,9 @@ pub(in crate::snapshot) fn repository_connect(
     // ConfigMap read.
     Ok(backend_to_repository_connect(
         &repo.backend,
+        repo.mode,
         repo.ca_bundle_pem.clone(),
-    ))
+    )?)
 }
 
 // The pure `Backend -> RepositoryConnect` translation (and its exhaustive

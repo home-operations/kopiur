@@ -5,13 +5,34 @@
 use kube::runtime::controller::Action;
 
 use kopiur_api::RepositoryPhase;
+use kopiur_api::repository::ServerConnectInputs;
 
 use super::BootstrapScope;
+use super::attempt::note_failed_attempt;
 use crate::error::Result;
 use crate::health;
 use crate::io;
 use crate::repository::shared::RepoObject;
 use crate::repository::status;
+
+/// The Event of a failed probe. A refusal by a kopia server trips the breaker at once, and
+/// the recorder folds both Events into the first, so what kopia said has to be in this one.
+fn alert_note(alert: &str, failure: &io::BootstrapFailure) -> String {
+    match failure.refusal_detail() {
+        Some(detail) => format!("{alert} Last error: {detail}"),
+        None => alert.to_string(),
+    }
+}
+
+/// The Event of a tripped breaker.
+fn trip_note(kind: health::ProbeFailureKind, failure: &io::BootstrapFailure) -> String {
+    let detail = failure.refusal_detail();
+    format!(
+        "{} Last error: {}",
+        health::breaker_open_message(kind),
+        detail.unwrap_or_else(|| failure.condition_message())
+    )
+}
 
 /// The strict-verdict reroute (#345 M4): a failed strict bootstrap whose verdict
 /// is a retryable backend outage on a once-bootstrapped `Repository`
@@ -29,6 +50,7 @@ pub(crate) async fn recycle_bootstrap_outage<R: RepoObject>(
     s: BootstrapScope<'_, R>,
     job_name: &str,
     failure: &io::BootstrapFailure,
+    attempted: Option<&ServerConnectInputs>,
 ) -> Result<Action> {
     let BootstrapScope {
         ctx,
@@ -43,8 +65,10 @@ pub(crate) async fn recycle_bootstrap_outage<R: RepoObject>(
     let kind = health::probe_failure_kind(failure);
     let now = chrono::Utc::now().to_rfc3339();
     let existing = repo.conditions();
-    let threshold = kopiur_api::repository::RepositoryHealthProbeSpec::effective_failure_threshold(
-        repo.spec_health(),
+    let threshold = kind.failure_threshold(
+        kopiur_api::repository::RepositoryHealthProbeSpec::effective_failure_threshold(
+            repo.spec_health(),
+        ),
     );
     // A strict connect failure is a SENSOR TICK, not an automatic phase flip:
     // the unified sensor folds BackendReachable + the streak, and the SAME
@@ -93,11 +117,7 @@ pub(crate) async fn recycle_bootstrap_outage<R: RepoObject>(
         p.ready_message,
     );
     let current = repo.status_json();
-    let wrote = io::patch_status_if_changed(
-        api,
-        name,
-        current.as_ref(),
-        serde_json::json!({
+    let mut patch = serde_json::json!({
             "phase": p.phase_str,
             "backend": backend.kind_str(),
             "observedGeneration": repo.meta().generation,
@@ -105,15 +125,16 @@ pub(crate) async fn recycle_bootstrap_outage<R: RepoObject>(
             // retire `probeAttemptAt` — see `finalize_probe_failure`.
             "health": health::probe_failure_health_patch(&upd.health),
             "conditions": conditions,
-        }),
-    )
-    .await?;
+    });
+    note_failed_attempt(&mut patch, attempted);
+    let wrote = io::patch_status_if_changed(api, name, current.as_ref(), patch).await?;
     // The unified sensor's own alert (threshold crossing / reason change) is
     // already once-per-episode by construction.
     if let Some(w) = upd.event {
         ctx.metrics.inc_health_probe_failure(repo, kind.label());
         if wrote {
-            io::publish_warning_event(ctx, repo, w.reason, w.action, &w.message).await;
+            let note = alert_note(&w.message, failure);
+            io::publish_warning_event(ctx, repo, w.reason, w.action, &note).await;
         }
     }
     // The breaker-trip Event + metric + the class Event (volatile stderr
@@ -128,11 +149,7 @@ pub(crate) async fn recycle_bootstrap_outage<R: RepoObject>(
             repo,
             health::breaker_reason(kind),
             health::breaker_action(kind),
-            &format!(
-                "{} Last error: {}",
-                health::breaker_open_message(kind),
-                failure.condition_message()
-            ),
+            &trip_note(kind, failure),
         )
         .await;
         tracing::warn!(
@@ -174,6 +191,7 @@ pub(crate) async fn finalize_probe_failure<R: RepoObject>(
     s: BootstrapScope<'_, R>,
     job_name: &str,
     failure: &io::BootstrapFailure,
+    attempted: Option<&ServerConnectInputs>,
 ) -> Result<Action> {
     let BootstrapScope {
         ctx,
@@ -186,8 +204,10 @@ pub(crate) async fn finalize_probe_failure<R: RepoObject>(
     let kind = health::probe_failure_kind(failure);
     let existing = repo.conditions();
     let now = chrono::Utc::now().to_rfc3339();
-    let threshold = kopiur_api::repository::RepositoryHealthProbeSpec::effective_failure_threshold(
-        repo.spec_health(),
+    let threshold = kind.failure_threshold(
+        kopiur_api::repository::RepositoryHealthProbeSpec::effective_failure_threshold(
+            repo.spec_health(),
+        ),
     );
     let upd = health::reconcile_probe_failure(
         &existing,
@@ -219,11 +239,7 @@ pub(crate) async fn finalize_probe_failure<R: RepoObject>(
         p.ready_message,
     );
     let current = repo.status_json();
-    let wrote = io::patch_status_if_changed(
-        api,
-        name,
-        current.as_ref(),
-        serde_json::json!({
+    let mut patch = serde_json::json!({
             "phase": p.phase_str,
             // NOT `upd.health` directly: every field is `skip_serializing_if =
             // "Option::is_none"`, so the typed `None` for `probeAttemptAt` would be
@@ -232,13 +248,14 @@ pub(crate) async fn finalize_probe_failure<R: RepoObject>(
             // probe. `probe_failure_health_patch` emits the explicit RFC 7386 null.
             "health": health::probe_failure_health_patch(&upd.health),
             "conditions": conditions,
-        }),
-    )
-    .await?;
+    });
+    note_failed_attempt(&mut patch, attempted);
+    let wrote = io::patch_status_if_changed(api, name, current.as_ref(), patch).await?;
     if let Some(w) = upd.event {
         ctx.metrics.inc_health_probe_failure(repo, kind.label());
         if wrote {
-            io::publish_warning_event(ctx, repo, w.reason, w.action, &w.message).await;
+            let note = alert_note(&w.message, failure);
+            io::publish_warning_event(ctx, repo, w.reason, w.action, &note).await;
             tracing::warn!(repo = %name, reason = w.reason, repo_kind = R::KIND_STR, "repository health probe raised an alert");
         }
     }
@@ -254,11 +271,7 @@ pub(crate) async fn finalize_probe_failure<R: RepoObject>(
             repo,
             health::breaker_reason(kind),
             health::breaker_action(kind),
-            &format!(
-                "{} Last error: {}",
-                health::breaker_open_message(kind),
-                failure.condition_message()
-            ),
+            &trip_note(kind, failure),
         )
         .await;
         tracing::warn!(repo = %name, probe_kind = kind.label(), repo_kind = R::KIND_STR, "repository marked Degraded: backend failed past failureThreshold");

@@ -5,6 +5,13 @@
 //! humanized cells) belongs to the caller — `kubectl kopiur` draws a table, the
 //! web UI draws something else, and both agree on these rows.
 
+mod identity;
+
+pub use identity::{
+    LoginRepositories, ShownIdentity, absolute, load_login_repositories, may_be_under_login,
+    repositories_to_check,
+};
+
 use chrono::{DateTime, Utc};
 use kopiur_api::common::{RepositoryKind, RepositoryRef};
 use kopiur_api::consts::{CONFIG_LABEL, ORIGIN_LABEL, REPOSITORY_UID_LABEL};

@@ -182,7 +182,8 @@ pub struct SnapshotInfo {
     /// kopia's snapshot ID — the handle the finalizer uses to delete content.
     #[serde(rename = "kopiaSnapshotID")]
     pub kopia_snapshot_id: String,
-    /// The `username@hostname:path` identity recorded for this snapshot.
+    /// The `username@hostname:path` identity recorded for this snapshot, as `kopia
+    /// snapshot list` shows it.
     pub identity: ResolvedIdentity,
     /// The kopia snapshot description (`snapshot create --description`), when
     /// one is recorded and non-empty. For discovered rows this is copied from

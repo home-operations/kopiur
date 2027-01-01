@@ -18,7 +18,7 @@ The in-repo chart at `deploy/helm/kopiur` is the development copy. Its image dig
 
 - **Kubernetes 1.24 or later.** The deploy-or-restore volume-populator path, meaning a `Restore` plus a PVC `spec.dataSourceRef`, relies on the `AnyVolumeDataSource` feature, available from 1.24.
 - **Helm 3 or 4.**
-- A **kopia repository backend** you can reach: S3 or MinIO, Azure Blob, GCS, B2, filesystem on a PVC, SFTP, WebDAV, or rclone.
+- A **kopia repository backend** you can reach: S3 or MinIO, Azure Blob, GCS, B2, filesystem on a PVC, SFTP, WebDAV, rclone, or a [kopia server](/backends/kopia-server/) you already run.
 - A **CSI snapshot stack**, meaning a `snapshot-controller` plus a `VolumeSnapshotClass` for your driver, for the **default** `copyMethod: Snapshot`. Many distributions bundle it, including EKS, GKE, AKS, Talos and k3s add-ons. Where yours does not, install the home-operations [`snapshot-controller`](https://github.com/home-operations/helm-charts) chart from `oci://ghcr.io/home-operations/charts/snapshot-controller`. You do not need it if every `SnapshotPolicy` sets `copyMethod: Direct`. See [Copy methods → What it requires](/copy-methods/#what-it-requires).
 - _(Optional)_ **cert-manager**, only if you prefer it to manage the admission webhook's certificate. **It is not required**: by default the operator manages the webhook cert itself. See [Webhook TLS](#webhook-tls).
 - _(Optional)_ **volume-data-source-validator**, recommended alongside CSI populators so a malformed `dataSourceRef` surfaces as an event rather than a PVC that is quietly stuck.

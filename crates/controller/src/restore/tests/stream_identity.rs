@@ -1,8 +1,9 @@
 use super::*;
+use crate::test_fixtures::direct_repo;
 
 // --- stream restore: the `fromPolicy` identity derivation (#451) -------------
 //
-// `from_policy_identity(.., target: None)` is the arm a `target.streamExec`
+// `from_policy_lookup(.., target: None)` is the arm a `target.streamExec`
 // restore takes. It had ZERO coverage in any tier: no unit test named it, and the
 // only e2e stream restore uses `source.snapshotRef`, which never reaches it.
 // These five tests pin the whole derivation, pure and hermetic.
@@ -61,24 +62,21 @@ fn flattened_selector_policy() -> kopiur_api::SnapshotPolicy {
 #[test]
 fn a_stream_from_policy_restore_resolves_the_stream_root_identity() {
     let policy = stream_policy("postgres.sql");
-    let id = from_policy_identity(&policy, "db", None, None, None)
+    let id = from_policy_lookup(&policy, "db", &direct_repo(), None, None)
         .expect("a stream policy resolves its own identity");
-    assert_eq!(id.source_path.as_deref(), Some("/stream/postgres.sql"));
-    assert_ne!(id.source_path.as_deref(), Some("/data"));
+    assert_eq!(id.path(), Some("/stream/postgres.sql"));
+    assert_ne!(id.path(), Some("/data"));
     assert!(
-        !id.source_path
-            .as_deref()
-            .unwrap_or_default()
-            .starts_with("/pvc/"),
+        !id.path().unwrap_or_default().starts_with("/pvc/"),
         "a stream artifact must never resolve a volume path"
     );
     assert!(
-        id.source_path.is_some(),
+        id.path().is_some(),
         "a pathless identity matches the newest snapshot of ANY source"
     );
     // The name half still comes from the policy, exactly as on the backup side.
-    assert_eq!(id.username, "pg");
-    assert_eq!(id.hostname, "db");
+    assert_eq!(id.username(), "pg");
+    assert_eq!(id.hostname(), "db");
 }
 
 /// (b) An explicit `source.fromPolicy.sourcePath` wins over the derived stream
@@ -86,9 +84,9 @@ fn a_stream_from_policy_restore_resolves_the_stream_root_identity() {
 #[test]
 fn a_stream_from_policy_restore_honours_an_explicit_source_path() {
     let policy = stream_policy("postgres.sql");
-    let id = from_policy_identity(&policy, "db", None, Some("/custom/dump"), None)
+    let id = from_policy_lookup(&policy, "db", &direct_repo(), Some("/custom/dump"), None)
         .expect("an explicit path is never second-guessed");
-    assert_eq!(id.source_path.as_deref(), Some("/custom/dump"));
+    assert_eq!(id.path(), Some("/custom/dump"));
 }
 
 /// (c) The data-integrity hole: `target.streamExec` + `source.fromPolicy` naming a
@@ -103,7 +101,7 @@ fn a_stream_from_policy_restore_honours_an_explicit_source_path() {
 #[test]
 fn a_stream_restore_of_a_non_stream_policy_fails_closed() {
     let policy = flattened_selector_policy();
-    let err = from_policy_identity(&policy, "db", None, None, None)
+    let err = from_policy_lookup(&policy, "db", &direct_repo(), None, None)
         .expect_err("a streamExec restore of a selector policy must be refused");
     // Not the wrong answer the bug produced.
     assert!(
@@ -135,7 +133,7 @@ fn a_stream_restore_of_a_non_stream_policy_fails_closed() {
             },
         }))
         .unwrap();
-        let err = from_policy_identity(&policy, "db", None, None, None)
+        let err = from_policy_lookup(&policy, "db", &direct_repo(), None, None)
             .expect_err("a streamExec restore of a non-stream policy must be refused");
         assert!(err.contains("not a `stream` source"), "{err}");
     }
@@ -149,9 +147,9 @@ fn a_stream_restore_of_a_non_stream_policy_fails_closed() {
 fn a_stream_restore_of_a_zero_source_policy_stays_pathless() {
     let mut policy = stream_policy("postgres.sql");
     policy.spec.sources.clear();
-    let id = from_policy_identity(&policy, "db", None, None, None)
+    let id = from_policy_lookup(&policy, "db", &direct_repo(), None, None)
         .expect("a zero-source policy is tolerated, not refused");
-    assert_eq!(id.source_path, None);
+    assert_eq!(id.path(), None);
 }
 
 /// (e) The negative guard: a PVC target still routes through
@@ -180,15 +178,15 @@ fn a_pvc_target_still_routes_through_the_per_pvc_derivation() {
         },
     }))
     .unwrap();
-    let id = from_policy_identity(&plain, "db", None, None, Some(&target))
+    let id = from_policy_lookup(&plain, "db", &direct_repo(), None, Some(&target))
         .expect("a PVC target derives its own member path");
-    assert_eq!(id.source_path.as_deref(), Some("/pvc/data-1"));
+    assert_eq!(id.path(), Some("/pvc/data-1"));
 
     // The flattened selector refuses through the #443 message, not the stream one.
-    let err = from_policy_identity(
+    let err = from_policy_lookup(
         &flattened_selector_policy(),
         "db",
-        None,
+        &direct_repo(),
         None,
         Some(&target),
     )
@@ -205,11 +203,16 @@ fn a_pvc_target_still_routes_through_the_per_pvc_derivation() {
     // And a STREAM policy with a PVC target does NOT get the stream root — it goes
     // through `restore_source_path`, which sees a non-PVC, non-selector source and
     // falls back to the policy's own path. The two derivations stay separate.
-    let stream_with_pvc_target =
-        from_policy_identity(&stream_policy("x.sql"), "db", None, None, Some(&target))
-            .expect("the per-PVC derivation is total for a single-source policy");
+    let stream_with_pvc_target = from_policy_lookup(
+        &stream_policy("x.sql"),
+        "db",
+        &direct_repo(),
+        None,
+        Some(&target),
+    )
+    .expect("the per-PVC derivation is total for a single-source policy");
     assert_eq!(
-        stream_with_pvc_target.source_path.as_deref(),
+        stream_with_pvc_target.path(),
         Some("/stream/x.sql"),
         "a single-source policy's step-(3) fallback is its own path, stream included"
     );

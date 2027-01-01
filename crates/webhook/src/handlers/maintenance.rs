@@ -1,14 +1,16 @@
-//! `Maintenance` admission, including the verified-owner cache exemption for a
+//! `Maintenance` admission, including the refusal of a repository behind a kopia
+//! server and the verified-owner cache exemption for a
 //! repository's projected `Maintenance`.
 
 use kopiur_api as api;
 
 use api::common::RepositoryKind;
-use api::error::ScheduleError;
+use api::error::{ScheduleError, StorageOnlyConsumer};
 use api::maintenance::MaintenanceSpec;
 
 use super::decode::{decode_object_spec, decode_old_spec, raw_object};
 use super::response::with_warnings;
+use super::server_access::refuse_server_repositories;
 use super::tenancy_gate::{DenialPrefix, apply_tenancy, tenancy_for};
 use crate::error::{AdmissionError, AdmissionResult};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
@@ -63,6 +65,8 @@ pub(super) async fn handle_maintenance(
         DenialPrefix::Bare,
         &mut warnings,
     )?;
+    let reference = (StorageOnlyConsumer::Maintenance, &spec.repository);
+    refuse_server_repositories(req, &[reference], client).await?;
 
     Ok(with_warnings(resp, warnings))
 }

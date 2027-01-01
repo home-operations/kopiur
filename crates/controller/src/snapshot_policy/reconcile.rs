@@ -12,7 +12,7 @@ use kopiur_api::{Snapshot, SnapshotPolicy, validate};
 
 use super::adoption_pass::run_adoption;
 use super::cascade::handle_policy_lifecycle;
-use super::identity::resolved_policy_mirror;
+use super::identity::{keep_unresolved_members, resolved_policy_mirror};
 use super::prune::{
     PruneScope, backfill_repository_pins, enforce_gfs_retention, prune_history_rows,
 };
@@ -177,7 +177,7 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
     //    the first one. What keeps an already-snapshotted policy from silently
     //    re-identifying is the fork guard at admission (`IdentityWouldFork`/
     //    `RepositoryIdentityWouldFork`), not this pin.
-    let targets = resolve_policy_targets(&pass, &repo_targets).await?;
+    let resolved = resolve_policy_targets(&pass, &repo_targets, is_multi).await?;
     // status.resolved mirror: the single-repo shape pins its one resolution,
     // exactly as before (byte-identical wire — `repositories` elides empty).
     // A multi-repo policy mirrors the per-repo `ResolvedPolicy.repositories`
@@ -185,7 +185,13 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
     // under THAT repository's `identityDefaults` — the admission fork guard's
     // per-repo baseline — with the top-level `identity` deliberately absent
     // rather than silently mirroring repository #1's identity as "the" identity.
-    let resolved_mirror = resolved_policy_mirror(is_multi, &targets);
+    // A member that cannot be resolved right now keeps the entry it has.
+    let resolved_mirror = keep_unresolved_members(
+        resolved_policy_mirror(is_multi, &resolved.targets),
+        config.status.as_ref().and_then(|s| s.resolved.as_ref()),
+        &repo_targets,
+        &resolved.unusable,
+    );
     pass.patch_guarded(serde_json::json!({ "resolved": resolved_mirror }))
         .await?;
 
@@ -218,7 +224,7 @@ pub(super) async fn reconcile_inner(config: &SnapshotPolicy, ctx: &Context) -> R
     // #689: a SUSPENDED repository is held out of the ready subset too (its
     // phase can still read `Ready`): suspend pauses retention prunes and
     // verification against it, and the gate message names it as suspended.
-    let (ready, held) = partition_ready(&pass, &targets).await?;
+    let (ready, held) = partition_ready(&pass, &resolved).await?;
     let all_ready = held.is_empty();
     let gate_message = policy_repo_gate_message(&held);
     if ready.is_empty() {

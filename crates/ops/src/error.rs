@@ -7,13 +7,19 @@ mod classify;
 mod kind;
 mod kube_text;
 mod missing_secret;
+mod policy_fix;
 mod projection;
+mod server_maintenance;
+mod unopenable;
 
 pub use classify::{KIND_NOT_FOUND_NEEDLE, classify_kube, scope_suffix};
 pub use kind::OpsErrorKind;
 pub use kube_text::short_kube_error;
 pub use missing_secret::MissingSessionSecret;
+pub use policy_fix::policy_fix_fallback;
 pub use projection::ProjectionBlock;
+pub use server_maintenance::ServerRunsMaintenance;
+pub use unopenable::UnopenableRepository;
 
 /// Everything a kopiur operation can fail with. Exhaustive — a new failure mode
 /// is a new variant, never a stringly-typed catch-all.
@@ -183,6 +189,10 @@ pub enum OpsError {
         candidates: String,
     },
 
+    /// A maintenance run was asked for on a repository whose kopia server does that.
+    #[error(transparent)]
+    ServerRunsMaintenance(#[from] ServerRunsMaintenance),
+
     /// A snapshot's repository lives in a different namespace than the
     /// session pod would.
     #[error(
@@ -208,7 +218,7 @@ pub enum OpsError {
         fix: String,
     },
 
-    /// A ClusterRepository keeps its `tls.caBundleRef` ConfigMap, and runs a
+    /// A ClusterRepository keeps its CA bundle ConfigMap, and runs a
     /// Central repository's browse sessions, in the operator's namespace,
     /// which could not be discovered (zero or several controller Deployments
     /// matched the chart labels).
@@ -228,11 +238,13 @@ pub enum OpsError {
         fix: String,
     },
 
-    /// A backend's `tls.caBundleRef` could not be resolved to PEM content
+    /// The CA bundle a backend refers to could not be resolved to PEM content
     /// (missing ConfigMap, missing key, or non-PEM data).
-    #[error("cannot read tls.caBundleRef for repository {repository:?}: {detail}. Fix: {fix}")]
+    #[error("cannot read {field} for repository {repository:?}: {detail}. Fix: {fix}")]
     CaBundleUnresolvable {
-        /// The repository whose backend declares the caBundleRef.
+        /// The field that refers to it (`tls.caBundleRef`, `trust.caBundle`).
+        field: &'static str,
+        /// The repository whose backend declares it.
         repository: String,
         /// What exactly failed (names the ConfigMap/namespace/key).
         detail: String,
@@ -292,6 +304,10 @@ pub enum OpsError {
         snapshot: String,
     },
 
+    /// The snapshot's repository cannot be opened for a session.
+    #[error(transparent)]
+    RepositoryUnopenable(#[from] UnopenableRepository),
+
     /// The repository's credential Secret lives outside the namespace the
     /// session pod would run in (a pod cannot `envFrom` across namespaces), and
     /// the operator may not copy it there for the session.
@@ -316,9 +332,11 @@ pub enum OpsError {
     /// Secret cannot be located.
     #[error(
         "ClusterRepository {repository:?} references Secret {secret:?} without a \
-         namespace. Fix: set secretRef.namespace on the ClusterRepository"
+         namespace. Fix: set {field} on the ClusterRepository"
     )]
     ClusterRepoSecretNamespaceMissing {
+        /// The field to set.
+        field: &'static str,
         /// The credential Secret name.
         secret: String,
         /// The ClusterRepository name.
@@ -475,18 +493,6 @@ pub enum OpsError {
         #[source]
         source: std::io::Error,
     },
-}
-
-/// The remediation [`OpsError::PolicyInvalid`] appends when the validation
-/// message carries no `Fix:` of its own, so the message always ends in one.
-/// Empty when the validator already said what to do.
-pub fn policy_fix_fallback(source: &kopiur_api::error::ValidationError) -> &'static str {
-    if source.to_string().contains("Fix: ") {
-        ""
-    } else {
-        ". Fix: correct the SnapshotPolicy's sources (its pvcSelector or source \
-         paths) so they validate, then run it again"
-    }
 }
 
 #[cfg(test)]

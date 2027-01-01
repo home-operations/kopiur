@@ -104,7 +104,7 @@ async fn resolve_security_contexts(
     .await
     {
         Ok(s) => s,
-        Err(Error::MissingDependency(msg)) => {
+        Err(Error::MissingDependency(msg) | Error::MissingRecordedIdentity(msg)) => {
             report_missing_recorded_identity(restore, api, &msg, ctx).await?;
             return Err(Error::MissingRecordedIdentity(msg));
         }

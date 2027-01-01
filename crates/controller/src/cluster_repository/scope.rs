@@ -4,6 +4,8 @@
 use crate::context::Context;
 use crate::error::{Error, Result};
 use kopiur_api::ClusterRepository;
+use kopiur_api::backend::BackendRef;
+use kopiur_api::repository::AnyRepository;
 
 /// Resolve where a `ClusterRepository`'s managed (namespaced) `Maintenance` CR
 /// should live (ADR §3.7): `spec.maintenance.namespace` if set, else the
@@ -31,6 +33,31 @@ pub(crate) fn cluster_maintenance_placement_in(
         .or_else(|| operator_namespace.map(str::to_string))
 }
 
+/// Where a `ClusterRepository` says its password is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PasswordLocation<'a> {
+    /// The namespace the reference names, if any.
+    pub namespace: Option<&'a str>,
+    /// The path of the reference in the spec, for messages.
+    pub field: &'static str,
+}
+
+/// The password reference of `repo`: the repository password's for direct storage, the
+/// login's for a kopia server. Answers for a spec nobody can use too, because a
+/// repository that is being deleted still has to find its Jobs.
+pub(super) fn password_location(repo: &ClusterRepository) -> PasswordLocation<'_> {
+    let field = match repo.spec.backend.split() {
+        BackendRef::Direct(_) => "encryption.passwordSecretRef",
+        BackendRef::Server(_) => "backend.kopiaServer.login.passwordSecretRef",
+    };
+    PasswordLocation {
+        namespace: AnyRepository::from(repo)
+            .password_ref()
+            .and_then(|p| p.namespace.as_deref()),
+        field,
+    }
+}
+
 /// Which namespace a cluster-scoped repository reads its credential `Secret` from (and
 /// therefore runs its bootstrap `Job` in): the reference's explicit `namespace` if set,
 /// else the operator's own namespace (`KOPIUR_NAMESPACE`).
@@ -45,19 +72,20 @@ pub(crate) fn cluster_maintenance_placement_in(
 /// Only an off-chart install with no `KOPIUR_NAMESPACE` has neither, and that is a real
 /// misconfiguration: refuse it with both fixes rather than guess a namespace. Pure.
 pub(crate) fn cluster_secret_namespace(
-    explicit: Option<&str>,
+    password: PasswordLocation<'_>,
     operator_namespace: Option<&str>,
 ) -> Result<String> {
-    explicit
+    password
+        .namespace
         .or(operator_namespace)
         .map(str::to_string)
         .ok_or_else(|| {
-            Error::Validation(
+            let field = password.field;
+            Error::Validation(format!(
                 "cannot find the ClusterRepository's credential Secret: both \
-                 encryption.passwordSecretRef.namespace and KOPIUR_NAMESPACE are unset. Fix: set \
-                 encryption.passwordSecretRef.namespace, or set KOPIUR_NAMESPACE on the \
+                 {field}.namespace and KOPIUR_NAMESPACE are unset. Fix: set \
+                 {field}.namespace, or set KOPIUR_NAMESPACE on the \
                  controller (the Helm chart does this)."
-                    .into(),
-            )
+            ))
         })
 }

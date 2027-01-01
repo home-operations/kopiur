@@ -13,17 +13,6 @@ fn password_key_defaults_to_kopia_password() {
     assert_eq!(password_secret_key(&enc(Some("pw"))), "pw");
 }
 
-/// #725: only a key that is not literally `KOPIA_PASSWORD` needs a remap.
-#[test]
-fn only_a_custom_password_key_is_remapped() {
-    assert_eq!(remapped_password_key(&enc(None)), None);
-    assert_eq!(remapped_password_key(&enc(Some("KOPIA_PASSWORD"))), None);
-    assert_eq!(
-        remapped_password_key(&enc(Some("KOPIUR_PASSWORD"))),
-        Some("KOPIUR_PASSWORD")
-    );
-}
-
 #[test]
 fn dest_env_prefix_is_stable() {
     assert_eq!(DEST_ENV_PREFIX, "KOPIUR_DEST_");

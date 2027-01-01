@@ -38,8 +38,8 @@
 use std::collections::BTreeMap;
 
 use kopiur_kopia::{
-    ConnectOptions, ConnectSpec, KopiaClient, MigratePolicies, MigrateSources,
-    SnapshotMigrateOptions,
+    ConnectOptions, ConnectSpec, DirectClient, DirectReadClient, KopiaClient, MigratePolicies,
+    MigrateSources, SnapshotMigrateOptions,
 };
 
 const SRC_PASSWORD: &str = "migrate-pass-a";
@@ -101,9 +101,11 @@ fn dest_client(config_dir: &std::path::Path, password: &str) -> KopiaClient {
 }
 
 /// Create a fresh destination filesystem repository and return its client.
-async fn create_dest_repo(repo_dir: &std::path::Path, config_dir: &std::path::Path) -> KopiaClient {
-    let client = dest_client(config_dir, DEST_PASSWORD);
-    client
+async fn create_dest_repo(
+    repo_dir: &std::path::Path,
+    config_dir: &std::path::Path,
+) -> DirectClient {
+    dest_client(config_dir, DEST_PASSWORD)
         .repository_create(
             &ConnectSpec::Filesystem {
                 path: repo_dir.to_path_buf(),
@@ -112,8 +114,7 @@ async fn create_dest_repo(repo_dir: &std::path::Path, config_dir: &std::path::Pa
             &Default::default(),
         )
         .await
-        .expect("destination repository create");
-    client
+        .expect("destination repository create")
 }
 
 #[tokio::test]
@@ -135,8 +136,7 @@ async fn snapshot_migrate_two_repositories_flow() {
 
     // (a) Source repo under password A with one snapshot of IDENTITY_ONE.
     std::fs::write(data_dir.path().join("a.txt"), b"migrate me\n").unwrap();
-    let src_admin = isolated_client(src_admin_cfg.path(), SRC_PASSWORD);
-    src_admin
+    let src_admin = isolated_client(src_admin_cfg.path(), SRC_PASSWORD)
         .repository_create(
             &ConnectSpec::Filesystem {
                 path: src_repo.path().to_path_buf(),
@@ -162,15 +162,13 @@ async fn snapshot_migrate_two_repositories_flow() {
     // (c) Reconnect the source under a separate config, read-only, with the
     // password persisted beside the config — the exact connect the replication
     // mover performs for its source.
-    let src_ro = isolated_client(src_ro_cfg.path(), SRC_PASSWORD);
-    src_ro
-        .repository_connect_with(
+    let src_ro = isolated_client(src_ro_cfg.path(), SRC_PASSWORD)
+        .repository_connect_readonly_with(
             &ConnectSpec::Filesystem {
                 path: src_repo.path().to_path_buf(),
             },
             Default::default(),
             ConnectOptions {
-                readonly: true,
                 persist_credentials: true,
             },
         )
@@ -188,7 +186,8 @@ async fn snapshot_migrate_two_repositories_flow() {
     // (`repository status`) env `KOPIA_PASSWORD` takes precedence over the
     // persisted password, so a sentinel value does NOT prove anything about
     // the persisted credentials…
-    let probe_wrong = isolated_client(src_ro_cfg.path(), "wrong-sentinel");
+    let probe_wrong =
+        DirectReadClient::assume_connected(&isolated_client(src_ro_cfg.path(), "wrong-sentinel"));
     let err = probe_wrong
         .repository_status()
         .await
@@ -199,24 +198,9 @@ async fn snapshot_migrate_two_repositories_flow() {
     );
     // …the probe that DOES prove the persisted password works — the lookup
     // `snapshot migrate` performs FIRST for its source — is a status with
-    // KOPIA_PASSWORD absent (builder `env_remove`, shielding against an
-    // ambient value too).
-    let probe_persisted = KopiaClient::builder()
-        .binary("kopia")
-        .env_remove("KOPIA_PASSWORD")
-        .env("KOPIA_CONFIG_PATH", src_ro_config.clone())
-        .env(
-            "KOPIA_CACHE_DIRECTORY",
-            src_ro_cfg.path().join("cache").display().to_string(),
-        )
-        .env(
-            "KOPIA_LOG_DIR",
-            src_ro_cfg.path().join("logs").display().to_string(),
-        )
-        .env("KOPIA_CHECK_FOR_UPDATES", "false")
-        .build();
-    let status = probe_persisted
-        .repository_status()
+    // KOPIA_PASSWORD absent.
+    let status = src_ro
+        .repository_status_with_persisted_password()
         .await
         .expect("with no env password, the persisted password must open the repository");
     assert!(!status.unique_id_hex.is_empty());
@@ -364,8 +348,7 @@ async fn snapshot_migrate_two_repositories_flow() {
     // repository the process opens, so migrate's source open reads the
     // DESTINATION's cached format blob and fails with "invalid repository
     // password" even though every password is correct.
-    let poisoned = isolated_client(dest4_cfg.path(), DEST_PASSWORD);
-    poisoned
+    let poisoned = isolated_client(dest4_cfg.path(), DEST_PASSWORD)
         .repository_create(
             &ConnectSpec::Filesystem {
                 path: dest4_repo.path().to_path_buf(),

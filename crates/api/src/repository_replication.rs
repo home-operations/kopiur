@@ -8,7 +8,7 @@
 //! mover Job (croner + deterministic jitter, single-flight, repo-ready gate,
 //! transition-guarded status) exactly like `Maintenance`.
 
-use crate::backend::Backend;
+use crate::backend::DirectBackend;
 use crate::common::{CronSpec, MoverSpec, ReplicationManualRunStatus, RepositoryRef};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
 use kube::CustomResource;
@@ -45,7 +45,7 @@ pub struct RepositoryReplicationSpec {
     /// separate destination password to configure. The destination backend's own
     /// access credentials (e.g. S3 keys) ride its `auth.secretRef`, which — like the
     /// source's — must live in this CR's namespace.
-    pub destination: Backend,
+    pub destination: DirectBackend,
     /// Cron and deterministic jitter for the replication runs.
     pub schedule: CronSpec,
     /// Mover (Job pod) overrides for the replication run.

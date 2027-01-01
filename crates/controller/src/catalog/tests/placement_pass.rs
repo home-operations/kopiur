@@ -20,6 +20,7 @@ fn placement_pass_over_a_mixed_listing_yields_correct_ignore_set_count_and_decis
         fallback: None,
     };
     let pass = plan_placements(
+        &direct(),
         &listing,
         &[],
         Some("east"),
@@ -29,20 +30,20 @@ fn placement_pass_over_a_mixed_listing_yields_correct_ignore_set_count_and_decis
     );
 
     assert_eq!(
-        pass.decisions.get("billing.east"),
+        pass.decisions.get(&policy_host("billing.east")),
         Some(&PlacementDecision::Place("billing".to_string()))
     );
     assert_eq!(
-        pass.decisions.get("billing.west"),
+        pass.decisions.get(&policy_host("billing.west")),
         Some(&PlacementDecision::ForeignIgnored)
     );
     assert_eq!(
-        pass.decisions.get("checkout"),
+        pass.decisions.get(&policy_host("checkout")),
         Some(&PlacementDecision::Place("checkout".to_string()))
     );
     // cluster mode on, ns disallowed, Ignore → treated the same as ForeignCluster.
     assert_eq!(
-        pass.decisions.get("ghost"),
+        pass.decisions.get(&policy_host("ghost")),
         Some(&PlacementDecision::ForeignIgnored)
     );
 
@@ -65,6 +66,7 @@ fn placement_pass_over_the_namespace_kind_never_does_cluster_ios_or_looks_at_ns_
     let placement = Placement::Namespace("prod");
     // Empty ns_allowed map: the Namespace placement kind must never consult it.
     let pass = plan_placements(
+        &direct(),
         &listing,
         &[],
         Some("east"),
@@ -73,11 +75,11 @@ fn placement_pass_over_the_namespace_kind_never_does_cluster_ios_or_looks_at_ns_
         &BTreeMap::new(),
     );
     assert_eq!(
-        pass.decisions.get("checkout"),
+        pass.decisions.get(&policy_host("checkout")),
         Some(&PlacementDecision::Place("prod".to_string()))
     );
     assert_eq!(
-        pass.decisions.get("billing.west"),
+        pass.decisions.get(&policy_host("billing.west")),
         Some(&PlacementDecision::ForeignIgnored)
     );
 }
@@ -96,6 +98,7 @@ fn namespaced_placement_pass_with_cluster_identity_places_own_and_bare_ignores_f
     ];
     let placement = Placement::Namespace("prod");
     let pass = plan_placements(
+        &direct(),
         &listing,
         &[],
         Some("east"),
@@ -104,17 +107,17 @@ fn namespaced_placement_pass_with_cluster_identity_places_own_and_bare_ignores_f
         &BTreeMap::new(),
     );
     assert_eq!(
-        pass.decisions.get("prod.east"),
+        pass.decisions.get(&policy_host("prod.east")),
         Some(&PlacementDecision::Place("prod".to_string())),
         "OwnCluster host must place into the repo's own namespace"
     );
     assert_eq!(
-        pass.decisions.get("legacy"),
+        pass.decisions.get(&policy_host("legacy")),
         Some(&PlacementDecision::Place("prod".to_string())),
         "Bare host must place into the repo's own namespace"
     );
     assert_eq!(
-        pass.decisions.get("prod.west"),
+        pass.decisions.get(&policy_host("prod.west")),
         Some(&PlacementDecision::ForeignIgnored),
         "ForeignCluster host must be ignored, never materialized"
     );

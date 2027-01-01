@@ -2403,18 +2403,22 @@ spec:
                 nullable: true
                 properties:
                   identity:
-                    description: The resolved `username@hostname` identity.
+                    description: |-
+                      The resolved `username@hostname` identity the policy goes by. Through a kopia
+                      server with `snapshotIdentity: Login`, kopia records the login instead and
+                      keeps this identity in the path; `Snapshot.status.snapshot.identity` shows
+                      that name.
                     nullable: true
                     properties:
                       hostname:
-                        description: The final `hostname` kopia records, fixed at admission.
+                        description: The `hostname` part of `username@hostname:path`.
                         type: string
                       sourcePath:
-                        description: The resolved snapshot source path, when applicable (`username@hostname:path`).
+                        description: The source path, when applicable (`username@hostname:path`).
                         nullable: true
                         type: string
                       username:
-                        description: The final `username` kopia records, fixed at admission.
+                        description: The `username` part of `username@hostname:path`.
                         type: string
                     required:
                     - hostname
@@ -2440,21 +2444,21 @@ spec:
                       properties:
                         identity:
                           description: |-
-                            The `username@hostname` identity resolved under this repository's
-                            `identityDefaults`; absent when it could not be resolved (the guard
+                            The `username@hostname` identity the policy goes by under this repository's
+                            `identityDefaults` (not a kopia server login it may be recorded under); absent when it could not be resolved (the guard
                             treats an absent baseline as "no baseline" and degrades to allow for
                             that member only).
                           nullable: true
                           properties:
                             hostname:
-                              description: The final `hostname` kopia records, fixed at admission.
+                              description: The `hostname` part of `username@hostname:path`.
                               type: string
                             sourcePath:
-                              description: The resolved snapshot source path, when applicable (`username@hostname:path`).
+                              description: The source path, when applicable (`username@hostname:path`).
                               nullable: true
                               type: string
                             username:
-                              description: The final `username` kopia records, fixed at admission.
+                              description: The `username` part of `username@hostname:path`.
                               type: string
                           required:
                           - hostname
@@ -2496,7 +2500,9 @@ spec:
                           nullable: true
                           type: string
                         sourcePath:
-                          description: The source path kopia records for this PVC.
+                          description: |-
+                            The policy's source path for this PVC, which kopia records as it is, except
+                            through a kopia server with `snapshotIdentity: Login`.
                           nullable: true
                           type: string
                       type: object

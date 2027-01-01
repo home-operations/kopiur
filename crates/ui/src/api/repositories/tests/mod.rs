@@ -22,7 +22,7 @@ use super::handlers::GONE;
 use super::related::covering_maintenance;
 use super::view::{catalog_view, mode_label, session_info};
 use kopiur_ui_model::graph::Health;
-use kopiur_ui_model::views::RepositoryPhaseView;
+use kopiur_ui_model::views::{RepositoryAccessView, RepositoryPhaseView};
 
 /// Deliberately not the defaults: a session must publish what this
 /// deployment is configured with.

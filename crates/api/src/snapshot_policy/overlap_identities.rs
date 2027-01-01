@@ -3,6 +3,12 @@
 //! `SnapshotReplication` identity-overlap check (issue #368). One home so the
 //! admission webhook and the controller's runtime backstop read a policy's pins
 //! the same way (they had drifted: the controller ignored multi-repo policies).
+//!
+//! The pins say what a policy calls itself, and so do the paths they are crossed
+//! with. That is also what kopia records in a replication's destination, because a
+//! repository behind a kopia server is refused there. Anything comparing these with
+//! snapshots of such a repository has to map them first
+//! ([`crate::identity::RecordedLookup::for_policy`]).
 
 use crate::common::{RepositoryRef, ResolvedIdentity, repo_key};
 

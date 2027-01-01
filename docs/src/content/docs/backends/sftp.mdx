@@ -100,7 +100,7 @@ SSH has no cloud IAM to federate with, so SFTP's `auth` is **Secret-only**. Ther
 
 ## As a `ClusterRepository`
 
-The same `backend.sftp` stanza works on a cluster-scoped [`ClusterRepository`](/repositories/#clusterrepository-a-shared-repository), with two requirements. Every Secret reference must carry an explicit `namespace:`, and the Secret holding the key, the `known_hosts` line, and the password must exist in the namespaces the movers run in. See [Movers](/movers/).
+The same `backend.sftp` stanza works on a cluster-scoped [`ClusterRepository`](/repositories/#clusterrepository-a-shared-repository), with two differences. A Secret reference without `namespace:` means the operator's namespace, so better name one. And the Secret holding the key, the `known_hosts` line, and the password must exist in the namespaces the movers run in. See [Movers](/movers/).
 
 ## Try it end-to-end
 

@@ -10,7 +10,12 @@ fn connect_args_appends_readonly_only_for_readonly_connects() {
     };
     // Read-write (every mover but browse): NO --readonly anywhere.
     assert_eq!(
-        connect_args(&spec, CacheTuning::default(), ConnectOptions::default()),
+        connect_args(
+            &spec,
+            CacheTuning::default(),
+            Access::ReadWrite,
+            ConnectOptions::default()
+        ),
         vec!["repository", "connect", "filesystem", "--path", "/repo"]
     );
     // Read-only (browse sessions): --readonly appended after backend+cache args.
@@ -18,10 +23,8 @@ fn connect_args_appends_readonly_only_for_readonly_connects() {
         connect_args(
             &spec,
             CacheTuning::default(),
-            ConnectOptions {
-                readonly: true,
-                persist_credentials: false,
-            }
+            Access::ReadOnly,
+            ConnectOptions::default()
         ),
         vec![
             "repository",
@@ -39,10 +42,8 @@ fn connect_args_appends_readonly_only_for_readonly_connects() {
             content_cache_size_mb: Some(100),
             metadata_cache_size_mb: None,
         },
-        ConnectOptions {
-            readonly: true,
-            persist_credentials: false,
-        },
+        Access::ReadOnly,
+        ConnectOptions::default(),
     );
     assert_eq!(
         tuned.last().map(String::as_str),
@@ -53,46 +54,39 @@ fn connect_args_appends_readonly_only_for_readonly_connects() {
 }
 
 #[test]
-fn connect_args_matrix_readonly_by_persist_credentials() {
-    // The full 2×2 ConnectOptions matrix, exact argv each. The two legacy
-    // combinations (default, readonly-only) are byte-identical to what
-    // `repository_connect` / `repository_connect_readonly` produced before
-    // `ConnectOptions` existed — that identity is the delegation proof.
+fn connect_args_matrix_access_by_persist_credentials() {
+    // The full 2×2 matrix, exact argv each.
     let spec = ConnectSpec::Filesystem {
         path: PathBuf::from("/repo"),
     };
     let base = vec!["repository", "connect", "filesystem", "--path", "/repo"];
     let cases = [
-        (false, false, vec![]),
-        (true, false, vec!["--readonly"]),
-        (false, true, vec!["--persist-credentials"]),
+        (Access::ReadWrite, false, vec![]),
+        (Access::ReadOnly, false, vec!["--readonly"]),
+        (Access::ReadWrite, true, vec!["--persist-credentials"]),
         // --readonly precedes --persist-credentials (stable order).
-        (true, true, vec!["--readonly", "--persist-credentials"]),
+        (
+            Access::ReadOnly,
+            true,
+            vec!["--readonly", "--persist-credentials"],
+        ),
     ];
-    for (readonly, persist_credentials, tail) in cases {
+    for (access, persist_credentials, tail) in cases {
         let mut want = base.clone();
         want.extend(tail);
         assert_eq!(
             connect_args(
                 &spec,
                 CacheTuning::default(),
+                access,
                 ConnectOptions {
-                    readonly,
-                    persist_credentials,
+                    persist_credentials
                 }
             ),
             want,
-            "readonly={readonly} persist_credentials={persist_credentials}"
+            "access={access:?} persist_credentials={persist_credentials}"
         );
     }
-    // ConnectOptions::default() is the read-write, non-persisted connect.
-    assert_eq!(
-        ConnectOptions::default(),
-        ConnectOptions {
-            readonly: false,
-            persist_credentials: false,
-        }
-    );
 }
 
 #[cfg(unix)]
@@ -117,12 +111,16 @@ async fn set_client_read_only_emits_the_matching_polarity_flag() {
         .binary(&shim)
         .env("KOPIUR_SETCLIENT_OUT", out.to_str().unwrap())
         .build();
+    let session = DirectClient::assume_connected(&client);
 
     // Both polarities: `true` parks the config read-only, `false` opens the
     // flip window. kopia spells these as two distinct flags, not a negation of
     // one — passing the wrong one silently leaves the bit where it was.
-    client.repository_set_client_read_only(false).await.unwrap();
-    client.repository_set_client_read_only(true).await.unwrap();
+    session
+        .repository_set_client_read_only(false)
+        .await
+        .unwrap();
+    session.repository_set_client_read_only(true).await.unwrap();
 
     let lines: Vec<String> = std::fs::read_to_string(&out)
         .unwrap()
@@ -225,7 +223,9 @@ fn std_command_applies_env_unsets_and_common_args_in_order() {
         .env_remove("AWS_SESSION_TOKEN")
         .common_arg("--no-check-for-updates")
         .build();
-    let cmd = client.std_command(&["server".to_string(), "start".to_string()]);
+    let cmd = client
+        .runner
+        .std_command(&plain(&["server".to_string(), "start".to_string()]));
 
     assert_eq!(cmd.get_program(), "/bin/kopia-test");
     let args: Vec<&std::ffi::OsStr> = cmd.get_args().collect();

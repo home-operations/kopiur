@@ -112,6 +112,31 @@ pub struct RepositoryHealthStatus {
     /// against `lastProbeAt` — see `kopiur_controller::health::probe_action`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probe_attempt_at: Option<String>,
+    /// Behind a kopia server: what the last failed connect used. When one of these
+    /// changes, the next connect does not wait for the retry backoff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_failed_connect: Option<ServerConnectInputs>,
+    /// Behind a kopia server: RFC 3339 timestamp of the last connect that was started
+    /// early because one of its inputs had changed. The next early one waits two minutes
+    /// from here, so a Secret that something rewrites all the time does not cause a login
+    /// each time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_early_connect_at: Option<String>,
+}
+
+/// What decides whether a kopia server lets a repository in, as one connect used it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerConnectInputs {
+    /// The server's URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// `resourceVersion` of the Secret with the login's password.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_version: Option<String>,
+    /// A hash of the CA bundle, if the repository trusts one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_bundle_hash: Option<String>,
 }
 
 /// Aggregate repository storage figures from the last catalog scan.

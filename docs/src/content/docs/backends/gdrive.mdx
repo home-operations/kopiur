@@ -77,7 +77,7 @@ The mover loads credentials with `envFrom`, and a dotted key like `credentials.j
 
 ## As a `ClusterRepository`
 
-The same `backend.gdrive` stanza works on a cluster-scoped [`ClusterRepository`](/repositories/#clusterrepository-a-shared-repository), with two requirements. The `credentialsSecretRef`, and the `encryption.passwordSecretRef`, must carry an explicit `namespace:`. And the Secret must exist in the namespaces the movers run in. See [Movers](/movers/).
+The same `backend.gdrive` stanza works on a cluster-scoped [`ClusterRepository`](/repositories/#clusterrepository-a-shared-repository), with two differences. A `credentialsSecretRef` or `encryption.passwordSecretRef` without `namespace:` means the operator's namespace, so better name one. And the Secret must exist in the namespaces the movers run in. See [Movers](/movers/).
 
 ## Troubleshooting
 

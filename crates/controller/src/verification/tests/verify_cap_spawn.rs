@@ -350,3 +350,34 @@ async fn a_permanent_apply_failure_forfeits_the_queue_place() {
     let out = poll(&ctx, &repo, LATER_NS, now).await.expect("step");
     assert_eq!(out.outcome, VerifyCellOutcome::Spawned, "{out:?}");
 }
+
+/// Nothing but reading happens here, so `mode: ReadOnly` keeps no snapshot from being
+/// verified. Not behind a kopia server either, where Kopiur itself refuses what writes.
+#[tokio::test]
+async fn a_read_only_server_repository_is_still_verified() {
+    let mut repo = crate::test_fixtures::server_repo("PerPolicy");
+    repo.mode = kopiur_api::common::RepositoryMode::ReadOnly;
+    repo.repo_namespace = Some(HEALTHY_NS.into());
+    let api = Apiserver::new(vec![]);
+    let ctx = crate::context::Context::test_context(api.client());
+    poll(&ctx, &repo, HEALTHY_NS, at(1_800_000_000))
+        .await
+        .expect("the run starts");
+    let calls = api.calls();
+    let started = calls
+        .iter()
+        .any(|c| c.starts_with("PATCH ") && c.contains("/jobs/"));
+    assert!(started, "{calls:?}");
+}
+
+/// The policy would lend a Secret of its own namespace to somebody else's server.
+#[tokio::test]
+async fn a_server_repository_of_another_namespace_is_not_verified() {
+    let repo = crate::test_fixtures::server_repo("PerPolicy");
+    let api = Apiserver::new(vec![]);
+    let ctx = crate::context::Context::test_context(api.client());
+    let err = poll(&ctx, &repo, HEALTHY_NS, at(1_800_000_000))
+        .await
+        .expect_err("refused");
+    assert!(matches!(err, Error::ServerRepositoryRefused(_)), "{err:?}");
+}

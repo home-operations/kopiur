@@ -93,7 +93,9 @@ spec:
                     type: object
                 type: object
               backend:
-                description: Exactly one storage backend.
+                description: |-
+                  Where the repository is: exactly one storage backend, or an existing kopia
+                  server.
                 oneOf:
                 - required:
                   - s3
@@ -113,6 +115,8 @@ spec:
                   - rclone
                 - required:
                   - gdrive
+                - required:
+                  - kopiaServer
                 properties:
                   azure:
                     description: Azure Blob Storage.
@@ -336,6 +340,110 @@ spec:
                         type: string
                     required:
                     - folderId
+                    type: object
+                  kopiaServer:
+                    description: |-
+                      An existing kopia repository server, which owns the storage and holds the
+                      repository password. `spec.encryption` and everything that needs direct
+                      access to the storage (`spec.create`, `spec.maintenance`, …) must be left
+                      out. Not `spec.server`, which hosts a web UI for this repository.
+                    properties:
+                      login:
+                        description: The kopia user to log in as.
+                        properties:
+                          hostname:
+                            description: "The part after the `@`: lowercase letters, digits, `.`, `_` and `-`."
+                            type: string
+                          passwordSecretRef:
+                            description: |-
+                              The user's password; `key` defaults to `KOPIA_PASSWORD`. This is not the
+                              repository password, which only the server knows.
+                            properties:
+                              key:
+                                description: Which key inside the `Secret` to read.
+                                nullable: true
+                                type: string
+                              name:
+                                description: Name of the `Secret`.
+                                type: string
+                              namespace:
+                                description: |-
+                                  Namespace of the `Secret`; absent = same namespace as the referrer. A
+                                  `ClusterRepository` is cluster-scoped and has no namespace of its own, so when IT
+                                  reads the `Secret` (to connect, to bootstrap, or to run its repository server) an
+                                  absent namespace means the operator's namespace (`KOPIUR_NAMESPACE`). A workload
+                                  mover (Snapshot/Restore/Maintenance) still needs the `Secret` in its OWN namespace —
+                                  `envFrom` is namespace-local — so put it there, or use `credentialProjection`, which
+                                  needs this namespace set EXPLICITLY to know what to copy. Set it whenever anything
+                                  other than the operator itself reads the `Secret`.
+                                nullable: true
+                                type: string
+                            required:
+                            - name
+                            type: object
+                          username:
+                            description: "The part before the `@`: lowercase letters, digits, `.`, `_` and `-`."
+                            type: string
+                        required:
+                        - hostname
+                        - passwordSecretRef
+                        - username
+                        type: object
+                      snapshotIdentity:
+                        default: PerPolicy
+                        description: Which identity snapshots are recorded under; defaults to `PerPolicy`.
+                        enum:
+                        - PerPolicy
+                        - Login
+                        type: string
+                      trust:
+                        default:
+                          systemRoots: {}
+                        description: How to verify the server's certificate; defaults to the system's root CAs.
+                        oneOf:
+                        - required:
+                          - fingerprint
+                        - required:
+                          - caBundle
+                        - required:
+                          - systemRoots
+                        properties:
+                          caBundle:
+                            description: Verify against a PEM CA bundle in a `ConfigMap`.
+                            properties:
+                              key:
+                                description: Key holding the PEM bundle; defaults to `ca.crt`.
+                                nullable: true
+                                type: string
+                              name:
+                                description: Name of the `ConfigMap`.
+                                type: string
+                            required:
+                            - name
+                            type: object
+                          fingerprint:
+                            description: |-
+                              Accept exactly one certificate, by its fingerprint. The usual choice for
+                              the self-signed certificate kopia generates.
+                            properties:
+                              sha256:
+                                description: SHA-256 of the certificate as 64 hex digits, with or without colons.
+                                type: string
+                            required:
+                            - sha256
+                            type: object
+                          systemRoots:
+                            description: Verify against the root CAs shipped with the mover image.
+                            type: object
+                        type: object
+                      url:
+                        description: |-
+                          The server's address, as `https://host:port`. The port defaults to 443;
+                          kopia's own server listens on 51515 unless told otherwise.
+                        type: string
+                    required:
+                    - login
+                    - url
                     type: object
                   rclone:
                     description: |-
@@ -819,7 +927,12 @@ spec:
                     type: integer
                 type: object
               encryption:
-                description: Repository password (a Secret reference that must carry an explicit `namespace`).
+                description: |-
+                  Repository password. A reference without a `namespace` means the operator's;
+                  credential projection needs it to be set.
+                  Required for direct storage; must be left out with `backend.kopiaServer`,
+                  where only the server knows the password.
+                nullable: true
                 properties:
                   passwordSecretRef:
                     description: Repository password, always a Secret reference (never inline).
@@ -4581,7 +4694,6 @@ spec:
             required:
             - allowedNamespaces
             - backend
-            - encryption
             type: object
             x-kubernetes-validations:
             - message: create.splitter is immutable after creation
@@ -4592,6 +4704,10 @@ spec:
               rule: "!has(self.create) || !has(oldSelf.create) || (has(self.create.encryption) == has(oldSelf.create.encryption) && (!has(self.create.encryption) || self.create.encryption == oldSelf.create.encryption))"
             - message: create.ecc is immutable after creation
               rule: "!has(self.create) || !has(oldSelf.create) || (has(self.create.ecc) == has(oldSelf.create.ecc) && (!has(self.create.ecc) || self.create.ecc == oldSelf.create.ecc))"
+            - message: spec.encryption.passwordSecretRef is required unless spec.backend is kopiaServer
+              rule: has(self.backend.kopiaServer) || has(self.encryption)
+            - message: spec.backend cannot change between direct storage and kopiaServer; create a new repository instead
+              rule: has(self.backend.kopiaServer) == has(oldSelf.backend.kopiaServer)
           status:
             description: Observed state of a `ClusterRepository`; mirrors `RepositoryStatus` plus `allowedNamespaceCount`.
             nullable: true
@@ -4704,6 +4820,33 @@ spec:
                     description: RFC 3339 timestamp of the first failure in the current failing streak.
                     nullable: true
                     type: string
+                  lastEarlyConnectAt:
+                    description: |-
+                      Behind a kopia server: RFC 3339 timestamp of the last connect that was started
+                      early because one of its inputs had changed. The next early one waits two minutes
+                      from here, so a Secret that something rewrites all the time does not cause a login
+                      each time.
+                    nullable: true
+                    type: string
+                  lastFailedConnect:
+                    description: |-
+                      Behind a kopia server: what the last failed connect used. When one of these
+                      changes, the next connect does not wait for the retry backoff.
+                    nullable: true
+                    properties:
+                      caBundleHash:
+                        description: A hash of the CA bundle, if the repository trusts one.
+                        nullable: true
+                        type: string
+                      credentialVersion:
+                        description: "`resourceVersion` of the Secret with the login's password."
+                        nullable: true
+                        type: string
+                      url:
+                        description: The server's URL.
+                        nullable: true
+                        type: string
+                    type: object
                   lastHealthyAt:
                     description: RFC 3339 timestamp of the last *successful* probe (backend reachable, repo present).
                     nullable: true

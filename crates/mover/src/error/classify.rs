@@ -1,12 +1,12 @@
 //! [`MoverError`] classification: the kopia error class each failure maps to,
 //! and the retry hint derived from it. The nested failure-domain enums
-//! ([`SpecError`], [`RestoreError`], [`VerifyError`], [`ReplicationError`])
-//! classify themselves here too, each with its own exhaustive `match`, so a new
+//! ([`SpecError`], [`RestoreError`], [`VerifyError`], [`ReplicationError`],
+//! [`ServerRunError`]) classify themselves here too, each with its own exhaustive `match`, so a new
 //! variant at EITHER level cannot compile until it is classified.
 
 use kopiur_kopia::KopiaErrorClass;
 
-use super::{MoverError, ReplicationError, RestoreError, SpecError, VerifyError};
+use super::{MoverError, ReplicationError, RestoreError, ServerRunError, SpecError, VerifyError};
 
 impl MoverError {
     /// The kopia error class this failure maps to — what
@@ -28,6 +28,7 @@ impl MoverError {
             MoverError::Restore(e) => e.kopia_class(),
             MoverError::Verify(e) => e.kopia_class(),
             MoverError::Replication(e) => e.kopia_class(),
+            MoverError::Server(e) => e.kopia_class(),
             MoverError::CredentialStagingDir { .. }
             | MoverError::CredentialWrite { .. }
             | MoverError::ReadyMarkerWrite { .. }
@@ -40,6 +41,7 @@ impl MoverError {
             | MoverError::StatusRead { .. }
             | MoverError::ResultSerialize { .. }
             | MoverError::ResultConfigMapPatch { .. }
+            | MoverError::ResultConfigMapRead { .. }
             | MoverError::Telemetry(_)
             | MoverError::BatchDeleteIncomplete { .. }
             | MoverError::SeedPasswordMissing { .. } => KopiaErrorClass::Unknown,
@@ -78,6 +80,7 @@ impl RestoreError {
     pub fn kopia_class(&self) -> KopiaErrorClass {
         match self {
             RestoreError::RestoreNoSnapshot { .. }
+            | RestoreError::RestoreNoVisibleSnapshot { .. }
             | RestoreError::RestoreAsOfInvalid { .. }
             | RestoreError::RestorePathsMissing { .. }
             | RestoreError::PartialRestoreInvalid { .. }
@@ -93,6 +96,7 @@ impl VerifyError {
     pub fn kopia_class(&self) -> KopiaErrorClass {
         match self {
             VerifyError::VerifyNoSnapshot { .. }
+            | VerifyError::VerifyNoVisibleSnapshot { .. }
             | VerifyError::ScratchNotWritable { .. }
             | VerifyError::SuccessExprFalse { .. }
             | VerifyError::SuccessExprEval { .. } => KopiaErrorClass::Unknown,
@@ -112,6 +116,25 @@ impl ReplicationError {
             | ReplicationError::CopyCrSyncIncomplete { .. }
             | ReplicationError::ReplicationCrList { .. }
             | ReplicationError::PruneIncomplete { .. } => KopiaErrorClass::Unknown,
+        }
+    }
+}
+
+impl ServerRunError {
+    /// The class kopia's own refusal would have had, so the controller gives the same
+    /// advice whether the mover or kopia noticed. None is retryable: each needs a change
+    /// to the repository, the server or the installation. Exhaustive `match`, no `_ =>`.
+    pub fn kopia_class(&self) -> KopiaErrorClass {
+        match self {
+            ServerRunError::OperationNeedsStorage { .. }
+            | ServerRunError::SettingNeedsStorage { .. } => KopiaErrorClass::UnsupportedOnServer,
+            ServerRunError::CaBundleInvalid(_) | ServerRunError::CaFileNotInEnvironment { .. } => {
+                KopiaErrorClass::ServerCertificateUntrusted
+            }
+            ServerRunError::DeletesRefused { .. } => KopiaErrorClass::ServerAccessDenied,
+            ServerRunError::ReadOnlyRepository { .. } | ServerRunError::CaFileWrite { .. } => {
+                KopiaErrorClass::Unknown
+            }
         }
     }
 }

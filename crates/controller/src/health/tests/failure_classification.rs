@@ -117,3 +117,50 @@ fn probe_failure_kind_maps_each_failure_conservatively() {
         );
     }
 }
+
+/// A kopia server that refuses the login or shows another certificate did answer. That is
+/// no blip to wait out, and no outage to look for: it counts at once, under its own reason.
+#[test]
+fn a_kopia_servers_refusals_count_at_once_and_keep_their_names() {
+    use crate::io::BootstrapFailure;
+    use kopiur_kopia::KopiaErrorClass;
+    let kind = |class| {
+        probe_failure_kind(&BootstrapFailure::Backend {
+            class,
+            message: "m".into(),
+        })
+    };
+    for (class, want, label) in [
+        (
+            KopiaErrorClass::ServerAccessDenied,
+            ProbeFailureKind::LoginRefused,
+            "login_refused",
+        ),
+        (
+            KopiaErrorClass::ServerCertificateUntrusted,
+            ProbeFailureKind::CertificateUntrusted,
+            "certificate_untrusted",
+        ),
+    ] {
+        let kind = kind(class);
+        assert_eq!((kind, kind.label()), (want, label));
+        assert_eq!(kind.failure_threshold(3), 1);
+        let now = "2026-06-01T00:00:00Z";
+        let update = reconcile_probe_failure(&[], None, kind, 3, now, Some(1));
+        let c = update
+            .conditions
+            .iter()
+            .find(|c| c.type_ == BACKEND_REACHABLE_CONDITION)
+            .expect("raised by the first one");
+        assert_eq!(c.status, "False");
+        assert_ne!(c.reason, BACKEND_UNREACHABLE_REASON);
+        assert!(update.event.is_some());
+    }
+    for kind in [
+        ProbeFailureKind::Vanished,
+        ProbeFailureKind::Unreachable,
+        ProbeFailureKind::TimedOut,
+    ] {
+        assert_eq!(kind.failure_threshold(3), 3, "{kind:?}");
+    }
+}

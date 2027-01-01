@@ -43,6 +43,39 @@ pub enum Error {
     #[error("validation error: {0}")]
     Validation(String),
 
+    /// A repository spec does not say how to reach the repository. Structural:
+    /// only an edit fixes it, and until then nothing may be created, unmanaged or
+    /// released on its account.
+    #[error(transparent)]
+    Route(#[from] kopiur_api::RouteError),
+
+    /// The repository's spec is readable, but does not agree with what the
+    /// repository was set up against (`status.uniqueId`), or asks a kopia server
+    /// for something it cannot do. Structural for the same reason as
+    /// [`Error::Route`]. The repository's own reconciler parks it with the same
+    /// message.
+    #[error("{0}")]
+    RepositoryParked(kopiur_api::ValidationError),
+
+    /// This object cannot use the repository it names, because that one is
+    /// behind a kopia server ([`kopiur_api::StorageOnlyConsumer`], or a policy
+    /// setting such a repository cannot honor). Structural: one of the two has to
+    /// be edited.
+    #[error("{0}")]
+    ServerRepositoryRefused(kopiur_api::ValidationError),
+
+    /// A deleted `Snapshot` cannot be cleaned up because of `source`, so its
+    /// finalizer stays. Everything about retrying is `source`'s; this only adds the
+    /// way out to its message, for the errors that carry a typed cause.
+    #[error("{hint}")]
+    SnapshotCleanupBlocked {
+        /// Why the cleanup cannot run.
+        #[source]
+        source: Box<Error>,
+        /// The whole message: `source`'s, then how to give the snapshot up.
+        hint: String,
+    },
+
     /// A required referenced object (Repository, SnapshotPolicy, …) was not
     /// found. Transient: it may appear shortly (GitOps apply ordering).
     #[error("missing dependency: {0}")]
@@ -256,6 +289,16 @@ impl ErrorClass {
     }
 }
 
+impl From<kopiur_mover::repo_meta::ConnectError> for Error {
+    fn from(err: kopiur_mover::repo_meta::ConnectError) -> Self {
+        use kopiur_mover::repo_meta::ConnectError;
+        match err {
+            ConnectError::Route(e) => Error::Route(e),
+            ConnectError::CaBundle(e) => Error::Validation(e.to_string()),
+        }
+    }
+}
+
 impl Error {
     /// Classify this error. Exhaustive `match` — a new variant cannot compile
     /// until it is given a class (the type-safety thesis, ADR §5.5).
@@ -280,7 +323,11 @@ impl Error {
                     ErrorClass::Terminal
                 }
             }
+            Error::SnapshotCleanupBlocked { source, .. } => source.class(),
             Error::Validation(_)
+            | Error::Route(_)
+            | Error::RepositoryParked(_)
+            | Error::ServerRepositoryRefused(_)
             | Error::BlockedOnGrant(_)
             | Error::MissingRecordedIdentity(_)
             | Error::MissingSourcePvc(_)

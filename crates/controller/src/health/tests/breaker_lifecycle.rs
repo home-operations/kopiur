@@ -136,6 +136,8 @@ fn breaker_opens_on_threshold_holds_through_retries_and_heals_on_success() {
         consecutive_probe_failures: None,
         first_failure_at: None,
         probe_attempt_at: None,
+        last_failed_connect: None,
+        last_early_connect_at: None,
     };
     assert!(success_fold(false, Some(&after), true, &t(1_400).to_rfc3339()).is_none());
 }
@@ -233,6 +235,8 @@ fn failure_streak_health_matches_the_probe_fold() {
             consecutive_probe_failures: Some(2),
             first_failure_at: None,
             probe_attempt_at: Some(t(90).to_rfc3339()),
+            last_failed_connect: None,
+            last_early_connect_at: None,
         }),
     ] {
         let folded = failure_streak_health(prior.as_ref(), &now);

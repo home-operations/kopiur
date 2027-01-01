@@ -1,233 +1,100 @@
-//! [`RepositoryConnect`]: the concrete, secret-free repository connect info a
-//! mover run carries, and its mapping onto the kopia client's `ConnectSpec`.
+//! [`RepositoryConnect`]: the secret-free answer to "how does this run reach the
+//! repository", for storage and for a kopia server.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// How to reach the repository. Externally tagged: exactly one backend.
+mod direct;
+mod server;
+
+pub use direct::DirectConnect;
+pub use server::{ServerConnectSpec, ServerTrustSpec};
+
+/// How to reach the repository: open its storage, or log in to a kopia server.
 ///
-/// This mirrors `kopiur_kopia::ConnectSpec` but is a *serializable* wire type
-/// (the kopia client's `ConnectSpec` is intentionally not serde). The mover
-/// converts one to the other. Credentials are NOT here: they arrive as env vars
-/// (mounted Secret) so they never land in a ConfigMap.
+/// On the wire both look like one more backend key, so a work spec for direct
+/// storage has the bytes it had before servers were supported, and a mover from
+/// before then refuses a server as an unknown backend instead of misreading it:
 ///
-/// The variants mirror the CRD `Backend` kinds one-to-one, so the
-/// controller's `Backend -> RepositoryConnect` map is exhaustive (a new backend
-/// cannot compile until it is wired through to the mover).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+/// ```
+/// use kopiur_mover::workspec::{DirectConnect, RepositoryConnect};
+///
+/// let json = r#"{"filesystem":{"path":"/repo"}}"#;
+/// let wire: RepositoryConnect = serde_json::from_str(json).unwrap();
+/// assert_eq!(wire, DirectConnect::Filesystem { path: "/repo".into() }.into());
+/// assert_eq!(serde_json::to_string(&wire).unwrap(), json);
+///
+/// let server: RepositoryConnect = serde_json::from_value(serde_json::json!({
+///     "kopiaServer": {
+///         "url": "https://kopia:51515",
+///         "trust": { "systemRoots": {} },
+///         "login": { "username": "kopiur", "hostname": "home" },
+///         "snapshotIdentity": "PerPolicy",
+///         "mode": "ReadWrite",
+///     }
+/// })).unwrap();
+/// assert_eq!(server.kind_str(), "KopiaServer");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepositoryConnect {
-    /// Filesystem backend at a path.
-    Filesystem {
-        /// Absolute path to the repository root.
-        path: String,
-    },
-    /// S3-compatible backend.
-    S3 {
-        /// Bucket name.
-        bucket: String,
-        /// Optional custom endpoint.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        endpoint: Option<String>,
-        /// Optional key prefix.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        prefix: Option<String>,
-        /// Optional region.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        region: Option<String>,
-        /// Talk plain HTTP (`--disable-tls`) for HTTP-only endpoints.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        disable_tls: bool,
-        /// Skip TLS certificate verification (`--disable-tls-verification`).
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        disable_tls_verification: bool,
-        /// PEM CA bundle content (not a reference) used to verify the
-        /// endpoint's certificate. The controller resolves the CRD's
-        /// `tls.caBundleRef` ConfigMap at Job-build time and inlines the PEM
-        /// here, so the mover needs no ConfigMap access, no extra mounts, and
-        /// no per-namespace bundle copies — a CA certificate is public key
-        /// material, safe on the wire. Reaches kopia as
-        /// `--root-ca-pem-base64` (see `ConnectSpec::S3::root_ca_pem`).
-        /// Omitted when absent, so work specs written before this field parse.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        ca_bundle_pem: Option<String>,
-        /// Authenticate via the ambient AWS credential chain (workload identity:
-        /// IRSA / EKS Pod Identity) instead of static keys from the env. Defaults
-        /// to `false` and is omitted from the wire when false, so work-spec
-        /// ConfigMaps written before this field existed still parse.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        ambient_credentials: bool,
-    },
-    /// Azure Blob Storage backend.
-    Azure {
-        /// Blob container name.
-        container: String,
-        /// Storage account name (when not supplied via env).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        storage_account: Option<String>,
-        /// Optional object prefix.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        prefix: Option<String>,
-    },
-    /// Google Cloud Storage backend.
-    Gcs {
-        /// Bucket name.
-        bucket: String,
-        /// Optional object prefix.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        prefix: Option<String>,
-    },
-    /// Backblaze B2 backend.
-    B2 {
-        /// Bucket name.
-        bucket: String,
-        /// Optional object prefix.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        prefix: Option<String>,
-    },
-    /// SFTP/SSH backend.
-    Sftp {
-        /// Server hostname.
-        host: String,
-        /// Path to the repository on the server.
-        path: String,
-        /// Server port (defaults to 22 when absent).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        port: Option<u16>,
-        /// SSH username.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        username: Option<String>,
-        /// Path to a private key file inside the mover pod.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        keyfile: Option<String>,
-    },
-    /// WebDAV backend.
-    WebDav {
-        /// WebDAV server URL.
-        url: String,
-    },
-    /// Rclone backend.
-    Rclone {
-        /// Rclone `remote:path`.
-        remote_path: String,
-        /// Go-duration for kopia's `--rclone-startup-timeout`; `None` leaves
-        /// kopia's default (`15s`).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        startup_timeout: Option<String>,
-    },
-    /// Google Drive backend (kopia native `gdrive`).
-    Gdrive {
-        /// Drive folder id that holds the repository.
-        folder_id: String,
-    },
+    /// kopia opens the storage, with the repository password.
+    Direct(DirectConnect),
+    /// kopia logs in to a server that holds the storage and the repository password.
+    Server(Box<ServerConnectSpec>),
 }
 
+/// The wire key of [`RepositoryConnect::Server`], beside the backends' own.
+const SERVER_KEY: &str = "kopiaServer";
+
 impl RepositoryConnect {
-    /// Stable backend discriminant for logging. Exhaustive: a new backend
-    /// variant fails to compile until handled.
+    /// Stable discriminant for logging, equal to the CRD backend's.
     pub fn kind_str(&self) -> &'static str {
         match self {
-            RepositoryConnect::Filesystem { .. } => "Filesystem",
-            RepositoryConnect::S3 { .. } => "S3",
-            RepositoryConnect::Azure { .. } => "Azure",
-            RepositoryConnect::Gcs { .. } => "Gcs",
-            RepositoryConnect::B2 { .. } => "B2",
-            RepositoryConnect::Sftp { .. } => "Sftp",
-            RepositoryConnect::WebDav { .. } => "WebDav",
-            RepositoryConnect::Rclone { .. } => "Rclone",
-            RepositoryConnect::Gdrive { .. } => "Gdrive",
+            RepositoryConnect::Direct(direct) => direct.kind_str(),
+            RepositoryConnect::Server(_) => "KopiaServer",
         }
     }
+}
 
-    /// Convert to the kopia client's connect spec. Exhaustive: a new backend
-    /// variant fails to compile until handled.
-    ///
-    /// ```
-    /// use kopiur_mover::workspec::RepositoryConnect;
-    /// use kopiur_kopia::ConnectSpec;
-    ///
-    /// let wire = RepositoryConnect::Filesystem { path: "/repo".into() };
-    /// assert_eq!(wire.kind_str(), "Filesystem");
-    /// assert_eq!(
-    ///     wire.to_connect_spec(),
-    ///     ConnectSpec::Filesystem { path: "/repo".into() },
-    /// );
-    /// ```
-    pub fn to_connect_spec(&self) -> kopiur_kopia::ConnectSpec {
-        use kopiur_kopia::ConnectSpec;
+impl From<DirectConnect> for RepositoryConnect {
+    fn from(direct: DirectConnect) -> Self {
+        RepositoryConnect::Direct(direct)
+    }
+}
+
+impl From<ServerConnectSpec> for RepositoryConnect {
+    fn from(server: ServerConnectSpec) -> Self {
+        RepositoryConnect::Server(Box::new(server))
+    }
+}
+
+impl Serialize for RepositoryConnect {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
-            RepositoryConnect::Filesystem { path } => ConnectSpec::Filesystem { path: path.into() },
-            RepositoryConnect::S3 {
-                bucket,
-                endpoint,
-                prefix,
-                region,
-                disable_tls,
-                disable_tls_verification,
-                ca_bundle_pem,
-                ambient_credentials,
-            } => ConnectSpec::S3 {
-                bucket: bucket.clone(),
-                endpoint: endpoint.clone(),
-                prefix: prefix.clone(),
-                region: region.clone(),
-                disable_tls: *disable_tls,
-                disable_tls_verification: *disable_tls_verification,
-                root_ca_pem: ca_bundle_pem.clone(),
-                ambient_credentials: *ambient_credentials,
-            },
-            RepositoryConnect::Azure {
-                container,
-                storage_account,
-                prefix,
-            } => ConnectSpec::Azure {
-                container: container.clone(),
-                storage_account: storage_account.clone(),
-                prefix: prefix.clone(),
-            },
-            RepositoryConnect::Gcs { bucket, prefix } => ConnectSpec::Gcs {
-                bucket: bucket.clone(),
-                prefix: prefix.clone(),
-                // The service-account JSON path is materialized by the mover from
-                // the credentials Secret at runtime (see `crate::credentials`).
-                credentials_file: None,
-            },
-            RepositoryConnect::B2 { bucket, prefix } => ConnectSpec::B2 {
-                bucket: bucket.clone(),
-                prefix: prefix.clone(),
-            },
-            RepositoryConnect::Sftp {
-                host,
-                path,
-                port,
-                username,
-                keyfile,
-            } => ConnectSpec::Sftp {
-                host: host.clone(),
-                path: path.clone(),
-                port: *port,
-                username: username.clone(),
-                keyfile: keyfile.clone(),
-                // keyfile/known_hosts are materialized by the mover from the
-                // credentials Secret at runtime (see `crate::credentials`).
-                known_hosts: None,
-            },
-            RepositoryConnect::WebDav { url } => ConnectSpec::WebDav { url: url.clone() },
-            RepositoryConnect::Rclone {
-                remote_path,
-                startup_timeout,
-            } => ConnectSpec::Rclone {
-                remote_path: remote_path.clone(),
-                // rclone.conf is materialized by the mover from the config Secret
-                // at runtime (see `crate::credentials`).
-                config_file: None,
-                startup_timeout: startup_timeout.clone(),
-            },
-            RepositoryConnect::Gdrive { folder_id } => ConnectSpec::Gdrive {
-                folder_id: folder_id.clone(),
-                // The service-account JSON path is materialized by the mover from
-                // the credentials Secret at runtime (see `crate::credentials`).
-                credentials_file: None,
-            },
+            RepositoryConnect::Direct(direct) => direct.serialize(serializer),
+            RepositoryConnect::Server(server) => {
+                serializer.serialize_newtype_variant("RepositoryConnect", 0, SERVER_KEY, server)
+            }
         }
+    }
+}
+
+impl<'de> Deserialize<'de> for RepositoryConnect {
+    /// By hand, because `#[serde(untagged)]` would replace every reason a spec is
+    /// malformed with "did not match any variant".
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        /// The one tagged form, so that a second key beside it is refused.
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        enum Tagged {
+            KopiaServer(Box<ServerConnectSpec>),
+        }
+
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let parsed = if value.get(SERVER_KEY).is_some() {
+            serde_json::from_value(value).map(|Tagged::KopiaServer(s)| RepositoryConnect::Server(s))
+        } else {
+            serde_json::from_value(value).map(RepositoryConnect::Direct)
+        };
+        parsed.map_err(serde::de::Error::custom)
     }
 }

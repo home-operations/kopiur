@@ -8,7 +8,7 @@ use kube::ResourceExt;
 
 use kopiur_api::{Snapshot, SnapshotPolicy};
 
-use super::identity::config_identity_for_path;
+use super::identity::recorded_lookup_for_path;
 use super::readiness::PolicyRepoTarget;
 use super::retention_view;
 use super::verify_fold::MultiVerification;
@@ -157,19 +157,19 @@ pub(super) struct VerifySteps<'a> {
 
 /// The per-repository inputs [`verify_verify_cells`] needs, grouped so its
 /// signature stays readable.
-struct VerifyCellInputs<'a> {
+pub(super) struct VerifyCellInputs<'a> {
     /// This policy's child Snapshots (the per-member success input).
-    backups: &'a [Snapshot],
+    pub(super) backups: &'a [Snapshot],
     /// `Some(normalized repo key)` for a multi-repository policy.
-    repo_key: Option<&'a str>,
+    pub(super) repo_key: Option<&'a str>,
     /// Whether this repository holds ANY successful backup from the policy —
     /// the input a path-less (non-selector) member keeps using.
-    repo_has_successful: bool,
+    pub(super) repo_has_successful: bool,
 }
 
 /// One `(has_successful, identity key)` pair per verification member, under ONE
 /// repository. Fallible: the identity resolves through
-/// [`config_identity_for_path`], so an unresolvable CEL expression parks the
+/// [`recorded_lookup_for_path`], so an unresolvable CEL expression parks the
 /// policy here rather than silently gating it forever (a gated cell never
 /// reaches the work-spec build that would otherwise surface it).
 ///
@@ -180,7 +180,7 @@ struct VerifyCellInputs<'a> {
 /// for every selector member, the #168 escape hatch would never match, and it
 /// would be silently dead forever (fail-closed, so nothing would notice).
 /// Guarded by `verification::tests::the_member_path_is_what_makes_the_discovered_unlock_match`.
-fn verify_verify_cells(
+pub(super) fn verify_verify_cells(
     config: &SnapshotPolicy,
     namespace: &str,
     target: &PolicyRepoTarget,
@@ -194,13 +194,13 @@ fn verify_verify_cells(
                 Some(path) => member_has_success(config, inputs.backups, inputs.repo_key, path),
                 None => inputs.repo_has_successful,
             };
-            let identity = config_identity_for_path(
+            let lookup = recorded_lookup_for_path(
                 config,
                 namespace,
-                target.repo.identity_defaults.as_ref(),
+                &target.repo,
                 m.source_path.as_deref(),
             )?;
-            Ok((has_successful, crate::verification::identity_key(&identity)))
+            Ok((has_successful, crate::verification::lookup_key(&lookup)))
         })
         .collect()
 }

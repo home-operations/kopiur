@@ -48,7 +48,8 @@ pub struct RepoRow {
     pub mode: String,
     /// `spec.suspend`.
     pub suspended: bool,
-    /// Whether a Maintenance covers it (`MaintenanceConfigured` condition).
+    /// Whether a Maintenance covers it (`MaintenanceConfigured` condition), or
+    /// `ManagedByServer` behind a kopia server.
     pub maintenance: String,
     /// `spec.identityDefaults.cluster` — this cluster's identity suffix when
     /// the repository is shared across clusters; absent when unset.

@@ -20,14 +20,15 @@
 //! 1. **Cluster-wide LIST** (IO side): discovered candidates are LISTed via
 //!    `crate::controllers::scoped_api` so a `ClusterRepository`'s rows in other
 //!    namespaces are seen — a policy-namespaced LIST would silently miss them.
-//! 2. **Structured-identity equality** ([`identities_match`]): username AND
-//!    hostname AND `sourcePath` must all match exactly. NEVER via
-//!    `identity_string` (which omits the path when `None`, while kopia rows
-//!    always carry one — a false match).
+//! 2. **Structured-identity equality** ([`PolicyIdentity::owns`]): username AND
+//!    hostname AND `sourcePath`, as kopia RECORDED them, must all match exactly.
+//!    NEVER via `identity_string` (which omits the path when `None`, while kopia
+//!    rows always carry one — a false match).
 //! 3. **Foreign-cluster hard refusal** ([`is_foreign_cluster`]): even on an
-//!    exact identity match, a candidate whose hostname classifies
+//!    exact identity match, a policy whose own hostname classifies
 //!    [`HostClass::ForeignCluster`] under the repository's
-//!    `identityDefaults.cluster` is refused (defense in depth).
+//!    `identityDefaults.cluster` adopts nothing (defense in depth). The recorded
+//!    hostname may be a kopia server login's, which names no cluster.
 //! 4. **Recreate, never relabel** (IO side): the adopted row is created FIRST,
 //!    then the discovered row deleted — so a crash between the two is healed by
 //!    the next wave, never losing the catalog entry.
@@ -50,17 +51,44 @@ use std::collections::BTreeSet;
 
 use kube::ResourceExt;
 
-use kopiur_api::common::{DeletionPolicy, ResolvedIdentity, Retention, SnapshotAdoption};
+use kopiur_api::common::{
+    CatalogBounds, DeletionPolicy, RepositoryMode, ResolvedIdentity, Retention, SnapshotAdoption,
+    effective_adoption,
+};
+use kopiur_api::identity::{RecordedIdentity, SourcePath};
+use kopiur_api::repository::{OtherWriters, RepositoryRoute};
 use kopiur_api::retention::select_kept;
 use kopiur_api::snapshot::{SnapshotStats, SnapshotTiming};
 use kopiur_api::{HostClass, Origin, Snapshot, classify_hostname, identity_string};
 
 use crate::consts::{ORIGIN_LABEL, REPOSITORY_UID_LABEL};
+use crate::server_access::KopiaWrites;
 use crate::snapshot_policy::SnapshotRetentionView;
 
 mod build;
 
 pub use build::{adopted_cr_name, build_adopted_snapshot, effective_deletion_policy};
+
+/// Whether a policy adopts from the repository `route` reaches: its own setting, the
+/// repository's, or the default for a repository others may write to as well
+/// ([`effective_adoption`]).
+///
+/// Never from a read-only repository behind a kopia server. Retention governs an adopted
+/// snapshot and would ask for its deletion, which Kopiur has to refuse there
+/// ([`KopiaWrites`]), so the adopted object could never go.
+pub fn adoption_in(
+    policy: Option<SnapshotAdoption>,
+    catalog: Option<&CatalogBounds>,
+    route: &RepositoryRoute,
+    mode: RepositoryMode,
+) -> SnapshotAdoption {
+    match KopiaWrites::in_repository(route, mode) {
+        KopiaWrites::RefusedHere => SnapshotAdoption::Ignore,
+        KopiaWrites::UpToKopia => {
+            effective_adoption(policy, catalog, OtherWriters::for_route(route))
+        }
+    }
+}
 
 /// At most this many discovered snapshots are adopted per reconcile pass. This
 /// bound is what keeps the (unbatched) retention delete loop bounded per pass:
@@ -92,6 +120,55 @@ pub struct AdoptionCandidate {
     pub recorded: Option<kopiur_api::RecordedSnapshotMeta>,
     /// The row's `status.snapshot.description`, carried onto the adopted row.
     pub description: Option<String>,
+}
+
+/// The identity one policy adopts under, in one repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicyIdentity {
+    /// The hostname the policy goes by, where the cluster suffix is.
+    hostname: String,
+    /// What kopia records its snapshots under. `None` for a policy with no path
+    /// of its own (a `pvcSelector`), which matches no row.
+    recorded: Option<RecordedIdentity>,
+    /// How status and events name it: the recorded identity, or else the
+    /// policy's.
+    label: String,
+}
+
+impl PolicyIdentity {
+    /// The policy that calls itself `id`, in the repository `route` reaches.
+    pub fn new(
+        route: &RepositoryRoute,
+        id: &ResolvedIdentity,
+    ) -> Result<Self, kopiur_api::ValidationError> {
+        let recorded = match &id.source_path {
+            Some(path) => {
+                let path = SourcePath::parse(path)?;
+                Some(RecordedIdentity::for_route(route, id, &path)?)
+            }
+            None => None,
+        };
+        Ok(Self {
+            hostname: id.hostname.clone(),
+            label: recorded
+                .as_ref()
+                .map_or_else(|| identity_string(id), ToString::to_string),
+            recorded,
+        })
+    }
+
+    /// How status and events name this identity.
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    /// Structured identity equality (inv. 2): username AND hostname AND
+    /// `sourcePath` all equal. Deliberately NOT over [`identity_string`] — the
+    /// string form drops the path when it is `None`, so `alice@host` would
+    /// spuriously match `alice@host:/data` (kopia rows always carry a path).
+    fn owns(&self, row: &ResolvedIdentity) -> bool {
+        self.recorded.is_some() && self.recorded == RecordedIdentity::already_recorded(row)
+    }
 }
 
 /// Extract adoption candidates from a `Snapshot` population: `discovered`-origin
@@ -210,8 +287,8 @@ pub struct AdoptionRetentionGate<'a> {
 ///
 /// - [`SnapshotAdoption::Ignore`] → adopt nothing, request no scan.
 /// - [`SnapshotAdoption::Adopt`] → adopt every candidate that (inv. 2) matches
-///   the policy's live-resolved identity structurally AND (inv. 3) is not a
-///   foreign-cluster hostname AND is not already carried by a config-label
+///   the policy's live-resolved identity structurally AND (inv. 3) that
+///   identity is not a foreign cluster's AND is not already carried by a config-label
 ///   `Snapshot` (`own_snapshot_ids`) AND (inv. 8) would survive the policy's
 ///   retention under an effective `Retain`/`Orphan` deletion policy (`gate`);
 ///   sorted by snapshot id and capped at [`POLICY_ADOPTION_BATCH`] (inv. 7).
@@ -227,7 +304,7 @@ pub struct AdoptionRetentionGate<'a> {
 /// what lets the pathological adopt→prune→rediscover cycle terminate.
 pub fn plan_adoption(
     mode: SnapshotAdoption,
-    policy_identity: &ResolvedIdentity,
+    policy_identity: &PolicyIdentity,
     repo_cluster: Option<&str>,
     candidates: Vec<AdoptionCandidate>,
     history: &AdoptionHistory<'_>,
@@ -249,12 +326,10 @@ pub fn plan_adoption(
             // "nothing matched" scan request. The retention gate (inv. 8) runs after
             // BOTH — a retention-withheld candidate is still "history exists".
             let seen = candidates.len();
+            let foreign = is_foreign_cluster(&policy_identity.hostname, repo_cluster);
             let mut matched: Vec<AdoptionCandidate> = candidates
                 .into_iter()
-                .filter(|c| {
-                    identities_match(policy_identity, &c.identity)
-                        && !is_foreign_cluster(&c.identity.hostname, repo_cluster)
-                })
+                .filter(|c| !foreign && policy_identity.owns(&c.identity))
                 .collect();
             let matched_any = !matched.is_empty();
             // Scan-outcome counts, pinned here — before the own-id and retention
@@ -271,7 +346,7 @@ pub fn plan_adoption(
             let adopt = matched;
 
             let already_requested =
-                history.scan_requested_identity == Some(identity_string(policy_identity).as_str());
+                history.scan_requested_identity == Some(policy_identity.label());
             let no_match_first_time = !matched_any && !history.has_history && !already_requested;
             let request_scan = !adopt.is_empty() || no_match_first_time;
             AdoptionPlan {
@@ -341,16 +416,6 @@ fn candidate_view(
         end_time,
         pinned: candidate.pinned,
     })
-}
-
-/// Structured identity equality (inv. 2): username AND hostname AND `sourcePath`
-/// all equal. Deliberately field-by-field, NOT [`identity_string`] — the string
-/// form drops the path when it is `None`, so `alice@host` would spuriously match
-/// `alice@host:/data` (kopia rows always carry a path).
-fn identities_match(policy: &ResolvedIdentity, candidate: &ResolvedIdentity) -> bool {
-    policy.username == candidate.username
-        && policy.hostname == candidate.hostname
-        && policy.source_path == candidate.source_path
 }
 
 /// Whether a hostname is another cluster's under this repository's

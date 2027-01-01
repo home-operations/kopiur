@@ -1,0 +1,3 @@
+Connecting to server 'http://127.0.0.1:51515' as 'alice@home'...
+failed to open repository: parsing base URL: invalid server address, must be 'https://host:port' or 'unix+https://<path>
+error connecting to API server: parsing base URL: invalid server address, must be 'https://host:port' or 'unix+https://<path>

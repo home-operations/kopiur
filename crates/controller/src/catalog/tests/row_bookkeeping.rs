@@ -84,14 +84,14 @@ fn a_materialized_rows_identity_matches_its_entrys_identity_key() {
     ] {
         let e = entry("0123456789abcdef0123", source, t(10));
         let cr = discovered_snapshot(&owner, "ns", "repo", "uid-1", &e, None);
-        let rows = rows_for("uid-1", &[cr]);
+        let rows = rows_for(&direct(), "uid-1", &[cr]);
         assert_eq!(rows.len(), 1, "{source:?}");
         assert_eq!(
             rows[0].identity.as_deref(),
             Some(identity_key(&e.source).as_str()),
             "{source:?}"
         );
-        assert_eq!(rows[0].host.as_deref(), Some(source.1));
+        assert_eq!(rows[0].host, Some(policy_host(source.1)));
         assert_eq!(rows[0].end_time, Some(e.end_time));
     }
 }
@@ -106,7 +106,7 @@ fn a_row_without_a_source_path_has_no_identity() {
     if let Some(info) = cr.status.as_mut().and_then(|s| s.snapshot.as_mut()) {
         info.identity.source_path = None;
     }
-    let rows = rows_for("uid-1", &[cr]);
+    let rows = rows_for(&direct(), "uid-1", &[cr]);
     assert_eq!(rows[0].identity, None);
-    assert_eq!(rows[0].host.as_deref(), Some("h"));
+    assert_eq!(rows[0].host, Some(policy_host("h")));
 }

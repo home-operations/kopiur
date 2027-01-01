@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Condition;
-use kopiur_api::common::{PhaseLabel, RepositoryKind, repo_key};
+use kopiur_api::common::{PhaseLabel, RepositoryKind, SecretKeyRef, repo_key};
 use kopiur_api::gates::{GateScope, GateSeverity};
 use kopiur_api::repository::AnyRepository;
 use kopiur_api::{ClusterRepository, Repository};
@@ -38,8 +38,8 @@ pub struct RepoSummary {
     pub conditions: Vec<Condition>,
     /// `spec.backend`, for resolving the credential Secret references.
     pub backend: kopiur_api::Backend,
-    /// `spec.encryption`, for the same reason.
-    pub encryption: kopiur_api::common::Encryption,
+    /// `spec.encryption`, for the same reason; absent behind a kopia server.
+    pub encryption: Option<kopiur_api::common::Encryption>,
     /// What the controller recorded about its last connect, for
     /// [`connect_evidence`].
     pub connect: ConnectRecord,
@@ -130,7 +130,9 @@ pub enum SecretRole {
 ///   Secret from there by name — including a backend-auth Secret whose own
 ///   reference names a different namespace.
 pub fn connect_namespace(repo: &RepoSummary, operator_namespace: Option<&str>) -> Option<String> {
-    let password_ns = repo.encryption.password_secret_ref.namespace.as_deref();
+    let password_ns = repo
+        .password_secret_ref()
+        .and_then(|p| p.namespace.as_deref());
     let loaded = match repo.kind {
         RepositoryKind::Repository if repo.backend.connects_in_process() => {
             password_ns.or(repo.namespace.as_deref())
@@ -143,7 +145,10 @@ pub fn connect_namespace(repo: &RepoSummary, operator_namespace: Option<&str>) -
 
 /// **Pure.** The namespace doctor looks for one credential Secret in.
 ///
-/// A namespaced `Repository`'s references default to its own namespace. A
+/// A namespaced `Repository`'s references default to its own namespace. Behind a
+/// kopia server they are always there, whatever namespace the reference gives: its
+/// movers load the Secret of that name from beside them, and `--local` does the
+/// same ([`RepoHandle::credential_refs`](crate::browse::resolve::RepoHandle::credential_refs)). A
 /// `ClusterRepository`'s password reference defaults to the operator's
 /// namespace, as the controller does (`cluster_secret_namespace`); its
 /// backend-auth reference has no such default, so one without a namespace
@@ -155,6 +160,11 @@ pub fn secret_namespace(
     operator_namespace: Option<&str>,
 ) -> Option<String> {
     let resolved = match (repo.kind, role) {
+        (RepositoryKind::Repository, SecretRole::Password | SecretRole::BackendAuth)
+            if repo.backend.kopia_server().is_some() =>
+        {
+            repo.namespace.as_deref()
+        }
         (RepositoryKind::Repository, SecretRole::Password | SecretRole::BackendAuth) => {
             reference_namespace.or(repo.namespace.as_deref())
         }
@@ -187,6 +197,13 @@ pub fn secret_evidence(
 }
 
 impl RepoSummary {
+    /// The Secret holding the password kopia opens this repository with: the
+    /// repository password for direct storage, the login's for a kopia server.
+    /// `None` when the spec names none.
+    pub fn password_secret_ref(&self) -> Option<&SecretKeyRef> {
+        kopiur_api::creds::password_ref(&self.backend, self.encryption.as_ref())
+    }
+
     /// `Repository/<ns>/<name>` or `ClusterRepository/<name>` — the identity
     /// used in every message about this repo, rendered by the api's
     /// [`repo_key`] itself, so a finding names the
@@ -231,7 +248,7 @@ pub(super) fn summarize_repository<'a>(r: impl Into<AnyRepository<'a>>) -> RepoS
         ready_message: ready_message(&conditions),
         conditions,
         backend: r.spec_backend().clone(),
-        encryption: r.encryption().clone(),
+        encryption: r.encryption().cloned(),
         connect: ConnectRecord {
             generation: r.meta().generation,
             observed_generation: r.observed_generation(),

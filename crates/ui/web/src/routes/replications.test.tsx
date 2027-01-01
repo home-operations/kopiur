@@ -231,9 +231,10 @@ describe("Replications", () => {
     mountApp("/replications?namespace=prod");
     const region = await screen.findByRole("region", { name: "Replications" });
     const title = await within(region).findByText("No replications in prod");
-    expect(title.closest('[role="status"]')).toHaveTextContent(
-      "keep a second copy of your backups",
-    );
+    const empty = title.closest('[role="status"]');
+    expect(empty).toHaveTextContent("keep a second copy of your backups");
+    // Creating one for such a repository is refused.
+    expect(empty).toHaveTextContent("A repository behind a kopia server cannot be replicated");
   });
 
   it("renders the not-permitted state for a 403 and offers no retry", async () => {

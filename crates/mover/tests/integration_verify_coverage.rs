@@ -58,8 +58,7 @@ async fn a_snapshot_of_an_unchanged_source_passes_the_default_quick_verify_predi
     std::fs::create_dir(source_dir.path().join("sub")).unwrap();
     std::fs::write(source_dir.path().join("sub/b.bin"), [0u8, 1, 2, 3, 255]).unwrap();
 
-    let client = isolated_client(config_dir.path());
-    client
+    let client = isolated_client(config_dir.path())
         .repository_create(
             &ConnectSpec::Filesystem {
                 path: repo_dir.path().to_path_buf(),

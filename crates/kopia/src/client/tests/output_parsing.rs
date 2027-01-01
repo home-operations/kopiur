@@ -69,14 +69,6 @@ fn kind_str_covers_every_variant() {
             folder_id: "f".into(),
             credentials_file: None,
         },
-        ConnectSpec::FromConfig {
-            file: None,
-            token: None,
-        },
-        ConnectSpec::Server {
-            url: "u".into(),
-            fingerprint: None,
-        },
     ];
     let kinds: Vec<&str> = all.iter().map(|s| s.kind_str()).collect();
     assert_eq!(
@@ -90,9 +82,7 @@ fn kind_str_covers_every_variant() {
             "sftp",
             "webdav",
             "rclone",
-            "gdrive",
-            "from-config",
-            "server"
+            "gdrive"
         ]
     );
 }
@@ -153,7 +143,12 @@ fn decode_create_outcome_maps_json_unchanged_and_empty() {
 fn non_zero_exit_classifies_and_tails_stderr() {
     let mut stderr: String = (0..30).map(|i| format!("noise {i}\n\n")).collect();
     stderr.push_str("ERROR invalid repository password\n");
-    match non_zero_exit("snapshot create /data".into(), Some(1), &stderr) {
+    match non_zero_exit(
+        "snapshot create /data".into(),
+        Some(1),
+        &stderr,
+        Endpoint::Storage,
+    ) {
         KopiaError::NonZeroExit {
             args,
             code,
@@ -181,7 +176,9 @@ async fn drain_stderr_logged_returns_full_text_byte_for_byte() {
         "progress 1\nprogress 2\nfinal line without newline",
         "",
     ] {
-        let got = drain_stderr_logged(input.as_bytes()).await.unwrap();
+        let got = drain_stderr_logged(input.as_bytes(), Redactor::for_args(&[]))
+            .await
+            .unwrap();
         assert_eq!(got, input);
     }
 }
@@ -191,6 +188,8 @@ async fn drain_stderr_logged_returns_full_text_byte_for_byte() {
 #[tokio::test]
 async fn drain_stderr_logged_reads_past_invalid_utf8_to_eof() {
     let input: &[u8] = b"before\n\xff bad \xfe\nafter 1\nafter 2";
-    let got = drain_stderr_logged(input).await.unwrap();
+    let got = drain_stderr_logged(input, Redactor::for_args(&[]))
+        .await
+        .unwrap();
     assert_eq!(got, "before\n\u{fffd} bad \u{fffd}\nafter 1\nafter 2");
 }

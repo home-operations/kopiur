@@ -88,7 +88,8 @@ fn replication_destination_secret_in_another_namespace_is_rejected() {
         }),
         workload_identity: None,
     }));
-    let err = validate_replication_destination_secret_namespace(&dest, "team-a").unwrap_err();
+    let err =
+        validate_replication_destination_secret_namespace(&direct(&dest), "team-a").unwrap_err();
     let msg = err.to_string();
     // What/why/fix: names the Secret, both namespaces, and why envFrom can't reach it.
     assert!(msg.contains("r2-creds"), "{msg}");
@@ -105,7 +106,7 @@ fn replication_destination_secret_same_or_absent_namespace_is_allowed() {
         secret_ref: Some(secret_ref("r2-creds")),
         workload_identity: None,
     }));
-    assert!(validate_replication_destination_secret_namespace(&absent, "team-a").is_ok());
+    assert!(validate_replication_destination_secret_namespace(&direct(&absent), "team-a").is_ok());
     // Explicit same namespace.
     let same = s3_with_auth(Some(BackendAuth {
         secret_ref: Some(crate::common::SecretRef {
@@ -114,19 +115,19 @@ fn replication_destination_secret_same_or_absent_namespace_is_allowed() {
         }),
         workload_identity: None,
     }));
-    assert!(validate_replication_destination_secret_namespace(&same, "team-a").is_ok());
+    assert!(validate_replication_destination_secret_namespace(&direct(&same), "team-a").is_ok());
     // Workload identity — no auth Secret at all.
     let wi_dest = s3_with_auth(Some(BackendAuth {
         secret_ref: None,
         workload_identity: Some(wi("backup-mover")),
     }));
-    assert!(validate_replication_destination_secret_namespace(&wi_dest, "team-a").is_ok());
+    assert!(validate_replication_destination_secret_namespace(&direct(&wi_dest), "team-a").is_ok());
     // Filesystem — no credentials.
     let fs = Backend::Filesystem(FilesystemBackend {
         path: "/repo".into(),
         volume: None,
     });
-    assert!(validate_replication_destination_secret_namespace(&fs, "team-a").is_ok());
+    assert!(validate_replication_destination_secret_namespace(&direct(&fs), "team-a").is_ok());
 }
 
 #[test]

@@ -34,6 +34,8 @@ http-body-util = { workspace = true }
 # Minting the throwaway CA + leaf cert for the TLS MinIO fixture (the
 # `tls.caBundleRef` private-CA e2e) at test runtime.
 rcgen = { workspace = true }
+# The kopia server fixture's certificate fingerprint.
+sha2 = "0.11"
 
 [dev-dependencies]
 # The doctor check registry (`DoctorCheck::ALL`), so the console doctor scenario derives

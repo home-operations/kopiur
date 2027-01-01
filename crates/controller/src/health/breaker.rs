@@ -7,11 +7,13 @@ use kopiur_api::common::parse_rfc3339_utc;
 
 use kopiur_api::RepositoryPhase;
 use kopiur_api::repository::ProbeOnFailure;
+use kopiur_kopia::KopiaErrorClass;
 
 use crate::consts::{
     BACKEND_REACHABLE_CONDITION, BACKEND_UNREACHABLE_REASON, BOOTSTRAP_DEADLINE_EXCEEDED_REASON,
-    CHECK_BACKEND_ACTION, PROBE_DEADLINE_EXCEEDED_REASON, RAISE_BOOTSTRAP_DEADLINE_ACTION,
-    REPOSITORY_BOOTSTRAPPED_CONDITION, REPOSITORY_VANISHED_REASON, VERIFY_BACKEND_ACTION,
+    CHECK_BACKEND_ACTION, CHECK_CREDENTIALS_ACTION, PROBE_DEADLINE_EXCEEDED_REASON,
+    RAISE_BOOTSTRAP_DEADLINE_ACTION, REPOSITORY_BOOTSTRAPPED_CONDITION, REPOSITORY_VANISHED_REASON,
+    VERIFY_BACKEND_ACTION,
 };
 
 use super::ProbeFailureKind;
@@ -82,6 +84,10 @@ pub fn breaker_reason(kind: ProbeFailureKind) -> &'static str {
         ProbeFailureKind::Vanished => REPOSITORY_VANISHED_REASON,
         ProbeFailureKind::Unreachable => BACKEND_UNREACHABLE_REASON,
         ProbeFailureKind::TimedOut => PROBE_DEADLINE_EXCEEDED_REASON,
+        ProbeFailureKind::LoginRefused => KopiaErrorClass::ServerAccessDenied.as_str(),
+        ProbeFailureKind::CertificateUntrusted => {
+            KopiaErrorClass::ServerCertificateUntrusted.as_str()
+        }
     }
 }
 
@@ -92,6 +98,8 @@ pub fn breaker_action(kind: ProbeFailureKind) -> &'static str {
         ProbeFailureKind::Vanished => VERIFY_BACKEND_ACTION,
         ProbeFailureKind::Unreachable => CHECK_BACKEND_ACTION,
         ProbeFailureKind::TimedOut => RAISE_BOOTSTRAP_DEADLINE_ACTION,
+        ProbeFailureKind::LoginRefused => CHECK_CREDENTIALS_ACTION,
+        ProbeFailureKind::CertificateUntrusted => CHECK_BACKEND_ACTION,
     }
 }
 
@@ -116,6 +124,39 @@ pub fn breaker_open_message(kind: ProbeFailureKind) -> &'static str {
              with backoff and a longer deadline. Fix: if the backend is just slow, raise \
              spec.bootstrap.failurePolicy.activeDeadlineSeconds"
         }
+        ProbeFailureKind::LoginRefused => {
+            "the kopia server refused the login: the password is wrong or the user does not \
+             exist. Backups are paused until a connect succeeds. Fix: check \
+             spec.backend.kopiaServer.login and its password Secret against the account on the \
+             server; a changed Secret is tried at once"
+        }
+        ProbeFailureKind::CertificateUntrusted => {
+            "the kopia server presents a certificate that spec.backend.kopiaServer.trust does \
+             not accept. Backups are paused until a connect succeeds. Fix: if you changed the \
+             certificate, update the fingerprint or the CA bundle; if not, find out who did"
+        }
+    }
+}
+
+/// [`breaker_open_message`] for a connect that a kopia server refused, or `None` for any
+/// other failure. Whatever kind of connect it was, the fix is the same.
+pub fn server_refusal_message(class: KopiaErrorClass) -> Option<&'static str> {
+    match class {
+        KopiaErrorClass::ServerAccessDenied => {
+            Some(breaker_open_message(ProbeFailureKind::LoginRefused))
+        }
+        KopiaErrorClass::ServerCertificateUntrusted => {
+            Some(breaker_open_message(ProbeFailureKind::CertificateUntrusted))
+        }
+        KopiaErrorClass::RepositoryUnavailable
+        | KopiaErrorClass::AuthFailure
+        | KopiaErrorClass::AccessDenied
+        | KopiaErrorClass::PermissionDenied
+        | KopiaErrorClass::NotFound
+        | KopiaErrorClass::Locked
+        | KopiaErrorClass::SourceError
+        | KopiaErrorClass::UnsupportedOnServer
+        | KopiaErrorClass::Unknown => None,
     }
 }
 
@@ -345,7 +386,8 @@ pub fn backend_confirmed_down(conditions: &[Condition]) -> bool {
 /// Whether a `Maintenance` may spawn its mover Job against this repository —
 /// the G7 gate's predicate (issue #413).
 ///
-/// Keyed on **bootstrapped-before** (`status.uniqueId` set), NOT on
+/// Keyed on **bootstrapped-before**
+/// ([`AnyRepository::bootstrapped`](kopiur_api::repository::AnyRepository::bootstrapped)), NOT on
 /// `phase == Ready`: an already-bootstrapped repository that went `Degraded`
 /// *because* its index blobs need compacting (the probe deadline-kill spiral)
 /// must still receive maintenance — maintenance IS the cure, and the
@@ -353,7 +395,7 @@ pub fn backend_confirmed_down(conditions: &[Condition]) -> bool {
 /// 120s. Deferring is reserved for the states where a maintenance pod is
 /// doomed or dangerous:
 ///
-/// - never bootstrapped (`Pending`/`Initializing`, or no `uniqueId`) — there
+/// - never bootstrapped (`Pending`/`Initializing`, or not `bootstrapped`) — there
 ///   is nothing to maintain yet, spawning just produces a doomed pod;
 /// - `Degraded` with the backend CONFIRMED unreachable or the repository
 ///   vanished ([`backend_confirmed_down`]) — the #345 breaker semantics;
@@ -367,14 +409,12 @@ pub fn backend_confirmed_down(conditions: &[Condition]) -> bool {
 /// single-flight) and may well succeed. Exhaustive over [`RepositoryPhase`].
 pub fn maintenance_may_proceed(
     phase: Option<&RepositoryPhase>,
-    unique_id: Option<&str>,
+    bootstrapped: bool,
     conditions: &[Condition],
 ) -> bool {
     match phase {
         Some(RepositoryPhase::Ready) => true,
-        Some(RepositoryPhase::Degraded) => {
-            unique_id.is_some() && !backend_confirmed_down(conditions)
-        }
+        Some(RepositoryPhase::Degraded) => bootstrapped && !backend_confirmed_down(conditions),
         Some(RepositoryPhase::Pending)
         | Some(RepositoryPhase::Initializing)
         | Some(RepositoryPhase::Failed)

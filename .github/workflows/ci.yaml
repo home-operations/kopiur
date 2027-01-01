@@ -384,6 +384,13 @@ jobs:
           - shard: multi-repository
             bins: "multi_repository"
             backends: false
+          # `backend.kopiaServer`: a real `kopia server` that the scenarios stop,
+          # start and re-key. Every one of them goes through that one server, so
+          # no other binary may use it. It runs from the mover-slow image, which
+          # every shard builds and loads.
+          - shard: kopia-server
+            bins: "kopia_server"
+            backends: false
           # Staging deadline + staged-PVC overrides/bind race (#198, #223): the
           # deadline tests quiesce kube-system/snapshot-controller (they own
           # VolumeSnapshot status while it's down), which no other test may

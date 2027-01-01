@@ -13,14 +13,17 @@ use k8s_openapi::api::core::v1::{
 };
 use serde_json::json;
 
+mod kopia_server;
 mod minio;
 mod pods;
 mod rbac;
 mod services;
+mod tls;
 
+pub use kopia_server::{kopia_server_deployment, kopia_server_san_names, kopia_server_service};
 pub use minio::{
-    MinioTlsCerts, mc_bucket_pod, mc_tls_bucket_pod, minio_deployment, minio_service,
-    minio_tls_deployment, minio_tls_san_names, minio_tls_service, mint_minio_tls_certs,
+    mc_bucket_pod, mc_tls_bucket_pod, minio_deployment, minio_service, minio_tls_deployment,
+    minio_tls_san_names, minio_tls_service, mint_minio_tls_certs,
 };
 pub use pods::{
     MinioUserOp, SeedStep, foreign_kopia_pod, minio_user_script, one_shot_pod, sleeper_pod,
@@ -30,6 +33,7 @@ pub use services::{
     http_echo_deployment, http_echo_service, nfs_deployment, nfs_service, sftp_deployment,
     sftp_service, webdav_deployment, webdav_service,
 };
+pub use tls::{ServingCerts, cert_fingerprint, mint_serving_certs};
 
 fn from_json<T: serde::de::DeserializeOwned>(v: serde_json::Value) -> T {
     serde_json::from_value(v).expect("fixture JSON deserializes into typed object")

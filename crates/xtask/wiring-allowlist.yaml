@@ -100,11 +100,11 @@ allow:
     reason: >-
       Consumed by kopiur_api::identity::resolve_identity (identity.rs), same CEL
       resolver as hostnameExpr.
-  - path: "*.health.indexBlobWarnThreshold"
+  - path: "*.s3.tls.caBundleRef"
     reason: >-
-      Consumed by kopiur_api::repository::resolve_index_blob_warn_threshold,
-      called from controller/src/repository/ (bootstrap finalize + steady state,
-      inprocess), shared by both repository kinds.
+      Consumed by Backend::tls_ca_bundle_ref and DirectBackend::tls_ca_bundle_ref
+      (api/src/backend/parts.rs), called through mover/src/repo_meta.rs by the
+      controller's io/repo/ca.rs and the CA ConfigMap watches.
   - path: "*.cache.contentCacheSize"
     reason: >-
       Consumed by kopiur_api::common::resolve_cache_budgets

@@ -1,7 +1,8 @@
 //! Restore verbs: whole-snapshot and partial (per-path) restores, the
 //! snapshot-path probe a partial restore runs first, and their argv builders.
 
-use super::{KopiaClient, push_tristate};
+use super::connected::{ReadSession, Route};
+use super::push_tristate;
 use crate::error::KopiaError;
 
 /// Options for `kopia restore` / `kopia snapshot restore`. The tri-state
@@ -46,7 +47,7 @@ pub struct RestoreOptions {
 }
 
 /// What a snapshot-relative path names inside a snapshot, as probed by
-/// [`KopiaClient::snapshot_path_kind`] before a partial restore (#689).
+/// [`ReadSession::snapshot_path_kind`] before a partial restore (#689).
 ///
 /// Exhaustive by design: a partial restore must refuse to run when a selected
 /// path is [`SnapshotPathKind::Missing`] instead of silently restoring nothing.
@@ -60,7 +61,7 @@ pub enum SnapshotPathKind {
     Missing,
 }
 
-impl KopiaClient {
+impl<R: Route> ReadSession<R> {
     /// Restore a snapshot's contents to a target directory with kopia's default
     /// options. kopia's `snapshot restore` does not emit JSON; success is exit
     /// code 0.
@@ -79,7 +80,7 @@ impl KopiaClient {
         opts: &RestoreOptions,
     ) -> Result<(), KopiaError> {
         let args = restore_args(id, target_dir, opts);
-        self.run_ok(&args).await.map(|_| ())
+        self.runner().run_ok(&args).await.map(|_| ())
     }
 
     /// Restore ONE snapshot-relative path (`rel_path`, a file or a directory) to
@@ -106,7 +107,7 @@ impl KopiaClient {
         opts: &RestoreOptions,
     ) -> Result<(), KopiaError> {
         let args = restore_path_args(id, rel_path, target_root, opts);
-        self.run_ok(&args).await.map(|_| ())
+        self.runner().run_ok(&args).await.map(|_| ())
     }
 
     /// Probe what `rel_path` names inside snapshot `id` without restoring it
@@ -124,7 +125,7 @@ impl KopiaClient {
         rel_path: &str,
     ) -> Result<SnapshotPathKind, KopiaError> {
         let args = vec!["ls".to_string(), snapshot_subpath(id, rel_path)];
-        match self.run_ok(&args).await {
+        match self.runner().run_ok(&args).await {
             Ok(_) => Ok(SnapshotPathKind::Directory),
             Err(e) => classify_snapshot_path_probe(e),
         }
