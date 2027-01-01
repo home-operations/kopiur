@@ -6,6 +6,20 @@ sidebar:
 
 This page covers upgrading the operator across releases. Most upgrades are a routine `helm upgrade`, or a Flux or Argo reconcile: bump the chart version, roll the Deployments, done. The one exception so far is **0.5.x → 0.6.0**, which moves the CustomResourceDefinitions (CRDs) between two Helm mechanisms and needs one deliberate step to avoid data loss. Read that section before you cross it.
 
+## After 0.11.7: backing up to a kopia repository server (read before you create one)
+
+A `Repository` or `ClusterRepository` can now use a [kopia server](/backends/kopia-server/) you already run, with `backend.kopiaServer`. If you don't use it, you don't need to do anything for it. If you do:
+
+- **Finish the upgrade first.** Apply the new CRDs ([how](/backends/kopia-server/#upgrading-and-downgrading); `helm upgrade` does not do it) and wait until every operator pod runs the new version before you create such a repository. An older operator cannot read one, and one it cannot read can stop it from watching all the others of that kind.
+- **Before a downgrade, delete them.** The snapshots on the server stay.
+
+Some things also change for the repositories you have today:
+
+- **A restore that [inherits the security context of a snapshot](/security-context/#snapshot--inherit-the-backups-recorded-identity-restore)** only looks at `Snapshot` objects of the repository it restores from. When a policy writes to several repositories, it could pick one from another repository before, and then fail. A restore that relied on that now waits until the right repository lists the snapshot.
+- **Repointing a policy** to a repository the webhook cannot read, for example one you have not created yet, now gives a warning.
+- **One unusable repository no longer stops the others** of the same policy.
+- **The console API** reports `access` instead of `serverBacked`. This matters only if you read that API yourself.
+
 ## After 0.11.7: only `spec.pruning` deletes replicated copies (no action needed, read if a `SnapshotReplication` kept failing)
 
 kopia applies the destination's own retention while it copies. On a destination with kopia's default policy, that could delete copies a `SnapshotReplication` had already made. The run then failed as incomplete, and a failed run never pruned, so copies piled up. Kopiur now turns kopia's retention off for the copied identities before each run, and prunes after an incomplete run too. A migrate-mode `spec.seed` gets the same protection. If you raised the `keep-*` values in the destination's global kopia policy by hand, you can leave them or put them back.
