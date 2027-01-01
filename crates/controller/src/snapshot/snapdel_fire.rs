@@ -270,6 +270,7 @@ pub(super) async fn build_batch_job(
             uid: Some(m.uid.clone()),
             snapshot_id: m.snapshot_id.clone(),
             anchor: m.anchor.clone(),
+            owned_elsewhere: m.owned_elsewhere.clone(),
         })
         .collect();
     // The repository CR. It owns the dedicated persistent cache PVC for either kind

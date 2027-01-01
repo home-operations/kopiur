@@ -211,6 +211,9 @@ export function drawerFacts(card: CardRow): DrawerFacts {
         .fact("Suspended", yesNo(r.suspended))
         .fact("Identities selected", countFact(r.identitiesSelected))
         .fact("Pruned", countFact(r.pruned));
+      // Neither fails the run, and both are zero on a healthy one.
+      if (r.damagedCopies) b.fact("Copies lacking files", countFact(r.damagedCopies));
+      if (r.staleCopiesRemoved) b.fact("Copies deleted elsewhere", countFact(r.staleCopiesRemoved));
       b.ref("Source", r.source, "before");
       b.ref("Destination", r.destination);
       return b.done();

@@ -302,11 +302,17 @@ pub(in crate::kopia_flags) const SNAPSHOT_MIGRATE: &[FlagSpec] = &[
         B,
         "set when the replication selects every identity (no `selection.identities`)",
     ),
-    modeled("policies", B, "SnapshotReplication:spec.migrate.policies"),
-    modeled(
+    owned(
+        "policies",
+        B,
+        "always off: Kopiur copies policies itself before the migrate \
+         (`spec.migrate.policies`), so that no copied retention takes effect",
+    ),
+    owned(
         "overwrite-policies",
         B,
-        "SnapshotReplication:spec.migrate.policies",
+        "only applies to kopia's own policy copy, which Kopiur does not use; see \
+         `spec.migrate.policies: copyOverwrite`",
     ),
     modeled(
         "latest-only",

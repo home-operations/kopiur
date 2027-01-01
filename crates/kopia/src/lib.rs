@@ -14,7 +14,7 @@ pub mod testutil;
 pub use client::{
     CacheTuning, ConnectOptions, ConnectSpec, CreateOptions, DEFAULT_STDIN_FINALIZE_TIMEOUT,
     DirectClient, DirectReadClient, DirectRoute, KopiaClient, KopiaClientBuilder, MaintenanceMode,
-    MigratePolicies, MigrateSources, PolicyArgs, PolicyInt, ReadSession, RestoreOptions, Route,
+    MigrateReport, MigrateSources, PolicyArgs, PolicyInt, ReadSession, RestoreOptions, Route,
     STDIN_FINALIZE_GRACE, ServerAuthMode, ServerClient, ServerConnect, ServerReadClient,
     ServerRoute, ServerStartSpec, SnapshotCreateOptions, SnapshotMigrateOptions, SnapshotPathKind,
     StdinOutcome, StdinSnapshot, StdinWriter, SyncToOptions, ThrottleArgs, VerifyOptions,
@@ -30,9 +30,9 @@ pub use model::{
     BlobRetention, CleanupLogsStats, CleanupSupersededIndexesStats, ClientOptions, ContentFormat,
     DeleteUnreferencedPacksStats, DirEntry, DirManifest, DirSummary, DirSummaryLite, EntryError,
     IndexBlobEntry, MaintenanceCadence, MaintenanceInfo, MaintenanceRun, MaintenanceRunExtra,
-    MaintenanceSchedule, RepositoryStatus, RootEntry, SnapshotCreateOutcome, SnapshotCreateResult,
-    SnapshotListEntry, SnapshotSource, SnapshotStats, StorageInfo, partition_incomplete,
-    reclaimed_bytes_since, user_tags,
+    MaintenanceSchedule, PolicyEntry, PolicyRetention, RepositoryStatus, RootEntry,
+    SnapshotCreateOutcome, SnapshotCreateResult, SnapshotListEntry, SnapshotSource, SnapshotStats,
+    StorageInfo, partition_incomplete, reclaimed_bytes_since, user_tags,
 };
 pub use selection::{filter_as_of, pick_offset};
 pub use session::{InvalidObjectId, ObjectId, SessionCmd};

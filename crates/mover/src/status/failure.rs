@@ -141,6 +141,7 @@ impl From<&crate::error::MoverError> for FailureBlock {
             )
             | MoverError::Replication(
                 ReplicationError::DestPasswordMissing { .. }
+                | ReplicationError::RetentionNotPinned { .. }
                 | ReplicationError::MigrateIncomplete { .. }
                 | ReplicationError::CopyCrSyncIncomplete { .. }
                 | ReplicationError::ReplicationCrList { .. }

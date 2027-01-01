@@ -16,6 +16,7 @@ use crate::snapshot::plan::{
     pruned_by, resolve_origin, schedule_owner_ref,
 };
 
+use super::claims::note_other_owners;
 use super::pinned_repo_key;
 
 /// One member of a pending batch delete.
@@ -31,6 +32,9 @@ pub struct PendingMember {
     pub snapshot_id: String,
     /// Stale-id self-heal anchor (mirrors `SnapshotDeleteOp::anchor`).
     pub anchor: SnapshotAnchor,
+    /// Ids other `Snapshot`s record for the same snapshot, which the self-heal
+    /// must leave alone ([`note_other_owners`]).
+    pub owned_elsewhere: Vec<String>,
     /// Breaker-RELEVANT ([`crate::snapshot::plan::breaker_relevant`]): this member is a
     /// destructive external delete that counts toward / can be held by the
     /// mass-deletion breaker, NOT an exempt operator prune. Unstamped and
@@ -168,6 +172,9 @@ fn is_pending_candidate(backup: &Snapshot, key: &str) -> bool {
 /// teardown COUNT toward the breaker and become fireable — exactly like an
 /// unstamped external child. A non-terminating member's plan ignores `ns_policy`,
 /// so it is classified identically to the old `ns_terminating: false` form.
+///
+/// Each member also learns which ids other `Snapshot`s record for its snapshot
+/// ([`note_other_owners`]).
 pub fn pending_members(
     snapshots: &[Arc<Snapshot>],
     key: &str,
@@ -175,10 +182,12 @@ pub fn pending_members(
     terminating: &HashSet<String>,
     ns_policy: NamespaceDeletePolicy,
 ) -> Vec<PendingMember> {
-    snapshots
+    let mut members: Vec<PendingMember> = snapshots
         .iter()
         .filter_map(|s| pending_member_for(s, key, &owner_lookup, terminating, ns_policy))
-        .collect()
+        .collect();
+    note_other_owners(&mut members, snapshots, key);
+    members
 }
 
 fn pending_member_for(
@@ -227,6 +236,7 @@ fn pending_member_for(
         uid: backup.uid()?,
         snapshot_id,
         anchor: anchor_for(backup),
+        owned_elsewhere: Vec::new(),
         external: breaker_relevant(pruned_by(backup.annotations())),
         deletion_timestamp,
         pinned: pinned_repository(backup).is_some(),

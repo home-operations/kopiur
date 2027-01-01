@@ -259,4 +259,13 @@ fn log_batch_plan(op: &SnapshotDeleteBatchOp, plan: &BatchDeletePlan) {
             );
         }
     }
+    for h in &plan.owned_elsewhere {
+        warn!(
+            recorded = %h.recorded,
+            live = %h.live,
+            "recorded snapshot id is gone; the snapshot found for it belongs, or may belong, to \
+             another Snapshot and is kept. If none records it, delete it with `kopia snapshot \
+             delete <live id> --delete`",
+        );
+    }
 }

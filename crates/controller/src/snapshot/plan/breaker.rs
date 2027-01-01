@@ -49,8 +49,8 @@ pub fn counts_toward_breaker(f: DeletionFacts<'_>) -> bool {
 /// — as opposed to an exempt OPERATOR prune. **Exhaustive over [`PrunedBy`]** (no
 /// catch-all):
 ///
-/// - `Retention` / `FailedHistory` / `ReplicationRetention` / `ReplacedRun` →
-///   `false`: operator prunes, exempt everywhere. `ReplicationRetention` mirrors
+/// - `Retention` / `FailedHistory` / `ReplicationRetention` / `ReplacedRun` /
+///   `MissingCopy` → `false`: operator prunes, exempt everywhere. `ReplicationRetention` mirrors
 ///   `Retention` deliberately: a replication's own bounded GFS prune of its
 ///   copies must keep working during an incident. (Its `mirrorSource` sibling
 ///   mode stamps NOTHING, so a mass source-vanish classifies EXTERNAL and the
@@ -60,6 +60,7 @@ pub fn counts_toward_breaker(f: DeletionFacts<'_>) -> bool {
 ///   user asked for cancel-the-old, and the victim set is bounded by
 ///   construction (one schedule's unfinished children, at most one slot's worth
 ///   per fire), so holding it behind the breaker would only wedge the schedule.
+///   `MissingCopy` never deletes anything: its snapshot is already gone.
 /// - `None` (unstamped) / `PolicyCascade` → `true`: breaker-relevant. A
 ///   `PolicyCascade` member only ever reaches the destructive `DeleteSnapshot`
 ///   plan (and so the counting set) under an `onNamespaceDelete: Delete` namespace
@@ -77,7 +78,8 @@ pub fn breaker_relevant(pruned: Option<PrunedBy>) -> bool {
             PrunedBy::Retention
             | PrunedBy::FailedHistory
             | PrunedBy::ReplicationRetention
-            | PrunedBy::ReplacedRun,
+            | PrunedBy::ReplacedRun
+            | PrunedBy::MissingCopy,
         ) => false,
         None | Some(PrunedBy::PolicyCascade) => true,
     }

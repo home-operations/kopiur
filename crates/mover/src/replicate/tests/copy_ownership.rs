@@ -19,6 +19,7 @@ fn copy_of(repl_name: &str, id: &str) -> Snapshot {
         name: "offsite".into(),
         namespace: None,
         uid: "dest-uid-1".into(),
+        unique_id: None,
     };
     let source = ReplicationSourceRef {
         kind: "Repository".into(),
@@ -33,7 +34,8 @@ fn copy_of(repl_name: &str, id: &str) -> Snapshot {
         "2026-08-01T02:00:00Z",
         "2026-08-01T02:05:00Z",
     );
-    let (mut snap, status) = build_copy_snapshot(repl_name, "backups", &dest, &source, &e, "src");
+    let (mut snap, status) =
+        build_copy_snapshot(repl_name, "backups", &dest, &source, &e, "src", 0);
     snap.status = Some(status);
     snap
 }

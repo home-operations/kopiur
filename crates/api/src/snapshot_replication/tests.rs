@@ -185,12 +185,14 @@ fn replication_phase_all_covers_every_variant() {
 #[test]
 fn status_roundtrips_with_run_stats() {
     let status: SnapshotReplicationStatus = from_yaml(
-        "phase: Succeeded\nobservedGeneration: 3\nlastReplicated: 2026-08-01T06:00:00Z\nlastRun:\n  identitiesSelected: 4\n  snapshotsCopied: 12\n  alreadyPresent: 88\n  failed: 0\n  pruned: 2\n  incompleteSkipped: 1\n",
+        "phase: Succeeded\nobservedGeneration: 3\nlastReplicated: 2026-08-01T06:00:00Z\nlastRun:\n  identitiesSelected: 4\n  snapshotsCopied: 12\n  alreadyPresent: 88\n  failed: 0\n  pruned: 2\n  staleCopiesRemoved: 5\n  damagedCopies: 3\n  incompleteSkipped: 1\n",
     );
     assert_eq!(status.phase, Some(SnapshotReplicationPhase::Succeeded));
     let run = status.last_run.expect("lastRun set");
     assert_eq!(run.identities_selected, Some(4));
     assert_eq!(run.snapshots_copied, Some(12));
+    assert_eq!(run.stale_copies_removed, Some(5));
+    assert_eq!(run.damaged_copies, Some(3));
     assert_eq!(run.incomplete_skipped, Some(1));
     assert_eq!(run.already_present, Some(88));
     assert_eq!(run.failed, Some(0));

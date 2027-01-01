@@ -251,10 +251,9 @@ pub struct SeedMigrateSpec {
     /// `--latest-only`: copy only the newest snapshot per source identity.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub latest_only: bool,
-    /// How kopia-side policies are treated. Defaults to
-    /// [`PolicyCopyModeSpec::None`] — an EXPLICIT `--no-policies`, because
-    /// kopia's own default copies them and an imported retention policy would
-    /// delete manifests behind the operator's back.
+    /// Which kopia-side policies are copied. Defaults to
+    /// [`PolicyCopyModeSpec::None`]. Whatever the mode, retention is pinned
+    /// before the migrate, so a copied policy never deletes a snapshot.
     #[serde(default, skip_serializing_if = "PolicyCopyModeSpec::is_default")]
     pub policies: PolicyCopyModeSpec,
 }

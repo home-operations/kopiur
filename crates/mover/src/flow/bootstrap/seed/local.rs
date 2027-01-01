@@ -2,7 +2,7 @@
 //! run `snapshot migrate`, and the mandatory post-verify.
 
 use kopiur_kopia::{
-    ConnectSpec, DirectClient, KopiaClient, MigrateSources, SnapshotMigrateOptions,
+    ConnectSpec, DirectClient, DirectReadClient, KopiaClient, SnapshotMigrateOptions,
 };
 use tracing::{error, info};
 
@@ -91,6 +91,14 @@ pub(crate) async fn seed_create_and_connect_local(
     }
 }
 
+/// What a migrate-mode seed left in this repository.
+pub(crate) struct SeedCopied {
+    /// Snapshots present after the copy.
+    pub(crate) present: i64,
+    /// How many of them lack files kopia could not read from the source.
+    pub(crate) damaged: usize,
+}
+
 /// The MANDATORY post-verify for a migrate-mode seed: how many snapshots
 /// arrived, or the incomplete-seed failure.
 ///
@@ -103,12 +111,13 @@ pub(crate) async fn seed_create_and_connect_local(
 fn seed_migrate_verify(
     source_list: &[kopiur_kopia::SnapshotListEntry],
     local_after: &[kopiur_kopia::SnapshotListEntry],
+    selected: &std::collections::BTreeSet<srepl::IdentityTriple>,
     latest_only: bool,
-) -> SeedStep<i64> {
-    let selected = srepl::select_identities(&[], &[], source_list);
-    let missing = srepl::missing_after_migrate(source_list, &selected, local_after, latest_only);
+    report: &kopiur_kopia::MigrateReport,
+) -> SeedStep<SeedCopied> {
+    let missing = srepl::missing_after_migrate(source_list, selected, local_after, latest_only);
     if !missing.is_empty() {
-        let expected = srepl::expected_keys(source_list, &selected, latest_only);
+        let expected = srepl::expected_keys(source_list, selected, latest_only);
         error!(
             missing = missing.len(),
             expected = expected.len(),
@@ -118,8 +127,13 @@ fn seed_migrate_verify(
             missing.len(),
             expected.len(),
             &srepl::missing_sample(&missing, kopiur_mover::error::MISSING_SAMPLE_CAP),
+            &kopiur_mover::error::migrate_problems(report),
         )));
     }
+    // Not a failure: a partial snapshot beats none when the source is lost, and
+    // a retry would find it "already migrated". But it must not pass in silence.
+    let damaged = srepl::damaged_copies(source_list, selected, local_after);
+    srepl::warn_damaged(&damaged);
     // CUMULATIVE, not copied-by-this-run: this counts what is PRESENT after the
     // migrate. On a first seed the repository was empty beforehand, so the two
     // readings coincide. On a RESUME the destination already held the previous
@@ -130,7 +144,10 @@ fn seed_migrate_verify(
     // watching a recovery wants and what stays meaningful across however many
     // attempts it took; a per-run delta would report a small number on the run
     // that finally completed the copy. It also costs no extra listing.
-    Ok(srepl::dest_keys(local_after, &selected).len() as i64)
+    Ok(SeedCopied {
+        present: srepl::dest_keys(local_after, selected).len() as i64,
+        damaged: damaged.len(),
+    })
 }
 
 /// Run the migrate itself, then the mandatory post-verify. Returns how many
@@ -140,32 +157,48 @@ fn seed_migrate_verify(
 /// migrate` exits 0 even when a per-source migration failed (its goroutines
 /// only LOG their errors), so a migrate whose result was not verified against
 /// the destination listing has told you nothing.
+///
+/// Policies are copied and kopia's own retention is pinned off first: a migrate
+/// applies this repository's retention while it runs, and would delete snapshots
+/// it had just copied (#935).
 pub(crate) async fn seed_migrate_and_verify(
+    source_client: &DirectReadClient,
     local_client: &DirectClient,
     paths: &SeedPaths,
     migrate: workspec::SeedMigrateSpec,
     source_list: &[kopiur_kopia::SnapshotListEntry],
-) -> SeedStep<i64> {
-    if let Err(e) = local_client
+) -> SeedStep<SeedCopied> {
+    let selected = srepl::select_identities(&[], &[], source_list);
+    if let Err(e) = srepl::prepare_destination_policies(
+        source_client,
+        local_client,
+        migrate.policies,
+        srepl::PolicyCopyScope::AllPolicies,
+        &selected,
+    )
+    .await
+    {
+        error!(class = %e.kopia_class(), "could not prepare this repository's policies for the seed: {e}");
+        return Err(Box::new(BootstrapResult::from_mover_error(&e)));
+    }
+    let report = match local_client
         .snapshot_migrate(&SnapshotMigrateOptions {
             source_config_path: paths.source_config.clone(),
-            // A seed copies the WHOLE source: unlike a SnapshotReplication it
-            // has no identity selection, because recovering a subset of a
-            // disaster-recovery mirror is not a thing anyone asks for.
-            sources: MigrateSources::All,
+            // A seed copies the WHOLE source, as listed: unlike a
+            // SnapshotReplication it has no identity selection, because recovering
+            // a subset of a disaster-recovery mirror is not a thing anyone asks for.
+            sources: srepl::sources_to_migrate(&selected),
             latest_only: migrate.latest_only,
             parallel: migrate.parallel,
-            // Rendered explicitly by `PolicyCopyModeSpec::to_kopia`; the default
-            // is `--no-policies`, because kopia's own default IMPORTS the
-            // source's policies — retention among them, which would delete
-            // manifests behind the operator's back.
-            policies: migrate.policies.to_kopia(),
         })
         .await
     {
-        error!(class = %e.class(), "seed snapshot migrate failed");
-        return Err(Box::new(BootstrapResult::failed(&e)));
-    }
+        Ok(report) => report,
+        Err(e) => {
+            error!(class = %e.class(), "seed snapshot migrate failed");
+            return Err(Box::new(BootstrapResult::failed(&e)));
+        }
+    };
     let local_after = match local_client.snapshot_list_all().await {
         Ok(l) => l,
         Err(e) => {
@@ -173,5 +206,11 @@ pub(crate) async fn seed_migrate_and_verify(
             return Err(Box::new(BootstrapResult::failed(&e)));
         }
     };
-    seed_migrate_verify(source_list, &local_after, migrate.latest_only)
+    seed_migrate_verify(
+        source_list,
+        &local_after,
+        &selected,
+        migrate.latest_only,
+        &report,
+    )
 }

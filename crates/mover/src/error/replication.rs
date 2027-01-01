@@ -7,6 +7,33 @@
 /// limits) even when a whole first-full-history run failed.
 pub const MISSING_SAMPLE_CAP: usize = 10;
 
+/// Longest kopia line [`migrate_problems`] quotes.
+const PROBLEM_QUOTE_BYTES: usize = 300;
+
+/// One sentence on what a migrate that left snapshots missing reported, without
+/// its final period. It quotes one problem, so `kubectl describe` already says
+/// why, and prefers the line about a source that was given up on over one about
+/// a single file (#934). It also says when kopia reported nothing, so nobody
+/// searches the log for an error that is not there. The same problems always
+/// give the same text.
+pub fn migrate_problems(report: &kopiur_kopia::MigrateReport) -> String {
+    let given_up = |p: &&String| p.starts_with("unable to migrate");
+    let Some(quote) = report
+        .problems
+        .iter()
+        .find(given_up)
+        .or_else(|| report.problems.first())
+    else {
+        return "kopia reported no error, so they were probably deleted from one of the \
+                repositories during the run"
+            .to_string();
+    };
+    let cut = kopiur_api::recorded::truncate_utf8(quote, PROBLEM_QUOTE_BYTES);
+    let dots = if cut.len() < quote.len() { "…" } else { "" };
+    let count = report.problems.len();
+    format!("kopia reported {count} problem(s), see the pod logs. One of them: {cut}{dots}")
+}
+
 /// A replication run the mover failed outside a kopia invocation. Wrapped
 /// transparently by [`MoverError::Replication`](super::MoverError::Replication),
 /// so the message is exactly the variant's own.
@@ -26,6 +53,24 @@ pub enum ReplicationError {
         env_key: &'static str,
     },
 
+    /// kopia's own retention is still in effect for some identities after the pin
+    /// was written, so a migrate could delete copies while it runs (#935).
+    #[error(
+        "nothing was copied, because kopia's own retention could not be turned off for {count} \
+         identit(ies) in the destination and could delete copies: {sample}. Fix: turn it off in \
+         the destination's global policy with `kopia policy set --global \
+         --keep-latest={max} --keep-hourly={max} --keep-daily={max} --keep-weekly={max} \
+         --keep-monthly={max} --keep-annual={max}`, and remove `keep-*` values from more specific \
+         policies of these identities",
+        max = crate::workspec::KOPIA_KEEP_MAX
+    )]
+    RetentionNotPinned {
+        /// How many identities are still exposed.
+        count: usize,
+        /// Up to [`MISSING_SAMPLE_CAP`] of them.
+        sample: String,
+    },
+
     /// `kopia snapshot migrate` exited 0 but the post-verify listing found
     /// expected `(identity, startTime)` pairs missing on the destination.
     /// kopia's per-source migration goroutines only LOG their errors, so exit
@@ -33,7 +78,7 @@ pub enum ReplicationError {
     /// is the real success gate.
     #[error(
         "snapshot replication is incomplete: {missing} of {expected} snapshot(s) did not \
-         arrive on the destination (kopia's per-source errors are in the mover pod logs). \
+         arrive on the destination. {reported}. \
          Missing (up to {sample_cap} shown): {sample}. Retried automatically; only missing \
          snapshots are copied",
         sample_cap = MISSING_SAMPLE_CAP
@@ -45,6 +90,8 @@ pub enum ReplicationError {
         expected: usize,
         /// A capped, human-readable `identity@startTime` sample list.
         sample: String,
+        /// What kopia said about it ([`migrate_problems`]).
+        reported: String,
     },
 
     /// Some dest-side copy `Snapshot` CRs could not be created/stamped/deduped

@@ -35,6 +35,10 @@ fn kopia_op_labels_are_stable_for_every_variant() {
         KopiaOp::SnapshotMigrate,
         KopiaOp::SourceSnapshotList,
         KopiaOp::DestSnapshotList,
+        KopiaOp::SourcePolicyExport,
+        KopiaOp::DestPolicyList,
+        KopiaOp::DestPolicyImport,
+        KopiaOp::DestRetentionPin,
         KopiaOp::SeedSourceConnect,
         KopiaOp::SeedLocalConnect,
         KopiaOp::SeedSourcePasswordProbe,
@@ -288,15 +292,46 @@ fn migrate_incomplete_names_counts_sample_and_the_exit_zero_caveat() {
         missing: 3,
         expected: 12,
         sample: "a@h:/p@2026-08-01T00:00:00Z, b@h:/q@2026-08-02T00:00:00Z".into(),
+        reported: migrate_problems(&kopiur_kopia::MigrateReport {
+            problems: [
+                "Error when processing \"f\": BLOB not found".into(),
+                "unable to migrate source: BLOB not found".into(),
+            ]
+            .into(),
+        }),
     });
     let msg = err.to_string();
     assert!(msg.contains("3 of 12"), "{msg}");
-    // why: the per-source errors live in the mover pod logs.
-    assert!(msg.contains("mover pod logs"), "{msg}");
+    // why: the source kopia gave up on is quoted, not just one of its files.
+    assert!(msg.contains("2 problem(s)"), "{msg}");
+    assert!(
+        msg.contains("unable to migrate source: BLOB not found"),
+        "{msg}"
+    );
+    assert!(msg.contains("pod logs"), "{msg}");
     // sample list is present, plus the retry guidance.
     assert!(msg.contains("a@h:/p@2026-08-01T00:00:00Z"), "{msg}");
     assert!(msg.contains("Retried automatically"), "{msg}");
     assert_eq!(err.kopia_class(), KopiaErrorClass::Unknown);
+}
+
+/// Nothing reported: the message must not send anyone to look for an error that
+/// is not in the log (#934).
+#[test]
+fn migrate_problems_says_when_kopia_reported_nothing() {
+    let msg = migrate_problems(&kopiur_kopia::MigrateReport::default());
+    assert!(msg.contains("reported no error"), "{msg}");
+    assert!(!msg.contains("logs"), "{msg}");
+}
+
+/// A long kopia line is cut, on a character boundary, so status stays readable.
+#[test]
+fn migrate_problems_cuts_a_long_line() {
+    let msg = migrate_problems(&kopiur_kopia::MigrateReport {
+        problems: ["é".repeat(5000)].into(),
+    });
+    assert!(msg.len() < 500, "{} bytes", msg.len());
+    assert!(msg.ends_with('…'), "{msg}");
 }
 
 #[test]

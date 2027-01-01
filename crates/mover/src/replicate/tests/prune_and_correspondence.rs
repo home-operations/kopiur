@@ -50,10 +50,12 @@ fn correspondence_covers_only_selected_source_present_dest_manifests() {
 fn row(name: &str, identity: IdentityTriple, start: &str, end: &str, pinned: bool) -> CopyRow {
     CopyRow {
         name: name.into(),
+        snapshot_id: format!("id-{name}"),
         identity,
         start_time: Some(ts(start)),
         end_time: Some(ts(end)),
         pinned,
+        unreadable: 0,
     }
 }
 

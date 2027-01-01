@@ -14,6 +14,7 @@ use kopiur_api::{DeletionPolicy, Snapshot};
 
 use crate::metrics::BatchJobOutcome;
 mod breaker_and_requeue;
+mod claims;
 mod fire_decision;
 mod fire_eligibility;
 mod job_lifecycle;
@@ -127,6 +128,7 @@ fn member(uid: &str, secs: i64) -> PendingMember {
         uid: uid.into(),
         snapshot_id: format!("k-{uid}"),
         anchor: SnapshotAnchor::default(),
+        owned_elsewhere: Vec::new(),
         external: true,
         deletion_timestamp: chrono::DateTime::from_timestamp(secs, 0).unwrap(),
         // Defaults for the pre-existing (non-fire-eligibility) tests: a

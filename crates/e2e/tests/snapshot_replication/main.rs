@@ -55,6 +55,7 @@ mod coexistence;
 mod history_copy;
 mod run_control;
 mod selection;
+mod stale_copies;
 
 /// In-pod mount path every DESTINATION repository pins (see module docs).
 const DEST_REPO_PATH: &str = "/repo-dst";

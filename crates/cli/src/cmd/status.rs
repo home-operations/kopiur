@@ -230,6 +230,25 @@ pub fn render(report: &StatusReport, now: DateTime<Utc>) -> String {
                     r.namespace, r.name, problem
                 ));
             }
+            // Neither fails the run, so the phase alone would hide them.
+            let run = r.last_run.unwrap_or_default();
+            for (n, what) in [
+                (
+                    run.damaged_copies,
+                    "copies lack files that kopia could not read from the source",
+                ),
+                (
+                    run.stale_copies_removed,
+                    "copies were deleted from the destination by something other than Kopiur",
+                ),
+            ] {
+                if let Some(n) = n.filter(|n| *n > 0) {
+                    out.push_str(&format!(
+                        "  ! SnapshotReplication {}/{}: {n} {what}\n",
+                        r.namespace, r.name
+                    ));
+                }
+            }
         }
     }
 

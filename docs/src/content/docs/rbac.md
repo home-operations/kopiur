@@ -60,11 +60,11 @@ A [`SnapshotReplication`](/snapshot-replication/) run materializes each copied s
 
 That is exactly why it is a **separate** principal rather than a widening of `kopiur-mover`: a compromised backup mover pod must not be able to delete every `Snapshot` object in the namespace.
 
-| API group → resources                                          | Verbs                            | Why                                                                                                                                                                       |
-| -------------------------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kopiur.home-operations.com` → `snapshots`                     | get, list, create, patch, delete | Create the copy `Snapshot` CRs (`origin: replicated`), stamp the `pruned-by` annotation before a `retention`-mode prune, delete pruned copies and race-window duplicates. |
-| same group → `snapshots/status`, `snapshotreplications/status` | get, patch                       | Write each copy's status atomically; report the run's terminal result and `lastRun` counters.                                                                             |
-| core → `configmaps`                                            | get, patch                       | Same result-reporting channel as the ordinary mover.                                                                                                                      |
+| API group → resources                                          | Verbs                            | Why                                                                                                                                                                                                       |
+| -------------------------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kopiur.home-operations.com` → `snapshots`                     | get, list, create, patch, delete | Create the copy `Snapshot` CRs (`origin: replicated`), stamp the `pruned-by` annotation before a `retention`-mode prune, delete pruned copies, copies whose snapshot is gone, and race-window duplicates. |
+| same group → `snapshots/status`, `snapshotreplications/status` | get, patch                       | Write each copy's status atomically; report the run's terminal result and `lastRun` counters.                                                                                                             |
+| core → `configmaps`                                            | get, patch                       | Same result-reporting channel as the ordinary mover.                                                                                                                                                      |
 
 Like `kopiur-mover`, its ServiceAccount and RoleBinding are minted per namespace on demand, and it cannot read Secrets.
 

@@ -305,6 +305,7 @@ This controls the stdout logging, what `kubectl logs` shows, that every componen
 
 - **`level`**: `RUST_LOG`-style, default `info`. Per-target works too:
   `"info,kopia=debug"` surfaces kopia's own progress in mover logs.
+  You do not need it to see why a snapshot was not replicated: those problems are logged at `warn`.
 - **`format`**: `text`, which is human-readable and the default, or `json`, one structured
   object per line for Loki, ELK or Datadog.
 

@@ -21,6 +21,7 @@ use kopiur_kopia::SnapshotListEntry;
 use crate::resolve::resolved_identity_of;
 use crate::workspec::{ReplicationRepositoryRef, ReplicationSourceRef};
 
+use super::damage::unreadable_in_copy;
 use super::select::complete;
 use super::{IdentityTriple, SnapKey, entry_triple};
 
@@ -103,6 +104,7 @@ pub fn build_copy_snapshot(
     source_repo: &ReplicationSourceRef,
     dest_entry: &SnapshotListEntry,
     source_manifest_id: &str,
+    unreadable: u32,
 ) -> (Snapshot, SnapshotStatus) {
     let cr_name = copy_cr_name(repl_name, &dest_entry.id);
     let dest_ref = dest_repository_ref(dest_repo);
@@ -179,6 +181,7 @@ pub fn build_copy_snapshot(
             repository: source_repository_ref(source_repo),
             source_manifest_id: source_manifest_id.to_string(),
             start_time: dest_entry.start_time.to_rfc3339(),
+            unreadable_entries: (unreadable > 0).then_some(unreadable),
         }),
         ..Default::default()
     };
@@ -196,6 +199,8 @@ pub struct CopyCorrespondence {
     pub dest_entry: SnapshotListEntry,
     /// The source manifest id for `status.copiedFrom.sourceManifestId`.
     pub source_manifest_id: String,
+    /// How many files and directories the copy lacks ([`super::DamagedCopy`]).
+    pub unreadable: u32,
 }
 
 /// Build the full correspondence set from the dest-after listing: every dest
@@ -208,16 +213,17 @@ pub fn correspondence_set(
     selected: &BTreeSet<IdentityTriple>,
     dest_after: &[SnapshotListEntry],
 ) -> Vec<CopyCorrespondence> {
-    let source_ids: BTreeMap<SnapKey, &str> = complete(source)
-        .map(|e| ((entry_triple(e), e.start_time), e.id.as_str()))
+    let originals: BTreeMap<SnapKey, &SnapshotListEntry> = complete(source)
+        .map(|e| ((entry_triple(e), e.start_time), e))
         .collect();
     complete(dest_after)
         .filter(|e| selected.contains(&entry_triple(e)))
         .filter_map(|e| {
-            let src = source_ids.get(&(entry_triple(e), e.start_time))?;
+            let original = originals.get(&(entry_triple(e), e.start_time))?;
             Some(CopyCorrespondence {
                 dest_entry: e.clone(),
-                source_manifest_id: (*src).to_string(),
+                source_manifest_id: original.id.clone(),
+                unreadable: unreadable_in_copy(original, e),
             })
         })
         .collect()

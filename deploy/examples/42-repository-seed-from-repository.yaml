@@ -33,7 +33,7 @@
 # absent namespace resolves in this CR's own namespace); `seed.migrate` is
 # migrate-mode-only tuning and is rejected alongside a `backend:` source;
 # `policies` is the same enum SnapshotReplication uses and defaults to `none`
-# (an explicit `--no-policies`); `seed.migrate.throttle` is the same per-side
+# (copy no kopia policies); `seed.migrate.throttle` is the same per-side
 # {source, destination} shape SnapshotReplication's `spec.migrate.throttle` uses.
 #
 # The `# region …` / `# endregion …` lines are region markers

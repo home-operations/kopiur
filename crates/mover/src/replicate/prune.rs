@@ -18,6 +18,8 @@ use super::{IdentityTriple, SnapKey};
 pub struct CopyRow {
     /// The CR name (what a prune deletes).
     pub name: String,
+    /// The recorded manifest id, `status.snapshot.kopiaSnapshotID`.
+    pub snapshot_id: String,
     /// The identity triple from `status.snapshot.identity`.
     pub identity: IdentityTriple,
     /// Parsed `status.timing.startTime` — the mirror-source correlation key.
@@ -26,6 +28,8 @@ pub struct CopyRow {
     pub end_time: Option<DateTime<Utc>>,
     /// `spec.pin`: pinned rows are exempt from EVERY mover-initiated prune.
     pub pinned: bool,
+    /// `status.copiedFrom.unreadableEntries`: what the copy is known to lack.
+    pub unreadable: u32,
 }
 
 /// Extract a [`CopyRow`] from a listed copy CR. `None` when the row carries no
@@ -43,6 +47,7 @@ pub fn copy_row_from_snapshot(snap: &Snapshot) -> Option<CopyRow> {
     let timing = status.timing.as_ref();
     Some(CopyRow {
         name: snap.name_any(),
+        snapshot_id: info.kopia_snapshot_id.clone(),
         identity: (
             info.identity.username.clone(),
             info.identity.hostname.clone(),
@@ -51,6 +56,11 @@ pub fn copy_row_from_snapshot(snap: &Snapshot) -> Option<CopyRow> {
         start_time: timing.and_then(|t| parse(&t.start_time)),
         end_time: timing.and_then(|t| parse(&t.end_time)),
         pinned: snap.spec.pin,
+        unreadable: status
+            .copied_from
+            .as_ref()
+            .and_then(|c| c.unreadable_entries)
+            .unwrap_or(0),
     })
 }
 

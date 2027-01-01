@@ -283,7 +283,7 @@ impl Runner {
     ///
     /// stdout/stderr are captured as usual. `feed`'s own error is returned verbatim,
     /// after the child has been killed and reaped.
-    async fn run_with_stdin<F>(
+    pub(super) async fn run_with_stdin<F>(
         &self,
         args: &[Arg],
         finalize_timeout: Option<Duration>,
@@ -432,9 +432,7 @@ impl<R: Route> WriteSession<R> {
             .runner()
             .run_with_stdin(&args, snapshot.finalize_timeout, feed)
             .await?;
-        if out.code != Some(0) {
-            return Err(self.runner().non_zero_exit(&args, out.code, &out.stderr));
-        }
+        let out = self.settle_create(&args, out).await?;
         // A stdin snapshot has no previous tree to compare against, so kopia's
         // `ignoreIdenticalSnapshots` shortcut cannot really apply — but decode it
         // the same way rather than mis-reporting it as an empty-output failure.

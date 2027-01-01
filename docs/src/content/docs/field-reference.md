@@ -967,7 +967,7 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc`.
 | --- | --- | --- | --- |
 | `latestOnly` | boolean | — | Copy only each source identity's most recent snapshot instead of its full history (`kopia snapshot migrate --latest`). Default `false` — a seed exists to recover history, so the full copy is the sane default; set this when you only need the latest restore point back quickly. |
 | `parallel` | integer | —<br><sub>min 0</sub> | `--parallel`: snapshots migrated concurrently (kopia default `1` — sequential). Must be &gt;= 1 when set. |
-| `policies` | enum: none \| copy \| copyOverwrite | `none` | Whether the source's kopia **policies** are copied along with the snapshots. Defaults to `PolicyCopyMode::None` (an explicit `--no-policies`), not kopia's own copy-by-default: retention in a kopiur-managed repository is driven by `Snapshot` CRs, and importing the source's kopia-side policies could delete manifests behind the operator's back. |
+| `policies` | enum: none \| copy \| copyOverwrite | `none` | Whether the source's kopia **policies** are copied along with the snapshots. Defaults to `PolicyCopyMode::None`, not kopia's own copy-by-default: retention in a Kopiur-managed repository is driven by `Snapshot` CRs. Whatever the mode, kopia's own retention is turned off for the seeded identities, so a copied policy never deletes a snapshot. |
 | `throttle` | [object](#repository-specseedmigratethrottle) | — | Bandwidth/ops caps for THIS seed's copy, per side. A migrate seed opens two repositories under two kopia connections and `snapshot migrate` has no speed flags of its own, so each side is applied as `kopia repository throttle set` on that side's connection:<br>* `source` caps the REPLICA — the repository named by   `spec.seed.from.repository`, opened read-only — overriding **its**   `moverDefaults.throttle`; * `destination` caps THIS repository, the one being seeded, overriding   **its own** `moverDefaults.throttle`.<br>Each side overrides field by field: a knob set here wins, a knob left unset keeps that repository's default. Absent: both sides use their repository's defaults. Applies only while the seed is armed — an ordinary connect to the now-initialized repository is capped by `moverDefaults.throttle` alone. |
 
 ###### Repository `spec.seed.migrate.throttle`
@@ -1144,6 +1144,7 @@ Externally tagged — set **exactly one** of: `generate` · `insecure` · `secre
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
+| `damagedCopies` | integer | — | Copied snapshots that lack files because kopia could not read them from the source. Migrate mode only, and unset when there are none. The seeding Job's log names them. |
 | `mode` | enum: blob \| migrate | — | Which copy mechanism a seed ran. Mirrors the `SeedSource` variant, named after the operation rather than the input so status, metrics (`kopiur_repository_seed_total{mode}`) and docs share one vocabulary. |
 | `seededAt` | string | — | RFC 3339 timestamp the seed completed. Set once: a repository is seeded exactly once, at its first bootstrap. |
 | `snapshotCount` | integer | — | Snapshots observed at the SOURCE when the seed ran. Zero is only ever recorded when `allowEmptySource` permitted it. |
@@ -2150,7 +2151,7 @@ Externally tagged — set **exactly one** of: `nfs` · `pvc`.
 | --- | --- | --- | --- |
 | `latestOnly` | boolean | — | Copy only each source identity's most recent snapshot instead of its full history (`kopia snapshot migrate --latest`). Default `false` — a seed exists to recover history, so the full copy is the sane default; set this when you only need the latest restore point back quickly. |
 | `parallel` | integer | —<br><sub>min 0</sub> | `--parallel`: snapshots migrated concurrently (kopia default `1` — sequential). Must be &gt;= 1 when set. |
-| `policies` | enum: none \| copy \| copyOverwrite | `none` | Whether the source's kopia **policies** are copied along with the snapshots. Defaults to `PolicyCopyMode::None` (an explicit `--no-policies`), not kopia's own copy-by-default: retention in a kopiur-managed repository is driven by `Snapshot` CRs, and importing the source's kopia-side policies could delete manifests behind the operator's back. |
+| `policies` | enum: none \| copy \| copyOverwrite | `none` | Whether the source's kopia **policies** are copied along with the snapshots. Defaults to `PolicyCopyMode::None`, not kopia's own copy-by-default: retention in a Kopiur-managed repository is driven by `Snapshot` CRs. Whatever the mode, kopia's own retention is turned off for the seeded identities, so a copied policy never deletes a snapshot. |
 | `throttle` | [object](#clusterrepository-specseedmigratethrottle) | — | Bandwidth/ops caps for THIS seed's copy, per side. A migrate seed opens two repositories under two kopia connections and `snapshot migrate` has no speed flags of its own, so each side is applied as `kopia repository throttle set` on that side's connection:<br>* `source` caps the REPLICA — the repository named by   `spec.seed.from.repository`, opened read-only — overriding **its**   `moverDefaults.throttle`; * `destination` caps THIS repository, the one being seeded, overriding   **its own** `moverDefaults.throttle`.<br>Each side overrides field by field: a knob set here wins, a knob left unset keeps that repository's default. Absent: both sides use their repository's defaults. Applies only while the seed is armed — an ordinary connect to the now-initialized repository is capped by `moverDefaults.throttle` alone. |
 
 ###### ClusterRepository `spec.seed.migrate.throttle`
@@ -2329,6 +2330,7 @@ Externally tagged — set **exactly one** of: `generate` · `insecure` · `secre
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
+| `damagedCopies` | integer | — | Copied snapshots that lack files because kopia could not read them from the source. Migrate mode only, and unset when there are none. The seeding Job's log names them. |
 | `mode` | enum: blob \| migrate | — | Which copy mechanism a seed ran. Mirrors the `SeedSource` variant, named after the operation rather than the input so status, metrics (`kopiur_repository_seed_total{mode}`) and docs share one vocabulary. |
 | `seededAt` | string | — | RFC 3339 timestamp the seed completed. Set once: a repository is seeded exactly once, at its first bootstrap. |
 | `snapshotCount` | integer | — | Snapshots observed at the SOURCE when the seed ran. Zero is only ever recorded when `allowEmptySource` permitted it. |
@@ -3132,6 +3134,7 @@ Externally tagged — set **exactly one** of: `pvc`.
 | `repository` | [object](#snapshot-statuscopiedfromrepository) | **required** | The SOURCE repository the snapshot was migrated from (the `SnapshotReplication`'s `sourceRef`, resolved at run time). |
 | `sourceManifestId` | string | **required** | The kopia manifest id the snapshot had in the SOURCE repository. Migrate assigns a NEW manifest id on the destination (`status.snapshot.kopiaSnapshotID`); this is the old one, kept for cross-repository correlation. |
 | `startTime` | string | **required** | The snapshot's RFC3339 `startTime` — preserved verbatim by migrate and the key (together with the identity triple) both idempotent re-migration and `pruning: mirrorSource` correlate source and destination rows on. |
+| `unreadableEntries` | integer | —<br><sub>min 0</sub> | How many files and directories this copy lacks because kopia could not read them from the source. Found by comparing with the original, and kept here for when the source no longer has it. Absent on a complete copy. |
 
 ##### Snapshot `status.copiedFrom.repository`
 
@@ -4441,7 +4444,7 @@ Externally tagged — set **exactly one** of: `pvcConsumer` · `snapshot` · `wo
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `parallel` | integer | —<br><sub>min 0</sub> | `--parallel`: number of snapshots migrated concurrently (kopia default `1` — sequential). Must be &gt;= 1 when set. |
-| `policies` | enum: none \| copy \| copyOverwrite | `none` | Whether kopia **policies** attached to the copied sources are also copied to the destination. Defaults to `PolicyCopyMode::None`. |
+| `policies` | enum: none \| copy \| copyOverwrite | `none` | Whether kopia **policies** attached to the copied sources are also copied to the destination. Defaults to `PolicyCopyMode::None`. Whatever the mode, kopia's own retention is turned off for the copied identities, so only `spec.pruning` deletes copies. |
 | `throttle` | [object](#snapshotreplication-specmigratethrottle) | — | Bandwidth/ops caps for THIS replication's runs, per side. `snapshot migrate` has no speed flags, so each side is applied as `kopia repository throttle set` on that side's connection; `source` overrides the source repository's `moverDefaults.throttle` and `destination` the destination repository's, field by field (a field left unset keeps that repository's default). Absent: both sides use their repository's defaults. |
 
 ##### SnapshotReplication `spec.migrate.throttle`
@@ -4615,11 +4618,13 @@ Externally tagged — set **exactly one** of: `mirrorSource` · `none` · `reten
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `alreadyPresent` | integer | —<br><sub>min 0</sub> | Selected snapshots that were already present at the destination (skipped). |
+| `damagedCopies` | integer | —<br><sub>min 0</sub> | Copies in the destination that lack files because kopia could not read them from the source. kopia keeps such a copy and never makes it again by itself. The mover log names them. Check the source with `kopia snapshot verify`. Once it is healthy, deleting a copy's `Snapshot` has it copied again, if the source still has the original and, with `selection.latestOnly`, if it is the newest. A copy stays counted after the source has dropped the original (`Snapshot` `status.copiedFrom.unreadableEntries`). |
 | `failed` | integer | —<br><sub>min 0</sub> | Selected snapshots that failed to copy (kopia migrate exits 0 on per-source failures; the mover's post-verify counts them here). |
 | `identitiesSelected` | integer | —<br><sub>min 0</sub> | Source identities the selector matched this run. |
 | `incompleteSkipped` | integer | —<br><sub>min 0</sub> | Incomplete source manifests of selected identities — checkpoints an interrupted `kopia snapshot create` left behind — that this run did not replicate. kopia can never migrate a checkpoint as a complete snapshot, so they are skipped rather than failing the post-verify. Non-zero usually means an abandoned manual backup worth cleaning up with `kopia snapshot delete &lt;id&gt; --delete` (the mover log names the ids). |
 | `pruned` | integer | —<br><sub>min 0</sub> | Copies pruned this run per `spec.pruning`. |
 | `snapshotsCopied` | integer | —<br><sub>min 0</sub> | Snapshots newly copied to the destination this run. |
+| `staleCopiesRemoved` | integer | —<br><sub>min 0</sub> | Copy `Snapshot` objects removed because their kopia snapshot no longer exists in the destination. Non-zero means something other than Kopiur deleted copies, for example another kopia client applying its own retention there. They are copied again while the source still has them. |
 
 #### SnapshotReplication `status.manualRun`
 

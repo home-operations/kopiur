@@ -152,6 +152,10 @@ pub fn maintenance_step(op: KopiaOp) -> &'static str {
         | KopiaOp::SnapshotMigrate
         | KopiaOp::SourceSnapshotList
         | KopiaOp::DestSnapshotList
+        | KopiaOp::SourcePolicyExport
+        | KopiaOp::DestPolicyList
+        | KopiaOp::DestPolicyImport
+        | KopiaOp::DestRetentionPin
         | KopiaOp::SeedSourceConnect
         | KopiaOp::SeedLocalConnect
         | KopiaOp::SeedSourcePasswordProbe

@@ -266,21 +266,11 @@ pub(crate) async fn run_snapshot_replicate_flow(
     else {
         return Ok(()); // NoIdentitiesMatched: ok body already patched.
     };
-    let stats = &mut run.stats;
 
     // 8+9. Copy-CR reconciliation + pruning (extracted; PATCHes terminal
     // bodies itself — the flow just propagates).
-    srepl_sync_and_prune(
-        spec,
-        op,
-        &run.source_list,
-        &run.selected,
-        &run.dest_after,
-        &run.missing,
-        run.expected_len,
-        stats,
-    )
-    .await?;
+    srepl_sync_and_prune(spec, op, &dest_client, &mut run).await?;
+    let stats = &run.stats;
 
     // 10. Terminal success PATCH. observedGeneration stays 0 — the controller
     // heals it (and Ready) on its next pass; the success arm there must not
@@ -301,6 +291,7 @@ pub(crate) async fn run_snapshot_replicate_flow(
         copied = stats.snapshots_copied,
         already_present = stats.already_present,
         pruned = stats.pruned,
+        stale_removed = stats.stale_copies_removed,
         "snapshot replication succeeded"
     );
     Ok(())

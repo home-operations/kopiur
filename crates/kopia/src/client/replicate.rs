@@ -1,9 +1,11 @@
 //! Replication verbs: blob-level `kopia repository sync-to` and snapshot-level
 //! `kopia snapshot migrate`, with their option types and pure argv builders.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::arg::plain;
 use super::connected::{Route, WriteSession};
+use super::output::{StderrLog, is_problem_line};
 use super::{ConnectSpec, DirectReadClient, push_tristate};
 use crate::error::KopiaError;
 
@@ -16,26 +18,6 @@ pub enum MigrateSources {
     /// rendered as `username@hostname:/path` (see
     /// [`crate::model::SnapshotSource::identity`]).
     List(Vec<String>),
-}
-
-/// How `kopia snapshot migrate` treats kopia-side policies on the destination.
-///
-/// kopia's OWN default is `--policies` **true** (copy policies), so
-/// [`MigratePolicies::None`] must be rendered as an EXPLICIT `--no-policies` —
-/// omitting the flag would silently import the source repository's kopia
-/// policies (retention among them) into the destination.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum MigratePolicies {
-    /// `--no-policies`: copy no kopia policies (kopiur's default — the
-    /// operator owns policy on both sides).
-    #[default]
-    None,
-    /// `--policies`: copy policies for the migrated sources, keeping any that
-    /// already exist on the destination.
-    Copy,
-    /// `--policies --overwrite-policies`: copy policies, overwriting existing
-    /// destination policies for the migrated sources.
-    CopyOverwrite,
 }
 
 /// Options for `kopia snapshot migrate --source-config <path>` — logical
@@ -55,8 +37,28 @@ pub struct SnapshotMigrateOptions {
     pub latest_only: bool,
     /// `--parallel <n>`: how many sources to migrate concurrently.
     pub parallel: Option<u32>,
-    /// Policy copy mode (kopiur defaults to [`MigratePolicies::None`]).
-    pub policies: MigratePolicies,
+}
+
+/// What a `kopia snapshot migrate` that exited 0 reported on stderr.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MigrateReport {
+    /// The distinct problem lines. Sorted, because kopia works in parallel and
+    /// prints them in a different order each time, while a status message built
+    /// from them has to be the same for the same failure.
+    pub problems: BTreeSet<String>,
+}
+
+impl MigrateReport {
+    fn from_stderr(stderr: &str) -> Self {
+        Self {
+            problems: stderr
+                .lines()
+                .map(str::trim)
+                .filter(|l| is_problem_line(l))
+                .map(str::to_string)
+                .collect(),
+        }
+    }
 }
 
 /// Options for `kopia repository sync-to` (ADR-0005 §13(d) / issue #216). Every
@@ -152,13 +154,30 @@ impl<R: Route> WriteSession<R> {
     /// per-source migration goroutines only LOG their errors (verified against
     /// kopia 0.23.1's `cli/command_snapshot_migrate.go`), so a zero exit does
     /// NOT mean every selected snapshot arrived. Callers MUST post-verify by
-    /// listing the destination ([`ReadSession::snapshot_list_all`](crate::ReadSession::snapshot_list_all)) and checking that
-    /// every expected `(identity, startTime)` pair is present.
-    pub async fn snapshot_migrate(&self, opts: &SnapshotMigrateOptions) -> Result<(), KopiaError> {
-        self.runner()
-            .run_ok(&snapshot_migrate_args(opts))
-            .await
-            .map(|_| ())
+    /// listing the destination
+    /// ([`ReadSession::snapshot_list_all`](crate::ReadSession::snapshot_list_all)) and
+    /// checking that every expected `(identity, startTime)` pair is present. The problems
+    /// kopia did report are logged at warn as they arrive and returned in the
+    /// [`MigrateReport`] (#934).
+    ///
+    /// **The destination's own kopia retention runs during a migrate**: every
+    /// upload checkpoint (45 minutes in) applies the retention policy in effect
+    /// for that source, deleting copies outside it (#935). Callers MUST pin
+    /// retention on the destination first.
+    pub async fn snapshot_migrate(
+        &self,
+        opts: &SnapshotMigrateOptions,
+    ) -> Result<MigrateReport, KopiaError> {
+        let args = plain(&snapshot_migrate_args(opts));
+        let out = self
+            .runner()
+            .run_logged(&args, &BTreeMap::new(), StderrLog::SurfaceProblems)
+            .await?;
+        if out.code == Some(0) {
+            Ok(MigrateReport::from_stderr(&out.stderr))
+        } else {
+            Err(self.runner().non_zero_exit(&args, out.code, &out.stderr))
+        }
     }
 }
 
@@ -166,9 +185,11 @@ impl<R: Route> WriteSession<R> {
 /// unit-testable without spawning kopia. Exact shape: `["snapshot", "migrate",
 /// "--source-config", <path>]`, then `--all` OR one `--sources <spec>` per
 /// list entry, then `--latest-only` when set, `--parallel <n>` when set, then
-/// the policy mode. [`MigratePolicies::None`] MUST render an explicit
-/// `--no-policies` — kopia's own default for `--policies` is TRUE, so omission
-/// would silently import the source's kopia policies.
+/// always an explicit `--no-policies`. kopia's own default is to import the
+/// source's policies, and it does so inside the migrate, where an imported
+/// retention takes effect before anyone can override it (#935). A caller that
+/// wants policies copied does it beforehand
+/// ([`KopiaClient::policy_export`]/[`KopiaClient::policy_import`]).
 pub(super) fn snapshot_migrate_args(opts: &SnapshotMigrateOptions) -> Vec<String> {
     let mut args = vec![
         "snapshot".into(),
@@ -192,14 +213,7 @@ pub(super) fn snapshot_migrate_args(opts: &SnapshotMigrateOptions) -> Vec<String
         args.push("--parallel".into());
         args.push(p.to_string());
     }
-    match opts.policies {
-        MigratePolicies::None => args.push("--no-policies".into()),
-        MigratePolicies::Copy => args.push("--policies".into()),
-        MigratePolicies::CopyOverwrite => {
-            args.push("--policies".into());
-            args.push("--overwrite-policies".into());
-        }
-    }
+    args.push("--no-policies".into());
     args
 }
 

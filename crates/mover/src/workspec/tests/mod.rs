@@ -58,6 +58,7 @@ fn sample_snapshot_replicate_op() -> SnapshotReplicateOp {
             name: "offsite".into(),
             namespace: None,
             uid: "dest-uid-1".into(),
+            unique_id: None,
         },
         source_repository: ReplicationSourceRef {
             kind: "Repository".into(),

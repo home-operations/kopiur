@@ -167,6 +167,10 @@ pub struct SeedOutcome {
     /// finished the job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshots_copied: Option<i64>,
+    /// How many of them lack files kopia could not read from the source. Migrate
+    /// mode only, and unset when there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub damaged_copies: Option<i64>,
 }
 
 impl SeedOutcome {
@@ -181,7 +185,14 @@ impl SeedOutcome {
             performed: false,
             snapshot_count: None,
             snapshots_copied: None,
+            damaged_copies: None,
         }
+    }
+
+    /// Record how many copies are damaged; zero leaves it unset.
+    pub fn with_damaged_copies(mut self, count: usize) -> Self {
+        self.damaged_copies = (count > 0).then_some(count as i64);
+        self
     }
 
     /// The outcome of a seed that actually copied data.
@@ -197,6 +208,7 @@ impl SeedOutcome {
             performed: true,
             snapshot_count: Some(snapshot_count),
             snapshots_copied,
+            damaged_copies: None,
         }
     }
 }

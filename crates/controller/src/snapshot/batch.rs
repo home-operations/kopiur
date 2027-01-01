@@ -9,6 +9,7 @@
 //! to name/where to run it — all pure and clock-injected, so the whole
 //! decision surface is unit-tested without a cluster.
 
+mod claims;
 mod classify;
 mod fire;
 mod job;

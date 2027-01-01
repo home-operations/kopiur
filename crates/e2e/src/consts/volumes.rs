@@ -175,6 +175,11 @@ pub const REPO_SUBPATHS: &[&str] = &[
     // MOVED, so no other scenario may write into either end.
     "srepl-run-src",
     "srepl-run-dst",
+    // #935 lost copies (snapshot_replication/stale_copies.rs): the scenario
+    // deletes a manifest from the destination with raw kopia and asserts the
+    // exact manifest set afterwards.
+    "srepl-stale-src",
+    "srepl-stale-dst",
     // SnapshotPolicy multi-repository fan-out (issue #368 Feature B,
     // crates/e2e/tests/multi_repository/): every scenario needs TWO isolated
     // repositories (the whole point is per-repo children/manifests), and the
@@ -264,6 +269,9 @@ pub const REPO_SUBPATHS: &[&str] = &[
     // reset under a running mover.
     "cachescrub",
     "cachereset",
+    // #933 partial snapshots of a failed backup (terminal_failure.rs): the
+    // assertion is the exact set of manifests in the repository.
+    "failpartial",
     // The directly connected half of the fan-out policies (kopia_server/).
     "kserver",
 ];

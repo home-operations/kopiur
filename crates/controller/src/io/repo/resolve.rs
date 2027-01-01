@@ -117,6 +117,10 @@ pub struct ResolvedRepository {
     /// projection ([`kopiur_mover::repo_meta::backend_to_repository_connect`])
     /// requires the value as a parameter, and this field is the single source.
     pub ca_bundle_pem: Option<String>,
+    /// The kopia repository id the operator recorded (`status.uniqueId`), so a
+    /// mover can tell whether it is really connected to that repository. `None`
+    /// before the first bootstrap.
+    pub unique_id: Option<String>,
     /// The kopia server refused the last connect, or was refused. Always `None` for
     /// direct storage.
     pub refused: Option<ServerRefusal>,
@@ -318,6 +322,7 @@ pub(crate) fn resolved_from_namespaced(
     check_access(AnyRepository::from(&repo))?;
     let owner_ref = crate::io::owner_ref_for(&repo, "Repository")?;
     let mass_deletion_ack = mass_deletion_ack(&repo);
+    let unique_id = repo.status.as_ref().and_then(|s| s.unique_id.clone());
     let refused = ServerRefusal::reported_in(AnyRepository::from(&repo).conditions());
     Ok(ResolvedRepository {
         kind: RepositoryKind::Repository,
@@ -340,6 +345,7 @@ pub(crate) fn resolved_from_namespaced(
         mass_deletion_ack,
         catalog: repo.spec.catalog,
         ca_bundle_pem,
+        unique_id,
         refused,
     })
 }
@@ -354,6 +360,7 @@ pub(crate) fn resolved_from_cluster(
     check_access(AnyRepository::from(&repo))?;
     let owner_ref = crate::io::owner_ref_for(&repo, "ClusterRepository")?;
     let mass_deletion_ack = mass_deletion_ack(&repo);
+    let unique_id = repo.status.as_ref().and_then(|s| s.unique_id.clone());
     let refused = ServerRefusal::reported_in(AnyRepository::from(&repo).conditions());
     Ok(ResolvedRepository {
         kind: RepositoryKind::ClusterRepository,
@@ -377,6 +384,7 @@ pub(crate) fn resolved_from_cluster(
         mass_deletion_ack,
         catalog: repo.spec.catalog,
         ca_bundle_pem,
+        unique_id,
         refused,
     })
 }

@@ -25,9 +25,7 @@
 //!   sentinel value.
 //! * `snapshot migrate --source-config` copies foreign identities preserving
 //!   `startTime`, is idempotent by (source, startTime), honors `--sources`
-//!   selectivity and `--latest-only`, and accepts all three policy-mode
-//!   argv shapes (`--no-policies` / `--policies` / `--policies
-//!   --overwrite-policies`).
+//!   selectivity and `--latest-only`.
 //! * The migrating client must NOT pin `KOPIA_CACHE_DIRECTORY`: the env
 //!   override applies to EVERY repository opened by the process, so migrate's
 //!   source open reads the DESTINATION's cached format blob from the shared
@@ -38,8 +36,8 @@
 use std::collections::BTreeMap;
 
 use kopiur_kopia::{
-    ConnectOptions, ConnectSpec, DirectClient, DirectReadClient, KopiaClient, MigratePolicies,
-    MigrateSources, SnapshotMigrateOptions,
+    ConnectOptions, ConnectSpec, DirectClient, DirectReadClient, KopiaClient, MigrateSources,
+    SnapshotMigrateOptions,
 };
 
 const SRC_PASSWORD: &str = "migrate-pass-a";
@@ -213,7 +211,6 @@ async fn snapshot_migrate_two_repositories_flow() {
         sources: MigrateSources::All,
         latest_only: false,
         parallel: Some(2),
-        policies: MigratePolicies::None,
     };
     dest1
         .snapshot_migrate(&migrate_all)
@@ -279,8 +276,7 @@ async fn snapshot_migrate_two_repositories_flow() {
         .expect("source snapshot create for the second identity");
 
     // (g) `--sources` selectivity: a fresh destination given only IDENTITY_ONE
-    // receives BOTH of its snapshots and NOTHING of IDENTITY_TWO. `Copy`
-    // exercises the bare `--policies` argv against the real binary.
+    // receives BOTH of its snapshots and NOTHING of IDENTITY_TWO.
     let dest2 = create_dest_repo(dest2_repo.path(), dest2_cfg.path()).await;
     dest2
         .snapshot_migrate(&SnapshotMigrateOptions {
@@ -288,10 +284,9 @@ async fn snapshot_migrate_two_repositories_flow() {
             sources: MigrateSources::List(vec![IDENTITY_ONE.to_string()]),
             latest_only: false,
             parallel: None,
-            policies: MigratePolicies::Copy,
         })
         .await
-        .expect("snapshot migrate --sources <identity-one> --policies");
+        .expect("snapshot migrate --sources <identity-one>");
     let dest2_list = dest2.snapshot_list_all().await.expect("dest2 list --all");
     assert_eq!(
         dest2_list.len(),
@@ -316,7 +311,6 @@ async fn snapshot_migrate_two_repositories_flow() {
     assert_eq!(src_times_1(&dest2_list), src_times_1(&source_all));
 
     // (h) `--latest-only`: only the newest IDENTITY_ONE snapshot arrives.
-    // `CopyOverwrite` exercises `--policies --overwrite-policies`.
     let dest3 = create_dest_repo(dest3_repo.path(), dest3_cfg.path()).await;
     dest3
         .snapshot_migrate(&SnapshotMigrateOptions {
@@ -324,10 +318,9 @@ async fn snapshot_migrate_two_repositories_flow() {
             sources: MigrateSources::List(vec![IDENTITY_ONE.to_string()]),
             latest_only: true,
             parallel: None,
-            policies: MigratePolicies::CopyOverwrite,
         })
         .await
-        .expect("snapshot migrate --latest-only --policies --overwrite-policies");
+        .expect("snapshot migrate --latest-only");
     let dest3_list = dest3.snapshot_list_all().await.expect("dest3 list --all");
     assert_eq!(
         dest3_list.len(),
@@ -364,7 +357,6 @@ async fn snapshot_migrate_two_repositories_flow() {
             sources: MigrateSources::All,
             latest_only: false,
             parallel: None,
-            policies: MigratePolicies::None,
         })
         .await
         .expect_err(

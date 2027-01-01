@@ -62,6 +62,11 @@ pub struct SnapshotReplicationRunStats {
     pub failed: usize,
     /// How many dest-side copy CRs this run's pruning deleted.
     pub pruned: usize,
+    /// How many copy CRs were removed because their snapshot is gone from the
+    /// destination (issue #935).
+    pub stale_copies_removed: usize,
+    /// How many copies lack files kopia could not read from the source.
+    pub damaged_copies: usize,
     /// How many INCOMPLETE source manifests (checkpoints an interrupted
     /// `kopia snapshot create` left behind) of selected identities this run
     /// deliberately did not replicate (issue #477).
@@ -84,6 +89,7 @@ pub fn snapshot_replicate_success_message(stats: &SnapshotReplicationRunStats) -
         stats.already_present,
         stats.pruned,
     );
+    push_copy_problems(&mut msg, stats);
     push_incomplete_skipped(&mut msg, stats);
     msg
 }
@@ -94,8 +100,33 @@ pub fn snapshot_replicate_success_message(stats: &SnapshotReplicationRunStats) -
 /// replicate" would hide the abandoned upload (#477).
 pub fn snapshot_replicate_no_match_message(stats: &SnapshotReplicationRunStats) -> String {
     let mut msg = "no source identities matched the selection; nothing to replicate".to_string();
+    push_copy_problems(&mut msg, stats);
     push_incomplete_skipped(&mut msg, stats);
     msg
+}
+
+/// Copies that were lost or lack files. Said on failed runs too: neither has to do
+/// with why the run failed.
+fn push_copy_problems(msg: &mut String, stats: &SnapshotReplicationRunStats) {
+    if stats.stale_copies_removed > 0 {
+        msg.push_str(&format!(
+            "; removed {} copy Snapshot(s) whose kopia snapshot was deleted by something other \
+             than Kopiur (names in the mover log)",
+            stats.stale_copies_removed
+        ));
+    }
+    if stats.damaged_copies > 0 {
+        msg.push_str(&format!(
+            "; {} cop{} missing files that kopia could not read from the source (names in the \
+             mover log)",
+            stats.damaged_copies,
+            if stats.damaged_copies == 1 {
+                "y is"
+            } else {
+                "ies are"
+            },
+        ));
+    }
 }
 
 fn push_incomplete_skipped(msg: &mut String, stats: &SnapshotReplicationRunStats) {
@@ -147,6 +178,10 @@ pub fn snapshot_replicate_failed_body(
     message: &str,
     stats: Option<&SnapshotReplicationRunStats>,
 ) -> serde_json::Value {
+    let mut message = message.to_string();
+    if let Some(stats) = stats {
+        push_copy_problems(&mut message, stats);
+    }
     let mut status = serde_json::json!({
         "phase": "Failed",
         "conditions": [{

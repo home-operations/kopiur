@@ -112,6 +112,12 @@ pub enum PrunedBy {
     /// stamp every `Replace` fire would classify EXTERNAL and a busy schedule
     /// would trip its repository's mass-deletion breaker.
     ReplacedRun,
+    /// A `SnapshotReplication` found that this copy's kopia snapshot no longer
+    /// exists in the destination (something other than Kopiur deleted it), so
+    /// the CR describes nothing. Release the CR and never contact the
+    /// repository: the snapshot may since have been copied again under a new id,
+    /// and the finalizer's stale-id self-heal would delete that new copy (#935).
+    MissingCopy,
 }
 
 impl PrunedBy {
@@ -125,6 +131,7 @@ impl PrunedBy {
         Self::PolicyCascade,
         Self::ReplicationRetention,
         Self::ReplacedRun,
+        Self::MissingCopy,
     ];
 
     /// The stable annotation value stamped by the operator before it deletes a
@@ -136,6 +143,7 @@ impl PrunedBy {
             Self::PolicyCascade => "policy-cascade",
             Self::ReplicationRetention => "replication-retention",
             Self::ReplacedRun => "replaced-run",
+            Self::MissingCopy => "replication-missing-copy",
         }
     }
 
@@ -148,6 +156,7 @@ impl PrunedBy {
             "policy-cascade" => Some(Self::PolicyCascade),
             "replication-retention" => Some(Self::ReplicationRetention),
             "replaced-run" => Some(Self::ReplacedRun),
+            "replication-missing-copy" => Some(Self::MissingCopy),
             _ => None,
         }
     }

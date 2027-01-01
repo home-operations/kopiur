@@ -229,16 +229,9 @@ fn the_replica_throttle_rides_the_seed_op_and_defaults_empty_on_old_specs() {
 }
 
 #[test]
-fn seed_migrate_policies_default_to_an_explicit_no_policies() {
-    // kopia's OWN default copies the source's policies, retention included,
-    // which would delete manifests behind the operator's back. The wire default
-    // must therefore be `None` AND render as an explicit `--no-policies`.
+fn seed_migrate_copies_no_policies_by_default() {
     let default = SeedMigrateSpec::default();
     assert_eq!(default.policies, PolicyCopyModeSpec::None);
-    assert_eq!(
-        default.policies.to_kopia(),
-        kopiur_kopia::MigratePolicies::None
-    );
     assert!(!default.latest_only);
     // ...and a seed that carries no `migrate` block at all lands on the same
     // default, since the mover reads it through `unwrap_or_default`.

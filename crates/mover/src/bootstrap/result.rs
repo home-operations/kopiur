@@ -412,12 +412,14 @@ impl BootstrapResult {
     /// sample, because *which* snapshots did not arrive is the whole diagnostic
     /// — and unlike a per-attempt temp filename, those values are stable
     /// properties of the copy rather than of the pod.
-    pub fn seed_incomplete(missing: usize, expected: usize, sample: &str) -> Self {
+    /// `reported` is what kopia said about it
+    /// ([`migrate_problems`](crate::error::migrate_problems)).
+    pub fn seed_incomplete(missing: usize, expected: usize, sample: &str, reported: &str) -> Self {
         BootstrapResult::sentinel(
             SEED_INCOMPLETE_CLASS,
             format!(
-                "seeding is incomplete: {missing} of {expected} snapshot(s) did not arrive \
-                 (kopia's per-source errors are in the bootstrap Job's pod logs). Missing (up \
+                "seeding is incomplete: {missing} of {expected} snapshot(s) did not arrive. \
+                 {reported}. Missing (up \
                  to {cap} shown): {sample}. Retried automatically; only missing snapshots are \
                  copied. If it never converges, check the source with `kopia snapshot verify`",
                 cap = crate::error::MISSING_SAMPLE_CAP

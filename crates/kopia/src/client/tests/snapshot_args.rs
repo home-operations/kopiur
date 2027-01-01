@@ -146,7 +146,7 @@ fn snapshot_list_all_args_passes_all() {
 }
 
 #[test]
-fn snapshot_migrate_args_all_sources_and_no_policies_default() {
+fn snapshot_migrate_args_all_sources_never_imports_policies() {
     // The kopiur-default shape: --all + the MANDATORY EXPLICIT --no-policies
     // (kopia's own --policies default is TRUE; omission would import the
     // source repository's kopia policies).
@@ -155,7 +155,6 @@ fn snapshot_migrate_args_all_sources_and_no_policies_default() {
         sources: MigrateSources::All,
         latest_only: false,
         parallel: None,
-        policies: MigratePolicies::None,
     };
     assert_eq!(
         snapshot_migrate_args(&opts),
@@ -168,8 +167,6 @@ fn snapshot_migrate_args_all_sources_and_no_policies_default() {
             "--no-policies"
         ]
     );
-    // MigratePolicies defaults to None — the operator owns policy.
-    assert_eq!(MigratePolicies::default(), MigratePolicies::None);
 }
 
 #[test]
@@ -181,7 +178,6 @@ fn snapshot_migrate_args_sources_list_latest_only_and_parallel() {
         sources: MigrateSources::List(vec!["alice@hosta:/data".into(), "bob@hostb:/other".into()]),
         latest_only: true,
         parallel: Some(4),
-        policies: MigratePolicies::None,
     };
     assert_eq!(
         snapshot_migrate_args(&opts),
@@ -199,29 +195,5 @@ fn snapshot_migrate_args_sources_list_latest_only_and_parallel() {
             "4",
             "--no-policies"
         ]
-    );
-}
-
-#[test]
-fn snapshot_migrate_args_policy_modes() {
-    // Every MigratePolicies variant renders explicitly — None is NEVER an
-    // omission (kopia defaults --policies true), Copy is the bare flag, and
-    // CopyOverwrite adds --overwrite-policies after it.
-    let base = |policies| SnapshotMigrateOptions {
-        source_config_path: "/cfg/src.config".into(),
-        sources: MigrateSources::All,
-        latest_only: false,
-        parallel: None,
-        policies,
-    };
-    let tail_for = |policies| {
-        let args = snapshot_migrate_args(&base(policies));
-        args[5..].to_vec()
-    };
-    assert_eq!(tail_for(MigratePolicies::None), vec!["--no-policies"]);
-    assert_eq!(tail_for(MigratePolicies::Copy), vec!["--policies"]);
-    assert_eq!(
-        tail_for(MigratePolicies::CopyOverwrite),
-        vec!["--policies", "--overwrite-policies"]
     );
 }

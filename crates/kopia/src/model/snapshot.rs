@@ -411,6 +411,18 @@ impl SnapshotListEntry {
             })
     }
 
+    /// How many files and directories kopia could not include, whether that was
+    /// fatal or ignored by policy. kopia spreads this over several counters, and
+    /// caps the list in `summ.errors`, so this is the largest of them.
+    pub fn unreadable_entries(&self) -> u64 {
+        let summary = self.root_entry.as_ref().and_then(|r| r.summary.as_ref());
+        let listed = summary.map_or(0, |s| s.num_failed.max(s.errors.len() as u64));
+        self.stats
+            .error_count
+            .saturating_add(self.stats.ignored_error_count)
+            .max(listed)
+    }
+
     /// Why this manifest is NOT a complete snapshot, or `None` for a complete
     /// one. Reads the top-level marker, falling back to `rootEntry.summ`
     /// (kopia writes both); an empty string is kopia's `omitempty` "complete".

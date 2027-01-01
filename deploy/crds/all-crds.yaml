@@ -4026,11 +4026,10 @@ spec:
                         default: none
                         description: |-
                           Whether the source's kopia **policies** are copied along with the
-                          snapshots. Defaults to `PolicyCopyMode::None` (an explicit
-                          `--no-policies`), not kopia's own copy-by-default: retention in a
-                          kopiur-managed repository is driven by `Snapshot` CRs, and importing the
-                          source's kopia-side policies could delete manifests behind the
-                          operator's back.
+                          snapshots. Defaults to `PolicyCopyMode::None`, not kopia's own
+                          copy-by-default: retention in a Kopiur-managed repository is driven by
+                          `Snapshot` CRs. Whatever the mode, kopia's own retention is turned off for
+                          the seeded identities, so a copied policy never deletes a snapshot.
                         enum:
                         - none
                         - copy
@@ -4877,6 +4876,14 @@ spec:
                   was never seeded.
                 nullable: true
                 properties:
+                  damagedCopies:
+                    description: |-
+                      Copied snapshots that lack files because kopia could not read them from
+                      the source. Migrate mode only, and unset when there are none. The seeding
+                      Job's log names them.
+                    format: int64
+                    nullable: true
+                    type: integer
                   mode:
                     description: |-
                       Which copy mechanism a seed ran. Mirrors the `SeedSource` variant, named
@@ -9197,11 +9204,10 @@ spec:
                         default: none
                         description: |-
                           Whether the source's kopia **policies** are copied along with the
-                          snapshots. Defaults to `PolicyCopyMode::None` (an explicit
-                          `--no-policies`), not kopia's own copy-by-default: retention in a
-                          kopiur-managed repository is driven by `Snapshot` CRs, and importing the
-                          source's kopia-side policies could delete manifests behind the
-                          operator's back.
+                          snapshots. Defaults to `PolicyCopyMode::None`, not kopia's own
+                          copy-by-default: retention in a Kopiur-managed repository is driven by
+                          `Snapshot` CRs. Whatever the mode, kopia's own retention is turned off for
+                          the seeded identities, so a copied policy never deletes a snapshot.
                         enum:
                         - none
                         - copy
@@ -10059,6 +10065,14 @@ spec:
                   was never seeded.
                 nullable: true
                 properties:
+                  damagedCopies:
+                    description: |-
+                      Copied snapshots that lack files because kopia could not read them from
+                      the source. Migrate mode only, and unset when there are none. The seeding
+                      Job's log names them.
+                    format: int64
+                    nullable: true
+                    type: integer
                   mode:
                     description: |-
                       Which copy mechanism a seed ran. Mirrors the `SeedSource` variant, named
@@ -14448,6 +14462,15 @@ spec:
                       the key (together with the identity triple) both idempotent re-migration
                       and `pruning: mirrorSource` correlate source and destination rows on.
                     type: string
+                  unreadableEntries:
+                    description: |-
+                      How many files and directories this copy lacks because kopia could not read
+                      them from the source. Found by comparing with the original, and kept here for
+                      when the source no longer has it. Absent on a complete copy.
+                    format: uint32
+                    minimum: 0.0
+                    nullable: true
+                    type: integer
                 required:
                 - repository
                 - sourceManifestId
@@ -20963,7 +20986,9 @@ spec:
                     default: none
                     description: |-
                       Whether kopia **policies** attached to the copied sources are also copied
-                      to the destination. Defaults to [`PolicyCopyMode::None`].
+                      to the destination. Defaults to [`PolicyCopyMode::None`]. Whatever the
+                      mode, kopia's own retention is turned off for the copied identities, so
+                      only `spec.pruning` deletes copies.
                     enum:
                     - none
                     - copy
@@ -22380,6 +22405,19 @@ spec:
                     minimum: 0.0
                     nullable: true
                     type: integer
+                  damagedCopies:
+                    description: |-
+                      Copies in the destination that lack files because kopia could not read
+                      them from the source. kopia keeps such a copy and never makes it again by
+                      itself. The mover log names them. Check the source with `kopia snapshot
+                      verify`. Once it is healthy, deleting a copy's `Snapshot` has it copied
+                      again, if the source still has the original and, with
+                      `selection.latestOnly`, if it is the newest. A copy stays counted after the
+                      source has dropped the original (`Snapshot` `status.copiedFrom.unreadableEntries`).
+                    format: uint32
+                    minimum: 0.0
+                    nullable: true
+                    type: integer
                   failed:
                     description: |-
                       Selected snapshots that failed to copy (kopia migrate exits 0 on
@@ -22414,6 +22452,16 @@ spec:
                     type: integer
                   snapshotsCopied:
                     description: Snapshots newly copied to the destination this run.
+                    format: uint32
+                    minimum: 0.0
+                    nullable: true
+                    type: integer
+                  staleCopiesRemoved:
+                    description: |-
+                      Copy `Snapshot` objects removed because their kopia snapshot no longer
+                      exists in the destination. Non-zero means something other than Kopiur
+                      deleted copies, for example another kopia client applying its own
+                      retention there. They are copied again while the source still has them.
                     format: uint32
                     minimum: 0.0
                     nullable: true

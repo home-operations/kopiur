@@ -29,6 +29,7 @@ pub fn delete_item_bytes(m: &PendingMember) -> usize {
         uid: Some(m.uid.clone()),
         snapshot_id: m.snapshot_id.clone(),
         anchor: m.anchor.clone(),
+        owned_elsewhere: m.owned_elsewhere.clone(),
     };
     serde_json::to_vec(&item).map_or(usize::MAX, |v| v.len() + 1)
 }

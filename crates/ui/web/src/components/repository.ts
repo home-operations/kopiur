@@ -113,10 +113,7 @@ type Access =
   | { kind: "unknown"; label: string };
 
 /** The kopia server in front of a repository, as far as its spec is readable. */
-interface KopiaServer {
-  url?: string | null;
-  login?: string | null;
-}
+type KopiaServer = Extract<RepositoryAccessView, { kopiaServer: unknown }>["kopiaServer"];
 
 /**
  * The one reading of the wire value; everything below switches on its result, so

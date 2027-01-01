@@ -71,12 +71,19 @@ pub(crate) fn seed_success_fold(
         if let Some(n) = outcome.snapshots_copied {
             status["snapshotsCopied"] = serde_json::json!(n);
         }
+        let damaged = match outcome.damaged_copies {
+            None => String::new(),
+            Some(n) => {
+                status["damagedCopies"] = serde_json::json!(n);
+                format!("; {n} of them lack files that kopia could not read from the source")
+            }
+        };
         let copied = outcome
             .snapshots_copied
             .or(outcome.snapshot_count)
             .unwrap_or(0);
         let message = format!(
-            "seeded this repository from {} ({} mode); {copied} snapshot(s) present",
+            "seeded this repository from {} ({} mode); {copied} snapshot(s) present{damaged}",
             outcome.source,
             mode.as_str()
         );

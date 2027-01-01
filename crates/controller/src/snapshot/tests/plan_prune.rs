@@ -89,6 +89,23 @@ fn plan_prune_matrix_covers_every_prunedby_x_policy_cell() {
             DeletionPolicy::Orphan,
             DeletionPlan::OrphanSnapshot,
         ),
+        // A copy whose snapshot is already gone. Going to the repository would
+        // let the stale-id self-heal delete its re-made copy (#935).
+        (
+            PrunedBy::MissingCopy,
+            DeletionPolicy::Delete,
+            DeletionPlan::RetainSnapshot,
+        ),
+        (
+            PrunedBy::MissingCopy,
+            DeletionPolicy::Retain,
+            DeletionPlan::RetainSnapshot,
+        ),
+        (
+            PrunedBy::MissingCopy,
+            DeletionPolicy::Orphan,
+            DeletionPlan::OrphanSnapshot,
+        ),
     ];
     // The matrix is total: every PrunedBy variant × every DeletionPolicy.
     assert_eq!(cases.len(), kopiur_api::snapshot::PrunedBy::ALL.len() * 3);

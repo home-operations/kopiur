@@ -92,7 +92,7 @@ $ kubectl kopiur doctor -n billing        # explains any Seeded=False reason
 | `SeedSourceAuthConflict`                                     | Migrate mode. This repository's backend and the resolved source repository's backend disagree on workload identity, and one bootstrap pod can only run as one ServiceAccount. Admission cannot see through a `seed.from.repository` reference, so the operator refuses the seed here instead. | Point both backends' `auth.workloadIdentity` at the **same** ServiceAccount, granted access to both stores. Or give both sides static credential Secrets in the namespace the bootstrap Job runs in. That is this `Repository`'s own namespace, or for a `ClusterRepository` the operator's namespace unless `encryption.passwordSecretRef.namespace` pins another. The message names both ServiceAccounts. It is re-checked every 15 s, so either edit clears it. |
 | `SeedSourceNotFound`                                         | The seed source answered but holds no kopia repository. Almost always a wrong bucket **or prefix**: a mirror is rooted at the replication destination's own prefix, not its parent.                                                                                                           | Point `seed.from` at the exact bucket and prefix the repository lives under. Retried automatically every ~2 min.                                                                                                                                                                                                                                                                                                                                                   |
 | `SeedSourceEmpty`                                            | The source _is_ a kopia repository but holds zero snapshots, and `allowEmptySource` is `false`.                                                                                                                                                                                               | Usually a mis-pointed source, or a replication that never ran. If the source really is meant to be empty, set `seed.allowEmptySource: true`. Retried automatically.                                                                                                                                                                                                                                                                                                |
-| `SeedIncomplete`                                             | Migrate mode. `kopia snapshot migrate` exited 0 but the post-verify found snapshots missing, because kopia only _logs_ per-source failures.                                                                                                                                                   | Read the seeding Job's pod logs for kopia's per-source errors. The retry resumes and copies only what is still missing.                                                                                                                                                                                                                                                                                                                                            |
+| `SeedIncomplete` | Migrate mode. `kopia snapshot migrate` exited 0 but the post-verify found snapshots missing, because kopia only _logs_ a source that failed. | Read the condition message: it quotes a problem kopia reported. The seeding Job's pod log lists them, the first 200 at the default log level. The retry resumes and copies only what is still missing. |
 | `SeedLeftEmpty`                                              | A seed was armed and the repository ended up holding zero snapshots. An earlier attempt initialized the backend and then died, from a deadline, an OOM, or a copy that errored after `repository create`.                                                                                     | **Do not delete anything at the backend.** kopiur records that an attempt started and resumes the copy itself. If it recurs, the deadline is usually too short: raise `seed.failurePolicy.activeDeadlineSeconds`.                                                                                                                                                                                                                                                  |
 | `MoverImageTooOldForSeed`                                    | The running mover image predates `spec.seed` and silently dropped it. **Terminal.**                                                                                                                                                                                                           | Upgrade the mover image, **and** delete the finished bootstrap Job (`kubectl -n <ns> delete job <repository>-discovery`). Nothing recycles a terminal Job before its TTL, so an upgrade alone looks like it changed nothing for up to an hour.                                                                                                                                                                                                                     |
 | `Bootstrapped=False`, class `BootstrapInternalInconsistency` | A kopiur defect, not a repository problem. **Terminal.**                                                                                                                                                                                                                                      | Please file it with the message and the mover Job's logs.                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -387,6 +387,39 @@ Common causes: the source PVC's `VolumeSnapshotClass` is wrong or missing under 
 :::note[The run is one object: the Job]
 A finished run's mover **Job**, and its pod logs as above, sticks around until its `ttlSecondsAfterFinished`, 1h by default. The instructions the controller handed the mover travel on the Job itself: `kubectl get job <name> -o yaml` shows them in the pod env as `KOPIUR_WORK_SPEC`. If you do not see per-run work-spec ConfigMaps anymore, that is because they no longer exist. Removing them is the fix for the leak where one accumulated per run, forever (#224). See [Movers → Run artifacts & cleanup](/movers/#run-artifacts--cleanup).
 :::
+
+### Partial snapshots left behind by failed backups
+
+When a file is unreadable, kopia saves the snapshot first and reports the failure after. Kopiur deletes that partial snapshot, so a failed attempt leaves nothing behind. The data kopia already uploaded is reused by the next attempt, but until a source has one good snapshot, each attempt reads all of its files again. On a large volume, fix the unreadable files first. If the cleanup itself fails, the mover log names the snapshot and the command to delete it.
+
+**0.11.7 and earlier did not clean up.** Each failed attempt could leave one partial snapshot that no `Snapshot` object records, so retention never removes it. To find them, connect the kopia CLI to the repository and list the snapshots with failed files:
+
+```console
+$ kopia snapshot list --all --json | jq -r '.[]
+    | select((.incomplete // "") == "" and (.rootEntry.summ.numFailed // 0) > 0)
+    | [.id, .startTime, .rootEntry.summ.numFailed, "\(.source.userName)@\(.source.host):\(.source.path)"]
+    | @tsv'
+```
+
+Then list the ids your `Snapshot` objects record. An id that appears here is tracked, so leave it alone:
+
+```console
+$ kubectl get snapshots -A -o jsonpath='{range .items[*]}{.status.snapshot.kopiaSnapshotID}{"\n"}{end}'
+```
+
+If several clusters share the repository, check each one.
+
+:::caution[Check each snapshot before you delete it]
+
+A partial snapshot still holds every file kopia could read. If it is the only backup of that source, keep it until a complete one exists. Another kopia user may also have made it.
+
+:::
+
+Delete the ones you are sure about:
+
+```console
+$ kopia snapshot delete <id> --delete
+```
 
 ## Backup `Succeeded` but is **incomplete** (`filesFailed > 0`)
 

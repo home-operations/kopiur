@@ -85,6 +85,7 @@ fn repo(backend: Value) -> ResolvedRepository {
         catalog: None,
         ca_bundle_pem: None,
         refused: None,
+        unique_id: None,
     }
 }
 

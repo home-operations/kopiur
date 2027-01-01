@@ -14,9 +14,12 @@ use super::*;
 use crate::batch_delete::HealRefusal;
 use crate::status::FailureBlock;
 
+mod server;
+use server::server_leaves;
+
 /// How many leaf failures exist across [`MoverError`] and its nested enums.
 /// Bump it together with the new row (and the [`leaf_name`] arm).
-const LEAF_COUNT: usize = 47;
+const LEAF_COUNT: usize = 48;
 
 /// The leaf variant's name, through the nesting. Exhaustive at BOTH levels — no
 /// `_ =>` — so it is the compile-time witness that the table names every leaf.
@@ -62,6 +65,7 @@ fn leaf_name(e: &MoverError) -> &'static str {
         MoverError::ResultConfigMapRead { .. } => "ResultConfigMapRead",
         MoverError::Replication(r) => match r {
             ReplicationError::DestPasswordMissing { .. } => "DestPasswordMissing",
+            ReplicationError::RetentionNotPinned { .. } => "RetentionNotPinned",
             ReplicationError::MigrateIncomplete { .. } => "MigrateIncomplete",
             ReplicationError::CopyCrSyncIncomplete { .. } => "CopyCrSyncIncomplete",
             ReplicationError::ReplicationCrList { .. } => "ReplicationCrList",
@@ -100,67 +104,6 @@ fn kopia(class: KopiaErrorClass) -> KopiaError {
         code: Some(1),
         class,
         stderr_tail: "boom".into(),
-    }
-}
-
-/// Every kopia-server leaf with the class kopia's own refusal would have had.
-fn server_leaves() -> Vec<(fn() -> ServerRunError, KopiaErrorClass)> {
-    vec![
-        (
-            || ServerRunError::OperationNeedsStorage {
-                operation: "Maintenance",
-            },
-            KopiaErrorClass::UnsupportedOnServer,
-        ),
-        (
-            || ServerRunError::SettingNeedsStorage {
-                setting: "throttle",
-            },
-            KopiaErrorClass::UnsupportedOnServer,
-        ),
-        (
-            || ServerRunError::ReadOnlyRepository {
-                operation: "Snapshot",
-            },
-            KopiaErrorClass::Unknown,
-        ),
-        (
-            || ServerRunError::CaBundleInvalid(CaBundleError::Missing),
-            KopiaErrorClass::ServerCertificateUntrusted,
-        ),
-        (
-            || ServerRunError::CaFileNotInEnvironment {
-                file: "/x".into(),
-                found: None,
-            },
-            KopiaErrorClass::ServerCertificateUntrusted,
-        ),
-        (
-            || ServerRunError::CaFileWrite {
-                file: "/x".into(),
-                source: io(),
-            },
-            KopiaErrorClass::Unknown,
-        ),
-        (
-            || ServerRunError::DeletesRefused {
-                refused: 1,
-                hidden: 0,
-                failed: 0,
-                total: 2,
-            },
-            KopiaErrorClass::ServerAccessDenied,
-        ),
-    ]
-}
-
-/// A person acts on each of these, so each says what to do.
-#[test]
-fn every_server_refusal_says_how_to_fix_it() {
-    for (mk, _) in server_leaves() {
-        let message = mk().to_string();
-        assert_eq!(kopiur_api::message_shape_issue(&message), None, "{message}");
-        assert!(message.contains(" Fix: "), "{message}");
     }
 }
 
@@ -248,10 +191,15 @@ fn replication_leaves() -> Vec<fn() -> ReplicationError> {
         || ReplicationError::DestPasswordMissing {
             env_key: crate::env::DEST_KOPIA_PASSWORD,
         },
+        || ReplicationError::RetentionNotPinned {
+            count: 1,
+            sample: "a@b@h:/p".into(),
+        },
         || ReplicationError::MigrateIncomplete {
             missing: 1,
             expected: 2,
             sample: "u@h:/p@t".into(),
+            reported: "kopia reported no error".into(),
         },
         || ReplicationError::CopyCrSyncIncomplete {
             failed: 1,

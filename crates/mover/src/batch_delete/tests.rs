@@ -14,6 +14,7 @@ fn item(id: &str, anchor: SnapshotAnchor) -> SnapshotDeleteItem {
         uid: None,
         snapshot_id: id.into(),
         anchor,
+        owned_elsewhere: Vec::new(),
     }
 }
 
@@ -24,6 +25,45 @@ fn anchored(path: &str, start: Option<&str>) -> SnapshotAnchor {
         username: Some("mydb".into()),
         hostname: Some("prod".into()),
     }
+}
+
+/// #935: `lost` is gone and was copied again as `recopied`, which has its own
+/// `Snapshot`. Deleting the old one must not take the new copy with it.
+#[test]
+fn heal_never_resolves_to_a_snapshot_another_cr_owns() {
+    let listing = vec![entry("recopied", "/p", START)];
+    let mut lost = item("lost", anchored("/p", Some(START)));
+    lost.owned_elsewhere = vec!["recopied".into()];
+    let plan = plan_batch_delete(&[lost], &listing);
+    assert!(plan.ids.is_empty(), "{plan:?}");
+    assert_eq!(plan.already_absent, [0]);
+    assert_eq!(plan.owned_elsewhere[0].live, "recopied");
+}
+
+/// A pin just rewrote the other CR's id and its status does not say so yet. The
+/// match may be its snapshot, so it must stay.
+#[test]
+fn an_owner_whose_id_is_outdated_too_keeps_the_match() {
+    let listing = vec![entry("pinned-anew", "/p", START)];
+    let mut lost = item("lost", anchored("/p", Some(START)));
+    lost.owned_elsewhere = vec!["before-the-pin".into()];
+    let plan = plan_batch_delete(&[lost], &listing);
+    assert!(plan.ids.is_empty(), "{plan:?}");
+    assert_eq!(plan.owned_elsewhere[0].live, "pinned-anew");
+}
+
+/// Both CRs are deleted together, so nobody is left to want the snapshot. If
+/// each kept it for the other, it would stay in the repository for good.
+#[test]
+fn owners_deleted_in_the_same_batch_do_not_block_each_other() {
+    let listing = vec![entry("live", "/p", START)];
+    let mut a = item("old-a", anchored("/p", Some(START)));
+    a.owned_elsewhere = vec!["old-b".into()];
+    let mut b = item("old-b", anchored("/p", Some(START)));
+    b.owned_elsewhere = vec!["old-a".into()];
+    let plan = plan_batch_delete(&[a, b], &listing);
+    assert_eq!(plan.ids, ["live"], "{plan:?}");
+    assert!(plan.owned_elsewhere.is_empty(), "nothing to report as kept");
 }
 
 #[test]

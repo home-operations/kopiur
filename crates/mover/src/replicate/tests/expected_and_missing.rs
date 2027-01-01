@@ -123,3 +123,42 @@ fn missing_sample_caps_and_renders_identity_at_start_time() {
         "{sample}"
     );
 }
+
+// --- damaged_copies ----------------------------------------------------------
+
+/// kopia saves a copy although it could not read every file, so it passes the
+/// post-verify.
+#[test]
+fn a_copy_with_unreadable_files_is_damaged() {
+    let source = three_entries();
+    let selected = select_identities(&[], &[], &source);
+    let mut dest = three_entries();
+    assert!(damaged_copies(&source, &selected, &dest).is_empty());
+    dest[1].stats.error_count = 3;
+    dest[2].stats.ignored_error_count = 1;
+    let ids = |d: Vec<DamagedCopy>| d.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(damaged_copies(&source, &selected, &dest)), ["s2", "s3"]);
+    assert!(missing_after_migrate(&source, &selected, &dest, false).is_empty());
+
+    // A source backup that skipped more files says nothing about the copy, which
+    // failed to read ones the source does have.
+    let mut partial_source = source.clone();
+    partial_source[1].stats.error_count = 5;
+    assert_eq!(
+        ids(damaged_copies(&partial_source, &selected, &dest)),
+        ["s2", "s3"]
+    );
+    // Unless it IS the source's manifest, copied blob by blob.
+    let root: kopiur_kopia::RootEntry =
+        serde_json::from_value(serde_json::json!({ "obj": "k1" })).unwrap();
+    partial_source[1].root_entry = Some(root.clone());
+    dest[1].root_entry = Some(root);
+    assert_eq!(
+        ids(damaged_copies(&partial_source, &selected, &dest)),
+        ["s3"]
+    );
+
+    // The destination's own backups are not copies.
+    let other = select_identities(&[matcher(None, Some("staging"), None)], &[], &source);
+    assert_eq!(ids(damaged_copies(&source, &other, &dest)), ["s3"]);
+}

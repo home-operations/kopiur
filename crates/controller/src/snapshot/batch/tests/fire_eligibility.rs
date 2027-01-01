@@ -27,6 +27,7 @@ fn fmember(
         uid: uid.into(),
         snapshot_id: format!("k-{uid}"),
         anchor: SnapshotAnchor::default(),
+        owned_elsewhere: Vec::new(),
         external,
         deletion_timestamp: chrono::DateTime::from_timestamp(secs, 0).unwrap(),
         pinned,

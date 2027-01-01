@@ -6,6 +6,38 @@ sidebar:
 
 This page covers upgrading the operator across releases. Most upgrades are a routine `helm upgrade`, or a Flux or Argo reconcile: bump the chart version, roll the Deployments, done. The one exception so far is **0.5.x → 0.6.0**, which moves the CustomResourceDefinitions (CRDs) between two Helm mechanisms and needs one deliberate step to avoid data loss. Read that section before you cross it.
 
+## After 0.11.7: backing up to a kopia repository server (read before you create one)
+
+A `Repository` or `ClusterRepository` can now use a [kopia server](/backends/kopia-server/) you already run, with `backend.kopiaServer`. If you don't use it, you don't need to do anything for it. If you do:
+
+- **Finish the upgrade first.** Apply the new CRDs ([how](/backends/kopia-server/#upgrading-and-downgrading); `helm upgrade` does not do it) and wait until every operator pod runs the new version before you create such a repository. An older operator cannot read one, and one it cannot read can stop it from watching all the others of that kind.
+- **Before a downgrade, delete them.** The snapshots on the server stay.
+
+Some things also change for the repositories you have today:
+
+- **A restore that [inherits the security context of a snapshot](/security-context/#snapshot--inherit-the-backups-recorded-identity-restore)** only looks at `Snapshot` objects of the repository it restores from. When a policy writes to several repositories, it could pick one from another repository before, and then fail. A restore that relied on that now waits until the right repository lists the snapshot.
+- **Repointing a policy** to a repository the webhook cannot read, for example one you have not created yet, now gives a warning.
+- **One unusable repository no longer stops the others** of the same policy.
+- **The console API** reports `access` instead of `serverBacked`. This matters only if you read that API yourself.
+
+## After 0.11.7: only `spec.pruning` deletes replicated copies (no action needed, read if a `SnapshotReplication` kept failing)
+
+kopia applies the destination's own retention while it copies. On a destination with kopia's default policy, that could delete copies a `SnapshotReplication` had already made. The run then failed as incomplete, and a failed run never pruned, so copies piled up. Kopiur now turns kopia's retention off for the copied identities before each run, and prunes after an incomplete run too. A migrate-mode `spec.seed` gets the same protection. If you raised the `keep-*` values in the destination's global kopia policy by hand, you can leave them or put them back.
+
+If your replication was affected, expect the first run after the upgrade to:
+
+1. copy again every snapshot the source still has and the destination lost,
+2. remove the old `Snapshot` objects whose kopia snapshot is gone, counted in the new `status.lastRun.staleCopiesRemoved`,
+3. prune the copies that piled up, if you set `pruning`. That can be thousands of deletions, and a `retention` prune does not trip the mass-deletion breaker.
+
+You do not need to delete those old `Snapshot` objects yourself. See [Only `spec.pruning` deletes copies](/snapshot-replication/#only-specpruning-deletes-copies).
+
+An incomplete replication or seed now says why: the message quotes a problem kopia reported, and the mover log lists them (the first 200 at the default log level). The new `status.lastRun.damagedCopies` counts copies that lack files because kopia could not read them from the source. Earlier versions did not report those.
+
+## After 0.11.7: a failed backup leaves no partial snapshot behind (cleanup of old ones is up to you)
+
+A backup that failed on unreadable files left a partial snapshot in the repository for each attempt, and nothing tracked it. Kopiur now deletes it. Partial snapshots from earlier versions stay until you remove them. See [Partial snapshots left behind by failed backups](/troubleshooting/#partial-snapshots-left-behind-by-failed-backups).
+
 ## After 0.11.7: doctor no longer calls deliberately waiting work stuck, and words its findings differently (only if you script on doctor)
 
 `kubectl kopiur doctor` could exit `1` on work that was waiting on purpose. Now a populator `Restore` that no PVC has claimed yet, and work held by a repository you suspended, are not reported for their age. Work that is really blocked is still reported. See [Blocked is not the same as old](/cli/operations/#blocked-is-not-the-same-as-old).

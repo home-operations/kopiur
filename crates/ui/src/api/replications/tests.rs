@@ -119,6 +119,8 @@ status:
     alreadyPresent: 120
     failed: 1
     pruned: 2
+    staleCopiesRemoved: 4
+    damagedCopies: 5
 "#,
     );
     let row = snapshot_replication_row(&r);
@@ -130,6 +132,8 @@ status:
     assert_eq!(row.already_present, Some(120));
     assert_eq!(row.failed, Some(1));
     assert_eq!(row.pruned, Some(2));
+    assert_eq!(row.stale_copies_removed, Some(4));
+    assert_eq!(row.damaged_copies, Some(5));
 }
 
 #[test]

@@ -181,7 +181,7 @@ fn plan_ns_terminating(f: &DeletionFacts<'_>) -> DeletionPlan {
 ///   reclaim. So an explicit ns-delete opt-in WINS over the implicit stamp.
 ///   (The retain-wins-ties rule is only for schedule-vs-policy cascade races,
 ///   NOT for an explicit namespace-delete opt-in.)
-/// - `Some(Retention | FailedHistory | ReplicationRetention | ReplacedRun)` → a
+/// - `Some(Retention | FailedHistory | ReplicationRetention | ReplacedRun | MissingCopy)` → a
 ///   genuine operator prune keeps its prune semantics ([`plan_prune`]): never
 ///   held; effective policy decides.
 pub(super) fn plan_ns_delete(f: &DeletionFacts<'_>) -> DeletionPlan {
@@ -191,7 +191,8 @@ pub(super) fn plan_ns_delete(f: &DeletionFacts<'_>) -> DeletionPlan {
             p @ (PrunedBy::Retention
             | PrunedBy::FailedHistory
             | PrunedBy::ReplicationRetention
-            | PrunedBy::ReplacedRun),
+            | PrunedBy::ReplacedRun
+            | PrunedBy::MissingCopy),
         ) => plan_prune(p, f.policy),
     }
 }
@@ -248,7 +249,7 @@ fn plan_prune_or_external(f: &DeletionFacts<'_>) -> DeletionPlan {
 /// Step 4: operator prune. NEVER held — retention/history-limit pruning must
 /// keep working during an incident; its own rate is bounded elsewhere.
 ///
-/// **Exhaustive over both [`PrunedBy`] and [`DeletionPolicy`]** (a flat 5×3
+/// **Exhaustive over both [`PrunedBy`] and [`DeletionPolicy`]** (a flat 6×3
 /// match, no catch-all): a new variant of either enum fails to compile until
 /// every cell is decided (ADR §5.5).
 ///
@@ -259,6 +260,7 @@ fn plan_prune_or_external(f: &DeletionFacts<'_>) -> DeletionPlan {
 /// | `PolicyCascade` | [`RetainSnapshotOnPolicyDelete`](DeletionPlan::RetainSnapshotOnPolicyDelete) | `RetainSnapshot` | `OrphanSnapshot` |
 /// | `ReplicationRetention` | `DeleteSnapshot` | `RetainSnapshot` | `OrphanSnapshot` |
 /// | `ReplacedRun` | `RetainSnapshot` | `RetainSnapshot` | `OrphanSnapshot` |
+/// | `MissingCopy` | `RetainSnapshot` | `RetainSnapshot` | `OrphanSnapshot` |
 ///
 /// The `PolicyCascade`/`Delete` cell is the one loud downgrade: a policy
 /// cascade prune under `onPolicyDelete: Retain` never contacts the
@@ -277,7 +279,13 @@ fn plan_prune_or_external(f: &DeletionFacts<'_>) -> DeletionPlan {
 /// one. `RetainSnapshot` leaks instead of losing, which is the only defensible
 /// direction for backup software.
 ///
-/// Be precise about what "leaks" means here, because the reclamation is NOT
+/// `MissingCopy`/`Delete` never deletes either. The replication run saw that this
+/// copy's snapshot is gone, so there is nothing to delete, and going to the
+/// repository anyway would be destructive: the stale-id self-heal matches on
+/// identity and start time, which is exactly what the snapshot's re-made copy
+/// has (#935).
+///
+/// Be precise about what "leaks" means for `ReplacedRun`, because the reclamation is NOT
 /// automatic: the kopia snapshot survives with no `Snapshot` CR referencing it,
 /// and kopiur does not track it again until the repository's catalog is
 /// re-scanned. `catalog.periodicRefresh` is **off by default**
@@ -316,6 +324,11 @@ fn plan_prune(pruned: PrunedBy, policy: DeletionPolicy) -> DeletionPlan {
             DeletionPlan::RetainSnapshot
         }
         (PrunedBy::ReplacedRun, DeletionPolicy::Orphan) => DeletionPlan::OrphanSnapshot,
+        // The copy's snapshot is already gone; its re-made copy must not follow.
+        (PrunedBy::MissingCopy, DeletionPolicy::Delete | DeletionPolicy::Retain) => {
+            DeletionPlan::RetainSnapshot
+        }
+        (PrunedBy::MissingCopy, DeletionPolicy::Orphan) => DeletionPlan::OrphanSnapshot,
     }
 }
 

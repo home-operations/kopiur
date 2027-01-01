@@ -13,7 +13,7 @@ use tokio::process::Command;
 
 use super::arg::{Arg, Redactor, display_args, plain};
 use super::connected::Endpoint;
-use super::output::{drain_stderr_logged, extract_json};
+use super::output::{StderrLog, drain_stderr, extract_json};
 use super::{EnvVars, RawOutput};
 use crate::error::{KopiaError, tail_lines};
 
@@ -144,6 +144,16 @@ impl Runner {
         args: &[Arg],
         env_overlay: &BTreeMap<String, Option<String>>,
     ) -> Result<RawOutput, KopiaError> {
+        self.run_logged(args, env_overlay, StderrLog::Debug).await
+    }
+
+    /// [`Self::run_with_env`] with a choice of how kopia's stderr is logged.
+    pub(super) async fn run_logged(
+        &self,
+        args: &[Arg],
+        env_overlay: &BTreeMap<String, Option<String>>,
+        stderr_log: StderrLog,
+    ) -> Result<RawOutput, KopiaError> {
         let shown_args = display_args(args);
         let mut cmd = self.base_command(args);
         // Per-invocation overlay wins over both the inherited env and common_env.
@@ -168,7 +178,7 @@ impl Runner {
             let mut buf = String::new();
             stdout_pipe.read_to_string(&mut buf).await.map(|_| buf)
         };
-        let read_err = drain_stderr_logged(stderr_pipe, Redactor::for_args(args));
+        let read_err = drain_stderr(stderr_pipe, stderr_log, Redactor::for_args(args));
 
         let wait_with_io = async {
             let (out, err, status) = tokio::join!(read_out, read_err, child.wait());

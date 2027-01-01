@@ -4,11 +4,12 @@
 
 use std::collections::BTreeMap;
 
-use super::arg::plain;
+use super::RawOutput;
+use super::arg::{Arg, plain};
 use super::connected::{ReadSession, Route, WriteSession};
-use super::output::decode_create_outcome;
+use super::output::{decode_create_outcome, failed_create_manifest_id};
 use super::push_tristate;
-use crate::error::KopiaError;
+use crate::error::{KopiaError, tail_lines};
 use crate::model::{
     SnapshotCreateOutcome, SnapshotCreateResult, SnapshotListEntry, SnapshotSource,
 };
@@ -102,9 +103,16 @@ impl<R: Route> WriteSession<R> {
         opts: &SnapshotCreateOptions,
     ) -> Result<SnapshotCreateResult, KopiaError> {
         let args = snapshot_create_args(source_path, None, tags, override_source, opts);
-        self.runner()
-            .run_json(&args, "snapshot create result")
-            .await
+        let args = plain(&args);
+        let out = self.runner().run_with_env(&args, &BTreeMap::new()).await?;
+        let out = self.settle_create(&args, out).await?;
+        match decode_create_outcome(&out)? {
+            SnapshotCreateOutcome::Created(r) => Ok(*r),
+            SnapshotCreateOutcome::Unchanged => Err(KopiaError::EmptyOutput {
+                context: "snapshot create result".to_string(),
+                stderr_tail: tail_lines(&out.stderr),
+            }),
+        }
     }
 
     /// [`Self::snapshot_create_with`], but able to say "kopia deliberately
@@ -124,7 +132,8 @@ impl<R: Route> WriteSession<R> {
     /// The variant forces every caller to decide.
     ///
     /// Any *other* empty stdout still fails, loudly and now with kopia's own
-    /// stderr attached.
+    /// stderr attached. A failed run leaves no snapshot behind
+    /// ([`Self::settle_create`]).
     pub async fn snapshot_create_outcome_with(
         &self,
         source_path: &str,
@@ -133,11 +142,43 @@ impl<R: Route> WriteSession<R> {
         opts: &SnapshotCreateOptions,
     ) -> Result<SnapshotCreateOutcome, KopiaError> {
         let args = snapshot_create_args(source_path, None, tags, override_source, opts);
-        let out = self
-            .runner()
-            .run_ok_full(&plain(&args), &BTreeMap::new())
-            .await?;
-        decode_create_outcome(&out)
+        let args = plain(&args);
+        let out = self.runner().run_with_env(&args, &BTreeMap::new()).await?;
+        decode_create_outcome(&self.settle_create(&args, out).await?)
+    }
+
+    /// Require a zero exit from a `snapshot create`, deleting the manifest a
+    /// failed one left behind (#933).
+    ///
+    /// kopia saves the manifest first and reports fatal file errors after, so a
+    /// create that exits 1 on an unreadable file still leaves a snapshot that
+    /// lists as complete. The caller only ever sees the error, so no `Snapshot`
+    /// would own that manifest and retention would never remove it, while a
+    /// restore of the latest snapshot or a replication would pick it up. Its id
+    /// is on the failed run's stdout, and nowhere else.
+    ///
+    /// Best-effort: a failed cleanup is logged with the id, and the create's own
+    /// error is returned either way.
+    pub(super) async fn settle_create(
+        &self,
+        args: &[Arg],
+        out: RawOutput,
+    ) -> Result<RawOutput, KopiaError> {
+        if out.code == Some(0) {
+            return Ok(out);
+        }
+        if let Some(id) = failed_create_manifest_id(&out.stdout) {
+            match self.snapshot_delete(&id).await {
+                Ok(()) => tracing::info!(%id, "deleted the partial snapshot of the failed backup"),
+                Err(error) => tracing::warn!(
+                    %id,
+                    %error,
+                    "could not delete the partial snapshot of the failed backup. Fix: run \
+                     `kopia snapshot delete {id} --delete` on the repository"
+                ),
+            }
+        }
+        Err(self.runner().non_zero_exit(args, out.code, &out.stderr))
     }
 }
 

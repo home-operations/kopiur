@@ -58,6 +58,15 @@ failed?: number | null,
  */
 pruned?: number | null,
 /**
+ * Copies the last run found missing from the destination, deleted by
+ * something other than Kopiur.
+ */
+staleCopiesRemoved?: number | null,
+/**
+ * Copies that lack files kopia could not read from the source.
+ */
+damagedCopies?: number | null,
+/**
  * RFC3339 instant its `Stalled=True` or `Ready=False` condition last
  * changed: when it went wrong, not when it last succeeded. Absent while
  * neither holds.
