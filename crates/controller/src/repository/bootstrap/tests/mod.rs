@@ -7,6 +7,7 @@ mod label_values;
 mod reverify_retry;
 mod server;
 mod server_lifecycle;
+mod server_refusal_event;
 mod server_retry;
 mod server_rewritten_secret;
 mod status_writers;

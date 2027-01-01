@@ -15,6 +15,25 @@ use crate::io;
 use crate::repository::shared::RepoObject;
 use crate::repository::status;
 
+/// The Event of a failed probe. A refusal by a kopia server trips the breaker at once, and
+/// the recorder folds both Events into the first, so what kopia said has to be in this one.
+fn alert_note(alert: &str, failure: &io::BootstrapFailure) -> String {
+    match failure.refusal_detail() {
+        Some(detail) => format!("{alert} Last error: {detail}"),
+        None => alert.to_string(),
+    }
+}
+
+/// The Event of a tripped breaker.
+fn trip_note(kind: health::ProbeFailureKind, failure: &io::BootstrapFailure) -> String {
+    let detail = failure.refusal_detail();
+    format!(
+        "{} Last error: {}",
+        health::breaker_open_message(kind),
+        detail.unwrap_or_else(|| failure.condition_message())
+    )
+}
+
 /// The strict-verdict reroute (#345 M4): a failed strict bootstrap whose verdict
 /// is a retryable backend outage on a once-bootstrapped `Repository`
 /// ([`io::BootstrapFailure::retryable_outage_for_bootstrapped`]) recycles the
@@ -114,7 +133,8 @@ pub(crate) async fn recycle_bootstrap_outage<R: RepoObject>(
     if let Some(w) = upd.event {
         ctx.metrics.inc_health_probe_failure(repo, kind.label());
         if wrote {
-            io::publish_warning_event(ctx, repo, w.reason, w.action, &w.message).await;
+            let note = alert_note(&w.message, failure);
+            io::publish_warning_event(ctx, repo, w.reason, w.action, &note).await;
         }
     }
     // The breaker-trip Event + metric + the class Event (volatile stderr
@@ -129,11 +149,7 @@ pub(crate) async fn recycle_bootstrap_outage<R: RepoObject>(
             repo,
             health::breaker_reason(kind),
             health::breaker_action(kind),
-            &format!(
-                "{} Last error: {}",
-                health::breaker_open_message(kind),
-                failure.condition_message()
-            ),
+            &trip_note(kind, failure),
         )
         .await;
         tracing::warn!(
@@ -238,7 +254,8 @@ pub(crate) async fn finalize_probe_failure<R: RepoObject>(
     if let Some(w) = upd.event {
         ctx.metrics.inc_health_probe_failure(repo, kind.label());
         if wrote {
-            io::publish_warning_event(ctx, repo, w.reason, w.action, &w.message).await;
+            let note = alert_note(&w.message, failure);
+            io::publish_warning_event(ctx, repo, w.reason, w.action, &note).await;
             tracing::warn!(repo = %name, reason = w.reason, repo_kind = R::KIND_STR, "repository health probe raised an alert");
         }
     }
@@ -254,11 +271,7 @@ pub(crate) async fn finalize_probe_failure<R: RepoObject>(
             repo,
             health::breaker_reason(kind),
             health::breaker_action(kind),
-            &format!(
-                "{} Last error: {}",
-                health::breaker_open_message(kind),
-                failure.condition_message()
-            ),
+            &trip_note(kind, failure),
         )
         .await;
         tracing::warn!(repo = %name, probe_kind = kind.label(), repo_kind = R::KIND_STR, "repository marked Degraded: backend failed past failureThreshold");

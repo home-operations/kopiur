@@ -12,6 +12,7 @@ use crate::consts::{
     REPOSITORY_NOT_INITIALIZED_REASON,
 };
 use crate::context::Context;
+use crate::health::server_refusal_message;
 
 /// Why an object-store repository bootstrap Job did not yield a healthy
 /// repository. Each variant maps **exhaustively** (ADR §5.5) to a
@@ -327,9 +328,14 @@ impl BootstrapFailure {
     /// The stable, actionable condition message (what failed / why / how to find
     /// the cause). Volatile-free so the guarded status write stays a no-op across
     /// repeated identical failures (no hot-loop — see [`crate::io::patch_status_if_changed`]).
+    ///
+    /// What kopia prints when a server refuses it does not say what to do, so that gets the
+    /// words a failed probe has. kopia's own go into the Event.
     pub fn condition_message(&self) -> String {
         match self {
-            BootstrapFailure::Backend { message, .. } => message.clone(),
+            BootstrapFailure::Backend { class, message } => {
+                server_refusal_message(*class).map_or_else(|| message.clone(), str::to_string)
+            }
             BootstrapFailure::JobFailedWithoutResult { job_name } => {
                 bootstrap_job_failed_message(job_name)
             }
@@ -345,6 +351,18 @@ impl BootstrapFailure {
             | BootstrapFailure::InternalInconsistency { message } => message.clone(),
             BootstrapFailure::SeedMoverTooOld => seed_mover_too_old_message(),
         }
+    }
+
+    /// What kopia printed when a server refused it, without the command line. `None` for
+    /// any other failure. For Events: [`Self::condition_message`] only says what to do,
+    /// and the fingerprints kopia compared are nowhere else.
+    pub fn refusal_detail(&self) -> Option<String> {
+        let BootstrapFailure::Backend { class, message } = self else {
+            return None;
+        };
+        server_refusal_message(*class)?;
+        let detail = truncate_for_note(kopia_detail(message), EVENT_MESSAGE_BUDGET_BYTES);
+        Some(detail)
     }
 
     /// Publish this failure as a Warning Event on `regarding`. The `Backend`

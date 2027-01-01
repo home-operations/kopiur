@@ -32,6 +32,16 @@ pub(super) struct Cluster {
 
 /// One reconcile. Returns every write but Events.
 pub(super) async fn pass<R: RepoObject>(repo: &R, cluster: Cluster) -> Vec<(String, Value)> {
+    let mut writes = pass_with_events(repo, cluster).await;
+    writes.retain(|(line, _)| !line.contains("/events"));
+    writes
+}
+
+/// One reconcile. Returns every write.
+pub(super) async fn pass_with_events<R: RepoObject>(
+    repo: &R,
+    cluster: Cluster,
+) -> Vec<(String, Value)> {
     let log: Log = Arc::new(Mutex::new(Vec::new()));
     let object = serde_json::to_value(repo).unwrap();
     let job = crate::naming::discovery_job_name(&repo.name_any());
@@ -93,7 +103,7 @@ pub(super) async fn pass<R: RepoObject>(repo: &R, cluster: Cluster) -> Vec<(Stri
         .expect("the pass succeeds");
     let log = log.lock().unwrap();
     log.iter()
-        .filter(|s| !s.line.starts_with("GET ") && !s.line.contains("/events"))
+        .filter(|s| !s.line.starts_with("GET "))
         .map(|s| (s.line.clone(), s.body.clone()))
         .collect()
 }
@@ -152,7 +162,8 @@ pub(super) fn condition(status: &Value, type_: &str) -> (String, String, String)
 }
 
 pub(super) fn failed(class: &str) -> Value {
-    let message = kopiur_kopia::KopiaErrorClass::from_label(class).summary();
+    // The mover passes kopia's words on, which never say what to do.
+    let message = format!("kopia failed (exit code 1, class {class}): error establishing session");
     json!({ "success": false, "failure": { "kopiaErrorClass": class, "message": message,
                                            "retryRecommended": false } })
 }

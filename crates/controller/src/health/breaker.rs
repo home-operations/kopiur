@@ -138,6 +138,28 @@ pub fn breaker_open_message(kind: ProbeFailureKind) -> &'static str {
     }
 }
 
+/// [`breaker_open_message`] for a connect that a kopia server refused, or `None` for any
+/// other failure. Whatever kind of connect it was, the fix is the same.
+pub fn server_refusal_message(class: KopiaErrorClass) -> Option<&'static str> {
+    match class {
+        KopiaErrorClass::ServerAccessDenied => {
+            Some(breaker_open_message(ProbeFailureKind::LoginRefused))
+        }
+        KopiaErrorClass::ServerCertificateUntrusted => {
+            Some(breaker_open_message(ProbeFailureKind::CertificateUntrusted))
+        }
+        KopiaErrorClass::RepositoryUnavailable
+        | KopiaErrorClass::AuthFailure
+        | KopiaErrorClass::AccessDenied
+        | KopiaErrorClass::PermissionDenied
+        | KopiaErrorClass::NotFound
+        | KopiaErrorClass::Locked
+        | KopiaErrorClass::SourceError
+        | KopiaErrorClass::UnsupportedOnServer
+        | KopiaErrorClass::Unknown => None,
+    }
+}
+
 /// Everything a probe-failure finalize writes that depends on the breaker
 /// verdict — computed purely (and unit-tested once for both repository kinds)
 /// so the finalize IO fns stay thin callers, the house pattern.
