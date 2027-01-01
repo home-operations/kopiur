@@ -3,8 +3,9 @@
 # The SAME S3 backend stanza, but on a cluster-scoped ClusterRepository owned by a
 # platform team and referenced by allow-listed tenant namespaces. Two things differ
 # from a namespaced Repository:
-#   1. EVERY Secret reference must carry an explicit `namespace:` (webhook-enforced
-#      — a cluster-scoped CR has no namespace of its own to default to).
+#   1. Give every Secret reference an explicit `namespace:`. A cluster-scoped CR has
+#      no namespace of its own, so without one the operator's namespace is meant,
+#      and credential projection does not know what to copy.
 #   2. `allowedNamespaces` gates which namespaces may reference it, and
 #      `identityDefaults` derives each consumer's kopia identity from CEL
 #      expressions evaluated at admission.
