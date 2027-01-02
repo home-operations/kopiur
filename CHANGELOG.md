@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.11.8](https://github.com/home-operations/kopiur/compare/0.11.7...0.11.8) (2027-01-02)
+
+
+### Features
+
+* back up to an existing kopia repository server ([#939](https://github.com/home-operations/kopiur/issues/939)) ([d8c5b0e](https://github.com/home-operations/kopiur/commit/d8c5b0e689fb944b1a3fd9e070e83e3f4894aadd))
+* **ui:** redesign the console, keep it live and consistent, and stop doctor flagging waiting restores ([#915](https://github.com/home-operations/kopiur/issues/915)) ([#931](https://github.com/home-operations/kopiur/issues/931)) ([27cfce0](https://github.com/home-operations/kopiur/commit/27cfce06e055dad78eb297d244b1bc94859c9650))
+
+
+### Bug Fixes
+
+* keep replicated copies safe from kopia retention, log migrate errors, clean up after failed backups ([#938](https://github.com/home-operations/kopiur/issues/938)) ([da47c02](https://github.com/home-operations/kopiur/commit/da47c0229024dd923eb5dd35a1e0f9c15cdef1ba))
+
+
+### Miscellaneous Chores
+
+* **github-action:** update action jdx/mise-action (v5.7.0 → v5.7.1) ([#928](https://github.com/home-operations/kopiur/issues/928)) ([8153db3](https://github.com/home-operations/kopiur/commit/8153db32b903938555528305d5b373626624e24e))
+* **github-action:** update action jdx/packslip (v1.12.2 → v1.13.0) ([#927](https://github.com/home-operations/kopiur/issues/927)) ([f089190](https://github.com/home-operations/kopiur/commit/f0891901b2df9185daa04e350f4914bdc040fb77))
+* **mise:** update tool github:oxc-project/oxc (0.84.0 → 0.85.0) ([#936](https://github.com/home-operations/kopiur/issues/936)) ([c341256](https://github.com/home-operations/kopiur/commit/c3412562c349b8a9400b84331e69e363bdf15ea4))
+* **mise:** update tool pnpm (12.30.1 → 12.31.0) ([#924](https://github.com/home-operations/kopiur/issues/924)) ([43b193a](https://github.com/home-operations/kopiur/commit/43b193a6d7d499643824587b298bc5d1f833913e))
+* **mise:** update tool zizmor (1.33.1 → 1.34.0) ([#943](https://github.com/home-operations/kopiur/issues/943)) ([c28fd08](https://github.com/home-operations/kopiur/commit/c28fd089c52025f7c897ea981d4013ede8c033ae))
+* **rust:** update crate anyhow (1.0.105 → 1.0.106) ([#942](https://github.com/home-operations/kopiur/issues/942)) ([5fe0404](https://github.com/home-operations/kopiur/commit/5fe040495d1acec153bf86c357195905f38fe39a))
+* **rust:** update crate reqwest (0.13.5 → 0.13.6) ([#929](https://github.com/home-operations/kopiur/issues/929)) ([4efb015](https://github.com/home-operations/kopiur/commit/4efb01527420ecffc296932b3d38a2b1d6acad40))
+* **rust:** update crate serde_json (1.0.157 → 1.0.158) ([#930](https://github.com/home-operations/kopiur/issues/930)) ([3744eb8](https://github.com/home-operations/kopiur/commit/3744eb82bd7ce27da1baf12f226544c0a27a0c9d))
+* **rust:** update crate thiserror (2.0.24 → 2.0.25) ([#923](https://github.com/home-operations/kopiur/issues/923)) ([4b74aec](https://github.com/home-operations/kopiur/commit/4b74aec99ca5767de6714402311c4e96a8873206))
+* **rust:** update crate thiserror (2.0.25 → 2.0.26) ([#925](https://github.com/home-operations/kopiur/issues/925)) ([a67662b](https://github.com/home-operations/kopiur/commit/a67662b947924e8b50a514981df036b394b693c4))
+* **rust:** update crate thiserror (2.0.26 → 2.0.27) ([#926](https://github.com/home-operations/kopiur/issues/926)) ([838c756](https://github.com/home-operations/kopiur/commit/838c75665bcd6192ab0c33df99fc81817fc69c5c))
+* **rust:** update crate thiserror (2.0.27 → 2.0.28) ([#932](https://github.com/home-operations/kopiur/issues/932)) ([b2e3365](https://github.com/home-operations/kopiur/commit/b2e3365ee85419200b4616507e959e0f3c244f69))
+* **rust:** update crate thiserror (2.0.28 → 2.0.31) ([#940](https://github.com/home-operations/kopiur/issues/940)) ([71f6ed7](https://github.com/home-operations/kopiur/commit/71f6ed7c6ef61699413af6dc8d015aa42fa7e38c))
+* **rust:** update crate tokio (1.55.0 → 1.55.1) ([#921](https://github.com/home-operations/kopiur/issues/921)) ([460d29e](https://github.com/home-operations/kopiur/commit/460d29ed06da8e9aed168c5259bfb777f34c7b13))
+
 ## [0.11.7](https://github.com/home-operations/kopiur/compare/0.11.6...0.11.7) (2026-12-27)
 
 
