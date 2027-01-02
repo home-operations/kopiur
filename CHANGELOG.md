@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.9](https://github.com/home-operations/kopiur/compare/0.11.8...0.11.9) (2027-01-02)
+
+
+### Miscellaneous Chores
+
+* **rust:** update crate thiserror (2.0.31 → 2.0.32) ([#945](https://github.com/home-operations/kopiur/issues/945)) ([d83864c](https://github.com/home-operations/kopiur/commit/d83864c7a6730174343b6ceb00312b86c5be830f))
+
 ## [0.11.8](https://github.com/home-operations/kopiur/compare/0.11.7...0.11.8) (2027-01-02)
 
 
